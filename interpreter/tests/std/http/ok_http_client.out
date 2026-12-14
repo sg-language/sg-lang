@@ -55,6 +55,7 @@ what is sent: an empty POST, a large body, bodies in parts, a cut body:
     abcdePATCH /h HTTP/1.1
     host: shop.example.com
     accept: */*
+    expect: 100-continue
     transfer-encoding: chunked
     
     3
@@ -267,10 +268,131 @@ GET /h header=keep-alive
   not sent: the header `keep-alive` is written by the connection
 GET /i header=proxy-connection
   not sent: the header `proxy-connection` is written by the connection
+GET /k header=expect
+  not sent: the header `expect` is written by the connection
 GET /j header=x-fine
   200 "OK" HTTP/1.1, 1 headers, body true
     content-length: "5"
   body: "hello"
+a body of 1 MB, or of no length, goes after 100 Continue (async only):
+  written:
+    PUT /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    expect: 100-continue
+    content-length: 1048576
+    
+    (1048593 bytes)
+    host: shop.example.com
+    accept: */*
+    expect: 100-continue
+    transfer-encoding: chunked
+    
+    3
+    one
+    3
+    two
+    0
+    
+    PUT /c HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    content-length: 3
+    
+    abc
+PUT /a huge
+  200 "OK" HTTP/1.1, 1 headers, body true
+    content-length: "5"
+  body: "hello"
+PATCH /b begin parts=one,two
+  200 "OK" HTTP/1.1, 1 headers, body true
+    content-length: "5"
+  body: "hello"
+PUT /c begin=3 parts=abc
+  200 "OK" HTTP/1.1, 1 headers, body true
+    content-length: "5"
+  body: "hello"
+a final answer before 100 Continue: no body is sent, and the connection carries no more:
+  written:
+    PUT /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    expect: 100-continue
+    content-length: 1048576
+    
+    
+PUT /a huge
+  413 "Content Too Large" HTTP/1.1, 1 headers, body true
+    content-length: "0"
+  body: ""
+GET /b
+  not sent: the connection carries no more
+  written:
+    PATCH /c HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    expect: 100-continue
+    transfer-encoding: chunked
+    
+    
+PATCH /c begin parts=one,two
+  401 "Unauthorized" HTTP/1.1, 1 headers, body true
+    content-length: "2"
+  body: "no"
+  written:
+    PUT /d HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    expect: 100-continue
+    content-length: 1048576
+    
+    
+PUT /d huge
+  head: the connection broke: connection reset
+a remote that does not know expect: the body goes after a second:
+  written:
+    PUT /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    expect: 100-continue
+    content-length: 1048576
+    
+    (1048591 bytes)
+    host: shop.example.com
+    accept: */*
+    
+    
+PUT /a huge
+  200 "OK" HTTP/1.1, 1 headers, body true
+    content-length: "5"
+  body: "hello"
+GET /b
+  200 "OK" HTTP/1.1, 1 headers, body true
+    content-length: "5"
+  body: "hello"
+a send the remote breaks off: its answer is read, and the connection carries no more:
+  written:
+    PUT /a HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    content-length: 20000
+    
+    (20000 bytes)
+PUT /a big
+  413 "Content Too Large" HTTP/1.1, 1 headers, body true
+    content-length: "0"
+  body: ""
+GET /b
+  not sent: the connection carries no more
+  written:
+    PUT /c HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    content-length: 20000
+    
+    (20000 bytes)
+PUT /c big
+  head: the connection broke: connection reset
 answers that break HTTP, or pass the limits:
   HTTP/1.1 200 OK\r\nContent-Length: 2\r\nTransfer-Encod:
   written:

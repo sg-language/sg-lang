@@ -24,7 +24,7 @@ lends that view, an `HttpRequest`, until the connection reads again; the compile
 The module does the parts of HTTP/1.1 that a server gets wrong when each writes them again: it keeps
 connections open (1.0 and 1.1, `Connection: close`), answers pipelined requests in order and sends their
 answers together, gives a body of `Content-Length` bytes or in chunks as a stream, sends `100 Continue` once the
-body is read, lets go of a body nobody read before the next request, and writes `date` and `content-length`
+body is read (and 413 before it is sent, for a body whose length is past the limit), lets go of a body nobody read before the next request, and writes `date` and `content-length`
 itself. What is malformed, ambiguous or too large it answers itself, and closes the connection.
 
 ```sg
@@ -327,7 +327,8 @@ async Result<void, IoError> main() {
 A body past its limit gives `IoError.TooLong` and is answered 413 when no answer has begun; chunks that break HTTP
 give `InvalidData` and 400; a body slower than its rate gives `Cancelled`, and a client that closed before its end
 `ConnectionReset`. Each closes the connection and cancels `ctx.aborted`, and the answer then writes nothing. The
-first read sends `100 Continue` when the client waits for it and no answer has begun. What a request did not read
+first read sends `100 Continue` when the client waits for it and no answer has begun; a body whose `content-length`
+is past the limit is answered 413 instead, before the client sends it, as Kestrel answers it. What a request did not read
 of its body is read and let go of before the next request on the connection, held to the rate; a body with no limit
 is let go of part by part, as it comes, not gathered in memory. When the connection closes after the answer instead,
 its sending side is closed first, so that the client reads the end of the answer, and what comes of the body is read
@@ -1087,13 +1088,23 @@ It prints:
 | `async Result<void, IoError> closeAsync(this)` | Closes the stream |
 
 Each has a version that waits on the thread, without `Async` and without a token: `send`, `begin`, `write`, `end`,
-`receiveHead`, `readBytes`, `receiveBody`, `close`. They have no time limits.
+`receiveHead`, `readBytes`, `receiveBody`, `close`. They have no time limits, and send no `expect`, having no time
+to wait for its answer.
 
 The connection writes `host` from the address, `content-length` for a body and for an empty one of `POST`, `PUT`
 and `PATCH`, `transfer-encoding: chunked` for a body begun without a length, and `connection: close` after
-`closeAfterAnswer`. A header of the program that names one of those, or `connection`, `upgrade`, `te`, `trailer`,
-`keep-alive` or `proxy-connection`, is `HttpClientError.Header(name)`, and nothing is sent. A body of 16 KB or more
-goes out as it lies, after the head, in one send of pieces. The address is absolute: a relative one is put on a base
+`closeAfterAnswer`, and `expect: 100-continue` for a large body. A header of the program that names one of those, or
+`connection`, `upgrade`, `te`, `trailer`, `keep-alive` or `proxy-connection`, is `HttpClientError.Header(name)`, and
+nothing is sent. A body of 16 KB or more goes out as it lies, after the head, in one send of pieces.
+
+A body of 1 MB or more, and one begun with no length or a length of 1 MB or more, goes after the server's `100
+Continue`: the head says `expect: 100-continue` and goes alone, and the body follows when `100 Continue` comes, or
+after a second with nothing from a server that does not know `expect`, as curl's does. A server that refuses the
+request answers first, 413 for a body too large, 401 or a redirect, and the body is not sent: `sendAsync` gives
+`true`, `receiveHeadAsync` reads the answer as any other, and the connection carries no more. A send that the server
+breaks off, as one does that answers and stops reading, fails no call either: nothing more is sent and the answer
+that came is read; when none came, `receiveHeadAsync` gives the failure of the send. Windows throws away an answer
+not read once the server resets the connection, so there the wait for `100 Continue` is what keeps it. The address is absolute: a relative one is put on a base
 first, with `base.resolve(url)`; sending a relative one is a panic, and so is a method `CONNECT` or `TRACE`, which a
 client sends none of.
 

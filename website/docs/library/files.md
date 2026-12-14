@@ -1,6 +1,6 @@
 ---
 title: Files and folders
-description: File, StreamReader and StreamWriter, the standard streams, Directory and watching a folder, Path, FileInfo and IoError.
+description: File, StreamReader and StreamWriter, the standard streams, the contracts of a stream (IReader, IAsyncReader, IStream and the others), Directory and watching a folder, Path, FileInfo and IoError.
 sidebar_position: 4
 ---
 

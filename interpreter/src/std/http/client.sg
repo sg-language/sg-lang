@@ -20,8 +20,15 @@
 // An answer of 1xx before the final one is passed over; `101` is `Protocol`, since the client asks
 // for no upgrade. A body with neither a length nor chunks lasts until the connection closes. A
 // body nobody read is let go of before the next request is sent, up to 64 KB; past that the
-// connection is not used again. Every async call takes a token and waits `idleTimeout` at most for
-// each read and write; the calls that wait on the thread have no time limits (choice 3412).
+// connection is not used again. A body of 1 MB or more, or of no length given, goes after the
+// server's `100 Continue` (`expect: 100-continue`), or after a second of silence from a server that
+// does not know it, so that a server refusing it answers before it is sent; a send the server
+// breaks off, as one does that answers a body too large and stops reading it, fails no call either:
+// in both nothing more is sent, the answer that came is read, and the connection carries no more;
+// with none, `receiveHeadAsync` gives the send's failure (choice 3464). Every async call takes a
+// token and waits `idleTimeout` at most for each read and write; the calls that wait on the thread
+// have no time limits (choice 3412), and send no `expect`, having no time to wait for its answer
+// with.
 
 // ---- the error
 
@@ -41,7 +48,7 @@ public open union HttpClientError : IFormattable {
     // The remote broke HTTP: an answer that is not one, or one read two ways.
     Protocol
     // A header the connection writes itself (`host`, `content-length`, `transfer-encoding`,
-    // `connection`, `upgrade`, `te`, `trailer`, `keep-alive`, `proxy-connection`) was given with
+    // `connection`, `expect`, `upgrade`, `te`, `trailer`, `keep-alive`, `proxy-connection`) was given with
     // a request, which was not sent.
     Header(string name)
     // The client could not connect to the host: its name has no address (`HostNotFound`), or
@@ -213,6 +220,14 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
     // `Cancelled`, `TooLarge`, `Protocol`.
     int failedAs
     IoError failedIo
+    // Nothing more of the request is sent (choice 3464): a send broke, as it does when the remote
+    // answers before it has read all of the request and then stops reading (a body too large), or
+    // the remote answered a body it was told to expect before it went. The answer that came is
+    // read, and the connection carries no more; with no answer, `sendBrokeIo` is given.
+    bool sendBroke
+    IoError sendBrokeIo
+    // A `100 Continue` came for the request sent.
+    bool continued
     // What waits to be sent, and the bytes a body begun with a length still owes.
     List<byte> out
     HttpClientStep sending
@@ -227,7 +242,8 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
             stream = stream, options = options, block = List<byte>.repeat(0, HttpBlockBytes), start = 0, filled = 0, headStop = 0, at = 0,
             given = 0, marks = List<nint>.withCapacity(32), code = 0, minor = 1, interim = 0, keep = true, open = true, askedHead = false,
             closeAsked = false, step = HttpClientStep.Ready, kind = HttpAnswerBody.NoBody, left = 0, trailers = 0, parts = false,
-            wholeRead = false, whole = List<byte>(), failedAs = 0, failedIo = IoError.InvalidData, out = List<byte>(),
+            wholeRead = false, whole = List<byte>(), failedAs = 0, failedIo = IoError.InvalidData, sendBroke = false,
+            sendBrokeIo = IoError.InvalidData, continued = false, out = List<byte>(),
             sending = HttpClientStep.Ready, owed = 0, chunkedOut = false, limit = CancellationSource()
         }
     }
@@ -285,7 +301,15 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
             return Ok(false)
         }
         try this.writeRequest(method, url, headers)
+        var expect = body.length() >= HttpExpectBytes
+        if expect {
+            this.out.addAll("expect: 100-continue\r\n".asBytes())
+        }
         this.writeLength(method, body.length())
+        if expect {
+            try await this.sendOutAsync(token)
+            try await this.continueAsync(token)
+        }
         if body.length() >= HttpDirectBytes {
             try await this.sendWithAsync(body, token)
         } else {
@@ -320,7 +344,16 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
             return Ok(false)
         }
         try this.writeRequest(method, url, headers)
+        long size = length ?? -1
+        var expect = size < 0 || size >= HttpExpectBytes
+        if expect {
+            this.out.addAll("expect: 100-continue\r\n".asBytes())
+        }
         this.writeBegin(length)
+        if expect {
+            try await this.sendOutAsync(token)
+            try await this.continueAsync(token)
+        }
         return Ok(true)
     }
 
@@ -379,7 +412,7 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
     public async Result<void, HttpClientError> endAsync(ref this, read CancellationToken token) {
         var cut = this.writeEnd()
         try await this.sendOutAsync(token)
-        if cut {
+        if cut && !this.sendBroke {
             return Error(this.fault(1, IoError.InvalidInput))
         }
         return Ok()
@@ -388,10 +421,60 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
     public Result<void, HttpClientError> end(ref this) {
         var cut = this.writeEnd()
         try this.sendOut()
-        if cut {
+        if cut && !this.sendBroke {
             return Error(this.fault(1, IoError.InvalidInput))
         }
         return Ok()
+    }
+
+    // Waits for the word of the remote on a body it was told to expect, its head sent (choice
+    // 3464): after `100 Continue`, or `HttpExpectWait` milliseconds of silence from a remote that
+    // does not know the header, the body goes, as curl's does; after a final answer, or the remote
+    // gone, it is not sent, and `receiveHeadAsync` reads the answer.
+    async Result<void, HttpClientError> continueAsync(ref this, read CancellationToken token) {
+        var wait = CancellationSource.linked(token)
+        wait.cancelAfter(HttpExpectWait)
+        while true {
+            if this.headStep() != 1 {
+                // A final answer, or a head that breaks HTTP, which `receiveHeadAsync` reads
+                // again from where it starts.
+                this.step = HttpClientStep.Waiting
+                this.headStop = 0
+                this.stopSending(IoError.ConnectionReset)
+                return Ok()
+            }
+            if this.continued {
+                return Ok()
+            }
+            this.roomForHead()
+            match await this.stream.readBytesAsync(ref this.block[this.filled..], wait.token()) {
+                Ok(n) => {
+                    if n == 0 {
+                        this.stopSending(IoError.ConnectionReset)
+                        return Ok()
+                    }
+                    this.filled += n
+                }
+                Error(Cancelled(_)) => {
+                    if token.isCancelled() {
+                        return Error(this.fault(3, IoError.InvalidData))
+                    }
+                    return Ok()
+                }
+                Error(e) => {
+                    this.stopSending(e)
+                    return Ok()
+                }
+            }
+        }
+    }
+
+    // Nothing more of the request is sent; the answer that came is read, and `io` is given when
+    // none did.
+    void stopSending(ref this, IoError io) {
+        this.sendBroke = true
+        this.sendBrokeIo = io
+        this.keep = false
     }
 
     // Whether another request may be sent: the answer before is read to its end, its body let go
@@ -478,6 +561,7 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
         this.at = 0
         this.marks.clear()
         this.interim = 0
+        this.continued = false
         this.parts = false
         this.wholeRead = false
         if this.whole.length() > HttpDirectBytes {
@@ -675,6 +759,9 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
     // The remote closed the connection within a head: before its first byte, as a remote does with
     // a connection it kept idle too long, the stream's `ConnectionReset`; after it, `Protocol`.
     HttpClientError cutHead(ref this) {
+        if this.sendBroke {
+            return this.fault(1, httpIoCopy(this.sendBrokeIo))
+        }
         if this.filled == 0 && this.interim == 0 {
             return this.fault(1, IoError.ConnectionReset)
         }
@@ -722,6 +809,9 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
                 return step
             }
             // An answer of 1xx, passed over.
+            if this.code == 100 {
+                this.continued = true
+            }
             this.interim += 1
             if this.interim > HttpClientMostInterim {
                 return 2
@@ -1319,10 +1409,17 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
                 }
                 return Error(this.fault(2, IoError.InvalidData))
             }
-            Error(e) => return Error(this.fault(1, e))
+            Error(e) => {
+                if this.sendBroke && this.headStop == 0 {
+                    return Error(this.fault(1, httpIoCopy(this.sendBrokeIo)))
+                }
+                return Error(this.fault(1, e))
+            }
         }
     }
 
+    // What a send gave. A failure of the stream leaves the answer to be read (`sendBroke`); a
+    // cancelled wait is `Cancelled` or `Timeout`, as for a read.
     Result<void, HttpClientError> sent(ref this, Result<void, IoError> result, read CancellationToken token) {
         match result {
             Ok => return Ok()
@@ -1332,12 +1429,18 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
                 }
                 return Error(this.fault(2, IoError.InvalidData))
             }
-            Error(e) => return Error(this.fault(1, e))
+            Error(e) => {
+                this.stopSending(e)
+                return Ok()
+            }
         }
     }
 
-    // Sends what waits, within `idleTimeout`.
+    // Sends what waits, within `idleTimeout`; nothing once a send broke.
     async Result<void, HttpClientError> sendOutAsync(ref this, read CancellationToken token) {
+        if this.sendBroke {
+            this.emptyOut()
+        }
         if this.out.length() == 0 {
             return Ok()
         }
@@ -1357,6 +1460,9 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
     }
 
     Result<void, HttpClientError> sendOut(ref this) {
+        if this.sendBroke {
+            this.emptyOut()
+        }
         if this.out.length() == 0 {
             return Ok()
         }
@@ -1367,6 +1473,10 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
 
     // What waits and then `part`, sent as pieces: `part` is not copied.
     async Result<void, HttpClientError> sendWithAsync(ref this, read byte[] part, read CancellationToken token) {
+        if this.sendBroke {
+            this.emptyOut()
+            return Ok()
+        }
         Result<void, IoError> result = Ok()
         if !token.canBeCancelled() {
             var mine = this.armed(this.options.idleTimeout)
@@ -1389,6 +1499,10 @@ public struct HttpClientConnection<S> : IReader, IAsyncReader, IClosable where S
     }
 
     Result<void, HttpClientError> sendWith(ref this, read byte[] part) {
+        if this.sendBroke {
+            this.emptyOut()
+            return Ok()
+        }
         var pieces = List<read byte[]>.withCapacity(2)
         pieces.add(this.out[..])
         pieces.add(part)
@@ -1444,6 +1558,11 @@ enum HttpAnswerBody : ICopyable, IEquatable {
     UntilClose
 }
 
+// The size from which a body, and a body of no length given, is sent only after the remote's
+// `100 Continue`, and how long a remote that does not answer it is waited for (choice 3464), as
+// curl's are.
+const nint HttpExpectBytes = 1048576
+const int HttpExpectWait = 1000
 // What is let go of of a body nobody read before the next request, at most (proposal 2).
 const nint HttpClientLetGo = 65536
 // The most answers of 1xx before a final one.
@@ -1457,7 +1576,7 @@ const long HttpClientMostChunk = 1152921504606846976
 // `HttpHeaders` keeps it.
 bool httpClientWrites(read string name) {
     match name {
-        "host" or "content-length" or "transfer-encoding" or "connection" or "upgrade" or "te" or "trailer" or "keep-alive" or "proxy-connection" => return true
+        "host" or "content-length" or "transfer-encoding" or "connection" or "expect" or "upgrade" or "te" or "trailer" or "keep-alive" or "proxy-connection" => return true
         _ => return false
     }
 }

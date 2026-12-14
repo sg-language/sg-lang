@@ -316,6 +316,13 @@ async Result<void, IoError> asking(int port, CancellationSource stop, Channel<st
     print($"past the server's limit: {try await readAll(ref past)}".toString())
     _ = free
 
+    // Past the limit by its length, from a client that waits for `100 Continue`: 413 comes before
+    // the body is sent, with no `100 Continue` before it (choice 3464).
+    var expected = try await send(port, $"POST /server HTTP/1.1\r\n{Close}expect: 100-continue\r\ncontent-length: 5000\r\n\r\n".toString())
+    print(await told.receiveAsync() ?? "")
+    print(await told.receiveAsync() ?? "")
+    print($"past the limit, waiting for 100 Continue: {try await readAll(ref expected)}".toString())
+
     // Past the limit, a client that goes on sending while it reads: the server closes its sending
     // side before it lets go of what comes (choice 3463), so the end of the answer comes while the
     // client still sends, not when the server closes 2 s later.

@@ -491,7 +491,7 @@ async Result<bool, HttpClientError> httpExchangeAsync(ref HttpClientConnection<H
 async Result<void, HttpClientError> httpStreamBodyAsync(ref HttpClientConnection<HttpStream> conn, ref IHttpBodyStream* reader, long? length, read CancellationToken token) {
     var buffer = byte[HttpStreamPiece](0)
     var left = length ?? -1
-    while left != 0 {
+    while left != 0 && !conn.sendBroke {
         var room = buffer.length()
         if left > 0 && left < room {
             room = (nint)left
@@ -507,6 +507,11 @@ async Result<void, HttpClientError> httpStreamBodyAsync(ref HttpClientConnection
         if left > 0 {
             left -= n
         }
+    }
+    if conn.sendBroke {
+        // The server answered before the body went, or stopped reading it: the rest of the
+        // stream is not read for nothing, and its answer is read next (choice 3464).
+        return await conn.endAsync(token)
     }
     if length is not null {
         // The stream is at the length: it must end there.

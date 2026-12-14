@@ -21,7 +21,8 @@
 // the target and every header are places in it (1767). The module keeps connections open (1.0
 // and 1.1), answers pipelined requests in order and sends their answers together (1777), gives a
 // body of `Content-Length` bytes or in chunks as a stream (choice 3461), sends `100 Continue` once
-// the body is read, lets go of a body nobody read before the next request, part by part, and
+// the body is read (a body whose length is past the limit is answered 413 before it is sent, choice
+// 3464), lets go of a body nobody read before the next request, part by part, and
 // answers what is malformed or too large itself, closing the connection (1776): a `Host` that is not `host[:port]` (1790), a target
 // that is not a path, a whole `http` URL or `*` for `OPTIONS` (1791), a request line longer than
 // it or the head may be (414, 1792, 3430), a head that mixes `\r\n` with a line feed alone and a
@@ -972,7 +973,10 @@ struct HttpReading {
             this.left = -1
         }
         this.came = this.filled - this.headStop
-        if !letGo && this.expectContinue && this.filled == this.headStop && writing.answer == HttpAnswerState.NotBegun {
+        // A body over the limit by its length is refused before the client sends it, as Kestrel's
+        // is (choice 3464).
+        var refused = this.bodyKind == HttpBodyKind.OfLength && this.over(this.bodyLength)
+        if !letGo && !refused && this.expectContinue && this.filled == this.headStop && writing.answer == HttpAnswerState.NotBegun {
             writing.out.addAll("HTTP/1.1 100 Continue\r\n\r\n".asBytes())
         }
         this.expectContinue = false
