@@ -62,6 +62,8 @@ public struct HttpClientOptions {
     // Milliseconds a connection is kept idle, and lives.
     public int idleTime = 90000
     public int lifetime = 300000
+    // The redirects followed for one call; 0 gives a redirect as it is answered.
+    public int maxRedirects = 10
     // The limits of each connection.
     public HttpClientConnectionOptions connection
     // The handlers, the first given the request first.
@@ -119,6 +121,7 @@ public struct HttpClient {
         httpAtLeast("maxConnectionsPerOrigin", options.maxConnectionsPerOrigin, 1)
         httpAtLeast("idleTime", options.idleTime, 1)
         httpAtLeast("lifetime", options.lifetime, 1)
+        httpAtLeast("maxRedirects", options.maxRedirects, 0)
         if options.tls.protocols.length() > 0 {
             panic("HttpClientOptions.tls.protocols is set: the client offers `http/1.1` itself")
         }
@@ -210,7 +213,12 @@ async Result<HttpAnswer, HttpClientError> httpSendAsync(shared HttpCore core, Ht
     }
     var first = NextHandler { core = core, at = 0, started = Instant.now() }
     match await first.sendAsync(ref request, limit.token()) {
-        Ok(answer) => return Ok(answer)
+        Ok(answer) => {
+            if answer.address is null {
+                answer.address = request.url.clone()
+            }
+            return Ok(answer)
+        }
         Error(Cancelled) => return Error(token.isCancelled() ? HttpClientError.Cancelled : HttpClientError.Timeout)
         Error(e) => return Error(e)
     }
@@ -233,8 +241,70 @@ public struct NextHandler {
         return await this.transportAsync(ref request, token)
     }
 
-    // The end of the chain: a connection of the pool, or a new one, carries the request.
+    // The end of the chain: carries the request, and follows the redirects of its answers (choices
+    // 3477 to 3482), so that the handlers see the first request and the last answer. 301, 302,
+    // 303, 307 and 308 are followed, each address checked as the first was; a redirect from
+    // `https` to `http`, one without `location`, and one that would send a streamed body again are
+    // given as they are answered. When the origin changes, the headers that carry who the caller
+    // is are dropped; 301 and 302 make a `POST` a `GET`, and 303 every method but `GET` and `HEAD`.
     async Result<HttpAnswer, HttpClientError> transportAsync(read this, ref HttpRequestMessage request, read CancellationToken token) {
+        var most = this.core.options.maxRedirects
+        var hops = 0
+        while true {
+            var answer = try await this.carryAsync(ref request, token)
+            var code = answer.status()
+            if most == 0 || (code != 301 && code != 302 && code != 303 && code != 307 && code != 308) {
+                return Ok(answer)
+            }
+            var location = (answer.headers().get("location") ?? "").clone()
+            if location.length() == 0 {
+                return Ok(answer)
+            }
+            Url? parsed = null
+            match Url.parse(location) {
+                Ok(url) => parsed = url
+                Error(_) => {}
+            }
+            if parsed is null {
+                _ = await answer.closeAsync()
+                return Error(HttpClientError.Protocol)
+            }
+            var next = request.url.resolve(parsed)
+            if request.url.scheme() == "https" && next.scheme() == "http" {
+                return Ok(answer)
+            }
+            var get = false
+            if code == 303 {
+                get = !(request.method is Get or Head)
+            } else if code == 301 || code == 302 {
+                get = request.method is Post
+            }
+            if !get && request.body is Stream(_, _) {
+                return Ok(answer)
+            }
+            hops += 1
+            if hops > most {
+                _ = await answer.closeAsync()
+                return Error(HttpClientError.TooManyRedirects)
+            }
+            _ = await answer.closeAsync()
+            if next.fragment().length() == 0 && request.url.fragment().length() > 0 {
+                next = httpWithFragment(next, request.url)
+            }
+            if next.origin() != request.url.origin() {
+                httpDropWho(ref request.headers)
+            }
+            if get {
+                request.method = HttpMethod.Get
+                request.body = HttpBody.None
+                httpDropContent(ref request.headers)
+            }
+            request.url = next
+        }
+    }
+
+    // A connection of the pool, or a new one, carries the request.
+    async Result<HttpAnswer, HttpClientError> carryAsync(read this, ref HttpRequestMessage request, read CancellationToken token) {
         var options = read this.core.options
         if !request.url.isAbsolute() {
             panic($"a handler gave the relative address `{request.url}`: `base.resolve(url)` makes one absolute")
@@ -250,7 +320,7 @@ public struct NextHandler {
             var held = idle
             var taken = false
             match await httpExchangeAsync(ref held.conn, ref request, ref taken, token) {
-                Ok(true) => return Ok(this.answer(held, origin))
+                Ok(true) => return Ok(this.answer(held, origin, request.url))
                 Ok(false) => {}
                 Error(e) => {
                     var before = e is Io(_) && held.conn.filled == 0 && held.conn.interim == 0
@@ -270,7 +340,7 @@ public struct NextHandler {
                 var fresh = HttpIdle { conn = HttpClientConnection(stream, options.connection), since = now, born = now, gone = gone }
                 var taken = false
                 match await httpExchangeAsync(ref fresh.conn, ref request, ref taken, token) {
-                    Ok(true) => return Ok(this.answer(fresh, origin))
+                    Ok(true) => return Ok(this.answer(fresh, origin, request.url))
                     Ok(false) => {
                         _ = await fresh.conn.closeAsync()
                         this.core.release(origin)
@@ -291,7 +361,7 @@ public struct NextHandler {
     }
 
     // The answer whose head `conn` holds, its headers copied.
-    HttpAnswer answer(read this, HttpIdle held, string origin) {
+    HttpAnswer answer(read this, HttpIdle held, string origin, read Url url) {
         var head = held.conn.answer()
         var headers = HttpHeaders()
         for i in 0..head.headerCount() {
@@ -299,7 +369,7 @@ public struct NextHandler {
             headers.values.add(httpText(head.headerValue(i)).clone())
         }
         return HttpAnswer {
-            code = head.status(), fields = headers, held = held, core = share this.core, origin = origin, memory = List<byte>(), at = 0,
+            code = head.status(), fields = headers, address = url.clone(), held = held, core = share this.core, origin = origin, memory = List<byte>(), at = 0,
             started = this.started, timeout = this.core.options.timeout
         }
     }
@@ -419,6 +489,37 @@ public struct NextHandler {
 
 // Milliseconds between the tries of Happy Eyeballs.
 const int HttpEyeballs = 250
+
+// Takes away the headers that say who the caller is, when a redirect leaves the origin (choice
+// 3480): a token or a cookie given for one host is not sent to another.
+void httpDropWho(ref HttpHeaders headers) {
+    _ = headers.remove("authorization")
+    _ = headers.remove("proxy-authorization")
+    _ = headers.remove("cookie")
+    _ = headers.remove("cookie2")
+}
+
+// `next` with the fragment of `from`, which a redirect keeps when its address has none (RFC 9110,
+// 10.2.2).
+Url httpWithFragment(read Url next, read Url from) {
+    match Url.parse($"{next}#{from.fragment()}".toString()) {
+        Ok(url) => return url
+        Error(_) => return next.clone()
+    }
+}
+
+// Takes away the headers that describe a body, when a redirect sends the request without one.
+void httpDropContent(ref HttpHeaders headers) {
+    var names = List<string>()
+    for i in 0..headers.count() {
+        if headers.name(i).startsWith("content-") {
+            names.add(headers.name(i).clone())
+        }
+    }
+    for name in names {
+        _ = headers.remove(name)
+    }
+}
 
 union HttpTry {
     // A stream connected, with the source the loop of the network cancels when the server closes
@@ -749,6 +850,9 @@ bool httpGone(read HttpIdle held) {
 public struct HttpAnswer : IReader, IAsyncReader, IClosable {
     int code
     HttpHeaders fields
+    // The address that answered, after the redirects; `null` for an answer made in memory until
+    // the client gives it.
+    Url? address
     // The connection, while the body is read from it; `null` for an answer made in memory.
     HttpIdle? held
     shared HttpCore? core
@@ -765,7 +869,7 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
             panic($"a status of HTTP has three digits, not {status}")
         }
         return HttpAnswer {
-            code = status, fields = headers, held = null, core = null, origin = "", memory = body, at = 0, started = Instant.now(), timeout = 0
+            code = status, fields = headers, address = null, held = null, core = null, origin = "", memory = body, at = 0, started = Instant.now(), timeout = 0
         }
     }
 
@@ -777,6 +881,17 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
     // The headers, their names in lower case.
     public read HttpHeaders headers(read this) from this {
         return this.fields
+    }
+
+    // The address that answered: the request's, or where its redirects led (choice 3482). A panic
+    // for an answer made in memory that a handler reads before the client gives it on, which is
+    // when it takes the request's address.
+    public read Url url(read this) from this {
+        var address = read this.address
+        if address is null {
+            panic("an answer made in memory has its address once the client gives it")
+        }
+        return address
     }
 
     // Bytes of the body, as `IAsyncReader` reads them; 0 at its end.

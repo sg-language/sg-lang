@@ -1382,3 +1382,9 @@ The depot's `/stats` says what each server refused and aborted, SG's through `ct
 its server counts ([choice 3475](../../design/decisions/2026-12-14.md#what-a-server-counts-a-run-of-hours-and-the-stop));
 `check.py --soak` runs a server for hours under the scenario, held to its descriptors and its memory, SG's under the
 sanitizers too, and `--stop` sends SIGTERM while 5,000 requests are in flight, each answered whole by the three.
+
+`HttpClient` follows redirects ([choices 3477 to 3482](../../design/decisions/2026-12-14.md#the-redirects-of-the-client)):
+301, 302, 303, 307 and 308, at the end of its chain of handlers, up to `maxRedirects` (10, then `TooManyRedirects`),
+each address checked against its policy and its hosts; the headers that say who the caller is are dropped when the
+origin changes, a `POST` becomes a `GET` on 301, 302 and 303, never from `https` to `http`, and `answer.url()` says
+where the answer came from.

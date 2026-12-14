@@ -65,6 +65,8 @@ public open union HttpClientError : IFormattable {
     Refused
     // The body is not the value of JSON asked for, or the value is not written as JSON.
     Json(JsonError error)
+    // The answers redirected the request more times than `maxRedirects`.
+    TooManyRedirects
 
     // What went wrong, in words: `the remote broke HTTP`.
     public void format(read this, ref Formatter f) {
@@ -80,6 +82,7 @@ public open union HttpClientError : IFormattable {
             Refused => f.write("the client may not reach that address")
             Json(e) => f.write($"the body is not the value asked for: {e}")
             Tls(e) => f.write($"TLS failed: {e}")
+            TooManyRedirects => f.write("the request was redirected too many times")
         }
     }
 }

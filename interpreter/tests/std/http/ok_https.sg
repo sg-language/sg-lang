@@ -433,8 +433,9 @@ struct Counts {
 }
 
 // `/n` says the connection, the request and what the client offered; `/bye` answers with a length
-// and leaves without `CloseNotify`; `/cut` and `/notified` answer with a body the end of the
-// connection ends, the first without `CloseNotify`, the second with it.
+// and leaves without `CloseNotify`; `/down` redirects to `http`, which is not followed; `/cut` and
+// `/notified` answer with a body the end of the connection ends, the first without `CloseNotify`,
+// the second with it.
 async Result<void, IoError> serve(TcpStream tcp, int number, HashMap<string, string> pems) {
     var stream = try await accept(tcp, pems, false)
     var offered = stream.offered.clone()
@@ -450,6 +451,10 @@ async Result<void, IoError> serve(TcpStream tcp, int number, HashMap<string, str
         } else if target == "/bye" {
             try await conn.respondAsync(200, "text/plain", "bye".asBytes())
             break
+        } else if target == "/down" {
+            // A redirect to `http`, which the client does not follow (choice 3479).
+            try conn.addHeader("location", "http://127.0.0.1:1/n")
+            try await conn.respondAsync(302, "text/plain", "moved down".asBytes())
         } else {
             try await conn.respondAsync(404, "text/plain", "no such page".asBytes())
         }
@@ -578,6 +583,9 @@ async Result<void, IoError> main() {
     print("A connection is used again, `http/1.1` offered alone:")
     await get(api, base, "/n", token)
     await get(api, base, "/n", token)
+
+    print("A redirect from https to http is given as it is answered:")
+    await get(api, base, "/down", token)
 
     print("A body of a length, then the server leaves without CloseNotify; the idle connection is let go:")
     await get(api, base, "/bye", token)

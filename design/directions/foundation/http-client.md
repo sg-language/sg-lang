@@ -20,7 +20,8 @@ async call, an answer read strictly. The client of a pool was gone over and buil
 ([choices 3414 to 3418](../../decisions/2026-12-13.md#the-client-of-a-pool)): `new shared HttpClient(options)`,
 `HttpRequestMessage(method, url)` and an `HttpAnswer` that is a stream, `IConnector` given an address the policy
 checked, a connection of the pool tried again once for a request that may be repeated, and twins; a handler takes
-the token too. The other proposals stand as written.*
+the token too. The redirects of proposal 10 were gone over and built on 14 December 2026 ([choices 3477 to
+3482](../../decisions/2026-12-14.md#the-redirects-of-the-client)). The other proposals stand as written.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The client](#the-client) · [Addresses](#addresses) ·
@@ -175,7 +176,13 @@ open: a bound on connections and on their life, a time on every call, and trying
 10. **Followed up to 10, as Go's,** and only from `https` to `https` or from `http` to either. `authorization`,
     `cookie` and `proxy-authorization` are dropped when the origin changes; 301, 302 and 303 turn a `POST` into a
     `GET`, as browsers do, and 307 and 308 send the method and body again when the body is held. Every address of
-    the way is checked as the first is (proposal 11).
+    the way is checked as the first is (proposal 11). *Built on 14 December 2026 ([choices 3477 to
+    3482](../../decisions/2026-12-14.md#the-redirects-of-the-client)), before the slices after it: at the end of the
+    chain, as .NET's, so that the handlers see the first request and the last answer; `maxRedirects = 10`;
+    `cookie2` dropped too, and the origin is the scheme, the host and the port, with no exception for a subdomain;
+    301 and 302 change a `POST` alone, 303 every method but `GET` and `HEAD`; a redirect to `http`, one without
+    `location` and one that would send a streamed body again are given as answered; `answer.url()` says where the
+    answer came from.*
 
 ## Reaching only what may be reached
 
@@ -220,7 +227,8 @@ open: a bound on connections and on their life, a time on every call, and trying
     6's `HttpError` gains `Client(HttpClientError)`, a 502 by default and nothing of it in the answer. *Built with
     the connection ([choice 3411](../../decisions/2026-12-12.md#the-connection-of-a-client)) with `Io(IoError)`, the
     stream failing after it was connected, and `Header(name)`, a header the connection writes itself given with a
-    request; the others come with the pull requests that give rise to them.*
+    request; the others come with the pull requests that give rise to them. `TooManyRedirects` came with the
+    redirects (choice 3478).*
 
 ## Not taken
 
@@ -267,7 +275,8 @@ an answer an `IAsyncReader`. A header is checked on every path.
    3422](../../decisions/2026-12-13.md#the-client-over-https)): `std` opens TLS over the stream connected, a
    connector's too; a close without `close_notify` is an error only where the close ends the body.
 3. **The chain of handlers** and the set of resilience.
-4. **Redirects, decompression,** proxies.
+4. **Redirects, decompression,** proxies. The redirects are built, first of these ([choices 3477 to
+   3482](../../decisions/2026-12-14.md#the-redirects-of-the-client)).
 5. **HTTP/2,** with [part 15](http2.md).
 
 Each slice is tested interpreted and compiled, under the sanitizers, against the server of part 5 and against

@@ -141,6 +141,10 @@ model, the client that attacks, the server that attacks with the pairs over HTTP
 counts and the stop are built ([choices 3466 to 3471](../../decisions/2026-12-14.md#the-server-that-attacks-the-clients),
 [3475](../../decisions/2026-12-14.md#what-a-server-counts-a-run-of-hours-and-the-stop)).
 
+After the trial come, in this order ([choice 3476](../../decisions/2026-12-14.md#the-redirects-of-the-client)): the
+client's redirects, built ([choices 3477 to 3482](../../decisions/2026-12-14.md#the-redirects-of-the-client)); a form
+and parts sent by the client; compression over HTTP; the server of TLS; HTTP/2.
+
 The other parts, and the other slices of these four, come after the preview in the order of the table. Until the
 preview the language gains a feature only when any program can use it; one that would serve `std` alone is done
 without (3306, as [3392](../../decisions/2026-12-12.md#a-template-made-at-once) reads it). Of [what the pages ask of

@@ -863,6 +863,7 @@ async Result<string, HttpClientError> status(Roots ours, CancellationToken token
 | `int connectTimeout` | 10000 | Milliseconds to look a host up and connect |
 | `int maxConnectionsPerOrigin` | 100 | The most connections of one origin, in use and idle |
 | `int idleTime`, `int lifetime` | 90000, 300000 | Milliseconds a connection is kept idle, and lives |
+| `int maxRedirects` | 10 | The redirects followed for one call; 0 gives a redirect as it is answered |
 | `HttpClientConnectionOptions connection` | the defaults | The limits of each connection |
 | `List<IHttpClientHandler*> handlers` | empty | The handlers, the first given the request first |
 | `IConnector*? connector` | `null` | A program's own way of connecting, in place of TCP |
@@ -965,6 +966,35 @@ line 2
 
 ```
 
+## Redirects
+
+The client follows an answer of 301, 302, 303, 307 or 308 to the address its `location` names, relative ones
+resolved against the address that answered, up to `maxRedirects` times in one call; one more is
+`TooManyRedirects`, and a `location` that is not an address is `Protocol`. Each address is checked as the first
+is, against `addresses` and `hosts`, and the whole way is within `timeout`. The handlers see the first request
+and the last answer, and `answer.url()` says where the answer came from.
+
+- **The method.** 301 and 302 make a `POST` a `GET`, and 303 every method but `GET` and `HEAD`; the body is then
+  dropped, with every `content-` header. 307 and 308, and 301 and 302 of another method, send the method and the
+  body again.
+- **Who the caller is.** When the scheme, the host or the port changes, `authorization`, `proxy-authorization`,
+  `cookie` and `cookie2` are dropped, and not given back on a later step. The other headers go on; no `referer`
+  is added.
+- **Given as answered.** A redirect from `https` to `http`, one with no `location`, and one that would send a
+  body of `HttpBody.Stream` again are not followed: the call gives the 3xx answer itself. So does any redirect when
+  `maxRedirects` is 0.
+- **The fragment.** An address with a fragment keeps it when `location` names none.
+
+```sg
+async Result<void, HttpClientError> moved(Url old, CancellationToken token) {
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.PublicOnly })
+    var answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, old), token)
+    print($"{answer.status()} from {answer.url()}")
+    _ = await answer.closeAsync()
+    return Ok()
+}
+```
+
 ## `HttpAnswer`
 
 The answer to a request, an `IAsyncReader` and an `IReader` of its body, and an `IClosable`: what holds one reads
@@ -975,6 +1005,7 @@ with what is left of its body read within 2 s and 64 KB; otherwise the connectio
 |---|---|
 | `HttpAnswer(int status, HttpHeaders headers, List<byte> body)` | An answer made in memory, as a handler or a test gives one |
 | `int status(read this)` | The status: 200, 404 |
+| `read Url url(read this)` | The address that answered, after the redirects; a panic for an answer made in memory before the client gives it on, when it takes the request's address |
 | `read HttpHeaders headers(read this)` | The headers, their names in lower case; a value that is not UTF-8 is empty |
 | `readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token)`, `readBytes` | The body as a stream; 0 at its end |
 | `async Result<List<byte>, HttpClientError> readAllBytesAsync(this, read CancellationToken token)`, `readAllBytes(this)` | The whole body, up to the connection's `maxBodyBytes` (`TooLarge` past it) |
@@ -1167,7 +1198,8 @@ remote broke HTTP; `Header(string name)`, a header the connection writes itself 
 `Connect(IoError error)`, a host the client could not connect to (`HostNotFound` for a name with no address);
 `Status(int status)`, an answer that is not 2xx where a value was asked for; `Refused`, an address the policy or
 the list of hosts does not let the client reach, without saying which; `Json(JsonError error)`, a body that is not
-the value asked for; `Tls(TlsError error)`, a handshake of TLS that failed, its certificate not taken among them.
+the value asked for; `Tls(TlsError error)`, a handshake of TLS that failed, its certificate not taken among them;
+`TooManyRedirects`, more redirects than `maxRedirects`.
 `HttpClient` gives `Timeout` when the time of a call or of connecting is gone. More kinds
 come, so a `match` ends in `_`. `print` writes it in words.
 
@@ -1276,6 +1308,6 @@ writes the token.
 
 ## Not here yet
 
-For the client: tickets of TLS and a certificate of the client, trying again, redirects,
+For the client: tickets of TLS and a certificate of the client, trying again,
 decompression, and a form or parts sent. For the server: HTTP/2 and TLS, `sendfile`, compression, cookies, a form
 read into a struct, a router, and WebSocket.

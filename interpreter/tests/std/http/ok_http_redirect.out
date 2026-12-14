@@ -1,0 +1,44 @@
+each status of a redirect, with a GET:
+  GET /s/301: 200 from /show, location -, "one GET /show, a body of 0 bytes"
+  GET /s/302: 200 from /show, location -, "one GET /show, a body of 0 bytes"
+  GET /s/303: 200 from /show, location -, "one GET /show, a body of 0 bytes"
+  GET /s/307: 200 from /show, location -, "one GET /show, a body of 0 bytes"
+  GET /s/308: 200 from /show, location -, "one GET /show, a body of 0 bytes"
+with a POST and its body: 301 and 302 make it a GET, 303 too, 307 and 308 send it again:
+  POST /s/301: 200 from /show, location -, "one GET /show, a body of 0 bytes"
+  POST /s/302: 200 from /show, location -, "one GET /show, a body of 0 bytes"
+  POST /s/303: 200 from /show, location -, "one GET /show, a body of 0 bytes"
+  POST /s/307: 200 from /show, location -, "one POST /show, a body of 5 bytes, content-type=text/plain"
+  POST /s/308: 200 from /show, location -, "one POST /show, a body of 5 bytes, content-type=text/plain"
+with a PUT: 303 alone makes it a GET:
+  PUT /s/301: 200 from /show, location -, "one PUT /show, a body of 5 bytes, content-type=text/plain"
+  PUT /s/302: 200 from /show, location -, "one PUT /show, a body of 5 bytes, content-type=text/plain"
+  PUT /s/303: 200 from /show, location -, "one GET /show, a body of 0 bytes"
+a HEAD stays a HEAD after 303:
+  HEAD /s/303: 200 from /show
+a chain of ten, a relative location, and the fragment kept:
+  GET /to/9: 200 from /show, location -, "one GET /show, a body of 0 bytes"
+  GET /a/b/relative: 200 from /a/show?x=1, location -, "one GET /a/show?x=1, a body of 0 bytes"
+  GET /s/302: 200 from /show#top, location -, "one GET /show, a body of 0 bytes"
+who the caller is, within the origin and out of it:
+  GET /s/302: 200 from /show, location -, "one GET /show, a body of 0 bytes, authorization=Bearer t0ken, cookie=a=1, x-kept=yes"
+  POST /away/302: 200 from /show, location -, "two GET /show, a body of 0 bytes, x-kept=yes"
+  POST /away/307: 200 from /show, location -, "two POST /show, a body of 5 bytes, content-type=text/plain, x-kept=yes"
+what is not followed:
+  GET /loop: the request was redirected too many times
+  GET /to/10: the request was redirected too many times
+  GET /nowhere: 302 from /nowhere, location -, "moved, but not said where"
+  GET /broken: the remote broke HTTP
+  POST /s/302: 200 from /show, location -, "one GET /show, a body of 0 bytes"
+  POST /s/307: 307 from /s/307, location /show, "moved"
+  GET /s/302: 302 from /s/302, location /show, "moved"
+  GET /to/2: 200 from /show, location -, "one GET /show, a body of 0 bytes"
+  GET /to/3: the request was redirected too many times
+every address checked as the first:
+  GET /away/302: 200 from /show, location -, "two GET /show, a body of 0 bytes"
+  GET /named: the client may not reach that address
+the handlers see the first request and the last answer:
+  the handler sends GET /to/2
+  the handler gets 200 from /show
+  GET /to/2: 200 from /show, location -, "one GET /show, a body of 0 bytes"
+7 connections in all

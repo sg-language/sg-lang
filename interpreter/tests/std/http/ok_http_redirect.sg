@@ -1,0 +1,264 @@
+// The redirects `HttpClient` follows (choices 3477 to 3482), against two servers of `std.http`
+// over TCP, two origins: 301, 302, 303, 307 and 308, each with what it does to the method and the
+// body; a relative `location`; the headers that say who the caller is kept within the origin and
+// dropped when it changes; the fragment kept; the limit of `maxRedirects` and `0`; a redirect with
+// no `location` or a broken one; a streamed body not sent again; every address checked as the
+// first; the handlers seeing the first request and the last answer; `answer.url()`.
+
+struct Counts {
+    int connections
+}
+
+async Result<void, IoError> serve(TcpStream stream, string name, string other) {
+    var conn = HttpConnection(stream)
+    while try await conn.receiveHeadAsync() {
+        var method = $"{conn.request().method()}".toString()
+        var target = conn.request().target().clone()
+        var who = List<string>()
+        for header in (List<string> { "authorization", "cookie", "content-type", "x-kept" }) {
+            var value = conn.request().header(header)
+            if value is not null {
+                who.add($"{header}={string.fromUtf8(value) ?? "?"}".toString())
+            }
+        }
+        var body = List<byte>()
+        _ = try await receiveWhole(ref conn, ref body)
+        if target.startsWith("/to/") {
+            var left = int.parse(target["/to/".length()..]) ?? 0
+            var next = left > 0 ? $"/to/{left - 1}".toString() : "/show"
+            try conn.addHeader("location", next)
+            try await conn.respondAsync(302, "text/plain", "moved".asBytes())
+        } else if target.startsWith("/s/") {
+            // `/s/307` answers 307 to `/show`.
+            try conn.addHeader("location", "/show")
+            try await conn.respondAsync(int.parse(target["/s/".length()..]) ?? 500, "text/plain", "moved".asBytes())
+        } else if target.startsWith("/away/") {
+            try conn.addHeader("location", $"{other}/show".toString())
+            try await conn.respondAsync(int.parse(target["/away/".length()..]) ?? 500, "text/plain", "moved".asBytes())
+        } else if target == "/a/b/relative" {
+            try conn.addHeader("location", "../show?x=1")
+            try await conn.respondAsync(302, "text/plain", "moved".asBytes())
+        } else if target == "/a/show?x=1" || target == "/show" {
+            var said = $"{name} {method} {target}, a body of {body.length()} bytes".toString()
+            for one in who {
+                said.write($", {one}")
+            }
+            try await conn.respondAsync(200, "text/plain", said.asBytes())
+        } else if target == "/loop" {
+            try conn.addHeader("location", "/loop")
+            try await conn.respondAsync(302, "text/plain", "moved".asBytes())
+        } else if target == "/nowhere" {
+            try await conn.respondAsync(302, "text/plain", "moved, but not said where".asBytes())
+        } else if target == "/broken" {
+            try conn.addHeader("location", "http://exa mple.com/")
+            try await conn.respondAsync(302, "text/plain", "moved".asBytes())
+        } else if target == "/named" {
+            try conn.addHeader("location", $"{other}/show".toString().replaceAll("127.0.0.1", "localhost"))
+            try await conn.respondAsync(302, "text/plain", "moved".asBytes())
+        } else {
+            try await conn.respondAsync(404, "text/plain", "no such page".asBytes())
+        }
+    }
+    try await conn.closeAsync()
+    return Ok()
+}
+
+async Result<void, IoError> serveAll(TcpListener listener, string name, string other, shared locked Counts counts, CancellationToken stop) {
+    var tasks = List<Task<Result<void, IoError>>>()
+    while true {
+        match await listener.acceptAsync(stop) {
+            Ok(stream) => {
+                lock counts as c {
+                    c.connections += 1
+                }
+                tasks.add(serve(stream, name.clone(), other.clone()))
+            }
+            Error(_) => break
+        }
+    }
+    while tasks.length() > 0 {
+        _ = await Task.whenAny(ref tasks)
+    }
+    return Ok()
+}
+
+Url at(read string base, read string path) {
+    return Url.parse($"{base}{path}".toString()) ?? panic("not an address")
+}
+
+int connections(read shared locked Counts counts) {
+    var n = 0
+    lock counts as c {
+        n = c.connections
+    }
+    return n
+}
+
+// Sends the request and says where it ended and what was answered.
+async void show(read HttpClient api, HttpRequestMessage request, read CancellationToken token) {
+    var asked = $"{request.method} {request.url.target()}".toString()
+    match await api.sendAsync(request, token) {
+        Ok(answer) => {
+            var status = answer.status()
+            var url = answer.url().clone()
+            var location = (answer.headers().get("location") ?? "-").clone()
+            match await answer.readAllTextAsync(token) {
+                Ok(text) => print($"  {asked}: {status} from {url.target()}{(url.fragment().length() > 0 ? "#" : "")}{url.fragment()}, location {location}, \"{text}\"")
+                Error(e) => print($"  {asked}: {status}, the body failed: {e}")
+            }
+        }
+        Error(e) => print($"  {asked}: {e}")
+    }
+}
+
+HttpRequestMessage bodied(HttpMethod method, Url url) {
+    var request = HttpRequestMessage(method, url)
+    _ = request.headers.add("content-type", "text/plain")
+    var bytes = List<byte>()
+    bytes.addAll("five!".asBytes())
+    request.body = HttpBody.Bytes(bytes)
+    return request
+}
+
+// Gives `total` bytes of `s`.
+struct Esses : IHttpBodyStream {
+    nint left
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        var n = buffer.length().min(this.left)
+        for i in 0..n {
+            buffer[i] = 's'
+        }
+        this.left -= n
+        return Ok(n)
+    }
+}
+
+// Says the request it is given and the status it gets back.
+struct Watch : IHttpClientHandler {
+    public async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next, read CancellationToken token) {
+        print($"  the handler sends {request.method} {request.url.target()}")
+        var answer = try await next.sendAsync(ref request, token)
+        print($"  the handler gets {answer.status()} from {answer.url().target()}")
+        return Ok(answer)
+    }
+}
+
+async Result<void, HttpClientError> talk(read string one, read string two, read shared locked Counts counts) {
+    var none = CancellationToken.None
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })
+
+    print("each status of a redirect, with a GET:")
+    for status in (List<int> { 301, 302, 303, 307, 308 }) {
+        await show(api, HttpRequestMessage(HttpMethod.Get, at(one, $"/s/{status}".toString())), none)
+    }
+    print("with a POST and its body: 301 and 302 make it a GET, 303 too, 307 and 308 send it again:")
+    for status in (List<int> { 301, 302, 303, 307, 308 }) {
+        await show(api, bodied(HttpMethod.Post, at(one, $"/s/{status}".toString())), none)
+    }
+    print("with a PUT: 303 alone makes it a GET:")
+    for status in (List<int> { 301, 302, 303 }) {
+        await show(api, bodied(HttpMethod.Put, at(one, $"/s/{status}".toString())), none)
+    }
+    print("a HEAD stays a HEAD after 303:")
+    match await api.sendAsync(HttpRequestMessage(HttpMethod.Head, at(one, "/s/303")), none) {
+        Ok(answer) => {
+            print($"  HEAD /s/303: {answer.status()} from {answer.url().target()}")
+            _ = await answer.closeAsync()
+        }
+        Error(e) => print($"  HEAD /s/303: {e}")
+    }
+
+    print("a chain of ten, a relative location, and the fragment kept:")
+    await show(api, HttpRequestMessage(HttpMethod.Get, at(one, "/to/9")), none)
+    await show(api, HttpRequestMessage(HttpMethod.Get, at(one, "/a/b/relative")), none)
+    await show(api, HttpRequestMessage(HttpMethod.Get, at(one, "/s/302#top")), none)
+
+    print("who the caller is, within the origin and out of it:")
+    var told = HttpRequestMessage(HttpMethod.Get, at(one, "/s/302"))
+    _ = told.headers.add("authorization", "Bearer t0ken")
+    _ = told.headers.add("cookie", "a=1")
+    _ = told.headers.add("x-kept", "yes")
+    await show(api, told, none)
+    for status in (List<int> { 302, 307 }) {
+        var away = bodied(HttpMethod.Post, at(one, $"/away/{status}".toString()))
+        _ = away.headers.add("authorization", "Bearer t0ken")
+        _ = away.headers.add("cookie", "a=1")
+        _ = away.headers.add("x-kept", "yes")
+        await show(api, away, none)
+    }
+
+    print("what is not followed:")
+    await show(api, HttpRequestMessage(HttpMethod.Get, at(one, "/loop")), none)
+    await show(api, HttpRequestMessage(HttpMethod.Get, at(one, "/to/10")), none)
+    await show(api, HttpRequestMessage(HttpMethod.Get, at(one, "/nowhere")), none)
+    await show(api, HttpRequestMessage(HttpMethod.Get, at(one, "/broken")), none)
+    for status in (List<int> { 302, 307 }) {
+        var streamed = HttpRequestMessage(HttpMethod.Post, at(one, $"/s/{status}".toString()))
+        streamed.body = HttpBody.Stream(new Esses { left = 3000 }, 3000)
+        await show(api, streamed, none)
+    }
+    var still = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, maxRedirects = 0 })
+    await show(still, HttpRequestMessage(HttpMethod.Get, at(one, "/s/302")), none)
+    var three = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, maxRedirects = 3 })
+    await show(three, HttpRequestMessage(HttpMethod.Get, at(one, "/to/2")), none)
+    await show(three, HttpRequestMessage(HttpMethod.Get, at(one, "/to/3")), none)
+
+    print("every address checked as the first:")
+    var listed = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, hosts = HashSet<string> { "127.0.0.1" } })
+    await show(listed, HttpRequestMessage(HttpMethod.Get, at(one, "/away/302")), none)
+    await show(listed, HttpRequestMessage(HttpMethod.Get, at(one, "/named")), none)
+
+    print("the handlers see the first request and the last answer:")
+    var chain = List<IHttpClientHandler*>()
+    chain.add(new Watch {})
+    var watched = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, handlers = chain })
+    await show(watched, HttpRequestMessage(HttpMethod.Get, at(one, "/to/2")), none)
+
+    print($"{connections(counts)} connections in all")
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var first = try TcpListener.bind("127.0.0.1:0")
+    var second = try TcpListener.bind("127.0.0.1:0")
+    var one = $"http://127.0.0.1:{first.port()}".toString()
+    var two = $"http://127.0.0.1:{second.port()}".toString()
+    var counts = new shared locked Counts { connections = 0 }
+    var stop = CancellationSource()
+    var servers = List<Task<Result<void, IoError>>>()
+    servers.add(serveAll(first, "one", two.clone(), share counts, stop.token()))
+    servers.add(serveAll(second, "two", one.clone(), share counts, stop.token()))
+    match await talk(one, two, counts) {
+        Ok => {}
+        Error(e) => print($"the client failed: {e}")
+    }
+    stop.cancel()
+    while servers.length() > 0 {
+        _ = await Task.whenAny(ref servers)
+    }
+    return Ok()
+}
+
+// The whole body into `body`, read from the stream: `false` when a limit or the client closed the
+// connection.
+async Result<bool, IoError> receiveWhole<S>(ref HttpConnection<S> conn, ref List<byte> body) where S : IStream {
+    var reader = conn.bodyReader()
+    var buffer = byte[4096](0)
+    while true {
+        match await reader.readBytesAsync(ref buffer[..]) {
+            Ok(n) => {
+                if n == 0 {
+                    return Ok(true)
+                }
+                body.addAll(buffer[0..n])
+            }
+            Error(e) => {
+                if e == IoError.TooLong || e == IoError.InvalidData || e == IoError.ConnectionReset || e is Cancelled(_) {
+                    return Ok(false)
+                }
+                return Error(e)
+            }
+        }
+    }
+}
