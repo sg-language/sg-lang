@@ -5,12 +5,12 @@ edition = "2024"
 publish = false
 
 # axum, the server most Rust services are written with, over hyper and tokio, and reqwest, their client
-# (choice 3450); TLS and compression are left out, as the trial speaks plain HTTP/1.1.
+# (choice 3450); reqwest's TLS is rustls, for HTTPS through the front (3467); compression is left out.
 [dependencies]
 axum = { version = "0.8", features = ["multipart"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "time", "signal", "sync", "io-util"] }
 tokio-util = { version = "0.7", features = ["io"] }
-reqwest = { version = "0.12", default-features = false, features = ["stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls"] }
 futures-util = "0.3"
 http-body-util = "0.1"
 bytes = "1"

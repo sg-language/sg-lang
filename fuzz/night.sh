@@ -9,7 +9,9 @@
 # how many are new: read them in /data/artifacts/<target> (or compiled-<module>). A finding stays in
 # the volume, not in the repository, until it is fixed (`README.md`). A night of all the targets
 # ends with the attack on `depot` (`trials/depot/check.py --attack`, choice 3458) on the servers in SG,
-# Go and Rust, each with the limits it has by default, when Go and Python are there.
+# Go and Rust, each with the limits it has by default, and the server that attacks its clients
+# (`--hostile`, choice 3466) on the clients in SG, compiled and interpreted, Go and Rust, when Go and
+# Python are there.
 set -uo pipefail
 total=${1:?the seconds for all the targets}
 shift
@@ -61,4 +63,8 @@ if [ "$named" -eq 0 ] && command -v go >/dev/null && command -v python3 >/dev/nu
   timeout 3600 python3 trials/depot/check.py --attack >> "$logs/depot-attack.log" 2>&1
   code=$?
   echo "$(date -u +%FT%TZ) the attack on depot ended with $code: $(grep -E 'stood the attack|wrong$' "$logs/depot-attack.log" | tr '\n' ' '); its table is in $logs/depot-attack.log"
+  echo "$(date -u +%FT%TZ) the server that attacks the clients of depot"
+  timeout 1800 python3 trials/depot/check.py --hostile --clients sg,sg-i,go,rust > "$logs/depot-hostile.log" 2>&1
+  code=$?
+  echo "$(date -u +%FT%TZ) the server that attacks the clients ended with $code: $(grep -E 'met the hostile server|wrong$' "$logs/depot-hostile.log" | tr '\n' ' '); its table is in $logs/depot-hostile.log"
 fi

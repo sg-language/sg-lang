@@ -2,17 +2,20 @@
 // a goroutine for each session of the scenario, its requests one after another, each body read
 // from its pieces as it is sent; what came back is written for ../../check.py to hold to its model.
 //
-//	client PORT SCENARIO OUT
+//	client BASE SCENARIO OUT [--ca FILE]
 package main
 
 import (
 	"bytes"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -80,7 +83,11 @@ func sent(list []piece) string {
 	return fmt.Sprintf("%s.%d", hex.EncodeToString(hash.Sum(nil)), n)
 }
 
+// words is an error on one line, without the address net/http names.
 func words(err error) string {
+	if e, ok := err.(*url.Error); ok {
+		err = e.Err
+	}
 	return strings.NewReplacer("\t", " ", "\n", " ").Replace(err.Error())
 }
 
@@ -92,7 +99,11 @@ func ask(client *http.Client, base string, session, index int, r request) string
 		wasSent = sent(r.pieces)
 		body = &pieces{list: r.pieces}
 	}
-	req, err := http.NewRequest(r.method, base+r.target, body)
+	address := base + r.target
+	if strings.HasPrefix(r.target, "http") {
+		address = r.target
+	}
+	req, err := http.NewRequest(r.method, address, body)
 	if err != nil {
 		return line + "E\t" + words(err) + "\t-\t" + wasSent + "\n"
 	}
@@ -198,9 +209,23 @@ func readScenario(text string) [][]request {
 }
 
 func main() {
-	if len(os.Args) != 4 {
-		fmt.Fprintln(os.Stderr, "usage: client PORT SCENARIO OUT")
+	if len(os.Args) != 4 && (len(os.Args) != 6 || os.Args[4] != "--ca") {
+		fmt.Fprintln(os.Stderr, "usage: client BASE SCENARIO OUT [--ca FILE]")
 		os.Exit(2)
+	}
+	transport := &http.Transport{MaxIdleConnsPerHost: 100, MaxConnsPerHost: 100}
+	if len(os.Args) == 6 {
+		pem, err := os.ReadFile(os.Args[5])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "client:", err)
+			os.Exit(1)
+		}
+		roots := x509.NewCertPool()
+		if !roots.AppendCertsFromPEM(pem) {
+			fmt.Fprintln(os.Stderr, "client: no roots in", os.Args[5])
+			os.Exit(1)
+		}
+		transport.TLSClientConfig = &tls.Config{RootCAs: roots}
 	}
 	text, err := os.ReadFile(os.Args[2])
 	if err != nil {
@@ -208,8 +233,8 @@ func main() {
 		os.Exit(1)
 	}
 	sessions := readScenario(string(text))
-	client := &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 100, MaxConnsPerHost: 100}}
-	base := "http://127.0.0.1:" + os.Args[1]
+	client := &http.Client{Transport: transport}
+	base := os.Args[1]
 	out := make([]string, len(sessions))
 	var group sync.WaitGroup
 	for s, requests := range sessions {

@@ -1372,3 +1372,9 @@ The server hands each connection a listener takes to a thread with nothing to do
 and Kestrel do ([choice 3465](../../design/decisions/2026-12-14.md#a-connection-taken-goes-to-another-thread)): a
 request the application holds its thread for no longer holds the listener, and a burst of 2,500 connections loses
 as few as at Go's server.
+A server in Go attacks the clients of the depot in SG, Go and Rust, each limit of an answer at its edge and past it,
+broken heads and lengths, bad chunks, silent and slow servers, endless bodies, resets and certificates to refuse,
+and the nine pairs run over HTTPS through a front of TLS in Go ([choices
+3466-3471](../../design/decisions/2026-12-14.md#the-server-that-attacks-the-clients)); SG's client does what its
+documents say in each case. The interpreter gives the turn away from a fiber whose reads of a socket never wait, every
+10 ms, and the timers whose time has come end then, so that a body read as fast as it comes holds up no other task.

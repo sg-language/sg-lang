@@ -3307,6 +3307,121 @@ fn the_depot_stands() {
     assert!(output.trim_end().ends_with("stood the attack"), "{output}{error}");
 }
 
+/// The server that attacks the clients of `depot` (choices 3466, 3467), on SG's client compiled,
+/// given 2 s for a read and for connecting: each limit of an answer at its edge and one byte past
+/// it, heads that break HTTP, lengths that lie, chunks that are not chunks, a body cut short, one
+/// that never ends and one that says less than it sends, a server that says nothing or a byte at a
+/// time, resets, and over TLS certificates to refuse, a version too old, a handshake answered with
+/// nothing or garbage and an answer cut without close_notify; each as SG's documents say, and a
+/// plain request after each answered. Then the trial's pair in SG over HTTPS, through the front of
+/// TLS in Go. Without Go or Python, not tested. `check.py --hostile` holds Go's and Rust's clients
+/// to it too, and SG's interpreted.
+#[test]
+fn the_depot_clients_stand() {
+    if !has_compiler() {
+        return;
+    }
+    let Some(python) = ["python3", "python"].into_iter().find(|name| Command::new(name).arg("--version").output().is_ok_and(|out| out.status.success())) else {
+        eprintln!("no Python found: the server that attacks the clients of depot is not tested");
+        return;
+    };
+    if !Command::new("go").arg("version").output().is_ok_and(|out| out.status.success()) {
+        eprintln!("no Go found: the server that attacks the clients of depot is not tested");
+        return;
+    }
+    let dir = work("the_depot_clients_stand");
+    let check = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("trials").join("depot").join("check.py");
+    let runs: [(&[&str], &str); 2] = [
+        (&["--hostile", "--short", "--clients", "sg"], "met the hostile server"),
+        (&["--tiny", "--https", "--servers", "sg", "--clients", "sg"], "held to the model over HTTPS"),
+    ];
+    for (args, end) in runs {
+        let out = Command::new(python)
+            .arg(&check)
+            .args(args)
+            .env("SG_COMPILER", env!("CARGO_BIN_EXE_sg"))
+            .env("DEPOT_TARGET", &dir)
+            .stdin(Stdio::null())
+            .finished();
+        let (code, output, error) = ran(&out);
+        assert_eq!(code, 0, "{args:?}:\n{output}{error}");
+        assert!(output.trim_end().ends_with(end), "{args:?}:\n{output}{error}");
+    }
+}
+
+/// A connection that always has more to read holds up no other task of the interpreter, as on
+/// the threads of compiled code: its reads, each done without a wait, give the turn away every
+/// 10 ms, and a timer whose time has come ends then, though a fiber is ready. A thread of this
+/// test sends to the program as fast as it can for as long as it reads; the program's other task
+/// waits 200 ms, says so and stops the reading. The trial's hostile server found it: a client read
+/// as fast as a body came never let the others' times run out.
+#[test]
+fn a_connection_always_read_holds_up_no_other_task() {
+    const PROGRAM: &str = r#"async long drink(int port, CancellationToken stop) {
+    var stream = match await TcpStream.connectAsync($"127.0.0.1:{port}".toString()) {
+        Ok(stream) => stream
+        Error(e) => panic($"no connection: {e}")
+    }
+    var buffer = byte[65536](0)
+    long total = 0
+    while true {
+        match await stream.readBytesAsync(ref buffer[..], stop) {
+            Ok(n) => {
+                if n == 0 {
+                    break
+                }
+                // Each byte looked at: the reading is slower than the sending, and the socket
+                // always has more.
+                for i in 0..n {
+                    total += buffer[i]
+                }
+            }
+            Error(_) => break
+        }
+    }
+    return total
+}
+
+async Result<void, IoError> main(List<string> args) {
+    var port = int.parse(args[0]) ?? panic("not a port")
+    var stop = CancellationSource()
+    var reading = drink(port, stop.token())
+    await Task.delay(200)
+    print("the time came while the other task read")
+    stop.cancel()
+    if await reading == 0 {
+        print("nothing was read")
+    }
+    return Ok()
+}
+"#;
+    let dir = work("a_connection_always_read_holds_up_no_other_task");
+    let file = dir.join("drink.sg");
+    std::fs::write(&file, PROGRAM).unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let sender = std::thread::spawn(move || {
+        use std::io::Write;
+        let (mut stream, _) = listener.accept().unwrap();
+        let piece = vec![b'z'; 65536];
+        let mut sent = 0u64;
+        // Until the program goes; a minute at most.
+        let started = std::time::Instant::now();
+        while started.elapsed() < std::time::Duration::from_secs(60) && stream.write_all(&piece).is_ok() {
+            sent += piece.len() as u64;
+        }
+        sent
+    });
+    let started = std::time::Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_sg")).arg(&file).arg(port.to_string()).stdin(Stdio::null()).finished();
+    let took = started.elapsed();
+    let (code, output, error) = ran(&out);
+    assert_eq!((code, output.trim_end()), (0, "the time came while the other task read"), "{error}");
+    assert!(took < std::time::Duration::from_secs(10), "it took {took:?}: the reading held up the timer");
+    let sent = sender.join().unwrap();
+    assert!(sent > 0, "nothing was sent");
+}
+
 /// A connection a listener takes goes to the queue of its thread, where a thread with nothing to
 /// do takes it, and the listener takes the next at once, as Go's `go` and the thread pool under
 /// Kestrel hand one over (choice 3465): two requests wait in the queue of the listener before the
