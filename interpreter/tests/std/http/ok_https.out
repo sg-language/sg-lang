@@ -1,6 +1,8 @@
 A connection is used again, `http/1.1` offered alone:
   GET /n: 200 "connection 1, request 1, offered http/1.1"
   GET /n: 200 "connection 1, request 2, offered http/1.1"
+A redirect from https to http is given as it is answered:
+  GET /down: 302 "moved down"
 A body of a length, then the server leaves without CloseNotify; the idle connection is let go:
   GET /bye: 200 "bye"
   GET /n: 200 "connection 2, request 1, offered http/1.1"
