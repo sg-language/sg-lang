@@ -807,3 +807,22 @@ GET /g parts
     Transfer-Encoding: "chunked"
   read: too long, the connection's error: the answer is larger than the limit
   by parts: ""
+  written:
+    GET /h HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /h
+  200 "OK" HTTP/1.1, 2 headers, body true
+    Content-Length: "0"
+    X-L: "zzzzzzzzzzzzzzzzzzzzz"
+  body: ""
+  written:
+    GET /i HTTP/1.1
+    host: shop.example.com
+    accept: */*
+    
+    
+GET /i
+  head: the answer is larger than the limit

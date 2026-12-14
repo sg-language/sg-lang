@@ -457,6 +457,23 @@ a head of 20 KB:
   content-length: 25
   
   GET / 1.1 host 'a' body 0
+a head of 32768 bytes:
+  HTTP/1.1 200 OK
+  date: <date>
+  content-type: text/plain
+  connection: close
+  content-length: 25
+  
+  GET / 1.1 host 'a' body 0
+a head of 32769 bytes:
+  (refused 431)
+  HTTP/1.1 431 Request Header Fields Too Large
+  date: <date>
+  connection: close
+  content-type: text/plain
+  content-length: 31
+  
+  Request Header Fields Too Large
 too many headers:
   (refused 431)
   HTTP/1.1 431 Request Header Fields Too Large

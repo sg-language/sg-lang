@@ -1363,3 +1363,8 @@ The client sends a body of 1 MB or more, or one of no length given, after the se
 of silence, as curl does, and not when the server answered first; a send the server breaks off fails no call, and
 the answer that came is read. The server answers a `content-length` past its limit with 413 before `100 Continue`,
 as Kestrel does ([choice 3464](../../design/decisions/2026-12-14.md#the-client-waits-for-100-continue)).
+A client in Go attacks the servers of the depot in SG, Go and Rust, each limit at its edge and past it, smuggled
+requests, slow and silent clients, pipelining, resets and a flood ([choices
+3456-3458](../../design/decisions/2026-12-14.md#the-attack-on-depot)); SG's server is held to its documents, and a
+head of exactly `maxHeadBytes`, refused before when a read filled the block to its end, is taken, by the server and
+by the client.

@@ -704,7 +704,7 @@ When a time limit of the module runs out, or a client falls under a rate, the co
 call gives `IoError.Cancelled`, so the program can tell the server being stopped from a slow client.
 
 A call made without a token keeps the connection's own source of cancellation and sets it again before each
-wait, which costs one atomic write; a call given a token links a source to it for that call
+wait that has a time limit, which costs one atomic write; a call given a token links a source to it for that call
 ([`CancellationSource.linked`](./tasks.md#cancellationsource-and-cancellationtoken)). A server that has one
 token for all its connections gives it to `receiveHeadAsync`, where most of the waiting is.
 

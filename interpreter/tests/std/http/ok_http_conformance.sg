@@ -101,6 +101,18 @@ async Result<void, IoError> main() {
         roomy.addAll("\r\n".asBytes())
     }
     roomy.addAll("\r\n".asBytes())
+    // The request line and the headers of `maxHeadBytes`, then one byte more: the empty line after
+    // them is not counted.
+    var edges = List<List<byte>>()
+    for n in (List<nint> { 32768, 32769 }) {
+        var edge = List<byte>()
+        edge.addAll("GET / HTTP/1.1\r\nhost: a\r\nconnection: close\r\nx-pad: ".asBytes())
+        while edge.length() < n - 2 {
+            edge.add('c')
+        }
+        edge.addAll("\r\n\r\n".asBytes())
+        edges.add(edge)
+    }
 
     try await run(listener, "a request", "GET /ping HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n".asBytes())
     try await run(listener, "HEAD", "HEAD /ping HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n".asBytes())
@@ -153,6 +165,8 @@ async Result<void, IoError> main() {
     try await run(listener, "a target too long", long)
     try await run(listener, "a header too long", wide)
     try await run(listener, "a head of 20 KB", roomy)
+    try await run(listener, "a head of 32768 bytes", edges[0])
+    try await run(listener, "a head of 32769 bytes", edges[1])
     try await run(listener, "too many headers", many)
     try await run(listener, "a body too large", "POST /body HTTP/1.1\r\nHost: a\r\nContent-Length: 30000001\r\n\r\n".asBytes())
     try await run(listener, "chunks too large", "POST /body HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n1c9c381\r\n".asBytes())

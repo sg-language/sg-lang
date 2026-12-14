@@ -10,6 +10,7 @@ and its bodies sent from a stream, against the servers and clients the two other
 server PORT DIR             # serves at 127.0.0.1:PORT, its blobs kept in DIR
 client PORT SCENARIO OUT    # sends what SCENARIO asks of the server at PORT, writes what came into OUT
 python3 trials/depot/check.py [--short | --tiny] [--servers sg,sg-i,go,rust] [--clients sg,sg-i,go,rust] [--seed N]
+python3 trials/depot/check.py --attack [--short] [--servers sg,go,rust]
 ```
 
 The server ends at `SIGTERM` or Ctrl-C with 0, once what it serves has ended. Nothing is measured here yet
@@ -103,3 +104,39 @@ sessions of 300 and bodies of up to 64 MB, and one of 1 GB sent and read back. G
 with `go` and `cargo`, the Rust crates pinned in `rust/Cargo.lock`. The model takes the generator's bytes of a
 long run from a program of twenty lines in C that `check.py` writes and builds with the machine's C compiler,
 none of the three measured: Python would take an hour over the 7 GB of the whole run.
+
+## The attack
+
+`go/attack` is a client that sends what a careful client never does, on raw sockets (choices 3446, 3456-3458):
+
+```
+attack PORT [--pid PID] [--brief] [--expect sg] [--only NAME,...]
+```
+
+- each limit at its edge and one byte past it: the request line (8 KB, its line feed counted), the head (32 KB, the
+  request line and the headers), 100 headers, an item, a form, its values and names, the parts of `/upload`, their
+  boundary, headers and fields, a blob past 1 GB, and what the depot holds an id and a number to;
+- requests that would be smuggled past a proxy, a length and chunks, two lengths, codings, folded lines, bare
+  returns, a missing or doubled `Host` and more, each with a plain request behind it, which shows whether the
+  server read the first as whole;
+- clients that send a head or a body a byte every 100 ms, that say nothing, or that ask for a gigabyte and do not
+  read it, all at once, with plain requests asked among them;
+- a thousand requests pipelined, answered in their order; connections reset in a head, a body, a form and an
+  answer, and a blob cut by a reset not kept; and more connections at once than SG's server keeps, opened in waves of
+  100, since a burst past the queue the system keeps for a listener (128 on macOS) loses connections at any server
+  that takes them slower than they come.
+
+It writes a line for each case: its name and what the server did, a status for each answer and how the connection
+ended (`closed`, `reset`, `open`). With `--expect sg` it adds what SG's documents say and `ok` or `wrong`. Between
+its parts a plain request must be answered, and at its end the server must hold no more descriptors than before
+(`--pid`, on Linux and macOS). `server --brief` gives SG's server short limits for it: 2 s for a head and for the
+wait for a request, 1 s of grace before a rate, an answer taken in at 1 MB a second, and 64 connections; `attack
+--brief` expects them.
+
+`check.py --attack` builds the servers and the attack, runs it on each server and prints a table of what each did;
+SG's server is held to its documents, and each server to standing it and to ending at SIGTERM with 0. Go's and
+Rust's servers keep the limits they have by default (3456). With `--short` SG's server has the limits of
+`--brief` and the attack takes about 20 s a server; without it SG's has its own, and the attack waits out a head of
+30 s and an idle connection of 130 s, opens 1,000 connections at once and sends a blob of 1 GB. `cargo test`
+(`the_depot_stands`) runs `--attack --short` on SG's server compiled, when Go and Python are there; a night of
+`fuzz/night.sh` over all its targets ends with the whole attack on the three.
