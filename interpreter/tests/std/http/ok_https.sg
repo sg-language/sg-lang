@@ -3,7 +3,8 @@
 // `std` (X25519, AES-128-GCM, a certificate of P-256). The certificates and the key are those
 // `tests/std/tls/server.sh` made, given on the input.
 //
-// The client offers `http/1.1` alone and uses a connection again; a body of a length ended
+// The client offers `h2` and `http/1.1`, is answered `http/1.1` by a server of HTTP/1.1 alone,
+// and uses a connection again; a body of a length ended
 // without `CloseNotify`, and an idle connection the server left without it, are no error, while a
 // body that ends with the connection is an error without it; the certificate is checked for the
 // name reached and the key pinned; a server silent in its handshake is a `Timeout` within
@@ -580,7 +581,7 @@ async Result<void, IoError> main() {
     var server = serveAll(listener, share counts, pems.clone(), stop.token())
     var api = clientOf(pems)
 
-    print("A connection is used again, `http/1.1` offered alone:")
+    print("A connection is used again, `h2` and `http/1.1` offered, `http/1.1` agreed:")
     await get(api, base, "/n", token)
     await get(api, base, "/n", token)
 

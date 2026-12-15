@@ -1,4 +1,4 @@
-panic: HttpClientOptions.tls.protocols is set: the client offers `http/1.1` itself
+panic: HttpClientOptions.tls.protocols is set: the client offers `h2` and `http/1.1` itself, as `protocols` says
   --> http/panic_http_pool_tls_protocols.sg:7:15
  7 |     var api = HttpClient(options)
    |               ^^^^^^^^^^^^^^^^^^^

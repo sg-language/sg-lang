@@ -3,8 +3,8 @@
 // the loopback. The certificates and keys are those `tests/std/tls/server.sh` made, given on the
 // input.
 //
-// The application sees what TLS agreed on (`ctx.connection.tls()`: the version, `http/1.1` chosen
-// when the listener names no protocol, the name asked for) and `null` over HTTP; over HTTPS an
+// The application sees what TLS agreed on (`ctx.connection.tls()`: the version, `h2` chosen when
+// the listener names no protocol and `HttpClient` offers both, the name asked for) and `null` over HTTP; over HTTPS an
 // answer is compressed only once the application allows it, over HTTP as the options say; a
 // client that offers `h2` alone is given HTTP/2, which a listener of TLS speaks by default; a
 // client of plain HTTP on the port of HTTPS hears an alert, and the server goes on; options with
@@ -130,7 +130,7 @@ async void clients(int secure, int plain, string root, CancellationSource stop) 
 }
 
 async Result<void, IoError> talk(int secure, int plain, string root) {
-    // The client of HTTP, which offers `http/1.1` and reaches an address: no name.
+    // The client of HTTP, which offers `h2` and `http/1.1` and reaches an address: no name.
     var options = HttpClientOptions { addresses = AddressPolicy.Any, decompress = false }
     options.tls.roots = Roots.fromPem(root) ?? panic("the roots")
     var client = HttpClient(options)

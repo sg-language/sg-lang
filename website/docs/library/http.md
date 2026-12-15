@@ -880,8 +880,8 @@ A value outside its range is a panic as the server is made, as Kestrel's are. Th
 
 ## `HttpProtocols`
 
-`public flags enum HttpProtocols : byte { Http1, Http2 }`: the versions of HTTP a listener speaks, `Http1 | Http2`
-for both.
+`public flags enum HttpProtocols : byte { Http1, Http2 }`: the versions of HTTP a listener or a client speaks,
+`Http1 | Http2` for both.
 
 ## Answers sent together
 
@@ -990,10 +990,21 @@ first, each tried 250 ms after the one before or as soon as it fails, within `co
 
 An address of `https` is reached over [TLS 1.3 or 1.2](./tls.md), which the client opens itself on the connection
 Happy Eyeballs took, a connector's too, within what is left of `connectTimeout`. The server is checked as `tls` says:
-by the system's check unless it names roots or a key to pin. The client offers `http/1.1` by ALPN, and sends the
-name of the host by SNI when it is a name. A handshake that fails is `Tls`, a certificate not taken among its
+by the system's check unless it names roots or a key to pin. The client offers the versions of `protocols` by ALPN,
+`h2` before `http/1.1`, and sends the name of the host by SNI when it is a name. A handshake that fails is `Tls`, a certificate not taken among its
 reasons. A server that closes without `close_notify` ends a body of a known length, or an idle connection, with no
 error; a body that ends with the close is then `Io(InvalidData)`, since a cut there could be taken for its end.
+
+Over `https` the client speaks HTTP/2 when the server chooses `h2`, and HTTP/1.1 when it chooses `http/1.1`; over
+`http` it speaks HTTP/1.1, and HTTP/2 by prior knowledge when `protocols` is `Http2` alone. An origin that speaks
+HTTP/2 has one connection for its requests, which go on it at once as streams, up to the streams its server takes;
+another is made when it is full. The first request to such an origin makes the connection, and those that come
+while it is made wait for it rather than each making one. A stream the server did not take (`REFUSED_STREAM`, or
+above the last a `GOAWAY` names) is sent again on another, whatever its method, up to five times, unless a body that
+is a stream was read; a connection that ended, that the server stopped, or that is idle or old as above, is left for
+a new one. An answer let go of before its end resets its stream instead of reading on. A connection silent for 60 s
+while a request waits on it is asked with a `PING`, and closed if no answer comes in 10 s. The rest, the request and
+its body, the answer, compression, the limits and the errors, is as over HTTP/1.1.
 
 ```sg nocheck
 async Result<string, HttpClientError> status(Roots ours, CancellationToken token) {
@@ -1007,7 +1018,7 @@ async Result<string, HttpClientError> status(Roots ours, CancellationToken token
 
 | Signature | What it does |
 |---|---|
-| `HttpClient(HttpClientOptions options)` | A client; a panic for a `base` that is relative, for limits below 1, and for protocols given in `tls` |
+| `HttpClient(HttpClientOptions options)` | A client; a panic for a `base` that is relative, for limits below 1, for `protocols` empty, and for protocols given in `tls` |
 | `async Result<HttpAnswer, HttpClientError> sendAsync(read this, HttpRequestMessage request, read CancellationToken token)` | Sends the request through the handlers and gives its answer, whatever its status; a relative address is put on `base`, and is a panic without one |
 | `async Result<T, HttpClientError> getJsonAsync<T>(read this, Url url, read CancellationToken token)` | `GET` with `accept: application/json`, the body read as a `T`; a status that is not 2xx is `Status`, a body that is not a `T` is `Json` |
 | `async Result<TOut, HttpClientError> postJsonAsync<TIn, TOut>(read this, Url url, read TIn value, read CancellationToken token)` | `POST` of `value` written as JSON, and the answer read as a `TOut` |
@@ -1030,6 +1041,7 @@ async Result<string, HttpClientError> status(Roots ours, CancellationToken token
 | `List<IHttpClientHandler*> handlers` | empty | The handlers, the first given the request first |
 | `IConnector*? connector` | `null` | A program's own way of connecting, in place of TCP |
 | `TlsClientOptions tls` | the system's check | How the server of an `https` address is checked: `roots`, `pinnedKey`, `lowest`; `protocols` stays empty, the client offering its own |
+| `HttpProtocols protocols` | `Http1 \| Http2` | The versions of HTTP the client speaks: over `https` those the server agrees to by ALPN; over `http` HTTP/1.1, or HTTP/2 by prior knowledge when it is alone |
 
 ## `HttpRequestMessage`
 
@@ -1611,6 +1623,6 @@ writes the token.
 
 ## Not here yet
 
-For the client: HTTP/2, tickets of TLS and a certificate of the client, trying again,
+For the client: tickets of TLS and a certificate of the client, trying again,
 and bodies in Brotli and zstd. For the server: `sendfile`, answers in Brotli and zstd, cookies, a form
 read into a struct, a router, and WebSocket.

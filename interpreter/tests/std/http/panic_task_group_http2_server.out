@@ -7,14 +7,14 @@ panic: the application broke
  10 |             panic("the application broke")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `httpServe<Fragile>` started here:
-  --> <built-in>/std/http/http2.sg:1600:17
- 1600 |     serving.add(httpServe(share core, HttpStream { inner = new pipe }, info, aborted, true))
+  --> <built-in>/std/http/http2.sg:1107:17
+ 1107 |     serving.add(httpServe(share core, HttpStream { inner = new pipe }, info, aborted, true))
       |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 panic: the application broke after its answer began
   --> http/panic_task_group_http2_server.sg:15:13
  15 |             panic("the application broke after its answer began")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `httpServe<Fragile>` started here:
-  --> <built-in>/std/http/http2.sg:1600:17
- 1600 |     serving.add(httpServe(share core, HttpStream { inner = new pipe }, info, aborted, true))
+  --> <built-in>/std/http/http2.sg:1107:17
+ 1107 |     serving.add(httpServe(share core, HttpStream { inner = new pipe }, info, aborted, true))
       |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

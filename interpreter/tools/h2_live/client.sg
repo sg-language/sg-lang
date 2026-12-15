@@ -1,0 +1,73 @@
+// The client of `run.sh`: `HttpClient` over HTTP/2 (choice 3517) against the servers of others,
+// a base address for each; a line for each case. Over `http` it speaks HTTP/2 by prior knowledge,
+// over `https` it offers `h2` and `http/1.1` and checks the server by the root given. `/who` is
+// asked for, `/echo` sent 1,000,000 bytes, `/big` read whole, `/trailers` read, and fifty `/slow`
+// sent at once, on the one connection the pool holds.
+//   sg client.sg <root.pem> <name> <base> [<name> <base>]...
+// A name that starts with `file:` asks a server of files for `/who` and `/big` alone.
+async Result<string, HttpClientError> one(shared HttpClient api, string base, nint i) {
+    var url = Url.parse($"{base}/slow?{i}".toString()) ?? panic("an address")
+    var answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, url), CancellationToken.None)
+    var connection = (answer.headers().get("x-connection") ?? "").clone()
+    _ = try await answer.readAllBytesAsync(CancellationToken.None)
+    return Ok(connection)
+}
+
+async Result<void, HttpClientError> run(read shared HttpClient api, read string base, bool files) {
+    var none = CancellationToken.None
+    var who = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, Url.parse($"{base}/who".toString()) ?? panic("an address")), none)
+    print($"  who: {try await who.readAllTextAsync(none)}")
+    if !files {
+        var sent = List<byte>()
+        for _ in 0..100000 {
+            sent.addAll("0123456789".asBytes())
+        }
+        var post = HttpRequestMessage(HttpMethod.Post, Url.parse($"{base}/echo".toString()) ?? panic("an address"))
+        post.body = HttpBody.Bytes(sent.clone())
+        var echoed = try await (try await api.sendAsync(post, none)).readAllBytesAsync(none)
+        print($"  echo of 1,000,000 bytes: {echoed.length() == 1000005 && echoed[5..] == sent[..]}")
+    }
+    var big = try await (try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, Url.parse($"{base}/big".toString()) ?? panic("an address")), none)).readAllBytesAsync(none)
+    print($"  big: {big.length()} bytes")
+    if files {
+        return Ok()
+    }
+    var part = try await (try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, Url.parse($"{base}/trailers".toString()) ?? panic("an address")), none)).readAllTextAsync(none)
+    print($"  trailers: {part.trim()}")
+    var tasks = List<Task<Result<string, HttpClientError>>>()
+    for i in 0..50 {
+        tasks.add(one(share api, base.clone(), i))
+    }
+    var connections = HashSet<string>()
+    var answered = 0
+    for got in await Task.whenAll(tasks) {
+        _ = connections.add(try got)
+        answered += 1
+    }
+    print($"  50 at once: {answered} answered, on {connections.length()} connection(s)")
+    return Ok()
+}
+
+async Result<void, HttpClientError> main(List<string> args) {
+    var root = match await File.readTextAsync(args[0]) {
+        Ok(text) => text
+        Error(e) => panic($"{e}")
+    }
+    var options = HttpClientOptions { addresses = AddressPolicy.Any }
+    options.tls.roots = Roots.fromPem(root) ?? panic("the roots")
+    var api = new shared HttpClient(options)
+    var h2c = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2 })
+    nint at = 1
+    while at + 1 < args.length() {
+        var name = args[at]
+        var base = args[at + 1]
+        print($"{name}:")
+        var files = name.startsWith("file:")
+        var client = base.startsWith("https:") ? share api : share h2c
+        if await run(client, base, files) is Error(e) {
+            print($"  failed: {e}")
+        }
+        at += 2
+    }
+    return Ok()
+}
