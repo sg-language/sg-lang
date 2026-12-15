@@ -29,7 +29,10 @@ learn: ../docs/learn/book/14-building.md#debug-and-release-builds
 `sg build` checks the program as `sg` does, writes it as C, and has a C compiler make it. The C compiler is the
 one `CC` names, else `cc` on Linux and macOS and Clang on Windows. What the build makes on the way, the C and
 the objects, is in a folder of the temporary folder made new for it, which only its user opens, and removed
-at the end. `sg emit-c` prints that C instead.
+at the end. `sg emit-c` prints that C instead. The C files of `std` a program takes in, those of its
+cryptography, are the same in every program: the build compiles them once for the C compiler and its flags and
+keeps the object in the cache, the one of packages (`SG_CACHE`, see `sg add`), where the next build with the same
+flags takes it.
 
 A **debug build**, the default, is compiled without optimisation (`-O0`) and checks what the interpreter checks:
 integer overflow, a cast that does not fit, a shift past the bits of its type, raw memory read at an address not

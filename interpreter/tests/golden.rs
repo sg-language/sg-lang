@@ -293,6 +293,13 @@ fn c_input(c_file: &Path) -> Vec<std::ffi::OsString> {
     args
 }
 
+/// What `cc`, which builds a program of the C `code`, gives: with the C files of `std` from the
+/// cache, as `sg build` builds it (choice 3519).
+fn built(mut cc: std::process::Command, code: &str) -> std::process::Output {
+    sg::cc::apart(&mut cc, code).unwrap_or_else(|error| panic!("{error}"));
+    cc.output().unwrap()
+}
+
 /// The folders where the libraries of the examples lie on this machine, from `SG_TEST_LIB_DIRS`,
 /// as `PATH` lists folders: on the CI of Windows the `lib` and `bin` of vcpkg. Linux and macOS
 /// find them where the C compiler looks.
@@ -1028,7 +1035,9 @@ fn compiled() {
         // listens for signals (their relay is a thread).
         let threads = code.contains("#define SG_THREADS 1") || code.contains("#define SG_SIGNALS_ASYNC");
         std::fs::write(&c_file, &code).unwrap();
-        let cc = c_command().args(["-std=c11", "-O1", "-ffp-contract=off"]).args(warnings(&stem)).arg("-o").arg(&binary).args(c_input(&c_file)).args(libraries_of(&code, &binary)).args(system_libs(&work)).output().unwrap();
+        let mut cc = c_command();
+        cc.args(["-std=c11", "-O1", "-ffp-contract=off"]).args(warnings(&stem)).arg("-o").arg(&binary).args(c_input(&c_file)).args(libraries_of(&code, &binary)).args(system_libs(&work));
+        let cc = built(cc, &code);
         if !cc.status.success() {
             done.failures.push(format!("--- {name}: the C compiler rejected it\n{}", String::from_utf8_lossy(&cc.stderr)));
             return done;
@@ -1094,16 +1103,9 @@ fn compiled() {
         // free, a double free or a read outside a buffer would stop the program here.
         if sanitizers {
             let checked_binary = program_at(&work, &format!("{stem}-san"));
-            let cc = c_command()
-                .args(["-std=c11", "-O1", "-g", "-ffp-contract=off"])
-                .args(sanitizer_flags(&work))
-                .arg("-o")
-                .arg(&checked_binary)
-                .args(c_input(&c_file))
-                .args(libraries_of(&code, &checked_binary))
-                .args(system_libs(&work))
-                .output()
-                .unwrap();
+            let mut cc = c_command();
+            cc.args(["-std=c11", "-O1", "-g", "-ffp-contract=off"]).args(sanitizer_flags(&work)).arg("-o").arg(&checked_binary).args(c_input(&c_file)).args(libraries_of(&code, &checked_binary)).args(system_libs(&work));
+            let cc = built(cc, &code);
             if cc.status.success() {
                 let run = run_given(&checked_binary);
                 let actual = shown(&run);
@@ -1142,15 +1144,9 @@ fn compiled() {
             done.unraced = true;
         } else if sanitizers && threads {
             let raced_binary = program_at(&work, &format!("{stem}-tsan"));
-            let cc = c_command()
-                .args(["-std=c11", "-O1", "-g", "-ffp-contract=off", "-fsanitize=thread", "-o"])
-                .arg(&raced_binary)
-                .args(c_input(&c_file))
-                .args(libraries_of(&code, &raced_binary))
-                .arg("-lm")
-                .arg("-pthread")
-                .output()
-                .unwrap();
+            let mut cc = c_command();
+            cc.args(["-std=c11", "-O1", "-g", "-ffp-contract=off", "-fsanitize=thread", "-o"]).arg(&raced_binary).args(c_input(&c_file)).args(libraries_of(&code, &raced_binary)).arg("-lm").arg("-pthread");
+            let cc = built(cc, &code);
             if cc.status.success() {
                 let run = run_given(&raced_binary);
                 let actual = shown(&run);
@@ -1815,7 +1811,9 @@ fn compiled_tests() {
         }
         let mut rejected = false;
         for (binary, flags) in &builds {
-            let cc = c_command().args(["-std=c11", "-ffp-contract=off"]).args(flags).arg("-o").arg(binary).args(c_input(&c_file)).args(libraries_of(&code, binary)).args(system_libs(&work)).output().unwrap();
+            let mut cc = c_command();
+            cc.args(["-std=c11", "-ffp-contract=off"]).args(flags).arg("-o").arg(binary).args(c_input(&c_file)).args(libraries_of(&code, binary)).args(system_libs(&work));
+            let cc = built(cc, &code);
             if !cc.status.success() {
                 failures.push(format!("--- {name}: the C compiler rejected it ({})\n{}", flags.join(" "), String::from_utf8_lossy(&cc.stderr)));
                 rejected = true;

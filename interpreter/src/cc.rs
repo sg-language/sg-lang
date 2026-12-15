@@ -284,6 +284,117 @@ pub fn shell_word(word: &str) -> String {
     format!("'{}'", word.replace('\'', if cfg!(windows) { "''" } else { r"'\''" }))
 }
 
+/// How long an object of the C of `std` is kept in the cache after it was last used.
+const APART_KEPT: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+
+/// The C files of `std` that the C `code` of a program carries (those of HACL\* and fiat-crypto),
+/// compiled apart (choice 3519): `cc`, the whole command that builds the program, is given
+/// `-DSG_STD_C_APART` and an object of them, which the cache keeps for the compiler, its flags
+/// and the text, so that the next program built with the same flags does not compile them
+/// again. `Ok(false)` when the program carries none. On an error `cc` is as it was, and builds
+/// them in the program, as the C has them.
+pub fn apart(cc: &mut std::process::Command, code: &str) -> Result<bool, String> {
+    use crate::emit_c::{STD_C_BEGIN, STD_C_END};
+    let Some((_, after)) = code.split_once(STD_C_BEGIN) else { return Ok(false) };
+    let Some((text, _)) = after.split_once(STD_C_END) else { return Ok(false) };
+    let compiler = cc.get_program().to_owned();
+    let flags = compile_only(cc.get_args());
+    let source = format!("#if defined(__linux__) && !defined(_GNU_SOURCE)\n#define _GNU_SOURCE\n#endif\n{text}");
+    let mut sum = crate::sha256::Sha256::default();
+    for part in std::iter::once(compiler.as_os_str()).chain(flags.iter().map(|flag| flag.as_os_str())) {
+        sum.update(part.as_encoded_bytes());
+        sum.update(&[0]);
+    }
+    sum.update(identity(&compiler)?.as_bytes());
+    sum.update(&[0]);
+    sum.update(source.as_bytes());
+    let key = crate::sha256::hex(&sum.finish()[..16]);
+    // An object others could write would be code of theirs in the program: the folder is the
+    // user's alone, as the cache of packages is (choice 2648).
+    let folder = crate::fetch::made_cache()?.join("c");
+    crate::sys::make_own(&folder).map_err(|error| format!("cannot make {}: {error}", folder.display()))?;
+    if let Some(why) = crate::sys::not_own(&folder) {
+        return Err(format!("the folder {} {why}", folder.display()));
+    }
+    let object = folder.join(format!("{key}.o"));
+    // One build at a time makes the object of a key in this process; the tests build many
+    // programs at once.
+    let busy = {
+        static BUSY: std::sync::Mutex<std::collections::BTreeMap<String, std::sync::Arc<std::sync::Mutex<()>>>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+        BUSY.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).entry(key.clone()).or_default().clone()
+    };
+    let _held = busy.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let used = std::fs::File::options().write(true).open(&object).and_then(|file| file.set_modified(std::time::SystemTime::now()));
+    if used.is_err() {
+        // The C beside the object, where a debugger finds the lines it names.
+        let c_file = folder.join(format!("{key}.c"));
+        write_new(&c_file, source.as_bytes()).map_err(|error| format!("cannot write {}: {error}", c_file.display()))?;
+        static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let made = folder.join(format!(".{key}.{}-{}.o", std::process::id(), COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let output = std::process::Command::new(&compiler).args(&flags).arg("-c").arg("-o").arg(&made).arg(&c_file).stdin(std::process::Stdio::null()).output();
+        let built = match output {
+            Ok(output) if output.status.success() => std::fs::rename(&made, &object).map_err(|error| format!("cannot write {}: {error}", object.display())),
+            Ok(output) => Err(format!("the C files of `std` could not be compiled apart: {}", String::from_utf8_lossy(&output.stderr).lines().take(12).collect::<Vec<_>>().join("\n"))),
+            Err(error) => Err(format!("the C compiler could not be run: {error}")),
+        };
+        if built.is_err() {
+            let _ = std::fs::remove_file(&made);
+        }
+        built?;
+        prune(&folder);
+    }
+    cc.arg("-DSG_STD_C_APART").arg(&object);
+    Ok(true)
+}
+
+/// The flags of a command that builds a program that also compile a file alone: none that
+/// names the output, a file or what is only the linker's, which the C compiler would say it did
+/// not use.
+fn compile_only<'a>(args: impl Iterator<Item = &'a std::ffi::OsStr>) -> Vec<std::ffi::OsString> {
+    let mut flags = Vec::new();
+    let mut skip = false;
+    for arg in args {
+        if std::mem::take(&mut skip) {
+            continue;
+        }
+        let text = arg.to_string_lossy();
+        match &*text {
+            "-o" | "-Xlinker" => skip = true,
+            _ if !text.starts_with('-') => {}
+            _ if ["-l", "-L", "-Wl,", "-fuse-ld="].iter().any(|start| text.starts_with(start)) => {}
+            _ => flags.push(arg.to_owned()),
+        }
+    }
+    flags
+}
+
+/// What the C compiler says it is (`--version`), asked once in a process.
+fn identity(compiler: &std::ffi::OsStr) -> Result<String, String> {
+    static KNOWN: std::sync::Mutex<std::collections::BTreeMap<std::ffi::OsString, String>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let mut known = KNOWN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(said) = known.get(compiler) {
+        return Ok(said.clone());
+    }
+    let output = std::process::Command::new(compiler).arg("--version").stdin(std::process::Stdio::null()).output().map_err(|error| format!("the C compiler could not be run: {error}"))?;
+    let said = String::from_utf8_lossy(&output.stdout).into_owned();
+    known.insert(compiler.to_owned(), said.clone());
+    Ok(said)
+}
+
+/// The objects of the cache not used for `APART_KEPT`, and their C, removed.
+fn prune(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let old = entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|modified| now.duration_since(modified).is_ok_and(|age| age > APART_KEPT));
+        let path = entry.path();
+        if old && path.extension().is_some_and(|extension| extension == "o") {
+            let _ = std::fs::remove_file(path.with_extension("c"));
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
 /// The file of a program: on Windows with `.exe` when the name has no extension.
 pub fn program_file(out: &str) -> String {
     if cfg!(windows) && Path::new(out).extension().is_none() {
@@ -294,7 +405,16 @@ pub fn program_file(out: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{debug_flags, is_clang, judge_flags, shell_word, Judged};
+    use super::{compile_only, debug_flags, is_clang, judge_flags, shell_word, Judged};
+
+    /// Choice 3519: the C files of `std` are compiled apart with the flags of the build that
+    /// compile, and without the output, the files and what only the linker reads.
+    #[test]
+    fn the_c_of_std_is_compiled_with_the_flags_that_compile() {
+        let words = ["-std=c11", "-O1", "-fsanitize=address,undefined", "-DSG_POOL_MOST=2", "-o", "program", "program.c", "-fuse-ld=lld", "-L/opt/lib", "-lcurl", "-Wl,-z,nodelete", "-Xlinker", "/MANIFESTINPUT:x", "-pthread", "-g"];
+        let kept = compile_only(words.iter().map(std::ffi::OsStr::new));
+        assert_eq!(kept, ["-std=c11", "-O1", "-fsanitize=address,undefined", "-DSG_POOL_MOST=2", "-pthread", "-g"].map(std::ffi::OsString::from));
+    }
 
     /// Choice 2594: a debug build is given `-fno-global-isel` only by a compiler known to be
     /// Clang, since GCC refuses the flag.
