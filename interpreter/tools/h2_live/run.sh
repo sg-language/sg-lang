@@ -7,7 +7,8 @@
 # with 1.
 #   bash tools/h2_live/run.sh [sg]
 # from interpreter/, with `sg` built (target/release/sg by default), Go 1.24 or later, OpenSSL 3,
-# curl with HTTP/2, nghttp2's nghttp and h2load, and h2spec.
+# curl with HTTP/2, nghttp2's nghttp and h2load, and h2spec built with a Go of 1.21 or later (one
+# older asks for TLS 1.2 without the extended master secret, which the server refuses).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 sg=$(cd "$(dirname "${1:-target/release/sg}")" && pwd)/$(basename "${1:-target/release/sg}")
@@ -104,9 +105,11 @@ for how in interpreted built; do
     else
       spec=$(within 300 h2spec -h 127.0.0.1 -p $((port + 2)) -t -k -o 3 2>&1 | tr -d "\\000" || true)
     fi
-    summary=$(grep -E '^[0-9]+ tests, ' <<<"$spec" | tail -1)
+    summary=$(grep -E '^[0-9]+ tests, ' <<<"$spec" | tail -1 || true)
     check "h2spec, $listener ($how)" "146 tests, 146 passed, 0 skipped, 0 failed" "$summary"
-    if [ "$summary" != "146 tests, 146 passed, 0 skipped, 0 failed" ]; then
+    if [ -z "$summary" ]; then
+      tail -n 20 <<<"$spec"
+    elif [ "$summary" != "146 tests, 146 passed, 0 skipped, 0 failed" ]; then
       awk '/^Failures:/{f=1} f' <<<"$spec" | head -40
     fi
   done

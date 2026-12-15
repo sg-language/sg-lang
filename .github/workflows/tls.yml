@@ -9,8 +9,10 @@
 # are still those of `std/tls/mozilla.sg` (choice 3390). On GitHub's macOS and Windows, the system's
 # own check of the client, with a root of the test put in the system's trust (choice 3389). Each
 # week, when a push to `main` changes `std.tls`, `std.http` or what they are built on, and by hand. The only action
-# is GitHub's own checkout, pinned to its commit; the token only reads. h2spec is its release 2.6.0,
-# held to the SHA-256 its archive had when the step was written (the release publishes none).
+# is GitHub's own checkout, pinned to its commit; the token only reads. h2spec is 2.6.0, built from
+# its commit with the runner's Go, its modules held by its go.sum: the binary of the release was built
+# with a Go that asks for TLS 1.2 without the extended master secret, which SG's server refuses
+# (choice 3120).
 name: tls
 
 on:
@@ -90,11 +92,11 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends nghttp2-client
-          curl -sSfL -o h2spec.tar.gz https://github.com/summerwind/h2spec/releases/download/v2.6.0/h2spec_linux_amd64.tar.gz
-          echo "157ee0de702e01ad40e752dbf074b366027e550c8e7504f9450da2809e279318  h2spec.tar.gz" | sha256sum -c -
-          mkdir -p "$RUNNER_TEMP/h2spec"
-          tar -xzf h2spec.tar.gz -C "$RUNNER_TEMP/h2spec"
-          rm h2spec.tar.gz
+          git init -q "$RUNNER_TEMP/h2spec-src"
+          git -C "$RUNNER_TEMP/h2spec-src" fetch -q --depth 1 https://github.com/summerwind/h2spec 70ac2294010887f48b18e2d64f5cccd48421fad1
+          git -C "$RUNNER_TEMP/h2spec-src" checkout -q FETCH_HEAD
+          (cd "$RUNNER_TEMP/h2spec-src" && go build -o "$RUNNER_TEMP/h2spec/h2spec" ./cmd/h2spec)
+          "$RUNNER_TEMP/h2spec/h2spec" --version
           export PATH="$RUNNER_TEMP/h2spec:$PATH"
           bash tools/h2_live/run.sh
       # Each test SG answers otherwise on purpose is in `tools/bogo/config.json` with its reason;
