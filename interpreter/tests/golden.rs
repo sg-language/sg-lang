@@ -443,7 +443,7 @@ fn run_file(path: &Path) -> String {
     if name.contains("signals") || name.contains("process") || name.starts_with("panic_task_group_") || name.starts_with("ok_file_lock") {
         let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_sg"));
         if CELLS_ALONE.load(std::sync::atomic::Ordering::Relaxed) {
-            command.env("SG_ITEMS", "cells");
+            command.env("SG_ITEMS", "cells").env("SG_HARDWARE", "none");
         }
         // A program that tests a module inside `std` is written from the folder of those tests
         // (`http/panic_task_group_http_late_limit.sg`), as compiled code writes it.
@@ -829,13 +829,16 @@ fn golden() {
     assert!(!files.is_empty());
 
     // Each program runs with numbers, truths and characters kept as their bytes, and again
-    // with a cell for each item: the two give the same answers (choice 2662).
+    // with a cell for each item: the two give the same answers (choice 2662). The second time,
+    // the processor's AES instructions are left unused too, so that `std`'s own AES-GCM is run
+    // on a processor that has them (choice 3333).
     for cells in [false, true] {
         if cells && update {
             break;
         }
         CELLS_ALONE.store(cells, std::sync::atomic::Ordering::Relaxed);
         sg::interp::keep_items_as_bytes(!cells);
+        sg::hardware_aes::use_hardware(!cells);
         let failures: Vec<String> = in_parallel(&files, |path| {
             let actual = run_file(path);
             let golden = path.with_extension("out");
@@ -850,6 +853,7 @@ fn golden() {
         .flatten()
         .collect();
         sg::interp::keep_items_as_bytes(true);
+        sg::hardware_aes::use_hardware(true);
         CELLS_ALONE.store(false, std::sync::atomic::Ordering::Relaxed);
         let kept = if cells { "a cell for each item" } else { "numbers kept as their bytes" };
         assert!(failures.is_empty(), "{} file(s) differ, with {kept}:\n{}", failures.len(), failures.join("\n"));

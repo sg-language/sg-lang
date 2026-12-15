@@ -47,13 +47,15 @@ once when the key is made ([choices 3330 to 3334](../../../../design/decisions/2
 | Processor | The code | The key is held as |
 |---|---|---|
 | x86-64 with AES-NI, PCLMULQDQ, AVX and MOVBE | The assembly of HACL\*, proven, behind the C of EverCrypt (`hacl/aesgcm.c`) | Its 16 or 32 bytes |
-| ARM64 with its AES instructions | Three functions of the runtime ([`hardware_aes.c`](../../runtime/README.md)) through `System.aesKeyHardware`, `System.aesCounterHardware` and `System.ghashHardware`, under the GCM of `aes.sg` | The round keys, then the key of GHASH |
-| Any other, and an interpreted program off x86-64 | `aes.sg` alone: an AES without tables and a GHASH without the processor's product, after the design of BearSSL's `aes_ct64` and `ghash_ctmul64` (its notice is in the file) | The same |
+| ARM64 with its AES instructions | Three functions of the runtime ([`hardware_aes.c`](../../runtime/README.md)) through `System.aesKeyHardware`, `System.aesCounterHardware` and `System.ghashHardware`, under the GCM of `aes.sg`; interpreted, the same three written in Rust (`src/hardware_aes.rs`) | The round keys, then the key of GHASH |
+| Any other | `aes.sg` alone: an AES without tables and a GHASH without the processor's product, after the design of BearSSL's `aes_ct64` and `ghash_ctmul64` (its notice is in the file) | The same |
 
 The second and the third are not proven. They are held to the vectors of NIST and of Wycheproof and to the
 answers of the proven code, and their time to not depending on a key or a text:
 [`tests/timing/constant_time.sg`](../../../tests/timing/constant_time.sg) measures it as dudect does, in a
-release build, with and without the instructions. A debug build makes no such promise.
+release build, with and without the instructions. A debug build makes no such promise. The tests of the
+interpreter run every program a second time with the instructions left unused (`SG_HARDWARE=none`), so the
+third is run on a machine that has them.
 
 Each operation on a secret here (a key made, read or written, sealing and opening, an exchange, a signature)
 sets the bit of ARM64 that holds the time of an instruction to the instruction alone (DIT) while it works, and
