@@ -162,6 +162,7 @@ HashSet	library type	Types of the library	a type of the library, in Collections	
 Hex	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#hex
 Hkdf	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash#keys-made-from-a-secret
 Hmac	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash
+Http2Options	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#http2options
 HttpAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpanswer
 HttpAnswerHead	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpanswerhead
 HttpBody	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#forms-and-parts-sent
@@ -184,6 +185,7 @@ HttpMethod	library type	Types of the library	a type of the library, in HTTP		htt
 HttpMultipartContent	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpmultipartcontent
 HttpMultipartReader	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpmultipartreader
 HttpOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpoptions
+HttpProtocols	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpprotocols
 HttpRequest	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httprequest
 HttpRequestMessage	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httprequestmessage
 HttpServer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpserver

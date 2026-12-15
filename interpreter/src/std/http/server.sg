@@ -69,9 +69,14 @@ public struct ListenOptions {
     public string name = ""
     // HTTPS (choice 3501): every connection of the listener is answered with TLS 1.3 as these
     // options say, within 10 seconds, before its first request is read; `ctx.connection.tls()`
-    // gives what it agreed on. Its protocols are `http/1.1` when it names none, and a client that
-    // offers protocols and not `http/1.1` is refused.
+    // gives what it agreed on. Its protocols are those of `protocols` when it names none, `h2`
+    // before `http/1.1`, and a client that offers protocols and none of them is refused; a protocol
+    // of HTTP it names that `protocols` leaves out fails `listen` with `InvalidInput`.
     public TlsServerOptions? tls = null
+    // The versions of HTTP the listener speaks (choice 3510): `null` for both over TLS, chosen by
+    // ALPN, and HTTP/1.1 alone without it. Without TLS `Http2` alone speaks HTTP/2 to a client that
+    // knows it does, and both tell a client of HTTP/2 by the first 24 bytes it sends.
+    public HttpProtocols? protocols = null
 }
 
 // ---- the server
@@ -104,7 +109,7 @@ public struct HttpServer<A> where A : IHttpApplication {
         var listeners = new shared locked HttpListeners { tcp = List<HttpTcpListening>(), unix = List<HttpUnixListening>(), ports = List<int>(), running = false }
         var core = new shared HttpServerCore {
             app = app, options = options, stopping = CancellationSource(), closing = CancellationSource(), cut = CancellationSource(), ended = CancellationSource(),
-            ids = atomic 0, counts = new shared HttpServerCounts { limit = limit, open = atomic 0, refused = atomic 0, aborted = atomic 0 }, listeners = listeners
+            ids = atomic 0, counts = new shared HttpServerCounts { limit = limit, open = atomic 0, refused = atomic 0, aborted = atomic 0, abusive = atomic 0 }, listeners = listeners
         }
         return HttpServer { core = core }
     }
@@ -113,7 +118,8 @@ public struct HttpServer<A> where A : IHttpApplication {
     // the connections are taken once `runAsync` runs.
     // HTTPS options with no certificate are `InvalidInput`.
     public Result<void, IoError> listen(read this, read string address, ListenOptions options = ListenOptions {}) {
-        var tls = try httpTlsOf(options.tls)
+        var protocols = httpProtocolsOf(options)
+        var tls = try httpTlsOf(options.tls, protocols)
         var listener = try TcpListener.bind(address)
         var name = options.name
         if name.length() == 0 {
@@ -121,7 +127,7 @@ public struct HttpServer<A> where A : IHttpApplication {
         }
         var port = listener.port()
         lock this.core.listeners as l {
-            l.tcp.add(HttpTcpListening { listener = listener, name = name, tls = tls })
+            l.tcp.add(HttpTcpListening { listener = listener, name = name, tls = tls, protocols = protocols })
             l.ports.add(port)
         }
         return Ok()
@@ -129,14 +135,15 @@ public struct HttpServer<A> where A : IHttpApplication {
 
     // Listens at a path of the machine, where it makes the file of the socket.
     public Result<void, IoError> listenUnix(read this, read string path, ListenOptions options = ListenOptions {}) {
-        var tls = try httpTlsOf(options.tls)
+        var protocols = httpProtocolsOf(options)
+        var tls = try httpTlsOf(options.tls, protocols)
         var listener = try UnixListener.bind(path)
         var name = options.name
         if name.length() == 0 {
             name = path.clone()
         }
         lock this.core.listeners as l {
-            l.unix.add(HttpUnixListening { listener = listener, name = name, tls = tls })
+            l.unix.add(HttpUnixListening { listener = listener, name = name, tls = tls, protocols = protocols })
         }
         return Ok()
     }
@@ -156,6 +163,12 @@ public struct HttpServer<A> where A : IHttpApplication {
     // (choice 3436).
     public long abortedRequests(read this) {
         return this.core.counts.aborted.load()
+    }
+
+    // How many connections of HTTP/2 were ended by a bound against what an attacker sends
+    // (choice 3515): streams reset by the hundred, headers without end, frames of no request.
+    public long abusiveConnections(read this) {
+        return this.core.counts.abusive.load()
     }
 
     // The ports the server listens at for TCP, in the order of `listen`: the one the system chose
@@ -229,13 +242,13 @@ public struct HttpServer<A> where A : IHttpApplication {
 
     // Serves a connection the program took itself, with the limits and the stop of the server's
     // own (proposal 5): a stream in memory, a socket of a kind SG does not have. Ends when the
-    // connection ends.
-    public async void serveConnectionAsync<S>(read this, S stream) where S : IStream {
+    // connection ends. `protocols` as a listener without TLS takes them.
+    public async void serveConnectionAsync<S>(read this, S stream, HttpProtocols protocols = HttpProtocols.Http1) where S : IStream {
         var info = HttpConnectionInfo { number = this.core.ids.fetchAdd(1) + 1, name = "", remoteAt = null, localAt = null, secured = null }
         // A stream SG does not know tells that its client went only by a read or a write that
         // fails (choice 3433).
         var aborted = CancellationSource.linked(this.core.cut.token())
-        await httpServe(share this.core, HttpStream { inner = new stream }, info, aborted)
+        await httpServePlain(share this.core, HttpStream { inner = new stream }, protocols, info, aborted)
     }
 }
 
@@ -265,6 +278,8 @@ struct HttpServerCounts {
     atomic long refused
     // The requests whose client went before they were answered.
     atomic long aborted
+    // The connections of HTTP/2 a bound against an attack ended.
+    atomic long abusive
 }
 
 struct HttpListeners {
@@ -279,25 +294,50 @@ struct HttpTcpListening {
     string name
     // The options of TLS of a listener of HTTPS.
     shared TlsServerOptions? tls
+    HttpProtocols protocols
 }
 
 struct HttpUnixListening {
     UnixListener listener
     string name
     shared TlsServerOptions? tls
+    HttpProtocols protocols
 }
 
-// The options of TLS of a listener, shared by its connections, `http/1.1` its protocol when they
-// name none; `InvalidInput` for options with no certificate.
-Result<shared TlsServerOptions?, IoError> httpTlsOf(TlsServerOptions? given) {
+// The versions of HTTP a listener speaks: both over TLS, HTTP/1.1 without it, unless the options
+// say (choice 3510).
+HttpProtocols httpProtocolsOf(read ListenOptions options) {
+    if options.protocols is not null {
+        return options.protocols ?? HttpProtocols.Http1
+    }
+    if options.tls is not null {
+        return HttpProtocols.Http1 | HttpProtocols.Http2
+    }
+    return HttpProtocols.Http1
+}
+
+// The options of TLS of a listener, shared by its connections, the protocols of `protocols` theirs
+// when they name none, `h2` first; `InvalidInput` for options with no certificate, no version of
+// HTTP, or a protocol of HTTP that `protocols` leaves out.
+Result<shared TlsServerOptions?, IoError> httpTlsOf(TlsServerOptions? given, HttpProtocols protocols) {
     match given {
         null => return Ok(null)
         var options => {
-            if options.certificates.length() == 0 {
+            if options.certificates.length() == 0 || protocols.isEmpty() {
                 return Error(IoError.InvalidInput)
             }
             if options.protocols.length() == 0 {
-                options.protocols.add("http/1.1")
+                if protocols.has(HttpProtocols.Http2) {
+                    options.protocols.add("h2")
+                }
+                if protocols.has(HttpProtocols.Http1) {
+                    options.protocols.add("http/1.1")
+                }
+            }
+            for named in read options.protocols {
+                if (named == "h2" && !protocols.has(HttpProtocols.Http2)) || (named == "http/1.1" && !protocols.has(HttpProtocols.Http1)) {
+                    return Error(IoError.InvalidInput)
+                }
             }
             return Ok(new shared options)
         }
@@ -341,7 +381,7 @@ async void httpTakeTcpUntil<A>(shared HttpServerCore<A> core, HttpTcpListening a
                     var aborted = CancellationSource.linked(core.cut.token())
                     System.hangUpCancels(stream, aborted)
                     match read at.tls {
-                        null => connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, info, slot, aborted))
+                        null => connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, at.protocols, info, slot, aborted))
                         var tls => connections.add(httpServeSecured(share core, stream, share tls, info, slot, aborted))
                     }
                 }
@@ -373,7 +413,7 @@ async void httpTakeUnixUntil<A>(shared HttpServerCore<A> core, HttpUnixListening
                 var aborted = CancellationSource.linked(core.cut.token())
                 System.unixHangUpCancels(stream, aborted)
                 match read at.tls {
-                    null => connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, info, slot, aborted))
+                    null => connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, at.protocols, info, slot, aborted))
                     var tls => connections.add(httpServeSecured(share core, stream, share tls, info, slot, aborted))
                 }
             }
@@ -406,10 +446,47 @@ struct HttpSlot<A> : IDisposable where A : IHttpApplication {
 // Serves a connection of a listener, which is counted open until it ends. Its task goes first to
 // the queue, where a thread with nothing to do takes it, and the listener's task takes the next
 // connection at once, as Go's `go` and the thread pool under Kestrel hand one over (choice 3465).
-async void httpServeTaken<A>(shared HttpServerCore<A> core, HttpStream stream, HttpConnectionInfo info, HttpSlot<A> slot, CancellationSource aborted) where A : IHttpApplication {
+async void httpServeTaken<A>(shared HttpServerCore<A> core, HttpStream stream, HttpProtocols protocols, HttpConnectionInfo info, HttpSlot<A> slot, CancellationSource aborted) where A : IHttpApplication {
     await System.yieldAsync()
-    await httpServe(share core, stream, info, aborted)
+    await httpServePlain(share core, stream, protocols, info, aborted)
     _ = slot
+}
+
+// Serves a connection without TLS in the versions of HTTP it may speak: HTTP/2 alone by prior
+// knowledge, or the one its first 24 bytes tell when both (choice 3510).
+async void httpServePlain<A>(shared HttpServerCore<A> core, HttpStream stream, HttpProtocols protocols, HttpConnectionInfo info, CancellationSource aborted) where A : IHttpApplication {
+    if !protocols.has(HttpProtocols.Http2) {
+        await httpServe(share core, stream, info, aborted, false)
+        return
+    }
+    if !protocols.has(HttpProtocols.Http1) {
+        await http2Serve(share core, stream, info, aborted, false)
+        return
+    }
+    var first = List<byte>()
+    var preface = Http2Preface.asBytes()
+    var limit = CancellationSource.linked(aborted.token())
+    if core.options.connection.headTimeout > 0 {
+        limit.cancelAfter(core.options.connection.headTimeout)
+    }
+    var buffer = byte[24]
+    while first.length() < preface.length() && first[..] == preface[..first.length()] {
+        nint n = 0
+        match await stream.readBytesAsync(ref buffer[..preface.length() - first.length()], limit.token()) {
+            Ok(count) => n = count
+            Error(_) => {}
+        }
+        if n == 0 {
+            _ = await stream.closeAsync()
+            return
+        }
+        first.addAll(buffer[..n])
+    }
+    if first[..] == preface {
+        await http2Serve(share core, stream, info, aborted, true)
+        return
+    }
+    await httpServe(share core, HttpStream { inner = new HttpPrefixed { first = first, at = 0, inner = stream } }, info, aborted, false)
 }
 
 // Serves a connection of a listener of HTTPS: the handshake of TLS in the connection's own task,
@@ -422,7 +499,12 @@ async void httpServeSecured<A, S>(shared HttpServerCore<A> core, S stream, share
     match await TlsStream.acceptAsync(stream, options, limit.token()) {
         Ok(tls) => {
             info.secured = tls.info()
-            await httpServe(share core, HttpStream { inner = new tls }, info, aborted)
+            var h2 = (tls.protocol() ?? "") == "h2"
+            if h2 {
+                await http2Serve(share core, HttpStream { inner = new tls }, info, aborted, false)
+            } else {
+                await httpServe(share core, HttpStream { inner = new tls }, info, aborted, false)
+            }
         }
         Error(_) => {}
     }
@@ -436,10 +518,12 @@ const int HttpHandshakeMilliseconds = 10000
 // the client goes (the loop of the network tells of a listener's connection, choice 3433), when a
 // limit or a read or write that fails closes the connection, and when the stop's time runs out
 // (proposal 16): the connection then closes, and the request is not answered (choice 3437).
-async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpConnectionInfo info, CancellationSource aborted) where A : IHttpApplication {
+// `overHttp2`: the stream is one of HTTP/2 (`Http2Pipe`), which brings one request.
+async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpConnectionInfo info, CancellationSource aborted, bool overHttp2) where A : IHttpApplication {
     var options = core.options.connection
     var writing = HttpWriting.create(options)
     writing.closing = core.closing.token()
+    writing.overHttp2 = overHttp2
     var reading = HttpReading.create(options)
     reading.idle = CancellationSource.linked(core.closing.token())
     var gone = aborted.token()
@@ -451,8 +535,8 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         packing = null, packingOwed = -1
     }
     var ctx = HttpContext {
-        request = HttpServerRequest { reading = reading, cell = share cell, pathStart = 0, pathEnd = 0, queryStart = 0, queryEnd = 0, decoded = null, formBytes = List<byte>(), formMarks = List<nint>(), formRead = false },
-        response = HttpServerResponse { cell = share cell, headers = HttpHeaders() },
+        request = HttpServerRequest { reading = reading, cell = share cell, major = overHttp2 ? 2 : 1, pathStart = 0, pathEnd = 0, queryStart = 0, queryEnd = 0, decoded = null, formBytes = List<byte>(), formMarks = List<nint>(), formRead = false },
+        response = HttpServerResponse { cell = share cell, headers = HttpHeaders(), trailers = HttpHeaders() },
         connection = info, server = HttpServerCounters { counts = share core.counts }, aborted = given, stopping = core.stopping.token()
     }
     while true {
@@ -473,6 +557,9 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         if ctx.response.headers.count() > 0 {
             ctx.response.headers = HttpHeaders()
         }
+        if ctx.response.trailers.count() > 0 {
+            ctx.response.trailers = HttpHeaders()
+        }
         var offered = HttpPacking.Plain
         if core.options.compressAnswers {
             offered = httpOffered(ctx.request)
@@ -488,12 +575,15 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         var done = await core.app.handleAsync(ref ctx)
         var go = true
         ref ctx.response.cell as c {
+            if done is Ok && c.writing.answer != HttpAnswerState.Answered && ctx.response.trailers.count() > 0 {
+                done = c.writing.setTrailers(ctx.response.trailers)
+            }
             go = await c.ended(done)
         }
         if gone.isCancelled() {
             httpCountAborted(share core, ref ctx)
         }
-        if !go {
+        if !go || overHttp2 {
             break
         }
     }
@@ -501,6 +591,10 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         var sent = true
         if c.writing.open {
             sent = await c.writing.sendOutAsync(ref c.stream, CancellationToken.None) is Ok
+        }
+        // A stream of HTTP/2 ends with its answer: the connection sends its end.
+        if overHttp2 {
+            return
         }
         if sent && !gone.isCancelled() && !core.cut.token().isCancelled() {
             await ctx.request.reading.lingerUnreadAsync(ref c.stream, ref c.writing)
@@ -764,12 +858,19 @@ public struct HttpServerCounters {
     public long abortedRequests(read this) {
         return this.counts.aborted.load()
     }
+
+    // How many connections of HTTP/2 were ended by a bound against what an attacker sends.
+    public long abusiveConnections(read this) {
+        return this.counts.abusive.load()
+    }
 }
 
 // The request where it lies in the block of its connection, with nothing copied.
 public struct HttpServerRequest {
     HttpReading reading
     shared checked HttpCell cell
+    // 1, or 2 for a stream of HTTP/2.
+    int major
     // Where the path and the query lie in the block; the path decoded, when it had escapes.
     nint pathStart
     nint pathEnd
@@ -836,8 +937,16 @@ public struct HttpServerRequest {
         return this.reading.host()
     }
 
-    // 0 for HTTP/1.0, 1 for HTTP/1.1.
+    // 2 for HTTP/2, 1 for HTTP/1.x (choice 3511).
+    public int majorVersion(read this) {
+        return this.major
+    }
+
+    // 0 for HTTP/1.0 and HTTP/2, 1 for HTTP/1.1.
     public int minorVersion(read this) {
+        if this.major == 2 {
+            return 0
+        }
         return this.reading.minor
     }
 
@@ -1098,6 +1207,10 @@ public struct HttpServerResponse {
     // The headers of the answer, sent as it begins; those the connection writes itself
     // (`content-length`, `transfer-encoding`, `connection`, `date`) are `InvalidInput` then.
     public HttpHeaders headers
+    // The trailers of the answer, sent after its body when `supportsTrailers()` (choice 3511), as
+    // gRPC sends its status; dropped when it does not. `content-length`, `transfer-encoding` and
+    // `connection` are `InvalidInput` as the answer ends.
+    public HttpHeaders trailers
 
     // Answers with a body of known length; `contentType` empty writes no `content-type`.
     public async Result<void, IoError> respondAsync(ref this, int status, read string contentType, read byte[] body) {
@@ -1107,6 +1220,9 @@ public struct HttpServerResponse {
             }
             var packing = c.packingOf(status, contentType, this.headers, body.length())
             try httpAnswerHeadersInto(this.headers, ref c.writing, packing)
+            if this.trailers.count() > 0 {
+                try c.writing.setTrailers(this.trailers)
+            }
             Result<void, IoError> done = Ok()
             if packing == HttpPacking.Gzip || packing == HttpPacking.Deflate {
                 var packer = httpPacker(packing)
@@ -1169,6 +1285,9 @@ public struct HttpServerResponse {
             if c.gone() {
                 return Error(IoError.Cancelled(Cancelled {}))
             }
+            if this.trailers.count() > 0 {
+                try c.writing.setTrailers(this.trailers)
+            }
             Result<void, IoError> done = Ok()
             if c.packing is not null {
                 done = await c.packEndAsync()
@@ -1202,6 +1321,16 @@ public struct HttpServerResponse {
                 c.offered = c.allowable
             }
         }
+    }
+
+    // Whether `trailers` are sent: over HTTP/2 always, over HTTP/1.1 when the request said
+    // `te: trailers` and the answer goes in chunks, begun without a length (choice 3511).
+    public bool supportsTrailers(read this) {
+        var supported = false
+        ref this.cell as c {
+            supported = c.writing.trailersSupported()
+        }
+        return supported
     }
 
     // Whether the answer has begun, so that its status and headers are set.

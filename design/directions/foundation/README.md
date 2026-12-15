@@ -148,7 +148,7 @@ compression over HTTP, built: the client opens and the server compresses ([choic
 3494](../../decisions/2026-12-14.md#a-compressed-body-and-compression-a-piece-at-a-time)); the server of TLS, built:
 TLS 1.3 and the listener of HTTPS, then TLS 1.2 and BoGo against the server ([choices 3496 to
 3508](../../decisions/2026-12-15.md#tls-the-server-of-tls-13)); HTTP/2, in three pull requests, the frames and HPACK
-built first ([choices 3509 to 3518](../../decisions/2026-12-15.md#http2)).
+built first, then the server ([choices 3509 to 3518](../../decisions/2026-12-15.md#http2)).
 
 The other parts, and the other slices of these four, come after the preview in the order of the table. Until the
 preview the language gains a feature only when any program can use it; one that would serve `std` alone is done

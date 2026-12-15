@@ -57,8 +57,11 @@ public struct HttpOptions : ICopyable {
     public int minAnswerRate = 240
     // Milliseconds of waiting for an answer to be taken in before `minAnswerRate` is held to.
     public int answerRateGrace = 5000
-    // Milliseconds a connection may wait for the next request; 0 for no limit.
+    // Milliseconds a connection may wait for the next request; 0 for no limit. A connection of
+    // HTTP/2 with no stream open is closed after it.
     public int idleTimeout = 130000
+    // The limits of a connection of HTTP/2 (choice 3515).
+    public Http2Options http2 = Http2Options {}
 
     void check(read this) {
         if this.maxHeadBytes < 64 {
@@ -78,6 +81,42 @@ public struct HttpOptions : ICopyable {
         }
         if this.minBodyRate < 0 || this.minAnswerRate < 0 {
             panic("HttpOptions: a rate is not negative")
+        }
+        this.http2.check()
+    }
+}
+
+// The versions of HTTP a listener speaks (choice 3510).
+public flags enum HttpProtocols : byte {
+    Http1
+    Http2
+}
+
+// The limits of a connection of HTTP/2 a program sizes (choice 3515); how an attack is told is
+// fixed.
+public struct Http2Options : ICopyable {
+    // The most streams a client has open at once; a stream it reset counts until its request
+    // ends. More are refused (`REFUSED_STREAM`).
+    public int maxStreams = 100
+    // The bytes of bodies a connection, and one stream, takes in before the program reads them:
+    // the windows the server gives, opened again as the program reads.
+    public int connectionWindow = 1048576
+    public int streamWindow = 786432
+    // The most bytes of the payload of a frame the client sends, 16,384 to 16,777,215.
+    public int maxFrameBytes = 16384
+
+    void check(read this) {
+        if this.maxStreams < 1 {
+            panic($"Http2Options.maxStreams is {this.maxStreams}: it is at least 1")
+        }
+        if this.connectionWindow < 65535 {
+            panic($"Http2Options.connectionWindow is {this.connectionWindow}: it is at least 65535")
+        }
+        if this.streamWindow < 1 {
+            panic($"Http2Options.streamWindow is {this.streamWindow}: it is at least 1")
+        }
+        if this.maxFrameBytes < 16384 || this.maxFrameBytes > 16777215 {
+            panic($"Http2Options.maxFrameBytes is {this.maxFrameBytes}: it is 16384 to 16777215")
         }
     }
 }
@@ -653,6 +692,8 @@ struct HttpReading {
         this.came = 0
         this.waited = 0
         writing.refusedWith = null
+        writing.trailersAsked = false
+        writing.trailing.clear()
         this.hostStart = 0
         this.hostEnd = 0
         // The request line.
@@ -823,6 +864,8 @@ struct HttpReading {
                 if this.minor == 1 && httpSameName(value, "100-continue".asBytes()) {
                     this.expectContinue = true
                 }
+            } else if httpSameName(name, "te".asBytes()) {
+                writing.trailersAsked = writing.trailersAsked || httpHasToken(value, "trailers")
             }
             q = httpNextLine(b, eol)
         }
@@ -1437,12 +1480,19 @@ struct HttpWriting {
     // `HttpServer`'s stop, once it has begun: each answer then says `connection: close` (choice
     // 3427). `None` for `HttpConnection`.
     CancellationToken closing
+    // Whether the request said `te: trailers`; whether the answer goes over a stream of HTTP/2,
+    // which carries trailers after any answer; and the trailers of the answer being served, as
+    // lines of a head, which `ctx.response.trailers` gave (choice 3511).
+    bool trailersAsked
+    bool overHttp2
+    List<byte> trailing
 
     HttpWriting create(HttpOptions options) {
         return HttpWriting {
             options = options, keep = true, minor = 1, isHead = false, answer = HttpAnswerState.Answered, owed = 0, open = true, cut = false, refusedWith = null,
             bodyUnreadable = false, nextWhole = false, out = List<byte>(), extra = List<byte>(), dateSecond = -1, date = List<byte>.repeat(0, 29),
-            sentBytes = 0, sentWaited = 0, limit = CancellationSource(), closing = CancellationToken.None
+            sentBytes = 0, sentWaited = 0, limit = CancellationSource(), closing = CancellationToken.None, trailersAsked = false, overHttp2 = false,
+            trailing = List<byte>()
         }
     }
 
@@ -1508,9 +1558,60 @@ struct HttpWriting {
         return this.sendOrHold(ref stream)
     }
 
-    // Whether the body of an answer `writeAnswer` wrote the head of is sent as it lies.
+    // Whether the body of an answer `writeAnswer` wrote the head of is sent as it lies: not one
+    // with trailers to follow it.
     bool direct(read this, read byte[] body) {
-        return !this.isHead && body.length() >= HttpDirectBytes
+        return !this.isHead && body.length() >= HttpDirectBytes && !this.carriesTrailers()
+    }
+
+    // Whether the trailers are written after the answer: over HTTP/2 any answer, over HTTP/1.1 one
+    // in chunks to a request that said `te: trailers` (choice 3511).
+    bool carriesTrailers(read this) {
+        if this.trailing.length() == 0 || this.isHead {
+            return false
+        }
+        return this.overHttp2 || (this.trailersAsked && this.answer == HttpAnswerState.InChunks)
+    }
+
+    // Whether trailers set now would be sent: over HTTP/2, or over HTTP/1.1 for a request that
+    // said `te: trailers` and an answer in chunks, begun or to be begun without a length.
+    bool trailersSupported(read this) {
+        if this.overHttp2 {
+            return true
+        }
+        return this.trailersAsked && this.minor == 1 && (this.answer == HttpAnswerState.InChunks || this.answer == HttpAnswerState.NotBegun)
+    }
+
+    // Takes the trailers of an answer, held to the checks of a header.
+    Result<void, IoError> setTrailers(ref this, read HttpHeaders trailers) {
+        this.trailing.clear()
+        var lines = List<byte>()
+        for i in 0..trailers.count() {
+            var n = trailers.name(i).asBytes()
+            if n.length() == 0 {
+                return Error(IoError.InvalidInput)
+            }
+            for c in n {
+                if !httpIsToken(c) {
+                    return Error(IoError.InvalidInput)
+                }
+            }
+            if httpSameName(n, "content-length".asBytes()) || httpSameName(n, "transfer-encoding".asBytes()) || httpSameName(n, "connection".asBytes()) {
+                return Error(IoError.InvalidInput)
+            }
+            var v = trailers.value(i).asBytes()
+            for c in v {
+                if (c < ' ' && c != '\t') || c == 0x7f {
+                    return Error(IoError.InvalidInput)
+                }
+            }
+            lines.addAll(n)
+            lines.addAll(": ".asBytes())
+            lines.addAll(v)
+            lines.addAll("\r\n".asBytes())
+        }
+        this.trailing.addAll(lines)
+        return Ok()
     }
 
     async Result<void, IoError> beginAsync<T>(ref this, ref T stream, int status, read string contentType, long? length, read CancellationToken token) where T : IStream {
@@ -1631,6 +1732,12 @@ struct HttpWriting {
         if !this.direct(body) && !this.isHead {
             this.out.addAll(body)
         }
+        // Over HTTP/2 the trailers follow the body, which the stream turns into a frame of their
+        // own.
+        if this.overHttp2 && this.carriesTrailers() {
+            this.out.addAll(this.trailing)
+            this.out.addAll("\r\n".asBytes())
+        }
         this.answer = HttpAnswerState.Answered
         return Ok()
     }
@@ -1704,10 +1811,18 @@ struct HttpWriting {
         if !this.answer.begun() {
             panic("`endAsync` ends an answer `beginAsync` began")
         }
-        if this.answer == HttpAnswerState.InChunks && !this.isHead {
-            this.out.addAll("0\r\n\r\n".asBytes())
-        }
         var cut = this.answer == HttpAnswerState.OfLength && this.owed > 0 && !this.isHead
+        if this.answer == HttpAnswerState.InChunks && !this.isHead {
+            this.out.addAll("0\r\n".asBytes())
+            if this.carriesTrailers() {
+                this.out.addAll(this.trailing)
+            }
+            this.out.addAll("\r\n".asBytes())
+        } else if !cut && this.overHttp2 && this.carriesTrailers() {
+            this.out.addAll(this.trailing)
+            this.out.addAll("\r\n".asBytes())
+        }
+        this.trailing.clear()
         this.owed = 0
         if cut {
             this.keep = false

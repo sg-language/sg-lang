@@ -1,0 +1,63 @@
+// The server of `run.sh`: `HttpServer` over HTTP/2 (choices 3509 to 3518) on three listeners, from
+// the port given: HTTP/1.1 and HTTP/2 told apart by the first bytes, HTTP/2 alone by prior
+// knowledge, and HTTPS with `h2` and `http/1.1` offered by ALPN. `/who` says the version of HTTP,
+// the method and the path; `/echo` and `/` read the body as a stream and answer it after
+// `echo:`; `/big` answers 3,000,000 bytes; `/trailers` sends a part and the trailer
+// `grpc-status: 0`.
+//   sg server.sg <port> <certificate.pem> <key.pem>
+struct App : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        if path == "/echo" || path == "/" {
+            var body = List<byte>()
+            body.addAll("echo:".asBytes())
+            var reader = ctx.request.bodyReader()
+            var buffer = byte[4096](0)
+            while true {
+                var n = try await reader.readBytesAsync(ref buffer[..])
+                if n == 0 {
+                    break
+                }
+                body.addAll(buffer[0..n])
+            }
+            return await ctx.response.respondAsync(200, "application/octet-stream", body[..])
+        }
+        if path == "/trailers" {
+            _ = ctx.response.trailers.set("grpc-status", "0")
+            try await ctx.response.beginAsync(200, "text/plain")
+            try await ctx.response.writeAsync("part\n".asBytes())
+            return await ctx.response.endAsync()
+        }
+        if path == "/big" {
+            var big = List<byte>.repeat('x', 3000000)
+            return await ctx.response.respondAsync(200, "text/plain", big[..])
+        }
+        var text = $"HTTP/{ctx.request.majorVersion()}.{ctx.request.minorVersion()} {ctx.request.method()} {path}".toString()
+        return await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+    }
+}
+
+PrivateKey keyOf(read string pem) {
+    match PrivateKey.fromPem(pem) {
+        Ok(key) => return key
+        Error(e) => panic($"{e}")
+    }
+}
+
+async Result<void, IoError> main(List<string> args) {
+    var port = int.parse(args[0]) ?? 0
+    var chain = try await File.readTextAsync(args[1])
+    var key = keyOf(try await File.readTextAsync(args[2]))
+    var certificate = match TlsCertificate.create(Certificate.fromPem(chain) ?? panic("the chain"), key) {
+        Ok(made) => made
+        Error(e) => panic($"{e}")
+    }
+    var server = HttpServer(App {}, HttpServerOptions { stopOnSignals = true })
+    try server.listen($"127.0.0.1:{port}".toString(), ListenOptions { protocols = HttpProtocols.Http1 | HttpProtocols.Http2 })
+    try server.listen($"127.0.0.1:{port + 1}".toString(), ListenOptions { protocols = HttpProtocols.Http2 })
+    var tls = TlsServerOptions { certificates = List<TlsCertificate> { certificate } }
+    try server.listen($"127.0.0.1:{port + 2}".toString(), ListenOptions { tls = tls })
+    print("ready")
+    var stop = CancellationSource()
+    return await server.runAsync(stop.token())
+}
