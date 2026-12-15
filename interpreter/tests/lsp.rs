@@ -525,6 +525,11 @@ void main() {
     print(total - (long)(count + 1)) // dimmed
     print(items[(nint)(count - 3)]) // dimmed
     print(items[(nint)count - 1 * count])
+    ulong first = 0
+    print(items[(nint)first]) // dimmed
+    print(items.get((nint)(total - 6)) ?? 0) // dimmed
+    print(items[(int)(total - 6)])
+    print(items[(nuint)(count - 3)])
     var c = (long)count
     print((long)count * count)
     print((long)count * 2)
@@ -570,6 +575,10 @@ fn dims_a_cast_that_changes_nothing() {
     assert_eq!(told("long a =").as_deref(), Some("this cast changes nothing: a `int` becomes a `long` here without it"));
     assert_eq!(told("print((long)total)").as_deref(), Some("this cast changes nothing: the value is a `long` already"));
     assert_eq!(told("long b =").as_deref(), Some("this cast changes nothing: a `byte` becomes a `long` here without it"));
+    // An index takes every integer (choice 3288), so a cast to `nint` there changes nothing
+    // but what a value past every `nint` does, which is out of range without it (3522).
+    assert_eq!(told("items[(nint)first]").as_deref(), Some("this cast changes nothing: a `ulong` becomes a `nint` here without it"));
+    assert_eq!(told("items.get(").as_deref(), Some("this cast changes nothing: a `long` becomes a `nint` here without it"));
     // Of two casts beside each other, the one on the left says the type.
     let pair = found.iter().find(|shown| CASTS.lines().nth(line_of(shown)).unwrap().contains("(long)count * (long)count")).unwrap();
     assert_eq!(pair.get("range").get("start").get("character").as_u64(), Some(24));

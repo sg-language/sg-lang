@@ -1,0 +1,4 @@
+panic: index ^9223372036854775809 is out of range: no length is that large
+  --> panic_index_from_end_past_every_nint.sg:6:18
+ 6 |     print(items[^count])
+   |                  ^^^^^

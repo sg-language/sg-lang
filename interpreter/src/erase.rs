@@ -298,6 +298,7 @@ pub(crate) fn expr(expr: &mut Expr) {
             self::expr(inner);
         }
         ExprKind::Field { recv: inner, .. }
+        | ExprKind::FitIndex { expr: inner, .. }
         | ExprKind::Unary(_, inner)
         | ExprKind::New(inner)
         | ExprKind::Atomic(inner)

@@ -526,9 +526,9 @@ struct JsonDecoder<from source> : IDecoder {
             // division gives the nearest `float`. Through a `double` it would be rounded twice.
             value = (float)this.s.value
             if this.s.scale < 0 {
-                value = value / JsonFloatTens[(nint)(-this.s.scale)]
+                value = value / JsonFloatTens[-this.s.scale]
             } else {
-                value = value * JsonFloatTens[(nint)this.s.scale]
+                value = value * JsonFloatTens[this.s.scale]
             }
             if this.bytes[this.s.from] == '-' {
                 value = -value

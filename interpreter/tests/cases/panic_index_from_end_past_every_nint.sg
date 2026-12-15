@@ -1,0 +1,7 @@
+// A count from the end of a `ulong` past every `nint` is out of range, and not a count that
+// would wrap to an item (choice 3288).
+void main() {
+    var items = List<int> { 1, 2, 3 }
+    ulong count = 9223372036854775809
+    print(items[^count])
+}

@@ -2175,7 +2175,7 @@ int inflateTable(int kind, read int[] lens, ref uint[] table, ref int[320] work,
                 return -1
             }
             low = huff & mask
-            table[(nint)low] = (uint)next << 16 | (EntryLink + (uint)curr) << 8 | (uint)root
+            table[low] = (uint)next << 16 | (EntryLink + (uint)curr) << 8 | (uint)root
         }
     }
     if huff != 0 {
@@ -2628,9 +2628,9 @@ struct Inflater {
         this.fill()
         uint entry = 0
         if distance {
-            entry = this.distTable[(nint)(this.hold & (((ulong)1 << this.distBits) - 1))]
+            entry = this.distTable[this.hold & (((ulong)1 << this.distBits) - 1)]
         } else {
-            entry = this.lenTable[(nint)(this.hold & (((ulong)1 << this.lenBits) - 1))]
+            entry = this.lenTable[this.hold & (((ulong)1 << this.lenBits) - 1)]
         }
         uint op = entry >> 8 & 255
         if op >= EntryLink {
@@ -2730,7 +2730,7 @@ struct Inflater {
                         bits += 8
                     }
                 }
-                uint entry = lengths[(nint)(hold & lenMask)]
+                uint entry = lengths[hold & lenMask]
                 uint op = entry >> 8 & 255
                 if op >= EntryLink {
                     int root = (int)(entry & 255)
@@ -2780,7 +2780,7 @@ struct Inflater {
                             }
                         }
                     }
-                    entry = distances[(nint)(hold & distMask)]
+                    entry = distances[hold & distMask]
                     op = entry >> 8 & 255
                     if op >= EntryLink {
                         int root = (int)(entry & 255)

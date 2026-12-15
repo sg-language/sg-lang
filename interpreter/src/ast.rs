@@ -223,7 +223,7 @@ fn counted_from_end(expr: &Expr) -> Option<&Expr> {
 fn written_int(expr: &Expr) -> Option<i128> {
     match &expr.kind {
         ExprKind::Int(value, _) => Some(*value),
-        ExprKind::Widen(_, inner) => written_int(inner),
+        ExprKind::Widen(_, inner) | ExprKind::FitIndex { expr: inner, .. } => written_int(inner),
         _ => None,
     }
 }
@@ -2259,6 +2259,11 @@ pub enum ExprKind {
     /// where a fractional type that holds every value of it is expected. `Ty` is the type
     /// it becomes.
     Widen(Ty, Box<Expr>),
+    /// Inserted by the checker: an integer of a type that may hold a value past every `nint`
+    /// (`ulong`, `nuint`, C's `unsigned long`) given to an index, an end of a range or
+    /// `get` (choice 3288). Its value as an `nint`; one past every `nint` is out of range, as
+    /// `place` says, and never cut to size (3521).
+    FitIndex { expr: Box<Expr>, place: FitPlace },
     /// Inserted by the checker: a borrow of a copyable value used as the value itself.
     Load(Box<Expr>),
     /// Inserted by the checker around a `shared checked T` whose value is reached: the access
@@ -2295,6 +2300,28 @@ pub enum Opening {
     /// The receiver of a method that changes it: lent to read while the arguments are
     /// computed, then to change for the call.
     Reserve,
+}
+
+/// Where an integer that may be past every `nint` is given (`ExprKind::FitIndex`), and so what
+/// a value past every `nint` does there: an index and an end of a range panic, `get` gives
+/// `null`. `from_end` is the count of `^n`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum FitPlace {
+    Index { from_end: bool },
+    Bound { from_end: bool },
+    Get,
+}
+
+impl FitPlace {
+    /// What the panic names: `index 18446744073709551615`, `range bound ^18446744073709551615`.
+    pub fn named(self) -> &'static str {
+        match self {
+            FitPlace::Index { from_end: false } | FitPlace::Get => "index ",
+            FitPlace::Index { from_end: true } => "index ^",
+            FitPlace::Bound { from_end: false } => "range bound ",
+            FitPlace::Bound { from_end: true } => "range bound ^",
+        }
+    }
 }
 
 /// What `x[i]` reaches into.

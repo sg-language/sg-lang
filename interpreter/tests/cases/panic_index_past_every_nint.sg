@@ -1,0 +1,7 @@
+// An index of a `ulong` past every `nint` is out of range, in every build: it is never cut to a
+// size that would reach an item (choice 3288).
+void main() {
+    var text = "hello"
+    ulong at = ulong.MaxValue - 1
+    print(text[at])
+}

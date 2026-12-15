@@ -1,5 +1,0 @@
-void main() {
-    var text = "abc"
-    long at = 1
-    print(text[at])
-}

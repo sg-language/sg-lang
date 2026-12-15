@@ -2279,6 +2279,20 @@ SG_COLD static _Noreturn void sg_index_fail(long long at, long long len, const c
     fprintf(stderr, "panic: index %lld is out of range: the length is %lld\n", at, len);
     sg_die(loc);
 }
+/* An index, an end of a range or a count from the end of a type that may hold a value past
+   every `nint` (`ulong`, `nuint`, C's `unsigned long`; choice 3288): such a value is out of
+   range in every build, and is never cut to size. `named` is "index ", "range bound ^", ... */
+SG_COLD static _Noreturn void sg_fit_fail(uint64_t at, const char* named, const char* loc) {
+    SG_PANIC_START();
+    fprintf(stderr, "panic: %s%llu is out of range: no length is that large\n", named, (unsigned long long)at);
+    sg_die(loc);
+}
+static inline int64_t sg_fit_index(uint64_t at, const char* named, const char* loc) {
+    if (__builtin_expect(at > (uint64_t)INT64_MAX, 0)) sg_fit_fail(at, named, loc);
+    return (int64_t)at;
+}
+/* `xs.get(i)`: past every `nint` is past every length, and gives `null`. */
+static inline int64_t sg_fit_get(uint64_t at) { return at > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)at; }
 static void sg_etold(const char* format, ...);
 SG_COLD static _Noreturn void sg_range_fail(sg_str s, long long from, long long to, const char* loc) {
     SG_PANIC_START();

@@ -788,6 +788,25 @@ impl Names {
         alone
     }
 
+    /// Notes that the cast `expr` went to an index, an end of a range or `get`, which take
+    /// every integer (choice 3288): a cast there to `nint`, or to a type that holds every value
+    /// of the one it casts, changed nothing but what a value past every `nint` does, which is
+    /// out of range without it (3522). Says whether it changed nothing.
+    fn cast_in_index(&self, expr: &Expr) -> bool {
+        let (Some(record), ExprKind::Cast { ty: Ty::Int(to), expr: inner }) = (&self.record, &expr.kind) else { return false };
+        let (Ty::Int(from), false) = (inner.ty.strip_borrow(), matches!(inner.kind, ExprKind::Int(..))) else { return false };
+        let (from, to) = (*from, *to);
+        if !(to == IntTy::Nint || from == to || from.widens_to(to)) {
+            return false;
+        }
+        let mut record = record.borrow_mut();
+        let Some(seen) = record.casts.get_mut(&expr.span.start).filter(|seen| seen.idle < seen.reads) else { return false };
+        seen.open = false;
+        seen.idle += 1;
+        (seen.from, seen.to, seen.place) = (from, to, IntTy::Nint);
+        true
+    }
+
     /// Where `HOLE` is written, when the language server asked what may be written there.
     fn hole(&self) -> Option<usize> {
         self.record.as_ref().and_then(|record| record.borrow().hole)
@@ -1386,7 +1405,7 @@ pub(crate) fn is_simple(expr: &Expr) -> bool {
 
 fn peel_widen(expr: &Expr) -> &Expr {
     match &expr.kind {
-        ExprKind::Widen(_, inner) | ExprKind::Load(inner) => peel_widen(inner),
+        ExprKind::Widen(_, inner) | ExprKind::FitIndex { expr: inner, .. } | ExprKind::Load(inner) => peel_widen(inner),
         _ => expr,
     }
 }
@@ -1445,7 +1464,7 @@ fn clamp_ends(args: &[Expr]) -> Res<()> {
             ExprKind::Int(value, _) => Some(*value as f64),
             ExprKind::Float(text, _) => text.parse().ok(),
             ExprKind::Unary(UnOp::Neg, inner) => known(inner).map(|value| -value),
-            ExprKind::Widen(_, inner) => known(inner),
+            ExprKind::Widen(_, inner) | ExprKind::FitIndex { expr: inner, .. } => known(inner),
             _ => None,
         }
     }
@@ -4992,7 +5011,7 @@ fn plain_constant(expr: &Expr) -> bool {
     match &expr.kind {
         // `End` is the length of a const indexed from the end (`Primes[^1]`).
         ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Const(_) | ExprKind::Constant { .. } | ExprKind::End => true,
-        ExprKind::Unary(_, inner) | ExprKind::Cast { expr: inner, .. } | ExprKind::Widen(_, inner) | ExprKind::Load(inner) | ExprKind::Atomic(inner) => plain_constant(inner),
+        ExprKind::Unary(_, inner) | ExprKind::Cast { expr: inner, .. } | ExprKind::Widen(_, inner) | ExprKind::FitIndex { expr: inner, .. } | ExprKind::Load(inner) | ExprKind::Atomic(inner) => plain_constant(inner),
         // `==` and `<` on a struct or an enum may call its own `equals` or `compare`, which runs
         // when the program does: only numbers, `bool` and `char` are compared here.
         ExprKind::Binary(_, left, right) => matches!(left.ty.strip_borrow(), Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char) && plain_constant(left) && plain_constant(right),
@@ -7023,7 +7042,7 @@ fn constant_only(expr: &Expr, measures: bool) -> Res<()> {
     match &expr.kind {
         // `End` is the length of a const indexed from the end (`Primes[^1]`).
         ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Char(_) | ExprKind::Const(_) | ExprKind::Embed(_) | ExprKind::Constant { .. } | ExprKind::End => Ok(()),
-        ExprKind::Unary(_, inner) | ExprKind::Cast { expr: inner, .. } | ExprKind::Widen(_, inner) | ExprKind::Load(inner) | ExprKind::Field { recv: inner, .. } => constant_only(inner, measures),
+        ExprKind::Unary(_, inner) | ExprKind::Cast { expr: inner, .. } | ExprKind::Widen(_, inner) | ExprKind::FitIndex { expr: inner, .. } | ExprKind::Load(inner) | ExprKind::Field { recv: inner, .. } => constant_only(inner, measures),
         ExprKind::Binary(_, left, right) | ExprKind::Index { recv: left, index: right, .. } => {
             constant_only(left, measures)?;
             constant_only(right, measures)
@@ -8018,7 +8037,7 @@ fn from_end(expr: &Expr) -> Option<&Expr> {
 fn known_int(expr: &Expr) -> Option<i128> {
     match &expr.kind {
         ExprKind::Int(value, _) => Some(*value),
-        ExprKind::Widen(_, inner) => known_int(inner),
+        ExprKind::Widen(_, inner) | ExprKind::FitIndex { expr: inner, .. } => known_int(inner),
         _ => None,
     }
 }
@@ -8102,7 +8121,7 @@ pub fn widened_arithmetic(src: &str, to: &Ty, inner: &Expr) -> Option<(Vec<Span>
 /// The expression under the widenings the checker put around it.
 fn unwidened(expr: &Expr) -> &Expr {
     match &expr.kind {
-        ExprKind::Widen(_, inner) => unwidened(inner),
+        ExprKind::Widen(_, inner) | ExprKind::FitIndex { expr: inner, .. } => unwidened(inner),
         _ => expr,
     }
 }
@@ -9765,7 +9784,7 @@ fn literal_value(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Char(_) | ExprKind::Str(_) | ExprKind::Null => true,
         ExprKind::Const(_) | ExprKind::Constant { .. } => true,
-        ExprKind::Load(inner) | ExprKind::Widen(_, inner) | ExprKind::Unary(UnOp::Neg, inner) => literal_value(inner),
+        ExprKind::Load(inner) | ExprKind::Widen(_, inner) | ExprKind::FitIndex { expr: inner, .. } | ExprKind::Unary(UnOp::Neg, inner) => literal_value(inner),
         _ => false,
     }
 }
@@ -12153,7 +12172,7 @@ impl<'a> Checker<'a> {
                 }
                 false => Vec::new(),
             },
-            ExprKind::Load(inner) | ExprKind::Unbox(inner) | ExprKind::AsSlice(inner) | ExprKind::AsInterface { inner, .. } | ExprKind::Widen(_, inner) | ExprKind::New(inner) | ExprKind::Try { expr: inner, .. } => {
+            ExprKind::Load(inner) | ExprKind::Unbox(inner) | ExprKind::AsSlice(inner) | ExprKind::AsInterface { inner, .. } | ExprKind::Widen(_, inner) | ExprKind::FitIndex { expr: inner, .. } | ExprKind::New(inner) | ExprKind::Try { expr: inner, .. } => {
                 self.loans_of(inner, mutable)
             }
             ExprKind::Coalesce { left, right, .. } => union(&mut [&**left, &**right].into_iter()),
@@ -16980,7 +16999,7 @@ impl<'a> Checker<'a> {
                 let inner = self.indexed(&ty, &mut writable, recv.span)?;
                 match inner {
                     Ty::Str => {
-                        self.item_index(index, "an index")?;
+                        self.item_index(index, "an index", FitPlace::Index { from_end: false })?;
                         *kind = IndexKind::Text;
                         Ok(Some((Ty::Int(IntTy::Byte), false)))
                     }
@@ -16993,7 +17012,7 @@ impl<'a> Checker<'a> {
                             }))
                     }
                     Ty::List(item) => {
-                        self.item_index(index, "an index")?;
+                        self.item_index(index, "an index", FitPlace::Index { from_end: false })?;
                         *kind = IndexKind::List;
                         Ok(Some(((**item).clone(), writable)))
                     }
@@ -17013,7 +17032,7 @@ impl<'a> Checker<'a> {
                         Ok(Some(((**value).clone(), writable)))
                     }
                     Ty::Array(item, length) => {
-                        self.item_index(index, "an index")?;
+                        self.item_index(index, "an index", FitPlace::Index { from_end: false })?;
                         // Both are known here, so it is not left to run time.
                         if let Some(at) = known_int(index).filter(|at| *at < 0 || *at >= *length as i128) {
                             return Err(Diag::error(span, format!("index {at} is out of range: the length is {length}"))
@@ -17027,7 +17046,7 @@ impl<'a> Checker<'a> {
                         Ok(Some(((**item).clone(), writable)))
                     }
                     Ty::Slice(item) => {
-                        self.item_index(index, "an index")?;
+                        self.item_index(index, "an index", FitPlace::Index { from_end: false })?;
                         *kind = IndexKind::Array;
                         Ok(Some(((**item).clone(), writable)))
                     }
@@ -17366,7 +17385,7 @@ impl<'a> Checker<'a> {
     fn known_value(&self, expr: &Expr) -> Option<i128> {
         match &expr.kind {
             ExprKind::Int(value, _) => Some(*value),
-            ExprKind::Widen(_, inner) => self.known_value(inner),
+            ExprKind::Widen(_, inner) | ExprKind::FitIndex { expr: inner, .. } => self.known_value(inner),
             ExprKind::Constant { ty: Ty::Int(ty), name } if !matches!(ty, IntTy::Nint | IntTy::Nuint) && !ty.is_c() => match name.as_str() {
                 "MaxValue" => Some(ty.max()),
                 "MinValue" => Some(ty.min()),
@@ -19599,7 +19618,7 @@ impl<'a> Checker<'a> {
             },
             // The address of a variable of C: making it touches nothing.
             ExprKind::CVar(name) => Ok(Ty::Raw(Box::new(self.names.cvar_types[name.as_str()].clone()))),
-            ExprKind::Widen(..) | ExprKind::Load(_) | ExprKind::Unbox(_) | ExprKind::AsSlice(_) | ExprKind::AsInterface { .. } | ExprKind::Variant { .. } | ExprKind::FuncRef(_) | ExprKind::Constant { .. } => {
+            ExprKind::Widen(..) | ExprKind::FitIndex { .. } | ExprKind::Load(_) | ExprKind::Unbox(_) | ExprKind::AsSlice(_) | ExprKind::AsInterface { .. } | ExprKind::Variant { .. } | ExprKind::FuncRef(_) | ExprKind::Constant { .. } => {
                 unreachable!("inserted only after checking")
             }
         }
@@ -19628,10 +19647,10 @@ impl<'a> Checker<'a> {
             }
         };
         if let Some(from) = from {
-            self.item_index(from, "the start of the range")?;
+            self.item_index(from, "the start of the range", FitPlace::Bound { from_end: false })?;
         }
         if let Some(to) = to {
-            self.item_index(to, "the end of the range")?;
+            self.item_index(to, "the end of the range", FitPlace::Bound { from_end: false })?;
         }
         Ok((Ty::Read(Box::new(window)), writable && (is_place || ty.is_borrow())))
     }
@@ -19672,12 +19691,28 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// An index or one end of a range: any integer that widens to `nint`. `^n` counts from the
-    /// end (1921): it is `End - n`, with `n` such an integer.
+    /// A count of items, or an index of raw memory: any integer that widens to `nint`. `^n`
+    /// counts from the end (1921): it is `End - n`, with `n` such an integer.
     fn index(&mut self, expr: &mut Expr, what: &str) -> Res<()> {
+        self.index_at(expr, what, None)
+    }
+
+    /// An index, an end of a range or what `get` is given, of a list, an array, a slice or a
+    /// text: any integer (choice 3288), whose bounds are checked in its own type. `place` says
+    /// what a value past every `nint` does there (3521).
+    fn wide_index(&mut self, expr: &mut Expr, what: &str, place: FitPlace) -> Res<()> {
+        self.index_at(expr, what, Some(place))
+    }
+
+    fn index_at(&mut self, expr: &mut Expr, what: &str, place: Option<FitPlace>) -> Res<()> {
         if let ExprKind::Binary(BinOp::Sub, end, count) = &mut expr.kind {
             if matches!(end.kind, ExprKind::End) {
-                self.index(count, "the count from the end")?;
+                let counted = place.map(|place| match place {
+                    FitPlace::Bound { .. } => FitPlace::Bound { from_end: true },
+                    FitPlace::Index { .. } => FitPlace::Index { from_end: true },
+                    FitPlace::Get => FitPlace::Get,
+                });
+                self.index_at(count, "the count from the end", counted)?;
                 end.ty = Ty::Int(IntTy::Nint);
                 expr.ty = Ty::Int(IntTy::Nint);
                 return Ok(());
@@ -19688,15 +19723,30 @@ impl<'a> Checker<'a> {
         if let Some(written) = written {
             return Err(self.read_not_written(written, &format!("{what} is only looked at")));
         }
-        // `items[(nint)count]` with an `int count`: an index takes it as it is (choice 3287).
-        let _ = self.names.cast_alone(expr, &Ty::Int(IntTy::Nint));
-        self.coerce(expr, Ty::Int(ty), &Ty::Int(IntTy::Nint))
+        let nint = Ty::Int(IntTy::Nint);
+        // `items[(nint)count]` with an `int count`: an index takes it as it is (choice 3287),
+        // and with a `ulong count` too, checked in its own type (3522).
+        match place {
+            Some(_) => _ = self.names.cast_in_index(expr),
+            None => _ = self.names.cast_alone(expr, &nint),
+        }
+        let Some(place) = place.filter(|_| ty != IntTy::Nint && !ty.widens_to(IntTy::Nint) && matches!(expr.ty.strip_borrow(), Ty::Int(_))) else {
+            return self.coerce(expr, Ty::Int(ty), &nint);
+        };
+        // A `long`, a `uint` and C's `long` fit an `nint` whole; a `ulong`, an `nuint` and C's
+        // `unsigned long` may be past it.
+        match ty.always_fits(IntTy::Nint) {
+            true => wrap(expr, |inner| ExprKind::Widen(nint.clone(), inner)),
+            false => wrap(expr, |inner| ExprKind::FitIndex { expr: inner, place }),
+        }
+        expr.ty = nint;
+        Ok(())
     }
 
     /// An index or an end of a range of a list, an array, a slice or a text, whose items are at
     /// 0 and after: a negative number written there is never one of them.
-    fn item_index(&mut self, expr: &mut Expr, what: &str) -> Res<()> {
-        self.index(expr, what)?;
+    fn item_index(&mut self, expr: &mut Expr, what: &str, place: FitPlace) -> Res<()> {
+        self.wide_index(expr, what, place)?;
         // `xs[-1]`, from Python: a place counted from the end is written `xs[^1]` (1921).
         match known_int(expr).filter(|value| *value < 0) {
             Some(value) => Err(Diag::error(expr.span, format!("{what} cannot be negative")).hint(format!("count from the end with `^`: `^{}`", -value))),
@@ -27592,7 +27642,7 @@ impl<'a> Checker<'a> {
             // On a list of borrows (1732) both give the borrow itself, or `null`: `read T?`.
             (Ty::List(item), "get") => {
                 arity(1)?;
-                self.index(&mut args[0], "an index")?;
+                self.wide_index(&mut args[0], "an index", FitPlace::Get)?;
                 Ok(lent_or_null(item.strip_borrow()))
             }
             (Ty::List(item), "removeLast") => {
@@ -28489,6 +28539,7 @@ fn parts(expr: &Expr) -> Vec<Part<'_>> {
         | ExprKind::Borrow { expr: inner, .. }
         | ExprKind::IsNull { expr: inner, .. }
         | ExprKind::Widen(_, inner)
+        | ExprKind::FitIndex { expr: inner, .. }
         | ExprKind::Load(inner) => list.push(Part::Expr(inner)),
         ExprKind::Int(..)
         | ExprKind::Float(..)

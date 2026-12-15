@@ -2818,6 +2818,7 @@ fn may_leave(expr: &Expr) -> bool {
         | ExprKind::Load(inner)
         | ExprKind::Unbox(inner)
         | ExprKind::Widen(_, inner)
+        | ExprKind::FitIndex { expr: inner, .. }
         | ExprKind::IsNull { expr: inner, .. }
         | ExprKind::IsVariant { expr: inner, .. }
         | ExprKind::Unary(_, inner)
@@ -11470,7 +11471,7 @@ impl<'a> Emitter<'a> {
                 other => other,
             },
             ExprKind::Borrow { expr: inner, .. } | ExprKind::Unbox(inner) | ExprKind::AsSlice(inner) => self.before_try(inner, names, true),
-            ExprKind::Load(inner) | ExprKind::Widen(_, inner) | ExprKind::Unsafe(inner) | ExprKind::Cast { expr: inner, .. } => self.before_try(inner, names, address),
+            ExprKind::Load(inner) | ExprKind::Widen(_, inner) | ExprKind::FitIndex { expr: inner, .. } | ExprKind::Unsafe(inner) | ExprKind::Cast { expr: inner, .. } => self.before_try(inner, names, address),
             // A field read for its value is moved out when it owns something.
             ExprKind::Field { recv, .. } if address || !self.droppable(&expr.ty) => self.before_try(recv, names, address),
             ExprKind::Var(name) if address || (!self.droppable(&expr.ty) && !matches!(expr.ty, Ty::Ref(_) | Ty::Read(_))) => {
@@ -11908,6 +11909,10 @@ impl<'a> Emitter<'a> {
             | ExprKind::IsNull { expr: inner, .. }
             | ExprKind::IsVariant { expr: inner, .. }
             | ExprKind::Unary(UnOp::Not | UnOp::BitNot, inner) => of(inner),
+            // A value past every `nint` stops the program at an index and an end of a range
+            // (3521); `get` gives `null` for it.
+            ExprKind::FitIndex { expr: inner, place: FitPlace::Get } => of(inner),
+            ExprKind::FitIndex { expr: inner, .. } => of(inner).max(Effect::Stops),
             // Checked against the borrows in progress; a borrow that goes on changes what the
             // accesses beside it find, and so does its end. A borrow to read changes no value
             // (a text beside it stays where it is): only the checks of the accesses beside it,
@@ -15972,6 +15977,17 @@ impl<'a> Emitter<'a> {
                     exit.push(self.return_line(Some(&returned)));
                 }
                 self.open(&inner.ty, &temp, value, exit, inner.span)
+            }
+            // An index of a type that may be past every `nint` (3288): one past it is out of
+            // range in every build, and `get` is given the largest `nint`, which no length
+            // reaches.
+            ExprKind::FitIndex { expr: inner, place } => {
+                let value = self.first(inner, head)?;
+                if *place == FitPlace::Get {
+                    return Ok(format!("sg_fit_get((uint64_t)({value}))"));
+                }
+                let loc = self.loc(expr.span);
+                Ok(format!("sg_fit_index((uint64_t)({value}), \"{}\", {loc})", place.named()))
             }
             ExprKind::Widen(ty, inner) => {
                 let ctype = self.ctype(ty, expr.span)?;

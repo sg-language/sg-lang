@@ -1222,9 +1222,9 @@ double jsonDoubleOf<Caller>(read byte[] bytes, read JsonScan s) {
         if s.value <= 9007199254740992 && s.scale >= -22 && s.scale <= 22 {
             value = (double)s.value
             if s.scale < 0 {
-                value = value / JsonTens[(nint)(-s.scale)]
+                value = value / JsonTens[-s.scale]
             } else {
-                value = value * JsonTens[(nint)s.scale]
+                value = value * JsonTens[s.scale]
             }
         } else {
             value = System.nearestDouble(s.value, s.scale)

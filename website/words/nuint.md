@@ -15,7 +15,7 @@ library: ../docs/library/numbers.md
 | `nuint.MinValue`, `nuint.MaxValue` | 0 and the machine's largest address |
 | `nuint strlen(read CString text)` | in an `extern` block, C's `size_t` |
 | `(nuint)xs.length()`, `(nuint)Memory.sizeOf<T>()` | a length or a size, for C |
-| `(nint)n` | a `nuint` as an index or a length |
+| `xs[n]`, `(nint)n` | a `nuint` as an index, as it is, and as a length or a count, with `(nint)` |
 | `(nuint)p` | the address a raw pointer holds, as a number |
 | `unsafe (raw T)n` | a number as an address |
 | `n.tryMultiply(size)`, `n.tryToNuint()` | arithmetic and conversions that never panic |
@@ -28,8 +28,8 @@ functions of C take and give, and an address read as a number.
 
 SG itself counts with [`nint`](nint.md): a length, an index and `Memory.sizeOf<T>()` are `nint`s, so they can go
 below zero in arithmetic and say so. A `nuint` is for the edge with C and for addresses. On the way to C a
-length is written `(nuint)xs.length()`; on the way back a count is written `(nint)n`, which also makes it an
-index. An index never takes a `nuint` on its own.
+length is written `(nuint)xs.length()`; on the way back a count is written `(nint)n`. An index takes a `nuint`
+as it is, and checks it as a `nuint`: one past every `nint` is out of range.
 
 A `byte`, a `ushort` and a `uint` become a `nuint` on its own, and a `nuint` becomes a `ulong`. Nothing with a
 sign does: a `nint` or an `int` goes to a `nuint` with `(nuint)`, which stops the program on a negative value,
@@ -46,7 +46,7 @@ computed with `tryMultiply` where it can be large, so a huge count gives `null` 
 
 ## Examples
 
-### Sizes, and back to an index
+### Sizes, and an index
 
 ```sg
 void main() {
@@ -59,7 +59,7 @@ void main() {
     print(nuint.MaxValue)
     var xs = List<int> { 4, 5, 6 }
     nuint at = 2
-    print(xs[(nint)at])
+    print(xs[at])
     var length = (nuint)xs.length()
     print(length)
 }
@@ -73,8 +73,8 @@ void main() {
 3
 ```
 
-`pages`, a `uint`, becomes a `nuint` on its own, and `size` becomes a `ulong`. An index is an `nint`, so `at`
-is written `(nint)at`; a length goes the other way with `(nuint)`.
+`pages`, a `uint`, becomes a `nuint` on its own, and `size` becomes a `ulong`. `at` is an index as it is; a
+length goes the other way with `(nuint)`.
 
 ### C's `size_t`
 
@@ -257,25 +257,26 @@ panic: overflow: 8 - 10 does not fit in nuint
 
 In a release build it wraps to 18 446 744 073 709 551 614.
 
-## What the compiler refuses
+### An index past every `nint`
 
-### A `nuint` as an index
-
-```sg error
+```sg panic
 void main() {
     var xs = List<int> { 4, 5, 6 }
-    nuint at = 2
+    nuint at = nuint.MaxValue
     print(xs[at])
 }
 ```
 
 ```text
-error: expected `nint`, found `nuint`
+panic: index 18446744073709551615 is out of range: no length is that large
   --> example.sg:4:14
  4 |     print(xs[at])
    |              ^^
-  hint: convert with `(nint)at`; a value that does not fit panics, or is cut to size in a release build
 ```
+
+The index is checked as a `nuint`, in every build: it is never cut to an `nint` that would reach an item.
+
+## What the compiler refuses
 
 ### A `nuint` and an `int`
 

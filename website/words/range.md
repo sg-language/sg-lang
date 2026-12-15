@@ -32,8 +32,8 @@ start gives no round. `(a..b).reversed()` goes over the same numbers from `b - 1
 
 Between the brackets of an index, a range takes a part of a list, an array, a slice or a text, and is a borrow:
 a `read T[]`, or a `read string` of a text's bytes. `ref xs[a..b]` lends the part to write. Either end may be
-left out, and either may count from the end with `^`. The ends take any integer that widens to `nint`. They are
-checked against the length when the program runs, in every build: an end outside, an end before the start, or a
+left out, and either may count from the end with `^`. The ends take an integer of any type, each checked in its
+own type. They are checked against the length when the program runs, in every build: an end outside, an end before the start, or a
 cut through a character of a text stops the program. A range that is empty, as `xs[2..2]` or `xs[3..]` on three
 items, is not a mistake.
 

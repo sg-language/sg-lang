@@ -1,0 +1,4 @@
+panic: range bound 18446744073709551615 is out of range: no length is that large
+  --> panic_range_bound_past_every_nint.sg:5:20
+ 5 |     print(items[1..to].length())
+   |                    ^^

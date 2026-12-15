@@ -314,6 +314,7 @@ pub(crate) fn children<'a>(expr: &'a Expr, each: &mut dyn FnMut(&'a Expr)) {
         | ExprKind::AsSlice(inner)
         | ExprKind::AsInterface { inner, .. }
         | ExprKind::Widen(_, inner)
+        | ExprKind::FitIndex { expr: inner, .. }
         | ExprKind::Load(inner)
         | ExprKind::Borrow { expr: inner, .. }
         | ExprKind::IsVariant { expr: inner, .. } => each(inner),

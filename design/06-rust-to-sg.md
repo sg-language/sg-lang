@@ -85,7 +85,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | Rust | SG | Status | Note |
 |---|---|---|---|
 | `i8` `u8` `i16` `u16` `i32` `u32` `i64` `u64` | `sbyte` `byte` `short` `ushort` `int` `uint` `long` `ulong` | built | |
-| `isize`, `usize` | `nint`, `nuint` | built | An index and a length are `nint` |
+| `isize`, `usize` | `nint`, `nuint` | built | A length is an `nint`. An index, an end of a range and `^n` take every integer type, as Go's and C#'s do, where Rust takes `usize` alone: `v[i as usize]` is `xs[i]`, its bounds checked in its own type, so a `u64` past every `nint` is out of range and never cut, where `as usize` would cut it on a 32-bit machine (3288, 3520 to 3523) |
 | `f32`, `f64` | `float`, `double` | built | |
 | `println!("{}", x)` on an `f64` | `print(x)` | built | The same fewest digits, laid out as JavaScript does (`1e+21`, `2` for `2.0`); in a tie between two numbers of the fewest digits Rust takes the larger, SG the even one (`160057272853489.62`, Rust `...63`). Compiled with Dragonbox, as the `ryu` crate is used for speed in Rust |
 | overflow: panic in debug, wrap in release | the same | built | Rust's rule, also for shifts and casts. An operation on numbers all known when the program is compiled that overflows or divides by zero is a compile error, as Rust's `arithmetic_overflow` and `unconditional_panic` lints deny it (2090) |

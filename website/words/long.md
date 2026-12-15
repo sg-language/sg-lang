@@ -17,7 +17,7 @@ library: ../docs/library/numbers.md
 | `long.MinValue`, `long.MaxValue` | the two ends |
 | `(long)n * m` | an `int` made a `long` first, so the arithmetic is done in 64 bits |
 | `(int)x`, `x.tryToInt()`, `x.saturatingToInt()` | a `long` back to an `int` |
-| `(double)x`, `(nint)x` | a `long` as a fraction, rounded, or as an index |
+| `(double)x`, `xs[x]` | a `long` as a fraction, rounded, and as an index, as it is |
 | `long.parse(text)` | the number a text writes, as a `Result<long, NumberError>` |
 
 ## What it means
@@ -39,8 +39,8 @@ An `int` becomes a `long` on its own, in an assignment, as an argument and next 
 Nothing becomes smaller on its own. A `long` goes to an `int` with `(int)`, which stops the program when the
 value does not fit (a release build keeps the low 32 bits instead), or with `tryToInt()`, `saturatingToInt()` or
 `wrappingToInt()`, which do the same in every build. A `long` does not mix with a `ulong`, since neither holds every value of the other, and goes to a
-`double` only with `(double)`, since a `double` holds whole numbers exactly only up to 2^53. An index is an
-`nint`, so a `long` used as one is written `(nint)x`.
+`double` only with `(double)`, since a `double` holds whole numbers exactly only up to 2^53. An index takes a
+`long` as it is.
 
 Overflow follows the rule of every integer: a panic in the interpreter, in tests and in a debug build, wrapping
 in a release build; `tryAdd`, `wrappingAdd` and `saturatingAdd` say one behaviour for every build. The methods
@@ -196,7 +196,7 @@ void main() {
     print(size.wrappingToInt())
     var names = List<string> { "Ada", "Grace", "Linus" }
     long last = 2
-    print(names[(nint)last])
+    print(names[last])
 }
 ```
 
@@ -209,7 +209,7 @@ Linus
 ```
 
 `(int)` is for a value that fits; `tryToInt` gives `null` for one that does not, `saturatingToInt` the nearest
-end and `wrappingToInt` the low 32 bits. An index is an `nint`, so a `long` becomes one with `(nint)`.
+end and `wrappingToInt` the low 32 bits. An index takes the `long` as it is.
 
 ### Read from text
 
@@ -361,24 +361,6 @@ error: expected `double`, found `long`
 ```
 
 `(double)total / 4` divides as fractions and gives `2.5`.
-
-### A `long` as an index
-
-```sg error
-void main() {
-    long at = 1
-    var names = List<string> { "Ada", "Grace" }
-    print(names[at])
-}
-```
-
-```text
-error: expected `nint`, found `long`
-  --> example.sg:4:17
- 4 |     print(names[at])
-   |                 ^^
-  hint: convert with `(nint)at`; a value that does not fit panics, or is cut to size in a release build
-```
 
 ### A number past every `long`
 
