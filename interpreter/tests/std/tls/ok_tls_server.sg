@@ -522,14 +522,17 @@ async Result<string, IoError> handshake(ref Client client, read Plan plan, read 
     }
     var keys = keysOf()
     var first = helloOf(plan, keys, plan.suites, plan.shares)
+    // The server refuses these at a header; the client sends no more than it reads, as a close
+    // with bytes unread resets the connection, and Windows then drops the alert before the client
+    // reads it.
     if plan.hugeRecord {
-        var record = List<byte>()
-        record.add(22)
-        put16(ref record, 0x0303)
-        put16(ref record, 16385)
-        record.addAll(first)
-        record.addAll(List<byte>.repeat(0, 16385 - first.length()))
-        client.out.addAll(record)
+        // The header alone, of a record of 16,385 bytes.
+        client.out.add(22)
+        put16(ref client.out, 0x0303)
+        put16(ref client.out, 16385)
+    } else if plan.hugeHello {
+        // The first record, whose message says it is past 64 KB.
+        client.send(22, first[..16384])
     } else if plan.helloWithMore {
         var both = List<byte>()
         both.addAll(first)
@@ -840,11 +843,11 @@ async Result<void, IoError> pair(string name, List<string> certificates, List<st
 
 // ---- certificates made from files, and refused
 
-// What became of a certificate made, the temporary folder written `<folder>`.
+// What became of a certificate made, the temporary folder written `<folder>` and its separators `/`.
 void made(string name, Result<TlsCertificate, TlsError> result, read string folder) {
     match result {
         Ok(certificate) => print($"{name}: made, {certificate.chain().length()} certificates, for {certificate.chain()[0].names()[0]}")
-        Error(e) => print($"{name}: {$"{e}".toString().replaceAll(folder, "<folder>")}")
+        Error(e) => print($"{name}: {$"{e}".toString().replaceAll(folder, "<folder>").replaceAll("\\", "/")}")
     }
 }
 
