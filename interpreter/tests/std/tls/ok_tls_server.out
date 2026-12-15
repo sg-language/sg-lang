@@ -1,0 +1,191 @@
+AES-128-GCM, X25519, a P-256 certificate
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+AES-256-GCM
+  client: suite 4866, group 29, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+ChaCha20-Poly1305
+  client: suite 4867, group 29, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+suites of TLS 1.2 and one of 1.3
+  client: suite 4866, group 29, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+a share of P-256
+  client: suite 4865, group 23, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+a share of P-384
+  client: suite 4865, group 24, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+shares of P-384 and X25519: X25519
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+no share: tried again with X25519
+  client: tried again, suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+a share of no group the server takes: tried again with P-256
+  client: tried again, suite 4865, group 23, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+tried again with AES-256
+  client: tried again, suite 4866, group 29, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+an RSA-2048 certificate
+  client: suite 4865, group 29, server.example.com, scheme 2052 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, RsaPssSha256, read 5 bytes, then the end
+an RSA-2048 certificate, PSS with SHA-384 alone
+  client: suite 4865, group 29, server.example.com, scheme 2053 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, RsaPssSha384, read 5 bytes, then the end
+an Ed25519 certificate
+  client: suite 4865, group 29, server.example.com, scheme 2055 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, Ed25519, read 5 bytes, then the end
+a key update asked for
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, a key update, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+thirty-two key updates
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, a key update, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+sixteen empty records
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+the name other.example.com
+  client: suite 4865, group 29, other.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name other.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+the name OTHER.Example.COM.
+  client: suite 4865, group 29, other.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name other.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+the name a.example.net: the wildcard
+  client: suite 4865, group 29, *.example.net, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name a.example.net, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+the name www.example.net: written whole before the wildcard
+  client: suite 4865, group 29, www.example.net, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name www.example.net, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+a name none holds: the first
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name unknown.example.org, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+no name: the first
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name none, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+ECDSA alone taken: RSA passed over
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+the server's protocol first
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol h2, echoed hello, closed
+  server: name server.example.com, protocol h2, EcdsaP256Sha256, read 5 bytes, then the end
+a protocol the client offers alone
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol http/1.1, echoed hello, closed
+  server: name server.example.com, protocol http/1.1, EcdsaP256Sha256, read 5 bytes, then the end
+no protocol offered
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+a server with no protocols
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+no supported_versions
+  client: the server sent the alert ProtocolVersion
+  server: refused: this side sent the alert ProtocolVersion
+TLS 1.2 alone
+  client: the server sent the alert ProtocolVersion
+  server: refused: this side sent the alert ProtocolVersion
+compression offered
+  client: the server sent the alert IllegalParameter
+  server: refused: this side sent the alert IllegalParameter
+an extension twice
+  client: the server sent the alert IllegalParameter
+  server: refused: this side sent the alert IllegalParameter
+no signature_algorithms
+  client: the server sent the alert MissingExtension
+  server: refused: this side sent the alert MissingExtension
+no suite in common
+  client: the server sent the alert HandshakeFailure
+  server: refused: this side sent the alert HandshakeFailure
+no group in common
+  client: the server sent the alert HandshakeFailure
+  server: refused: this side sent the alert HandshakeFailure
+a share of a group not offered
+  client: the server sent the alert IllegalParameter
+  server: refused: this side sent the alert IllegalParameter
+two shares of one group
+  client: the server sent the alert IllegalParameter
+  server: refused: this side sent the alert IllegalParameter
+no scheme the key signs by
+  client: the server sent the alert HandshakeFailure
+  server: refused: this side sent the alert HandshakeFailure
+early data
+  client: the server sent the alert UnsupportedExtension
+  server: refused: this side sent the alert UnsupportedExtension
+pre_shared_key not last
+  client: the server sent the alert IllegalParameter
+  server: refused: this side sent the alert IllegalParameter
+a name with a zero byte
+  client: the server sent the alert DecodeError
+  server: refused: this side sent the alert DecodeError
+a hello cut short
+  client: the server sent the alert DecodeError
+  server: refused: this side sent the alert DecodeError
+a message past the hello
+  client: the server sent the alert UnexpectedMessage
+  server: refused: this side sent the alert UnexpectedMessage
+a protocol the server does not speak
+  client: the server sent the alert NoApplicationProtocol
+  server: refused: this side sent the alert NoApplicationProtocol
+a client of HTTP
+  client: the server sent the alert UnexpectedMessage
+  server: refused: this side sent the alert UnexpectedMessage
+a change of cipher spec before the hello
+  client: the server sent the alert UnexpectedMessage
+  server: refused: this side sent the alert UnexpectedMessage
+a hello past 64 KB
+  client: the server sent the alert DecodeError
+  server: refused: this side sent the alert DecodeError
+a record of 16,385 bytes
+  client: the server sent the alert RecordOverflow
+  server: refused: this side sent the alert RecordOverflow
+the second hello with no share
+  client: the server sent the alert IllegalParameter
+  server: refused: this side sent the alert IllegalParameter
+the second hello with another suite
+  client: the server sent the alert IllegalParameter
+  server: refused: this side sent the alert IllegalParameter
+a Finished changed
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, then the alert DecryptError
+  server: refused: this side sent the alert DecryptError
+a message past the Finished
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, then the alert UnexpectedMessage
+  server: refused: this side sent the alert UnexpectedMessage
+text before the Finished
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, then the alert UnexpectedMessage
+  server: refused: this side sent the alert UnexpectedMessage
+seventeen empty records
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, then the alert UnexpectedMessage
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 0 bytes, then invalid data: this side sent the alert UnexpectedMessage
+thirty-three key updates
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, a key update, then the alert UnexpectedMessage
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 0 bytes, then invalid data: this side sent the alert UnexpectedMessage
+the end without CloseNotify
+  client: the server closed the connection
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then invalid data: a read or a write failed: invalid data
+silence, the server's token cancelled
+  client: the server closed the connection
+  server: refused: a read or a write failed: cancelled
+the client of std, P-256
+  client: Tls13, EcdsaP256Sha256, server.example.com, protocol none, 40000 bytes back, the same
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 40000 bytes, then the end
+the client of std, RSA-2048, a protocol
+  client: Tls13, RsaPssSha256, server.example.com, protocol http/1.1, 60000 bytes back, the same
+  server: name server.example.com, protocol http/1.1, RsaPssSha256, read 60000 bytes, then the end
+the client of std, Ed25519, by address
+  client: Tls13, Ed25519, server.example.com, protocol none, 10 bytes back, the same
+  server: name none, protocol none, Ed25519, read 10 bytes, then the end
+the client of std, the wildcard
+  client: Tls13, EcdsaP256Sha256, *.example.net, protocol none, 10 bytes back, the same
+  server: name shop.example.net, protocol none, EcdsaP256Sha256, read 10 bytes, then the end
+the client of std, a name none holds
+  client: refused: NotForName
+  server: refused: the other side sent the alert BadCertificate
+from files: made, 2 certificates, for other.example.com
+another key: the key cannot be used: it is not the key of the first certificate
+no file: a read or a write failed: <folder>/none.pem: not found
+a key that is a certificate: the key cannot be used: the PEM holds no private key, only `CERTIFICATE`, `CERTIFICATE`
+a chain that is a key: the certificate cannot be read: the PEM holds no certificate, only `PRIVATE KEY`
+no certificate: the key cannot be used: the chain holds no certificate
+the RSA key for a P-256 certificate: the key cannot be used: it is not the key of the first certificate
+no certificate: a read or a write failed: invalid input

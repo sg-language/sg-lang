@@ -13,8 +13,9 @@ The types are seen from every file of a program, with no `require` line and no `
 
 - `http.sg`: the server's side of a connection, `HttpConnection`, in two halves, what is read of a request and what
   goes to the client, its limits and rates, and the readers of lines, tokens and lengths the client reads with too.
-- `server.sg`: `HttpServer`, its listeners and their limit of connections from the open files, the context of a
-  request, the errors and panics of an application, the compression of an answer, and the stop.
+- `server.sg`: `HttpServer`, its listeners and their limit of connections from the open files, HTTPS over the server
+  of `std.tls` (choices 3501 and 3502), the context of a request, the errors and panics of an application, the
+  compression of an answer, and the stop.
 - `form.sg`: the forms and the parts of a request, their limits, and the name of a file made safe.
 - `client.sg`: the client's side of a connection.
 - `pool.sg`: `HttpClient`, its pool, Happy Eyeballs, the policy of addresses, the handlers, HTTPS, redirects and the opening of a compressed body.
@@ -28,6 +29,8 @@ The types are seen from every file of a program, with no `require` line and no `
   client fuzzed compiled.
 - `interpreter/tools/https_live/run.sh`: `HttpClient` over HTTPS against Go's net/http on the machine, run each week by
   the workflow `tls`.
+- `interpreter/tools/tls_server_live/run.sh`: `HttpServer` over HTTPS, interpreted and built, against Go's
+  `crypto/tls` and net/http, `openssl s_client` and curl on the machine, run each week by the workflow `tls`.
 - `interpreter/tools/forms_live/run.sh`: the forms and the parts of `HttpServer` against what Go's `url.Values` and
   `mime/multipart` write, interpreted and built, on the machine.
 - `interpreter/tools/compression_live/run.sh`: `HttpClient`, interpreted and built, opening what Go's

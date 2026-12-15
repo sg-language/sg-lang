@@ -151,6 +151,12 @@ program.
    try await server.runAsync()
    ```
 
+   *TLS built ([choices 3501 and 3502](../../decisions/2026-12-15.md#tls-the-server-of-tls-13)):* `ListenOptions.tls` takes `TlsServerOptions`, and the
+   listener speaks HTTPS: each connection's handshake runs in its own task, within 10 s, and the time of its head is
+   counted after it; the protocols of ALPN are `http/1.1` when none are named, so a client offering `h2` alone is
+   refused. Over HTTPS `compressAnswers` compresses only an answer whose application called
+   `ctx.response.allowCompression()` (BREACH); over HTTP nothing changes.
+
 5. **A transport of the program's own** goes through one call, `serveConnectionAsync<S>(S stream) where S :
    IStream`: the program takes its connections where it takes them (a socket of a kind SG does not have, a
    channel of SSH, a stream in memory) and hands each to the server, which serves it with every limit, and with
@@ -263,8 +269,8 @@ program.
 15. **The server's part of `HttpContext`.** [`http-framework.md`](http-framework.md#the-context-of-a-request) sets out the context as a program uses it; the
     server puts in it: the request where it lies in the block (method, target, host, version, headers), its body
     ([17](#what-the-application-is-given)), the answer (a status, headers, a body whole or in parts, as
-    `HttpConnection` writes them today), the connection (its number, the listener, the addresses, TLS once part 12
-    is built), the limits of this request, which an endpoint changes before it reads the body (Kestrel's
+    `HttpConnection` writes them today), the connection (its number, the listener, the addresses, and
+    `ctx.connection.tls()`, what TLS agreed on, `null` over HTTP), the limits of this request, which an endpoint changes before it reads the body (Kestrel's
     `IHttpMaxRequestBodySizeFeature`), `closeAfterAnswer`, `abort`, which cuts the connection at once, and the
     token of the request ([16](#what-the-application-is-given)).
 

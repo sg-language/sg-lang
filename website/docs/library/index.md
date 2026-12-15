@@ -126,7 +126,7 @@ with neither is called on the type (`Duration.fromSeconds(1)`). A `Result<T, E>`
 - [Encryption](./crypto.md): `ChaCha20Poly1305`, `Aes128Gcm` and `Aes256Gcm`, a message sealed under a key and opened only when nothing of it was changed, and `CryptoError`.
 - [Signatures and key exchange](./signatures.md): `PrivateKey`, `PublicKey` and `Signature`, a message signed by one key and checked by another, and `X25519`, `P256` and `P384`, a secret two sides come to over the open network.
 - [Certificates](./certificates.md): `Certificate`, `Roots` and `CertificateError`, certificates of X.509 read from PEM and DER, and a chain of them checked against the roots a program trusts or Mozilla's.
-- [TLS](./tls.md): `TlsStream` and `TlsClientOptions`, a client's connection of TLS 1.3 or 1.2 over any stream, the server checked by the system, by the roots a program trusts or by a key it pins, and `TlsError` and `TlsAlert`.
+- [TLS](./tls.md): `TlsStream`, `TlsClientOptions` and `TlsServerOptions`, a client's connection of TLS 1.3 or 1.2 over any stream, the server checked by the system, by the roots a program trusts or by a key it pins, a server of TLS 1.3 with a certificate for each name, and `TlsError` and `TlsAlert`.
 - [Log](./log.md): `Log` and `LogLevel`, lines of a log to the standard error, never read for anything in them.
 - [The network](./network.md): `TcpListener` and `TcpStream`, `UnixListener` and `UnixStream` for sockets of
   the machine, `UdpSocket` and `Received` for datagrams, and `SocketAddress`.

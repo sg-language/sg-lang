@@ -1,0 +1,46 @@
+// The server of HTTPS that `run.sh` holds clients of Go, OpenSSL and curl to: `HttpServer` with a
+// listener of TLS 1.3 at 127.0.0.1:`port`, its certificates read from the files of each pair
+// `chain:key`, the first the one for a name none holds. `/info` answers with what TLS agreed on,
+// `/echo` with the body it was sent (up to 2 MiB). It writes `ready` once it listens, and stops on
+// SIGTERM.
+//   sg server.sg port chain:key...
+
+struct Live : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        if ctx.request.path() == "/echo" {
+            ctx.request.setMaxBodyBytes(2097152)
+            var body = List<byte>()
+            var buffer = byte[65536]
+            var reader = ctx.request.bodyReader()
+            while true {
+                var count = try await reader.readBytesAsync(ref buffer)
+                if count == 0 {
+                    break
+                }
+                body.addAll(buffer[..count])
+            }
+            return await ctx.response.respondAsync(200, "application/octet-stream", body)
+        }
+        string said = "plain"
+        match read ctx.connection.tls() {
+            null => {}
+            var tls => said = $"{tls.version()} {tls.cipher()} {tls.protocol() ?? "none"} {tls.serverName() ?? "none"}".toString()
+        }
+        return await ctx.response.respondAsync(200, "text/plain", $"{said}\n".toString().asBytes())
+    }
+}
+
+async Result<void, IoError> main(List<string> args) {
+    var options = TlsServerOptions {}
+    for pair in args[1..] {
+        var at = pair.indexOf(':') ?? panic($"not chain:key: {pair}")
+        match await TlsCertificate.fromPemFilesAsync(pair[..at], pair[at + 1..]) {
+            Ok(certificate) => options.certificates.add(certificate)
+            Error(e) => panic($"{pair}: {e}")
+        }
+    }
+    var server = HttpServer(Live {})
+    try server.listen($"127.0.0.1:{args[0]}".toString(), ListenOptions { tls = options })
+    print("ready")
+    return await server.runAsync(CancellationToken.None)
+}

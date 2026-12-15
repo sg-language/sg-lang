@@ -1,0 +1,783 @@
+// The server of TLS 1.3 (RFC 8446), without its stream (choices 3496 to 3499): what a server is
+// given, its certificates, and its handshake over a `TlsSide`, whose records, alerts and what
+// comes after the handshake are those of `client.sg`. The client's hello waits on the side
+// (`helloWaiting`) until the stream answers it with the server's options.
+
+// What a server of TLS answers with (choice 3499):
+//
+// - `certificates`: the name the client asks for (SNI) chooses one: a certificate that holds the
+//   name written whole, then one whose wildcard stands for it, then the first of the list, also
+//   for a client that names none. Among those, the first whose key signs by a scheme the client
+//   takes. At least one.
+// - `protocols`: the protocols of ALPN (RFC 7301) the server speaks, as `h2` and `http/1.1`, the
+//   one preferred first; the server chooses the first of them the client offers. A client that
+//   offers protocols and none of these is refused with `NoApplicationProtocol`; one that offers
+//   none is served with none, and so is every client when the list is empty. Each is 1 to 255
+//   bytes.
+public struct TlsServerOptions {
+    public List<TlsCertificate> certificates = List<TlsCertificate>()
+    public List<string> protocols = List<string>()
+}
+
+// A chain of certificates, the server's own first, and the key of the first, as a server of TLS
+// sends and signs with them (choice 3498).
+public struct TlsCertificate {
+    List<Certificate> certificates
+    PrivateKey key
+    KeyOf kind
+    // The `certificate_list` of TLS 1.3's Certificate message, made once: each certificate with no
+    // extensions.
+    List<byte> entries
+
+    // `chain`, the server's certificate first and the CAs that lead towards a root after it, with
+    // the key of the first. A chain with no certificate, a key that is not the first
+    // certificate's, and a key TLS does not sign with are `TlsError.Key`.
+    public Result<TlsCertificate, TlsError> create(List<Certificate> chain, PrivateKey key) {
+        if chain.length() == 0 {
+            return Error(TlsError.Key("the chain holds no certificate"))
+        }
+        var leaf = read chain[0]
+        var spki = leaf.der[leaf.key.at..leaf.key.at + leaf.key.length]
+        var kind = keyOf(spki)
+        if kind == KeyOf.Other {
+            return Error(TlsError.Key("the first certificate's key is not of P-256, P-384, Ed25519 or RSA"))
+        }
+        if key.publicKey().toDer()[..] != spki {
+            return Error(TlsError.Key("it is not the key of the first certificate"))
+        }
+        var entries = List<byte>()
+        for certificate in read chain {
+            put24(ref entries, certificate.der.length())
+            entries.addAll(certificate.der)
+            put16(ref entries, 0)
+        }
+        if entries.length() > MostHandshakeBytes - 8 {
+            return Error(TlsError.Key("the chain is longer than a message of the handshake holds (64 KB)"))
+        }
+        return Ok(TlsCertificate { certificates = chain, key = key, kind = kind, entries = entries })
+    }
+
+    // The chain in the PEM file `chainPath` (every block `CERTIFICATE`, the server's own first)
+    // and its key in the PEM file `keyPath` (PKCS #8, SEC 1 or PKCS #1), read now and checked as
+    // `create` checks them. A file that cannot be read is `TlsError.Io`, a certificate that
+    // cannot be `TlsError.Certificate`, and a key `TlsError.Key`.
+    public Result<TlsCertificate, TlsError> fromPemFiles(read string chainPath, read string keyPath) {
+        var chainText = match File.readText(chainPath) {
+            Ok(text) => text
+            Error(e) => return Error(TlsError.Io(e))
+        }
+        var keyText = match File.readText(keyPath) {
+            Ok(text) => text
+            Error(e) => return Error(TlsError.Io(e))
+        }
+        return TlsCertificate.fromPemTexts(chainText, keyText)
+    }
+
+    // `fromPemFiles`, reading the files without holding the thread.
+    public async Result<TlsCertificate, TlsError> fromPemFilesAsync(read string chainPath, read string keyPath, read CancellationToken token = CancellationToken.None) {
+        var chainText = match await File.readTextAsync(chainPath, token) {
+            Ok(text) => text
+            Error(e) => return Error(TlsError.Io(e))
+        }
+        var keyText = match await File.readTextAsync(keyPath, token) {
+            Ok(text) => text
+            Error(e) => return Error(TlsError.Io(e))
+        }
+        return TlsCertificate.fromPemTexts(chainText, keyText)
+    }
+
+    Result<TlsCertificate, TlsError> fromPemTexts(read string chainText, read string keyText) {
+        var chain = match Certificate.fromPem(chainText) {
+            Ok(got) => got
+            Error(e) => return Error(TlsError.Certificate(e))
+        }
+        var key = match PrivateKey.fromPem(keyText) {
+            Ok(got) => got
+            Error(e) => {
+                match e {
+                    Key(message) => return Error(TlsError.Key(message))
+                    _ => return Error(TlsError.Key("it cannot be read"))
+                }
+            }
+        }
+        return TlsCertificate.create(chain, key)
+    }
+
+    // The certificates, the server's own first.
+    public read List<Certificate> chain(read this) from this {
+        return this.certificates
+    }
+}
+
+// The server's side, waiting for the client's hello; `InvalidInput` for options with no
+// certificate, or a protocol of no bytes or of more than 255.
+Result<TlsSide, TlsError> acceptSide(read TlsServerOptions options) {
+    if options.certificates.length() == 0 {
+        return Error(TlsError.Io(IoError.InvalidInput))
+    }
+    for protocol in read options.protocols {
+        if protocol.length() == 0 || protocol.length() > 255 {
+            return Error(TlsError.Io(IoError.InvalidInput))
+        }
+    }
+    var side = TlsSide.blank(Step.ClientHello, "")
+    side.only13 = true
+    return Ok(side)
+}
+
+// The extensions of a client's hello the server reads: where each is in the hello's body, and
+// its length; -1 for one that is not there.
+struct HelloParts {
+    nint names = -1
+    nint namesLength = 0
+    nint groups = -1
+    nint groupsLength = 0
+    nint schemes = -1
+    nint schemesLength = 0
+    nint alpn = -1
+    nint alpnLength = 0
+    nint versions = -1
+    nint versionsLength = 0
+    nint shares = -1
+    nint sharesLength = 0
+    bool earlyData = false
+}
+
+// Answers the client's hello that waits, with `options`: a request to try again with another
+// group, or the server's flight (its hello, then under the keys of the handshake its extensions,
+// certificate, signature and Finished). Then the messages and the records that came after the
+// hello are read.
+void answerHello(ref TlsSide side, read TlsServerOptions options) {
+    side.helloWaiting = false
+    var message = side.clientHello.replace(List<byte>())
+    helloOf(ref side, message, options)
+    if side.step != Step.Failed {
+        side.messages(TlsClientOptions {})
+        side.process(TlsClientOptions {})
+    }
+}
+
+void helloOf(ref TlsSide side, read byte[] message, read TlsServerOptions options) {
+    var body = message[4..]
+    var wire = Wire.over(body)
+    _ = wire.u16()
+    _ = wire.take(32)
+    nint sessionLength = wire.u8()
+    nint session = wire.take(sessionLength)
+    nint suitesLength = wire.u16()
+    nint suites = wire.take(suitesLength)
+    nint compressionLength = wire.u8()
+    nint compression = wire.take(compressionLength)
+    nint extensionsLength = 0
+    nint extensionsAt = 0
+    if !wire.atEnd() {
+        extensionsLength = wire.u16()
+        extensionsAt = wire.take(extensionsLength)
+    }
+    if wire.bad || !wire.atEnd() || sessionLength > 32 || suitesLength < 2 || suitesLength % 2 != 0 || compressionLength == 0 {
+        side.fail(TlsAlert.DecodeError)
+        return
+    }
+    // The extensions, each once; `pre_shared_key` last (RFC 8446 section 4.2.11). What the server
+    // does not know is passed over, as GREASE's values are.
+    var parts = HelloParts {}
+    var seen = List<ushort>()
+    var list = Wire.over(body[extensionsAt..extensionsAt + extensionsLength])
+    while !list.atEnd() {
+        ushort type = list.u16()
+        nint length = list.u16()
+        nint at = extensionsAt + list.take(length)
+        if list.bad {
+            side.fail(TlsAlert.DecodeError)
+            return
+        }
+        if seen.contains(type) {
+            side.fail(TlsAlert.IllegalParameter)
+            return
+        }
+        seen.add(type)
+        if type == ServerNameExtension {
+            parts.names = at
+            parts.namesLength = length
+        } else if type == SupportedGroupsExtension {
+            parts.groups = at
+            parts.groupsLength = length
+        } else if type == SignatureAlgorithmsExtension {
+            parts.schemes = at
+            parts.schemesLength = length
+        } else if type == AlpnExtension {
+            parts.alpn = at
+            parts.alpnLength = length
+        } else if type == SupportedVersionsExtension {
+            parts.versions = at
+            parts.versionsLength = length
+        } else if type == KeyShareExtension {
+            parts.shares = at
+            parts.sharesLength = length
+        } else if type == EarlyDataExtension {
+            parts.earlyData = true
+        } else if type == PreSharedKeyExtension && !list.atEnd() {
+            side.fail(TlsAlert.IllegalParameter)
+            return
+        }
+    }
+    // TLS 1.3, which `supported_versions` offers; a client of TLS 1.2 alone is refused.
+    if parts.versions < 0 || !offersVersion13(body[parts.versions..parts.versions + parts.versionsLength], ref side) {
+        if side.step != Step.Failed {
+            side.fail(TlsAlert.ProtocolVersion)
+        }
+        return
+    }
+    if compressionLength != 1 || body[compression] != 0 {
+        side.fail(TlsAlert.IllegalParameter)
+        return
+    }
+    // Early data is never taken (proposal 4), and no ticket of this server allows it: a client
+    // that sends it holds a ticket of another server, as Go refuses it.
+    if parts.earlyData {
+        side.fail(TlsAlert.UnsupportedExtension)
+        return
+    }
+    if parts.groups < 0 || parts.shares < 0 || parts.schemes < 0 {
+        side.fail(TlsAlert.MissingExtension)
+        return
+    }
+    // The suite: AES first when the processor has its instructions and the client puts AES
+    // first, else ChaCha20, as Go chooses (proposal 2).
+    Suite? chosen = suiteFor(body[suites..suites + suitesLength])
+    if chosen is null {
+        side.fail(TlsAlert.HandshakeFailure)
+        return
+    }
+    Suite suite = chosen
+    if side.retried && suite != side.suite {
+        side.fail(TlsAlert.IllegalParameter)
+        return
+    }
+    // The groups the client takes, and the shares it sent.
+    var groups = body[parts.groups..parts.groups + parts.groupsLength]
+    var groupWire = Wire.over(groups)
+    nint groupsLength = groupWire.u16()
+    nint groupsAt = groupWire.take(groupsLength)
+    if groupWire.bad || !groupWire.atEnd() || groupsLength < 2 || groupsLength % 2 != 0 {
+        side.fail(TlsAlert.DecodeError)
+        return
+    }
+    var offered = groups[groupsAt..groupsAt + groupsLength]
+    var shares = body[parts.shares..parts.shares + parts.sharesLength]
+    nint shareAt = 0
+    nint shareLength = 0
+    ushort group = 0
+    nint shareCount = 0
+    var shareWire = Wire.over(shares)
+    nint sharesLength = shareWire.u16()
+    if shareWire.bad || sharesLength != shares.length() - 2 {
+        side.fail(TlsAlert.DecodeError)
+        return
+    }
+    var sharesSeen = List<ushort>()
+    while !shareWire.atEnd() {
+        ushort entry = shareWire.u16()
+        nint length = shareWire.u16()
+        nint at = shareWire.take(length)
+        if shareWire.bad || length == 0 {
+            side.fail(TlsAlert.DecodeError)
+            return
+        }
+        if sharesSeen.contains(entry) || !offers(offered, entry) {
+            side.fail(TlsAlert.IllegalParameter)
+            return
+        }
+        sharesSeen.add(entry)
+        shareCount += 1
+        if better(entry, group) {
+            group = entry
+            shareAt = at
+            shareLength = length
+        }
+    }
+    if side.retried && (shareCount != 1 || group != side.group) {
+        // The second hello holds the share of the group asked for, and no other.
+        side.fail(TlsAlert.IllegalParameter)
+        return
+    }
+    ushort wanted = group
+    if wanted == 0 {
+        if offers(offered, X25519Group) {
+            wanted = X25519Group
+        } else if offers(offered, P256Group) {
+            wanted = P256Group
+        } else if offers(offered, P384Group) {
+            wanted = P384Group
+        } else {
+            side.fail(TlsAlert.HandshakeFailure)
+            return
+        }
+    }
+    // The name asked for, the certificate and the scheme it signs by, and the protocol.
+    if parts.names >= 0 {
+        match nameOf(body[parts.names..parts.names + parts.namesLength]) {
+            Ok(name) => side.serverName = name
+            Error(alert) => {
+                side.fail(alert)
+                return
+            }
+        }
+    }
+    var schemes = body[parts.schemes..parts.schemes + parts.schemesLength]
+    var schemeWire = Wire.over(schemes)
+    nint schemesLength = schemeWire.u16()
+    nint schemesAt = schemeWire.take(schemesLength)
+    if schemeWire.bad || !schemeWire.atEnd() || schemesLength < 2 || schemesLength % 2 != 0 {
+        side.fail(TlsAlert.DecodeError)
+        return
+    }
+    ushort scheme = 0
+    nint? found = certificateFor(options, side.serverName, schemes[schemesAt..schemesAt + schemesLength], ref scheme)
+    if found is null {
+        side.fail(TlsAlert.HandshakeFailure)
+        return
+    }
+    nint index = found
+    if parts.alpn >= 0 && options.protocols.length() > 0 {
+        match protocolOf(body[parts.alpn..parts.alpn + parts.alpnLength], options) {
+            Ok(protocol) => side.protocol = protocol
+            Error(alert) => {
+                side.fail(alert)
+                return
+            }
+        }
+    }
+    // No message may run past the hello: the keys change after it.
+    if side.handshakeAt != side.handshake.length() {
+        side.fail(TlsAlert.UnexpectedMessage)
+        return
+    }
+    bool wide = suiteWide(suite)
+    side.suite = suite
+    side.suiteKnown = true
+    side.transcript.choose(wide)
+    side.transcript.add(message)
+    if group == 0 {
+        retry(ref side, body[session..session + sessionLength], suite, wanted)
+        return
+    }
+    flight(ref side, body[session..session + sessionLength], shares[shareAt..shareAt + shareLength], group, options.certificates[index], scheme)
+}
+
+// Whether `supported_versions` offers TLS 1.3; false with the side failed for one that is not
+// written as it must be.
+bool offersVersion13(read byte[] data, ref TlsSide side) {
+    var wire = Wire.over(data)
+    nint length = wire.u8()
+    nint at = wire.take(length)
+    if wire.bad || !wire.atEnd() || length < 2 || length % 2 != 0 {
+        side.fail(TlsAlert.DecodeError)
+        return false
+    }
+    var versions = Wire.over(data[at..at + length])
+    while !versions.atEnd() {
+        if versions.u16() == 0x0304 {
+            return true
+        }
+    }
+    return false
+}
+
+// The suite of TLS 1.3 the server takes of the client's list, or `null` for none it speaks.
+Suite? suiteFor(read byte[] suites) {
+    bool aesFirst = false
+    bool firstSeen = false
+    bool aes128 = false
+    bool aes256 = false
+    bool chacha = false
+    var wire = Wire.over(suites)
+    while !wire.atEnd() {
+        ushort code = wire.u16()
+        var suite = suiteOf(code)
+        if suite is null {
+            continue
+        }
+        if !firstSeen {
+            firstSeen = true
+            aesFirst = code != 0x1303
+        }
+        aes128 = aes128 || code == 0x1301
+        aes256 = aes256 || code == 0x1302
+        chacha = chacha || code == 0x1303
+    }
+    if aesFirst && aesInHardware() {
+        if aes128 {
+            return Suite.Aes128GcmSha256
+        }
+        if aes256 {
+            return Suite.Aes256GcmSha384
+        }
+    }
+    if chacha {
+        return Suite.ChaCha20Poly1305Sha256
+    }
+    if aes128 {
+        return Suite.Aes128GcmSha256
+    }
+    if aes256 {
+        return Suite.Aes256GcmSha384
+    }
+    return null
+}
+
+// Whether a list of codes of 16 bits holds `code`.
+bool offers(read byte[] codes, ushort code) {
+    nint at = 0
+    while at + 1 < codes.length() {
+        if ((ushort)codes[at] << 8 | codes[at + 1]) == code {
+            return true
+        }
+        at += 2
+    }
+    return false
+}
+
+// Whether the server would rather have the group `group` than `than` (0 for none): X25519, then
+// P-256, then P-384; a group it does not speak never.
+bool better(ushort group, ushort than) {
+    nint rank = groupRank(group)
+    return rank > 0 && (than == 0 || rank < groupRank(than))
+}
+
+nint groupRank(ushort group) {
+    if group == X25519Group {
+        return 1
+    }
+    if group == P256Group {
+        return 2
+    }
+    return group == P384Group ? 3 : 0
+}
+
+// The name of DNS in `server_name` (RFC 6066 section 3), in small letters and without a last
+// dot, or `null` when the extension names none; `DecodeError` for one not written as it must
+// be, or with a byte that is not printable ASCII.
+Result<string?, TlsAlert> nameOf(read byte[] data) {
+    var wire = Wire.over(data)
+    nint length = wire.u16()
+    if wire.bad || length != data.length() - 2 || length == 0 {
+        return Error(TlsAlert.DecodeError)
+    }
+    string? name = null
+    while !wire.atEnd() {
+        nint type = wire.u8()
+        nint size = wire.u16()
+        nint at = wire.take(size)
+        if wire.bad || size == 0 {
+            return Error(TlsAlert.DecodeError)
+        }
+        if type != 0 || name is not null {
+            continue
+        }
+        var bytes = data[at..at + size]
+        for b in bytes {
+            if b < 0x21 || b > 0x7e {
+                return Error(TlsAlert.DecodeError)
+            }
+        }
+        nint end = bytes[size - 1] == 0x2e ? size - 1 : size
+        if end == 0 {
+            return Error(TlsAlert.DecodeError)
+        }
+        var text = string.withCapacity(end)
+        for b in bytes[..end] {
+            text.write((char)b.toAsciiLower())
+        }
+        name = text
+    }
+    return Ok(name)
+}
+
+// The certificate of `options` for `name` whose key signs by a scheme of `schemes`, and that
+// scheme in `scheme`, or `null` when none of them does (choice 3499).
+nint? certificateFor(read TlsServerOptions options, read string? name, read byte[] schemes, ref ushort scheme) {
+    match read name {
+        null => {}
+        var asked => {
+            match referenceOf(asked) {
+                Ok(reference) => {
+                    // A name written whole, then a wildcard that stands for it.
+                    if !reference.isAddress {
+                        for i in 0..options.certificates.length() {
+                            var certificate = read options.certificates[i]
+                            if certificate.certificates[0].dnsNames.contains(reference.name) {
+                                scheme = schemeFor(certificate.kind, schemes)
+                                if scheme != 0 {
+                                    return i
+                                }
+                            }
+                        }
+                    }
+                    for i in 0..options.certificates.length() {
+                        var certificate = read options.certificates[i]
+                        if matches(certificate.certificates[0], reference) {
+                            scheme = schemeFor(certificate.kind, schemes)
+                            if scheme != 0 {
+                                return i
+                            }
+                        }
+                    }
+                }
+                Error(_) => {}
+            }
+        }
+    }
+    for i in 0..options.certificates.length() {
+        scheme = schemeFor(options.certificates[i].kind, schemes)
+        if scheme != 0 {
+            return i
+        }
+    }
+    return null
+}
+
+// The scheme a key of `kind` signs a CertificateVerify by, of those the client takes; 0 for none.
+// RSA signs by PSS alone in TLS 1.3, SHA-256 first.
+ushort schemeFor(KeyOf kind, read byte[] schemes) {
+    match kind {
+        Ed25519 => return offers(schemes, Ed25519Scheme) ? Ed25519Scheme : 0
+        P256 => return offers(schemes, EcdsaP256Scheme) ? EcdsaP256Scheme : 0
+        P384 => return offers(schemes, EcdsaP384Scheme) ? EcdsaP384Scheme : 0
+        Rsa => {
+            if offers(schemes, RsaPssSha256Scheme) {
+                return RsaPssSha256Scheme
+            }
+            if offers(schemes, RsaPssSha384Scheme) {
+                return RsaPssSha384Scheme
+            }
+            return offers(schemes, RsaPssSha512Scheme) ? RsaPssSha512Scheme : 0
+        }
+        Other => return 0
+    }
+}
+
+// The protocol of ALPN the server chooses of those the client offers in `data`: the first of the
+// server's that the client offers. `NoApplicationProtocol` when it offers none of them.
+Result<string, TlsAlert> protocolOf(read byte[] data, read TlsServerOptions options) {
+    var wire = Wire.over(data)
+    nint length = wire.u16()
+    if wire.bad || length != data.length() - 2 || length == 0 {
+        return Error(TlsAlert.DecodeError)
+    }
+    var names = List<nint>()
+    while !wire.atEnd() {
+        nint size = wire.u8()
+        nint at = wire.take(size)
+        if wire.bad || size == 0 {
+            return Error(TlsAlert.DecodeError)
+        }
+        names.add(at)
+    }
+    for protocol in read options.protocols {
+        for at in read names {
+            nint size = data[at - 1]
+            if data[at..at + size] == protocol.asBytes() {
+                return Ok(protocol.clone())
+            }
+        }
+    }
+    return Error(TlsAlert.NoApplicationProtocol)
+}
+
+// A request to try again with a share of `group` (RFC 8446 section 4.1.4), once; the hash of the
+// first hello becomes a message of its own.
+void retry(ref TlsSide side, read byte[] session, Suite suite, ushort group) {
+    if side.retried {
+        side.fail(TlsAlert.IllegalParameter)
+        return
+    }
+    side.retried = true
+    side.group = group
+    side.transcript.restart()
+    var extensions = List<byte>()
+    put16(ref extensions, SupportedVersionsExtension)
+    put16(ref extensions, 2)
+    put16(ref extensions, 0x0304)
+    put16(ref extensions, KeyShareExtension)
+    put16(ref extensions, 2)
+    put16(ref extensions, group)
+    var hello = serverHelloOf(RetryRandom, session, suite, extensions)
+    side.transcript.add(hello)
+    side.send(RecordHandshake, hello)
+    compatible(ref side, session)
+}
+
+// The record of compatibility (RFC 8446 appendix D.4) after the server's first message, for a
+// client that sent a session of its own; none for one that did not.
+void compatible(ref TlsSide side, read byte[] session) {
+    if session.length() > 0 {
+        side.changeCipherSpec()
+    } else {
+        side.sentChangeCipherSpec = true
+    }
+}
+
+List<byte> serverHelloOf(read byte[] random, read byte[] session, Suite suite, read List<byte> extensions) {
+    var m = List<byte>.withCapacity(128)
+    m.add(ServerHelloMessage)
+    put24(ref m, 0)
+    put16(ref m, 0x0303)
+    m.addAll(random)
+    m.add((byte)session.length())
+    m.addAll(session)
+    put16(ref m, suiteCode(suite))
+    m.add(0)
+    put16(ref m, extensions.length())
+    m.addAll(extensions)
+    set24(ref m, 1, m.length() - 4)
+    return m
+}
+
+// The server's hello with its share of `group`, agreed with the client's `theirs`, then under the keys of the handshake its
+// extensions, its certificate, its signature over the handshake by the scheme `scheme`, and its
+// Finished, as one record; the keys of application data are made, the server's taken for what it
+// writes, the client's kept for when its Finished comes.
+void flight(ref TlsSide side, read byte[] session, read byte[] theirs, ushort group, read TlsCertificate certificate, ushort scheme) {
+    side.newShare(group)
+    var agreedSecret = byte[48]
+    var ours = List<byte>()
+    nint agreed = side.agree(theirs, ref agreedSecret, ref ours)
+    if agreed == 0 {
+        Memory.zeroSecurely(ref agreedSecret)
+        side.fail(TlsAlert.IllegalParameter)
+        return
+    }
+    SecureRandom.fill(ref side.random)
+    var extensions = List<byte>()
+    put16(ref extensions, SupportedVersionsExtension)
+    put16(ref extensions, 2)
+    put16(ref extensions, 0x0304)
+    put16(ref extensions, KeyShareExtension)
+    put16(ref extensions, 4 + ours.length())
+    put16(ref extensions, group)
+    put16(ref extensions, ours.length())
+    extensions.addAll(ours)
+    var hello = serverHelloOf(side.random, session, side.suite, extensions)
+    side.transcript.add(hello)
+    side.send(RecordHandshake, hello)
+    compatible(ref side, session)
+    // The schedule (RFC 8446 section 7.1), with no key shared before.
+    bool wide = suiteWide(side.suite)
+    nint size = hashBytes(wide)
+    var zeros = byte[48]
+    var early = Secret.none()
+    extract(wide, zeros[..size], zeros[..size], ref early)
+    var empty = byte[48]
+    _ = emptyHash(wide, ref empty)
+    var derived = Secret.none()
+    deriveSecret(wide, early, "derived", empty[..size], ref derived)
+    extract(wide, derived.bytes[..size], agreedSecret[..agreed], ref side.handshakeSecret)
+    Memory.zeroSecurely(ref agreedSecret)
+    var hash = byte[48]
+    _ = side.transcript.current(ref hash)
+    var client = Secret.none()
+    var server = Secret.none()
+    deriveSecret(wide, side.handshakeSecret, "c hs traffic", hash[..size], ref client)
+    deriveSecret(wide, side.handshakeSecret, "s hs traffic", hash[..size], ref server)
+    side.reading = Protection.of(side.suite, client)
+    side.writing = Protection.of(side.suite, server)
+    // The rest of the flight, each message added to the hash as it is made.
+    var flight = List<byte>.withCapacity(certificate.entries.length() + 512)
+    nint at = 0
+    flight.add(EncryptedExtensionsMessage)
+    put24(ref flight, 0)
+    nint list = flight.length()
+    put16(ref flight, 0)
+    match read side.protocol {
+        null => {}
+        var protocol => {
+            put16(ref flight, AlpnExtension)
+            put16(ref flight, protocol.length() + 3)
+            put16(ref flight, protocol.length() + 1)
+            flight.add((byte)protocol.length())
+            flight.addAll(protocol.asBytes())
+        }
+    }
+    set16(ref flight, list, flight.length() - list - 2)
+    set24(ref flight, at + 1, flight.length() - at - 4)
+    side.transcript.add(flight[at..])
+    at = flight.length()
+    flight.add(CertificateMessage)
+    put24(ref flight, 4 + certificate.entries.length())
+    flight.add(0)
+    put24(ref flight, certificate.entries.length())
+    flight.addAll(certificate.entries)
+    side.transcript.add(flight[at..])
+    // What is signed (RFC 8446 section 4.4.3): 64 spaces, the context, a zero, the hash.
+    var signed = List<byte>.withCapacity(130 + 48)
+    for _ in 0..64 {
+        signed.add(0x20)
+    }
+    signed.addAll("TLS 1.3, server CertificateVerify".asBytes())
+    signed.add(0)
+    _ = side.transcript.current(ref hash)
+    signed.addAll(hash[..size])
+    var algorithm = schemeSignature(scheme) ?? Signature.Ed25519
+    var signature = match certificate.key.sign(algorithm, signed) {
+        Ok(made) => made
+        Error(_) => {
+            side.fail(TlsAlert.InternalError)
+            return
+        }
+    }
+    side.serverSignature = algorithm
+    at = flight.length()
+    flight.add(CertificateVerifyMessage)
+    put24(ref flight, 4 + signature.length())
+    put16(ref flight, scheme)
+    put16(ref flight, signature.length())
+    flight.addAll(signature)
+    side.transcript.add(flight[at..])
+    _ = side.transcript.current(ref hash)
+    at = flight.length()
+    flight.add(FinishedMessage)
+    put24(ref flight, size)
+    for _ in 0..size {
+        flight.add(0)
+    }
+    finishedOf(wide, side.writing.traffic, hash[..size], ref flight[at + 4..])
+    side.transcript.add(flight[at..])
+    side.send(RecordHandshake, flight)
+    // The secrets of application data, from the hash through the server's Finished.
+    deriveSecret(wide, side.handshakeSecret, "derived", empty[..size], ref derived)
+    var master = Secret.none()
+    extract(wide, derived.bytes[..size], zeros[..size], ref master)
+    _ = side.transcript.current(ref hash)
+    deriveSecret(wide, master, "c ap traffic", hash[..size], ref side.clientApplication)
+    var serverApplication = Secret.none()
+    deriveSecret(wide, master, "s ap traffic", hash[..size], ref serverApplication)
+    side.writing = Protection.of(side.suite, serverApplication)
+    side.handshakeSecret = Secret.none()
+    side.step = Step.ClientFinished
+}
+
+// The client's Finished, under the client's key of the handshake: the connection is made, and the
+// client's key of application data read from here.
+void clientFinished(ref TlsSide side, read byte[] message, read byte[] body) {
+    bool wide = suiteWide(side.suite)
+    nint size = hashBytes(wide)
+    var hash = byte[48]
+    _ = side.transcript.current(ref hash)
+    var expected = byte[48]
+    finishedOf(wide, side.reading.traffic, hash[..size], ref expected)
+    if body.length() != size || !Bytes.equalInConstantTime(body, expected[..size]) {
+        side.fail(TlsAlert.DecryptError)
+        return
+    }
+    side.transcript.add(message)
+    if side.handshakeAt != side.handshake.length() {
+        side.fail(TlsAlert.UnexpectedMessage)
+        return
+    }
+    side.reading = Protection.of(side.suite, side.clientApplication)
+    side.clientApplication = Secret.none()
+    side.handshake = List<byte>()
+    side.handshakeAt = 0
+    side.step = Step.Connected
+}

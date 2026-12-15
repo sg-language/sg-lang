@@ -91,15 +91,21 @@ public open union TlsError : IFormattable {
     AlertReceived(TlsAlert alert)
     // The certificate of the other side is not taken (the alert sent with it is not told).
     Certificate(CertificateError error)
+    // A key a server is given that it cannot use (`TlsCertificate`): one that cannot be read, that
+    // is not the key of the first certificate, or of a kind TLS does not sign with; what is wrong,
+    // never a byte of the key.
+    Key(string message)
 
     // `a read or a write failed: ` and the error of the stream, `this side sent the alert `,
-    // `the other side sent the alert `, or the error of the certificate.
+    // `the other side sent the alert `, the error of the certificate, or `the key cannot be used: `
+    // and what is wrong with it.
     public void format(read this, ref Formatter f) {
         match this {
             Io(e) => f.write($"a read or a write failed: {e}")
             AlertSent(alert) => f.write($"this side sent the alert {alert}")
             AlertReceived(alert) => f.write($"the other side sent the alert {alert}")
             Certificate(e) => f.write($"{e}")
+            Key(message) => f.write($"the key cannot be used: {message}")
         }
     }
 }
