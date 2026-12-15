@@ -1,0 +1,53 @@
+// A request whose body is read with `ctx.aborted` as the token, while its client closes the
+// connection with the body half sent: the close cancels the token as the read sees the end of
+// the stream, the read ends once, and the server goes on to the next connection and to its stop.
+
+struct Reader : IHttpApplication {
+    Sender<string> told
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var reader = ctx.request.bodyReader()
+        var buffer = byte[4096](0)
+        var got = 0
+        while true {
+            match await reader.readBytesAsync(ref buffer[..], ctx.aborted) {
+                Ok(n) => {
+                    if n == 0 {
+                        break
+                    }
+                    got += (int)n
+                }
+                Error(_) => break
+            }
+        }
+        _ = await this.told.sendAsync($"read {got} of 10, aborted {ctx.aborted.isCancelled()}".toString())
+        return Ok()
+    }
+}
+
+// Sends half the body, and closes a moment later, while the server waits for the rest.
+async Result<void, IoError> asking(int port, CancellationSource stop, Channel<string> told) {
+    for _ in 0..5 {
+        var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+        try await conn.writeBytesAsync("POST /body HTTP/1.1\r\nhost: x\r\ncontent-length: 10\r\n\r\nab".asBytes())
+        await Task.delay(20)
+        try conn.closeSending()
+        print(await told.receiveAsync() ?? "")
+        _ = conn
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var told = Channel<string>(4)
+    var server = HttpServer(Reader { told = told.sender() }, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(server.ports()[0], stop, told)
+    try await server.runAsync(token)
+    try await client
+    print("stopped")
+    return Ok()
+}

@@ -1213,8 +1213,10 @@ impl Sched {
         }
         let mut woken = !hung.is_empty();
         for (fiber, ready) in owners.iter().zip(&ready) {
-            if *ready {
-                state.outside.remove(fiber);
+            // A fiber whose wait a close just cut is ready already: made ready twice, it would be
+            // given the turn again later, for a wait it is no longer in, or once it has ended,
+            // when nothing would wake any fiber again.
+            if *ready && state.outside.remove(fiber).is_some() {
                 state.ready.push_back(*fiber);
                 woken = true;
             }
