@@ -14,6 +14,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::{Mutex, MutexGuard};
 
 /// A folder of its own for each test, made new: the tests run at once.
 fn work(name: &str) -> PathBuf {
@@ -3242,6 +3243,16 @@ fn the_trial_of_net() {
     assert_eq!(compiled(&["udp", "async", "65536", "1", "1"]).0, 2, "a datagram too large");
 }
 
+/// The trials of `depot` run one at a time. Each starts servers and clients that hold one another
+/// to limits of time (10 s to connect, 2 s under `--brief`), and one floods its server; four at once,
+/// on the four processors of a runner of Windows on Arm, left a request of the soak to its client's
+/// limit, never reaching the server.
+static DEPOT: Mutex<()> = Mutex::new(());
+
+fn depot_alone() -> MutexGuard<'static, ()> {
+    DEPOT.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 /// The trial of `depot` (choices 3444-3450), the SG half of it: `trials/depot/check.py` makes the
 /// requests of a scenario from a seed, sends them with the client in SG to the server in SG, and
 /// holds every answer, what the server counted and the files it keeps to its model: the short
@@ -3252,6 +3263,7 @@ fn the_trial_of_depot() {
     if !has_compiler() {
         return;
     }
+    let _alone = depot_alone();
     let Some(python) = ["python3", "python"].into_iter().find(|name| Command::new(name).arg("--version").output().is_ok_and(|out| out.status.success())) else {
         eprintln!("no Python found: the trial of depot is not tested");
         return;
@@ -3284,6 +3296,7 @@ fn the_depot_soaks_and_stops() {
     if !has_compiler() {
         return;
     }
+    let _alone = depot_alone();
     let Some(python) = ["python3", "python"].into_iter().find(|name| Command::new(name).arg("--version").output().is_ok_and(|out| out.status.success())) else {
         eprintln!("no Python found: the soak of depot is not tested");
         return;
@@ -3321,6 +3334,7 @@ fn the_depot_stands() {
     if !has_compiler() {
         return;
     }
+    let _alone = depot_alone();
     let Some(python) = ["python3", "python"].into_iter().find(|name| Command::new(name).arg("--version").output().is_ok_and(|out| out.status.success())) else {
         eprintln!("no Python found: the attack on depot is not tested");
         return;
@@ -3357,6 +3371,7 @@ fn the_depot_clients_stand() {
     if !has_compiler() {
         return;
     }
+    let _alone = depot_alone();
     let Some(python) = ["python3", "python"].into_iter().find(|name| Command::new(name).arg("--version").output().is_ok_and(|out| out.status.success())) else {
         eprintln!("no Python found: the server that attacks the clients of depot is not tested");
         return;
