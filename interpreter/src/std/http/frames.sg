@@ -1,0 +1,291 @@
+// The frames of HTTP/2 (RFC 9113 section 4 and 6): their heads, the checks each kind is held to
+// before its payload is read, the settings, and the frames a side writes.
+
+// What a connection begins with, from the client (RFC 9113 section 3.4).
+const string Http2Preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
+// The bytes of the head of a frame.
+const nint Http2HeadBytes = 9
+
+// The kinds of frame (section 6).
+const byte Http2Data = 0
+const byte Http2Headers = 1
+const byte Http2Priority = 2
+const byte Http2Reset = 3
+const byte Http2Settings = 4
+const byte Http2PushPromise = 5
+const byte Http2Ping = 6
+const byte Http2GoAway = 7
+const byte Http2WindowUpdate = 8
+const byte Http2Continuation = 9
+
+// The flags of frames: `EndStream` of `DATA` and `HEADERS`, `Ack` of `SETTINGS` and `PING`.
+const byte Http2EndStream = 0x1
+const byte Http2Ack = 0x1
+const byte Http2EndHeaders = 0x4
+const byte Http2Padded = 0x8
+const byte Http2PriorityFlag = 0x20
+
+// The settings (section 6.5.2), by their numbers.
+const ushort Http2HeaderTableSize = 1
+const ushort Http2EnablePush = 2
+const ushort Http2MaxConcurrentStreams = 3
+const ushort Http2InitialWindowSize = 4
+const ushort Http2MaxFrameSize = 5
+const ushort Http2MaxHeaderListSize = 6
+
+// The least and most a frame's payload may be allowed, and the most a window may be.
+const nint Http2LeastFrameBytes = 16384
+const nint Http2MostFrameBytes = 16777215
+const long Http2MostWindow = 2147483647
+
+// The codes of errors of a stream or a connection (section 7).
+enum Http2Code : ICopyable, IEquatable {
+    NoError
+    ProtocolError
+    InternalError
+    FlowControlError
+    SettingsTimeout
+    StreamClosed
+    FrameSizeError
+    RefusedStream
+    Cancel
+    CompressionError
+    ConnectError
+    EnhanceYourCalm
+    InadequateSecurity
+    Http11Required
+}
+
+// The number a code is sent as.
+uint http2CodeNumber(Http2Code code) {
+    match code {
+        NoError => return 0
+        ProtocolError => return 1
+        InternalError => return 2
+        FlowControlError => return 3
+        SettingsTimeout => return 4
+        StreamClosed => return 5
+        FrameSizeError => return 6
+        RefusedStream => return 7
+        Cancel => return 8
+        CompressionError => return 9
+        ConnectError => return 10
+        EnhanceYourCalm => return 11
+        InadequateSecurity => return 12
+        Http11Required => return 13
+    }
+}
+
+// Four bytes from `at` as a number, the highest first.
+uint http2Uint(read byte[] bytes, nint at) {
+    return ((uint)bytes[at] << 24) | ((uint)bytes[at + 1] << 16) | ((uint)bytes[at + 2] << 8) | bytes[at + 3]
+}
+
+void http2PutUint(ref List<byte> out, uint value) {
+    out.add((byte)(value >> 24))
+    out.add((byte)((value >> 16) & 0xff))
+    out.add((byte)((value >> 8) & 0xff))
+    out.add((byte)(value & 0xff))
+}
+
+// ---- the head of a frame
+
+// The head of a frame (section 4.1): the length of its payload, its kind, its flags, and its
+// stream, the bit the RFC keeps passed over.
+struct Http2Head : ICopyable, IEquatable {
+    nint length
+    byte kind
+    byte flags
+    uint stream
+
+    // The head in the first 9 bytes of `bytes`.
+    Http2Head of(read byte[] bytes) {
+        nint length = ((nint)bytes[0] << 16) | ((nint)bytes[1] << 8) | bytes[2]
+        return Http2Head { length = length, kind = bytes[3], flags = bytes[4], stream = http2Uint(bytes, 5) & 0x7fffffff }
+    }
+
+    bool has(read this, byte flag) {
+        return this.flags & flag != 0
+    }
+
+    // What the head breaks of RFC 9113 that ends the connection, before the payload is read: a
+    // payload past `maxFrame` (section 4.2), a kind on a stream it is not sent on, a kind of fixed
+    // length of another (section 6), an acknowledgment of settings with a payload, a promise of a
+    // stream from a client (section 8.4). `NoError` when it breaks none; a `PRIORITY` of another
+    // length than 5 is an error of its stream alone (section 6.3), left to the connection.
+    Http2Code check(read this, nint maxFrame) {
+        if this.length > maxFrame {
+            return Http2Code.FrameSizeError
+        }
+        byte kind = this.kind
+        bool zero = this.stream == 0
+        if kind == Http2PushPromise {
+            return Http2Code.ProtocolError
+        }
+        bool ofStream = kind == Http2Data || kind == Http2Headers || kind == Http2Priority || kind == Http2Reset || kind == Http2Continuation
+        bool ofConnection = kind == Http2Settings || kind == Http2Ping || kind == Http2GoAway
+        if ofStream && zero || ofConnection && !zero {
+            return Http2Code.ProtocolError
+        }
+        bool fits = true
+        if kind == Http2Reset || kind == Http2WindowUpdate {
+            fits = this.length == 4
+        } else if kind == Http2Ping {
+            fits = this.length == 8
+        } else if kind == Http2GoAway {
+            fits = this.length >= 8
+        } else if kind == Http2Settings {
+            fits = this.length % 6 == 0 && !(this.has(Http2Ack) && this.length != 0)
+        }
+        return fits ? Http2Code.NoError : Http2Code.FrameSizeError
+    }
+}
+
+// Writes the head of a frame.
+void http2PutHead(ref List<byte> out, nint length, byte kind, byte flags, uint stream) {
+    out.add((byte)(length >> 16))
+    out.add((byte)((length >> 8) & 0xff))
+    out.add((byte)(length & 0xff))
+    out.add(kind)
+    out.add(flags)
+    http2PutUint(ref out, stream & 0x7fffffff)
+}
+
+// Where the content of a `DATA` or `HEADERS` frame's payload starts and ends, past its padding and,
+// for `HEADERS`, the priority it may carry (sections 6.1 and 6.2); `start` above `end` when the
+// padding is longer than the payload, `PROTOCOL_ERROR`.
+struct Http2Content : ICopyable {
+    nint start
+    nint end
+
+    Http2Content of(read Http2Head head, read byte[] payload) {
+        nint start = 0
+        nint end = payload.length()
+        if head.has(Http2Padded) {
+            if end == 0 {
+                return Http2Content { start = 1, end = 0 }
+            }
+            start = 1
+            end -= payload[0]
+        }
+        if head.kind == Http2Headers && head.has(Http2PriorityFlag) {
+            start += 5
+        }
+        return Http2Content { start = start, end = end }
+    }
+
+    bool broken(read this) {
+        return this.start > this.end
+    }
+}
+
+// ---- settings
+
+// The settings of a side (section 6.5.2), as RFC 9113 starts them until the side sends its own.
+struct Http2Peer : ICopyable {
+    nint headerTableSize = 4096
+    bool enablePush = true
+    // `null` when the side sets no limit.
+    long? maxStreams = null
+    long initialWindow = 65535
+    nint maxFrame = 16384
+    long? maxHeaderList = null
+
+    // Takes the settings of a `SETTINGS` frame's payload, a multiple of 6 bytes: what breaks
+    // RFC 9113, else `NoError`. A setting it does not know is passed over (section 6.5.2).
+    Http2Code apply(ref this, read byte[] payload) {
+        nint at = 0
+        while at + 6 <= payload.length() {
+            ushort id = ((ushort)payload[at] << 8) | payload[at + 1]
+            uint value = http2Uint(payload, at + 2)
+            at += 6
+            if id == Http2HeaderTableSize {
+                this.headerTableSize = (nint)value
+            } else if id == Http2EnablePush {
+                if value > 1 {
+                    return Http2Code.ProtocolError
+                }
+                this.enablePush = value == 1
+            } else if id == Http2MaxConcurrentStreams {
+                this.maxStreams = (long)value
+            } else if id == Http2InitialWindowSize {
+                if value > Http2MostWindow {
+                    return Http2Code.FlowControlError
+                }
+                this.initialWindow = value
+            } else if id == Http2MaxFrameSize {
+                if (nint)value < Http2LeastFrameBytes || (nint)value > Http2MostFrameBytes {
+                    return Http2Code.ProtocolError
+                }
+                this.maxFrame = (nint)value
+            } else if id == Http2MaxHeaderListSize {
+                this.maxHeaderList = (long)value
+            }
+        }
+        return Http2Code.NoError
+    }
+}
+
+// Writes a `SETTINGS` frame of `ids` and their `values`, one for one.
+void http2PutSettings(ref List<byte> out, read ushort[] ids, read uint[] values) {
+    http2PutHead(ref out, 6 * ids.length(), Http2Settings, 0, 0)
+    for i in 0..ids.length() {
+        out.add((byte)(ids[i] >> 8))
+        out.add((byte)(ids[i] & 0xff))
+        http2PutUint(ref out, values[i])
+    }
+}
+
+// ---- the frames a side writes
+
+void http2PutSettingsAck(ref List<byte> out) {
+    http2PutHead(ref out, 0, Http2Settings, Http2Ack, 0)
+}
+
+// A `PING`, or its answer, with the 8 bytes it carries.
+void http2PutPing(ref List<byte> out, read byte[] data, bool ack) {
+    http2PutHead(ref out, 8, Http2Ping, ack ? Http2Ack : 0, 0)
+    out.addAll(data[..8])
+}
+
+// A `GOAWAY`: the last stream the side answers, why, and words for whoever reads them.
+void http2PutGoAway(ref List<byte> out, uint last, Http2Code code, read string words) {
+    var said = words.asBytes()
+    http2PutHead(ref out, 8 + said.length(), Http2GoAway, 0, 0)
+    http2PutUint(ref out, last & 0x7fffffff)
+    http2PutUint(ref out, http2CodeNumber(code))
+    out.addAll(said)
+}
+
+void http2PutReset(ref List<byte> out, uint stream, Http2Code code) {
+    http2PutHead(ref out, 4, Http2Reset, 0, stream)
+    http2PutUint(ref out, http2CodeNumber(code))
+}
+
+// A `WINDOW_UPDATE` of the connection (stream 0) or a stream: `increment` from 1 to 2^31 - 1.
+void http2PutWindowUpdate(ref List<byte> out, uint stream, uint increment) {
+    http2PutHead(ref out, 4, Http2WindowUpdate, 0, stream)
+    http2PutUint(ref out, increment & 0x7fffffff)
+}
+
+// A block of headers, as a `HEADERS` frame and the `CONTINUATION` frames it takes, each no longer
+// than `maxFrame`.
+void http2PutHeaders(ref List<byte> out, uint stream, read byte[] block, bool endStream, nint maxFrame) {
+    nint at = 0
+    bool first = true
+    while first || at < block.length() {
+        nint length = block.length() - at
+        if length > maxFrame {
+            length = maxFrame
+        }
+        byte flags = at + length == block.length() ? Http2EndHeaders : 0
+        if first && endStream {
+            flags |= Http2EndStream
+        }
+        http2PutHead(ref out, length, first ? Http2Headers : Http2Continuation, flags, stream)
+        out.addAll(block[at..at + length])
+        at += length
+        first = false
+    }
+}

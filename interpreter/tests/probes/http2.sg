@@ -1,0 +1,415 @@
+// The frames of HTTP/2 and HPACK, tested from inside `std.http`, whose names they are (choice
+// 3509): `source.rs` adds this file to the module and runs its tests.
+
+List<byte> bytesOf(read string hex) {
+    return Hex.decode(hex) ?? List<byte>()
+}
+
+// The fields as lines of `name: value`.
+string linesOf(read HpackFields fields) {
+    var text = ""
+    for i in 0..fields.count() {
+        text.write(string.fromUtf8(fields.name(i)) ?? "?")
+        text.write(": ")
+        text.write(string.fromUtf8(fields.value(i)) ?? "?")
+        text.write("\n")
+    }
+    return text
+}
+
+// The table of a decoder as lines, the newest first.
+string tableOf(read HpackDecoder decoder) {
+    var fields = HpackFields.create()
+    for i in 0..decoder.count {
+        nint nameStart = fields.bytes.length()
+        nint nameLength = decoder.copy(62 + i, true, ref fields.bytes, 1000000)
+        fields.mark(nameStart, nameStart + nameLength)
+    }
+    return linesOf(fields)
+}
+
+void decodes(ref HpackDecoder decoder, read string hex, read string lines, read string table, nint size) {
+    var fields = HpackFields.create()
+    assert(decoder.decode(bytesOf(hex), ref fields, 65536, 100) == HpackEnd.Whole)
+    assert(linesOf(fields) == lines)
+    assert(tableOf(decoder) == table)
+    assert(decoder.size == size)
+}
+
+HpackEnd decoded(read string hex, nint maxBytes = 65536, nint maxFields = 100) {
+    var decoder = HpackDecoder.create()
+    var fields = HpackFields.create()
+    return decoder.decode(bytesOf(hex), ref fields, maxBytes, maxFields)
+}
+
+Http2Code headChecked(read string hex) {
+    return Http2Head.of(bytesOf(hex)).check(16384)
+}
+
+Http2Code applied(read string hex) {
+    var peer = Http2Peer {}
+    return peer.apply(bytesOf(hex))
+}
+
+string huffman(read string text) {
+    var out = List<byte>()
+    hpackPutString(ref out, text.asBytes())
+    return Hex.encode(out)
+}
+
+string field(read string name, read string value) {
+    var out = List<byte>()
+    hpackPutField(ref out, name.asBytes(), value.asBytes(), hpackSecret(name.asBytes()))
+    return Hex.encode(out)
+}
+
+test "RFC 7541 appendix C.1, integers" {
+    var out = List<byte>()
+    hpackPutInteger(ref out, 10, 5, 0)
+    hpackPutInteger(ref out, 1337, 5, 0)
+    hpackPutInteger(ref out, 42, 8, 0)
+    assert(Hex.encode(out) == "0a1f9a0a2a")
+    var bytes = bytesOf("0a1f9a0a2a")
+    nint at = 0
+    assert(hpackInteger(bytes, ref at, 5) == 10)
+    assert(hpackInteger(bytes, ref at, 5) == 1337)
+    assert(hpackInteger(bytes, ref at, 8) == 42)
+    assert(at == 5)
+}
+
+test "RFC 7541 appendix C.2, a field of each kind" {
+    var decoder = HpackDecoder.create()
+    decodes(ref decoder, "400a637573746f6d2d6b65790d637573746f6d2d686561646572", "custom-key: custom-header\n", "custom-key: custom-header\n", 55)
+    decoder = HpackDecoder.create()
+    decodes(ref decoder, "040c2f73616d706c652f70617468", ":path: /sample/path\n", "", 0)
+    decodes(ref decoder, "100870617373776f726406736563726574", "password: secret\n", "", 0)
+    decodes(ref decoder, "82", ":method: GET\n", "", 0)
+}
+
+test "RFC 7541 appendix C.3, without Huffman, decoded" {
+    var decoder = HpackDecoder.create()
+    decodes(ref decoder, "828684410f7777772e6578616d706c652e636f6d", ":method: GET\n:scheme: http\n:path: /\n:authority: www.example.com\n", ":authority: www.example.com\n", 57)
+    decodes(ref decoder, "828684be58086e6f2d6361636865", ":method: GET\n:scheme: http\n:path: /\n:authority: www.example.com\ncache-control: no-cache\n", "cache-control: no-cache\n:authority: www.example.com\n", 110)
+    decodes(ref decoder, "828785bf400a637573746f6d2d6b65790c637573746f6d2d76616c7565", ":method: GET\n:scheme: https\n:path: /index.html\n:authority: www.example.com\ncustom-key: custom-value\n", "custom-key: custom-value\ncache-control: no-cache\n:authority: www.example.com\n", 164)
+}
+
+test "RFC 7541 appendix C.4, with Huffman, decoded" {
+    var decoder = HpackDecoder.create()
+    decodes(ref decoder, "828684418cf1e3c2e5f23a6ba0ab90f4ff", ":method: GET\n:scheme: http\n:path: /\n:authority: www.example.com\n", ":authority: www.example.com\n", 57)
+    decodes(ref decoder, "828684be5886a8eb10649cbf", ":method: GET\n:scheme: http\n:path: /\n:authority: www.example.com\ncache-control: no-cache\n", "cache-control: no-cache\n:authority: www.example.com\n", 110)
+    decodes(ref decoder, "828785bf408825a849e95ba97d7f8925a849e95bb8e8b4bf", ":method: GET\n:scheme: https\n:path: /index.html\n:authority: www.example.com\ncustom-key: custom-value\n", "custom-key: custom-value\ncache-control: no-cache\n:authority: www.example.com\n", 164)
+}
+
+test "RFC 7541 appendix C.5, without Huffman, decoded" {
+    var decoder = HpackDecoder.create()
+    decoder.limit = 256
+    decoder.maxSize = 256
+    decodes(ref decoder, "4803333032580770726976617465611d4d6f6e2c203231204f637420323031332032303a31333a323120474d546e1768747470733a2f2f7777772e6578616d706c652e636f6d", ":status: 302\ncache-control: private\ndate: Mon, 21 Oct 2013 20:13:21 GMT\nlocation: https://www.example.com\n", "location: https://www.example.com\ndate: Mon, 21 Oct 2013 20:13:21 GMT\ncache-control: private\n:status: 302\n", 222)
+    decodes(ref decoder, "4803333037c1c0bf", ":status: 307\ncache-control: private\ndate: Mon, 21 Oct 2013 20:13:21 GMT\nlocation: https://www.example.com\n", ":status: 307\nlocation: https://www.example.com\ndate: Mon, 21 Oct 2013 20:13:21 GMT\ncache-control: private\n", 222)
+    decodes(ref decoder, "88c1611d4d6f6e2c203231204f637420323031332032303a31333a323220474d54c05a04677a69707738666f6f3d4153444a4b48514b425a584f5157454f50495541585157454f49553b206d61782d6167653d333630303b2076657273696f6e3d31", ":status: 200\ncache-control: private\ndate: Mon, 21 Oct 2013 20:13:22 GMT\nlocation: https://www.example.com\ncontent-encoding: gzip\nset-cookie: foo=ASDJKHQKBZXOQWEOPIUAXQWEOIU; max-age=3600; version=1\n", "set-cookie: foo=ASDJKHQKBZXOQWEOPIUAXQWEOIU; max-age=3600; version=1\ncontent-encoding: gzip\ndate: Mon, 21 Oct 2013 20:13:22 GMT\n", 215)
+}
+
+test "RFC 7541 appendix C.6, with Huffman, decoded" {
+    var decoder = HpackDecoder.create()
+    decoder.limit = 256
+    decoder.maxSize = 256
+    decodes(ref decoder, "488264025885aec3771a4b6196d07abe941054d444a8200595040b8166e082a62d1bff6e919d29ad171863c78f0b97c8e9ae82ae43d3", ":status: 302\ncache-control: private\ndate: Mon, 21 Oct 2013 20:13:21 GMT\nlocation: https://www.example.com\n", "location: https://www.example.com\ndate: Mon, 21 Oct 2013 20:13:21 GMT\ncache-control: private\n:status: 302\n", 222)
+    decodes(ref decoder, "4883640effc1c0bf", ":status: 307\ncache-control: private\ndate: Mon, 21 Oct 2013 20:13:21 GMT\nlocation: https://www.example.com\n", ":status: 307\nlocation: https://www.example.com\ndate: Mon, 21 Oct 2013 20:13:21 GMT\ncache-control: private\n", 222)
+    decodes(ref decoder, "88c16196d07abe941054d444a8200595040b8166e084a62d1bffc05a839bd9ab77ad94e7821dd7f2e6c7b335dfdfcd5b3960d5af27087f3672c1ab270fb5291f9587316065c003ed4ee5b1063d5007", ":status: 200\ncache-control: private\ndate: Mon, 21 Oct 2013 20:13:22 GMT\nlocation: https://www.example.com\ncontent-encoding: gzip\nset-cookie: foo=ASDJKHQKBZXOQWEOPIUAXQWEOIU; max-age=3600; version=1\n", "set-cookie: foo=ASDJKHQKBZXOQWEOPIUAXQWEOIU; max-age=3600; version=1\ncontent-encoding: gzip\ndate: Mon, 21 Oct 2013 20:13:22 GMT\n", 215)
+}
+
+test "the strings of appendix C.4 and C.6, encoded by Huffman" {
+    assert(huffman("www.example.com") == "8cf1e3c2e5f23a6ba0ab90f4ff")
+    assert(huffman("no-cache") == "86a8eb10649cbf")
+    assert(huffman("custom-key") == "8825a849e95ba97d7f")
+    assert(huffman("custom-value") == "8925a849e95bb8e8b4bf")
+    assert(huffman("302") == "826402")
+    assert(huffman("private") == "85aec3771a4b")
+    // Not shorter by Huffman: as it is.
+    assert(huffman("") == "00")
+    assert(huffman("{}") == "027b7d")
+}
+
+test "every byte through Huffman and back" {
+    var text = List<byte>()
+    for i in 0..256 {
+        text.add((byte)i)
+        text.add((byte)(255 - i))
+    }
+    var out = List<byte>()
+    hpackPutString(ref out, text)
+    nint at = 0
+    var back = List<byte>()
+    assert(hpackString(out, ref at, ref back, 512) == HpackEnd.Whole)
+    assert(at == out.length())
+    assert(back == text)
+    // One byte less of room is too little.
+    at = 0
+    back.clear()
+    assert(hpackString(out, ref at, ref back, 511) == HpackEnd.TooLarge)
+}
+
+test "the encoder: the static table, Huffman, and what is never indexed" {
+    assert(field(":status", "200") == "88")
+    assert(field(":status", "404") == "8d")
+    assert(field(":status", "302") == "08826402")
+    assert(field("content-type", "text/html") == $"0f10{huffman("text/html")}".toString())
+    assert(field("x-made", "sg") == $"00{huffman("x-made")}{huffman("sg")}".toString())
+    assert(field("set-cookie", "a=b") == $"1f28{huffman("a=b")}".toString())
+    assert(field("authorization", "Bearer x") == $"1f08{huffman("Bearer x")}".toString())
+    assert(field("cookie", "a=b") == $"1f11{huffman("a=b")}".toString())
+    assert(hpackStaticFind("accept-encoding".asBytes(), "gzip, deflate".asBytes()) == 16)
+    assert(hpackStaticFind("www-authenticate".asBytes(), "x".asBytes()) == -61)
+    assert(hpackStaticFind("x-none".asBytes(), "".asBytes()) == 0)
+}
+
+test "what the encoder writes, decoded" {
+    var block = List<byte>()
+    hpackPutField(ref block, ":status".asBytes(), "200".asBytes(), false)
+    hpackPutField(ref block, "content-type".asBytes(), "application/json".asBytes(), false)
+    hpackPutField(ref block, "set-cookie".asBytes(), "id=1; Secure; HttpOnly".asBytes(), true)
+    hpackPutField(ref block, "x-a-long-name-of-a-header-of-its-own".asBytes(), "{\"with\": [1, 2, 3]}".asBytes(), false)
+    var decoder = HpackDecoder.create()
+    var fields = HpackFields.create()
+    assert(decoder.decode(block, ref fields, 65536, 100) == HpackEnd.Whole)
+    assert(linesOf(fields) == ":status: 200\ncontent-type: application/json\nset-cookie: id=1; Secure; HttpOnly\nx-a-long-name-of-a-header-of-its-own: {\"with\": [1, 2, 3]}\n")
+    // Nothing goes into the table of the side that reads it.
+    assert(decoder.count == 0)
+}
+
+test "a block that breaks RFC 7541" {
+    // Index 0, and past the static table with an empty table.
+    assert(decoded("80") == HpackEnd.Broken)
+    assert(decoded("be") == HpackEnd.Broken)
+    assert(decoded("7f00") == HpackEnd.Broken)
+    // An integer that does not end, and one past 2^31 - 1.
+    assert(decoded("ff") == HpackEnd.Broken)
+    assert(decoded("ffffffffff0f") == HpackEnd.Broken)
+    // A string longer than the block.
+    assert(decoded("0005616263") == HpackEnd.Broken)
+    assert(decoded("4003616263") == HpackEnd.Broken)
+    // A change of the table's size after a field, and past the limit.
+    assert(decoded("823f00") == HpackEnd.Broken)
+    assert(decoded("3fe21f") == HpackEnd.Broken)
+    assert(decoded("3fe11f82") == HpackEnd.Whole)
+    assert(decoded("20203fe11f82") == HpackEnd.Whole)
+    // Huffman: the code of the end inside a string; padding of 8 bits; padding not of ones.
+    assert(decoded("00016184fffffffc") == HpackEnd.Broken)
+    assert(decoded("000161821fff") == HpackEnd.Broken)
+    assert(decoded("0001618118") == HpackEnd.Broken)
+    assert(decoded("000161811f") == HpackEnd.Whole)
+}
+
+test "a block past the limits stops where it passes them" {
+    // Three fields, two allowed.
+    assert(decoded("828486", 65536, 2) == HpackEnd.TooLarge)
+    assert(decoded("828486", 65536, 3) == HpackEnd.Whole)
+    // `:method: GET` is 7 + 3 + 32 bytes.
+    assert(decoded("8282", 84) == HpackEnd.Whole)
+    assert(decoded("8282", 83) == HpackEnd.TooLarge)
+    // A value of 4000 bytes in the table, then named again and again: decoding stops at the limit,
+    // with no more than the limit decoded.
+    var block = List<byte>()
+    block.add(0x40)
+    hpackPutInteger(ref block, 1, 7, 0)
+    block.add(0x61)
+    hpackPutInteger(ref block, 4000, 7, 0)
+    for _ in 0..4000 {
+        block.add(0x62)
+    }
+    for _ in 0..10000 {
+        block.add(0xbe)
+    }
+    var decoder = HpackDecoder.create()
+    var fields = HpackFields.create()
+    assert(decoder.decode(block, ref fields, 32768, 100000) == HpackEnd.TooLarge)
+    assert(fields.bytes.length() <= 32768)
+    assert(fields.count() == 8)
+    // A string by Huffman whose length alone says it is past the room.
+    var all = "ff".repeat(200)
+    assert(decoded($"000161ff49{all}".toString(), 60) == HpackEnd.TooLarge)
+    // With room for it, the same string is the code of the end of a string, and broken.
+    assert(decoded($"000161ff49{all}".toString(), 1000) == HpackEnd.Broken)
+}
+
+test "the table takes the oldest away, and a field larger than it empties it" {
+    var decoder = HpackDecoder.create()
+    decoder.limit = 100
+    decoder.maxSize = 100
+    // Two fields of 34 bytes, then a third: the first goes.
+    decodes(ref decoder, "400161016140016201624001630163", "a: a\nb: b\nc: c\n", "c: c\nb: b\n", 68)
+    // A field of 101 bytes empties the table, and is not in it.
+    var block = List<byte>()
+    block.add(0x40)
+    hpackPutInteger(ref block, 1, 7, 0)
+    block.add(0x64)
+    hpackPutInteger(ref block, 68, 7, 0)
+    for _ in 0..68 {
+        block.add(0x65)
+    }
+    var fields = HpackFields.create()
+    assert(decoder.decode(block, ref fields, 65536, 100) == HpackEnd.Whole)
+    assert(decoder.count == 0)
+    assert(decoder.size == 0)
+    // A change of size to 0 empties it too, and one back to 100 takes fields again.
+    decodes(ref decoder, "204001610161", "a: a\n", "", 0)
+    decodes(ref decoder, "3f454001610161", "a: a\n", "a: a\n", 34)
+    // 128 entries of 32 bytes each, the most the ring holds, in a table of 4096 bytes.
+    var full = HpackDecoder.create()
+    var many = List<byte>()
+    for _ in 0..200 {
+        many.add(0x40)
+        many.add(0x00)
+        many.add(0x00)
+    }
+    fields.clear()
+    assert(full.decode(many, ref fields, 1000000, 1000) == HpackEnd.Whole)
+    assert(full.count == 128)
+    assert(full.size == 4096)
+    assert(full.decode(bytesOf("ff3e"), ref fields, 1000000, 1000) == HpackEnd.Whole)
+    assert(full.decode(bytesOf("ff3f"), ref fields, 1000000, 1000) == HpackEnd.Broken)
+}
+
+test "the head of a frame, and what it breaks" {
+    var out = List<byte>()
+    http2PutHead(ref out, 16384, Http2Headers, Http2EndHeaders | Http2EndStream, 0x80000003)
+    assert(Hex.encode(out) == "004000010500000003")
+    var head = Http2Head.of(out)
+    assert(head.length == 16384 && head.kind == Http2Headers && head.stream == 3)
+    assert(head.has(Http2EndStream) && head.has(Http2EndHeaders) && !head.has(Http2Padded))
+    // The reserved bit is passed over when read.
+    assert(Http2Head.of(bytesOf("000000000000000000")) == Http2Head { length = 0, kind = 0, flags = 0, stream = 0 })
+    assert(Http2Head.of(bytesOf("000000080080000001")).stream == 1)
+    assert(head.check(16384) == Http2Code.NoError)
+    assert(head.check(16383) == Http2Code.FrameSizeError)
+    assert(headChecked("000000000000000000") == Http2Code.ProtocolError)
+    assert(headChecked("000000010000000000") == Http2Code.ProtocolError)
+    assert(headChecked("000004030000000000") == Http2Code.ProtocolError)
+    assert(headChecked("000000090000000000") == Http2Code.ProtocolError)
+    assert(headChecked("000000040000000001") == Http2Code.ProtocolError)
+    assert(headChecked("000008060000000001") == Http2Code.ProtocolError)
+    assert(headChecked("000008070000000001") == Http2Code.ProtocolError)
+    assert(headChecked("000000050000000001") == Http2Code.ProtocolError)
+    assert(headChecked("000006040000000000") == Http2Code.NoError)
+    assert(headChecked("000005040000000000") == Http2Code.FrameSizeError)
+    assert(headChecked("000006040100000000") == Http2Code.FrameSizeError)
+    assert(headChecked("000000040100000000") == Http2Code.NoError)
+    assert(headChecked("000008060000000000") == Http2Code.NoError)
+    assert(headChecked("000007060000000000") == Http2Code.FrameSizeError)
+    assert(headChecked("000004030000000001") == Http2Code.NoError)
+    assert(headChecked("000005030000000001") == Http2Code.FrameSizeError)
+    assert(headChecked("000004080000000000") == Http2Code.NoError)
+    assert(headChecked("000003080000000001") == Http2Code.FrameSizeError)
+    assert(headChecked("000008070000000000") == Http2Code.NoError)
+    assert(headChecked("000007070000000000") == Http2Code.FrameSizeError)
+    // A frame of a kind no RFC names is passed over by the connection.
+    assert(headChecked("000003fa0000000000") == Http2Code.NoError)
+    // A `PRIORITY` of 4 bytes is its stream's error, not the connection's.
+    assert(headChecked("000004020000000001") == Http2Code.NoError)
+}
+
+test "the content of a padded frame" {
+    var data = Http2Head.of(bytesOf("000006000800000001"))
+    var content = Http2Content.of(data, bytesOf("0261620000"))
+    assert(!content.broken() && content.start == 1 && content.end == 3)
+    assert(Http2Content.of(data, bytesOf("05616200")).broken())
+    assert(Http2Content.of(data, bytesOf("")).broken())
+    assert(!Http2Content.of(data, bytesOf("00")).broken())
+    var headers = Http2Head.of(bytesOf("000006012c00000001"))
+    content = Http2Content.of(headers, bytesOf("01800000030fab00"))
+    assert(!content.broken() && content.start == 6 && content.end == 7)
+    assert(Http2Content.of(headers, bytesOf("018000000300")).broken())
+}
+
+test "settings, as a side sends them" {
+    var peer = Http2Peer {}
+    var out = List<byte>()
+    var ids = List<ushort>()
+    var values = List<uint>()
+    ids.add(Http2MaxConcurrentStreams)
+    values.add(100)
+    ids.add(Http2InitialWindowSize)
+    values.add(786432)
+    ids.add(Http2MaxFrameSize)
+    values.add(16777215)
+    ids.add(0x99)
+    values.add(7)
+    ids.add(Http2EnablePush)
+    values.add(0)
+    http2PutSettings(ref out, ids, values)
+    assert(Http2Head.of(out).check(16384) == Http2Code.NoError)
+    assert(peer.apply(out[9..]) == Http2Code.NoError)
+    assert(peer.maxStreams == 100 && peer.initialWindow == 786432 && peer.maxFrame == 16777215 && !peer.enablePush)
+    assert(peer.headerTableSize == 4096 && peer.maxHeaderList is null)
+    assert(applied("000200000002") == Http2Code.ProtocolError)
+    assert(applied("000480000000") == Http2Code.FlowControlError)
+    assert(applied("00047fffffff") == Http2Code.NoError)
+    assert(applied("000500003fff") == Http2Code.ProtocolError)
+    assert(applied("000501000000") == Http2Code.ProtocolError)
+    assert(applied("000500004000") == Http2Code.NoError)
+}
+
+test "the frames a side writes" {
+    var out = List<byte>()
+    http2PutSettingsAck(ref out)
+    http2PutPing(ref out, bytesOf("0102030405060708"), true)
+    http2PutGoAway(ref out, 7, Http2Code.EnhanceYourCalm, "calm")
+    http2PutReset(ref out, 5, Http2Code.Cancel)
+    http2PutWindowUpdate(ref out, 0, 65535)
+    assert(Hex.encode(out) == "000000040100000000000008060100000000010203040506070800000c070000000000000000070000000b63616c6d000004030000000005000000080000040800000000000000ffff")
+    // A block longer than a frame goes on in `CONTINUATION`, the end of the stream on the first.
+    var block = List<byte>()
+    for i in 0..25 {
+        block.add((byte)i)
+    }
+    out.clear()
+    http2PutHeaders(ref out, 1, block, true, 10)
+    assert(Hex.encode(out[..9]) == "00000a010100000001")
+    assert(Hex.encode(out[19..28]) == "00000a090000000001")
+    assert(Hex.encode(out[38..47]) == "000005090400000001")
+    assert(out.length() == 47 + 5)
+    // An empty block is one `HEADERS` frame.
+    out.clear()
+    http2PutHeaders(ref out, 3, List<byte>(), false, 16384)
+    assert(Hex.encode(out) == "000000010400000003")
+    assert(http2CodeNumber(Http2Code.Http11Required) == 13)
+}
+
+// Decodes every cut of `hex`, and `hex` with each of its bytes changed to each of `into`: each
+// ends whole, too large or broken, and none panics or goes past its limit.
+void survives(read string hex, nint tableSize) {
+    var whole = bytesOf(hex)
+    var into = List<byte>()
+    into.add(0x00)
+    into.add(0x7f)
+    into.add(0x80)
+    into.add(0xbe)
+    into.add(0xff)
+    for cut in 0..whole.length() + 1 {
+        for at in 0..cut + 1 {
+            for change in 0..into.length() + 1 {
+                var block = List<byte>()
+                block.addAll(whole[..cut])
+                if change < into.length() && at < cut {
+                    block[at] = into[change]
+                } else if change < into.length() {
+                    continue
+                }
+                var decoder = HpackDecoder.create()
+                decoder.limit = tableSize
+                decoder.maxSize = tableSize
+                var fields = HpackFields.create()
+                _ = decoder.decode(block, ref fields, 200, 10)
+                assert(fields.size <= 200 && fields.count() <= 10)
+                assert(decoder.size <= tableSize)
+            }
+        }
+    }
+}
+
+test "a block cut or changed anywhere is decoded or refused" {
+    survives("828684418cf1e3c2e5f23a6ba0ab90f4ff", 4096)
+    survives("828785bf408825a849e95ba97d7f8925a849e95bb8e8b4bf", 4096)
+    survives("488264025885aec3771a4b6196d07abe941054d444a8200595040b8166e082a62d1bff6e919d29ad171863c78f0b97c8e9ae82ae43d3", 256)
+    survives("4803333032580770726976617465611d4d6f6e2c203231204f637420323031332032303a31333a323120474d546e1768747470733a2f2f7777772e6578616d706c652e636f6d", 256)
+}

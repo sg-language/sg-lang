@@ -1,11 +1,12 @@
 # HTTP/2
 
 *Part 15 of [the foundation](README.md), with [`websockets.md`](websockets.md). Written on 8 December 2026, before
-any of it is built. Nothing here is decided until the part starts and this page is gone over together (choice
-[3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page, and
-get the numbers of choices then. It joins the server of [part 5](http-server.md) and the client of
-[part 14](http-client.md), over the stream of [`tls.md`](tls.md). One was decided before the part started, on 8
-December 2026, and is marked where it stands: how HTTP/2 is begun (proposal 1, choice 3134).*
+any of it was built. It joins the server of [part 5](http-server.md) and the client of [part 14](http-client.md),
+over the stream of [`tls.md`](tls.md). One proposal was decided before the part started, on 8 December 2026: how
+HTTP/2 is begun (proposal 1, choice 3134). The part started on 15 December 2026, brought before the preview by the
+order of [choice 3476](../../decisions/2026-12-14.md#the-redirects-of-the-client), and the page was gone over then:
+each proposal is marked with its choice ([choices 3509 to 3518](../../decisions/2026-12-15.md#http2)), four of them
+smaller than first proposed.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [Speaking it](#speaking-it) ·
@@ -47,22 +48,27 @@ or do; and the speed of Kestrel's and Go's HTTP/2.
 1. **Over TLS by ALPN (`h2`), and without TLS by prior knowledge** on a listener whose options say so (gRPC behind a
    proxy, services on a private network). *Decided before the part started ([choice
    3134](../../decisions/2026-12-08.md#websockets-and-http2-without-tls)).* Not by `Upgrade` from HTTP/1.1, which
-   RFC 9113 retired.
+   RFC 9113 retired. *Choice 3510:* `flags HttpProtocols { Http1, Http2 }` as `ListenOptions.protocols`, both by
+   default over TLS, `Http1` alone without it; `Http2` alone without TLS by prior knowledge, both told apart by the
+   first 24 bytes, as Go 1.24 does.
 
 2. **The same context:** a stream of HTTP/2 is a request with the `HttpContext` of
    [part 6](http-framework.md#the-context-of-a-request), its body a stream, its answer written as an answer of
    HTTP/1.1 is, its trailers (`ctx.response.trailers`) sent after its body for gRPC. A stream runs as a task of its
-   own; the connection has one task that reads frames and one writer that sends them in order of priority.
+   own; the connection has one task that reads frames and one writer that sends them. *Choice 3511:* with
+   `ctx.request.majorVersion()`, and `ctx.response.supportsTrailers()`, true over HTTP/1.1 only for a chunked
+   answer to a request that said `te: trailers`.
 
-3. **Priorities by RFC 9218** (`priority: u=1, i`), which browsers send: urgent streams written first, those marked
-   incremental in turns. The tree of RFC 7540, which RFC 9113 retired, is read and passed over.
+3. **No order of priority** (*choice 3512*, smaller than proposed): the streams with something to write take
+   turns, as in Kestrel and hyper; the `priority` header of RFC 9218 and the tree of RFC 7540 are read and passed
+   over. RFC 9218 can come later without a program changing.
 
 ## Streams and their windows
 
 4. **Windows that follow the reading:** 1 MB for a connection and 768 KB for a stream, as Kestrel's, the window
    opened again as the program reads, so a body the program does not read stops its sender. When sending, the
    server writes no more than the client's window, and a client that keeps its window shut longer than the time
-   for an answer ([part 5](http-server.md#limits)) is closed, as a slow reader of HTTP/1.1 is.
+   for an answer ([part 5](http-server.md#limits)) is closed, as a slow reader of HTTP/1.1 is. *Choice 3513.*
 
 5. **What a connection costs:** the two tables of compressed headers, 4 KB each, and for each open stream its
    state; an idle connection of HTTP/2 holds its tables and no buffer.
@@ -72,7 +78,8 @@ or do; and the speed of Kestrel's and Go's HTTP/2.
 6. **HPACK with bounds:** the table of decoding 4 KB, the headers of a request bounded by the limit of
    [part 5](http-server.md#limits) counted as they are decoded, with every string checked before it is decoded by
    Huffman. When sending, `authorization`, `cookie` and `set-cookie` are written as never to be indexed, so that
-   the compressed size of a header never tells a secret, as RFC 7541 advises.
+   the compressed size of a header never tells a secret, as RFC 7541 advises. *Choice 3514*, smaller than
+   proposed: the server sends by the static table and Huffman alone, with no table of its own.
 
 ## What an attacker sends
 
@@ -87,20 +94,24 @@ or do; and the speed of Kestrel's and Go's HTTP/2.
    | A window that never opens | The time of an answer, as proposal 4 |
 
    Each bound ends a connection with its error and is counted for [`observability.md`](observability.md); each
-   attack is a test that sends it.
+   attack is a test that sends it. *Choice 3515:* the thresholds fixed; `HttpOptions.http2` sets `maxStreams`,
+   `connectionWindow`, `streamWindow` and `maxFrameBytes`; a connection ended by a bound is counted in
+   `ctx.server.abusiveConnections()`.
 
 ## Stopping
 
 8. **`GOAWAY` in two steps, as RFC 9113 advises:** the first says the server takes no new streams but those already
    on their way, a `PING` makes sure the client has seen it, and the second names the last stream the server will
    answer; the streams below it are answered within the stop of [part 5](http-server.md#stopping-gracefully).
+   *Choice 3516.*
 
 ## The client
 
 9. **One connection for many requests:** the pool of [part 14](http-client.md#connections) holds a connection of
    HTTP/2 for an origin and sends up to the streams the server allows on it, opening another when it is full, as
    .NET's `EnableMultipleHttp2Connections`. A connection silent for 60 s while a request waits on it is asked with
-   a `PING`, and closed if no answer comes in 10 s.
+   a `PING`, and closed if no answer comes in 10 s. *Choice 3517:* `HttpClientOptions.protocols`, the same
+   `HttpProtocols`, both over https by default as Go's client, `Http2` alone over http by prior knowledge.
 
 ## Not taken
 
@@ -115,6 +126,9 @@ Nothing. Frames, HPACK and windows are code of `std`.
 
 ## What it costs, and how it is measured
 
+Measured with the tests of performance before the preview, not as the part is built ([choice
+3518](../../decisions/2026-12-15.md#http2)):
+
 - **h2load** (nghttp2's) with 100 streams on each connection: requests a second, the time of each, and the memory
   of a connection, against Kestrel, Go, hyper and nginx; the same case over HTTP/1.1, to see what HTTP/2 costs or
   saves.
@@ -123,12 +137,15 @@ Nothing. Frames, HPACK and windows are code of `std`.
 
 ## The slices
 
-*The whole part comes after the preview ([choices 3304 and 3305](../../decisions/2026-12-11.md#what-is-built-before-the-preview)).*
+Three pull requests ([choice 3509](../../decisions/2026-12-15.md#http2)), before the preview by the order of choice
+3476:
 
-1. **Frames, HPACK, streams** on the server over TLS.
-2. **Windows, priorities, the bounds of proposal 7,** stopping.
-3. **The client,** and the server without TLS.
+1. **The frames and HPACK,** with nothing public, tested from inside `std.http` with the vectors of RFC 7541.
+   *Built.*
+2. **The server:** streams, windows, the bounds of proposal 7, stopping, over TLS and without it; fuzzed through
+   it, frames and HPACK with it.
+3. **The client.**
 
-Each slice is tested interpreted and compiled, under the sanitizers, with h2spec (the tests of conformance of HTTP/2)
-and against browsers and clients of other languages; frames and HPACK are fuzzed; each is measured before and after,
-the two taken in turns.
+Each is tested interpreted and compiled, under the sanitizers, with h2spec (the tests of conformance of HTTP/2) and
+against clients and servers of other languages (`tools/h2_live`, choice 3518); measuring waits for the tests of
+performance before the preview.

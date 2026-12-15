@@ -21,6 +21,9 @@ The types are seen from every file of a program, with no `require` line and no `
 - `pool.sg`: `HttpClient`, its pool, Happy Eyeballs, the policy of addresses, the handlers, HTTPS, redirects and the opening of a compressed body.
 - `url.sg`: `Url`.
 - `headers.sg`: `HttpHeaders` and `HttpMethod`.
+- `frames.sg` and `hpack.sg`: the frames of HTTP/2 and HPACK (choices 3509 and 3514), which the server and the client
+  will speak; nothing public. `interpreter/tests/probes/http2.sg` tests them from inside the module, run by
+  `cargo test --release --lib the_frames_of_http2`.
 - `interpreter/tests/std/http/`: programs of one file, each with the `.out` file of what it prints. `cargo test`
   in `interpreter/` runs each interpreted and compiled, under the
   sanitizers; `sg <name>.sg` there runs one, and `UPDATE_GOLDEN=1 cargo test --release --test golden` writes the

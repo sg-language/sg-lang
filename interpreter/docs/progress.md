@@ -1418,3 +1418,9 @@ makes a listener of `HttpServer` one of HTTPS: `ctx.connection.tls()` says what 
 ALPN, and over HTTPS an answer is compressed only once the application allows it. A side writes on after the other's
 `CloseNotify` and sends its own. Go, `openssl s_client` and curl reach the server each week, and the fuzzer
 `tlsserver` gives it any hello.
+
+HTTP/2 starts ([choices 3509 to 3518](../../design/decisions/2026-12-15.md#http2)), in three pull requests, of which
+the first is built: the frames of HTTP/2 and HPACK, inside `std.http` with nothing public yet. A block of headers is
+decoded into one block of bytes, within the limits of a request counted as it is decoded, so that a few bytes that
+name a long entry again and again stop at the limit; the encoder sends by the static table and Huffman, a secret
+never indexed. The examples of RFC 7541 pass, and so does every cut and change of four of them.
