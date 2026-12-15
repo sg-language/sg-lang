@@ -6587,3 +6587,79 @@ fn what_sg_writes_of_a_file_is_plain() {
         assert_eq!(err.lines().filter(|line| line.starts_with("panic:") || line.starts_with("error:")).count(), 1, "{way}:\n{err}");
     }
 }
+
+/// A program that agrees an X25519 key: one of the C files of `std` (those of HACL*).
+const AGREES: &str = "byte[32] fromHex(read string hex) {\n    var bytes = Hex.decode(hex) ?? List<byte>()\n    var out = byte[32]\n    out.copyFrom(bytes)\n    return out\n}\n\nResult<void, CryptoError> main() {\n    var scalar = fromHex(\"a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4\")\n    var u = fromHex(\"e6db6867583030db3594c1a424b15f7c726624ec26b3353b10a903a6d0ab1c4c\")\n    var out = byte[32]\n    var key = X25519(scalar)\n    match key.agree(u, ref out) {\n        Ok() => print(Hex.encode(out))\n        Error(e) => print($\"refused: {e}\")\n    }\n    return Ok()\n}\n";
+
+/// The shared secret `AGREES` prints (RFC 7748, section 5.2).
+const AGREED: &str = "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552\n";
+
+/// The objects of the C of `std` in the cache `cache`, each with when its C was written.
+fn objects_in(cache: &Path) -> Vec<(String, std::time::SystemTime)> {
+    let mut found: Vec<(String, std::time::SystemTime)> = std::fs::read_dir(cache.join("c"))
+        .map(|read| read.flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|extension| extension == "o")).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|path| (path.file_name().unwrap().to_string_lossy().into_owned(), std::fs::metadata(path.with_extension("c")).unwrap().modified().unwrap()))
+        .collect();
+    found.sort();
+    found
+}
+
+/// Choice 3519: the C files of `std` a program takes in are compiled apart, once for the
+/// compiler, its flags and their text, and the object is kept in the cache: a second build
+/// with the same flags takes it as it is, one with other flags makes another. The C `emit-c`
+/// prints still carries them whole, and builds alone.
+#[test]
+fn the_c_of_std_is_compiled_once_for_its_flags() {
+    let dir = work("the_c_of_std_is_compiled_once_for_its_flags");
+    write(&dir, "agree.sg", AGREES);
+    if !has_compiler() {
+        return;
+    }
+    let cache = dir.join("cache");
+    let build = |words: &[&str]| Command::new(env!("CARGO_BIN_EXE_sg")).arg("build").args(words).arg("agree.sg").env("SG_CACHE", &cache).current_dir(&dir).stdin(Stdio::null()).finished();
+    let runs = |stem: &str| ran(&Command::new(program(&dir, stem)).current_dir(&dir).finished());
+    assert_eq!(ran(&build(&["-o", "one"])), (0, String::new(), String::new()));
+    assert_eq!(runs("one"), (0, AGREED.to_string(), String::new()));
+    let first = objects_in(&cache);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(ran(&build(&["-o", "two"])), (0, String::new(), String::new()));
+    assert_eq!(runs("two"), (0, AGREED.to_string(), String::new()));
+    assert_eq!(objects_in(&cache), first);
+    assert_eq!(ran(&build(&["--release", "-o", "three"])), (0, String::new(), String::new()));
+    assert_eq!(runs("three"), (0, AGREED.to_string(), String::new()));
+    assert_eq!(objects_in(&cache).len(), 2);
+    // The C of `emit-c`, given to the C compiler as it is.
+    let emitted = sg(&dir, &["emit-c", "agree.sg"]);
+    assert!(emitted.status.success(), "{}", text(&emitted.stderr));
+    let code = text(&emitted.stdout);
+    assert!(code.contains("#ifndef SG_STD_C_APART\n/* sg-std-c: begin */\n") && code.contains("Hacl_Curve25519"), "the C files of `std` are in the C");
+    if !cfg!(windows) {
+        write(&dir, "whole.c", &code);
+        let built = Command::new(sg::cc::compiler().unwrap()).args(["-std=c11", "-o", "whole", "whole.c", "-lm", "-pthread"]).current_dir(&dir).finished();
+        assert!(built.status.success(), "{}", text(&built.stderr));
+        assert_eq!(runs("whole"), (0, AGREED.to_string(), String::new()));
+    }
+}
+
+/// Choice 3519: an object of the cache others could write would be code of theirs in the
+/// program, so a cache they can write is not used, and the build compiles the C files of
+/// `std` into the program, as its C has them.
+#[cfg(unix)]
+#[test]
+fn the_c_of_std_is_not_taken_from_a_cache_others_can_write() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = work("the_c_of_std_is_not_taken_from_a_cache_others_can_write");
+    write(&dir, "agree.sg", AGREES);
+    if !has_compiler() {
+        return;
+    }
+    let cache = dir.join("cache");
+    std::fs::create_dir_all(cache.join("c")).unwrap();
+    std::fs::set_permissions(cache.join("c"), std::fs::Permissions::from_mode(0o777)).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "agree.sg", "-o", "agree"]).env("SG_CACHE", &cache).current_dir(&dir).stdin(Stdio::null()).finished();
+    assert_eq!(ran(&built), (0, String::new(), String::new()));
+    assert_eq!(ran(&Command::new(program(&dir, "agree")).current_dir(&dir).finished()), (0, AGREED.to_string(), String::new()));
+    assert_eq!(objects_in(&cache), Vec::new());
+}

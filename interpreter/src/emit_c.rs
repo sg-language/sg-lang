@@ -754,6 +754,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         asyncs: prog.funcs.iter().filter(|func| func.is_async && !func.yields).map(|func| func.name.as_str()).collect(),
         foreign: prog.funcs.iter().filter_map(|func| func.foreign.as_ref().map(|foreign| (func.name.as_str(), foreign))).collect(),
         addressed: std::collections::BTreeSet::new(),
+        apart: String::new(),
         quiet: crate::quiet::Quiet::find(prog),
         vectors: None,
         clean: false,
@@ -1383,8 +1384,28 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     // The C files last, so that what they define touches none of the program.
     if !c_files.is_empty() {
         out.push_str("\n/* The C files of the program, which take and give back with C's own functions. */\n#ifdef SG_SELF_QUIET\n#pragma GCC diagnostic pop\n#endif\n#ifdef SG_NAN_QUIET\n#pragma clang diagnostic pop\n#endif\n#if SG_COUNT\n#undef malloc\n#undef calloc\n#undef aligned_alloc\n#undef realloc\n#undef free\n#endif\n");
-        for file in &c_files {
+        let (own, std): (Vec<&String>, Vec<&String>) = c_files.iter().partition(|file| !file.starts_with(crate::hacl::BUILT_IN));
+        for file in own {
             out.push_str(&crate::ffi::include_line(file));
+        }
+        // The C files of `std` are the same for every program, and large (those of HACL* and
+        // fiat-crypto): a build may compile them apart, once for its flags, and give this C
+        // `SG_STD_C_APART`, where they stand as the declarations of what the program uses of
+        // them (`cc::apart`, choice 3519). Between the two marks they are C that needs nothing
+        // above it.
+        if !std.is_empty() {
+            out.push_str("#ifndef SG_STD_C_APART
+");
+            out.push_str(STD_C_BEGIN);
+            for file in std {
+                out.push_str(&crate::ffi::include_line(file));
+            }
+            out.push_str(STD_C_END);
+            out.push_str("#else
+");
+            out.push_str(&emitter.apart);
+            out.push_str("#endif
+");
         }
         out.push_str(&after_c);
         // They see every function of the system's headers, as the interpreter's wrappers do.
@@ -1411,6 +1432,16 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         out.insert_str(0, &format!("/* sg-link: {} */\n", flags.join(" ")));
     }
     Ok(place_lines(&out, sources))
+}
+
+/// The lines the C files of `std` stand between in the C of a program (`cc::apart`).
+pub const STD_C_BEGIN: &str = "/* sg-std-c: begin */\n";
+pub const STD_C_END: &str = "/* sg-std-c: end */\n";
+
+/// Whether a function or a variable of C is declared in a block of `std` that names a C file of
+/// `std` (`extern "./hacl/p256.c"`).
+fn in_std_file(foreign: Option<&Foreign>) -> bool {
+    foreign.and_then(|foreign| foreign.path.as_deref()).is_some_and(|path| path.starts_with(crate::hacl::BUILT_IN))
 }
 
 /// A path as `#line` takes it: a string in which C reads no number of a byte (`\\303`), so the
@@ -3384,6 +3415,9 @@ struct Emitter<'a> {
     foreign: HashMap<&'a str, &'a Foreign>,
     /// The functions of C whose names are taken as `CFunc` values.
     addressed: std::collections::BTreeSet<String>,
+    /// The declarations of what the program uses of the C files of `std`, which stand in for
+    /// those files where they are compiled apart (`SG_STD_C_APART`, choice 3519).
+    apart: String,
     /// Which functions put nothing into the block of the output, so that their calls of C do
     /// not give it (choice 2406).
     quiet: crate::quiet::Quiet,
@@ -3760,6 +3794,10 @@ impl<'a> Emitter<'a> {
         if func.variadic {
             c_types.push("...".to_string());
         }
+        if in_std_file(func.foreign.as_ref()) && self.made.insert(format!("apart {c_name}")) {
+            let list = if c_types.is_empty() { "void".to_string() } else { c_types.join(", ") };
+            let _ = writeln!(self.apart, "extern {ret_type} {c_name}({list});");
+        }
         if !in_file && self.made.insert(format!("extern {c_name}")) {
             let list = if c_types.is_empty() { "void".to_string() } else { c_types.join(", ") };
             let _ = writeln!(protos, "extern {ret_type} sg_c_{c_name}({list}) SG_C({});", c_string(c_name));
@@ -3824,6 +3862,9 @@ impl<'a> Emitter<'a> {
         let held = self.ctype(ty, var.name_span)?;
         let c_name = short_name(&var.name);
         let getter = format!("static inline {held}* sg_cv_{}(void)", cname(&var.name));
+        if in_std_file(Some(&var.foreign)) && self.made.insert(format!("apart var {c_name}")) {
+            let _ = writeln!(self.apart, "extern {held} {c_name};");
+        }
         match var.foreign.path.is_some() {
             true => {
                 let _ = writeln!(protos, "{getter};");

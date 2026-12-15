@@ -33,7 +33,9 @@ runtime. The lines at its top (`#define SG_THREADS 0`) choose the parts of the r
 keeps its name with `f_` before it, a variable with `v_`, so the C can be read beside the source. Before each
 function and statement a `#line` names its line of the `.sg` file, by the file's absolute path, so a debugger
 and the C compiler's own messages point at SG; a C file named by an `extern "./native.c"` block is included
-by its absolute path too. The C is therefore for this machine and these files.
+by its absolute path too. The C is therefore for this machine and these files. The C files of `std` it takes in,
+those of its cryptography, are written into it whole, inside `#ifndef SG_STD_C_APART`: `sg build` compiles them
+apart once and gives that, so a build by hand of the C as it is compiles them in the program.
 
 It is the input of a build by hand: with flags of your own, a sanitizer, or another C compiler. A program
 needs `-std=c11` and `-ffp-contract=off`, which keeps a multiply and an add apart so fractional results stay

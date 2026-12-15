@@ -52,6 +52,13 @@ own, from after the files it includes to its end (`#define fmul0 SG_HACL_..._HAC
 after it). A header that keeps itself from being read twice with `#pragma once` (`lib_intrinsics.h`) is written
 inside a guard of its own: in one file that line keeps nothing.
 
+The C files of `std` stand in the C of a program between two marks, inside `#ifndef SG_STD_C_APART`. `sg build`
+and the tests of the back end compile the text between the marks apart, once for the C compiler, its flags and
+the text, keep the object in the cache (`SG_CACHE`, the folder `c`) and build the program with
+`-DSG_STD_C_APART`, where they stand as the declarations of what the program uses of them (`src/cc.rs`,
+`apart`; [choice 3519](../../../../design/decisions/2026-12-15.md#the-c-of-std-compiled-once)). The C of
+`sg emit-c` still builds alone, with the files in it.
+
 `build.rs` lists the files for `src/hacl.rs`, so a file added here needs no line of Rust.
 
 | Files | Algorithm | Who uses it |

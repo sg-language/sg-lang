@@ -146,7 +146,7 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
     let code_files = included_files(&code);
     // A program with a `TaskGroup` is compiled to unwind a panic (`emit_c::unwinds`).
     let unwinds = sg::emit_c::unwinds_in(&code);
-    if let Err(error) = std::fs::write(&c_file, code) {
+    if let Err(error) = std::fs::write(&c_file, &code) {
         tell!("error: cannot write {}: {error}", c_file.display());
         return ExitCode::FAILURE;
     }
@@ -240,6 +240,11 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
     }
     // The flags after `--` last, whatever was made.
     cc.args(&machine.flags);
+    // A program's C files of `std` from the cache, compiled once for these flags (choice 3519).
+    // Where that fails they are compiled in the program, as its C has them.
+    if matches!(made, Made::Program | Made::Tests) {
+        let _ = sg::cc::apart(&mut cc, &code);
+    }
     // What the C compiler writes to the standard error is caught, to tell whose mistake it found
     // (choice 2230), and written on as it is. A file the C compiler should write is looked at
     // afterwards: one that ends with 0 and writes nothing has built nothing.
