@@ -38,9 +38,21 @@ impl Drop for Slot {
     }
 }
 
+/// Says at once, past the capture of the test's output, what a run would otherwise keep to itself
+/// until it ends: a program that took long, or one that was killed. A run cancelled from outside, as
+/// CI cancels a job past its limit, then still shows where its time went.
+fn note_now(line: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr(), "{line}");
+}
+
+/// A program of the tests that takes this long is named as it ends (see `in_parallel`).
+const SLOW_SECONDS: u64 = 60;
+
 /// `work` on each of `items`, several at a time (see `Slot`). What each gives comes back in the
-/// order of `items`, so a report reads the same as one of a run one by one.
-fn in_parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+/// order of `items`, so a report reads the same as one of a run one by one. One that
+/// takes `SLOW_SECONDS` or more is named as it ends.
+fn in_parallel<T: Sync + std::fmt::Debug, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results: std::sync::Mutex<Vec<Option<R>>> = std::sync::Mutex::new(items.iter().map(|_| None).collect());
     std::thread::scope(|scope| {
@@ -50,7 +62,13 @@ fn in_parallel<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> 
                 let Some(item) = items.get(at) else { break };
                 let done = {
                     let _slot = Slot::take();
-                    work(item)
+                    let started = std::time::Instant::now();
+                    let done = work(item);
+                    let took = started.elapsed();
+                    if took.as_secs() >= SLOW_SECONDS {
+                        note_now(&format!("slow: {item:?} took {} s", took.as_secs()));
+                    }
+                    done
                 };
                 results.lock().unwrap()[at] = Some(done);
             });
@@ -378,7 +396,7 @@ fn wait_within(mut child: std::process::Child, label: &str) -> std::process::Out
     let stdout = out.join().unwrap();
     let mut stderr = err.join().unwrap();
     if hung {
-        eprintln!("{label} has not ended after {PROGRAM_SECONDS} s, and was killed");
+        note_now(&format!("{label} has not ended after {PROGRAM_SECONDS} s, and was killed"));
         stderr.extend(format!("[{label}: killed after {PROGRAM_SECONDS} s]\n").bytes());
     }
     std::process::Output { status, stdout, stderr }
