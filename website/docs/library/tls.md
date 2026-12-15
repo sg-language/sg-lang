@@ -1,12 +1,12 @@
 ---
 title: TLS
-description: TlsStream, TlsClientOptions and TlsServerOptions, a client's connection of TLS 1.3 or 1.2 over any stream, the server checked by the system, by the roots a program trusts or by a key it pins, a server of TLS 1.3 with a certificate for each name, and TlsError and TlsAlert.
+description: TlsStream, TlsClientOptions and TlsServerOptions, a client's connection of TLS 1.3 or 1.2 over any stream, the server checked by the system, by the roots a program trusts or by a key it pins, a server of TLS 1.3 or 1.2 with a certificate for each name, and TlsError and TlsAlert.
 sidebar_position: 11.9
 ---
 
 # TLS
 
-`TlsStream` speaks TLS 1.3, and TLS 1.2 with a server that speaks no newer, on the client's side over a stream that is open, a `TcpStream` as a rule, and TLS 1.3 on the server's side ([below](#the-servers-side)). It
+`TlsStream` speaks TLS 1.3, and TLS 1.2 with a server that speaks no newer, on the client's side over a stream that is open, a `TcpStream` as a rule, and the same on the server's side, TLS 1.2 for a client that speaks no newer ([below](#the-servers-side)). It
 checks the server's certificates as the system does, or the way [`Roots`](./certificates.md) checks a chain, and the stream it gives
 is an `IStream` itself. What is written goes out sealed, and what is read was opened and checked. It is in
 `std.tls`, inside the module `std`, and written in SG over the hashes, ciphers and signatures of `std`.
@@ -201,7 +201,7 @@ reads to the close.
 
 ## The server's side
 
-`TlsStream.acceptAsync` answers a client of TLS 1.3 over a stream a listener took, with a certificate the
+`TlsStream.acceptAsync` answers a client of TLS 1.3 or 1.2 over a stream a listener took, with a certificate the
 options hold. The stream it gives is the same `TlsStream`, and a server of HTTP speaks over it when its listener
 names `tls` ([HTTPS](./http.md#https)).
 
@@ -235,6 +235,7 @@ with.
 |---|---|
 | `List<TlsCertificate> certificates` | The certificates the server answers with. The one for the name the client asks for: its exact name, then a wildcard or an address; a name none holds, or no name, gets the first. Among those for a name, the first whose key signs by a scheme the client offers |
 | `List<string> protocols` | The protocols spoken by ALPN, the one preferred first. A client that offers some, none of them these, is refused with the alert `NoApplicationProtocol`; with none here, ALPN is passed over |
+| `TlsVersion lowest` | The oldest version spoken: `Tls12`, by default, or `Tls13` for TLS 1.3 alone. TLS 1.3 is chosen whenever the client offers it |
 
 The program answers each client with what it sends, in capitals. It is given the files of a certificate and its
 key; without them it says so.
@@ -299,12 +300,20 @@ The options are made once and lent to each connection.
 
 ### What the server speaks
 
-- **TLS 1.3 alone.** A client that offers no newer than TLS 1.2 is sent the alert `ProtocolVersion`.
-- **The suites** of TLS 1.3, the client's first that the server has.
+- **TLS 1.3 and TLS 1.2.** TLS 1.3 whenever the client offers it. A client of TLS 1.2 is answered, unless
+  `lowest` is `Tls13`, which sends it the alert `ProtocolVersion`, as it sends any older client. A client that
+  says it fell back from a newer version is sent `InappropriateFallback`.
+- **The suites** of TLS 1.3, the client's first that the server has. In TLS 1.2, ECDHE with ECDSA or RSA and
+  AES-128-GCM, AES-256-GCM or ChaCha20-Poly1305, the client's first that the certificate's key fits, always with
+  the extended master secret: a client that offers no such suite, or not the extended master secret, is sent
+  `HandshakeFailure`.
 - **The key exchange** X25519, then P-256, then P-384 among the shares the client sent; a client that sent none
-  of them is asked to try again with one it named.
-- **The signatures** ECDSA over P-256 and P-384, Ed25519, and RSA-PSS for a key of RSA.
-- **No early data, no resuming, no certificate asked of the client.** A client that offers early data is sent
-  the alert `UnsupportedExtension`, as Go's server does.
+  of them is asked to try again with one it named. In TLS 1.2, the first of them the client names.
+- **The signatures** ECDSA over P-256 and P-384, Ed25519, and RSA-PSS for a key of RSA; in TLS 1.2 also RSA with
+  PKCS #1 v1.5, the client's first scheme the key signs by, and a certificate of ECDSA only of a curve the client
+  names. A client of TLS 1.2 that names no schemes would take SHA-1, and is sent `HandshakeFailure`.
+- **No early data, no resuming, no certificate asked of the client, no renegotiation.** A client that offers early
+  data is sent the alert `UnsupportedExtension`, as Go's server does; a client of TLS 1.2 that asks to renegotiate
+  is sent the warning `NoRenegotiation`, and the connection goes on.
 
 The limits are the client's, the hello of the client whole within 64 KB.

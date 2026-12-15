@@ -1,16 +1,27 @@
-// The shim of BoGo, BoringSSL's tests of TLS (`ssl/test/runner`), for the client of `std.tls`
-// (choices 3375 and 3384): the runner starts it once for each test with the flags of the test,
-// plays the server, and judges what the shim does. The shim reaches the runner over the loopback,
-// names itself by the 8 bytes of its id, opens TLS checked by the root the runner gives
-// (`-trust-cert`), checks what the flags expect of the connection, then sends back what it reads
-// with each byte flipped (`^ 0xff`) until the runner closes, and closes with `CloseNotify`.
+// The shim of BoGo, BoringSSL's tests of TLS (`ssl/test/runner`), for the client and the server of
+// `std.tls` (choices 3375, 3384 and 3508): the runner starts it once for each test with the flags
+// of the test, plays the other side, and judges what the shim does. The shim reaches the runner
+// over the loopback and names itself by the 8 bytes of its id. A client opens TLS checked by the
+// root the runner gives (`-trust-cert`); a server (`-server`) answers with the certificates of
+// `-cert-file` and `-key-file`, one for each `-new-x509-credential` after the first. It checks
+// what the flags expect of the connection, then sends back what it reads with each byte flipped
+// (`^ 0xff`) until the runner closes, and closes with `CloseNotify`.
 //
-// A flag it cannot obey, a server's test, or a version it cannot keep to, ends it with 89, which
-// the runner counts as not implemented (`PORTING.md` of BoringSSL). A failure is written to the
-// error output and ends it with 1. `run.sh` beside it runs the whole suite.
+// A flag it cannot obey, or a version it cannot keep to, ends it with 89, which the runner counts
+// as not implemented (`PORTING.md` of BoringSSL). A failure is written to the error output and
+// ends it with 1. `run.sh` beside it runs the whole suite.
 
 // What the flags ask.
 struct Flags {
+    bool server = false
+    // A server's certificates: each chain and its key, by their files.
+    List<string> chains = List<string>()
+    List<string> keys = List<string>()
+    string expectServerName = ""
+    bool expectsServerName = false
+    // A client always checks the server; a server asks no client for a certificate.
+    bool verifyPeer = false
+    bool advertisesAlpn = false
     int port = 0
     ulong shimId = 0
     bool ipv6 = false
@@ -32,11 +43,11 @@ struct Flags {
     nint readSize = 512
 }
 
-// The flags that only say what SG does anyway: BoringSSL's own ways of reading (`-async`), a peer
-// always checked, the extended master secret always used, no session kept.
+// The flags that only say what SG does anyway: BoringSSL's own ways of reading (`-async`), the
+// extended master secret always used, no session kept.
 bool agreed(read string flag) {
     match flag {
-        "-async" or "-verify-peer" or "-expect-extended-master-secret" or "-expect-no-session" => return true
+        "-async" or "-expect-extended-master-secret" or "-expect-no-session" => return true
         _ => return false
     }
 }
@@ -80,6 +91,22 @@ Flags flagsOf(read List<string> args) {
             print("No")
             exit(0)
         }
+        if flag == "-server" {
+            flags.server = true
+            i += 1
+            continue
+        }
+        if flag == "-verify-peer" {
+            flags.verifyPeer = true
+            i += 1
+            continue
+        }
+        if flag == "-new-x509-credential" {
+            flags.chains.add("")
+            flags.keys.add("")
+            i += 1
+            continue
+        }
         if flag == "-ipv6" {
             flags.ipv6 = true
             i += 1
@@ -109,6 +136,23 @@ Flags flagsOf(read List<string> args) {
             flags.port = int.parse(value) ?? 0
         } else if flag == "-shim-id" {
             flags.shimId = ulong.parse(value) ?? 0
+        } else if flag == "-cert-file" || flag == "-key-file" {
+            if flags.chains.length() == 0 {
+                flags.chains.add("")
+                flags.keys.add("")
+            }
+            nint last = flags.chains.length() - 1
+            if flag == "-cert-file" {
+                flags.chains[last] = value.clone()
+            } else {
+                flags.keys[last] = value.clone()
+            }
+        } else if flag == "-select-alpn" {
+            // The protocol the server chooses: SG's chooses the first of its own the client offers.
+            flags.protocols = List<string> { value.clone() }
+        } else if flag == "-expect-server-name" {
+            flags.expectsServerName = true
+            flags.expectServerName = value.clone()
         } else if flag == "-trust-cert" {
             flags.trust = value.clone()
         } else if flag == "-host-name" {
@@ -126,9 +170,9 @@ Flags flagsOf(read List<string> args) {
             }
             flags.only13 = version == 0x0304
         } else if flag == "-max-version" {
-            // SG offers 1.3 always: a client of 1.2 alone, or older, it cannot be.
+            // SG offers and takes 1.3 always: a side of 1.2 alone, or older, it cannot be.
             if (int.parse(value) ?? 0) < 0x0304 {
-                unimplemented("a client of TLS 1.2 alone")
+                unimplemented("a side of TLS 1.2 alone")
             }
         } else if flag == "-expect-version" {
             flags.expectVersion = int.parse(value) ?? 0
@@ -139,6 +183,7 @@ Flags flagsOf(read List<string> args) {
         } else if flag == "-expect-peer-signature-algorithm" {
             flags.expectSignature = int.parse(value) ?? 0
         } else if flag == "-advertise-alpn" {
+            flags.advertisesAlpn = true
             flags.protocols = protocolsOf(value)
         } else if flag == "-expect-alpn" {
             flags.expectsProtocol = true
@@ -156,6 +201,24 @@ Flags flagsOf(read List<string> args) {
     if flags.shutsDown && flags.checkCloseNotify {
         // The CloseNotify of both sides over a stream left open: `closeAsync` closes the stream.
         unimplemented("-check-close-notify with -shim-shuts-down")
+    }
+    if flags.server {
+        if flags.chains.length() == 0 {
+            unimplemented("a server with no certificate")
+        }
+        if flags.expectSignature != 0 || flags.verifyPeer {
+            unimplemented("certificates of clients")
+        }
+        if flags.advertisesAlpn {
+            unimplemented("protocols a server offers")
+        }
+        return flags
+    }
+    if flags.expectsServerName {
+        unimplemented("-expect-server-name on a client")
+    }
+    if flags.chains.length() > 0 {
+        unimplemented("a client's certificate")
     }
     if flags.trust.length() == 0 {
         unimplemented("a client that checks nothing")
@@ -213,20 +276,46 @@ int schemeOf(Signature signature) {
     }
 }
 
-async Result<void, IoError> main(List<string> args) {
-    var flags = flagsOf(args)
-    var pem = try await File.readTextAsync(flags.trust)
+// The client's handshake over `tcp`, checked by the root of `-trust-cert`.
+async Result<TlsStream<TcpStream>, string> connected(read Flags flags, TcpStream tcp) {
+    var pem = match await File.readTextAsync(flags.trust) {
+        Ok(text) => text
+        Error(e) => return Error($"-trust-cert: {e}".toString())
+    }
     var roots = match Roots.fromPem(pem) {
         Ok(given) => given
-        Error(e) => {
-            failed($"the root of -trust-cert: {e}".toString())
-            return Ok()
-        }
+        Error(e) => return Error($"the root of -trust-cert: {e}".toString())
     }
     var options = TlsClientOptions { roots = roots, protocols = flags.protocols.clone() }
     if flags.only13 {
         options.lowest = TlsVersion.Tls13
     }
+    match await TlsStream.connectAsync(tcp, flags.host, options) {
+        Ok(opened) => return Ok(opened)
+        Error(e) => return Error($"handshake: {e}".toString())
+    }
+}
+
+// The server's handshake over `tcp`, with the certificates of the flags.
+async Result<TlsStream<TcpStream>, string> accepted(read Flags flags, TcpStream tcp) {
+    var options = TlsServerOptions { protocols = flags.protocols.clone() }
+    if flags.only13 {
+        options.lowest = TlsVersion.Tls13
+    }
+    for i in 0..flags.chains.length() {
+        match await TlsCertificate.fromPemFilesAsync(flags.chains[i], flags.keys[i]) {
+            Ok(certificate) => options.certificates.add(certificate)
+            Error(e) => unimplemented($"the certificate {flags.chains[i]}: {e}".toString())
+        }
+    }
+    match await TlsStream.acceptAsync(tcp, options) {
+        Ok(opened) => return Ok(opened)
+        Error(e) => return Error($"handshake: {e}".toString())
+    }
+}
+
+async Result<void, IoError> main(List<string> args) {
+    var flags = flagsOf(args)
     var address = flags.ipv6 ? $"[::1]:{flags.port}".toString() : $"127.0.0.1:{flags.port}".toString()
     var tcp = try await TcpStream.connectAsync(address)
     var id = byte[8]
@@ -234,12 +323,16 @@ async Result<void, IoError> main(List<string> args) {
         id[i] = (byte)(flags.shimId >> (8 * i) & 0xff)
     }
     try await tcp.writeBytesAsync(id)
-    var tls = match await TlsStream.connectAsync(tcp, flags.host, options) {
-        Ok(opened) => opened
-        Error(e) => {
-            failed($"handshake: {e}".toString())
+    var opened = flags.server ? await accepted(flags, tcp) : await connected(flags, tcp)
+    var tls = match opened {
+        Ok(stream) => stream
+        Error(why) => {
+            failed(why)
             return Ok()
         }
+    }
+    if flags.expectsServerName && (tls.serverName() ?? "") != flags.expectServerName {
+        failed($"name {tls.serverName() ?? "none"}, not {flags.expectServerName}".toString())
     }
     // What the flags expect of the connection.
     int version = tls.version() == TlsVersion.Tls12 ? 0x0303 : 0x0304

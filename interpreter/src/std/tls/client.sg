@@ -25,6 +25,11 @@ enum Step : ICopyable, IEquatable {
     // client's Finished.
     ClientHello
     ClientFinished
+    // A server's side of TLS 1.2: the client's share of ECDHE, its change of cipher spec and its
+    // Finished.
+    ClientKeyExchange12
+    ClientChangeCipherSpec
+    ClientFinished12
     Connected
     Closed
     Failed
@@ -137,8 +142,9 @@ struct TlsSide {
     X25519? x25519
     P256? p256
     P384? p384
+    // This side's random and the other side's.
     byte[32] random
-    byte[32] serverRandom
+    byte[32] theirRandom
     byte[32] sessionId
     // TLS 1.2: the secret ECDHE agreed and the master secret made from it, and the key of the
     // server's records, taken when its change of cipher spec comes.
@@ -146,7 +152,10 @@ struct TlsSide {
     // The client's share of ECDHE, sent in its ClientKeyExchange.
     List<byte> point
     Secret master
+    // The key of the other side's records, taken when its change of cipher spec comes; a server's
+    // own, taken when it sends its own.
     Protection pending
+    Protection pendingWriting
     Signature serverSignature
     int warningAlerts
     bool retried
@@ -216,8 +225,8 @@ struct TlsSide {
             reading = Protection.clear(), writing = Protection.clear(), transcript = Transcript(),
             suite = Suite.Aes128GcmSha256, suiteKnown = false,
             handshakeSecret = Secret.none(), clientHandshake = Secret.none(),
-            group = X25519Group, x25519 = null, p256 = null, p384 = null, random = byte[32], serverRandom = byte[32], sessionId = byte[32],
-            agreed = Secret.none(), point = List<byte>(), master = Secret.none(), pending = Protection.clear(), serverSignature = Signature.Ed25519, warningAlerts = 0,
+            group = X25519Group, x25519 = null, p256 = null, p384 = null, random = byte[32], theirRandom = byte[32], sessionId = byte[32],
+            agreed = Secret.none(), point = List<byte>(), master = Secret.none(), pending = Protection.clear(), pendingWriting = Protection.clear(), serverSignature = Signature.Ed25519, warningAlerts = 0,
             retried = false, cookie = List<byte>(), certificateRequested = false, requestContext = List<byte>(),
             chain = List<Certificate>(), serverKey = null, protocol = null, sentChangeCipherSpec = false, tookChangeCipherSpec = false, checkWanted = false,
             emptyRecords = 0, bytesRead = 0, keyUpdates = 0, updateAnswered = false, sendingClosed = false, failure = null,
@@ -261,6 +270,22 @@ struct TlsSide {
             }
         }
         Memory.zeroSecurely(ref secret)
+    }
+
+    // The public value of this side's secret, added to `ours`.
+    void publicShare(read this, ref List<byte> ours) {
+        match read this.x25519 {
+            null => {}
+            var key => ours.addAll(key.publicValue())
+        }
+        match read this.p256 {
+            null => {}
+            var key => ours.addAll(key.publicValue())
+        }
+        match read this.p384 {
+            null => {}
+            var key => ours.addAll(key.publicValue())
+        }
     }
 
     // The secret agreed with the other side's share `theirs` of the group of this side's secret,
@@ -670,14 +695,15 @@ struct TlsSide {
                     return
                 }
                 if this.legacy {
-                    // TLS 1.2: the server's records are sealed from here, and its Finished is next;
-                    // no message may run past it.
-                    if this.step != Step.ServerChangeCipherSpec || this.handshakeAt != this.handshake.length() {
+                    // TLS 1.2: the other side's records are sealed from here, and its Finished is
+                    // next; no message may run past it.
+                    Step expected = this.server ? Step.ClientChangeCipherSpec : Step.ServerChangeCipherSpec
+                    if this.step != expected || this.handshakeAt != this.handshake.length() {
                         this.fail(TlsAlert.UnexpectedMessage)
                         return
                     }
                     this.reading = this.pending.replace(Protection.clear())
-                    this.step = Step.ServerFinished12
+                    this.step = this.server ? Step.ClientFinished12 : Step.ServerFinished12
                     continue
                 }
                 // TLS 1.3: between the hellos and the other side's Finished, passed over once; a
@@ -798,9 +824,9 @@ struct TlsSide {
             return
         }
         var alert = TlsAlert.fromValue(this.plain[1]) ?? TlsAlert.Unknown
-        // A warning of TLS 1.2, also before the server's hello says the version when TLS 1.2 is
-        // offered, and `UserCanceled` in either, are taken and passed over, four in a row at most.
-        bool mayBe12 = this.legacy || (!this.only13 && !this.retried && this.step == Step.ServerHello)
+        // A warning of TLS 1.2, also before the hellos say the version when TLS 1.2 may be spoken,
+        // and `UserCanceled` in either, are taken and passed over, four in a row at most.
+        bool mayBe12 = this.legacy || (!this.only13 && !this.retried && (this.step == Step.ServerHello || this.step == Step.ClientHello))
         bool warning = mayBe12 && this.plain[0] == 1 && alert != TlsAlert.CloseNotify
         if warning || alert == TlsAlert.UserCanceled {
             this.warningAlerts += 1
@@ -826,7 +852,7 @@ struct TlsSide {
     void message(ref this, read byte[] message, read TlsClientOptions options) {
         byte kind = message[0]
         var body = message[4..]
-        if kind == HelloRequestMessage && this.legacy {
+        if kind == HelloRequestMessage && this.legacy && !this.server {
             // A request of TLS 1.2 to renegotiate, never taken (choice 3385): once connected, it is
             // answered with the warning `NoRenegotiation` and the connection goes on; during the
             // handshake, nothing asks for one.
@@ -956,7 +982,30 @@ struct TlsSide {
                 }
                 clientFinished(ref this, message, body)
             }
+            ClientKeyExchange12 => {
+                if kind != ClientKeyExchangeMessage {
+                    this.fail(TlsAlert.UnexpectedMessage)
+                    return
+                }
+                this.transcript.add(message)
+                clientKeyExchange12(ref this, body)
+            }
+            ClientChangeCipherSpec => this.fail(TlsAlert.UnexpectedMessage)
+            ClientFinished12 => {
+                if kind != FinishedMessage {
+                    this.fail(TlsAlert.UnexpectedMessage)
+                    return
+                }
+                clientFinished12(ref this, message, body)
+            }
             Connected => {
+                if this.legacy && this.server && kind == ClientHelloMessage {
+                    // A client's request to renegotiate, never taken (choice 3507): answered with
+                    // the warning `NoRenegotiation`, and the connection goes on.
+                    var warning = byte[2] { 1, (byte)TlsAlert.NoRenegotiation }
+                    this.send(RecordAlert, warning)
+                    return
+                }
                 if this.legacy {
                     // TLS 1.2 has no ticket not asked for, and no key update.
                     this.fail(TlsAlert.UnexpectedMessage)
@@ -1367,7 +1416,7 @@ struct TlsSide {
         this.suiteKnown = true
         this.transcript.choose(suiteWide(suite))
         this.transcript.add(message)
-        this.serverRandom.copyFrom(body[random..random + 32])
+        this.theirRandom.copyFrom(body[random..random + 32])
         // The share of the hello is not used: ECDHE takes a secret of its own for the group the
         // server names.
         this.x25519 = null
@@ -1422,7 +1471,7 @@ struct TlsSide {
         }
         var signed = List<byte>.withCapacity(64 + signedEnd)
         signed.addAll(this.random)
-        signed.addAll(this.serverRandom)
+        signed.addAll(this.theirRandom)
         signed.addAll(body[..signedEnd])
         bool right = false
         match read this.serverKey {
@@ -1500,20 +1549,9 @@ struct TlsSide {
         this.master.length = 48
         prf12(wide, this.agreed.bytes[..this.agreed.length], "extended master secret", hash[..size], ref this.master.bytes)
         this.agreed = Secret.none()
-        // The key block: the client's key, the server's, then their nonces.
-        nint keyLength = this.suite == Suite.Aes128GcmSha256 ? 16 : 32
-        nint ivLength = this.suite == Suite.ChaCha20Poly1305Sha256 ? 12 : 4
-        var seed = byte[64]
-        seed[..32].copyFrom(this.serverRandom)
-        seed[32..].copyFrom(this.random)
-        var block = List<byte>.repeat(0, 2 * (keyLength + ivLength))
-        prf12(wide, this.master.bytes, "key expansion", seed, ref block)
-        nint ivs = 2 * keyLength
-        this.pending = Protection.of12(this.suite, block[keyLength..ivs], block[ivs + ivLength..ivs + 2 * ivLength])
-        var writing = Protection.of12(this.suite, block[..keyLength], block[ivs..ivs + ivLength])
-        Memory.zeroSecurely(ref block)
+        this.keys12()
         this.changeCipherSpec()
-        this.writing = writing
+        this.writing = this.pendingWriting.replace(Protection.clear())
         var finished = List<byte>.repeat(0, 16)
         finished[0] = FinishedMessage
         finished[3] = 12
@@ -1522,6 +1560,35 @@ struct TlsSide {
         this.transcript.add(finished)
         this.send(RecordHandshake, finished)
         this.step = Step.ServerChangeCipherSpec
+    }
+
+    // The keys of TLS 1.2 from the master secret, waiting in `pending` and `pendingWriting`: the
+    // key block holds the client's key, the server's, then their nonces (RFC 5246 section 6.3).
+    void keys12(ref this) {
+        bool wide = suiteWide(this.suite)
+        nint keyLength = this.suite == Suite.Aes128GcmSha256 ? 16 : 32
+        nint ivLength = this.suite == Suite.ChaCha20Poly1305Sha256 ? 12 : 4
+        var seed = byte[64]
+        if this.server {
+            seed[..32].copyFrom(this.random)
+            seed[32..].copyFrom(this.theirRandom)
+        } else {
+            seed[..32].copyFrom(this.theirRandom)
+            seed[32..].copyFrom(this.random)
+        }
+        var block = List<byte>.repeat(0, 2 * (keyLength + ivLength))
+        prf12(wide, this.master.bytes, "key expansion", seed, ref block)
+        nint ivs = 2 * keyLength
+        var client = Protection.of12(this.suite, block[..keyLength], block[ivs..ivs + ivLength])
+        var server = Protection.of12(this.suite, block[keyLength..ivs], block[ivs + ivLength..ivs + 2 * ivLength])
+        Memory.zeroSecurely(ref block)
+        if this.server {
+            this.pending = client
+            this.pendingWriting = server
+        } else {
+            this.pending = server
+            this.pendingWriting = client
+        }
     }
 
     // The server's Finished of TLS 1.2, over the handshake through the client's.

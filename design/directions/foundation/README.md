@@ -145,7 +145,9 @@ After the trial come, in this order ([choice 3476](../../decisions/2026-12-14.md
 client's redirects, built ([choices 3477 to 3482](../../decisions/2026-12-14.md#the-redirects-of-the-client)); a form
 and parts sent by the client, built ([choices 3483 to 3485](../../decisions/2026-12-14.md#the-forms-a-client-sends));
 compression over HTTP, built: the client opens and the server compresses ([choices 3487 to
-3494](../../decisions/2026-12-14.md#a-compressed-body-and-compression-a-piece-at-a-time)); the server of TLS; HTTP/2.
+3494](../../decisions/2026-12-14.md#a-compressed-body-and-compression-a-piece-at-a-time)); the server of TLS, built:
+TLS 1.3 and the listener of HTTPS, then TLS 1.2 and BoGo against the server ([choices 3496 to
+3508](../../decisions/2026-12-15.md#tls-the-server-of-tls-13)); HTTP/2.
 
 The other parts, and the other slices of these four, come after the preview in the order of the table. Until the
 preview the language gains a feature only when any program can use it; one that would serve `std` alone is done

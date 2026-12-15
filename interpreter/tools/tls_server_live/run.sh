@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# The server of TLS 1.3 of `std.tls`, as the listener of HTTPS of `HttpServer`, against clients of
-# Go (`crypto/tls` and `net/http`), OpenSSL (`s_client`) and curl on this machine (choices 3496 to
-# 3504), interpreted and built: each group, each suite, a request to try again, the certificate the
-# name asked for chooses (P-256, RSA-2048, Ed25519), `http/1.1` chosen by ALPN, TLS 1.2 and `h2`
-# alone refused, a connection kept, and 1 MiB each way. Each line is compared with what it should
-# be; any other ends the run with 1.
+# The server of TLS 1.3 and 1.2 of `std.tls`, as the listener of HTTPS of `HttpServer`, against
+# clients of Go (`crypto/tls` and `net/http`), OpenSSL (`s_client`) and curl on this machine
+# (choices 3496 to 3508), interpreted and built: each group, each suite of both versions, a request
+# to try again, the certificate the name asked for chooses (P-256, RSA-2048, Ed25519), `http/1.1`
+# chosen by ALPN, `h2` alone refused, TLS 1.2 refused by a server of 1.3 alone, a connection kept,
+# and 1 MiB each way. Each line is compared with what it should be; any other ends the run with 1.
 #   bash tools/tls_server_live/run.sh [sg]
 # from interpreter/, with `sg` built (target/release/sg by default), Go, OpenSSL 3 and curl.
 set -euo pipefail
@@ -85,6 +85,7 @@ ossl() {
     within 20 openssl s_client -connect "127.0.0.1:$port" -CAfile root.pem -verify_return_error -quiet "$@" 2>&1 || true)
   if grep -q "alert protocol version" <<<"$out"; then echo "refused: protocol version"; return; fi
   if grep -q "no application protocol" <<<"$out"; then echo "refused: no application protocol"; return; fi
+  if grep -q "inappropriate fallback" <<<"$out"; then echo "refused: inappropriate fallback"; return; fi
   tail -1 <<<"$out" | tr -d '\r'
 }
 
@@ -108,12 +109,23 @@ P-384: TLS 1.3 * ""
 ALPN: TLS 1.3 * "http/1.1"
 the RSA certificate: TLS 1.3 * ""
 the Ed25519 certificate: TLS 1.3 * ""
-TLS 1.2 alone: remote error: tls: protocol version not supported
 h2 alone: remote error: tls: no application protocol
+TLS 1.2, X25519: TLS 1.2 TLS_ECDHE_ECDSA_WITH_* ""
+TLS 1.2, P-256: TLS 1.2 TLS_ECDHE_ECDSA_WITH_* ""
+TLS 1.2, P-384: TLS 1.2 TLS_ECDHE_RSA_WITH_* ""
+TLS 1.2, AES-256-GCM: TLS 1.2 TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384 ""
+TLS 1.2, ChaCha20-Poly1305: TLS 1.2 TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256 ""
+TLS 1.2, ALPN: TLS 1.2 TLS_ECDHE_ECDSA_WITH_* "http/1.1"
+TLS 1.2, the RSA certificate: TLS 1.2 TLS_ECDHE_RSA_WITH_* ""
+TLS 1.2, the RSA certificate, ChaCha20-Poly1305: TLS 1.2 TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256 ""
+TLS 1.2, the Ed25519 certificate: TLS 1.2 TLS_ECDHE_ECDSA_WITH_* ""
+TLS 1.2 to a server of 1.3 alone: remote error: tls: protocol version not supported
+TLS 1.3 to a server of 1.3 alone: TLS 1.3 * ""
 net/http 1: HTTP/1.1 Tls13 * none localhost
 net/http 2: HTTP/1.1 Tls13 * none localhost
+net/http, TLS 1.2: HTTP/1.1 Tls12 * none localhost
 net/http, 1 MiB each way: 1048576 bytes back, the same: true'
-  got=$(within 120 ./client "127.0.0.1:$port" root.pem 2>&1 || true)
+  got=$(within 120 ./client "127.0.0.1:$port" "127.0.0.1:$((port + 1))" root.pem 2>&1 || true)
   check "Go ($how)" "$expected" "$got"
 
   # OpenSSL.
@@ -128,7 +140,19 @@ net/http, 1 MiB each way: 1048576 bytes back, the same: true'
   check "s_client rsa.test ($how)" 'Tls13 * http/1.1 rsa.test' "$(ossl -servername rsa.test -verify_hostname rsa.test -alpn http/1.1)"
   check "s_client ed.test ($how)" 'Tls13 * http/1.1 ed.test' "$(ossl -servername ed.test -verify_hostname ed.test -alpn http/1.1)"
   check "s_client by address, no name ($how)" 'Tls13 * http/1.1 none' "$(ossl -verify_ip 127.0.0.1 -alpn http/1.1)"
-  check "s_client TLS 1.2 ($how)" 'refused: protocol version' "$(ossl "${base[@]}" -tls1_2)"
+  check "s_client TLS 1.2, ECDSA with AES-128-GCM ($how)" 'Tls12 Aes128Gcm http/1.1 localhost' "$(ossl "${base[@]}" -tls1_2 -cipher ECDHE-ECDSA-AES128-GCM-SHA256)"
+  check "s_client TLS 1.2, ECDSA with AES-256-GCM ($how)" 'Tls12 Aes256Gcm http/1.1 localhost' "$(ossl "${base[@]}" -tls1_2 -cipher ECDHE-ECDSA-AES256-GCM-SHA384)"
+  check "s_client TLS 1.2, ECDSA with ChaCha20-Poly1305 ($how)" 'Tls12 ChaCha20Poly1305 http/1.1 localhost' "$(ossl "${base[@]}" -tls1_2 -cipher ECDHE-ECDSA-CHACHA20-POLY1305)"
+  # A certificate of ECDSA must be of a curve among the groups (RFC 8422): P-384 alone with RSA's.
+  check "s_client TLS 1.2, P-384 ($how)" 'Tls12 * http/1.1 rsa.test' "$(ossl -servername rsa.test -verify_hostname rsa.test -alpn http/1.1 -tls1_2 -groups P-384)"
+  check "s_client TLS 1.2, RSA with AES-256-GCM ($how)" 'Tls12 Aes256Gcm http/1.1 rsa.test' "$(ossl -servername rsa.test -verify_hostname rsa.test -alpn http/1.1 -tls1_2 -cipher ECDHE-RSA-AES256-GCM-SHA384)"
+  check "s_client TLS 1.2, RSA with ChaCha20-Poly1305 ($how)" 'Tls12 ChaCha20Poly1305 http/1.1 rsa.test' "$(ossl -servername rsa.test -verify_hostname rsa.test -alpn http/1.1 -tls1_2 -cipher ECDHE-RSA-CHACHA20-POLY1305)"
+  check "s_client TLS 1.2, ed.test ($how)" 'Tls12 * http/1.1 ed.test' "$(ossl -servername ed.test -verify_hostname ed.test -alpn http/1.1 -tls1_2)"
+  check "s_client TLS 1.2, a fallback refused ($how)" 'refused: inappropriate fallback' "$(ossl "${base[@]}" -tls1_2 -fallback_scsv)"
+  only=$port
+  port=$((only + 1))
+  check "s_client TLS 1.2 to a server of 1.3 alone ($how)" 'refused: protocol version' "$(ossl "${base[@]}" -tls1_2)"
+  port=$only
   check "s_client h2 alone ($how)" 'refused: no application protocol' "$(ossl -servername localhost -alpn h2)"
 
   # curl.
@@ -137,9 +161,17 @@ net/http, 1 MiB each way: 1048576 bytes back, the same: true'
   check "curl ($how)" "$info" "$(within 20 curl "${resolve[@]}" "$url/info" 2>&1 || true)"
   check "curl, HTTP/1.1 ($how)" "$info" "$(within 20 curl "${resolve[@]}" --http1.1 "$url/info" 2>&1 || true)"
   check "curl, 1 MiB each way ($how)" "the same" "$(within 60 curl "${resolve[@]}" --data-binary @big.bin -H 'content-type: application/octet-stream' "$url/echo" | cmp -s - big.bin && echo "the same" || echo "not the same")"
+  if curl -V | grep -q LibreSSL; then
+    # LibreSSL (macOS's curl) offers no extended master secret, which TLS 1.2 needs (choice 3120).
+    code=0
+    within 20 curl "${resolve[@]}" --tlsv1.2 --tls-max 1.2 "$url/info" >/dev/null 2>&1 || code=$?
+    check "curl of LibreSSL, TLS 1.2 alone, refused ($how)" "35" "$code"
+  else
+    check "curl, TLS 1.2 alone ($how)" 'Tls12 * http/1.1 localhost' "$(within 20 curl "${resolve[@]}" --tlsv1.2 --tls-max 1.2 "$url/info" 2>&1 || true)"
+  fi
   code=0
-  within 20 curl "${resolve[@]}" --tlsv1.2 --tls-max 1.2 "$url/info" >/dev/null 2>&1 || code=$?
-  check "curl, TLS 1.2 alone ($how)" "35" "$code"
+  within 20 curl --resolve "localhost:$((port + 1)):127.0.0.1" --cacert root.pem -sS --tlsv1.2 --tls-max 1.2 "https://localhost:$((port + 1))/info" >/dev/null 2>&1 || code=$?
+  check "curl, TLS 1.2 to a server of 1.3 alone ($how)" "35" "$code"
   stop_server
 done
 exit $failed

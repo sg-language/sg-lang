@@ -1,10 +1,11 @@
-// The server of TLS 1.3 of `std.tls` fuzzed compiled (choices 3496 to 3499): a `TlsStream`
-// answered over a stream in memory that gives the input after its first byte as what the client
-// sends, a read at a time, and takes in what the server writes. The server's secrets are random,
-// so what the fuzzer reaches is what a client sends before its keys: records, alerts, changes of
-// cipher spec, the client's hello (every extension the server reads, and those it passes over),
-// a second hello after a request to try again, and records that do not open; the server's flight
-// is made and signed for each hello it takes. Each handshake ends with a `TlsError`, never a panic.
+// The server of TLS 1.3 and 1.2 of `std.tls` fuzzed compiled (choices 3496 to 3499, 3505 to 3507):
+// a `TlsStream` answered over a stream in memory that gives the input after its first byte as what
+// the client sends, a read at a time, and takes in what the server writes. The server's secrets are
+// random, so what the fuzzer reaches is what a client sends before its keys: records, alerts,
+// changes of cipher spec, the client's hello of either version (every extension the server reads,
+// and those it passes over), a second hello after a request to try again, a client's share of
+// TLS 1.2, and records that do not open; the server's flight is made and signed for each hello it
+// takes. Each handshake ends with a `TlsError`, never a panic.
 // The certificates are the test's of `tests/std/tls/server.sh`. The first byte chooses how:
 //   bits 0-1   the most a read gives: all there is room for, 1, 5 or 300 bytes
 //   bit 2      protocols the server speaks by ALPN, or none

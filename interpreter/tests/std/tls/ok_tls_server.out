@@ -79,18 +79,18 @@ no protocol offered
 a server with no protocols
   client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
   server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
-no supported_versions
+no supported_versions, to a server of TLS 1.3 alone
   client: the server sent the alert ProtocolVersion
   server: refused: this side sent the alert ProtocolVersion
-TLS 1.2 alone
+TLS 1.2 alone, to a server of TLS 1.3 alone
   client: the server sent the alert ProtocolVersion
   server: refused: this side sent the alert ProtocolVersion
 compression offered
   client: the server sent the alert IllegalParameter
   server: refused: this side sent the alert IllegalParameter
 an extension twice
-  client: the server sent the alert IllegalParameter
-  server: refused: this side sent the alert IllegalParameter
+  client: the server sent the alert DecodeError
+  server: refused: this side sent the alert DecodeError
 no signature_algorithms
   client: the server sent the alert MissingExtension
   server: refused: this side sent the alert MissingExtension
@@ -143,6 +143,9 @@ the second hello with no share
   client: the server sent the alert IllegalParameter
   server: refused: this side sent the alert IllegalParameter
 the second hello with another suite
+  client: the server sent the alert IllegalParameter
+  server: refused: this side sent the alert IllegalParameter
+the second hello of TLS 1.2 alone
   client: the server sent the alert IllegalParameter
   server: refused: this side sent the alert IllegalParameter
 a Finished changed
