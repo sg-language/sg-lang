@@ -189,6 +189,8 @@ pub static STD_MODULES: &[StdModule] = &[
             ("http/content.sg", include_str!("std/http/content.sg"), HTTP_POOL),
             ("http/server.sg", include_str!("std/http/server.sg"), HTTP_SERVER),
             ("http/form.sg", include_str!("std/http/form.sg"), HTTP_SERVER),
+            ("http/frames.sg", include_str!("std/http/frames.sg"), HTTP_SERVER),
+            ("http/hpack.sg", include_str!("std/http/hpack.sg"), HTTP_SERVER),
         ],
         types: &["HttpConnection", "HttpRequest", "HttpConnectionBodyReader", "HttpOptions", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader"],
     },
@@ -302,7 +304,8 @@ const HTTP_CLIENT: &[&str] = &["HttpClientConnection", "HttpClientConnectionOpti
 /// the forms and the parts it sends (choices 3483 to 3485) are in `content.sg`.
 const HTTP_POOL: &[&str] = &["HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent"];
 /// The server (choices 3423 to 3429), over the reading and the writing of `http.sg`.
-/// The forms and the parts of a request (choices 3438 to 3443) come with it: its calls give them.
+/// The forms and the parts of a request (choices 3438 to 3443) come with it: its calls give them;
+/// and the frames of HTTP/2 and HPACK (choices 3509 and 3514), which it will speak.
 const HTTP_SERVER: &[&str] = &["HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader"];
 const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "EncodingError"];
 const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue", "IDecoder", "ILendingDecoder", "DecodeError", "ValueKind", "SpecialKind"];
@@ -1361,6 +1364,27 @@ test \"random bytes as the draft puts them, over P-384\" {
         let said = String::from_utf8(out).expect("text");
         assert!(passed, "{said}");
         assert_eq!(said.lines().filter(|line| line.starts_with("ok    std.crypto: ")).count(), 6, "{said}");
+    }
+
+    /// The frames of HTTP/2 and HPACK are `std.http`'s own, which no program names (choice 3509):
+    /// `tests/probes/http2.sg` is added to the module and its tests run, the vectors of RFC 7541
+    /// appendix C among them.
+    #[test]
+    fn the_frames_of_http2_and_hpack_pass_their_tests() {
+        let probe = include_str!("../tests/probes/http2.sg");
+        let mut sources = Sources::single("void main() {\n    _ = HttpServerOptions {}\n    _ = Hex.encode(byte[1])\n}\n", "probe.sg");
+        let http = STD_MODULES.iter().find(|inner| inner.name == "http").expect("std has http");
+        sources.add("<built-in>/std/http/probe.sg".to_string(), http.module, probe, true, std_module_map(http));
+        let mut out = Vec::new();
+        let passed = match crate::test_sources(&sources, &mut out) {
+            Ok(passed) => passed,
+            Err(crate::Stop::Errors(found)) => panic!("{}", found.render_in(&sources)),
+            Err(_) => panic!("the tests stop"),
+        };
+        let said = String::from_utf8(out).expect("text");
+        assert!(passed, "{said}");
+        let count = probe.lines().filter(|line| line.starts_with("test \"")).count();
+        assert_eq!(said.lines().filter(|line| line.starts_with("ok    std.http: ")).count(), count, "{said}");
     }
 
     /// The names `build.rs` keeps for the language's own module (choice 2636) are those its files
