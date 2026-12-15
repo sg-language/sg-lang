@@ -903,7 +903,8 @@ it was given joined with the name. The same on Linux, macOS and Windows:
   coming does not say that those made before it came.
 - The same change twice in a row before it is taken is one, and at most 16,384 wait: beyond that they are dropped,
   and one `Lost` of the folder says so. `Lost` is also the system keeping no more; list that folder again. What changes after the `Lost` was taken
-  is told.
+  is told, by itself or by a later `Lost`: a busy macOS may say it dropped some again and again, about every 20
+  seconds for a minute or more, and what was made between two of them is told by the later.
 - Once the folder itself is deleted or moved away, `next` gives what came before, then `NotFound`.
 
 `watchAsync` and `watchAllAsync` start a watcher from an async function. Under it are inotify on Linux, FSEvents on
