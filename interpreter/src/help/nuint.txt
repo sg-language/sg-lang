@@ -15,8 +15,9 @@ SYNOPSIS
      (nuint)xs.length(), (nuint)Memory.sizeOf<T>()
             a length or a size, for C
 
-     (nint)n
-            a nuint as an index or a length
+     xs[n], (nint)n
+            a nuint as an index, as it is, and as a length or a count, with
+            (nint)
 
      (nuint)p
             the address a raw pointer holds, as a number
@@ -36,8 +37,9 @@ DESCRIPTION
      SG itself counts with nint: a length, an index and Memory.sizeOf<T>() are
      nints, so they can go below zero in arithmetic and say so. A nuint is for
      the edge with C and for addresses. On the way to C a length is written
-     (nuint)xs.length(); on the way back a count is written (nint)n, which
-     also makes it an index. An index never takes a nuint on its own.
+     (nuint)xs.length(); on the way back a count is written (nint)n. An index
+     takes a nuint as it is, and checks it as a nuint: one past every nint is
+     out of range.
 
      A byte, a ushort and a uint become a nuint on its own, and a nuint
      becomes a ulong. Nothing with a sign does: a nint or an int goes to a
@@ -58,7 +60,7 @@ DESCRIPTION
      fromBigEndian.
 
 EXAMPLES
-   Sizes, and back to an index
+   Sizes, and an index
          void main() {
              nuint size = 4096
              uint pages = 3
@@ -69,7 +71,7 @@ EXAMPLES
              print(nuint.MaxValue)
              var xs = List<int> { 4, 5, 6 }
              nuint at = 2
-             print(xs[(nint)at])
+             print(xs[at])
              var length = (nuint)xs.length()
              print(length)
          }
@@ -80,9 +82,8 @@ EXAMPLES
          6
          3
 
-     pages, a uint, becomes a nuint on its own, and size becomes a ulong. An
-     index is an nint, so at is written (nint)at; a length goes the other way
-     with (nuint).
+     pages, a uint, becomes a nuint on its own, and size becomes a ulong. at
+     is an index as it is; a length goes the other way with (nuint).
 
    C's size_t
          extern {
@@ -237,20 +238,22 @@ WHAT STOPS THE PROGRAM
 
      In a release build it wraps to 18 446 744 073 709 551 614.
 
-WHAT THE COMPILER REFUSES
-   A nuint as an index
+   An index past every nint
          void main() {
              var xs = List<int> { 4, 5, 6 }
-             nuint at = 2
+             nuint at = nuint.MaxValue
              print(xs[at])
          }
 
-         error: expected `nint`, found `nuint`
+         panic: index 18446744073709551615 is out of range: no length is that large
            --> example.sg:4:14
           4 |     print(xs[at])
             |              ^^
-           hint: convert with `(nint)at`; a value that does not fit panics, or is cut to size in a release build
 
+     The index is checked as a nuint, in every build: it is never cut to an
+     nint that would reach an item.
+
+WHAT THE COMPILER REFUSES
    A nuint and an int
          void main() {
              nuint size = 16

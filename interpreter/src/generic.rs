@@ -264,6 +264,7 @@ fn expr(expr: &mut Expr, on: &mut Visit) {
         | ExprKind::Load(inner)
         | ExprKind::Cast { expr: inner, .. }
         | ExprKind::Widen(_, inner)
+        | ExprKind::FitIndex { expr: inner, .. }
         | ExprKind::Borrow { expr: inner, .. }
         | ExprKind::IsVariant { expr: inner, .. } => self::expr(inner, on),
         ExprKind::Binary(_, left, right) | ExprKind::Coalesce { left, right, .. } | ExprKind::Index { recv: left, index: right, .. } => {

@@ -174,7 +174,7 @@ reading
 42
 ```
 
-The count may be any integer that widens to `nint`, such as a `byte`. A sum after `^` is put in parentheses.
+The count may be an integer of any type, such as a `byte` or a `ulong`. A sum after `^` is put in parentheses.
 `readings()` is called once: what is indexed is kept, and its length found from it.
 
 ### Lists, slices and consts

@@ -13,11 +13,11 @@ library: ../docs/library/numbers.md
 |---|---|
 | `nint` | a signed integer as wide as an address: 64 bits on today's computers |
 | `xs.length()`, `text.length()` | a length, as an `nint` |
-| `xs[i]`, `xs[a..b]`, `xs[^k]` | an index and the ends of a range: an `nint`, or an integer that becomes one on its own (`byte`, `short`, `int`) |
+| `xs[i]`, `xs[a..b]`, `xs[^k]`, `xs.get(i)` | an index and the ends of a range: an integer of any type, checked in its own type |
 | `for i in 0..xs.length()` | every place of a list; `i` is an `nint` |
 | `text.indexOf(x)`, `xs.indexOf(v)`, `xs.binarySearch(v)` | a place, as an `nint?` |
 | `nint.MinValue`, `nint.MaxValue` | the two ends, the machine's |
-| `(nint)x` | a `long`, a `uint`, a `ulong` or a `nuint` as an index |
+| `(nint)x` | a `long`, a `uint`, a `ulong` or a `nuint` as a length or a count of items |
 | `(int)n`, `n.tryToInt()`, `(double)n` | a length as an `int`, or as a fraction |
 | `q - p` | the count of items between two raw pointers |
 | `Memory.sizeOf<T>()`, `Memory.alignOf<T>()` | the bytes a type takes, and its alignment |
@@ -29,10 +29,11 @@ An `nint` is a signed integer as wide as an address on the machine: 64 bits on t
 `length()` of a list, an array, a slice or a text gives an `nint`, and so do `indexOf` and the other searches.
 A list is not held to two billion items, as it would be if its places were `int`s.
 
-An index takes an `nint`, or a type that becomes one on its own: `byte`, `sbyte`, `short`, `ushort` and `int`.
-So `xs[i]` with an `int i` is written as it is. A `long`, a `uint`, a `ulong` and a `nuint` are written
-`(nint)x`: a `uint` does not fit in the `nint` of a 32-bit machine, and the unsigned types have values no
-`nint` holds. The same holds for the ends of a range and for the count after `^`.
+An index takes an integer of any type, as it is: `xs[i]` with an `int i`, a `long i` or a `ulong i`. Its bounds
+are checked in its own type, so a `ulong` or a `nuint` past every `nint` is out of range, and is never cut to
+size: `index 18446744073709551615 is out of range: no length is that large`, and `get` gives `null` for it. The
+same holds for the ends of a range and for the count after `^`. Elsewhere a place or a count of items is an
+`nint`, and a `long`, a `uint`, a `ulong` and a `nuint` are written `(nint)x` there.
 
 An `nint` becomes a `long` on its own, and next to an `int` in arithmetic the result is an `nint`: `total /
 xs.length()` is an `nint`. Nothing goes back on its own. A length becomes an `int` with `(int)`, which stops the
@@ -80,8 +81,8 @@ void main() {
 64
 ```
 
-`count` is an `nint`, and so is `i`, which runs from 0 to 3. An `int` and a `byte` are indexes as they are,
-since both become an `nint` on their own.
+`count` is an `nint`, and so is `i`, which runs from 0 to 3. An `int` and a `byte` are indexes as they are, as
+every integer is.
 
 ### Places in a text are bytes
 
@@ -283,25 +284,25 @@ error: expected `int`, found `nint`
 
 `var count = names.length()` keeps it an `nint`.
 
-### A `long` as an index
+### A `long` as a count of items
 
 ```sg error
 void main() {
-    long at = 1
-    var names = List<string> { "Ada", "Grace" }
-    print(names[at])
+    long count = 3
+    var zeros = List<int>.repeat(0, count)
+    print(zeros.length())
 }
 ```
 
 ```text
 error: expected `nint`, found `long`
-  --> example.sg:4:17
- 4 |     print(names[at])
-   |                 ^^
-  hint: convert with `(nint)at`; a value that does not fit panics, or is cut to size in a release build
+  --> example.sg:3:37
+ 3 |     var zeros = List<int>.repeat(0, count)
+   |                                     ^^^^^
+  hint: convert with `(nint)count`; a value that does not fit panics, or is cut to size in a release build
 ```
 
-A `uint`, a `ulong` and a `nuint` are refused the same way.
+A `uint`, a `ulong` and a `nuint` are refused the same way. An index is not: it takes every integer.
 
 ### An `nint` and a `nuint`
 

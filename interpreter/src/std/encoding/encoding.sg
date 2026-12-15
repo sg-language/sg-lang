@@ -237,14 +237,14 @@ void base64EncodeInto(ref string text, read byte[] data, read byte[64] digits, b
         var from = data[i..i + 6]
         var to = ref block[n..n + 8]
         ulong group = (ulong)from[0] << 40 | (ulong)from[1] << 32 | (ulong)from[2] << 24 | (ulong)from[3] << 16 | (ulong)from[4] << 8 | from[5]
-        to[0] = digits[(nint)(group >> 42 & 63)]
-        to[1] = digits[(nint)(group >> 36 & 63)]
-        to[2] = digits[(nint)(group >> 30 & 63)]
-        to[3] = digits[(nint)(group >> 24 & 63)]
-        to[4] = digits[(nint)(group >> 18 & 63)]
-        to[5] = digits[(nint)(group >> 12 & 63)]
-        to[6] = digits[(nint)(group >> 6 & 63)]
-        to[7] = digits[(nint)(group & 63)]
+        to[0] = digits[group >> 42 & 63]
+        to[1] = digits[group >> 36 & 63]
+        to[2] = digits[group >> 30 & 63]
+        to[3] = digits[group >> 24 & 63]
+        to[4] = digits[group >> 18 & 63]
+        to[5] = digits[group >> 12 & 63]
+        to[6] = digits[group >> 6 & 63]
+        to[7] = digits[group & 63]
         n += 8
         i += 6
     }
@@ -254,10 +254,10 @@ void base64EncodeInto(ref string text, read byte[] data, read byte[64] digits, b
             n = 0
         }
         uint group = (uint)data[i] << 16 | (uint)data[i + 1] << 8 | data[i + 2]
-        block[n] = digits[(nint)(group >> 18)]
-        block[n + 1] = digits[(nint)(group >> 12 & 63)]
-        block[n + 2] = digits[(nint)(group >> 6 & 63)]
-        block[n + 3] = digits[(nint)(group & 63)]
+        block[n] = digits[group >> 18]
+        block[n + 1] = digits[group >> 12 & 63]
+        block[n + 2] = digits[group >> 6 & 63]
+        block[n + 3] = digits[group & 63]
         n += 4
         i += 3
     }
@@ -265,16 +265,16 @@ void base64EncodeInto(ref string text, read byte[] data, read byte[64] digits, b
     nint left = data.length() - i
     if left == 1 {
         uint group = (uint)data[i] << 16
-        text.write((char)digits[(nint)(group >> 18)])
-        text.write((char)digits[(nint)(group >> 12 & 63)])
+        text.write((char)digits[group >> 18])
+        text.write((char)digits[group >> 12 & 63])
         if pad {
             text.write("==")
         }
     } else if left == 2 {
         uint group = (uint)data[i] << 16 | (uint)data[i + 1] << 8
-        text.write((char)digits[(nint)(group >> 18)])
-        text.write((char)digits[(nint)(group >> 12 & 63)])
-        text.write((char)digits[(nint)(group >> 6 & 63)])
+        text.write((char)digits[group >> 18])
+        text.write((char)digits[group >> 12 & 63])
+        text.write((char)digits[group >> 6 & 63])
         if pad {
             text.write('=')
         }

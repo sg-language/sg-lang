@@ -571,11 +571,11 @@ uint crc32Run(uint state, read byte[] data) {
             Crc32Tables[1792 + (nint)(d & 255)] ^ Crc32Tables[1536 + (nint)(d >> 8 & 255)] ^
             Crc32Tables[1280 + (nint)(d >> 16 & 255)] ^ Crc32Tables[1024 + (nint)(d >> 24)] ^
             Crc32Tables[768 + (nint)(e & 255)] ^ Crc32Tables[512 + (nint)(e >> 8 & 255)] ^
-            Crc32Tables[256 + (nint)(e >> 16 & 255)] ^ Crc32Tables[(nint)(e >> 24)]
+            Crc32Tables[256 + (nint)(e >> 16 & 255)] ^ Crc32Tables[e >> 24]
         i += 16
     }
     while i < n {
-        c = Crc32Tables[(nint)((c ^ data[i]) & 255)] ^ (c >> 8)
+        c = Crc32Tables[(c ^ data[i]) & 255] ^ (c >> 8)
         i += 1
     }
     return c

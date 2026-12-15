@@ -34,7 +34,8 @@ beside a `ulong` is a compile error whose hint is the cast. A `long` and a `ulon
 every value of the other. A `ulong` goes to a `long` with `(long)x`, which stops the program for a value past
 `long.MaxValue` (a release build keeps the 64 bits, read with a sign), or with `tryToLong()`,
 `saturatingToLong()` or `wrappingToLong()`, the same in every build. It goes to a `double` only with `(double)x`,
-which rounds past 2^53, and to an index with `(nint)x`.
+which rounds past 2^53. An index takes a `ulong` as it is and checks it as a `ulong`: one past every `nint` is
+out of range, and never cut to size.
 
 Overflow, below 0 as past the top, stops the program in the interpreter, in tests and in a debug build, and
 wraps in a release build. A hash means to wrap, so it says so with `wrappingMultiply`, which wraps in every
@@ -177,7 +178,7 @@ void main() {
     print($"{(double)ulong.MaxValue} {(double)9_007_199_254_740_993}")
     var names = List<string> { "Ada", "Grace" }
     ulong at = 1
-    print(names[(nint)at])
+    print(names[at])
 }
 ```
 
@@ -192,7 +193,7 @@ Grace
 
 A `uint` widens on its own; a `long` meets a `ulong` only after a cast. `wrappingToLong` reads the same 64 bits
 with a sign, so the top is -1. A `double` holds whole numbers exactly only up to 2^53, so `(double)` rounds past
-it. An index is an `nint`.
+it. An index takes `at` as it is.
 
 ### Read from text and bytes
 
@@ -356,24 +357,6 @@ error: expected `double`, found `ulong`
  3 |     double gigabytes = bytes
    |                        ^^^^^
   hint: a `double` holds whole numbers exactly up to 2^53, and `ulong` goes past that; convert with `(double)`, which rounds
-```
-
-### A `ulong` as an index
-
-```sg error
-void main() {
-    var names = List<string> { "Ada", "Grace" }
-    ulong at = 1
-    print(names[at])
-}
-```
-
-```text
-error: expected `nint`, found `ulong`
-  --> example.sg:4:17
- 4 |     print(names[at])
-   |                 ^^
-  hint: convert with `(nint)at`; a value that does not fit panics, or is cut to size in a release build
 ```
 
 ### A minus

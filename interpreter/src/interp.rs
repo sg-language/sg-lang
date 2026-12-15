@@ -7295,6 +7295,14 @@ impl<'a, 'e> Interp<'a, 'e> {
                 }
             }
             ExprKind::Embed(index) => Ok(byte_array(self.consts.embeds[*index].bytes.as_ref().expect("read before the checker runs"))),
+            // An index of a type that may be past every `nint` (3288): one past it is out of
+            // range, and `get` is given the largest `nint`, which no length reaches.
+            ExprKind::FitIndex { expr: inner, place } => match strip(self.expr(inner, frame)?) {
+                Value::Int(_, at) if at <= i64::MAX as i128 => Ok(Value::Int(IntTy::Nint, at)),
+                Value::Int(..) if *place == FitPlace::Get => Ok(Value::Int(IntTy::Nint, i64::MAX as i128)),
+                Value::Int(_, at) => Err(Diag::panic(expr.span, format!("{}{at} is out of range: no length is that large", place.named())).into()),
+                other => unreachable!("the checker gives an index an integer, not {other:?}"),
+            },
             ExprKind::Widen(ty, inner) => match self.expr(inner, frame) {
                 Ok(value) => Ok(convert(strip(value), ty)),
                 // An overflow before the widening names the wider type as the way out.

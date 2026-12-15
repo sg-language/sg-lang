@@ -183,7 +183,7 @@ const uint PackedCode = 0x1FFFFF
 
 // The record of normalization of `code`.
 ulong normRecord(uint code) {
-    var mid = (nint)NormTop[(nint)(code >> 9)] << 5
+    var mid = (nint)NormTop[code >> 9] << 5
     var leaf = (nint)NormMid[mid | (nint)((code >> 4) & 31)] << 4
     return NormRecords[NormLeaf[leaf | (nint)(code & 15)]]
 }

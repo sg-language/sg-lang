@@ -328,6 +328,7 @@ impl<'p> Pass<'p> {
             | ExprKind::AsSlice(inner)
             | ExprKind::AsInterface { inner, .. }
             | ExprKind::Widen(_, inner)
+            | ExprKind::FitIndex { expr: inner, .. }
             | ExprKind::Load(inner)
             | ExprKind::Open { inner, .. }
             | ExprKind::Within(inner)

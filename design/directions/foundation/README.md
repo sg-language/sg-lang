@@ -133,7 +133,8 @@ program cannot do without, to reach a service over HTTPS and to be reached over 
 3. The [client of HTTP](http-client.md), slices 1 and 2.
 4. The [server](http-server.md), slice 1: `HttpServer`.
 5. The server of TLS: slice 2, and the server's side of slice 3.
-6. An index of every integer type ([choice 3288](../../decisions/2026-12-10.md#a-cast-that-changes-nothing)).
+6. An index of every integer type ([choice 3288](../../decisions/2026-12-10.md#a-cast-that-changes-nothing)), built
+   ([choices 3520 to 3523](../../decisions/2026-12-16.md#an-index-of-every-integer-type)).
 
 The server and the client of HTTP are held together, and to Go's and Rust's, by the trial of
 [`depot`](../../../trials/depot) ([choices 3444 to 3450](../../decisions/2026-12-13.md#the-trial-of-a-depot)): the

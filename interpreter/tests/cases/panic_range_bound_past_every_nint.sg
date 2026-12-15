@@ -1,0 +1,6 @@
+// An end of a range of an `nuint` past every `nint` is out of range (choice 3288).
+void main() {
+    var items = List<int> { 1, 2, 3 }
+    nuint to = nuint.MaxValue
+    print(items[1..to].length())
+}
