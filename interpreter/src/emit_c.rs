@@ -12070,10 +12070,17 @@ impl<'a> Emitter<'a> {
                 let temp = self.temp();
                 self.pre.insert(part.pre.1 + added, format!("{} {temp} = {};", part.ctype, part.value));
                 added += 1;
+                let mut value = temp.clone();
                 if let Some(ty) = &part.owns {
                     owned.push((index, self.drop_of(ty, &temp)));
+                    // What takes the value over empties the name, as `keep` hands it over: an
+                    // async function that unwinds drops each such name of its frame, and would
+                    // drop the value a second time where it was taken (the struct, the call).
+                    if self.unwinds && self.awaits.is_some() {
+                        value = self.move_of(ty, &temp);
+                    }
                 }
-                (part.value, part.settled, part.effect) = (temp, true, Effect::Reads);
+                (part.value, part.settled, part.effect) = (value, true, Effect::Reads);
             }
             // A way out of a part after a kept value drops it, newest first (choice 2340): the
             // value is not taken over before the parts after it are computed.

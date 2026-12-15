@@ -1,0 +1,7 @@
+left open: 0
+panic: broke in a struct, 2
+  --> panic_task_group_kept_then_taken.sg:38:5
+ 38 |     panic($"broke in a struct, {holder.n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `inStruct` started here:
+  --> panic_task_group_kept_then_taken.sg:58:15
