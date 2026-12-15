@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# BoGo, BoringSSL's tests of TLS, against the client of `std.tls` (choice 3375): the runner of
-# BoringSSL at a pinned commit, `shim.sg` built as its shim, `config.json` for the tests SG
-# answers otherwise on purpose, each with its reason. The runner's certificates that name no
-# subject get their alternative names marked critical (`certs.patch`), as RFC 5280 section
-# 4.1.2.6 requires and SG checks. A test the shim cannot run (a server's, DTLS, QUIC, a flag of
-# BoringSSL's own) ends it with 89 and is skipped; an error is taken whatever its text says
+# BoGo, BoringSSL's tests of TLS, against the client and the server of `std.tls` (choices 3375
+# and 3508): the runner of BoringSSL at a pinned commit, `shim.sg` built as its shim, `config.json`
+# for the tests SG answers otherwise on purpose, each with its reason. The runner's certificates
+# that name no subject get their alternative names marked critical (`certs.patch`), as RFC 5280
+# section 4.1.2.6 requires and SG checks. A test the shim cannot run (DTLS, QUIC, a certificate of
+# a client, a flag of BoringSSL's own) ends it with 89 and is skipped; an error is taken whatever its text says
 # (`-loose-errors`), as SG's errors are not BoringSSL's. Any test that fails ends the run with 1.
 # Linux and macOS, with Go, git and what `sg build` needs.
 #   bash tools/bogo/run.sh [sg]       from interpreter/, with `sg` built (target/release/sg by default)

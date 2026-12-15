@@ -10,7 +10,8 @@ The second: the client of TLS 1.3 (RFC 8446) and `TlsStream`, which wraps any st
 fourth: the system's check, when a program names no roots and no key, and Mozilla's roots held in SG
 ([choices 3388 to 3391](../../../../design/decisions/2026-12-12.md#tls-the-systems-check-and-mozillas-roots)).
 Then the server of TLS 1.3, which `HttpServer` speaks over as a listener of HTTPS
-([choices 3496 to 3504](../../../../design/decisions/2026-12-15.md#tls-the-server-of-tls-13)).
+([choices 3496 to 3504](../../../../design/decisions/2026-12-15.md#tls-the-server-of-tls-13)), and of TLS 1.2
+([choices 3505 to 3508](../../../../design/decisions/2026-12-15.md#tls-the-server-of-tls-12-and-bogo)).
 
 Types: `Certificate`, `CertificateError`, `Roots`, `TlsStream`, `TlsClientOptions`, `TlsServerOptions`,
 `TlsCertificate`, `TlsInfo`, `TlsVersion`, `TlsCipher`, `TlsGroup`, `TlsError`, `TlsAlert`. Every
@@ -65,15 +66,22 @@ The types are seen from every file of a program, with no `require` line and no `
   limits (64 KB a message, 10 certificates, 16 empty records, key updates for each gigabyte) are its constants.
   What it is to send waits in its block until the stream sends it. After the other side's `CloseNotify` a side
   reads nothing more, and writes on until it sends its own (RFC 8446, section 6.1).
-- `server.sg`: `TlsServerOptions`, `TlsCertificate` and the server of TLS 1.3 without its stream. A certificate is
-  a chain and its key, loaded once: the key checked against the first certificate, the chain written once as the
-  server sends it. The client's hello is read whole (64 KB at most) and held to RFC 8446: each extension once,
-  `pre_shared_key` last, TLS 1.3 among the versions, no compression, no early data, the groups, the shares and the
-  signatures named; the suite, the group (X25519, then P-256, then P-384, asking the client to try again when it
-  sent no share of one) and the certificate are chosen, the certificate by the name asked for (exact, then a
-  wildcard or an address, then the first), and the protocol by the server's order of ALPN. The server's hello,
-  its extensions, its certificates, its signature and its Finished go in one write; the client's Finished is
-  checked in constant time.
+- `server.sg`: `TlsServerOptions`, `TlsCertificate` and the server of TLS 1.3 and 1.2 without its stream. A
+  certificate is a chain and its key, loaded once: the key checked against the first certificate, the chain
+  written once as the server sends it. The client's hello is read whole (64 KB at most), each extension once and
+  `pre_shared_key` last, and says the version: 1.3 when `supported_versions` offers it, else 1.2 (unless `lowest`
+  is `Tls13`), a client that signals a fallback refused. A hello of 1.3 is held to RFC 8446: no compression, no
+  early data, the groups, the shares and the signatures named; the suite, the group (X25519, then P-256, then
+  P-384, asking the client to try again when it sent no share of one) and the certificate are chosen, the
+  certificate by the name asked for (exact, then a wildcard or an address, then the first), and the protocol by
+  the server's order of ALPN. The server's hello, its extensions, its certificates, its signature and its Finished
+  go in one write; the client's Finished is checked in constant time. A hello of 1.2 is held to null compression,
+  the extended master secret, an empty `renegotiation_info`, whole points, a group and `signature_algorithms`; the
+  suite is the client's first that the certificate fits, a key of ECDSA of a curve among the client's groups. The
+  server's hello (its random saying 1.3 was not taken), its certificates, its share of ECDHE signed and the end of
+  its hellos go in one write; the client's share, its change of cipher spec and its Finished are read, then the
+  server's change of cipher spec and Finished are sent. A request to renegotiate is answered with the warning
+  `NoRenegotiation`.
 - `stream.sg`: `TlsClientOptions` and `TlsStream<S>`, which moves the bytes between the stream and the client:
   the handshake within 10 seconds when no token is given, then `IStream`'s calls; `closeSending` sends the
   `CloseNotify` and reads on until the server's (choice 3463). `TlsStream.acceptAsync` answers a client over a
@@ -101,16 +109,20 @@ The types are seen from every file of a program, with no `require` line and no `
   in each place a server checks and each limit, and against the client of `std.tls`: each group, each suite,
   a request to try again, the certificate each name chooses, ALPN, and `TlsCertificate` refusing keys that do
   not fit. Its certificates are those `server.sh` and `names.sh` make.
+- `tests/std/tls/ok_tls12_server`: the server against a client of TLS 1.2 the test plays, with a PRF of its own:
+  each of the six suites, each group, certificates of P-256, P-384, RSA and Ed25519 chosen by the suites, the
+  groups and the name, a request to renegotiate, and the client breaking the protocol in each place a server of
+  1.2 checks. Its certificates are those of `ok_tls_server` and the one of P-384 that `p384.sh` makes.
 - `tests/std/tls/ok_mozilla_roots`: `Roots.mozilla()` checking the chain of www.mozilla.org at a fixed time.
 - `tools/https_live/run.sh`: `HttpClient` of `std.http` over this client, against Go's net/http on the machine.
 - `tools/tls_server_live/run.sh`: the server, as the listener of HTTPS of `HttpServer`, interpreted and built,
-  against Go's `crypto/tls` and net/http, OpenSSL's `s_client` and curl on the machine; run on Linux each week by
-  the workflow `tls`.
+  against Go's `crypto/tls` and net/http, OpenSSL's `s_client` and curl on the machine, in TLS 1.3 and 1.2; run on
+  Linux each week by the workflow `tls`.
 - `tools/tls_live/run.sh`: the client against servers of OpenSSL and Go on the machine, in TLS 1.3 and 1.2,
   interpreted and built, the system's roots too (on Linux `SSL_CERT_FILE` and `SSL_CERT_DIR`, read again when
   they change); run on Linux each week by the workflow `tls`, with all of x509-limbo, BoGo and
   `tools/mozilla_roots.py --check`. With `--system`, on macOS and Windows, the system's own check with the
   root of the test put in its trust, which the workflow runs on GitHub's macOS and Windows.
 - `tools/bogo/run.sh`: BoGo, BoringSSL's tests of TLS, at a pinned commit, with `tools/bogo/shim.sg` as its
-  shim; `tools/bogo/config.json` names each test SG answers otherwise on purpose, with its reason.
+  shim, a client or a server as the test asks; `tools/bogo/config.json` names each test SG answers otherwise on purpose, with its reason.
 - The fuzz targets `tls`, `tlsclient` and `tlsserver` ([`fuzz/README.md`](../../../../fuzz/README.md)).

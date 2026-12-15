@@ -302,7 +302,9 @@ each week, built the same day ([choices 3388 to 3391](../../decisions/2026-12-12
 
 *The server's side in two pull requests ([choice 3496](../../decisions/2026-12-15.md#tls-the-server-of-tls-13)): slice 2, the server of TLS 1.3 and the
 listener of HTTPS, held to a client the test plays, to the client of `std`, and each week to Go, `openssl s_client`
-and curl, built on 15 December 2026; then the server's side of TLS 1.2 and BoGo as a server.*
+and curl, built on 15 December 2026; then the server's side of TLS 1.2 and BoGo as a server, built the same day
+([choices 3505 to 3508](../../decisions/2026-12-15.md#tls-the-server-of-tls-12-and-bogo)). Slices 2 and 3 are
+built on both sides.*
 
 1. **The client of TLS 1.3,** SG's check with given roots, against servers of OpenSSL and Go.
 2. **The server of TLS 1.3,** certificates from files, SNI, ALPN, the limits; the listener of part 5 speaks HTTPS.

@@ -6,6 +6,7 @@
 # keys are for this test alone, their label written `TESTING KEY` as in `server.sh`.
 #
 #   sh tests/std/tls/names.sh > tests/std/tls/ok_tls_server.in
+#   sh tests/std/tls/p384.sh > tests/std/tls/ok_tls12_server.in
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)

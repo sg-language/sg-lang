@@ -1,6 +1,7 @@
 // The server of HTTPS that `run.sh` holds clients of Go, OpenSSL and curl to: `HttpServer` with a
-// listener of TLS 1.3 at 127.0.0.1:`port`, its certificates read from the files of each pair
-// `chain:key`, the first the one for a name none holds. `/info` answers with what TLS agreed on,
+// listener of TLS 1.3 and 1.2 at 127.0.0.1:`port` and one of TLS 1.3 alone at the port after it,
+// their certificates read from the files of each pair `chain:key`, the first the one for a name
+// none holds. `/info` answers with what TLS agreed on,
 // `/echo` with the body it was sent (up to 2 MiB). It writes `ready` once it listens, and stops on
 // SIGTERM.
 //   sg server.sg port chain:key...
@@ -32,15 +33,26 @@ struct Live : IHttpApplication {
 
 async Result<void, IoError> main(List<string> args) {
     var options = TlsServerOptions {}
+    var only13 = TlsServerOptions { lowest = TlsVersion.Tls13 }
     for pair in args[1..] {
         var at = pair.indexOf(':') ?? panic($"not chain:key: {pair}")
-        match await TlsCertificate.fromPemFilesAsync(pair[..at], pair[at + 1..]) {
-            Ok(certificate) => options.certificates.add(certificate)
-            Error(e) => panic($"{pair}: {e}")
+        for _ in 0..2 {
+            match await TlsCertificate.fromPemFilesAsync(pair[..at], pair[at + 1..]) {
+                Ok(certificate) => {
+                    if options.certificates.length() == only13.certificates.length() {
+                        options.certificates.add(certificate)
+                    } else {
+                        only13.certificates.add(certificate)
+                    }
+                }
+                Error(e) => panic($"{pair}: {e}")
+            }
         }
     }
+    var port = int.parse(args[0]) ?? panic("a port")
     var server = HttpServer(Live {})
-    try server.listen($"127.0.0.1:{args[0]}".toString(), ListenOptions { tls = options })
+    try server.listen($"127.0.0.1:{port}".toString(), ListenOptions { tls = options })
+    try server.listen($"127.0.0.1:{port + 1}".toString(), ListenOptions { tls = only13 })
     print("ready")
     return await server.runAsync(CancellationToken.None)
 }

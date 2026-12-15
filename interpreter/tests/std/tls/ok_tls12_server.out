@@ -1,0 +1,168 @@
+ECDHE-ECDSA with AES-128-GCM, X25519
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+ECDHE-ECDSA with AES-256-GCM
+  client: version 771, suite 49196, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes256Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+ECDHE-ECDSA with ChaCha20-Poly1305
+  client: version 771, suite 52393, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed hello, closed
+  server: Tls12, ChaCha20Poly1305, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+the client's first suite
+  client: version 771, suite 52393, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed hello, closed
+  server: Tls12, ChaCha20Poly1305, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+ECDHE-RSA with AES-128-GCM, PKCS #1 v1.5
+  client: version 771, suite 49199, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, RsaPkcs1Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, RsaPkcs1Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+ECDHE-RSA with AES-256-GCM, PSS
+  client: version 771, suite 49200, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, RsaPssSha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes256Gcm, X25519, RsaPssSha256, name server.example.com, protocol none, read 5 bytes, then the end
+ECDHE-RSA with ChaCha20-Poly1305, PKCS #1 v1.5 with SHA-512
+  client: version 771, suite 52392, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, RsaPkcs1Sha512 signed, finished, echoed hello, closed
+  server: Tls12, ChaCha20Poly1305, X25519, RsaPkcs1Sha512, name server.example.com, protocol none, read 5 bytes, then the end
+an Ed25519 server
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, Ed25519 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, Ed25519, name server.example.com, protocol none, read 5 bytes, then the end
+a P-384 server, its scheme with SHA-384
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP384Sha384 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP384Sha384, name server.example.com, protocol none, read 5 bytes, then the end
+a P-384 server, the scheme of SHA-256
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP384Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP384Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+a P-256 server, the scheme of SHA-384
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha384 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha384, name server.example.com, protocol none, read 5 bytes, then the end
+ECDHE over P-256, the server's preferred of those offered
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 23, EcdsaP256Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, P256, EcdsaP256Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+ECDHE over P-384
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 24, EcdsaP384Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, P384, EcdsaP384Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+the certificate of the curve the client names
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP384Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP384Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+the certificate of RSA, for suites of RSA alone
+  client: version 771, suite 49199, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, RsaPssSha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, RsaPssSha256, name server.example.com, protocol none, read 5 bytes, then the end
+the certificate of ECDSA, for suites of ECDSA alone
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+the certificate of the name asked for
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name www.example.net, protocol none, read 5 bytes, then the end
+no name asked for
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name none, protocol none, read 5 bytes, then the end
+a protocol chosen
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11 16 (h2), group 29, EcdsaP256Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol h2, read 5 bytes, then the end
+no supported_versions, the hello's version past 1.3
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+supported_versions of 1.2 alone
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+the signal of safe renegotiation
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+no formats of points
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23, group 29, EcdsaP256Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+a byte to each record
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+40,000 bytes each way, AES-256-GCM
+  client: version 771, suite 49196, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed 40000 bytes, closed
+  server: Tls12, Aes256Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 40000 bytes, then the end
+40,000 bytes each way, ChaCha20-Poly1305
+  client: version 771, suite 52393, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed 40000 bytes, closed
+  server: Tls12, ChaCha20Poly1305, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 40000 bytes, then the end
+a request to renegotiate
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, the server sent the warning NoRenegotiation, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+four warnings
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+no extended master secret
+  client: the server sent the alert HandshakeFailure
+  server: refused: this side sent the alert HandshakeFailure
+an extended master secret with a byte in it
+  client: the server sent the alert DecodeError
+  server: refused: this side sent the alert DecodeError
+the signal of a fallback
+  client: the server sent the alert InappropriateFallback
+  server: refused: this side sent the alert InappropriateFallback
+the signal of a fallback from TLS 1.1
+  client: the server sent the alert InappropriateFallback
+  server: refused: this side sent the alert InappropriateFallback
+compression alone
+  client: the server sent the alert IllegalParameter
+  server: refused: this side sent the alert IllegalParameter
+compression and none
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+renegotiation_info with a connection in it
+  client: the server sent the alert HandshakeFailure
+  server: refused: this side sent the alert HandshakeFailure
+points written compressed alone
+  client: the server sent the alert HandshakeFailure
+  server: refused: this side sent the alert HandshakeFailure
+no supported_groups
+  client: the server sent the alert HandshakeFailure
+  server: refused: this side sent the alert HandshakeFailure
+no group in common
+  client: the server sent the alert HandshakeFailure
+  server: refused: this side sent the alert HandshakeFailure
+no signature_algorithms
+  client: the server sent the alert HandshakeFailure
+  server: refused: this side sent the alert HandshakeFailure
+SHA-1 alone
+  client: the server sent the alert HandshakeFailure
+  server: refused: this side sent the alert HandshakeFailure
+no suite in common
+  client: the server sent the alert HandshakeFailure
+  server: refused: this side sent the alert HandshakeFailure
+suites of RSA alone, a certificate of ECDSA
+  client: the server sent the alert HandshakeFailure
+  server: refused: this side sent the alert HandshakeFailure
+a certificate of P-256, and no P-256 among the groups
+  client: the server sent the alert HandshakeFailure
+  server: refused: this side sent the alert HandshakeFailure
+TLS 1.1
+  client: the server sent the alert ProtocolVersion
+  server: refused: this side sent the alert ProtocolVersion
+supported_versions of TLS 1.1 alone
+  client: the server sent the alert ProtocolVersion
+  server: refused: this side sent the alert ProtocolVersion
+a share that is not a point
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, the server sent the alert IllegalParameter
+  server: refused: this side sent the alert IllegalParameter
+a share of P-256 that is not a point
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 23, EcdsaP256Sha256 signed, the server sent the alert IllegalParameter
+  server: refused: this side sent the alert IllegalParameter
+a certificate not asked for
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, the server sent the alert UnexpectedMessage
+  server: refused: this side sent the alert UnexpectedMessage
+a change of cipher spec before the share
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, the server sent the alert UnexpectedMessage
+  server: refused: this side sent the alert UnexpectedMessage
+text before the Finished
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, the server sent the alert UnexpectedMessage
+  server: refused: this side sent the alert UnexpectedMessage
+a Finished changed
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, the server sent the alert DecryptError
+  server: refused: this side sent the alert DecryptError
+a record of TLS 1.0 after the handshake
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, the server sent the alert ProtocolVersion
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 0 bytes, then invalid data: this side sent the alert ProtocolVersion
+a key update after the handshake
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, the server sent the alert UnexpectedMessage
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 0 bytes, then invalid data: this side sent the alert UnexpectedMessage
+five warnings in a row
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, the server sent the alert UnexpectedMessage
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 0 bytes, then invalid data: this side sent the alert UnexpectedMessage
+the end without CloseNotify
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed hello
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 5 bytes, then invalid data: a read or a write failed: invalid data
+a server of TLS 1.3 alone
+  client: the server sent the alert ProtocolVersion
+  server: refused: this side sent the alert ProtocolVersion
