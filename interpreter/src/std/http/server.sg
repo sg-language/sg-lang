@@ -1552,47 +1552,48 @@ long? httpConnectionsOfSystem() {
     // a program calls are those of the branch of its own system.
     if OperatingSystem.isWindows() {
         return null
-    }
-    var resource = 7
-    if OperatingSystem.isMacOS() {
-        resource = 8
-    }
-    // A `struct rlimit`: the soft limit, then the hard one.
-    var limits = ulong[2]
-    if unsafe getrlimit(resource, (raw void)limits.pointer()) != 0 {
-        return HttpWindowsConnections
-    }
-    var hard = limits[1]
-    if OperatingSystem.isMacOS() {
-        // The name, ended by a zero.
-        var name = byte[21](0)
-        name[0..20].copyFrom("kern.maxfilesperproc".asBytes())
-        var most = int[1]
-        nint length = 4
-        if unsafe sysctlbyname((raw void)name.pointer(), (raw void)most.pointer(), ref length, null, 0) == 0 && most[0] > 0 && (ulong)most[0] < hard {
-            hard = (ulong)most[0]
+    } else {
+        var resource = 7
+        if OperatingSystem.isMacOS() {
+            resource = 8
         }
-    }
-    if limits[0] < hard {
-        var raised = ulong[2]
-        raised[0] = hard
-        raised[1] = limits[1]
-        if unsafe setrlimit(resource, (raw void)raised.pointer()) == 0 {
-            limits[0] = hard
+        // A `struct rlimit`: the soft limit, then the hard one.
+        var limits = ulong[2]
+        if unsafe getrlimit(resource, (raw void)limits.pointer()) != 0 {
+            return HttpWindowsConnections
         }
+        var hard = limits[1]
+        if OperatingSystem.isMacOS() {
+            // The name, ended by a zero.
+            var name = byte[21](0)
+            name[0..20].copyFrom("kern.maxfilesperproc".asBytes())
+            var most = int[1]
+            nint length = 4
+            if unsafe sysctlbyname((raw void)name.pointer(), (raw void)most.pointer(), ref length, null, 0) == 0 && most[0] > 0 && (ulong)most[0] < hard {
+                hard = (ulong)most[0]
+            }
+        }
+        if limits[0] < hard {
+            var raised = ulong[2]
+            raised[0] = hard
+            raised[1] = limits[1]
+            if unsafe setrlimit(resource, (raw void)raised.pointer()) == 0 {
+                limits[0] = hard
+            }
+        }
+        // A soft limit past the most macOS gives a process counts as that most; an endless one is
+        // held to what a long counts well.
+        var soft = limits[0]
+        if soft > hard {
+            soft = hard
+        }
+        long files = 1073741824
+        if soft < 1073741824 {
+            files = (long)soft
+        }
+        if files - HttpFilesKept < 1 {
+            return 1
+        }
+        return files - HttpFilesKept
     }
-    // A soft limit past the most macOS gives a process counts as that most; an endless one is
-    // held to what a long counts well.
-    var soft = limits[0]
-    if soft > hard {
-        soft = hard
-    }
-    long files = 1073741824
-    if soft < 1073741824 {
-        files = (long)soft
-    }
-    if files - HttpFilesKept < 1 {
-        return 1
-    }
-    return files - HttpFilesKept
 }
