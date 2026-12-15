@@ -1,0 +1,133 @@
+// The server of TLS 1.3 of `std.tls` fuzzed compiled (choices 3496 to 3499): a `TlsStream`
+// answered over a stream in memory that gives the input after its first byte as what the client
+// sends, a read at a time, and takes in what the server writes. The server's secrets are random,
+// so what the fuzzer reaches is what a client sends before its keys: records, alerts, changes of
+// cipher spec, the client's hello (every extension the server reads, and those it passes over),
+// a second hello after a request to try again, and records that do not open; the server's flight
+// is made and signed for each hello it takes. Each handshake ends with a `TlsError`, never a panic.
+// The certificates are the test's of `tests/std/tls/server.sh`. The first byte chooses how:
+//   bits 0-1   the most a read gives: all there is room for, 1, 5 or 300 bytes
+//   bit 2      protocols the server speaks by ALPN, or none
+//   bit 3      a certificate of Ed25519 beside the one of P-256, or that one alone
+
+extern {
+    void sgFuzzInput(raw byte target)
+}
+
+const nint[4] Steps = { 0, 1, 5, 300 }
+
+const string P256Chain = "-----BEGIN CERTIFICATE-----\nMIIBaTCCAQ+gAwIBAgIBAjAKBggqhkjOPQQDAjAPMQ0wCwYDVQQDDARyb290MB4X\nDTI2MDEwMTAwMDAwMFoXDTM2MDEwMTAwMDAwMFowETEPMA0GA1UEAwwGc2VydmVy\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEiwTaXgLu8oRkWeuQWvuBlISQz+OI\naRDCSuueif2kshUrKLJdD+xH7hgg1034uAgnPNgb298/WGulBbjXK543jqNaMFgw\nDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCB4AwEwYDVR0lBAwwCgYIKwYBBQUH\nAwEwIwYDVR0RBBwwGoISc2VydmVyLmV4YW1wbGUuY29thwR/AAABMAoGCCqGSM49\nBAMCA0gAMEUCIApUAF+/eEjr4Vi7smhtiFn2sGQXyjOSX8b8OVFZ160NAiEA9FNg\n1ywUOY0JjoU++1iThs+dBuBNcoz2UkSd794ToLE=\n-----END CERTIFICATE-----\n"
+const string P256Key = "-----BEGIN TESTING KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgH8ivYIbfjlKMVZwX\nPx5XTGzVeFsrter3sGE5nQwHEZmhRANCAASLBNpeAu7yhGRZ65Ba+4GUhJDP44hp\nEMJK656J/aSyFSsosl0P7EfuGCDXTfi4CCc82Bvb3z9Ya6UFuNcrnjeO\n-----END TESTING KEY-----\n"
+const string Ed25519Chain = "-----BEGIN CERTIFICATE-----\nMIIBOTCB4KADAgECAgEEMAoGCCqGSM49BAMCMA8xDTALBgNVBAMMBHJvb3QwHhcN\nMjYwMTAxMDAwMDAwWhcNMzYwMTAxMDAwMDAwWjARMQ8wDQYDVQQDDAZzZXJ2ZXIw\nKjAFBgMrZXADIQB7WksRoTeZ/SUwuiW1FhEub/S6Zs3u5XRMizyryjUgpaNaMFgw\nDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCB4AwEwYDVR0lBAwwCgYIKwYBBQUH\nAwEwIwYDVR0RBBwwGoISc2VydmVyLmV4YW1wbGUuY29thwR/AAABMAoGCCqGSM49\nBAMCA0gAMEUCIQDkL3nL+hvkoABzsVhh6cOf/uEtO391zbTodgUo+6+OggIgbtBX\nQJkzUtyv8bMq4qttjjiixqQoUQ5yrwuu+vVIHec=\n-----END CERTIFICATE-----\n"
+const string Ed25519Key = "-----BEGIN TESTING KEY-----\nMC4CAQAwBQYDK2VwBCIEIIrmdrndcsMArj1EDSx3DpfydsAi2LH9pl9p0aBJTkgY\n-----END TESTING KEY-----\n"
+
+// The client's side: the input, given `step` bytes at a time, and an end when it ends.
+struct Given : IStream {
+    List<byte> input
+    nint at
+    nint step
+    nint written
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = buffer.length().min(this.step).min(this.input.length() - this.at)
+        buffer[0..count].copyFrom(this.input[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        this.written += bytes.length()
+        return Ok()
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return this.writeBytes(bytes)
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            this.written += piece.length()
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return this.writePieces(pieces)
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+}
+
+TlsCertificate certificateOf(read string chain, read string key) {
+    var certificates = Certificate.fromPem(chain) ?? panic("the chain")
+    var made = PrivateKey.fromPem(key.replaceAll("TESTING KEY", "PRIVATE KEY")) ?? panic("the key")
+    match TlsCertificate.create(certificates, made) {
+        Ok(certificate) => return certificate
+        Error(e) => panic($"{e}")
+    }
+}
+
+async Result<void, IoError> handshake(Given stream, bool alpn, bool two) {
+    var options = TlsServerOptions {}
+    options.certificates.add(certificateOf(P256Chain, P256Key))
+    if two {
+        options.certificates.add(certificateOf(Ed25519Chain, Ed25519Key))
+    }
+    if alpn {
+        options.protocols = List<string> { "h2", "http/1.1" }
+    }
+    match await TlsStream.acceptAsync(stream, options) {
+        Ok(tls) => {
+            // A handshake the fuzzer could finish: the server's secrets are random, so it cannot.
+            _ = await tls.closeAsync()
+            panic("a handshake ended without the client's keys")
+        }
+        Error(e) => {
+            var text = $"{e}".toString()
+            assert(text.length() > 0)
+        }
+    }
+    return Ok()
+}
+
+export int sgFuzz(nint length) {
+    if length == 0 {
+        return 0
+    }
+    var bytes = List<byte>.repeat(0, length)
+    unsafe sgFuzzInput(bytes.pointer())
+    var how = bytes[0]
+    var step = Steps[(nint)(how & 3)]
+    if step == 0 {
+        step = length
+    }
+    var stream = Given { input = bytes, at = 1, step = step, written = 0 }
+    _ = handshake(stream, (how & 4) != 0, (how & 8) != 0).wait()
+    return 0
+}

@@ -57,7 +57,9 @@ public struct HttpServerOptions : ICopyable {
     // (choice 3491): an answer of text, of 1 KB or more when its length is known, at level 1, as it
     // is written; not one whose `content-encoding` or `content-range` the application set, nor
     // 204, 304 or the answer to `HEAD`. Off, as in ASP.NET Core and nginx: over HTTPS, an answer
-    // that holds a secret beside text the client sent tells the secret by its size (BREACH).
+    // that holds a secret beside text the client sent tells the secret by its size (BREACH). Over
+    // HTTPS an answer is compressed only once `ctx.response.allowCompression()` allows it
+    // (choice 3502).
     public bool compressAnswers = false
 }
 
@@ -65,6 +67,11 @@ public struct ListenOptions {
     // The name of the listener, as `ctx.connection.listener()` gives it; the address or the path
     // it listens at when empty.
     public string name = ""
+    // HTTPS (choice 3501): every connection of the listener is answered with TLS 1.3 as these
+    // options say, within 10 seconds, before its first request is read; `ctx.connection.tls()`
+    // gives what it agreed on. Its protocols are `http/1.1` when it names none, and a client that
+    // offers protocols and not `http/1.1` is refused.
+    public TlsServerOptions? tls = null
 }
 
 // ---- the server
@@ -104,7 +111,9 @@ public struct HttpServer<A> where A : IHttpApplication {
 
     // Listens for TCP at `host:port`, as `TcpListener.bind` reads it (":8080" for every address);
     // the connections are taken once `runAsync` runs.
+    // HTTPS options with no certificate are `InvalidInput`.
     public Result<void, IoError> listen(read this, read string address, ListenOptions options = ListenOptions {}) {
+        var tls = try httpTlsOf(options.tls)
         var listener = try TcpListener.bind(address)
         var name = options.name
         if name.length() == 0 {
@@ -112,7 +121,7 @@ public struct HttpServer<A> where A : IHttpApplication {
         }
         var port = listener.port()
         lock this.core.listeners as l {
-            l.tcp.add(HttpTcpListening { listener = listener, name = name })
+            l.tcp.add(HttpTcpListening { listener = listener, name = name, tls = tls })
             l.ports.add(port)
         }
         return Ok()
@@ -120,13 +129,14 @@ public struct HttpServer<A> where A : IHttpApplication {
 
     // Listens at a path of the machine, where it makes the file of the socket.
     public Result<void, IoError> listenUnix(read this, read string path, ListenOptions options = ListenOptions {}) {
+        var tls = try httpTlsOf(options.tls)
         var listener = try UnixListener.bind(path)
         var name = options.name
         if name.length() == 0 {
             name = path.clone()
         }
         lock this.core.listeners as l {
-            l.unix.add(HttpUnixListening { listener = listener, name = name })
+            l.unix.add(HttpUnixListening { listener = listener, name = name, tls = tls })
         }
         return Ok()
     }
@@ -221,7 +231,7 @@ public struct HttpServer<A> where A : IHttpApplication {
     // own (proposal 5): a stream in memory, a socket of a kind SG does not have. Ends when the
     // connection ends.
     public async void serveConnectionAsync<S>(read this, S stream) where S : IStream {
-        var info = HttpConnectionInfo { number = this.core.ids.fetchAdd(1) + 1, name = "", remoteAt = null, localAt = null }
+        var info = HttpConnectionInfo { number = this.core.ids.fetchAdd(1) + 1, name = "", remoteAt = null, localAt = null, secured = null }
         // A stream SG does not know tells that its client went only by a read or a write that
         // fails (choice 3433).
         var aborted = CancellationSource.linked(this.core.cut.token())
@@ -267,11 +277,31 @@ struct HttpListeners {
 struct HttpTcpListening {
     TcpListener listener
     string name
+    // The options of TLS of a listener of HTTPS.
+    shared TlsServerOptions? tls
 }
 
 struct HttpUnixListening {
     UnixListener listener
     string name
+    shared TlsServerOptions? tls
+}
+
+// The options of TLS of a listener, shared by its connections, `http/1.1` its protocol when they
+// name none; `InvalidInput` for options with no certificate.
+Result<shared TlsServerOptions?, IoError> httpTlsOf(TlsServerOptions? given) {
+    match given {
+        null => return Ok(null)
+        var options => {
+            if options.certificates.length() == 0 {
+                return Error(IoError.InvalidInput)
+            }
+            if options.protocols.length() == 0 {
+                options.protocols.add("http/1.1")
+            }
+            return Ok(new shared options)
+        }
+    }
 }
 
 // Waits for `SIGTERM` or Ctrl-C, when the server listens for them, or for the token; the listener
@@ -307,10 +337,13 @@ async void httpTakeTcpUntil<A>(shared HttpServerCore<A> core, HttpTcpListening a
                 var slot = HttpSlot { core = share core }
                 var remote = stream.remoteAddress()
                 if remote is Ok(address) {
-                    var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.name.clone(), remoteAt = address, localAt = stream.localAddress() }
+                    var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.name.clone(), remoteAt = address, localAt = stream.localAddress(), secured = null }
                     var aborted = CancellationSource.linked(core.cut.token())
                     System.hangUpCancels(stream, aborted)
-                    connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, info, slot, aborted))
+                    match read at.tls {
+                        null => connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, info, slot, aborted))
+                        var tls => connections.add(httpServeSecured(share core, stream, share tls, info, slot, aborted))
+                    }
                 }
             }
             Error(Cancelled(_)) => return
@@ -336,10 +369,13 @@ async void httpTakeUnixUntil<A>(shared HttpServerCore<A> core, HttpUnixListening
                     continue
                 }
                 var slot = HttpSlot { core = share core }
-                var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.name.clone(), remoteAt = null, localAt = null }
+                var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.name.clone(), remoteAt = null, localAt = null, secured = null }
                 var aborted = CancellationSource.linked(core.cut.token())
                 System.unixHangUpCancels(stream, aborted)
-                connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, info, slot, aborted))
+                match read at.tls {
+                    null => connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, info, slot, aborted))
+                    var tls => connections.add(httpServeSecured(share core, stream, share tls, info, slot, aborted))
+                }
             }
             Error(Cancelled(_)) => return
             Error(_) => await Task.delay(10)
@@ -376,6 +412,26 @@ async void httpServeTaken<A>(shared HttpServerCore<A> core, HttpStream stream, H
     _ = slot
 }
 
+// Serves a connection of a listener of HTTPS: the handshake of TLS in the connection's own task,
+// within 10 seconds and until the stop's time runs out, then its requests (choice 3501). A
+// handshake that fails closes the connection.
+async void httpServeSecured<A, S>(shared HttpServerCore<A> core, S stream, shared TlsServerOptions options, HttpConnectionInfo info, HttpSlot<A> slot, CancellationSource aborted) where A : IHttpApplication where S : IStream {
+    await System.yieldAsync()
+    var limit = CancellationSource.linked(aborted.token())
+    limit.cancelAfter(HttpHandshakeMilliseconds)
+    match await TlsStream.acceptAsync(stream, options, limit.token()) {
+        Ok(tls) => {
+            info.secured = tls.info()
+            await httpServe(share core, HttpStream { inner = new tls }, info, aborted)
+        }
+        Error(_) => {}
+    }
+    _ = slot
+}
+
+// The time a handshake of TLS may take, as Kestrel's.
+const int HttpHandshakeMilliseconds = 10000
+
 // Serves the requests of one connection, one context for them all. `aborted` is cancelled when
 // the client goes (the loop of the network tells of a listener's connection, choice 3433), when a
 // limit or a read or write that fails closes the connection, and when the stop's time runs out
@@ -389,9 +445,10 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
     var gone = aborted.token()
     var given = aborted.token()
     var kept = aborted.token()
+    bool secured = info.secured is not null
     var cell = new shared checked HttpCell {
-        stream = stream, writing = writing, inApp = false, abortion = aborted, aborted = kept, cut = core.cut.token(), byServer = false, offered = HttpPacking.Plain, packing = null,
-        packingOwed = -1
+        stream = stream, writing = writing, inApp = false, abortion = aborted, aborted = kept, cut = core.cut.token(), byServer = false, offered = HttpPacking.Plain, allowable = HttpPacking.Plain,
+        packing = null, packingOwed = -1
     }
     var ctx = HttpContext {
         request = HttpServerRequest { reading = reading, cell = share cell, pathStart = 0, pathEnd = 0, queryStart = 0, queryEnd = 0, decoded = null, formBytes = List<byte>(), formMarks = List<nint>(), formRead = false },
@@ -422,7 +479,9 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         }
         ref ctx.request.cell as c {
             c.inApp = true
-            c.offered = offered
+            // Over HTTPS, once the application allows it (choice 3502).
+            c.offered = secured ? HttpPacking.Plain : offered
+            c.allowable = offered
             c.packing = null
             c.packingOwed = -1
         }
@@ -445,6 +504,13 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         }
         if sent && !gone.isCancelled() && !core.cut.token().isCancelled() {
             await ctx.request.reading.lingerUnreadAsync(ref c.stream, ref c.writing)
+        }
+        if secured && sent && !gone.isCancelled() {
+            // Over HTTPS the end of what the server sends is said (`CloseNotify`), as a client
+            // that reads to the end asks, within a second.
+            var limit = CancellationSource()
+            limit.cancelAfter(1000)
+            _ = await c.stream.closeSendingAsync(limit.token())
         }
     }
 }
@@ -476,6 +542,8 @@ struct HttpCell : IDisposable {
     // it does not (choice 3491); the compression of an answer begun in parts, and the bytes its
     // length leaves, -1 for none.
     HttpPacking offered
+    // What `offered` becomes when the application allows compression over HTTPS.
+    HttpPacking allowable
     Compression? packing
     long packingOwed
 
@@ -1125,6 +1193,17 @@ public struct HttpServerResponse {
         }
     }
 
+    // Allows this answer to be compressed over HTTPS (choice 3502), before it begins: one that
+    // holds no secret beside text the client sent, which BREACH could tell by its size. Over HTTP,
+    // and when `HttpServerOptions.compressAnswers` is off, it changes nothing.
+    public void allowCompression(ref this) {
+        ref this.cell as c {
+            if c.writing.answer == HttpAnswerState.NotBegun {
+                c.offered = c.allowable
+            }
+        }
+    }
+
     // Whether the answer has begun, so that its status and headers are set.
     public bool hasStarted(read this) {
         var started = false
@@ -1149,6 +1228,7 @@ public struct HttpConnectionInfo {
     string name
     SocketAddress? remoteAt
     SocketAddress? localAt
+    TlsInfo? secured
 
     // The number of the connection, from 1, in the order the server took them.
     public long id(read this) {
@@ -1168,6 +1248,12 @@ public struct HttpConnectionInfo {
     // The address the client reached, for TCP; `null` otherwise.
     public SocketAddress? local(read this) {
         return this.localAt
+    }
+
+    // What TLS agreed on for a connection of a listener of HTTPS (choice 3501); `null` over
+    // HTTP.
+    public read TlsInfo? tls(read this) from this {
+        return this.secured
     }
 }
 

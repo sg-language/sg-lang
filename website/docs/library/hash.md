@@ -16,8 +16,9 @@ webhooks, signed cookies and JWTs with `HS256`, `HS384` and `HS512` are checked 
 inside the module `std`.
 
 A message is sealed under a key with [`ChaCha20Poly1305`, `Aes128Gcm` or `Aes256Gcm`](./crypto.md), and
-signed with [`PrivateKey`](./signatures.md). Passwords and TLS do not come with the language yet: until they do, they are reached through C
-libraries that are looked after for that (OpenSSL, libsodium), behind a module whose users write no `unsafe`.
+signed with [`PrivateKey`](./signatures.md), and a connection is sealed with [TLS](./tls.md). Hashes of passwords
+do not come with the language yet: until they do, they are reached through a C library that is looked after for
+that (libsodium), behind a module whose users write no `unsafe`.
 A password is never stored as a hash of SHA-2: that takes a hash made slow on purpose, such as Argon2 from
 libsodium.
 

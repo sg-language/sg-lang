@@ -1,60 +1,60 @@
 ECDHE-ECDSA with AES-128-GCM, X25519
   client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
-  server: the client's Finished is right, then the end
+  server: the client's Finished is right, then the alert CloseNotify
 ECDHE-ECDSA with AES-256-GCM
   client: connected (Tls12, Aes256Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
-  server: the client's Finished is right, then the end
+  server: the client's Finished is right, then the alert CloseNotify
 ECDHE-ECDSA with ChaCha20-Poly1305
   client: connected (Tls12, ChaCha20Poly1305, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
-  server: the client's Finished is right, then the end
+  server: the client's Finished is right, then the alert CloseNotify
 ECDHE over P-256
   client: connected (Tls12, Aes128Gcm, P256, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
-  server: the client's Finished is right, then the end
+  server: the client's Finished is right, then the alert CloseNotify
 ECDHE over P-384
   client: connected (Tls12, Aes128Gcm, P384, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
-  server: the client's Finished is right, then the end
+  server: the client's Finished is right, then the alert CloseNotify
 ECDHE-RSA with AES-128-GCM, PKCS #1 v1.5
   client: connected (Tls12, Aes128Gcm, X25519, RsaPkcs1Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
-  server: the client's Finished is right, then the end
+  server: the client's Finished is right, then the alert CloseNotify
 ECDHE-RSA with AES-256-GCM, PSS
   client: connected (Tls12, Aes256Gcm, X25519, RsaPssSha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
-  server: the client's Finished is right, then the end
+  server: the client's Finished is right, then the alert CloseNotify
 ECDHE-RSA with ChaCha20-Poly1305
   client: connected (Tls12, ChaCha20Poly1305, X25519, RsaPkcs1Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
-  server: the client's Finished is right, then the end
+  server: the client's Finished is right, then the alert CloseNotify
 an Ed25519 server
   client: connected (Tls12, Aes128Gcm, X25519, Ed25519, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
-  server: the client's Finished is right, then the end
+  server: the client's Finished is right, then the alert CloseNotify
 reached by address
   client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
-  server: the client's Finished is right, then the end
+  server: the client's Finished is right, then the alert CloseNotify
 a protocol chosen
   client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol http/1.1, read 21 bytes, then the end: hello from the server
-  server: the client's Finished is right, then the end
+  server: the client's Finished is right, then the alert CloseNotify
 a certificate asked of the client
   client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
-  server: an empty certificate, the client's Finished is right, then the end
+  server: an empty certificate, the client's Finished is right, then the alert CloseNotify
 a byte to each record
   client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
-  server: the client's Finished is right, then the end
+  server: the client's Finished is right, then the alert CloseNotify
 four warnings passed over
   client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
-  server: the client's Finished is right, then the end
+  server: the client's Finished is right, then the alert CloseNotify
 a warning before the hello
   client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
-  server: the client's Finished is right, then the end
+  server: the client's Finished is right, then the alert CloseNotify
 a request to renegotiate
   client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
-  server: the client's Finished is right, refused to renegotiate with a warning, then the end
+  server: the client's Finished is right, refused to renegotiate with a warning, then the alert CloseNotify
 40,000 bytes each way
   client: connected (Tls12, Aes256Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 40021 bytes, then the end
-  server: the client's Finished is right, echoed 40000 bytes, then the end
+  server: the client's Finished is right, echoed 40000 bytes, then the alert CloseNotify
 40,000 bytes each way, ChaCha20-Poly1305
   client: connected (Tls12, ChaCha20Poly1305, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 40021 bytes, then the end
-  server: the client's Finished is right, echoed 40000 bytes, then the end
+  server: the client's Finished is right, echoed 40000 bytes, then the alert CloseNotify
 a key pinned, no roots
   client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 21 bytes, then the end: hello from the server
-  server: the client's Finished is right, then the end
+  server: the client's Finished is right, then the alert CloseNotify
 no extended master secret
   client: refused: this side sent the alert HandshakeFailure
   server: broke the handshake, then the alert HandshakeFailure

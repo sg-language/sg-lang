@@ -1,7 +1,9 @@
-// The client of TLS 1.3 (RFC 8446) and 1.2 (RFC 5246), without its stream: what a `TlsStream` hands bytes to and takes
-// bytes to send from. It reads records, checks every message of the server's handshake as it comes,
-// and keeps the keys and the text read; it sends nothing itself, so the same code serves any stream.
-// Every read of what the server sends is bounded (choice 3372 and the limits of the page of TLS).
+// A side of TLS 1.3 (RFC 8446) and 1.2 (RFC 5246), without its stream: what a `TlsStream` hands bytes to and takes
+// bytes to send from. It reads records, checks every message of the other side's handshake as it
+// comes, and keeps the keys and the text read; it sends nothing itself, so the same code serves any
+// stream. The records, the alerts and what comes after the handshake are the same for both sides;
+// the client's handshake is here, the server's in `server.sg` (choice 3497). Every read of what the
+// other side sends is bounded (choice 3372 and the limits of the page of TLS).
 
 // The steps of the handshake, and after it.
 enum Step : ICopyable, IEquatable {
@@ -19,6 +21,10 @@ enum Step : ICopyable, IEquatable {
     ServerHelloDone
     ServerChangeCipherSpec
     ServerFinished12
+    // A server's side: the client's hello, which waits for the server's options, then the
+    // client's Finished.
+    ClientHello
+    ClientFinished
     Connected
     Closed
     Failed
@@ -46,6 +52,8 @@ const ushort SupportedGroupsExtension = 10
 const ushort SignatureAlgorithmsExtension = 13
 const ushort AlpnExtension = 16
 const ushort ExtendedMasterSecretExtension = 23
+const ushort PreSharedKeyExtension = 41
+const ushort EarlyDataExtension = 42
 const ushort SupportedVersionsExtension = 43
 const ushort CookieExtension = 44
 const ushort KeyShareExtension = 51
@@ -88,9 +96,11 @@ const long KeyUpdatesPerGigabyte = 32
 // section 5.5).
 const ulong RecordsBeforeUpdate = 16777216
 
-// The client's side of a connection of TLS 1.3 or 1.2, between the bytes of the stream and the text.
-struct TlsClient {
+// One side of a connection of TLS 1.3 or 1.2, between the bytes of the stream and the text.
+struct TlsSide {
     Step step
+    // The server's side (choice 3497).
+    bool server
     // TLS 1.2 was chosen; the options asked for 1.3 alone.
     bool legacy
     bool only13
@@ -161,10 +171,17 @@ struct TlsClient {
     // side sends is still read until its own.
     bool sendingClosed
     TlsError? failure
+    // A server's side: the client's hello that waits for the server's options
+    // (`answerHello`), the name the client asked for (SNI), and the client's secret of
+    // application data, taken when its Finished comes.
+    bool helloWaiting
+    List<byte> clientHello
+    string? serverName
+    Secret clientApplication
 
     // A client that reaches `host` and has its first hello waiting to be sent; `InvalidInput`
     // for a name that is neither a name of DNS of ASCII nor an address.
-    Result<TlsClient, TlsError> start(read string host, read TlsClientOptions options) {
+    Result<TlsSide, TlsError> start(read string host, read TlsClientOptions options) {
         string name = host.endsWith(".") ? host[..host.length() - 1].clone() : host.clone()
         bool isAddress = false
         match referenceOf(name) {
@@ -176,9 +193,21 @@ struct TlsClient {
                 return Error(TlsError.Io(IoError.InvalidInput))
             }
         }
-        var client = TlsClient {
-            step = Step.ServerHello, legacy = false, only13 = options.lowest == TlsVersion.Tls13, ecdsaSuite = false,
-            host = lowerAscii(name), hostIsAddress = isAddress,
+        var client = TlsSide.blank(Step.ServerHello, lowerAscii(name))
+        client.only13 = options.lowest == TlsVersion.Tls13
+        client.hostIsAddress = isAddress
+        SecureRandom.fill(ref client.random)
+        SecureRandom.fill(ref client.sessionId)
+        client.newShare(X25519Group)
+        client.hello(options)
+        return Ok(client)
+    }
+
+    // A side that has read and sent nothing, at `step`.
+    TlsSide blank(Step step, string host) {
+        return TlsSide {
+            step = step, server = step == Step.ClientHello, legacy = false, only13 = false, ecdsaSuite = false,
+            host = host, hostIsAddress = false,
             received = List<byte>.repeat(0, RecordHeaderBytes + MostSealedBytes), receivedStart = 0, receivedEnd = 0,
             plain = List<byte>.repeat(0, MostSealedBytes), plainStart = 0, plainEnd = 0,
             out = List<byte>.repeat(0, RecordHeaderBytes + MostSealedBytes), outLength = 0,
@@ -191,13 +220,9 @@ struct TlsClient {
             agreed = Secret.none(), point = List<byte>(), master = Secret.none(), pending = Protection.clear(), serverSignature = Signature.Ed25519, warningAlerts = 0,
             retried = false, cookie = List<byte>(), certificateRequested = false, requestContext = List<byte>(),
             chain = List<Certificate>(), serverKey = null, protocol = null, sentChangeCipherSpec = false, tookChangeCipherSpec = false, checkWanted = false,
-            emptyRecords = 0, bytesRead = 0, keyUpdates = 0, updateAnswered = false, sendingClosed = false, failure = null
+            emptyRecords = 0, bytesRead = 0, keyUpdates = 0, updateAnswered = false, sendingClosed = false, failure = null,
+            helloWaiting = false, clientHello = List<byte>(), serverName = null, clientApplication = Secret.none()
         }
-        SecureRandom.fill(ref client.random)
-        SecureRandom.fill(ref client.sessionId)
-        client.newShare(X25519Group)
-        client.hello(options)
-        return Ok(client)
     }
 
     // A new secret of `group` for the key exchange of the next hello.
@@ -509,9 +534,10 @@ struct TlsClient {
     }
 
     // The alert that ends what this side sends (choice 3463): the connection is still read until
-    // the other side's `CloseNotify`, as TLS 1.3 lets a side do (RFC 8446 section 6.1).
+    // the other side's `CloseNotify`, as TLS 1.3 lets a side do (RFC 8446 section 6.1); after the
+    // other side's, it is sent all the same.
     void closeNotify(ref this) {
-        if this.step == Step.Connected && !this.sendingClosed {
+        if this.connected() && !this.sendingClosed {
             var alert = byte[2] { 1, 0 }
             this.send(RecordAlert, alert)
             this.sendingClosed = true
@@ -575,10 +601,13 @@ struct TlsClient {
         this.failure = TlsError.Io(IoError.InvalidData)
     }
 
+    // The handshake is over: what this side writes is sent until its own `CloseNotify`, also
+    // after the other side's, as TLS 1.3 lets a side do (RFC 8446 section 6.1).
     bool connected(read this) {
-        return this.step == Step.Connected
+        return this.step == Step.Connected || this.step == Step.Closed
     }
 
+    // The other side's `CloseNotify` came: nothing more is read.
     bool closed(read this) {
         return this.step == Step.Closed
     }
@@ -606,7 +635,7 @@ struct TlsClient {
     // connection is given to the program, the same whether it came with the Finished or after it.
     void process(ref this, read TlsClientOptions options) {
         bool handshaking = this.step != Step.Connected
-        while this.step != Step.Failed && this.step != Step.Closed && this.plainStart == this.plainEnd && !this.checkWanted {
+        while this.step != Step.Failed && this.step != Step.Closed && this.plainStart == this.plainEnd && !this.checkWanted && !this.helloWaiting {
             if handshaking && this.step == Step.Connected {
                 return
             }
@@ -651,8 +680,9 @@ struct TlsClient {
                     this.step = Step.ServerFinished12
                     continue
                 }
-                // TLS 1.3: between the hellos and the server's Finished, passed over once.
-                if this.step == Step.Connected || this.tookChangeCipherSpec {
+                // TLS 1.3: between the hellos and the other side's Finished, passed over once; a
+                // server takes it only after the client's first hello.
+                if this.step == Step.Connected || this.tookChangeCipherSpec || (this.step == Step.ClientHello && !this.retried) {
                     this.fail(TlsAlert.UnexpectedMessage)
                     return
                 }
@@ -731,7 +761,7 @@ struct TlsClient {
     // Takes the messages of the handshake that came whole, in turn, until one waits for the
     // system's check.
     void messages(ref this, read TlsClientOptions options) {
-        while this.step != Step.Failed && !this.checkWanted {
+        while this.step != Step.Failed && !this.checkWanted && !this.helloWaiting {
             nint have = this.handshake.length() - this.handshakeAt
             if have < 4 {
                 break
@@ -909,13 +939,30 @@ struct TlsClient {
                 }
                 this.serverFinished12(body)
             }
+            ClientHello => {
+                if kind != ClientHelloMessage {
+                    this.fail(TlsAlert.UnexpectedMessage)
+                    return
+                }
+                // Answered with the server's options, which the stream holds.
+                this.clientHello = List<byte>.withCapacity(message.length())
+                this.clientHello.addAll(message)
+                this.helloWaiting = true
+            }
+            ClientFinished => {
+                if kind != FinishedMessage {
+                    this.fail(TlsAlert.UnexpectedMessage)
+                    return
+                }
+                clientFinished(ref this, message, body)
+            }
             Connected => {
                 if this.legacy {
                     // TLS 1.2 has no ticket not asked for, and no key update.
                     this.fail(TlsAlert.UnexpectedMessage)
                     return
                 }
-                if kind == NewSessionTicketMessage {
+                if kind == NewSessionTicketMessage && !this.server {
                     // Tickets are not kept: SG does not resume (yet). Read as one, and passed over.
                     var wire = Wire.over(body)
                     _ = wire.take(4)

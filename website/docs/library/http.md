@@ -235,6 +235,47 @@ after any task of a group panicked.
 | Field | Default | What it is |
 |---|---|---|
 | `string name` | the address or the path | The listener's name, as `ctx.connection.listener()` gives it |
+| `TlsServerOptions? tls` | `null` | The certificates and protocols of [TLS](./tls.md#the-servers-side): the listener speaks [HTTPS](#https) |
+
+## HTTPS
+
+A listener whose options name `tls` speaks TLS 1.3 before HTTP: each connection's handshake runs in its own task,
+within 10 seconds and cancelled when the server stops, and the time of its head is counted after it. Options with
+no certificate are `InvalidInput` from `listen`. The protocols of ALPN are `http/1.1` when the options name none,
+so a client that offers `h2` alone is refused; a client that speaks HTTP to the port is sent an alert. The
+application reads what was agreed from `ctx.connection.tls()`, and the server ends each connection with its
+`CloseNotify`. Over HTTPS, `compressAnswers` compresses only an answer whose application called
+`allowCompression()` ([compressed answers](#compressed-answers)).
+
+```sg
+struct Hello : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        string said = "plain HTTP"
+        match read ctx.connection.tls() {
+            null => {}
+            var tls => said = $"{tls.version()}, the name {tls.serverName() ?? "none"}".toString()
+        }
+        return await ctx.response.respondAsync(200, "text/plain", $"hello over {said}\n".toString().asBytes())
+    }
+}
+
+async Result<void, IoError> main() {
+    var certificate = match await TlsCertificate.fromPemFilesAsync("chain.pem", "key.pem") {
+        Ok(loaded) => loaded
+        Error(e) => {
+            print($"the certificate: {e}")
+            return Ok()
+        }
+    }
+    var server = HttpServer(Hello {})
+    try server.listen(":8443", ListenOptions { tls = TlsServerOptions { certificates = List<TlsCertificate> { certificate } } })
+    try server.listen(":8080")
+    return await server.runAsync(CancellationToken.None)
+}
+```
+
+Given `chain.pem` and `key.pem` for `localhost`, `curl https://localhost:8443/` reads
+`hello over Tls13, the name localhost`, and `curl http://localhost:8080/` reads `hello over plain HTTP`.
 
 ## `IHttpApplication`
 
@@ -542,6 +583,7 @@ A boundary has 1 to 70 of the characters RFC 2046 gives it, with no space at its
 | `beginAsync(ref this, int status, read string contentType, long? length = null)`, `writeAsync(ref this, read byte[] part)`, `endAsync(ref this)`, `flushAsync(ref this)` | An answer in parts, as `HttpConnection` writes one |
 | `bool hasStarted(read this)` | Whether the answer has begun, so that its status and headers are set |
 | `void closeAfterAnswer(ref this)` | Closes the connection once the request is answered |
+| `void allowCompression(ref this)` | Lets this answer be compressed over HTTPS, before it begins, when `compressAnswers` says so: for an answer that holds no secret beside text the client sent. Over HTTP it changes nothing |
 
 The calls take no token: the limits of the connection and the stop of the server hold them. Once the client has
 gone or a limit has closed the connection they write nothing and give `Cancelled`; a request the stop's time ran out
@@ -553,7 +595,8 @@ With `compressAnswers`, the server compresses an answer for a client whose `acce
 and the application writes it as it would any other. The coding is the one of the greater weight, named or taken by
 `*`, gzip when the two weigh the same; one of weight 0 is not taken. Deflate is zlib's format, as RFC 9110 names it.
 It is off by default, as in ASP.NET Core and nginx: over HTTPS, an answer that holds a secret beside text the client
-sent tells the secret by its size (BREACH).
+sent tells the secret by its size (BREACH). So over [HTTPS](#https) an answer is compressed only once its
+application calls `ctx.response.allowCompression()`, as ASP.NET Core's `EnableForHttps` is off by default.
 
 - **Which answers.** Those of text: a `content-type`, the call's or the application's header, of `text/*`, JSON,
   JavaScript, XML or SVG, or one whose name ends `+json` or `+xml`; of 1 KB or more when the length is known. Not
@@ -568,7 +611,7 @@ sent tells the secret by its size (BREACH).
   past it is a panic, and an answer that ends short is cut, its last chunk not sent. To HTTP/1.0 it goes until the
   connection closes.
 
-```sg
+```sg nocheck
 struct Pages : IHttpApplication {
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
         var page = "<p>the quick brown fox</p>\n".repeat(100)
@@ -591,6 +634,7 @@ async Result<void, IoError> serve(CancellationToken token) {
 | `long id(read this)` | The number of the connection, from 1, in the order the server took them |
 | `read string listener(read this)` | The listener's name; empty for `serveConnectionAsync` |
 | `SocketAddress? remote(read this)`, `SocketAddress? local(read this)` | The addresses of the client and of the server, for TCP; `null` otherwise |
+| `read TlsInfo? tls(read this)` | What TLS agreed on, over [HTTPS](#https): its [`version()`, `cipher()`, `protocol()` and `serverName()`](./tls.md#the-servers-side); `null` over HTTP |
 
 ## `HttpServerCounters`
 
@@ -1135,7 +1179,7 @@ and the last answer, and `answer.url()` says where the answer came from.
   `maxRedirects` is 0.
 - **The fragment.** An address with a fragment keeps it when `location` names none.
 
-```sg
+```sg nocheck
 async Result<void, HttpClientError> moved(Url old, CancellationToken token) {
     var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.PublicOnly })
     var answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, old), token)
@@ -1164,7 +1208,7 @@ whose answer is given as it came, nor when it asks for a `range`, nor for `HEAD`
 - **Broken.** A body that does not open, changed, cut short or followed by more, is `Io(InvalidData)`, at its
   first byte that does not, after those before it; its connection is closed, not given back.
 
-```sg
+```sg nocheck
 async Result<void, HttpClientError> page(Url url, CancellationToken token) {
     var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.PublicOnly })
     var answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, url), token)

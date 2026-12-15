@@ -11,7 +11,8 @@ marked where it stands: TLS 1.2 kept beside 1.3 (proposal 1, choice 3120), how a
 December 2026 with its client ([choices 3372 to 3378](../../decisions/2026-12-12.md#tls-the-client-and-certificates)):
 four pieces, a module of its own, its errors, and certificates; the first piece, certificates and SG's own check,
 is built, and the second, the client of TLS 1.3 and `TlsStream`
-([choices 3379 to 3382](../../decisions/2026-12-12.md#tls-the-client-of-tls-13)), the same day. Each is marked where
+([choices 3379 to 3382](../../decisions/2026-12-12.md#tls-the-client-of-tls-13)), the same day. The server of TLS 1.3
+and the listener of HTTPS were built on 15 December 2026 ([choices 3496 to 3504](../../decisions/2026-12-15.md#tls-the-server-of-tls-13)). Each is marked where
 it stands.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
@@ -105,6 +106,12 @@ roots where it has not.
    `string?`. A ticket is passed over, a key update answered, and the records are each of 16 KB of text at most;
    proposals 6 to 8 come with the server.
 
+   *Built with the server ([choices 3497 and 3501](../../decisions/2026-12-15.md#tls-the-server-of-tls-13)):* `TlsStream.acceptAsync(stream, options, token)`
+   answers a client with the same type; `tls.serverName()` is the name the client asked for, and `tls.info()` a
+   `TlsInfo` of what was agreed, which a request of HTTPS reads as `ctx.connection.tls()`. The listener of part 5
+   takes `ListenOptions.tls`, and the handshake runs in the connection's own task, the time of the head counted after
+   it.
+
 6. **An idle connection holds its keys and no buffer.** A record is read into a block of the pool of
    [part 5](http-server.md#the-memory-of-a-connection) when its bytes come, and the block goes back when the record
    is read; only a record that came in part keeps it. An idle connection of TLS then holds its keys and the state of
@@ -113,6 +120,9 @@ roots where it has not.
 7. **Records sized for latency:** the first records of a connection fit in one packet, so that a browser can read a
    page before its last byte comes, and they grow to 16 KB once 128 KB have gone, as Go sizes them; they fall back
    after a second of quiet, so that the next answer starts as fast.
+
+   *Proposals 6 and 7 go to the tests of performance before the preview ([choice 3503](../../decisions/2026-12-15.md#tls-the-server-of-tls-13)); records are
+   of 16 KB until then.*
 
 8. **The kernel's TLS on Linux.** After the handshake, the keys of AES-GCM and ChaCha20-Poly1305 may be handed to
    the kernel (`TCP_ULP` `tls`), which then seals what is written; a file is then sent by `sendfile` over HTTPS
@@ -126,9 +136,18 @@ roots where it has not.
    ones are read, checked (the key matches, the chain is whole, the name is there) and taken for new handshakes;
    connections already open keep theirs. A pair that does not check is an error in the log and the old pair stays.
 
+   *Built in part ([choice 3498](../../decisions/2026-12-15.md#tls-the-server-of-tls-13)):* `TlsCertificate.fromPemFiles(chain, key)`, its twin that waits
+   `fromPemFilesAsync`, and `TlsCertificate.create(chain, key)` check that the key is that of the first certificate
+   and that the chain reads, else a `TlsError`. Taking them again without stopping comes after the preview.
+
 10. **A certificate for each name:** the server chooses by SNI, an exact name before a wildcard; a name it has none
     for gets the default certificate when one is named, else the handshake ends. `ISigner` of
     [`crypto.md`](crypto.md#signatures-and-key-exchange) signs, so that a key may stay in a key service.
+
+    *Built ([choice 3499](../../decisions/2026-12-15.md#tls-the-server-of-tls-13)):* the exact name, then a wildcard or an address; a name none holds, or no
+    name, gets the first certificate of the list, as Go gives it, so no handshake ends for its name alone. Among
+    the certificates for a name, the first whose key signs by a scheme the client offers. No signer of a program's
+    own until a program asks for one.
 
 11. **Certificates of clients** (mutual TLS): asked for or required by a listener, checked against the roots the
     program names, never the system's. The certificate checked is given to the request as part of its connection,
@@ -217,6 +236,10 @@ roots where it has not.
     ([3379 to 3382](../../decisions/2026-12-12.md#tls-the-client-of-tls-13)):* all but the handshakes at once,
     which are a server's; the time is 10 s when the token given cannot be cancelled.
 
+    *Built on the server's side ([choices 3500 and 3501](../../decisions/2026-12-15.md#tls-the-server-of-tls-13)):* the same limits, the client's hello whole
+    within 64 KB; a listener of HTTPS gives each handshake 10 s, cancelled with the connection. No limit of
+    handshakes at once yet: it is measured before the preview.
+
 ## Errors
 
 18. **`TlsError`:** the alert sent or received (its name from RFC 8446), and for a certificate, why it was refused
@@ -276,6 +299,10 @@ what a program reads of a connection, built the same day
 ([choices 3383 to 3387](../../decisions/2026-12-12.md#tls-the-client-of-tls-12-and-bogo)); (d) the system's check,
 the roots of Linux and `Roots.mozilla()`, with the test's root in the system's trust on GitHub's macOS and Windows
 each week, built the same day ([choices 3388 to 3391](../../decisions/2026-12-12.md#tls-the-systems-check-and-mozillas-roots)).*
+
+*The server's side in two pull requests ([choice 3496](../../decisions/2026-12-15.md#tls-the-server-of-tls-13)): slice 2, the server of TLS 1.3 and the
+listener of HTTPS, held to a client the test plays, to the client of `std`, and each week to Go, `openssl s_client`
+and curl, built on 15 December 2026; then the server's side of TLS 1.2 and BoGo as a server.*
 
 1. **The client of TLS 1.3,** SG's check with given roots, against servers of OpenSSL and Go.
 2. **The server of TLS 1.3,** certificates from files, SNI, ALPN, the limits; the listener of part 5 speaks HTTPS.

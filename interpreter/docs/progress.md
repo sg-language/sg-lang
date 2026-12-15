@@ -1408,3 +1408,13 @@ which take bytes a piece at a time and give them back; what Go's `compress/gzip`
 by the weights of `accept-encoding`, an answer of text of 1 KB or more, whole at once or in chunks as it is written,
 `flushAsync` sending all compressed so far, with `vary: accept-encoding`; off by default, for BREACH over HTTPS.
 Go's `net/http` opens what it sends, interpreted and built.
+
+The server of TLS 1.3 is built, the first of the server's two pull requests ([choices 3496 to
+3504](../../design/decisions/2026-12-15.md#tls-the-server-of-tls-13)): `TlsStream.acceptAsync` answers a client with
+the same `TlsStream`, its certificate, a `TlsCertificate` whose key was checked when it was loaded, chosen by the name
+the client asks for, exact before a wildcard and the first for a name none holds; the client's hello is held to
+RFC 8446, and a client that sends no share of a group the server takes is asked to try again. `ListenOptions.tls`
+makes a listener of `HttpServer` one of HTTPS: `ctx.connection.tls()` says what was agreed, `http/1.1` is offered by
+ALPN, and over HTTPS an answer is compressed only once the application allows it. A side writes on after the other's
+`CloseNotify` and sends its own. Go, `openssl s_client` and curl reach the server each week, and the fuzzer
+`tlsserver` gives it any hello.
