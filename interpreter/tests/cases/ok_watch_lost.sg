@@ -2,8 +2,8 @@
 // are dropped, and one `Lost` of the folder says so, after which the program lists it again. The
 // changes after that come as before. The same change twice in a row before it is taken is one.
 //
-// What is dropped may be any change, a mark the program waits for too, so after a `Lost` the
-// program makes a new mark and waits for that. No wait counts on how soon the system tells a
+// What is dropped may be any change, one the program waits for too, so a `Lost` ends every wait
+// that a listing can answer. No wait counts on how soon the system tells a
 // change (FSEvents on a busy machine tells them seconds late), nor on the order in which it tells
 // changes of different names (FSEvents on a busy machine does not keep it, and may say it dropped
 // some after it told what came later); every wait has a limit of a minute
@@ -32,35 +32,25 @@ async Result<bool, IoError> waitFor(ref DirectoryWatcher watcher, read string pa
     }
 }
 
-// Reads until every one of the `names` folders `d0`, `d1`, ... was told as made, or a `Lost` came
-// and the mark made after the last `Lost` was told: the mark alone does not say that what was
-// made before it came, since macOS under load tells a folder made after thousands of others
-// before most of them, and says it dropped some after that too. Gives how many changes came, how many were `Lost`, how many
-// of the names were told, and whether the end came within a minute (a limit against a hang).
-async Result<int[4], IoError> drain(ref DirectoryWatcher watcher, read string root, int names) {
+// Reads until every one of the `names` folders `d0`, `d1`, ... was told as made, or a `Lost` came:
+// either says that none was dropped unsaid. Nothing more is waited for after a `Lost`: on a busy
+// macOS FSEvents says it dropped some again and again, about every 20 seconds for a minute or
+// more, and each time the watcher learns the folder again, so what the program made in it between
+// two of them is told only by the later `Lost`. Gives how many changes came, how many were `Lost`,
+// how many of the names were told, and whether the end came within a minute (a limit against a hang).
+async Result<int[4], IoError> drain(ref DirectoryWatcher watcher, int names) {
     var counts = int[4]
-    var marks = 0
-    var mark = ""
-    var marked = false
     var soon = CancellationSource.after(60000)
     while true {
         match await watcher.nextAsync(soon.token()) {
             Ok(change) => {
-                if marks > 0 && change == FileChange.Created(mark.clone()) {
-                    marked = true
-                } else {
-                    counts[0] += 1
-                    if change is Lost(_) {
-                        counts[1] += 1
-                        marked = false
-                        mark = Path.join(root, $"mark{marks}".toString())
-                        try await Directory.createAsync(mark)
-                        marks += 1
-                    } else if change is Created(_) {
-                        counts[2] += 1
-                    }
+                counts[0] += 1
+                if change is Lost(_) {
+                    counts[1] += 1
+                } else if change is Created(_) {
+                    counts[2] += 1
                 }
-                if counts[2] >= names || (counts[1] > 0 && marked) {
+                if counts[2] >= names || counts[1] > 0 {
                     counts[3] = 1
                     return Ok(counts)
                 }
@@ -79,20 +69,19 @@ async Result<void, IoError> main() {
         try await Directory.createAsync(Path.join(root, $"d{i}".toString()))
     }
     await Task.delay(1000)
-    var counts = try await drain(ref watcher, root, 20000)
+    var counts = try await drain(ref watcher, 20000)
     // Every name was told, or a `Lost` said some were not: none is dropped unsaid. Which of the two
     // is the system's: on a quiet machine the 16384 kept and a `Lost`, on a busy one macOS tells
-    // them slowly, every one or with a `Lost` of its own. What came is not more than every name,
-    // every mark and every `Lost`.
-    var told = counts[3] == 1 && counts[0] <= 20000 + 2 * counts[1]
+    // them slowly, every one or with a `Lost` of its own. What came is not more than every name
+    // and the `Lost`.
+    var told = counts[3] == 1 && counts[0] <= 20000 + counts[1]
     print($"every name told or a Lost: {told}")
     if !told {
         // What the system did, for whoever reads a run that failed.
         print($"  came {counts[0]}, of them Lost {counts[1]}, names {counts[2]}, the end {counts[3] == 1}")
     }
     var listed = try await Directory.listAsync(root)
-    // A mark was made after each `Lost`.
-    print($"listed again: {listed.length() - counts[1]}")
+    print($"listed again: {listed.length()}")
 
     // After it, changes come again.
     try await Directory.createAsync(Path.join(root, "later"))
@@ -101,7 +90,9 @@ async Result<void, IoError> main() {
 
     // Written many times before it is taken: one change, or a few as the system gathers them (or
     // none but a `Lost`, where the system dropped them; or none but the file made, where macOS
-    // told its making after `w-made` and gathered the writes into it).
+    // told its making after `w-made` and gathered the writes into it). `w-end`, made after the
+    // writes, may come before them (a busy macOS keeps no order between names), so the reading
+    // goes on until both the end and one of these came.
     try await File.writeTextAsync(Path.join(root, "w.txt"), "")
     try await Directory.createAsync(Path.join(root, "w-made"))
     var made = try await waitFor(ref watcher, Path.join(root, "w-made"))
@@ -121,7 +112,7 @@ async Result<void, IoError> main() {
     var madeLate = false
     var fileMade = FileChange.Created(Path.join(root, "w.txt"))
     var soon = CancellationSource.after(60000)
-    while !ended {
+    while !(ended && (changes >= 1 || lostWrites || madeLate)) {
         match await watcher.nextAsync(soon.token()) {
             Ok(change) => {
                 if change is Lost(_) {
