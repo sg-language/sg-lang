@@ -6,8 +6,9 @@
 // The application sees what TLS agreed on (`ctx.connection.tls()`: the version, `http/1.1` chosen
 // when the listener names no protocol, the name asked for) and `null` over HTTP; over HTTPS an
 // answer is compressed only once the application allows it, over HTTP as the options say; a
-// client that offers `h2` alone is refused; a client of plain HTTP on the port of HTTPS hears an
-// alert, and the server goes on; options with no certificate are refused at `listen`.
+// client that offers `h2` alone is given HTTP/2, which a listener of TLS speaks by default; a
+// client of plain HTTP on the port of HTTPS hears an alert, and the server goes on; options with
+// no certificate are refused at `listen`.
 
 struct Shop : IHttpApplication {
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
@@ -112,8 +113,9 @@ async Result<string, IoError> h2Alone(int port, read string root) {
     var roots = Roots.fromPem(root) ?? panic("the roots")
     match await TlsStream.connectAsync(tcp, "server.example.com", TlsClientOptions { roots = roots, protocols = List<string> { "h2" } }) {
         Ok(tls) => {
+            var said = $"taken, protocol {tls.protocol() ?? "none"}".toString()
             try await tls.closeAsync()
-            return Ok("taken")
+            return Ok(said)
         }
         Error(e) => return Ok($"refused: {e}".toString())
     }

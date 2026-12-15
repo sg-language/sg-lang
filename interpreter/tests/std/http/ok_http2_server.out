@@ -1,0 +1,33 @@
+by prior knowledge: settings 3=100 4=786432 5=16384 6=32768
+  1: 200 HTTP/2.0 GET /hi
+two streams at once:
+  3: 200 echo:the first body
+  5: 200 echo:the second body
+trailers asked for:
+  7: 200 trailers supported: true, trailers
+within the window: 65535 bytes, then nothing
+once the window opened: 100000 bytes, ended true
+rapid reset: GOAWAY ENHANCE_YOUR_CALM, then closed
+CONTINUATION without end: GOAWAY ENHANCE_YOUR_CALM, then closed
+PING after PING: GOAWAY ENHANCE_YOUR_CALM, then closed
+DATA on a stream of the server's: GOAWAY PROTOCOL_ERROR, then closed
+then, counted:
+  1: 200 abusive 3
+HTTP/1.1 on both: HTTP/1.1 200 OK, HTTP/1.1 GET /hi
+HTTP/2 on both:
+  1: 200 HTTP/2.0 GET /hi
+over TLS, ALPN chose h2
+  1: 200 echo:over TLS
+abusive connections: 3
+a window that never opens:
+  1: 200 reset INTERNAL_ERROR
+  after 300 ms at least: true
+a stop:
+the slow request came
+  GOAWAY, last stream 2147483647, NO_ERROR
+  PING, answered
+  GOAWAY, last stream 1, NO_ERROR
+  1: 200
+  1: slow, answered
+  closed
+stopped

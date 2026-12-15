@@ -1,0 +1,235 @@
+// The server of HTTP/2 of `std.http`'s `HttpServer` fuzzed compiled (choices 3509 to 3518), through
+// a stream in memory that `serveConnectionAsync` serves: the input after its first byte is what a
+// client sends, the preface and its frames, until the input ends. A connection ends, never with a
+// panic, and what the server sends is whole frames: the first its `SETTINGS`, each of the length its
+// head says, `SETTINGS`, `PING` and `GOAWAY` on stream 0, `HEADERS` and `DATA` on a stream the
+// client may open (odd), `RST_STREAM` on one that is not 0. Each read of the stream lets the tasks
+// of the streams run first, so that requests are answered before the input ends. The first byte
+// chooses how:
+//   bit 0      the default limits, or limits small enough to be reached (2 streams, windows of
+//              64 KB and 16 bytes, heads of 1 KB)
+//   bits 1-2   the most a read of the stream gives: all there is room for, 1, 9 or 64 bytes
+//   bits 3-4   how a body is read: by 4096 bytes, by 1 byte, whole as a form, or not at all
+//   bit 5      an answer of 20 bytes, or of 100,000 (past the client's first window)
+//   bit 6      trailers after the answer
+//   bit 7      HTTP/2 alone, or HTTP/1.1 beside it, told apart by the first bytes (what is
+//              sent is held to the frames only when the input starts with the preface)
+
+extern {
+    void sgFuzzInput(raw byte target)
+}
+
+// The client's side of the connection: the input, a read giving `step` bytes at most after the
+// other tasks had a turn, and an end when it ends; what the server writes is kept, up to 1 MB.
+struct Given : IStream {
+    List<byte> input
+    nint at
+    nint step
+    List<byte> written
+    bool cut
+    bool frames
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = buffer.length().min(this.step).min(this.input.length() - this.at)
+        buffer[0..count].copyFrom(this.input[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        // The streams answer before the connection reads on, and before it reads its end.
+        nint turns = 1
+        if this.at == this.input.length() {
+            turns = 8
+        }
+        for _ in 0..turns {
+            await Task.delay(0)
+        }
+        return this.readBytes(ref buffer)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        return this.wrote(bytes)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return this.wrote(bytes)
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            try this.wrote(piece)
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return this.writePieces(pieces)
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        if this.frames {
+            checkFrames(this.written[..], this.cut)
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return this.close()
+    }
+
+    Result<void, IoError> wrote(ref this, read byte[] bytes) {
+        if this.written.length() + bytes.length() > 1048576 {
+            this.cut = true
+            return Error(IoError.ConnectionReset)
+        }
+        this.written.addAll(bytes)
+        return Ok()
+    }
+}
+
+// The kinds of frames.
+const byte Data = 0
+const byte Headers = 1
+const byte Reset = 3
+const byte Settings = 4
+const byte Ping = 6
+const byte GoAway = 7
+
+// What the server sent is whole frames, each where its kind may be; a connection whose write
+// failed may end within one.
+void checkFrames(read byte[] sent, bool cut) {
+    nint at = 0
+    nint count = 0
+    while at < sent.length() {
+        if sent.length() - at < 9 {
+            if cut {
+                return
+            }
+            panic($"{sent.length() - at} bytes after the last whole frame")
+        }
+        nint length = ((nint)sent[at] << 16) | ((nint)sent[at + 1] << 8) | (nint)sent[at + 2]
+        var kind = sent[at + 3]
+        uint id = (((uint)sent[at + 5] & 0x7f) << 24) | ((uint)sent[at + 6] << 16) | ((uint)sent[at + 7] << 8) | (uint)sent[at + 8]
+        if at + 9 + length > sent.length() {
+            if cut {
+                return
+            }
+            panic($"a frame of {length} bytes cut short")
+        }
+        if count == 0 && kind != Settings {
+            panic($"the first frame is of kind {kind}, not SETTINGS")
+        }
+        if (kind == Settings || kind == Ping || kind == GoAway) && id != 0 {
+            panic($"a frame of kind {kind} on stream {id}")
+        }
+        if (kind == Data || kind == Headers) && (id & 1) == 0 {
+            panic($"a frame of kind {kind} on stream {id}")
+        }
+        // A stream error may be on any stream the client named: a `PRIORITY` of the wrong length
+        // on one of the server's.
+        if kind == Reset && id == 0 {
+            panic("a RST_STREAM on stream 0")
+        }
+        if kind == Ping && length != 8 {
+            panic($"a PING of {length} bytes")
+        }
+        if kind == Reset && length != 4 {
+            panic($"a RST_STREAM of {length} bytes")
+        }
+        at += 9 + length
+        count += 1
+    }
+}
+
+struct Site : IHttpApplication {
+    int reading
+    bool big
+    bool trailers
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        _ = ctx.request.majorVersion()
+        _ = ctx.request.method()
+        _ = ctx.request.path()
+        _ = ctx.request.header("content-type")
+        if this.reading == 2 {
+            _ = try await ctx.request.receiveFormAsync()
+        } else if this.reading < 2 {
+            var reader = ctx.request.bodyReader()
+            var buffer = byte[4096](0)
+            nint most = 4096
+            if this.reading == 1 {
+                most = 1
+            }
+            while true {
+                var n = try await reader.readBytesAsync(ref buffer[0..most])
+                if n == 0 {
+                    break
+                }
+            }
+        }
+        if this.trailers {
+            _ = ctx.response.trailers.set("grpc-status", "0")
+        }
+        nint size = 20
+        if this.big {
+            size = 100000
+        }
+        var answer = List<byte>.repeat('x', size)
+        try await ctx.response.beginAsync(200, "text/plain")
+        try await ctx.response.writeAsync(answer[..])
+        return await ctx.response.endAsync()
+    }
+}
+
+const nint[4] Steps = { 0, 1, 9, 64 }
+
+export int sgFuzz(nint length) {
+    if length == 0 {
+        return 0
+    }
+    var bytes = List<byte>.repeat(0, length)
+    unsafe sgFuzzInput(bytes.pointer())
+    var how = bytes[0]
+    var connection = HttpOptions { headTimeout = 2000, idleTimeout = 2000 }
+    if (how & 1) == 1 {
+        connection = HttpOptions {
+            headTimeout = 2000, idleTimeout = 2000, maxHeadBytes = 1024, maxHeaders = 8, maxBodyBytes = 4096,
+            http2 = Http2Options { maxStreams = 2, connectionWindow = 65535, streamWindow = 16 }
+        }
+    }
+    var step = Steps[(nint)((how >> 1) & 3)]
+    if step == 0 {
+        step = length
+    }
+    var protocols = HttpProtocols.Http2
+    if (how & 128) != 0 {
+        protocols = HttpProtocols.Http1 | HttpProtocols.Http2
+    }
+    var frames = protocols == HttpProtocols.Http2 || (length > 15 && bytes[1..15] == "PRI * HTTP/2.0".asBytes())
+    var stream = Given { input = bytes, at = 1, step = step, written = List<byte>(), cut = false, frames = frames }
+    var app = Site { reading = (int)((how >> 3) & 3), big = (how & 32) != 0, trailers = (how & 64) != 0 }
+    serve(app, stream, connection, protocols).wait()
+    return 0
+}
+
+async void serve(Site app, Given stream, HttpOptions connection, HttpProtocols protocols) {
+    var server = HttpServer(app, HttpServerOptions { connection = connection, stopOnSignals = false })
+    await server.serveConnectionAsync(stream, protocols)
+}

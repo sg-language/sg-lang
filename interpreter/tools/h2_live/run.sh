@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# The server of HTTP/2 of `std.http` (choices 3509 to 3518) against the clients of others on this
+# machine, interpreted and built: Go's net/http (`client.go`) by prior knowledge and over TLS, curl
+# by prior knowledge, over TLS and asking to upgrade (which the server does not, answering in
+# HTTP/1.1), nghttp, h2load with 10 connections of 10 streams each, and h2spec on the listener of
+# HTTP/2 alone and over TLS. The output is compared with what it should be; any other ends the run
+# with 1.
+#   bash tools/h2_live/run.sh [sg]
+# from interpreter/, with `sg` built (target/release/sg by default), Go 1.24 or later, OpenSSL 3,
+# curl with HTTP/2, nghttp2's nghttp and h2load, and h2spec.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+sg=$(cd "$(dirname "${1:-target/release/sg}")" && pwd)/$(basename "${1:-target/release/sg}")
+work=$(mktemp -d)
+pids=()
+within() {
+  local seconds=$1; shift
+  perl -e 'alarm shift @ARGV; exec @ARGV or die "cannot run $ARGV[0]: $!\n"' "$seconds" "$@"
+}
+trap 'kill "${pids[@]}" 2>/dev/null || true; rm -rf "$work"' EXIT
+cd "$work"
+
+# A root of P-256 and a server for localhost and 127.0.0.1 under it.
+cat > ext.cnf <<'CNF'
+[ca]
+basicConstraints=critical,CA:TRUE
+keyUsage=critical,keyCertSign,cRLSign
+[server]
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:localhost,IP:127.0.0.1
+CNF
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out root.key 2>/dev/null
+openssl req -x509 -new -key root.key -subj "/CN=sg-lang h2 test root" -days 2 -config ext.cnf -extensions ca -out root.pem 2>/dev/null
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out server.key 2>/dev/null
+openssl req -new -key server.key -subj "/CN=server" -config ext.cnf -out server.csr 2>/dev/null
+openssl x509 -req -in server.csr -CA root.pem -CAkey root.key -set_serial 12 -days 2 -extfile ext.cnf -extensions server -out server.pem 2>/dev/null
+
+cp "$here/server.sg" "$here/client.go" "$here/go.mod" .
+"$sg" build --release server.sg -o server-built >/dev/null
+go build -o client . 2>&1
+
+expected_go='prior knowledge, HTTP/2 alone:
+  who: HTTP/2.0, HTTP/2.0 GET /who
+  echo of 1,000,000 bytes: true
+  big: 3000000 bytes
+  trailers: "part\n", grpc-status "0"
+  50 at once: 50 answered
+prior knowledge, both:
+  who: HTTP/2.0, HTTP/2.0 GET /who
+  echo of 1,000,000 bytes: true
+  big: 3000000 bytes
+  trailers: "part\n", grpc-status "0"
+  50 at once: 50 answered
+TLS with ALPN:
+  who: HTTP/2.0, HTTP/2.0 GET /who
+  echo of 1,000,000 bytes: true
+  big: 3000000 bytes
+  trailers: "part\n", grpc-status "0"
+  50 at once: 50 answered'
+
+failed=0
+check() {
+  local what=$1 expected=$2 got=$3
+  if [ "$got" = "$expected" ]; then
+    echo "ok    $what"
+  else
+    echo "FAIL  $what:"
+    diff <(echo "$expected") <(echo "$got") || true
+    failed=1
+  fi
+}
+
+for how in interpreted built; do
+  port=$((20000 + RANDOM % 20000))
+  if [ $how = interpreted ]; then
+    "$sg" server.sg "$port" server.pem server.key > server.log 2>&1 &
+  else
+    ./server-built "$port" server.pem server.key > server.log 2>&1 &
+  fi
+  server_pid=$!
+  pids+=($server_pid)
+  for _ in $(seq 100); do grep -q ready server.log 2>/dev/null && break; sleep 0.1; done
+  plain=http://127.0.0.1:$port
+  alone=http://127.0.0.1:$((port + 1))
+  secure=https://localhost:$((port + 2))
+
+  check "Go's net/http ($how)" "$expected_go" "$(within 120 ./client "$port" root.pem 2>&1 || true)"
+  nl=$'\n'
+  check "curl by prior knowledge ($how)" "HTTP/2.0 GET /who${nl}2" \
+    "$(within 30 curl -sS --http2-prior-knowledge -w '\n%{http_version}' "$alone/who" 2>&1 || true)"
+  check "curl over TLS ($how)" "HTTP/2.0 POST /who${nl}2" \
+    "$(within 30 curl -sS --http2 --cacert root.pem -d x -w '\n%{http_version}' "$secure/who" 2>&1 || true)"
+  check "curl asking to upgrade ($how)" "HTTP/1.1 GET /who${nl}1.1" \
+    "$(within 30 curl -sS --http2 -w '\n%{http_version}' "$plain/who" 2>&1 || true)"
+  check "nghttp ($how)" "HTTP/2.0 GET /who" "$(within 30 nghttp "$alone/who" 2>&1 || true)"
+  load=$(within 120 h2load -n 2000 -c 10 -m 10 "$alone/who" 2>&1 || true)
+  check "h2load, 2000 requests ($how)" "requests: 2000 total, 2000 started, 2000 done, 2000 succeeded, 0 failed, 0 errored, 0 timeout" \
+    "$(grep '^requests:' <<<"$load")"
+  for listener in alone tls; do
+    if [ $listener = alone ]; then
+      spec=$(within 300 h2spec -h 127.0.0.1 -p $((port + 1)) -o 3 2>&1 | tr -d "\\000" || true)
+    else
+      spec=$(within 300 h2spec -h 127.0.0.1 -p $((port + 2)) -t -k -o 3 2>&1 | tr -d "\\000" || true)
+    fi
+    summary=$(grep -E '^[0-9]+ tests, ' <<<"$spec" | tail -1)
+    check "h2spec, $listener ($how)" "146 tests, 146 passed, 0 skipped, 0 failed" "$summary"
+    if [ "$summary" != "146 tests, 146 passed, 0 skipped, 0 failed" ]; then
+      awk '/^Failures:/{f=1} f' <<<"$spec" | head -40
+    fi
+  done
+
+  kill -TERM "$server_pid"
+  if within 15 bash -c "while kill -0 $server_pid 2>/dev/null; do sleep 0.1; done"; then
+    echo "ok    stopped by SIGTERM ($how)"
+  else
+    echo "FAIL  not stopped by SIGTERM ($how)"
+    failed=1
+  fi
+  if grep -qE 'panic|error' server.log; then
+    echo "FAIL  the server's output ($how):"
+    cat server.log
+    failed=1
+  fi
+done
+exit $failed

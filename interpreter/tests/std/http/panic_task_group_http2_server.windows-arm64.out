@@ -1,0 +1,8 @@
+panic: the application broke
+  --> http/panic_task_group_http2_server.sg:10:13
+ 10 |             panic("the application broke")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `httpServe<Fragile>` started here:
+  --> <built-in>/std/http/http2.sg:1600:17
+ 1600 |     serving.add(httpServe(share core, HttpStream { inner = new pipe }, info, aborted, true))
+      |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

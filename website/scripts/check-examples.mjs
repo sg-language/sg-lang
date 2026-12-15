@@ -3,8 +3,9 @@
 // run and end with code 0, and a ```text block after it, before the next code, is what it prints.
 // ```sg error must be refused by the checker, and ```sg panic must stop when it runs (a panic, or a
 // `main` that ends with an error); for both the ```text after it is how the output starts. ```sg test runs
-// its tests (`sg test`). ```sg nocheck is not run: a part of a program, or one that needs files beside it
-// (modules, a C file); keep those few. The program is written as `example.sg` in a folder of its own,
+// its tests (`sg test`). ```sg nocheck is not run: a part of a program, one that needs files beside it
+// (modules, a C file), or a server that serves until it is stopped; keep those few. A program that
+// does not end within two minutes fails. The program is written as `example.sg` in a folder of its own,
 // so the messages name that file. A program names the types of `std` (`Json`, `Regex`) with no line, as any
 // program does. The root README of the repository is held to the same rules. `plain/check.mjs`
 // runs the pages of the words and the front page. `SG` names the sg program (../interpreter/target/release/sg by default).
@@ -24,10 +25,17 @@ function pages(folder) {
   });
 }
 
+// A program that does not end within two minutes fails, so that one that serves for ever (a server
+// with no stop) does not hold the whole check.
+const most = 120000;
+
 function run(args) {
   try {
-    return { code: 0, text: execFileSync(sg, args, { cwd: work, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) };
+    return { code: 0, text: execFileSync(sg, args, { cwd: work, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: most, killSignal: 'SIGKILL' }) };
   } catch (error) {
+    if (error.code === 'ETIMEDOUT' || error.signal === 'SIGKILL') {
+      return { code: 1, text: `did not end within ${most / 1000} s: mark it \`sg nocheck\` or give it an end\n` };
+    }
     return { code: error.status ?? 1, text: `${error.stdout ?? ''}${error.stderr ?? ''}` };
   }
 }

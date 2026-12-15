@@ -183,10 +183,11 @@ not found
 | `Result<void, IoError> listenUnix(read this, read string path, ListenOptions options = ListenOptions {})` | Listens at a path of the machine |
 | `List<int> ports(read this)` | The ports it listens at for TCP, in the order of `listen`: the one the system chose for port 0 |
 | `async Result<void, IoError> runAsync(read this, read CancellationToken token)` | Serves until the token is cancelled, or a signal comes, then stops; a second call is a panic |
-| `async void serveConnectionAsync<S>(read this, S stream)`, `where S : IStream` | Serves a connection the program took itself, a stream in memory or a socket of a kind SG does not have, with the limits and the stop of the server's own; ends when the connection ends. It is not counted against `maxConnections` |
+| `async void serveConnectionAsync<S>(read this, S stream, HttpProtocols protocols = HttpProtocols.Http1)`, `where S : IStream` | Serves a connection the program took itself, a stream in memory or a socket of a kind SG does not have, with the limits and the stop of the server's own, in the versions of HTTP `protocols` names, as a listener without TLS takes them; ends when the connection ends. It is not counted against `maxConnections` |
 | `long connectionLimit(read this)` | How many connections the listeners keep open at once |
 | `long refusedConnections(read this)` | How many connections were closed as they came, the limit reached |
 | `long abortedRequests(read this)` | How many requests were left unanswered because their client went |
+| `long abusiveConnections(read this)` | How many connections of [HTTP/2](#http2) a bound against an attack ended |
 
 The listeners keep as many connections open at once as the process may open files, less 64 for its own files,
 its log and its connections to databases: the server raises the soft limit of open files to the hard one when it is
@@ -236,13 +237,16 @@ after any task of a group panicked.
 |---|---|---|
 | `string name` | the address or the path | The listener's name, as `ctx.connection.listener()` gives it |
 | `TlsServerOptions? tls` | `null` | The certificates and protocols of [TLS](./tls.md#the-servers-side): the listener speaks [HTTPS](#https) |
+| `HttpProtocols? protocols` | `null` | The versions of HTTP the listener speaks: `null` for both over TLS, chosen by ALPN, and HTTP/1.1 alone without it ([HTTP/2](#http2)) |
 
 ## HTTPS
 
 A listener whose options name `tls` speaks TLS 1.3, or 1.2 as its `lowest` allows, before HTTP: each connection's handshake runs in its own task,
 within 10 seconds and cancelled when the server stops, and the time of its head is counted after it. Options with
-no certificate are `InvalidInput` from `listen`. The protocols of ALPN are `http/1.1` when the options name none,
-so a client that offers `h2` alone is refused; a client that speaks HTTP to the port is sent an alert. The
+no certificate are `InvalidInput` from `listen`. The protocols of ALPN are those `protocols` allows when the options name none, `h2` before
+`http/1.1`, so that a client that offers both speaks [HTTP/2](#http2); a client that offers protocols and none of
+them is refused, and options that name a protocol of HTTP `protocols` leaves out are `InvalidInput` from `listen`. A
+client that speaks HTTP to the port is sent an alert. The
 application reads what was agreed from `ctx.connection.tls()`, and the server ends each connection with its
 `CloseNotify`. Over HTTPS, `compressAnswers` compresses only an answer whose application called
 `allowCompression()` ([compressed answers](#compressed-answers)).
@@ -277,6 +281,60 @@ async Result<void, IoError> main() {
 Given `chain.pem` and `key.pem` for `localhost`, `curl https://localhost:8443/` reads
 `hello over Tls13, the name localhost`, and `curl http://localhost:8080/` reads `hello over plain HTTP`.
 
+## HTTP/2
+
+A listener over HTTPS speaks HTTP/2 as well as HTTP/1.1: TLS offers `h2` first, and the client chooses. Without TLS
+it speaks HTTP/1.1 unless `ListenOptions.protocols` says otherwise: `HttpProtocols.Http2` alone speaks HTTP/2 to a
+client that knows it does (by prior knowledge, as gRPC without TLS and `curl --http2-prior-knowledge` do), and
+`Http1 | Http2` tells the two apart by the 24 bytes a client of HTTP/2 sends first. A request to upgrade
+(`Upgrade: h2c`, which RFC 9113 retired) is answered in HTTP/1.1.
+
+```sg nocheck
+struct Hello : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var said = $"hello over HTTP/{ctx.request.majorVersion()}\n".toString()
+        return await ctx.response.respondAsync(200, "text/plain", said.asBytes())
+    }
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Hello {})
+    // HTTP/1.1 and HTTP/2, told apart by the first bytes.
+    try server.listen(":8080", ListenOptions { protocols = HttpProtocols.Http1 | HttpProtocols.Http2 })
+    // HTTP/2 alone, by prior knowledge.
+    try server.listen(":8081", ListenOptions { protocols = HttpProtocols.Http2 })
+    return await server.runAsync(CancellationToken.None)
+}
+```
+
+`curl --http2-prior-knowledge http://localhost:8080/` reads `hello over HTTP/2`, and `curl http://localhost:8080/`
+reads `hello over HTTP/1`; port 8081 answers the first and not the second.
+
+The application is the one of HTTP/1.1: each stream is a request, served as a task of its own with its own
+`HttpContext`, and its limits, its forms, compression, its errors and its panics go as they go over HTTP/1.1. The
+streams of a connection are answered at once, those with something to write taking turns: there is no order of
+priority, and the header `priority` and the frame `PRIORITY` are read and passed over. A body comes within windows
+that follow the reading: a connection may send `connectionWindow` bytes the program has not read, a stream
+`streamWindow`, and each is opened again as the program reads. An answer is sent no faster than the client's
+windows let it; one whose window stays shut is held to `minAnswerRate`, then its stream is reset.
+
+`ctx.response.trailers` go after the body of any answer over HTTP/2, as gRPC sends its status; over HTTP/1.1 only
+in an answer in chunks to a request that said `te: trailers`. `ctx.response.supportsTrailers()` tells which.
+
+Each bound against what an attacker sends ends the connection with `ENHANCE_YOUR_CALM`, and is counted in
+`ctx.server.abusiveConnections()`; the bounds are fixed, the sizes in [`Http2Options`](#http2options):
+
+| Attack | Bound |
+|---|---|
+| Streams at once | `maxStreams`; more are refused (`REFUSED_STREAM`), and a stream reset counts until its request ends |
+| Streams opened and reset (Rapid Reset) | More resets in 10 s than `maxStreams` and 2 for each answer sent whole |
+| Headers continued without end (`CONTINUATION`) | `maxHeadBytes` and 1 KB, checked at each frame; the headers decoded are held to `maxHeadBytes` and `maxHeaders` |
+| Frames that bring no request (`PING`, `SETTINGS`, `WINDOW_UPDATE`, empty `DATA`, `PRIORITY`) | More than 1,000 in 10 s, and more than the requests |
+
+When the server stops it sends a `GOAWAY` that takes no new stream and a `PING` behind it, then, once the `PING`
+comes back or a second has passed, a `GOAWAY` that names the last stream it answers; the streams up to it are
+answered within `shutdownTimeout`. A connection with no stream open is closed after `idleTimeout`.
+
 ## `IHttpApplication`
 
 `public interface IHttpApplication : ISendable { async Result<void, IoError> handleAsync(read this, ref HttpContext
@@ -303,6 +361,7 @@ As [`HttpRequest`](#httprequest): `method()`, `target()`, `host()`, `minorVersio
 
 | Signature | What it does |
 |---|---|
+| `int majorVersion(read this)` | 2 for a stream of [HTTP/2](#http2), 1 otherwise; `minorVersion()` is 0 over HTTP/2 |
 | `read string path(read this)` | The path, its escapes decoded but `%2F`, which stays, so that a decoded `/` never makes two segments of one; as written when it decodes to what is not UTF-8; `/` for a whole URL with no path, empty for `*` |
 | `string? query(read this, read string name)` | The value of the first `name=value` of the query with that name, both decoded, `+` a space; `null` when there is none |
 | `HttpBodyReader bodyReader(ref this)` | The body as a stream, lent from the request, of any length up to its limit: the one way a body is read, as in Kestrel. A program that wants the whole body reads it into a list of its own |
@@ -583,6 +642,8 @@ A boundary has 1 to 70 of the characters RFC 2046 gives it, with no space at its
 | `beginAsync(ref this, int status, read string contentType, long? length = null)`, `writeAsync(ref this, read byte[] part)`, `endAsync(ref this)`, `flushAsync(ref this)` | An answer in parts, as `HttpConnection` writes one |
 | `bool hasStarted(read this)` | Whether the answer has begun, so that its status and headers are set |
 | `void closeAfterAnswer(ref this)` | Closes the connection once the request is answered |
+| `HttpHeaders trailers` | The trailers of the answer, a public field, sent after its body when `supportsTrailers()` and dropped otherwise; `content-length`, `transfer-encoding` and `connection` are `InvalidInput` as the answer ends |
+| `bool supportsTrailers(read this)` | Whether `trailers` are sent: over [HTTP/2](#http2) always, over HTTP/1.1 when the request said `te: trailers` and the answer goes in chunks, begun without a length |
 | `void allowCompression(ref this)` | Lets this answer be compressed over HTTPS, before it begins, when `compressAnswers` says so: for an answer that holds no secret beside text the client sent. Over HTTP it changes nothing |
 
 The calls take no token: the limits of the connection and the stop of the server hold them. Once the client has
@@ -645,6 +706,7 @@ What the server counts while it serves, read through `ctx.server`.
 | `long connectionLimit(read this)` | How many connections the listeners keep open at once |
 | `long refusedConnections(read this)` | How many connections were closed as they came, the limit reached |
 | `long abortedRequests(read this)` | How many requests were left unanswered because their client went |
+| `long abusiveConnections(read this)` | How many connections of [HTTP/2](#http2) a bound against an attack ended |
 
 ## `HttpConnection`
 
@@ -780,7 +842,8 @@ its whole body may still lose it to the reset when it sends more than that, as s
 | `int bodyRateGrace` | 5000 | Milliseconds of waiting for a body before `minBodyRate` is held to |
 | `int minAnswerRate` | 240 | The fewest bytes a second the client takes an answer in once `answerRateGrace` has passed; 0 for none |
 | `int answerRateGrace` | 5000 | Milliseconds of waiting for an answer to be taken in before `minAnswerRate` is held to |
-| `int idleTimeout` | 130000 | Milliseconds a connection may wait for the next request; 0 for none |
+| `int idleTimeout` | 130000 | Milliseconds a connection may wait for the next request, one of HTTP/2 with no stream open; 0 for none |
+| `Http2Options http2` | the defaults | The limits of a connection of [HTTP/2](#http2), those of [`Http2Options`](#http2options) |
 
 A rate is counted over the time the reads of a body, or the writes of an answer, wait for the client, not over
 the time the program takes between two of them, as Kestrel counts it: each wait may last until the bytes so far
@@ -803,6 +866,22 @@ A call made without a token keeps the connection's own source of cancellation an
 wait that has a time limit, which costs one atomic write; a call given a token links a source to it for that call
 ([`CancellationSource.linked`](./tasks.md#cancellationsource-and-cancellationtoken)). A server that has one
 token for all its connections gives it to `receiveHeadAsync`, where most of the waiting is.
+
+## `Http2Options`
+
+| Field | Default | What it is |
+|---|---|---|
+| `int maxStreams` | 100 | The most streams a client has open at once; a stream it reset counts until its request ends |
+| `int connectionWindow` | 1048576 | The bytes of bodies a connection sends before the program reads them, 65,535 at least |
+| `int streamWindow` | 786432 | The bytes of its body a stream sends before the program reads them |
+| `int maxFrameBytes` | 16384 | The most bytes of the payload of a frame the client sends, 16,384 to 16,777,215 |
+
+A value outside its range is a panic as the server is made, as Kestrel's are. The windows are as Kestrel's.
+
+## `HttpProtocols`
+
+`public flags enum HttpProtocols : byte { Http1, Http2 }`: the versions of HTTP a listener speaks, `Http1 | Http2`
+for both.
 
 ## Answers sent together
 
@@ -1532,6 +1611,6 @@ writes the token.
 
 ## Not here yet
 
-For the client: tickets of TLS and a certificate of the client, trying again,
-and bodies in Brotli and zstd. For the server: HTTP/2 and TLS, `sendfile`, answers in Brotli and zstd, cookies, a form
+For the client: HTTP/2, tickets of TLS and a certificate of the client, trying again,
+and bodies in Brotli and zstd. For the server: `sendfile`, answers in Brotli and zstd, cookies, a form
 read into a struct, a router, and WebSocket.

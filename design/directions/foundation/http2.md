@@ -144,6 +144,7 @@ Three pull requests ([choice 3509](../../decisions/2026-12-15.md#http2)), before
    *Built.*
 2. **The server:** streams, windows, the bounds of proposal 7, stopping, over TLS and without it; fuzzed through
    it, frames and HPACK with it.
+   *Built.*
 3. **The client.**
 
 Each is tested interpreted and compiled, under the sanitizers, with h2spec (the tests of conformance of HTTP/2) and

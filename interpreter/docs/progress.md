@@ -1424,3 +1424,13 @@ the first is built: the frames of HTTP/2 and HPACK, inside `std.http` with nothi
 decoded into one block of bytes, within the limits of a request counted as it is decoded, so that a few bytes that
 name a long entry again and again stop at the limit; the encoder sends by the static table and Huffman, a secret
 never indexed. The examples of RFC 7541 pass, and so does every cut and change of four of them.
+
+The second is built: the server of HTTP/2. A listener over HTTPS offers `h2` before `http/1.1`, and one without TLS
+speaks it by prior knowledge, alone or told apart from HTTP/1.1 by the preface, as `ListenOptions.protocols` says.
+Each stream is a request with the same `HttpContext`, served as a task of its own, so that an application, its
+limits, forms, compression, errors and panics go as over HTTP/1.1; `majorVersion()` says 2, and trailers follow an
+answer. Bodies come within windows that follow the reading, answers go within the client's, and each bound against
+the attacks of 2023 and 2024 (Rapid Reset, `CONTINUATION` without end, frames of no request) ends the connection
+with `ENHANCE_YOUR_CALM` and is counted. A stop sends the two `GOAWAY`s of RFC 9113. h2spec passes its 146 tests
+interpreted and built, with and without TLS; Go's net/http, curl, nghttp and h2load reach it, and the fuzzer
+`http2` gives it any frames.

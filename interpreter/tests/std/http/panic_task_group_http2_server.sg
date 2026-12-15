@@ -1,0 +1,350 @@
+// A panic of the application over HTTP/2 ends the task of its stream alone: a stream with no
+// answer begun is answered 500, one whose answer began is reset with `INTERNAL_ERROR`, and the
+// connection goes on serving its other streams. The program then ends with 1, as a program whose
+// task panicked under a group does.
+
+struct Fragile : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        if path == "/boom" {
+            panic("the application broke")
+        }
+        if path == "/begun" {
+            try await ctx.response.beginAsync(200, "text/plain")
+            try await ctx.response.writeAsync("a part".asBytes())
+            panic("the application broke after its answer began")
+        }
+        return await ctx.response.respondAsync(200, "text/plain", "fine".asBytes())
+    }
+}
+
+// The kinds of frames.
+const byte Data = 0
+const byte Headers = 1
+const byte Reset = 3
+const byte Settings = 4
+const byte Ping = 6
+const byte GoAway = 7
+const byte WindowUpdate = 8
+const byte Continuation = 9
+
+// The flags.
+const byte EndStream = 1
+const byte Ack = 1
+const byte EndHeaders = 4
+
+const string Preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
+struct Frame {
+    byte kind
+    byte flags
+    uint stream
+    List<byte> payload
+}
+
+// A frame: its head of 9 bytes, then its payload.
+void putFrame(ref List<byte> out, byte kind, byte flags, uint stream, read byte[] payload) {
+    nint n = payload.length()
+    out.add((byte)((n >> 16) & 255))
+    out.add((byte)((n >> 8) & 255))
+    out.add((byte)(n & 255))
+    out.add(kind)
+    out.add(flags)
+    putWord(ref out, stream)
+}
+
+void putWord(ref List<byte> out, uint word) {
+    out.add((byte)((word >> 24) & 255))
+    out.add((byte)((word >> 16) & 255))
+    out.add((byte)((word >> 8) & 255))
+    out.add((byte)(word & 255))
+}
+
+uint wordAt(read byte[] bytes, nint at) {
+    return ((uint)bytes[at] << 24) | ((uint)bytes[at + 1] << 16) | ((uint)bytes[at + 2] << 8) | (uint)bytes[at + 3]
+}
+
+// A string of HPACK as it is, with no Huffman: its length, then its bytes.
+void putString(ref List<byte> out, read string text) {
+    out.add((byte)text.length())
+    out.addAll(text.asBytes())
+}
+
+// The block of headers of a request: `:method` and `:scheme` from the static table, `:path` and
+// `:authority` written with the name of the table and not indexed, then the headers given.
+List<byte> requestBlock(read string method, read string path, read List<string> headers) {
+    var block = List<byte>()
+    block.add(method == "POST" ? 0x83 : 0x82)
+    block.add(0x86)
+    block.add(0x04)
+    putString(ref block, path)
+    block.add(0x01)
+    putString(ref block, "localhost")
+    nint i = 0
+    while i + 1 < headers.length() {
+        block.add(0x00)
+        putString(ref block, headers[i])
+        putString(ref block, headers[i + 1])
+        i += 2
+    }
+    return block
+}
+
+// The status of an answer, from the first field of its block: the statuses of the static table.
+string statusOf(read byte[] block) {
+    if block.length() == 0 {
+        return "none"
+    }
+    var first = block[0]
+    if first == 0x88 {
+        return "200"
+    }
+    if first == 0x89 {
+        return "204"
+    }
+    if first == 0x8d {
+        return "404"
+    }
+    if first == 0x8e {
+        return "500"
+    }
+    return $"a field 0x{first:x2}".toString()
+}
+
+string codeName(uint code) {
+    if code == 0 {
+        return "NO_ERROR"
+    }
+    if code == 1 {
+        return "PROTOCOL_ERROR"
+    }
+    if code == 2 {
+        return "INTERNAL_ERROR"
+    }
+    if code == 7 {
+        return "REFUSED_STREAM"
+    }
+    if code == 8 {
+        return "CANCEL"
+    }
+    if code == 11 {
+        return "ENHANCE_YOUR_CALM"
+    }
+    return $"{code}".toString()
+}
+
+// A client of HTTP/2 over a stream of its own type.
+struct Client<S> where S : IStream {
+    S io
+    // What was read, from `at` on not yet taken as frames.
+    List<byte> got
+    nint at
+    List<byte> out
+    // The server closed the connection.
+    bool closed
+
+    // Sends what was put in `out`.
+    async Result<void, IoError> flushAsync(ref this) {
+        try await this.io.writeBytesAsync(this.out[..])
+        this.out.clear()
+        return Ok()
+    }
+
+    // The next frame, within `ms` milliseconds; `null` when none came, or once the server closed.
+    async Result<Frame?, IoError> nextAsync(ref this, int ms) {
+        var limit = CancellationSource()
+        limit.cancelAfter(ms)
+        var token = limit.token()
+        var buffer = byte[16384](0)
+        while true {
+            var at = this.at
+            if this.got.length() - at >= 9 {
+                nint n = ((nint)this.got[at] << 16) | ((nint)this.got[at + 1] << 8) | (nint)this.got[at + 2]
+                if this.got.length() - at >= 9 + n {
+                    var frame = Frame { kind = this.got[at + 3], flags = this.got[at + 4], stream = wordAt(this.got[..], at + 5) & 0x7fffffff, payload = List<byte>() }
+                    frame.payload.addAll(this.got[at + 9..at + 9 + n])
+                    this.at = at + 9 + n
+                    return Ok(frame)
+                }
+            }
+            if this.at > 0 {
+                var rest = List<byte>()
+                rest.addAll(this.got[this.at..])
+                this.got = rest
+                this.at = 0
+            }
+            match await this.io.readBytesAsync(ref buffer[..], token) {
+                Ok(0) => {
+                    this.closed = true
+                    return Ok(null)
+                }
+                Ok(n) => this.got.addAll(buffer[0..n])
+                Error(Cancelled(_)) => return Ok(null)
+                Error(_) => {
+                    // A reset of the connection, as the server closes it with frames unread.
+                    this.closed = true
+                    return Ok(null)
+                }
+            }
+        }
+    }
+
+    // The preface, empty settings or those given, and the acknowledgement of the server's.
+    async Result<string, IoError> startAsync(ref this, read List<uint> settings) {
+        this.out.addAll(Preface.asBytes())
+        var payload = List<byte>()
+        nint i = 0
+        while i + 1 < settings.length() {
+            payload.add(0)
+            payload.add((byte)settings[i])
+            putWord(ref payload, settings[i + 1])
+            i += 2
+        }
+        putFrame(ref this.out, Settings, 0, 0, payload[..])
+        this.out.addAll(payload)
+        try await this.flushAsync()
+        var said = ""
+        while true {
+            var frame = try await this.nextAsync(5000)
+            if frame is null {
+                return Ok("closed before its settings")
+            }
+            if frame.kind == Settings && frame.flags == 0 {
+                said = "settings"
+                nint at = 0
+                while at + 6 <= frame.payload.length() {
+                    said.write($" {frame.payload[at + 1]}={wordAt(frame.payload[..], at + 2)}")
+                    at += 6
+                }
+                putFrame(ref this.out, Settings, Ack, 0, List<byte>()[..])
+                try await this.flushAsync()
+                return Ok(said)
+            }
+        }
+    }
+
+    // A request: its headers, then its body when there is one.
+    async Result<void, IoError> requestAsync(ref this, uint stream, read string method, read string path, read List<string> headers, read string body) {
+        var block = requestBlock(method, path, headers)
+        putFrame(ref this.out, Headers, EndHeaders | (body.length() == 0 ? EndStream : 0), stream, block[..])
+        this.out.addAll(block)
+        if body.length() > 0 {
+            putFrame(ref this.out, Data, EndStream, stream, body.asBytes())
+            this.out.addAll(body.asBytes())
+        }
+        return await this.flushAsync()
+    }
+
+    // Opens the windows of the connection and of a stream again by `bytes`.
+    async Result<void, IoError> openAsync(ref this, uint stream, uint bytes) {
+        var payload = List<byte>()
+        putWord(ref payload, bytes)
+        putFrame(ref this.out, WindowUpdate, 0, 0, payload[..])
+        this.out.addAll(payload)
+        putFrame(ref this.out, WindowUpdate, 0, stream, payload[..])
+        this.out.addAll(payload)
+        return await this.flushAsync()
+    }
+
+    // The answers of `count` streams, each on a line in the order of their streams: the status, the
+    // body, whether trailers came, or the reset.
+    async Result<List<string>, IoError> answersAsync(ref this, nint count) {
+        var ids = List<uint>()
+        var lines = List<string>()
+        nint ended = 0
+        while ended < count {
+            var frame = try await this.nextAsync(5000)
+            if frame is null {
+                lines.add("the connection ended")
+                break
+            }
+            if frame.stream == 0 {
+                if frame.kind == GoAway {
+                    lines.add($"GOAWAY {codeName(wordAt(frame.payload[..], 4))}".toString())
+                    break
+                }
+                continue
+            }
+            var at = ids.indexOf(frame.stream)
+            if at is null {
+                ids.add(frame.stream)
+                lines.add($"{frame.stream}:".toString())
+                at = ids.length() - 1
+            }
+            nint place = at ?? 0
+            if frame.kind == Headers {
+                if lines[place].endsWith(":") {
+                    lines[place].write($" {statusOf(frame.payload[..])}")
+                } else {
+                    lines[place].write(", trailers")
+                }
+            } else if frame.kind == Data && frame.payload.length() > 0 {
+                // An empty `DATA` that ends the stream comes when the task ends after its answer,
+                // as it happens to.
+                lines[place].write($" {string.fromUtf8(frame.payload[..]) ?? "?"}")
+            } else if frame.kind == Reset {
+                lines[place].write($" reset {codeName(wordAt(frame.payload[..], 0))}")
+                ended += 1
+                continue
+            }
+            if (frame.kind == Headers || frame.kind == Data) && (frame.flags & EndStream) != 0 {
+                ended += 1
+            }
+        }
+        lines.sort()
+        return Ok(lines)
+    }
+
+    // How the server ends a connection that attacks it: the code of its `GOAWAY`, and whether it
+    // then closed.
+    async Result<string, IoError> endingAsync(ref this) {
+        var said = "no GOAWAY"
+        while true {
+            var frame = try await this.nextAsync(5000)
+            if frame is null {
+                break
+            }
+            if frame.kind == GoAway {
+                said = $"GOAWAY {codeName(wordAt(frame.payload[..], 4))}".toString()
+            }
+        }
+        return Ok($"{said}, then {(this.closed ? "closed" : "left open")}".toString())
+    }
+}
+
+async Result<void, IoError> clients(int port, CancellationSource stop) {
+    var tcp = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    var client = Client<TcpStream> { io = tcp, got = List<byte>(), at = 0, out = List<byte>(), closed = false }
+    _ = try await client.startAsync(List<uint>())
+    var lines = List<string>()
+    try await client.requestAsync(1, "GET", "/boom", List<string>(), "")
+    for line in try await client.answersAsync(1) {
+        lines.add(line.clone())
+    }
+    // What of the answer went before the reset is as the tasks happened to run.
+    try await client.requestAsync(3, "GET", "/begun", List<string>(), "")
+    for line in try await client.answersAsync(1) {
+        lines.add(line.endsWith(" reset INTERNAL_ERROR") ? "3: reset INTERNAL_ERROR" : line.clone())
+    }
+    try await client.requestAsync(5, "GET", "/after", List<string>(), "")
+    for line in try await client.answersAsync(1) {
+        lines.add(line.clone())
+    }
+    for line in lines {
+        print(line)
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Fragile {}, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
+    var stop = CancellationSource()
+    var token = stop.token()
+    var asking = clients(server.ports()[0], stop)
+    try await server.runAsync(token)
+    try await asking
+    print("stopped")
+    return Ok()
+}
