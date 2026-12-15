@@ -228,7 +228,7 @@ Flags flagsOf(read List<string> args) {
 
 // The code of TLS of the cipher of the connection: its suite of 1.3, or of 1.2 by the kind of the
 // server's key, which its signature says.
-int suiteOf(read TlsStream<TcpStream> tls) {
+int suiteOf(read TlsStream<Drained> tls) {
     bool rsa = false
     match tls.signature() {
         RsaPkcs1Sha256 => rsa = true
@@ -276,8 +276,79 @@ int schemeOf(Signature signature) {
     }
 }
 
+// The connection to the runner, closed as BoringSSL's shim closes it: this side's end sent first,
+// then what the runner still sends read until its end, within 5 seconds. A close with bytes unread
+// resets the connection, and the runner, still writing a flight the shim refused, would see a broken
+// pipe in place of the shim's alert.
+struct Drained : IStream {
+    TcpStream tcp
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        return this.tcp.readBytes(ref buffer)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return await this.tcp.readBytesAsync(ref buffer, token)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        return this.tcp.writeBytes(bytes)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return await this.tcp.writeBytesAsync(bytes, token)
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        return this.tcp.writePieces(pieces)
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return await this.tcp.writePiecesAsync(pieces, token)
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return this.tcp.closeSending()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return this.tcp.closeSending()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    // Closing without waiting reads nothing more: the connection is closed as the struct ends.
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        var tcp = this.tcp
+        _ = tcp.closeSending()
+        var limit = CancellationSource.after(5000)
+        var buffer = byte[1024]
+        while true {
+            match await tcp.readBytesAsync(ref buffer, limit.token()) {
+                Ok(count) => {
+                    if count == 0 {
+                        break
+                    }
+                }
+                Error(_) => break
+            }
+        }
+        return Ok()
+    }
+}
+
 // The client's handshake over `tcp`, checked by the root of `-trust-cert`.
-async Result<TlsStream<TcpStream>, string> connected(read Flags flags, TcpStream tcp) {
+async Result<TlsStream<Drained>, string> connected(read Flags flags, TcpStream tcp) {
     var pem = match await File.readTextAsync(flags.trust) {
         Ok(text) => text
         Error(e) => return Error($"-trust-cert: {e}".toString())
@@ -290,14 +361,14 @@ async Result<TlsStream<TcpStream>, string> connected(read Flags flags, TcpStream
     if flags.only13 {
         options.lowest = TlsVersion.Tls13
     }
-    match await TlsStream.connectAsync(tcp, flags.host, options) {
+    match await TlsStream.connectAsync(Drained { tcp = tcp }, flags.host, options) {
         Ok(opened) => return Ok(opened)
         Error(e) => return Error($"handshake: {e}".toString())
     }
 }
 
 // The server's handshake over `tcp`, with the certificates of the flags.
-async Result<TlsStream<TcpStream>, string> accepted(read Flags flags, TcpStream tcp) {
+async Result<TlsStream<Drained>, string> accepted(read Flags flags, TcpStream tcp) {
     var options = TlsServerOptions { protocols = flags.protocols.clone() }
     if flags.only13 {
         options.lowest = TlsVersion.Tls13
@@ -308,7 +379,7 @@ async Result<TlsStream<TcpStream>, string> accepted(read Flags flags, TcpStream 
             Error(e) => unimplemented($"the certificate {flags.chains[i]}: {e}".toString())
         }
     }
-    match await TlsStream.acceptAsync(tcp, options) {
+    match await TlsStream.acceptAsync(Drained { tcp = tcp }, options) {
         Ok(opened) => return Ok(opened)
         Error(e) => return Error($"handshake: {e}".toString())
     }

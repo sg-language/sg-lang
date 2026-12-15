@@ -669,6 +669,11 @@ async Result<string, IoError> play(ref Client client, read Plan plan) {
     for _ in 0..plan.warnings {
         try await client.send(21, List<byte> { 1, 90 })
     }
+    // A fifth warning is refused: nothing more is sent, so the server's close leaves nothing unread,
+    // which would reset the connection and lose its alert on Windows.
+    if plan.warnings > 4 {
+        return Ok($"{said}, {try await after(ref client)}".toString())
+    }
     if plan.oldRecord {
         try await client.sendAs(23, "old".asBytes(), 0x0301)
         return Ok($"{said}, {try await after(ref client)}".toString())
