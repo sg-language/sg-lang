@@ -130,7 +130,8 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    *Built with the second slice ([choices 3332 and 3333](../../decisions/2026-12-11.md#encryption-aes-gcm)):* the instructions are reached
    through three functions of the runtime (the round keys, blocks in counter mode, the blocks of a GHASH), which
    only `std` calls, and GCM is SG over them. The AES without tables and its GHASH are SG too, after the design of
-   BearSSL's `aes_ct64` and `ghash_ctmul64`, under the same GCM.
+   BearSSL's `aes_ct64` and `ghash_ctmul64`, under the same GCM. An interpreted program on ARM64 reaches the same instructions through the
+   same three functions written in Rust ([The processor's AES, interpreted](../../decisions/2026-12-15.md#the-processors-aes-interpreted)).
 
 4. **No library of the system.** *Decided before the part started ([choice
    3115](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* The same code on Linux, macOS

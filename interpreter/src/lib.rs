@@ -21,6 +21,7 @@ pub mod index;
 pub mod ffi;
 pub mod freestanding;
 pub mod hacl;
+pub mod hardware_aes;
 pub mod interp;
 pub mod input;
 pub mod lent;

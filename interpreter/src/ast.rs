@@ -1470,8 +1470,8 @@ pub enum SystemCall {
     Sha512Hardware,
     /// `System.aesKeyHardware(secret, ref rounds)`: the round keys of a key of AES of 16 or
     /// 32 bytes, 16 bytes for each of its 11 or 15, by the processor's AES instructions (ARM64;
-    /// choice 3333); `false`, with nothing done, where there are none (and always when
-    /// interpreted).
+    /// choice 3333), interpreted too (`hardware_aes.rs`); `false`, with nothing done, where there
+    /// are none.
     AesKeyHardware,
     /// `System.aesCounterHardware(rounds, ref counter, input, ref output)`: the bytes of
     /// `input` in counter mode under round keys, the count in the last four bytes of the 16 of

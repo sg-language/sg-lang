@@ -10651,8 +10651,44 @@ impl<'a, 'e> Interp<'a, 'e> {
         if call == SystemCall::Crc32Hardware {
             return Ok(Value::Int(IntTy::Long, -1));
         }
-        if matches!(call, SystemCall::Sha256Hardware | SystemCall::Sha512Hardware | SystemCall::AesKeyHardware | SystemCall::AesCounterHardware | SystemCall::GhashHardware) {
+        if matches!(call, SystemCall::Sha256Hardware | SystemCall::Sha512Hardware) {
             return Ok(Value::Bool(false));
+        }
+        // AES-GCM is the processor's own on ARM64 interpreted too (choice 3333): `std`'s own code,
+        // interpreted, seals about 90 KB a second, too slow for a connection of TLS. The bytes go
+        // out of the cells and the answer back into those of the `ref` arguments.
+        if matches!(call, SystemCall::AesKeyHardware | SystemCall::AesCounterHardware | SystemCall::GhashHardware) {
+            let given = |at: usize| byte_values(&values[at]);
+            let room = |at: usize| vec![0u8; cells_of(&values[at]).len()];
+            let done = match call {
+                SystemCall::AesKeyHardware => {
+                    let mut rounds = room(1);
+                    let done = crate::hardware_aes::aes_key(&given(0), &mut rounds);
+                    if done {
+                        cells_of(&values[1]).put_bytes(&rounds);
+                    }
+                    done
+                }
+                SystemCall::AesCounterHardware => {
+                    let mut counter = given(1);
+                    let mut output = room(3);
+                    let done = crate::hardware_aes::aes_counter(&given(0), &mut counter, &given(2), &mut output);
+                    if done {
+                        cells_of(&values[1]).put_bytes(&counter);
+                        cells_of(&values[3]).put_bytes(&output);
+                    }
+                    done
+                }
+                _ => {
+                    let mut sum = given(1);
+                    let done = crate::hardware_aes::ghash(&given(0), &mut sum, &given(2));
+                    if done {
+                        cells_of(&values[1]).put_bytes(&sum);
+                    }
+                    done
+                }
+            };
+            return Ok(Value::Bool(done));
         }
         // Interpreted, the barrier is the value itself: nothing turns a mask into a branch here.
         if call == SystemCall::Barrier {
