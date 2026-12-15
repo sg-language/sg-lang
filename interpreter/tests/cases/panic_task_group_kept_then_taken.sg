@@ -1,0 +1,64 @@
+// A value an async function hands over, kept under a name while a later value of the same struct,
+// call or `Result` is computed on lines of its own (`c ? a : b`), is taken from that name: a panic
+// of the task afterwards unwinds its frame and drops the value once, where it was taken, and not a
+// second time under the name. Each `Slot` is disposed of once, and the bytes beside it freed once.
+
+struct Count {
+    atomic long open
+}
+
+struct Slot : IDisposable {
+    shared Count count
+    List<byte> bytes
+
+    void dispose(ref this) {
+        _ = this.count.open.fetchSub(1)
+    }
+}
+
+struct Holder {
+    Slot slot
+    int n
+}
+
+Slot slotOf(shared Count count) {
+    _ = count.open.fetchAdd(1)
+    return Slot { count = share count, bytes = List<byte>.repeat(1, 100) }
+}
+
+int keptBy(Slot slot, int n) {
+    return n
+}
+
+// The times are far apart, so that the panics come in the same order on a busy machine.
+async void inStruct(shared Count count, bool two) {
+    var slot = slotOf(share count)
+    var holder = Holder { slot = slot, n = two ? 2 : 1 }
+    await Task.delay(1)
+    panic($"broke in a struct, {holder.n}")
+}
+
+async void inCall(shared Count count, bool two) {
+    await Task.delay(200)
+    var slot = slotOf(share count)
+    var n = keptBy(slot, two ? 2 : 1)
+    panic($"broke after a call, {n}")
+}
+
+async void inResult(shared Count count, bool two) {
+    await Task.delay(400)
+    var slot = slotOf(share count)
+    Result<Holder, int> made = Ok(Holder { slot = slot, n = two ? 2 : 1 })
+    panic($"broke with a result, {made is Ok(_)}")
+}
+
+async Result<void, IoError> main() {
+    var count = new shared Count { open = atomic 0 }
+    var group = TaskGroup()
+    group.add(inStruct(share count, true))
+    group.add(inCall(share count, true))
+    group.add(inResult(share count, false))
+    _ = await group.whenAll(CancellationToken.None)
+    print($"left open: {count.open.load()}")
+    return Ok()
+}

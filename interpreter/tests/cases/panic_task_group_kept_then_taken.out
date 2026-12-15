@@ -1,0 +1,25 @@
+left open: 0
+panic: broke in a struct, 2
+  --> panic_task_group_kept_then_taken.sg:38:5
+ 38 |     panic($"broke in a struct, {holder.n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `inStruct` started here:
+  --> panic_task_group_kept_then_taken.sg:58:15
+ 58 |     group.add(inStruct(share count, true))
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+panic: broke after a call, 2
+  --> panic_task_group_kept_then_taken.sg:45:5
+ 45 |     panic($"broke after a call, {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `inCall` started here:
+  --> panic_task_group_kept_then_taken.sg:59:15
+ 59 |     group.add(inCall(share count, true))
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^
+panic: broke with a result, true
+  --> panic_task_group_kept_then_taken.sg:52:5
+ 52 |     panic($"broke with a result, {made is Ok(_)}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `inResult` started here:
+  --> panic_task_group_kept_then_taken.sg:60:15
+ 60 |     group.add(inResult(share count, false))
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
