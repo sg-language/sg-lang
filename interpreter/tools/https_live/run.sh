@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # `HttpClient` of `std.http` over HTTPS against a server of Go's net/http on this machine (choice
-# 3422), interpreted and built: a connection kept alive, `http/1.1` chosen by ALPN, a body in
-# chunks, a body that ends with the close with close_notify and without it (an error), a body of a
-# length followed by a close without close_notify (no error, and the next call on a new
-# connection), a connection the server let go when idle, and a call that waits on the thread. The
-# output is compared with what it should be; any other ends the run with 1.
+# 3422), interpreted and built, speaking HTTP/1.1 alone: a connection kept alive, `http/1.1` chosen
+# by ALPN, a body in chunks, a body that ends with the close with close_notify and without it (an
+# error), a body of a length followed by a close without close_notify (no error, and the next call on
+# a new connection), a connection the server let go when idle, and a call that waits on the thread.
+# The output is compared with what it should be; any other ends the run with 1.
 #   bash tools/https_live/run.sh [sg]
 # from interpreter/, with `sg` built (target/release/sg by default), Go and OpenSSL 3.
 set -euo pipefail

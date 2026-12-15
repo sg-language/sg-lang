@@ -1434,3 +1434,12 @@ the attacks of 2023 and 2024 (Rapid Reset, `CONTINUATION` without end, frames of
 with `ENHANCE_YOUR_CALM` and is counted. A stop sends the two `GOAWAY`s of RFC 9113. h2spec passes its 146 tests
 interpreted and built, with and without TLS; Go's net/http, curl, nghttp and h2load reach it, and the fuzzer
 `http2` gives it any frames.
+
+The third is built: the client. `HttpClientOptions.protocols` offers `h2` before `http/1.1` over `https`, both by
+default, and speaks HTTP/2 by prior knowledge over `http` when `Http2` is alone. The pool holds one connection of
+HTTP/2 for an origin and sends its requests on it at once, up to the streams the server takes, another made when it
+is full; the first request makes it and the others wait for it. A request and its answer go through the client of
+HTTP/1.1 over a pipe, so that compression, limits, redirects and errors go as they do there; a stream the server
+refused is sent again, and an answer let go of early resets its stream. No task of its own reads a connection: the
+tasks that wait on it take its reading and writing in turn. It reaches `HttpServer`, Go's net/http and nghttpd,
+interpreted and built, and the fuzzer `http2client` gives it any frames of a server.

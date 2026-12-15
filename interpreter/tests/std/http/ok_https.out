@@ -1,17 +1,17 @@
-A connection is used again, `http/1.1` offered alone:
-  GET /n: 200 "connection 1, request 1, offered http/1.1"
-  GET /n: 200 "connection 1, request 2, offered http/1.1"
+A connection is used again, `h2` and `http/1.1` offered, `http/1.1` agreed:
+  GET /n: 200 "connection 1, request 1, offered h2, http/1.1"
+  GET /n: 200 "connection 1, request 2, offered h2, http/1.1"
 A redirect from https to http is given as it is answered:
   GET /down: 302 "moved down"
 A body of a length, then the server leaves without CloseNotify; the idle connection is let go:
   GET /bye: 200 "bye"
-  GET /n: 200 "connection 2, request 1, offered http/1.1"
+  GET /n: 200 "connection 2, request 1, offered h2, http/1.1"
 The certificate is for 127.0.0.1 and server.example.com, not localhost:
   GET /n: TLS failed: NotForName
 A key pinned that is not the server's:
   GET /n: TLS failed: NoPathToRoot
 TLS over the stream a connector gives:
-  GET /n: 200 "connection 5, request 1, offered http/1.1"
+  GET /n: 200 "connection 5, request 1, offered h2, http/1.1"
   GET /bye: 200 "bye"
   the server had 5 connections
 A body that ends with the connection, with CloseNotify and without it:

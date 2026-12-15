@@ -1,0 +1,291 @@
+// The client of HTTP/2 of `std.http`'s `HttpClient` fuzzed compiled (choice 3517), through a stream
+// in memory a connector gives for `http` spoken by prior knowledge: the input after its first byte
+// is what a server sends, its frames, until the input ends. Requests are sent on it at once, and
+// each ends with its answer read or with an `HttpClientError`, never with a panic; what the client
+// sends is its preface and whole frames: `SETTINGS` first, `SETTINGS`, `PING` and `GOAWAY` on
+// stream 0, `HEADERS`, `DATA` and `RST_STREAM` on a stream the client opens (odd), a `PING` of 8
+// bytes and a `RST_STREAM` of 4. A connection the client makes again, after a `GOAWAY` or a stream
+// refused, is given the same input. The first byte chooses how:
+//   bit 0      the default limits, or limits small enough to be reached (heads of 1 KB, 8
+//              headers, bodies of 4 KB)
+//   bits 1-2   the most a read of the stream gives: all there is room for, 1, 9 or 64 bytes
+//   bits 3-4   the requests sent at once: 1, 2, 3 or 5, each in turn a `GET` read whole, a `POST`
+//              of a body read 5 bytes at a time, a `HEAD`, a `PUT` of a streamed body let go of
+//              unread, and a `GET` read whole
+//   bit 5      bodies asked for compressed, and opened
+//   bit 6      the calls that wait on the thread for the first request, or the async ones
+
+extern {
+    void sgFuzzInput(raw byte target)
+}
+
+// The server's side of the connection: the input, a read giving `step` bytes at most after the
+// other tasks had a turn, and an end when it ends; what the client writes is kept, up to 1 MB.
+struct Given : IStream {
+    List<byte> input
+    nint at
+    nint step
+    List<byte> written
+    bool cut
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = buffer.length().min(this.step).min(this.input.length() - this.at)
+        buffer[0..count].copyFrom(this.input[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        // The requests write before the connection reads on, and before it reads its end.
+        nint turns = 1
+        if this.at == this.input.length() {
+            turns = 8
+        }
+        for _ in 0..turns {
+            await Task.delay(0)
+        }
+        return this.readBytes(ref buffer)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        return this.wrote(bytes)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return this.wrote(bytes)
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            try this.wrote(piece)
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return this.writePieces(pieces)
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        checkFrames(this.written[..], this.cut)
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return this.close()
+    }
+
+    Result<void, IoError> wrote(ref this, read byte[] bytes) {
+        if this.written.length() + bytes.length() > 1048576 {
+            this.cut = true
+            return Error(IoError.ConnectionReset)
+        }
+        this.written.addAll(bytes)
+        return Ok()
+    }
+}
+
+// Gives each connection the input whole.
+struct Feed : IConnector {
+    List<byte> input
+    nint step
+
+    public async Result<IStream*, IoError> connectAsync(read this, SocketAddress to, read Url origin, read CancellationToken token) {
+        var input = List<byte>()
+        input.addAll(this.input[..])
+        return Ok(new Given { input = input, at = 0, step = this.step, written = List<byte>(), cut = false })
+    }
+}
+
+// The kinds of frames.
+const byte Data = 0
+const byte Headers = 1
+const byte Reset = 3
+const byte Settings = 4
+const byte Ping = 6
+const byte GoAway = 7
+
+const string Preface = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
+// What the client sent is its preface and whole frames, each where its kind may be; a connection
+// whose write failed may end within one.
+void checkFrames(read byte[] sent, bool cut) {
+    var preface = Preface.asBytes()
+    if sent.length() < preface.length() {
+        if cut || sent.length() == 0 {
+            return
+        }
+        panic($"{sent.length()} bytes, less than the preface")
+    }
+    if sent[0..preface.length()] != preface {
+        panic("the client did not begin with the preface")
+    }
+    nint at = preface.length()
+    nint count = 0
+    while at < sent.length() {
+        if sent.length() - at < 9 {
+            if cut {
+                return
+            }
+            panic($"{sent.length() - at} bytes after the last whole frame")
+        }
+        nint length = ((nint)sent[at] << 16) | ((nint)sent[at + 1] << 8) | (nint)sent[at + 2]
+        var kind = sent[at + 3]
+        uint id = (((uint)sent[at + 5] & 0x7f) << 24) | ((uint)sent[at + 6] << 16) | ((uint)sent[at + 7] << 8) | (uint)sent[at + 8]
+        if at + 9 + length > sent.length() {
+            if cut {
+                return
+            }
+            panic($"a frame of {length} bytes cut short")
+        }
+        if count == 0 && kind != Settings {
+            panic($"the first frame is of kind {kind}, not SETTINGS")
+        }
+        if (kind == Settings || kind == Ping || kind == GoAway) && id != 0 {
+            panic($"a frame of kind {kind} on stream {id}")
+        }
+        if (kind == Data || kind == Headers || kind == Reset) && (id & 1) == 0 {
+            panic($"a frame of kind {kind} on stream {id}")
+        }
+        if kind == Ping && length != 8 {
+            panic($"a PING of {length} bytes")
+        }
+        if kind == Reset && length != 4 {
+            panic($"a RST_STREAM of {length} bytes")
+        }
+        at += 9 + length
+        count += 1
+    }
+}
+
+// A body given in pieces, its length not said.
+struct Pattern : IHttpBodyStream {
+    long total
+    long at
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        var n = buffer.length().min(3001)
+        if (long)n > this.total - this.at {
+            n = (nint)(this.total - this.at)
+        }
+        for i in 0..n {
+            buffer[i] = (byte)('a' + (this.at + i) % 26)
+        }
+        this.at += n
+        return Ok(n)
+    }
+}
+
+const nint[4] Steps = { 0, 1, 9, 64 }
+const nint[4] Counts = { 1, 2, 3, 5 }
+
+export int sgFuzz(nint length) {
+    if length == 0 {
+        return 0
+    }
+    var bytes = List<byte>.repeat(0, length)
+    unsafe sgFuzzInput(bytes.pointer())
+    var how = bytes[0]
+    var connection = HttpClientConnectionOptions { idleTimeout = 2000 }
+    if (how & 1) == 1 {
+        connection = HttpClientConnectionOptions { idleTimeout = 2000, maxHeadBytes = 1024, maxHeaders = 8, maxBodyBytes = 4096 }
+    }
+    var step = Steps[(nint)((how >> 1) & 3)]
+    if step == 0 {
+        step = length
+    }
+    var input = List<byte>()
+    input.addAll(bytes[1..])
+    var options = HttpClientOptions {
+        addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2, timeout = 3000, connection = connection, decompress = (how & 32) != 0,
+        connector = new Feed { input = input, step = step }
+    }
+    var api = new shared HttpClient(options)
+    send(api, Counts[(nint)((how >> 3) & 3)], (how & 64) != 0).wait()
+    return 0
+}
+
+async void send(shared HttpClient api, nint count, bool waiting) {
+    var tasks = List<Task<void>>()
+    for i in 0..count {
+        if i == 0 && waiting {
+            tasks.add(Task.run(waited, share api))
+        } else {
+            tasks.add(request(share api, i))
+        }
+    }
+    await Task.whenAll(tasks)
+}
+
+Url at(read string path) {
+    return Url.parse($"http://127.0.0.1:80{path}".toString()) ?? panic("an address")
+}
+
+void waited(shared HttpClient api) {
+    match api.send(HttpRequestMessage(HttpMethod.Get, at("/")), CancellationToken.None) {
+        Ok(answer) => {
+            _ = answer.status()
+            _ = answer.readAllBytes()
+        }
+        Error(_) => {}
+    }
+}
+
+async void request(shared HttpClient api, nint kind) {
+    var none = CancellationToken.None
+    if kind % 5 == 1 {
+        var post = HttpRequestMessage(HttpMethod.Post, at("/echo"))
+        var body = List<byte>()
+        body.addAll("a body of bytes".asBytes())
+        post.body = HttpBody.Bytes(body)
+        match await api.sendAsync(post, none) {
+            Ok(answer) => {
+                var piece = byte[5](0)
+                while true {
+                    match await answer.readBytesAsync(ref piece[..], none) {
+                        Ok(0) => break
+                        Ok(_) => {}
+                        Error(_) => break
+                    }
+                }
+                _ = await answer.closeAsync()
+            }
+            Error(_) => {}
+        }
+        return
+    }
+    if kind % 5 == 3 {
+        var put = HttpRequestMessage(HttpMethod.Put, at("/up"))
+        put.body = HttpBody.Stream(new Pattern { total = 20000, at = 0 }, null)
+        match await api.sendAsync(put, none) {
+            Ok(answer) => _ = await answer.closeAsync()
+            Error(_) => {}
+        }
+        return
+    }
+    var method = kind % 5 == 2 ? HttpMethod.Head : HttpMethod.Get
+    match await api.sendAsync(HttpRequestMessage(method, at("/")), none) {
+        Ok(answer) => {
+            _ = answer.status()
+            _ = answer.headers().get("content-type")
+            _ = await answer.readAllBytesAsync(none)
+        }
+        Error(_) => {}
+    }
+}

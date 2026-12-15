@@ -1,8 +1,9 @@
 // The client of `run.sh`: `HttpClient` over HTTPS to the server of Go's net/http (choice 3422), a
-// line for each case.
+// line for each case. It speaks HTTP/1.1 alone, whose ends of a body these cases are about; its
+// HTTP/2 is run against Go in `tools/h2_live`.
 //   sg client.sg <roots.pem> <base>
 async Result<void, IoError> main(List<string> args) {
-    var options = HttpClientOptions { addresses = AddressPolicy.Any }
+    var options = HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http1 }
     match Roots.fromPem(try await File.readTextAsync(args[0])) {
         Ok(roots) => options.tls.roots = roots
         Error(e) => {

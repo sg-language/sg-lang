@@ -146,6 +146,7 @@ Three pull requests ([choice 3509](../../decisions/2026-12-15.md#http2)), before
    it, frames and HPACK with it.
    *Built.*
 3. **The client.**
+   *Built.*
 
 Each is tested interpreted and compiled, under the sanitizers, with h2spec (the tests of conformance of HTTP/2) and
 against clients and servers of other languages (`tools/h2_live`, choice 3518); measuring waits for the tests of

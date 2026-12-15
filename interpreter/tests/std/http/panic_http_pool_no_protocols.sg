@@ -1,0 +1,7 @@
+// A client of HTTP speaks HTTP/1.1, HTTP/2 or both (choice 3517): `protocols` empty is a panic
+// where the client is made.
+
+void main() {
+    var api = HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.none() })
+    _ = api
+}

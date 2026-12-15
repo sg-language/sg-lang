@@ -1,0 +1,4 @@
+panic: HttpClientOptions.protocols is empty: the client speaks `Http1`, `Http2` or both
+  --> http/panic_http_pool_no_protocols.sg:5:15
+ 5 |     var api = HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.none() })
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

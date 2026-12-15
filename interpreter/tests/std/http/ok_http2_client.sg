@@ -1,0 +1,314 @@
+// `HttpClient` over HTTP/2 (choice 3517) against the server of `std.http`: by prior knowledge over
+// `http` when `Http2` is alone, and by ALPN over `https`. Requests of every kind go on a stream: a
+// body of bytes, one streamed without a length, an answer larger than the windows, one in gzip,
+// `HEAD`, the twins that wait on the thread; fifty at once share one connection, as do twenty
+// over TLS that wait for the one handshake; an answer let go of early, and a request cancelled,
+// reset their stream and leave the connection to the next request. A server of HTTP/1.1 alone is spoken to in it, a
+// client of HTTP/1.1 alone speaks it to a server of both, and a client of HTTP/2 alone fails
+// against a server without it. A server that takes two streams at once answers ten requests sent
+// together, the streams it refuses sent again; a connection the server closed while idle is left
+// for a new one.
+
+struct Site : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        _ = ctx.response.headers.set("x-connection", $"{ctx.connection.id()}".toString())
+        if path == "/echo" {
+            var body = List<byte>()
+            body.addAll("echo:".asBytes())
+            var reader = ctx.request.bodyReader()
+            var buffer = byte[4096](0)
+            while true {
+                var n = try await reader.readBytesAsync(ref buffer[..])
+                if n == 0 {
+                    break
+                }
+                body.addAll(buffer[0..n])
+            }
+            return await ctx.response.respondAsync(200, "text/plain", body[..])
+        }
+        if path == "/big" {
+            var big = List<byte>.repeat('x', BigBytes)
+            return await ctx.response.respondAsync(200, "text/plain", big[..])
+        }
+        if path == "/gzip" {
+            var plain = List<byte>.repeat('z', 50000)
+            _ = ctx.response.headers.set("content-encoding", "gzip")
+            return await ctx.response.respondAsync(200, "text/plain", Gzip.compress(plain, 6)[..])
+        }
+        if path == "/slow" {
+            await Task.delay(200)
+        }
+        var text = $"HTTP/{ctx.request.majorVersion()}.{ctx.request.minorVersion()} {ctx.request.method()} {path}".toString()
+        return await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+    }
+}
+
+// An answer larger than the windows of a connection and of a stream (choice 3515).
+const nint BigBytes = 2500000
+
+PrivateKey keyOf(read string pem) {
+    match PrivateKey.fromPem(pem.replaceAll("TESTING KEY", "PRIVATE KEY")) {
+        Ok(key) => return key
+        Error(e) => panic($"{e}")
+    }
+}
+
+// A body given in pieces of odd sizes, its length not said.
+struct Pattern : IHttpBodyStream {
+    long total
+    long at
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        var n = buffer.length().min(7001)
+        if (long)n > this.total - this.at {
+            n = (nint)(this.total - this.at)
+        }
+        for i in 0..n {
+            buffer[i] = (byte)('a' + (this.at + i) % 26)
+        }
+        this.at += n
+        return Ok(n)
+    }
+}
+
+Roots rootsOf(read string root) {
+    return Roots.fromPem(root) ?? panic("the roots")
+}
+
+TlsCertificate certificateOf(read HashMap<string, string> pems) {
+    var chain = Certificate.fromPem(pems["p256"]) ?? panic("the chain")
+    match TlsCertificate.create(chain, keyOf(pems["p256 key"])) {
+        Ok(made) => return made
+        Error(e) => panic($"{e}")
+    }
+}
+
+Url at(read string base, read string path) {
+    return Url.parse($"{base}{path}".toString()) ?? panic("an address")
+}
+
+// A `GET`, its answer read whole: its status, its connection and its body, or its length.
+async Result<void, HttpClientError> get(read shared HttpClient api, read string base, read string path, ref HashSet<string> connections) {
+    var answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, at(base, path)), CancellationToken.None)
+    _ = connections.add((answer.headers().get("x-connection") ?? "?").clone())
+    var status = answer.status()
+    var body = try await answer.readAllBytesAsync(CancellationToken.None)
+    if body.length() > 100 {
+        print($"  {path}: {status}, {body.length()} bytes")
+    } else {
+        print($"  {path}: {status} {string.fromUtf8(body) ?? "?"}")
+    }
+    return Ok()
+}
+
+// A `GET` of a task, which gives the connection that answered.
+async Result<string, HttpClientError> one(shared HttpClient api, string base, string path) {
+    var answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, at(base, path)), CancellationToken.None)
+    var connection = (answer.headers().get("x-connection") ?? "?").clone()
+    var text = try await answer.readAllTextAsync(CancellationToken.None)
+    if !text.startsWith("HTTP/2.0 GET ") {
+        return Error(HttpClientError.Protocol)
+    }
+    return Ok(connection)
+}
+
+// `count` requests sent at once: how many were answered, and on how many connections.
+async Result<void, HttpClientError> together(read shared HttpClient api, read string base, nint count) {
+    var tasks = List<Task<Result<string, HttpClientError>>>()
+    for _ in 0..count {
+        tasks.add(one(share api, base.clone(), "/slow"))
+    }
+    var connections = HashSet<string>()
+    var answered = 0
+    for got in await Task.whenAll(tasks) {
+        _ = connections.add(try got)
+        answered += 1
+    }
+    print($"  {answered} answered at once, on {connections.length()} connection(s)")
+    return Ok()
+}
+
+// The twins that wait on the thread, in a task of their own.
+Result<void, HttpClientError> twins(shared HttpClient api, string base) {
+    var answer = try api.send(HttpRequestMessage(HttpMethod.Get, at(base, "/twin")), CancellationToken.None)
+    print($"  send: {answer.status()} {try answer.readAllText()}")
+    var post = HttpRequestMessage(HttpMethod.Post, at(base, "/echo"))
+    var bytes = List<byte>()
+    bytes.addAll("waited".asBytes())
+    post.body = HttpBody.Bytes(bytes)
+    var echoed = try api.send(post, CancellationToken.None)
+    print($"  send: {echoed.status()} {try echoed.readAllText()}")
+    return Ok()
+}
+
+async Result<void, HttpClientError> prior(int port) {
+    var base = $"http://127.0.0.1:{port}".toString()
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2 })
+    var connections = HashSet<string>()
+    print("by prior knowledge:")
+    try await get(api, base, "/hello", ref connections)
+    var post = HttpRequestMessage(HttpMethod.Post, at(base, "/echo"))
+    var bytes = List<byte>()
+    bytes.addAll("a body of bytes".asBytes())
+    post.body = HttpBody.Bytes(bytes)
+    var echoed = try await api.sendAsync(post, CancellationToken.None)
+    print($"  /echo: {echoed.status()} {try await echoed.readAllTextAsync(CancellationToken.None)}")
+    var streamed = HttpRequestMessage(HttpMethod.Post, at(base, "/echo"))
+    streamed.body = HttpBody.Stream(new Pattern { total = 200000, at = 0 }, null)
+    var back = try await api.sendAsync(streamed, CancellationToken.None)
+    var backStatus = back.status()
+    var body = try await back.readAllBytesAsync(CancellationToken.None)
+    var whole = body.length() == 200005 && body[5] == 'a' && body[200004] == (byte)('a' + 199999 % 26)
+    print($"  /echo of a stream: {backStatus}, {body.length()} bytes, as sent: {whole}")
+    try await get(api, base, "/big", ref connections)
+    try await get(api, base, "/gzip", ref connections)
+    var head = try await api.sendAsync(HttpRequestMessage(HttpMethod.Head, at(base, "/big")), CancellationToken.None)
+    print($"  HEAD /big: {head.status()}, {(try await head.readAllBytesAsync(CancellationToken.None)).length()} bytes")
+
+    print("an answer let go of early:")
+    var early = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, at(base, "/big")), CancellationToken.None)
+    var piece = byte[10](0)
+    _ = await early.readBytesAsync(ref piece[..], CancellationToken.None)
+    _ = await early.closeAsync()
+    try await get(api, base, "/after", ref connections)
+    print("a request cancelled while it waits:")
+    var cancel = CancellationSource()
+    cancel.cancelAfter(50)
+    match await api.sendAsync(HttpRequestMessage(HttpMethod.Get, at(base, "/slow")), cancel.token()) {
+        Ok(answer) => {
+            print($"  answered {answer.status()}")
+            _ = await answer.closeAsync()
+        }
+        Error(e) => print($"  {e}")
+    }
+    try await get(api, base, "/after", ref connections)
+    print($"  connections: {connections.length()}")
+
+    print("fifty at once:")
+    try await together(api, base, 50)
+
+    print("waiting on the thread:")
+    try await Task.run(twins, share api, base.clone())
+    return Ok()
+}
+
+async Result<void, HttpClientError> secured(int both, int older, read string root) {
+    var base = $"https://127.0.0.1:{both}".toString()
+    var connections = HashSet<string>()
+    print("over TLS, both offered:")
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, tls = TlsClientOptions { roots = rootsOf(root) } })
+    try await together(api, base, 20)
+    try await get(api, base, "/hello", ref connections)
+
+    print("over TLS, a server of HTTP/1.1:")
+    try await get(api, $"https://127.0.0.1:{older}".toString(), "/hello", ref connections)
+    try await get(api, $"https://127.0.0.1:{older}".toString(), "/again", ref connections)
+
+    print("over TLS, a client of HTTP/1.1:")
+    var plain = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http1, tls = TlsClientOptions { roots = rootsOf(root) } })
+    try await get(plain, base, "/hello", ref connections)
+
+    print("over TLS, a client of HTTP/2 alone and a server of HTTP/1.1:")
+    var only = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2, tls = TlsClientOptions { roots = rootsOf(root) } })
+    match await only.sendAsync(HttpRequestMessage(HttpMethod.Get, at($"https://127.0.0.1:{older}".toString(), "/hello")), CancellationToken.None) {
+        Ok(answer) => {
+            print($"  answered {answer.status()}")
+            _ = await answer.closeAsync()
+        }
+        Error(e) => print($"  {e}")
+    }
+    return Ok()
+}
+
+async Result<void, HttpClientError> narrow(int port) {
+    var base = $"http://127.0.0.1:{port}".toString()
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2 })
+    print("a server that takes two streams at once:")
+    var tasks = List<Task<Result<string, HttpClientError>>>()
+    for _ in 0..10 {
+        tasks.add(one(share api, base.clone(), "/slow"))
+    }
+    var answered = 0
+    for got in await Task.whenAll(tasks) {
+        _ = try got
+        answered += 1
+    }
+    print($"  {answered} answered")
+    return Ok()
+}
+
+async Result<void, HttpClientError> idle(int port) {
+    var base = $"http://127.0.0.1:{port}".toString()
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2 })
+    var connections = HashSet<string>()
+    print("a connection the server closed while idle:")
+    try await get(api, base, "/hello", ref connections)
+    await Task.delay(600)
+    try await get(api, base, "/again", ref connections)
+    print($"  connections: {connections.length()}")
+    return Ok()
+}
+
+async void talk(int alone, int both, int older, int narrowed, int closing, string root, CancellationSource stop) {
+    var steps = List<Result<void, HttpClientError>>()
+    steps.add(await prior(alone))
+    steps.add(await secured(both, older, root))
+    steps.add(await narrow(narrowed))
+    steps.add(await idle(closing))
+    for step in steps {
+        if step is Error(e) {
+            print($"failed: {e}")
+        }
+    }
+    stop.cancel()
+}
+
+// A server of HTTP/2 alone with `options`, its port told.
+async Result<void, IoError> other(HttpOptions options, Sender<int> opened, CancellationToken token) {
+    var server = HttpServer(Site {}, HttpServerOptions { connection = options, stopOnSignals = false })
+    try server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
+    _ = await opened.sendAsync(server.ports()[0])
+    return await server.runAsync(token)
+}
+
+async Result<void, IoError> main() {
+    var pems = HashMap<string, string>()
+    string line = ""
+    string name = ""
+    var pem = ""
+    while try await Stdin.readLineAsync(ref line) {
+        if line.startsWith("== ") {
+            if name.length() > 0 {
+                pems.add(name, pem)
+            }
+            name = line[3..].clone()
+            pem = ""
+            continue
+        }
+        pem.write(line)
+        pem.write("\n")
+    }
+    pems.add(name, pem)
+
+    var server = HttpServer(Site {}, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
+    try server.listen("127.0.0.1:0", ListenOptions { tls = TlsServerOptions { certificates = List<TlsCertificate> { certificateOf(pems) } } })
+    try server.listen("127.0.0.1:0", ListenOptions { tls = TlsServerOptions { certificates = List<TlsCertificate> { certificateOf(pems) } }, protocols = HttpProtocols.Http1 })
+    var stop = CancellationSource()
+    var token = stop.token()
+    var narrowPort = Channel<int>(1)
+    var closingPort = Channel<int>(1)
+    var narrowed = other(HttpOptions { http2 = Http2Options { maxStreams = 2 } }, narrowPort.sender(), token.clone())
+    var closing = other(HttpOptions { idleTimeout = 300 }, closingPort.sender(), token.clone())
+    var narrow = await narrowPort.receiveAsync() ?? panic("a port")
+    var idler = await closingPort.receiveAsync() ?? panic("a port")
+
+    var ports = server.ports()
+    var asking = talk(ports[0], ports[1], ports[2], narrow, idler, pems["root"].clone(), stop)
+    try await server.runAsync(token)
+    await asking
+    try await narrowed
+    try await closing
+    return Ok()
+}

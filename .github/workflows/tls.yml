@@ -4,7 +4,8 @@
 # against Go's net/http in `tools/https_live/run.sh` (choice 3422), the server of TLS 1.3 as the
 # listener of HTTPS of `HttpServer` against clients of Go, OpenSSL and curl in
 # `tools/tls_server_live/run.sh` (choice 3504), the server of HTTP/2 against Go's net/http, curl,
-# nghttp2's nghttp and h2load and h2spec in `tools/h2_live/run.sh` (choice 3518), BoGo, BoringSSL's tests
+# nghttp2's nghttp and h2load and h2spec, and the client of HTTP/2 against Go's net/http and nghttp2's
+# nghttpd, in `tools/h2_live/run.sh` (choices 3517 and 3518), BoGo, BoringSSL's tests
 # of TLS, at the commit `tools/bogo/run.sh` pins (choice 3375), and whether Mozilla's roots in CCADB
 # are still those of `std/tls/mozilla.sg` (choice 3390). On GitHub's macOS and Windows, the system's
 # own check of the client, with a root of the test put in the system's trust (choice 3389). Each
@@ -86,12 +87,12 @@ jobs:
         run: |
           curl --version | head -n 1
           bash tools/tls_server_live/run.sh
-      - name: The server of HTTP/2 against Go, curl, nghttp2 and h2spec
+      - name: The server and the client of HTTP/2 against Go, curl, nghttp2 and h2spec
         working-directory: interpreter
         timeout-minutes: 15
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends nghttp2-client
+          sudo apt-get install -y -q --no-install-recommends nghttp2-client nghttp2-server
           git init -q "$RUNNER_TEMP/h2spec-src"
           git -C "$RUNNER_TEMP/h2spec-src" fetch -q --depth 1 https://github.com/summerwind/h2spec 70ac2294010887f48b18e2d64f5cccd48421fad1
           git -C "$RUNNER_TEMP/h2spec-src" checkout -q FETCH_HEAD

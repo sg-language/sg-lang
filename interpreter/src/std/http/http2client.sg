@@ -1,0 +1,945 @@
+// HTTP/2 on the client's side (RFC 9113; part 15 of the foundation, choice 3517): a connection the
+// pool holds for an origin, many requests on it at once.
+//
+// A request is sent by the client's connection of HTTP/1.1, as on any connection, over a stream in
+// memory (`Http2ClientPipe`): the head it writes is turned into `HEADERS` and its body into
+// `DATA`; the answer's `HEADERS` and `DATA` are written into the pipe as HTTP/1.1 would have them,
+// so that its body, its compression and its limits are read one way whatever the protocol.
+//
+// No task of its own reads the connection: a task does not outlive the one that started it. The
+// part of the connection that reads and writes (`Http2Driver`) is taken in turn by the tasks that
+// wait on it, each a turn at a time: a task whose stream has nothing to read, or whose window is
+// shut, takes it if no other task has it, sends what the streams have and reads what came, then
+// puts it back and looks again. One request alone drives its own connection, as over HTTP/1.1; an
+// idle connection is read by nobody until it is used.
+
+// Milliseconds a connection may be silent while a request waits on it before it is asked with a
+// `PING`, and how long the answer may take before the connection is closed (choice 3517).
+const long Http2QuietBeforePing = 60000
+const long Http2PingAnswerTime = 10000
+
+// What a `PING` of the client carries.
+const string Http2ClientPingWords = "sg-ping?"
+
+// The streams a client opens on a connection before the server's settings say how many it takes,
+// and when they say no bound, as Go's client.
+const long Http2FirstStreams = 100
+const long Http2UnboundStreams = 1000
+
+// What the tasks that send requests on a connection share.
+struct Http2Line {
+    Http2Shared s
+    // The part that reads and writes, `null` while a task drives the connection.
+    Http2Driver? driver
+    // The key of the next pipe.
+    uint nextKey
+    // The most streams the server takes at once.
+    long most
+}
+
+// The part of a connection that reads and writes, held by one task at a time.
+struct Http2Driver {
+    HttpStream io
+    HpackDecoder decoder
+    HpackFields fields
+    // The server's settings, and the windows of the connection: what the server lets the client
+    // send, and what the server may still send.
+    Http2Peer peer
+    long sendWindow
+    long receiveWindow
+    // The bounds of an answer's head (proposal 12 of the client).
+    int maxHeadBytes
+    int maxHeaders
+    // Milliseconds a write may take before the connection is given up.
+    int writeTime
+    // A block of headers coming in `CONTINUATION` frames: its stream, 0 for none.
+    uint gathering
+    List<byte> gathered
+    bool gatheredEnded
+    // Frames to write before those of the streams.
+    List<byte> control
+    // The connection broke: an error of the server, of HTTP/2 or of the network.
+    bool failed
+    // What was read, and where the next frame starts.
+    List<byte> block
+    nint start
+    nint filled
+    // When a byte last came, and when the client's `PING` went, `null` for none waiting.
+    Instant heard
+    Instant? pinged
+    // The server's settings came.
+    bool settled
+
+    // Ends the connection with an error of `code` (RFC 9113 section 5.4.1).
+    void fail(ref this, Http2Code code) {
+        if this.failed {
+            return
+        }
+        http2PutGoAway(ref this.control, 0, code, "")
+        this.failed = true
+    }
+
+    // Whether a stream is idle (section 5.1): one the client has not opened, or one of the
+    // server's, which it never opens here.
+    bool idle(read this, uint id, read Http2Shared s) {
+        return id >= s.nextId || id % 2 == 0
+    }
+
+    // Takes a frame whose head `check` passed.
+    void frame(ref this, read Http2Head head, read byte[] payload, ref Http2Shared s) {
+        var kind = head.kind
+        if this.gathering != 0 && (kind != Http2Continuation || head.stream != this.gathering) {
+            this.fail(Http2Code.ProtocolError)
+            return
+        }
+        if kind == Http2Data {
+            this.data(head, payload, ref s)
+        } else if kind == Http2Headers {
+            this.headers(head, payload, ref s)
+        } else if kind == Http2Continuation {
+            if this.gathering == 0 {
+                this.fail(Http2Code.ProtocolError)
+                return
+            }
+            this.gathered.addAll(payload)
+            if this.gathered.length() > (nint)this.maxHeadBytes + 1024 {
+                this.fail(Http2Code.EnhanceYourCalm)
+                return
+            }
+            if head.has(Http2EndHeaders) {
+                var id = this.gathering
+                this.gathering = 0
+                this.headersEnded(id, this.gatheredEnded, ref s)
+            }
+        } else if kind == Http2Reset {
+            this.reset(head, payload, ref s)
+        } else if kind == Http2Settings {
+            if !head.has(Http2Ack) {
+                this.settings(payload, ref s)
+            }
+        } else if kind == Http2Ping {
+            if !head.has(Http2Ack) {
+                http2PutPing(ref this.control, payload, true)
+            }
+        } else if kind == Http2GoAway {
+            this.goAway(payload, ref s)
+        } else if kind == Http2WindowUpdate {
+            this.windowUpdate(head, payload, ref s)
+        }
+        // `PRIORITY`, and a kind this side does not know, are passed over (section 4.1).
+    }
+
+    void settings(ref this, read byte[] payload, ref Http2Shared s) {
+        var before = this.peer.initialWindow
+        bool pushed = false
+        nint at = 0
+        while at + 6 <= payload.length() {
+            ushort id = ((ushort)payload[at] << 8) | payload[at + 1]
+            if id == Http2EnablePush && http2Uint(payload, at + 2) != 0 {
+                pushed = true
+            }
+            at += 6
+        }
+        // A server does not say it would push (section 6.5.2).
+        var code = pushed ? Http2Code.ProtocolError : this.peer.apply(payload)
+        if code != Http2Code.NoError {
+            this.fail(code)
+            return
+        }
+        var change = this.peer.initialWindow - before
+        if change != 0 {
+            for i in 0..s.streams.length() {
+                s.streams[i].sendWindow += change
+                if s.streams[i].sendWindow > Http2MostWindow {
+                    this.fail(Http2Code.FlowControlError)
+                    return
+                }
+            }
+        }
+        s.maxFrame = this.peer.maxFrame
+        s.peerWindow = this.peer.initialWindow
+        s.peerStreams = this.peer.maxStreams ?? Http2UnboundStreams
+        this.settled = true
+        http2PutSettingsAck(ref this.control)
+    }
+
+    // The server takes no new stream: those above the last it names were not taken, and are
+    // reset so that their requests may be sent again on another connection.
+    void goAway(ref this, read byte[] payload, ref Http2Shared s) {
+        uint last = http2Uint(payload, 0) & 0x7fffffff
+        s.refusing = true
+        for i in 0..s.streams.length() {
+            if s.streams[i].id > last {
+                s.streams[i].refused = true
+                s.resetAt(i, null)
+            }
+        }
+    }
+
+    void windowUpdate(ref this, read Http2Head head, read byte[] payload, ref Http2Shared s) {
+        long increment = http2Uint(payload, 0) & 0x7fffffff
+        if head.stream == 0 {
+            if increment == 0 {
+                this.fail(Http2Code.ProtocolError)
+                return
+            }
+            this.sendWindow += increment
+            if this.sendWindow > Http2MostWindow {
+                this.fail(Http2Code.FlowControlError)
+            }
+            return
+        }
+        if this.idle(head.stream, s) {
+            this.fail(Http2Code.ProtocolError)
+            return
+        }
+        var at = s.find(head.stream)
+        if at < 0 {
+            return
+        }
+        if increment == 0 {
+            s.resetAt(at, Http2Code.ProtocolError)
+            return
+        }
+        s.streams[at].sendWindow += increment
+        if s.streams[at].sendWindow > Http2MostWindow {
+            s.resetAt(at, Http2Code.FlowControlError)
+        }
+    }
+
+    // A reset of the server's. `NO_ERROR` after a whole answer asks the client to stop sending its
+    // body (section 8.1): the answer is read, and the request's writes go no further.
+    void reset(ref this, read Http2Head head, read byte[] payload, ref Http2Shared s) {
+        if this.idle(head.stream, s) {
+            this.fail(Http2Code.ProtocolError)
+            return
+        }
+        var at = s.find(head.stream)
+        if at < 0 {
+            return
+        }
+        if http2Uint(payload, 0) == 0 && s.streams[at].inputEnded {
+            var st = ref s.streams[at]
+            st.endSent = true
+            st.data.clear()
+            st.dataAt = 0
+            return
+        }
+        s.streams[at].refused = http2Uint(payload, 0) == Http2RefusedStream
+        s.resetAt(at, null)
+    }
+
+    void data(ref this, read Http2Head head, read byte[] payload, ref Http2Shared s) {
+        var content = Http2Content.of(head, payload)
+        if content.broken() {
+            this.fail(Http2Code.ProtocolError)
+            return
+        }
+        long length = head.length
+        if length > this.receiveWindow {
+            this.fail(Http2Code.FlowControlError)
+            return
+        }
+        this.receiveWindow -= length
+        var at = s.find(head.stream)
+        if at < 0 {
+            if this.idle(head.stream, s) {
+                this.fail(Http2Code.ProtocolError)
+                return
+            }
+            // A stream that ended, or that the client reset while this was on its way.
+            s.credit += length
+            return
+        }
+        if s.streams[at].reset {
+            s.credit += length
+            return
+        }
+        // A body after the end, past the window, or before the head of the answer.
+        Http2Code? wrong = null
+        if s.streams[at].inputEnded {
+            wrong = Http2Code.StreamClosed
+        } else if length > s.streams[at].window {
+            wrong = Http2Code.FlowControlError
+        } else if s.streams[at].declared == -2 {
+            wrong = Http2Code.ProtocolError
+        }
+        if wrong is not null {
+            s.credit += length
+            s.resetAt(at, wrong)
+            return
+        }
+        nint n = content.end - content.start
+        long giveBack = length - n
+        var st = ref s.streams[at]
+        st.window -= length
+        st.credit += length - n
+        st.received += n
+        bool over = st.declared >= 0 && st.received > st.declared
+        if !over {
+            if st.taskEnded {
+                giveBack += n
+            } else if n > 0 {
+                if st.chunked {
+                    httpHex(ref st.input, n)
+                    st.input.addAll("\r\n".asBytes())
+                    st.input.addAll(payload[content.start..content.end])
+                    st.input.addAll("\r\n".asBytes())
+                } else {
+                    st.input.addAll(payload[content.start..content.end])
+                }
+                st.unread += n
+            }
+        }
+        s.credit += giveBack
+        if over {
+            s.resetAt(at, Http2Code.ProtocolError)
+            return
+        }
+        if head.has(Http2EndStream) {
+            http2AnswerEnded(ref s, at)
+        }
+    }
+
+    void headers(ref this, read Http2Head head, read byte[] payload, ref Http2Shared s) {
+        var id = head.stream
+        if this.idle(id, s) {
+            this.fail(Http2Code.ProtocolError)
+            return
+        }
+        var content = Http2Content.of(head, payload)
+        if content.broken() {
+            this.fail(Http2Code.ProtocolError)
+            return
+        }
+        this.gathered.clear()
+        this.gathered.addAll(payload[content.start..content.end])
+        if !head.has(Http2EndHeaders) {
+            this.gathering = id
+            this.gatheredEnded = head.has(Http2EndStream)
+            if this.gathered.length() > (nint)this.maxHeadBytes + 1024 {
+                this.fail(Http2Code.EnhanceYourCalm)
+            }
+            return
+        }
+        this.headersEnded(id, head.has(Http2EndStream), ref s)
+    }
+
+    // A block of headers is whole: decoded, so that the table stays the server's, then the head of
+    // an answer, one of 1xx before it, or its trailers.
+    void headersEnded(ref this, uint id, bool ended, ref Http2Shared s) {
+        this.fields.clear()
+        var end = this.decoder.decode(this.gathered[..], ref this.fields, this.maxHeadBytes, (nint)this.maxHeaders + 1)
+        this.gathered.clear()
+        if end == HpackEnd.Broken {
+            this.fail(Http2Code.CompressionError)
+            return
+        }
+        var at = s.find(id)
+        if at < 0 || s.streams[at].reset {
+            return
+        }
+        if end == HpackEnd.TooLarge {
+            s.resetAt(at, Http2Code.Cancel)
+            s.streams[at].input.clear()
+            return
+        }
+        if s.streams[at].inputEnded {
+            s.resetAt(at, Http2Code.StreamClosed)
+            return
+        }
+        if s.streams[at].declared != -2 {
+            // The trailers of the answer, which end it; they are not read, as over HTTP/1.1.
+            if !ended {
+                s.resetAt(at, Http2Code.ProtocolError)
+                return
+            }
+            http2AnswerEnded(ref s, at)
+            return
+        }
+        long declared = -1
+        bool chunked = false
+        int status = 0
+        var written = List<byte>()
+        if !http2Answer(this.fields, ended, s.streams[at].isHead, ref written, ref declared, ref chunked, ref status) || status < 200 && ended {
+            s.resetAt(at, Http2Code.ProtocolError)
+            return
+        }
+        s.streams[at].headLeft += written.length()
+        s.streams[at].input.addAll(written)
+        if status < 200 {
+            return
+        }
+        s.streams[at].declared = declared
+        s.streams[at].chunked = chunked
+        if ended {
+            http2AnswerEnded(ref s, at)
+        }
+    }
+}
+
+// A connection of HTTP/2 over `io`, its preface and settings ready to go with the first request.
+shared locked Http2Line http2Line(HttpStream io, read HttpClientConnectionOptions options) {
+    var limits = Http2Options {}
+    var driver = Http2Driver {
+        io = io, decoder = HpackDecoder.create(), fields = HpackFields.create(), peer = Http2Peer {}, sendWindow = 65535, receiveWindow = limits.connectionWindow,
+        maxHeadBytes = options.maxHeadBytes, maxHeaders = options.maxHeaders, writeTime = options.idleTimeout, gathering = 0, gathered = List<byte>(),
+        gatheredEnded = false, control = List<byte>(), failed = false, block = List<byte>.repeat(0, Http2HeadBytes + Http2LeastFrameBytes), start = 0, filled = 0,
+        heard = Instant.now(), pinged = null, settled = false
+    }
+    driver.control.addAll(Http2Preface.asBytes())
+    var ids = List<ushort> { Http2EnablePush, Http2InitialWindowSize, Http2MaxHeaderListSize }
+    var values = List<uint> { 0, (uint)limits.streamWindow, (uint)options.maxHeadBytes }
+    http2PutSettings(ref driver.control, ids[..], values[..])
+    http2PutWindowUpdate(ref driver.control, 0, (uint)limits.connectionWindow - 65535)
+    var state = Http2Shared {
+        streams = List<Http2Stream>(), wake = CancellationSource(), stopping = false, over = false, credit = 0, creditMost = (long)limits.connectionWindow / 2,
+        streamCreditMost = (long)limits.streamWindow / 2, answered = 0, client = true, nextId = 1, heads = List<byte>(), maxFrame = Http2LeastFrameBytes, refusing = false,
+        peerWindow = 65535, peerStreams = Http2FirstStreams
+    }
+    return new shared locked Http2Line { s = state, driver = driver, nextKey = 1, most = Http2FirstStreams }
+}
+
+// A stream for a request over `scheme`, its pipe's key; `null` when the connection takes no more:
+// it ended, the server said `GOAWAY`, or its streams are at the most it takes.
+uint? http2Open(read shared locked Http2Line line, read string scheme) {
+    uint? key = null
+    lock line as l {
+        if !l.s.over && !l.s.refusing && http2Counted(l.s) < l.most {
+            var driver = ref l.driver
+            if driver is not null && l.s.streams.length() == 0 {
+                driver.heard = Instant.now()
+            }
+            var limits = Http2Options {}
+            uint k = l.nextKey
+            l.nextKey += 1
+            l.s.streams.add(Http2Stream {
+                key = k, id = 0, requesting = true, scheme = scheme.clone(), abortion = CancellationSource(), input = List<byte>(), inputAt = 0, inputEnded = false,
+                chunked = false, headLeft = 0, declared = -2, received = 0, unread = 0, credit = 0, window = limits.streamWindow, answering = Http2Answering.Head,
+                left = 0, head = List<byte>(), isHead = false, blocks = List<Http2Block>(), data = List<byte>(), dataAt = 0, trailers = null,
+                sendWindow = l.s.peerWindow, taskEnded = false, endSent = false, reset = false, resetWith = null,
+                resetSent = false, refused = false
+            })
+            key = k
+        }
+    }
+    return key
+}
+
+// The server ended the stream at `at`: its answer ends, of the length it gave.
+void http2AnswerEnded(ref Http2Shared s, nint at) {
+    if s.streams[at].declared >= 0 && s.streams[at].received != s.streams[at].declared && !s.streams[at].isHead {
+        s.resetAt(at, Http2Code.ProtocolError)
+        return
+    }
+    var st = ref s.streams[at]
+    if st.chunked && !st.taskEnded {
+        st.input.addAll("0\r\n\r\n".asBytes())
+    }
+    st.inputEnded = true
+}
+
+// Writes the head of an answer of `fields` as HTTP/1.1 would have it: the status line, the headers,
+// and the framing of its body, its length when the server gave one, none when the stream ended with
+// the headers or the answer has no body, else chunks. `false` for an answer RFC 9113 section 8
+// calls malformed: a pseudo-field other than `:status`, after a field, or twice, a status that is
+// not three digits, a name with a byte of upper case or no token, a header of a connection, a value
+// with a line feed, a return or a zero, a length that is not one or does not hold.
+bool http2Answer(read HpackFields fields, bool ended, bool isHead, ref List<byte> out, ref long declared, ref bool chunked, ref int status) {
+    nint statusAt = -1
+    bool regular = false
+    declared = -1
+    for i in 0..fields.count() {
+        var name = fields.name(i)
+        var value = fields.value(i)
+        if name.length() == 0 {
+            return false
+        }
+        for b in value {
+            if b == 0 || b == '\r' || b == '\n' {
+                return false
+            }
+        }
+        if name[0] == ':' {
+            if regular || statusAt >= 0 || name != ":status".asBytes() {
+                return false
+            }
+            statusAt = i
+            continue
+        }
+        regular = true
+        for b in name {
+            if !httpIsToken(b) || (b >= 'A' && b <= 'Z') {
+                return false
+            }
+        }
+        if http2OfConnection(name) {
+            return false
+        }
+        if name == "content-length".asBytes() {
+            var length = httpLength(value)
+            if length < 0 || (declared >= 0 && length != declared) {
+                return false
+            }
+            declared = length
+        }
+    }
+    if statusAt < 0 {
+        return false
+    }
+    var code = fields.value(statusAt)
+    if code.length() != 3 {
+        return false
+    }
+    status = 0
+    for b in code {
+        if b < '0' || b > '9' {
+            return false
+        }
+        status = status * 10 + (b - '0')
+    }
+    if status < 100 {
+        return false
+    }
+    out.addAll("HTTP/1.1 ".asBytes())
+    out.addAll(code)
+    out.addAll("\r\n".asBytes())
+    for i in 0..fields.count() {
+        var name = fields.name(i)
+        if name[0] == ':' {
+            continue
+        }
+        out.addAll(name)
+        out.addAll(": ".asBytes())
+        out.addAll(fields.value(i))
+        out.addAll("\r\n".asBytes())
+    }
+    bool bodiless = isHead || status < 200 || status == 204 || status == 304
+    if !bodiless && declared < 0 {
+        if ended {
+            out.addAll("content-length: 0\r\n".asBytes())
+        } else {
+            out.addAll("transfer-encoding: chunked\r\n".asBytes())
+            chunked = true
+        }
+    }
+    out.addAll("\r\n".asBytes())
+    if bodiless {
+        declared = -1
+    }
+    return true
+}
+
+// The pipe of `key` is let go of: a stream whose request or answer is not whole is reset with
+// `CANCEL`, and one not yet opened forgotten.
+void http2LetGo(ref Http2Shared s, uint key) {
+    var at = s.findKey(key)
+    if at < 0 {
+        return
+    }
+    s.streams[at].taskEnded = true
+    if !s.streams[at].reset && s.streams[at].id != 0 && !(s.streams[at].endSent && s.streams[at].inputEnded) {
+        s.resetAt(at, Http2Code.Cancel)
+    }
+    s.wake.cancel()
+}
+
+// Lets go of the client's streams that ended: let go of by their pipe, and whole or reset.
+void http2Forget(ref Http2Shared s) {
+    nint i = 0
+    while i < s.streams.length() {
+        var st = read s.streams[i]
+        bool done = st.taskEnded && (st.id == 0 || (st.endSent && st.inputEnded) || (st.reset && (st.resetWith is null || st.resetSent)))
+        if !done {
+            i += 1
+            continue
+        }
+        if !st.reset {
+            s.credit += st.unread
+        }
+        var last = s.streams.removeLast() ?? panic("a stream")
+        if i < s.streams.length() {
+            s.streams[i] = last
+        }
+    }
+}
+
+// ---- a turn of the connection
+
+// One turn of the task that drives the connection: sends what its streams have; when nothing is
+// to be sent and `reading`, reads until bytes come, a stream has something to send, the call's
+// token is cancelled or the time of a `PING` comes, and takes the frames read.
+async void http2Turn(read shared locked Http2Line line, ref Http2Driver d, bool reading, read CancellationToken token) {
+    var out = List<byte>()
+    out.addAll(d.control)
+    d.control.clear()
+    var wait = CancellationToken.None
+    lock line as l {
+        if !d.failed {
+            l.s.gatherStreams(d.peer.maxFrame, ref d.sendWindow, ref d.receiveWindow, ref out)
+            http2Forget(ref l.s)
+        }
+        if out.length() == 0 && reading && !d.failed {
+            l.s.wake = CancellationSource.linked(token)
+            var pinged = d.pinged
+            long left = Http2QuietBeforePing - d.heard.elapsed().milliseconds()
+            if pinged is not null {
+                left = Http2PingAnswerTime - pinged.elapsed().milliseconds()
+            }
+            l.s.wake.cancelAfter(left < 0 ? 0 : (int)left)
+            wait = l.s.wake.token()
+        }
+    }
+    if out.length() > 0 {
+        var limit = CancellationSource()
+        if d.writeTime > 0 {
+            limit.cancelAfter(d.writeTime)
+        }
+        if await d.io.writeBytesAsync(out[..], limit.token()) is Error(_) {
+            d.failed = true
+        }
+        return
+    }
+    if !reading || d.failed {
+        return
+    }
+    if d.start > 0 {
+        if d.start < d.filled {
+            d.block[0..d.filled - d.start].copyFrom(d.block[d.start..d.filled])
+        }
+        d.filled -= d.start
+        d.start = 0
+    }
+    match await d.io.readBytesAsync(ref d.block[d.filled..], wait) {
+        Ok(0) => d.failed = true
+        Ok(n) => {
+            d.filled += n
+            d.heard = Instant.now()
+            d.pinged = null
+        }
+        Error(Cancelled(_)) => {
+            if token.isCancelled() {
+                return
+            }
+            var pinged = d.pinged
+            if pinged is not null {
+                if pinged.elapsed().milliseconds() >= Http2PingAnswerTime {
+                    d.failed = true
+                }
+            } else if d.heard.elapsed().milliseconds() >= Http2QuietBeforePing {
+                http2PutPing(ref d.control, Http2ClientPingWords.asBytes(), false)
+                d.pinged = Instant.now()
+            }
+            return
+        }
+        Error(_) => d.failed = true
+    }
+    var block = d.block.replace(List<byte>())
+    lock line as l {
+        while d.filled - d.start >= Http2HeadBytes && !d.failed {
+            var head = Http2Head.of(block[d.start..d.start + Http2HeadBytes])
+            var code = head.check(Http2LeastFrameBytes)
+            if code != Http2Code.NoError {
+                d.fail(code)
+                break
+            }
+            if d.filled - d.start < Http2HeadBytes + head.length {
+                break
+            }
+            d.frame(head, block[d.start + Http2HeadBytes..d.start + Http2HeadBytes + head.length], ref l.s)
+            d.start += Http2HeadBytes + head.length
+        }
+        if d.settled {
+            l.most = d.peer.maxStreams ?? Http2UnboundStreams
+        }
+    }
+    d.block = block
+}
+
+// The client's streams the server counts against its bound: those not yet ended both ways.
+long http2Counted(read Http2Shared s) {
+    long n = 0
+    for st in read s.streams {
+        bool ended = (st.endSent && st.inputEnded) || (st.reset && (st.resetWith is null || st.resetSent))
+        if !ended {
+            n += 1
+        }
+    }
+    return n
+}
+
+// Whether the server did not take the stream of `key`.
+bool http2Refused(read shared locked Http2Line line, uint key) {
+    bool refused = false
+    lock line as l {
+        var at = l.s.findKey(key)
+        refused = at >= 0 && l.s.streams[at].refused
+    }
+    return refused
+}
+
+// The number of `REFUSED_STREAM`.
+const uint Http2RefusedStream = 7
+
+// Whether a connection takes no new stream: it ended, or the server said `GOAWAY`.
+bool http2Ended(read shared locked Http2Line line) {
+    bool ended = false
+    lock line as l {
+        ended = l.s.over || l.s.refusing
+    }
+    return ended
+}
+
+// The most streams the server takes on a connection, as its settings say.
+long http2Most(read shared locked Http2Line line) {
+    long most = 0
+    lock line as l {
+        most = l.most
+    }
+    return most
+}
+
+// Closes a connection the pool lets go of, idle: it says `GOAWAY` and closes. One a task drives
+// is closed when the last that holds it lets it go.
+async void http2End(shared locked Http2Line line) {
+    Http2Driver? taken = null
+    lock line as l {
+        l.s.over = true
+        l.s.wake.cancel()
+        taken = l.driver.take()
+    }
+    if taken is not null {
+        var d = taken
+        if !d.failed {
+            http2PutGoAway(ref d.control, 0, Http2Code.NoError, "")
+        }
+        var limit = CancellationSource()
+        limit.cancelAfter(1000)
+        _ = await d.io.writeBytesAsync(d.control[..], limit.token())
+        _ = await d.io.closeAsync()
+    }
+}
+
+// Puts the driver back after a turn; a connection that broke ends: its streams are reset, and what
+// it has to say, a `GOAWAY`, is sent before it closes.
+async void http2PutBack(read shared locked Http2Line line, Http2Driver d) {
+    if !d.failed {
+        lock line as l {
+            l.driver = d
+        }
+        return
+    }
+    lock line as l {
+        l.s.over = true
+        for i in 0..l.s.streams.length() {
+            l.s.streams[i].abortion.cancel()
+        }
+        l.s.wake.cancel()
+    }
+    if d.control.length() > 0 {
+        var limit = CancellationSource()
+        limit.cancelAfter(1000)
+        _ = await d.io.writeBytesAsync(d.control[..], limit.token())
+    }
+    _ = await d.io.closeAsync()
+}
+
+// A turn that only sends, when no task drives the connection: what a stream let go of, or a window
+// given back, goes without waiting for the next read.
+async void http2Flush(shared locked Http2Line line) {
+    Http2Driver? taken = null
+    lock line as l {
+        taken = l.driver.take()
+    }
+    if taken is not null {
+        var d = taken
+        await http2Turn(line, ref d, false, CancellationToken.None)
+        await http2PutBack(line, d)
+    }
+}
+
+// ---- the stream a request is sent over
+
+// The stream in memory a request goes over: what the client's connection of HTTP/1.1 writes is
+// sent as frames, and what it reads the connection wrote. A task whose read or write waits drives
+// the connection in turn.
+struct Http2ClientPipe : IStream {
+    shared locked Http2Line line
+    uint key
+
+    // Not async, the read waits on the thread for what the async read gives.
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        var got = http2ReadOwned(share this.line, this.key, buffer.length()).wait()
+        match got {
+            Ok(bytes) => {
+                buffer[..bytes.length()].copyFrom(bytes[..])
+                return Ok(bytes.length())
+            }
+            Error(e) => return Error(e)
+        }
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return await http2Read(this.line, this.key, ref buffer, token)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        var copy = List<byte>()
+        copy.addAll(bytes)
+        return http2WriteOwned(share this.line, this.key, copy).wait()
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        Result<void, IoError> done = Ok()
+        lock this.line as l {
+            done = l.s.answer(this.key, bytes)
+        }
+        try done
+        return await http2Room(this.line, this.key, token)
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        var copy = List<byte>()
+        for piece in pieces {
+            copy.addAll(piece)
+        }
+        return http2WriteOwned(share this.line, this.key, copy).wait()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        Result<void, IoError> done = Ok()
+        lock this.line as l {
+            for piece in pieces {
+                done = l.s.answer(this.key, piece)
+                if done is Error(_) {
+                    break
+                }
+            }
+        }
+        try done
+        return await http2Room(this.line, this.key, token)
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        lock this.line as l {
+            http2LetGo(ref l.s, this.key)
+        }
+        http2Flush(share this.line).wait()
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        lock this.line as l {
+            http2LetGo(ref l.s, this.key)
+        }
+        await http2Flush(share this.line)
+        return Ok()
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+}
+
+// Reads what came for the stream of `key`, driving the connection while nothing did and no other
+// task drives it.
+async Result<nint, IoError> http2Read(read shared locked Http2Line line, uint key, ref byte[] buffer, read CancellationToken token) {
+    while true {
+        Result<nint, IoError>? got = null
+        Http2Driver? taken = null
+        bool due = false
+        await lock (token) line as l when l.s.readable(key) || l.driver is not null {
+            if l.s.readable(key) {
+                long credit = l.s.credit
+                got = l.s.give(key, ref buffer)
+                due = l.s.credit >= l.s.creditMost && credit < l.s.creditMost || l.s.wake.token().isCancelled()
+            } else {
+                taken = l.driver.take()
+            }
+        } cancelled {
+            return Error(IoError.Cancelled(Cancelled {}))
+        }
+        if got is not null {
+            if due {
+                await http2Flush(share line)
+            }
+            return got
+        }
+        if taken is not null {
+            var d = taken
+            await http2Turn(line, ref d, true, token)
+            await http2PutBack(line, d)
+            if token.isCancelled() {
+                return Error(IoError.Cancelled(Cancelled {}))
+            }
+        }
+    }
+}
+
+// Sends what the stream holds, driving the connection when no other task does, until what it
+// holds is under the bound and its head went, as the server's windows let it go. A turn of its
+// own reads when nothing can be sent: a window shut is opened only by what the server sends.
+async Result<void, IoError> http2Room(read shared locked Http2Line line, uint key, read CancellationToken token) {
+    while true {
+        if token.isCancelled() {
+            return Error(IoError.Cancelled(Cancelled {}))
+        }
+        Http2Driver? taken = null
+        bool room = false
+        bool over = false
+        // A connection that ended has no driver, and its heads not sent are never sent.
+        await lock (token) line as l when l.s.over || l.s.writable(key) && l.s.heads.length() == 0 || l.driver is not null {
+            if l.s.over {
+                over = true
+            } else if l.s.writable(key) && l.s.heads.length() == 0 {
+                room = true
+            } else {
+                taken = l.driver.take()
+            }
+        } cancelled {
+            return Error(IoError.Cancelled(Cancelled {}))
+        }
+        if over {
+            return Error(IoError.ConnectionReset)
+        }
+        if room {
+            return Ok()
+        }
+        if taken is not null {
+            var d = taken
+            await http2Turn(line, ref d, true, token)
+            await http2PutBack(line, d)
+        }
+    }
+}
+
+// A read of the pipe of `key` that gives what it read, for a read that is not async.
+async Result<List<byte>, IoError> http2ReadOwned(shared locked Http2Line line, uint key, nint most) {
+    var buffer = List<byte>.repeat(0, most)
+    var n = try await http2Read(line, key, ref buffer[..], CancellationToken.None)
+    var bytes = List<byte>()
+    bytes.addAll(buffer[..n])
+    return Ok(bytes)
+}
+
+// A write of the pipe of `key`, for a write that is not async.
+async Result<void, IoError> http2WriteOwned(shared locked Http2Line line, uint key, List<byte> bytes) {
+    Result<void, IoError> done = Ok()
+    lock line as l {
+        done = l.s.answer(key, bytes[..])
+    }
+    try done
+    return await http2Room(line, key, CancellationToken.None)
+}

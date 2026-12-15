@@ -1,5 +1,5 @@
-// A client of HTTP offers the protocols of TLS itself (choice 3420): protocols given in its `tls`
-// options are a panic where the client is made.
+// A client of HTTP offers the protocols of TLS itself, as its `protocols` say (choices 3420 and
+// 3517): protocols given in its `tls` options are a panic where the client is made.
 
 void main() {
     var options = HttpClientOptions { addresses = AddressPolicy.Any }

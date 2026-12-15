@@ -3,11 +3,13 @@
 # machine, interpreted and built: Go's net/http (`client.go`) by prior knowledge and over TLS, curl
 # by prior knowledge, over TLS and asking to upgrade (which the server does not, answering in
 # HTTP/1.1), nghttp, h2load with 10 connections of 10 streams each, and h2spec on the listener of
-# HTTP/2 alone and over TLS. The output is compared with what it should be; any other ends the run
-# with 1.
+# HTTP/2 alone and over TLS. Then its client (choice 3517), interpreted and built, against the
+# servers of others: Go's net/http (`goserver/`) by prior knowledge and over TLS, and nghttp2's
+# nghttpd, a server of files, both ways. The output is compared with what it should be; any other
+# ends the run with 1.
 #   bash tools/h2_live/run.sh [sg]
 # from interpreter/, with `sg` built (target/release/sg by default), Go 1.24 or later, OpenSSL 3,
-# curl with HTTP/2, nghttp2's nghttp and h2load, and h2spec built with a Go of 1.21 or later (one
+# curl with HTTP/2, nghttp2's nghttp, h2load and nghttpd, and h2spec built with a Go of 1.21 or later (one
 # older asks for TLS 1.2 without the extended master secret, which the server refuses).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -38,9 +40,16 @@ openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out server.key 2
 openssl req -new -key server.key -subj "/CN=server" -config ext.cnf -out server.csr 2>/dev/null
 openssl x509 -req -in server.csr -CA root.pem -CAkey root.key -set_serial 12 -days 2 -extfile ext.cnf -extensions server -out server.pem 2>/dev/null
 
-cp "$here/server.sg" "$here/client.go" "$here/go.mod" .
+cp -r "$here/server.sg" "$here/client.go" "$here/go.mod" "$here/client.sg" "$here/goserver" .
 "$sg" build --release server.sg -o server-built >/dev/null
+"$sg" build --release client.sg -o client-built >/dev/null
 go build -o client . 2>&1
+go build -o goserver-built ./goserver 2>&1
+# The files nghttpd serves. Its file is smaller than Go's answer: OpenSSL prefers AES-GCM, which
+# an interpreted program does in `aes.sg` off x86-64, slowly; Go's server fills the windows.
+mkdir files
+printf nghttpd > files/who
+head -c 300000 /dev/zero | tr '\0' x > files/big
 
 expected_go='prior knowledge, HTTP/2 alone:
   who: HTTP/2.0, HTTP/2.0 GET /who
@@ -127,4 +136,36 @@ for how in interpreted built; do
     failed=1
   fi
 done
+
+expected_sg='Go, prior knowledge:
+  who: HTTP/2.0 GET /who
+  echo of 1,000,000 bytes: true
+  big: 3000000 bytes
+  trailers: part
+  50 at once: 50 answered, on 1 connection(s)
+Go, TLS with ALPN:
+  who: HTTP/2.0 GET /who
+  echo of 1,000,000 bytes: true
+  big: 3000000 bytes
+  trailers: part
+  50 at once: 50 answered, on 1 connection(s)
+file: nghttpd, prior knowledge:
+  who: nghttpd
+  big: 300000 bytes
+file: nghttpd, TLS with ALPN:
+  who: nghttpd
+  big: 300000 bytes'
+port=$((20000 + RANDOM % 20000))
+./goserver-built "$port" server.pem server.key > goserver.log 2>&1 &
+pids+=($!)
+nghttpd --no-tls -d files $((port + 2)) > nghttpd.log 2>&1 &
+pids+=($!)
+nghttpd -d files $((port + 3)) server.key server.pem > nghttpd-tls.log 2>&1 &
+pids+=($!)
+for _ in $(seq 100); do grep -q ready goserver.log 2>/dev/null && break; sleep 0.1; done
+sleep 0.5
+servers=("Go, prior knowledge" "http://127.0.0.1:$port" "Go, TLS with ALPN" "https://localhost:$((port + 1))"
+  "file: nghttpd, prior knowledge" "http://127.0.0.1:$((port + 2))" "file: nghttpd, TLS with ALPN" "https://localhost:$((port + 3))")
+check "std.http's client (interpreted)" "$expected_sg" "$(within 180 "$sg" client.sg root.pem "${servers[@]}" 2>&1 || true)"
+check "std.http's client (built)" "$expected_sg" "$(within 120 ./client-built root.pem "${servers[@]}" 2>&1 || true)"
 exit $failed

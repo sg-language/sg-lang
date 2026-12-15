@@ -1,0 +1,34 @@
+by prior knowledge:
+  /hello: 200 HTTP/2.0 GET /hello
+  /echo: 200 echo:a body of bytes
+  /echo of a stream: 200, 200005 bytes, as sent: true
+  /big: 200, 2500000 bytes
+  /gzip: 200, 50000 bytes
+  HEAD /big: 200, 0 bytes
+an answer let go of early:
+  /after: 200 HTTP/2.0 GET /after
+a request cancelled while it waits:
+  the call was cancelled
+  /after: 200 HTTP/2.0 GET /after
+  connections: 1
+fifty at once:
+  50 answered at once, on 1 connection(s)
+waiting on the thread:
+  send: 200 HTTP/2.0 GET /twin
+  send: 200 echo:waited
+over TLS, both offered:
+  20 answered at once, on 1 connection(s)
+  /hello: 200 HTTP/2.0 GET /hello
+over TLS, a server of HTTP/1.1:
+  /hello: 200 HTTP/1.1 GET /hello
+  /again: 200 HTTP/1.1 GET /again
+over TLS, a client of HTTP/1.1:
+  /hello: 200 HTTP/1.1 GET /hello
+over TLS, a client of HTTP/2 alone and a server of HTTP/1.1:
+  TLS failed: the other side sent the alert NoApplicationProtocol
+a server that takes two streams at once:
+  10 answered
+a connection the server closed while idle:
+  /hello: 200 HTTP/2.0 GET /hello
+  /again: 200 HTTP/2.0 GET /again
+  connections: 2
