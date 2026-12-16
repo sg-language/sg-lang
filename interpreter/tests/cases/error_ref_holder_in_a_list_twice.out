@@ -1,0 +1,10 @@
+error: `Over { bytes = ref body }` borrows from a place that `xs` holds a `ref` borrow of, and one call is not given both
+  a `ref` borrow is the only one of its place: what is changed through it would change under the other
+  --> error_ref_holder_in_a_list_twice.sg:11:27
+ 11 |     xs.add(Over { bytes = ref body })
+    |                           ^^^^^^^^
+  the `ref` borrow:
+  --> error_ref_holder_in_a_list_twice.sg:11:5
+ 11 |     xs.add(Over { bytes = ref body })
+    |     ^^
+  hint: give a copy (`.clone()`), or use the two one after the other

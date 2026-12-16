@@ -9775,7 +9775,7 @@ const OPENS: usize = usize::MAX - 1;
 /// The mark `OPENS`, for the names of a statement over `place`, if it is reached through a
 /// `shared` value.
 fn opens_shared(place: &Expr) -> Option<Loan> {
-    (through_holder(place, false) || through_holder(place, true)).then(|| Loan { root: OPENS, path: String::new(), mutable: false, held: false, span: place.span })
+    (through_holder(place, false) || through_holder(place, true)).then(|| Loan { root: OPENS, path: String::new(), mutable: false, held: false, through: false, span: place.span })
 }
 
 /// Whether the expression gives a value that nothing owns after the statement: what a call
@@ -9871,6 +9871,9 @@ struct Loan {
     /// Not a borrow of `root` itself but of what `root` holds: it lives as long as the
     /// source of `root`, and `root` stays free.
     held: bool,
+    /// The borrow of a value that a place behind its `ref` field lends (choice 3294): what the
+    /// field borrowed is lent, and the value with it.
+    through: bool,
     span: Span,
 }
 
@@ -9985,6 +9988,10 @@ struct Borrows {
     /// The variables declared with a borrow (`var p = ref xs`): lending one lends what it
     /// borrowed. Not the names `lock`, `read ... as`, a pattern or a `for` opens.
     declared_borrows: HashSet<usize>,
+    /// Every borrow a variable came to hold that it did not hold before (`xs.add(Over { bytes =
+    /// ref body })`), in order: the variable and the borrow. A call that puts a borrow into what
+    /// it is called on is not given that borrow twice (choice 3524).
+    stored: Vec<(usize, Loan)>,
 }
 
 impl Borrows {
@@ -12031,6 +12038,45 @@ impl<'a> Checker<'a> {
 
     /// Whether a value of this type can change what it borrowed: a `ref`, or a value that holds
     /// one. Behind a `read` nothing is changed.
+    /// What a call gives from what a lent value holds (`from source` on a `read this` or a `ref
+    /// this`, `from lx.source` on a `read` or `ref` parameter): not the places the value holds as
+    /// `ref`. Such a result does not reach behind a `ref` (choice 3294), so after `var a =
+    /// lx.next()` the `lx` may change what its `ref` fields borrow while `a` is used (choice
+    /// 3525). What a value taken by value holds is all given: it may give its `ref` on (choice
+    /// 3526). So is what a value of the two types of `std` that hold a `ref` beside a view of the
+    /// same bytes holds (choice 3297), and of a type that holds one: what they give lies in the
+    /// bytes their `ref` borrowed.
+    fn no_ref_of_what_is_lent(&self, loans: Vec<Loan>, lent: bool, given: &Ty) -> Vec<Loan> {
+        match lent && !self.holds_a_view_beside_its_ref(given.strip_borrow(), &mut Vec::new()) {
+            true => loans.into_iter().filter(|loan| !loan.mutable || loan.held).collect(),
+            false => loans,
+        }
+    }
+
+    /// Whether a type is, or holds, one of the types of `std` that hold a `ref` of bytes beside
+    /// a view of the same bytes (`WRITES_BESIDE_ITS_VIEW`).
+    fn holds_a_view_beside_its_ref(&self, ty: &Ty, seen: &mut Vec<String>) -> bool {
+        match ty {
+            Ty::Struct(name) if WRITES_BESIDE_ITS_VIEW.contains(&base_name(name)) => true,
+            Ty::Struct(name) | Ty::Enum(name) => {
+                if !self.names.carriers.contains_key(base_name(name)) || seen.iter().any(|known| known == name) {
+                    return false;
+                }
+                seen.push(name.clone());
+                let fields: Vec<&Ty> = match (self.structs.get(name.as_str()), self.enums.get(name.as_str())) {
+                    (Some(info), _) => info.fields.iter().map(|(_, ty)| ty).collect(),
+                    (None, Some(info)) => info.variants.iter().flat_map(|(_, fields)| fields.iter().map(|(_, ty)| ty)).collect(),
+                    (None, None) => Vec::new(),
+                };
+                fields.into_iter().any(|field| self.holds_a_view_beside_its_ref(field.strip_borrow(), seen))
+            }
+            Ty::Ptr(inner) | Ty::Nullable(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Array(inner, _) => self.holds_a_view_beside_its_ref(inner.strip_borrow(), seen),
+            Ty::Result(a, b) | Ty::Map(a, b) | Ty::Entry(a, b) => self.holds_a_view_beside_its_ref(a.strip_borrow(), seen) || self.holds_a_view_beside_its_ref(b.strip_borrow(), seen),
+            Ty::Tuple(items, _) => items.iter().any(|item| self.holds_a_view_beside_its_ref(item.strip_borrow(), seen)),
+            _ => false,
+        }
+    }
+
     fn holds_ref(&self, ty: &Ty, seen: &mut Vec<String>) -> bool {
         match ty {
             Ty::Ref(_) => true,
@@ -12106,7 +12152,7 @@ impl<'a> Checker<'a> {
         if self.through_ref(place) {
             if let Some((name, path)) = store_path(place) {
                 if let Some(var) = self.var_named(name) {
-                    loans.push(Loan { root: var.id, path, mutable, held: false, span });
+                    loans.push(Loan { root: var.id, path, mutable, held: false, through: true, span });
                 }
             }
         }
@@ -12121,7 +12167,7 @@ impl<'a> Checker<'a> {
         let Some(var) = self.var_named(name) else { return Vec::new() };
         let mut loans = var.loans.clone();
         if var.param && self.holds(&var.declared) {
-            loans.push(Loan { root: var.id, path: String::new(), mutable: false, held: true, span });
+            loans.push(Loan { root: var.id, path: String::new(), mutable: false, held: true, through: false, span });
         }
         loans
     }
@@ -12143,13 +12189,13 @@ impl<'a> Checker<'a> {
             // A part of a value with no name (`make().name`) is lent from that value.
             let base = base_of(place);
             if unnamed_owner(base) {
-                loans.push(Loan { root: UNNAMED, path: String::new(), mutable, held: false, span: base.span });
+                loans.push(Loan { root: UNNAMED, path: String::new(), mutable, held: false, through: false, span: base.span });
             }
             return loans;
         };
         let Some(var) = self.var_named(name) else { return Vec::new() };
         let mut loans = self.held_by(place, span);
-        loans.push(Loan { root: var.id, path, mutable, held: false, span });
+        loans.push(Loan { root: var.id, path, mutable, held: false, through: false, span });
         loans
     }
 
@@ -12211,13 +12257,13 @@ impl<'a> Checker<'a> {
                 let Some(var) = self.var_named(name) else { return Vec::new() };
                 let mut loans = var.loans.clone();
                 if var.declared.is_borrow() {
-                    loans.push(Loan { root: var.id, path: String::new(), mutable, held: false, span: expr.span });
+                    loans.push(Loan { root: var.id, path: String::new(), mutable, held: false, through: false, span: expr.span });
                 } else if var.param && self.holds(&var.declared) {
-                    loans.push(Loan { root: var.id, path: String::new(), mutable: false, held: true, span: expr.span });
+                    loans.push(Loan { root: var.id, path: String::new(), mutable: false, held: true, through: false, span: expr.span });
                     // A copy of a value that holds a `ref` can change what the value can: it
                     // borrows the value too, as a `ref` copied out of it does (choice 3294).
                     if !expr.moved && self.holds_ref(&var.declared, &mut Vec::new()) {
-                        loans.push(Loan { root: var.id, path: String::new(), mutable, held: false, span: expr.span });
+                        loans.push(Loan { root: var.id, path: String::new(), mutable, held: false, through: false, span: expr.span });
                     }
                 }
                 loans
@@ -12235,7 +12281,7 @@ impl<'a> Checker<'a> {
                     // A copy of a part that holds a `ref` borrows the part too (choice 3294).
                     if let (false, true, Some((name, path))) = (expr.moved, self.holds_ref(&expr.ty, &mut Vec::new()), store_path(expr)) {
                         if let Some(var) = self.var_named(name) {
-                            loans.push(Loan { root: var.id, path, mutable, held: false, span: expr.span });
+                            loans.push(Loan { root: var.id, path, mutable, held: false, through: false, span: expr.span });
                         }
                     }
                     loans
@@ -12337,8 +12383,11 @@ impl<'a> Checker<'a> {
                 };
                 let source_of = |param: &str| sig.and_then(|sig| sig.sources.iter().find(|source| source.param == param));
                 let mut loans = match (sig, callee) {
-                    (Some(_), _) => match source_of("this") {
-                        Some(source) => self.lent_by(recv, source.held, mutable),
+                    (Some(sig), _) => match source_of("this") {
+                        Some(source) => {
+                            let lent = matches!(sig.this, Some(This::Read | This::Ref));
+                            self.no_ref_of_what_is_lent(self.lent_by(recv, source.held, mutable), source.held && lent, &recv.ty)
+                        }
                         None => Vec::new(),
                     },
                     // What `removeLast` takes out is no longer in the list: it borrows what the
@@ -12351,7 +12400,8 @@ impl<'a> Checker<'a> {
                     match (sig, callee) {
                         (Some(sig), _) => {
                             if let Some(source) = source_of(&sig.param_names[position]) {
-                                loans.extend(self.lent_by(arg, source.held, mutable));
+                                let lent = sig.params.get(position).is_some_and(Ty::is_borrow);
+                                loans.extend(self.no_ref_of_what_is_lent(self.lent_by(arg, source.held, mutable), source.held && lent, &arg.ty));
                             }
                         }
                         (None, Callee::Plain) => {}
@@ -12375,7 +12425,8 @@ impl<'a> Checker<'a> {
                         Some(sig) => {
                             let source = sig.param_names.get(position).and_then(|param| sig.sources.iter().find(|source| source.param == *param));
                             if let Some(source) = source {
-                                loans.extend(self.lent_by(arg, source.held, mutable));
+                                let lent = sig.params.get(position).is_some_and(Ty::is_borrow);
+                                loans.extend(self.no_ref_of_what_is_lent(self.lent_by(arg, source.held, mutable), source.held && lent, &arg.ty));
                             }
                         }
                         None => loans.extend(self.loans_of(arg, mutable)),
@@ -12483,6 +12534,7 @@ impl<'a> Checker<'a> {
                 for loan in loans.iter().filter(|loan| loan.root != owner.root) {
                     if !var.loans.iter().any(|known| same_loan(known, loan)) {
                         var.loans.push(loan.clone());
+                        self.borrows.stored.push((owner.root, loan.clone()));
                     }
                 }
             }
@@ -12528,11 +12580,14 @@ impl<'a> Checker<'a> {
         match path.is_empty() && !adds && !reaches_item(target) {
             true => var.loans = loans.collect(),
             false => {
+                let mut added = Vec::new();
                 for loan in loans {
                     if !var.loans.iter().any(|known| same_loan(known, &loan)) {
+                        added.push(loan.clone());
                         var.loans.push(loan);
                     }
                 }
+                self.borrows.stored.extend(added.into_iter().map(|loan| (id, loan)));
             }
         }
         Ok(())
@@ -12816,6 +12871,13 @@ impl<'a> Checker<'a> {
             }
             if var.declared.is_borrow() {
                 // A local that holds a borrow: what it borrowed is in the list too.
+                continue;
+            }
+            // A value taken by value gives on what its `ref` field borrowed (`ref byte[]
+            // release(this) from source { return this.bytes }`, choice 3526): the place is the
+            // source's, which the caller keeps, and the value that held it ends here. That it
+            // comes from the source is checked by the loan of what the value holds.
+            if loan.through && var.param && self.sources.iter().any(|source| source.param == *name && source.held) {
                 continue;
             }
             // An item lent out of the iterator function itself is for later (choice 2873).
@@ -16791,12 +16853,13 @@ impl<'a> Checker<'a> {
     /// not a place. The flag says whether it can be written to.
     fn place(&mut self, expr: &mut Expr) -> Res<Option<(Ty, bool)>> {
         let mark = self.borrows.touched.len();
+        let stored = self.borrows.stored.len();
         let found = self.place_unchecked(expr)?;
         if found.is_some() {
             // What a part lends lasts until the index or call runs, also where its value is only
             // looked at (`print(s[cut(ref s)])`, choice 1382), as in `expr`.
             if self.borrows.touched[mark..].iter().any(|touch| touch.2 != Access::Read) {
-                self.lent_to_the_end(expr, mark)?;
+                self.lent_to_the_end(expr, mark, stored)?;
             }
             self.check_parts(expr, false)?;
             self.touch(expr, Access::Read);
@@ -17906,6 +17969,7 @@ impl<'a> Checker<'a> {
             self.hole_in(&parts);
         }
         let mark = self.borrows.touched.len();
+        let stored = self.borrows.stored.len();
         let mut ty = self.expr_untyped(expr, expected)?;
         // What the generic function lent as what a box owns, a copy lends so too (choice 3230).
         if let Some(boxes) = unboxed_in_copy(expr.span) {
@@ -17921,7 +17985,7 @@ impl<'a> Checker<'a> {
             self.borrows.windows.push(window);
         }
         if self.borrows.touched[mark..].iter().any(|touch| touch.2 != Access::Read) {
-            self.lent_to_the_end(expr, mark)?;
+            self.lent_to_the_end(expr, mark, stored)?;
         }
         if let ExprKind::Call { args, .. } | ExprKind::Method { args, .. } = &expr.kind {
             if args.iter().any(|arg| matches!(&arg.kind, ExprKind::Lambda(lambda) if lambda.id == 0)) {
@@ -18014,16 +18078,27 @@ impl<'a> Checker<'a> {
         loans.into_iter().filter(|loan| loan.root != UNNAMED && !loan.held).collect()
     }
 
+    /// What a part of a call lent, as it was before the call ran (choice 3524): a borrow the call
+    /// itself put into the part (`xs.add(o)`, `o` holding `ref body`) is the one another part
+    /// gave, not a second one. One the part held before the call is.
+    /// `stored`: how many borrows were stored before the call (`Borrows::stored`).
+    fn loans_before(&self, part: &Expr, receiver: bool, stored: usize) -> Vec<Loan> {
+        let loans = self.part_loans(part, receiver);
+        let Some(var) = store_path(part).and_then(|(name, _)| self.var_named(name)) else { return loans };
+        let came_in = |loan: &Loan| self.borrows.stored.get(stored..).unwrap_or_default().iter().any(|(holder, kept)| *holder == var.id && same_loan(kept, loan));
+        loans.into_iter().filter(|loan| !came_in(loan)).collect()
+    }
+
     /// A part that can change what it borrowed is the only borrow of that place in the call or
     /// the value (choice 3295): a value that holds a `ref` (`Over { bytes = ref body }`, `ref o`
     /// with `o` holding `ref body`), and in a value a `ref` itself (`bytes = ref body`). Another
     /// part does not hold a borrow of the place beside it: what is changed through the one would
     /// change under the other. Two borrows written in one call are `lent_twice`'s.
-    fn held_with_a_ref(&self, parts: &[(&Expr, bool)], what: &str) -> Res<()> {
+    fn held_with_a_ref(&self, parts: &[(&Expr, bool)], what: &str, stored: usize) -> Res<()> {
         if !matches!(what, "call" | "value") {
             return Ok(());
         }
-        let loans: Vec<Vec<Loan>> = parts.iter().map(|(part, receiver)| self.part_loans(part, *receiver)).collect();
+        let loans: Vec<Vec<Loan>> = parts.iter().map(|(part, receiver)| self.loans_before(part, *receiver, stored)).collect();
         for (at, (part, _)) in parts.iter().enumerate() {
             let read = matches!(part.ty, Ty::Read(_)) || matches!(part.kind, ExprKind::Borrow { mutable: false, .. });
             let written = what == "value" && (matches!(part.kind, ExprKind::Borrow { mutable: true, .. }) || matches!(part.ty, Ty::Ref(_)));
@@ -18056,7 +18131,8 @@ impl<'a> Checker<'a> {
     /// runs after the last one: what an earlier part lent must not be changed or moved by a
     /// later one (`f(xs[0], g(ref xs))`, `consume(p, p)`, `s[change(ref s)..]`).
     /// A later part may read it.
-    fn lent_to_the_end(&self, expr: &Expr, mark: usize) -> Res<()> {
+    /// `mark` and `stored`: how many touches and stored borrows came before the expression.
+    fn lent_to_the_end(&self, expr: &Expr, mark: usize, stored: usize) -> Res<()> {
         let (parts, what): (Vec<(&Expr, bool)>, &str) = match &expr.kind {
             ExprKind::Method { recv, args, .. } => (std::iter::once((&**recv, true)).chain(args.iter().map(|arg| (arg, false))).collect(), "call"),
             ExprKind::Call { args, .. } => (args.iter().map(|arg| (arg, false)).collect(), "call"),
@@ -18086,14 +18162,14 @@ impl<'a> Checker<'a> {
         };
         let beside = matches!((&expr.kind, &expr.ty), (ExprKind::StructLit { .. }, Ty::Struct(name)) if WRITES_BESIDE_ITS_VIEW.contains(&base_name(name)));
         if !beside {
-            self.held_with_a_ref(&parts, what)?;
+            self.held_with_a_ref(&parts, what, stored)?;
         }
         let touched = &self.borrows.touched[mark..];
         // `swap(ref xs[i], ref xs[j])`: the same item twice changes nothing (choice 2334), so the
         // two items are not checked apart when the program runs.
         let swap = matches!(&expr.kind, ExprKind::Call { name, callee: Callee::Plain, .. } if name == "swap");
         for (part, receiver) in &parts {
-            let loans = self.part_loans(part, *receiver);
+            let loans = self.loans_before(part, *receiver, stored);
             if loans.is_empty() {
                 continue;
             }
@@ -20688,7 +20764,7 @@ impl<'a> Checker<'a> {
         // names only itself, whatever its call was lent (`conn.readBytes(ref buf[..]) is Ok(n)`).
         let lent_nothing = mode.is_none() && !self.holds(&ty) && store_path(subject).is_none() && raw_pointer(subject).is_none() && !self.through_borrow(subject);
         self.borrows.binds = match lent_nothing {
-            true if unnamed_owner(base_of(subject)) => vec![Loan { root: UNNAMED, path: String::new(), mutable: *by_ref, held: false, span: base_of(subject).span }],
+            true if unnamed_owner(base_of(subject)) => vec![Loan { root: UNNAMED, path: String::new(), mutable: *by_ref, held: false, through: false, span: base_of(subject).span }],
             true => Vec::new(),
             false => self.place_loans(subject, *by_ref, subject.span),
         };

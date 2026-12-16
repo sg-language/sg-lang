@@ -1,0 +1,27 @@
+// A list of values that hold a `ref` is filled with `add` (choice 3524): what the call puts into
+// the list is the borrow the argument gave, not a second one beside it. Each place is held once.
+struct Over<from source> {
+    ref List<byte> bytes
+}
+
+Over over(ref List<byte> bytes) from bytes {
+    return Over { bytes = ref bytes }
+}
+
+void main() {
+    var body = List<byte> { 1 }
+    var other = List<byte>()
+    var more = List<byte>()
+    var xs = List<Over>()
+    xs.add(Over { bytes = ref body })
+    xs.add(over(ref other))
+    var o = Over { bytes = ref more }
+    xs.add(o)
+    xs[0].bytes.add(2)
+    xs[1].bytes.add(3)
+    xs[2].bytes.add(4)
+    print(xs.length())
+    print(body)
+    print(other)
+    print(more)
+}

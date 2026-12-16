@@ -1,0 +1,9 @@
+error: `body` cannot be used here: `xs` holds a `ref` borrow of it and is used again later
+  --> error_ref_holder_in_a_list_in_a_loop.sg:11:35
+ 11 |         xs.add(Over { bytes = ref body })
+    |                                   ^^^^
+  `xs` borrowed it here:
+  --> error_ref_holder_in_a_list_in_a_loop.sg:11:31
+ 11 |         xs.add(Over { bytes = ref body })
+    |                               ^^^^^^^^
+  hint: finish with `xs` before this line: a borrow ends at its last use

@@ -1,0 +1,46 @@
+// What is read in place lies in the bytes the reader holds as `ref` (choice 3297): passed on by a
+// function that gives `from reader.source`, or held in a value of the program's own type, the
+// value read still borrows them, though what a lent value gives `from source` holds no other
+// `ref` of it (choice 3525).
+struct Login<from input> : IDecodable {
+    read string user
+}
+
+struct Held<from source> {
+    JsonInPlace reader
+}
+
+Login first(ref JsonInPlace reader) from reader.source {
+    return Login.decode(ref reader) ?? panic("not read")
+}
+
+Login readHeld(ref Held held) from held.source {
+    return Login.decode(ref held.reader) ?? panic("not read")
+}
+
+List<byte> body() {
+    var body = List<byte>()
+    body.addAll("""{"user":"ada"}""".asBytes())
+    return body
+}
+
+void passed() {
+    var body = body()
+    var reader = Json.inPlace(ref body)
+    var login = first(ref reader)
+    body[9] = 0
+    print(login.user)
+}
+
+void inside() {
+    var body = body()
+    var held = Held { reader = Json.inPlace(ref body) }
+    var login = readHeld(ref held)
+    body[9] = 0
+    print(login.user)
+}
+
+void main() {
+    passed()
+    inside()
+}

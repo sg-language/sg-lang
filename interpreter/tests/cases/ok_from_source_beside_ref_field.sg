@@ -1,0 +1,56 @@
+// What a method gives `from source` on a `read this` or a `ref this` does not reach behind a
+// `ref` field (choice 3294), so it does not hold what that field borrowed (choice 3525): the
+// method is called again while the first result is used, wherever the value is, and the place
+// behind the field is free once the value is not used again.
+struct Lexer<from source> {
+    read string input
+    ref List<string> errors
+    nint at
+
+    public read string next(ref this) from source {
+        this.at += 1
+        this.errors.add("seen")
+        return this.input[this.at - 1..this.at]
+    }
+}
+
+interface INext<from source> {
+    read string next(ref this) from source
+}
+
+struct Other<from source> : INext {
+    read string input
+    ref List<string> errors
+    nint at
+
+    public read string next(ref this) from source {
+        this.at += 1
+        this.errors.add("seen")
+        return this.input[this.at - 1..this.at]
+    }
+}
+
+read string first(ref Lexer lx) from lx.source {
+    return lx.next()
+}
+
+void both<D>(ref D from) where D : INext {
+    var a = from.next()
+    var b = from.next()
+    print($"{a}{b}")
+}
+
+void main() {
+    var errors = List<string>()
+    var lx = Lexer { input = "hello", errors = ref errors, at = 0 }
+    var a = lx.next()
+    var b = lx.next()
+    var c = first(ref lx)
+    print($"{a}{b}{c}")
+    var other = Other { input = "world", errors = ref errors, at = 0 }
+    both(ref other)
+    var d = other.next()
+    errors.clear()
+    print(d)
+    print(errors.length())
+}

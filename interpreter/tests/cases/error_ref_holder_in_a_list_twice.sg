@@ -1,0 +1,13 @@
+// The same place put into a list twice through a `ref` is two `ref` borrows of it (choice 3524):
+// what the list held before the call counts.
+struct Over<from source> {
+    ref List<byte> bytes
+}
+
+void main() {
+    var body = List<byte>()
+    var xs = List<Over>()
+    xs.add(Over { bytes = ref body })
+    xs.add(Over { bytes = ref body })
+    print(xs.length())
+}

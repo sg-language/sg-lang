@@ -1,0 +1,14 @@
+// A `ref` put into a list in each round of a loop is the same place lent twice: the round
+// after the first finds it held (choice 3524).
+struct Over<from source> {
+    ref List<byte> bytes
+}
+
+void main() {
+    var body = List<byte>()
+    var xs = List<Over>()
+    for _ in 0..2 {
+        xs.add(Over { bytes = ref body })
+    }
+    print(xs.length())
+}

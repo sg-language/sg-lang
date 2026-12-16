@@ -1,0 +1,34 @@
+// A value taken by value gives on what its `ref` field borrowed (choice 3526): the place is the
+// source's, which the caller keeps, and the value that held the `ref` ends in the call.
+struct Over<from source> {
+    ref List<byte> bytes
+
+    public ref List<byte> release(this) from source {
+        return this.bytes
+    }
+}
+
+struct Holder<from source> {
+    ref List<byte> bytes
+
+    public Over wrap(this) from source {
+        return Over { bytes = this.bytes }
+    }
+}
+
+ref List<byte> take(Over o) from o {
+    return o.bytes
+}
+
+void main() {
+    var body = List<byte> { 104, 105 }
+    var o = Over { bytes = ref body }
+    var w = o.release()
+    w[0] = 72
+    var h = Holder { bytes = ref body }
+    var wrapped = h.wrap()
+    wrapped.bytes.add(33)
+    var taken = take(Over { bytes = ref body })
+    taken.add(10)
+    print(body)
+}
