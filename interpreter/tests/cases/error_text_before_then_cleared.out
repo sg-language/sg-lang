@@ -1,0 +1,9 @@
+error: `line` cannot be changed here: `key` borrows from it and is used again later
+  --> error_text_before_then_cleared.sg:4:5
+ 4 |     line.clear()
+   |     ^^^^
+  `key` borrowed it here:
+  --> error_text_before_then_cleared.sg:3:15
+ 3 |     var key = line.before('=')
+   |               ^^^^
+  hint: finish with `key` before this line: a borrow ends at its last use

@@ -1,0 +1,5 @@
+[1, 2, 3, 4]
+panic: index 5 is out of range: the length is 4
+  --> panic_list_insert_past_length.sg:5:5
+ 5 |     xs.insert(5, 6)
+   |     ^^^^^^^^^^^^^^^

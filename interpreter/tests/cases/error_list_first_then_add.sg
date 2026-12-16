@@ -1,0 +1,6 @@
+void main() {
+    var names = List<string> { "a" }
+    var first = names.first()
+    names.add("b")
+    print(first ?? "none")
+}

@@ -1,0 +1,5 @@
+void main() {
+    var xs = List<int> { 1, 2 }
+    nint at = -1
+    _ = xs.removeAt(at)
+}

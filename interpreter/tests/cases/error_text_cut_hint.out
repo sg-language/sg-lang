@@ -1,0 +1,5 @@
+error: type `string` has no method `cut`
+  --> error_text_cut_hint.sg:3:16
+ 3 |     print(line.cut('=') ?? "none")
+   |                ^^^
+  hint: `before(separator)` and `after(separator)`: the text before and after the first separator, `null` when there is none

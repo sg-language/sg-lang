@@ -424,6 +424,34 @@ impl Items {
         last.map(|item| item.borrow().clone())
     }
 
+    /// Puts an item in at `at`, which is at most the length, of a list; those from it on move
+    /// one place up.
+    fn insert(&self, at: usize, value: Value) {
+        if let Kept::Bytes(kind, bytes) = &mut *self.kept.borrow_mut() {
+            let size = kind.size();
+            let mut room = vec![0; size];
+            if kind.write(&value, &mut room) {
+                bytes.splice(at * size..at * size, room);
+                return;
+            }
+        }
+        self.cells_mut().insert(at, cell(value));
+    }
+
+    /// Takes the item at `at`, which is there, out of a list; those after it move one place
+    /// down.
+    fn remove(&self, at: usize) -> Value {
+        if let Kept::Bytes(kind, bytes) = &mut *self.kept.borrow_mut() {
+            let size = kind.size();
+            let item = kind.read(&bytes[at * size..(at + 1) * size]);
+            bytes.drain(at * size..(at + 1) * size);
+            return item;
+        }
+        let item = self.cells_mut().remove(at);
+        let value = item.borrow().clone();
+        value
+    }
+
     /// Takes every item out, of a list.
     fn clear(&self) {
         if let Kept::Bytes(_, bytes) = &mut *self.kept.borrow_mut() {
@@ -10349,6 +10377,23 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// The methods of `List<T>`, `HashMap<K, V>` and `HashSet<T>`.
     fn collection_method(&mut self, recv: Value, name: &str, mut args: Vec<Value>, span: Span) -> Res<Value> {
         match (&recv, name) {
+            // A place outside the list panics as `xs[i]` does; `insert` takes the length too,
+            // which puts the item last (choices 3536, 3537).
+            (Value::List(items), "insert" | "removeAt") => {
+                let Value::Int(_, at) = args[0] else { unreachable!("the checker makes a place an integer") };
+                let length = items.len();
+                let fits = |at: &usize| if name == "insert" { *at <= length } else { *at < length };
+                let Some(at) = usize::try_from(at).ok().filter(fits) else {
+                    return Err(Diag::panic(span, format!("index {at} is out of range: the length is {length}")).into());
+                };
+                match name {
+                    "insert" => {
+                        items.insert(at, args.remove(1));
+                        Ok(Value::Void)
+                    }
+                    _ => Ok(items.remove(at)),
+                }
+            }
             (Value::List(items), "indexOf" | "contains") => {
                 let mut found = None;
                 if items.is_bytes() {
@@ -13036,6 +13081,20 @@ fn collection_method(recv: Value, name: &str, mut args: Vec<Value>) -> Value {
             }
         }
         (Value::List(items), "removeLast") => items.pop().unwrap_or(Value::Null),
+        (Value::List(items), "isEmpty") => Value::Bool(items.len() == 0),
+        (Value::Set(items), "isEmpty") => Value::Bool(items.borrow().len() == 0),
+        (Value::Map(entries), "isEmpty") => Value::Bool(entries.borrow().len() == 0),
+        // See `get`.
+        (Value::List(items), "first" | "last") => {
+            let at = match name {
+                "first" => 0,
+                _ => items.len().wrapping_sub(1),
+            };
+            match items.is_bytes() {
+                true => items.get(at).map_or(Value::Null, |item| Value::Borrow(cell(item))),
+                false => lent(items.cells().get(at).cloned()),
+            }
+        }
         (Value::List(items), "reverse") => {
             items.reverse();
             Value::Void
@@ -13767,6 +13826,30 @@ fn method(recv: Value, name: &str, args: Vec<Value>) -> Value {
             None => Value::Null,
         },
         (Value::Str(text), "contains", [part]) => Value::Bool(find_bytes(text.as_bytes(), &needle(part), false).is_some()),
+        (Value::Str(text), "isEmpty", []) => Value::Bool(text.is_empty()),
+        // What is looked for is whole characters, so the parts left are text.
+        (Value::Str(text), "stripPrefix", [part]) => {
+            let part = needle(part);
+            match text.as_bytes().starts_with(&part) {
+                true => Value::Str(text[part.len()..].to_string().into()),
+                false => Value::Null,
+            }
+        }
+        (Value::Str(text), "stripSuffix", [part]) => {
+            let part = needle(part);
+            match text.as_bytes().ends_with(&part) {
+                true => Value::Str(text[..text.len() - part.len()].to_string().into()),
+                false => Value::Null,
+            }
+        }
+        (Value::Str(text), "before" | "after", [part]) => {
+            let part = needle(part);
+            match find_bytes(text.as_bytes(), &part, false) {
+                Some(at) if name == "before" => Value::Str(text[..at].to_string().into()),
+                Some(at) => Value::Str(text[at + part.len()..].to_string().into()),
+                None => Value::Null,
+            }
+        }
         (Value::Str(text), "startsWith", [part]) => Value::Bool(text.as_bytes().starts_with(&needle(part))),
         (Value::Str(text), "endsWith", [part]) => Value::Bool(text.as_bytes().ends_with(&needle(part))),
         (Value::Str(text), "trim", []) => Value::Str(text.trim().to_string().into()),

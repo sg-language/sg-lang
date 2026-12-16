@@ -147,6 +147,8 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `s.as_bytes()[i]` | `s[i]` | built | One byte |
 | `s.chars()`, `s.split(',')`, `s.split_whitespace()`, `s.lines()` | the same, in camelCase | built | Parts look at the text, nothing copied |
 | `s.trim()`, `s.find(x)`, `s.rfind(x)`, `s.contains(x)`, `s.starts_with(x)` | `s.trim()`, `s.indexOf(x)`, `s.lastIndexOf(x)`, `s.contains(x)`, `s.startsWith(x)` | built | `indexOf` gives a `nint?`. Compiled, a text is looked for by its two rarest bytes with vector instructions, as `memchr::memmem` under Rust's `find` (1549), and by Two-Way, as `memmem` turns to, where comparing at the places those bytes are found costs too much (a long text that repeats: 1595) |
+| `s.is_empty()`, `s.strip_prefix(p)`, `s.strip_suffix(p)` | `s.isEmpty()`, `s.stripPrefix(p)`, `s.stripSuffix(p)` | built | A `read string?`, `null` where Rust gives `None` |
+| `s.split_once(c)` | `s.before(c)` and `s.after(c)` | built | Two `read string?`, each `null` when `c` is not there: a tuple holds no borrow |
 | `s.replace(a, b)`, `s.repeat(n)` | `s.replaceAll(a, b)`, `s.repeat(n)` | built | `replace` is taken by `slot.replace(value)` |
 | `s.eq_ignore_ascii_case(t)` | `s.equalsIgnoreAsciiCase(t)` | built | |
 | `names.join(", ")` | `string.join(", ", names)` | built | |
@@ -174,6 +176,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `vec![0u8; n]`, `vec![x; n]` | `List<byte>.repeat(0, n)`, `List<T>.repeat(x, n)` | built | The item is `ICopyable`; zeros come from `calloc`, as Rust's do |
 | `Vec::with_capacity(n)` | `List<T>.withCapacity(n)` | built | No `reserve` on a list made already |
 | `v.push(x)`, `v.pop()`, `v.len()` | `xs.add(x)`, `xs.removeLast()`, `xs.length()` | built | `removeLast` gives a `T?` |
+| `v.is_empty()`, `v.first()`, `v.last()`, `v.insert(i, x)`, `v.remove(i)` | `xs.isEmpty()`, `xs.first()`, `xs.last()`, `xs.insert(i, x)`, `xs.removeAt(i)` | built | `first` and `last` give a `read T?`, as `get` does; `insert` and `removeAt` panic at a place outside the list, as Rust's do |
 | `v[i]`, `v.get(i)` | `xs[i]`, `xs.get(i)` | built | `get` gives a `T?`; the panic of `xs[i]` names it, where Rust's names nothing. An item that can be `null` already is given as it is: of a `List<int?>`, a `read int?`, `null` for a `null` item and for none, where Rust's `Option<&Option<i32>>` keeps the two apart (3179) |
 | `v[v.len() - 1]`, `v[v.len() - n]`, `&v[1..v.len() - 1]` | `xs[^1]`, `xs[^n]`, `xs[1..^1]` | built | C#'s index from the end: `^n` is `xs.length() - n`, with the list found once (`next()[^1]` is one call). It is written only inside `[ ]`: a list, an array, a slice, a text; `^0` is the end, past the last item, so it ends a range. Outside the list it panics naming `^n`. `v.last()`, which gives an `Option`, has no method of its own: `xs.get(xs.length() - 1)` (1921-1926) |
 | `v.get(i).copied()` | `int? first = xs.get(i)` | built | A `read T?` is copied into a `T?` where one is written, when `T` is copyable; otherwise `xs.get(i)?.clone()` |

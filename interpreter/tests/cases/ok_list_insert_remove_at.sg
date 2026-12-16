@@ -1,0 +1,72 @@
+// `insert` and `removeAt` on lists of numbers, bytes, text, structs and borrows: the items
+// after the place move, what is taken out is the caller's, and a place equal to the length
+// puts the item last. (The compiled program runs under the sanitizers.)
+struct Team {
+    string name
+    List<string> members
+}
+
+string names(read List<Team> teams) {
+    var written = ""
+    for team in teams {
+        written.write($"{team.name}({team.members.length()}) ")
+    }
+    return written
+}
+
+void main() {
+    var numbers = List<int> { 1, 2, 3 }
+    numbers.insert(0, 0)
+    numbers.insert(numbers.length(), 4)
+    numbers.insert(2, 15)
+    print($"{numbers}")
+    print(numbers.removeAt(2))
+    print(numbers.removeAt(0))
+    print(numbers.removeAt(numbers.length() - 1))
+    print($"{numbers}")
+
+    // Into an empty list, and out again until it is empty.
+    var bytes = List<byte>()
+    bytes.insert(0, 7)
+    bytes.insert(0, 6)
+    bytes.insert(2, 8)
+    print($"{bytes}")
+    while bytes.length() > 0 {
+        print(bytes.removeAt(0))
+    }
+
+    // Text is moved, never copied: what `removeAt` gives is freed by its new owner, and what
+    // is never taken is freed with the list.
+    var words = List<string> { "alpha", "beta" }
+    words.insert(1, "between".clone())
+    words.insert(0, $"made {words.length()}".toString())
+    string taken = words.removeAt(2)
+    print($"{taken} / {words}")
+    _ = words.removeAt(0)
+    print($"{words}")
+
+    // Structs that own lists.
+    var teams = List<Team>()
+    teams.insert(0, Team { name = "b", members = List<string> { "x" } })
+    teams.insert(0, Team { name = "a", members = List<string>() })
+    teams.insert(1, Team { name = "ab", members = List<string> { "y", "z" } })
+    print(names(teams))
+    Team moved = teams.removeAt(1)
+    print($"{moved.name}: {moved.members}")
+    print(names(teams))
+
+    // A list of borrows: what is taken out still borrows the texts, not the list.
+    string first = "one"
+    string second = "two"
+    var lent = List<read string>()
+    lent.insert(0, second)
+    lent.insert(0, first)
+    var out = lent.removeAt(1)
+    lent.clear()
+    print(out)
+
+    // A list of `int?`.
+    var maybe = List<int?> { 1, null }
+    maybe.insert(1, 5)
+    print($"{maybe.removeAt(2) ?? -1} {maybe.removeAt(0) ?? -1}")
+}

@@ -1,0 +1,59 @@
+// `first`, `last` and `isEmpty` on lists, arrays, windows, maps, sets and text: the item is
+// lent where it lies, or `null` when there is none. (The compiled program runs under the
+// sanitizers.)
+struct Point : IFormattable {
+    int x
+    int y
+}
+
+void show(read int[] window) {
+    print($"{window.isEmpty()} {window.first() ?? -1} {window.last() ?? -1}")
+}
+
+void main() {
+    var numbers = List<int> { 3, 1, 4 }
+    print($"{numbers.isEmpty()} {numbers.first() ?? -1} {numbers.last() ?? -1}")
+    var none = List<int>()
+    print($"{none.isEmpty()} {none.first() ?? -1} {none.last() ?? -1}")
+
+    // Text and structs are lent, not copied.
+    var words = List<string> { "first", "middle", "last" }
+    print($"{words.first() ?? "none"} {words.last() ?? "none"}")
+    var points = List<Point> { Point { x = 1, y = 2 }, Point { x = 3, y = 4 } }
+    var end = points.last()
+    if end is not null {
+        print($"{end.x},{end.y} {end}")
+    }
+
+    // An array, and windows of a list and of an array.
+    int[4] squares = int[4] { 0, 1, 4, 9 }
+    print($"{squares.isEmpty()} {squares.first() ?? -1} {squares.last() ?? -1}")
+    show(squares[1..3])
+    show(numbers[2..])
+    show(numbers[3..])
+    show(none)
+
+    // Items that can be `null` already are given as they are.
+    var maybe = List<int?> { null, 7 }
+    print($"{maybe.first() ?? -1} {maybe.last() ?? -1}")
+
+    // A list of borrows lends what its items borrow.
+    string a = "a"
+    string b = "b"
+    var lent = List<read string> { a, b }
+    print($"{lent.first() ?? "none"}{lent.last() ?? "none"}")
+
+    // Maps and sets.
+    var counts = HashMap<string, int>()
+    var seen = HashSet<char>()
+    print($"{counts.isEmpty()} {seen.isEmpty()}")
+    counts.add("x", 1)
+    _ = seen.add('x')
+    print($"{counts.isEmpty()} {seen.isEmpty()}")
+    counts.clear()
+    print(counts.isEmpty())
+
+    // Text, and a range of it.
+    var text = "abc"
+    print($"{text.isEmpty()} {"".isEmpty()} {text[3..].isEmpty()} {text.trim().isEmpty()}")
+}

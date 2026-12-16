@@ -1,0 +1,4 @@
+panic: index -1 is out of range: the length is 2
+  --> panic_list_remove_at_negative.sg:4:9
+ 4 |     _ = xs.removeAt(at)
+   |         ^^^^^^^^^^^^^^^
