@@ -1,0 +1,35 @@
+// An async function of a type, awaited and given an async function lent: it runs in a frame of
+// the caller, in the copy made for what it is lent, as a function that is no type's does.
+struct Plain {
+    public async int twice(read Func<int, async int> f, int x) {
+        return await f(await f(x))
+    }
+}
+
+struct Holder<T> where T : ISendable {
+    T value
+
+    public async Result<T, string> run(read Func<int, async Result<T, string>> make, int x) {
+        return await make(x)
+    }
+}
+
+async int inc(int x) {
+    return x + 1
+}
+
+async Result<string, string> named(int x) {
+    if x < 0 {
+        return Error("negative")
+    }
+    return Ok($"n{x}".toString())
+}
+
+async Result<void, string> main() {
+    print(await Plain.twice(inc, 1))
+    var a = await Plain.twice(inc, 40)
+    print(a)
+    print(try await Holder.run(named, 7))
+    print(await Holder.run(named, -1) is Error(_))
+    return Ok()
+}

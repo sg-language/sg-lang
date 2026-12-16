@@ -267,19 +267,46 @@ against its month.
 
 ## `Clock`
 
-Under these types lie three readings that only the module `std` can call: `Clock.monotonic()` for `Instant`,
-`Clock.wall()` for `DateTime`, and `Clock.offsetAt(seconds)` for the time zone. A program uses the types, so a
-reading always comes with its meaning:
+The time a program reads where its rules follow time: the life of a cookie or a token, a limit on rate, the time
+of a request. It is the system's, or a test's, which stands still until the test moves it, so a cookie that runs
+out in 14 days is tested in a moment, as with .NET's `FakeTimeProvider`. The framework of HTTP reads the one
+`AppHost.clock` holds ([HTTP](./http.md#httpapp)). A clone is the same clock: a test's clock moved is moved for
+every clone of it.
 
-```sg error
+| Signature | What it does |
+|---|---|
+| `Clock Clock.system()` | The clock of the system |
+| `Clock Clock.manual(DateTime start)` | A clock that reads `start`, and moves only when `advance` moves it |
+| `DateTime utcNow(read this)` | The moment of the calendar: `DateTime.now()` for the system's clock |
+| `Instant instant(read this)` | The moment of the monotonic clock: `Instant.now()` for the system's clock |
+| `void advance(read this, Duration span)` | Moves a test's clock on by `span`, for every clone of it; a panic for the system's clock, and for a span that is negative |
+
+```sg
+bool expired(read Clock clock, DateTime issued) {
+    return clock.utcNow().since(issued) > Duration.fromSeconds(14 * 86400)
+}
+
 void main() {
-    print(Clock.monotonic())
+    var clock = Clock.manual(DateTime.utc(2026, 12, 16, 9, 0, 0) ?? DateTime.now())
+    var issued = clock.utcNow()
+    var held = clock.clone()
+    print(expired(clock, issued))
+    held.advance(Duration.fromSeconds(15 * 86400))
+    print(clock.utcNow())
+    print(expired(clock, issued))
 }
 ```
 
+It prints:
+
 ```text
-error: there is no variable or type named `Clock`
+false
+2026-12-31T09:00:00Z
+true
 ```
+
+Under these types lie the readings of the system's clock and time zone, which only the module `std` can call. A
+program uses the types, so a reading always comes with its meaning.
 
 To wait, an async function awaits `Task.delay(ms)`, and a deadline is `CancellationSource.after(ms)`: see
 [Tasks](./tasks.md). Neither a `const` nor the condition of `lock ... when` may read the clock.

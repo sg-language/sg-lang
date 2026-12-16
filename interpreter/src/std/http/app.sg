@@ -1,0 +1,275 @@
+// The application of the framework (choices 3639 to 3645, 3654 to 3659): `HttpApp`, which the
+// server runs as it runs any `IHttpApplication`, built by a program's own function from the host
+// of `std.app`, and run by `HttpApp.runAsync`:
+//
+//     struct Hello : IEndpoint {
+//         public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+//             try await ctx.response.respondAsync(200, "text/plain", "hello\n".asBytes())
+//             return Ok()
+//         }
+//     }
+//
+//     async Result<HttpApp<Hello>, AppError> start(ref AppHost host) {
+//         var app = HttpApp(host, new shared Hello {})
+//         app.fallback(new Hello {})
+//         return Ok(app)
+//     }
+//
+//     async Result<void, AppError> main(List<string> args) {
+//         return await HttpApp.runAsync(start, "HELLO", args)
+//     }
+//
+// `runAsync` names the host, calls `start` once, binds the listeners `start` asked for (or
+// `localhost:8080`), writes in the log where it listens, and serves until the program is stopped.
+// Until routing (part 7) an application ends in the one endpoint `fallback` gives it, and stays
+// the answer to what no route takes once routing comes, as ASP.NET Core's `MapFallback`.
+
+// What answers a request (choice 3645): shared by every connection's task, so lent `read`, as
+// `IHttpApplication.handleAsync` is. An error it gives back is answered by the application.
+public interface IEndpoint : ISendable {
+    async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx)
+}
+
+// An answer a program chose for an error (choice 3640): its status, the words of it and what
+// more is to be said. Until the framework writes RFC 9457, it is answered as a line of text.
+public struct Problem {
+    // From 400 to 599.
+    public int status
+    // The words of the status, `Not Found`, or the program's.
+    public string title
+    // What more the client is told; nothing when empty. Never what the request sent: it is
+    // written back to the client as it is.
+    public string detail = ""
+}
+
+// The error of an endpoint (choice 3640): an answer the program chose, a body that did not read,
+// or the connection, a file, a limit. `try` turns a `JsonError` and an `IoError` into it. The union
+// is open: a variant comes with each part that gives one (a form, a query, a database), so a
+// `match` on it outside `std` ends with `_`.
+public open union HttpError : IFormattable {
+    Problem(Problem problem)
+    Json(JsonError error)
+    Io(IoError error)
+
+    // An answer of `status` and nothing more: `HttpError.status(404)`. A panic for a status that
+    // is not one of an error, from 400 to 599.
+    public HttpError status(int status) {
+        httpErrorStatus(status)
+        return HttpError.Problem(Problem { status = status, title = httpReason(status) })
+    }
+
+    // An answer of `status` with the program's words: `HttpError.problem(409, "Taken", "the name
+    // is taken")`. A panic for a status that is not one of an error.
+    public HttpError problem(int status, read string title, read string detail) {
+        httpErrorStatus(status)
+        return HttpError.Problem(Problem { status = status, title = title.clone(), detail = detail.clone() })
+    }
+
+    public void format(read this, ref Formatter f) {
+        match read this {
+            Problem(p) => {
+                f.write($"{p.status} {p.title}")
+                if !p.detail.isEmpty() {
+                    f.write($": {p.detail}")
+                }
+            }
+            Json(e) => f.write($"{e}")
+            Io(e) => f.write($"{e}")
+        }
+    }
+}
+
+// The application of a program whose state is `S` (choice 3639): what `start` builds, and the
+// server runs. It holds the state, so the state lives as long as the server serves.
+public struct HttpApp<S> : IHttpApplication where S : ISendable {
+    shared S state
+    // The environment of the host, `production` when nothing names it (choice 3642).
+    public readonly string environment
+    // The clock of the host (choice 3641).
+    public readonly Clock clock
+    // The options of the server; `start` sets them (choice 3656).
+    public HttpServerOptions server = HttpServerOptions {}
+    List<HttpAppListen> listens
+    IEndpoint* endpoint
+
+    // An application of `host` that holds `state`. What it needs of the host, the environment and
+    // the clock, is copied, so it keeps no borrow of it.
+    public HttpApp<S> create(read AppHost host, shared S state) {
+        return HttpApp<S> {
+            state = state, environment = host.environment.clone(), clock = host.clock.clone(), listens = List<HttpAppListen>(), endpoint = new HttpNotFound {}
+        }
+    }
+
+    // Listens for TCP at `host:port` once the application runs, as `HttpServer.listen` does
+    // (":8080" for every address, port 0 for one the system chooses). With none, the application
+    // listens at `localhost:8080`.
+    public void listen(ref this, read string address, ListenOptions options = ListenOptions {}) {
+        this.listens.add(HttpAppListen { address = address.clone(), unix = false, options = options })
+    }
+
+    // Listens at a path of the machine once the application runs, as `HttpServer.listenUnix` does.
+    public void listenUnix(ref this, read string path, ListenOptions options = ListenOptions {}) {
+        this.listens.add(HttpAppListen { address = path.clone(), unix = true, options = options })
+    }
+
+    // The endpoint every request ends in (choice 3645); with none, every request is answered 404.
+    public void fallback(ref this, IEndpoint* endpoint) {
+        this.endpoint = endpoint
+    }
+
+    // Runs the endpoint, and answers the error it gives back (choice 3657): a `Problem` with its
+    // status and its words, a body that did not read 400, 413 or 422, as a line of text. An `Io` is
+    // given to the server, which answers 500 or, when the client has gone, nothing. Once an answer
+    // has begun, the connection is cut.
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        match await this.endpoint.handleAsync(ref ctx) {
+            Ok => return Ok()
+            Error(error) => return await httpAnswerError(ref ctx, error)
+        }
+    }
+
+    // Runs a program (choices 3624, 3654 to 3656): names the host `name` (its environment is the
+    // variable `{name}__ENVIRONMENT`), calls `start` once, binds the listeners it asked for, writes
+    // in the log where it listens, and serves until `token` is cancelled or the program is stopped
+    // by a signal. An error before the server serves (a name that is not one, `start`'s, a listener
+    // that does not bind) is given back, and `main` ends with 1.
+    public async Result<void, AppError> runAsync(read Func<ref AppHost, async Result<HttpApp<S>, AppError>> start, read string name, List<string> args = List<string>(), read CancellationToken token = CancellationToken.None) {
+        var host = try httpHostOf(name, args)
+        var app = try await start(ref host)
+        var listens = app.listens
+        app.listens = List<HttpAppListen>()
+        if listens.isEmpty() {
+            listens.add(HttpAppListen { address = "localhost:8080", unix = false, options = ListenOptions {} })
+        }
+        var environment = app.environment.clone()
+        var options = app.server
+        var server = HttpServer(app, options)
+        // Where each listener is, its port added once the system chose it for port 0.
+        var where = List<string>()
+        var tcp = List<bool>()
+        for at in listens {
+            var scheme = "http"
+            if at.options.tls is not null {
+                scheme = "https"
+            }
+            if at.unix {
+                where.add($"{scheme}+unix:{at.address}".toString())
+                if server.listenUnix(at.address, at.options) is Error(e) {
+                    return Error(AppError.Text($"{at.address}: {e}".toString()))
+                }
+            } else {
+                where.add($"{scheme}://{httpHostPart(at.address)}".toString())
+                if server.listen(at.address, at.options) is Error(e) {
+                    return Error(AppError.Text($"{at.address}: {e}".toString()))
+                }
+            }
+            tcp.add(!at.unix)
+        }
+        // The ports are in the order of `listen`.
+        var ports = server.ports()
+        nint port = 0
+        for i in 0..where.length() {
+            if tcp[i] {
+                where[i] = $"{where[i]}:{ports[port]}".toString()
+                port += 1
+            }
+        }
+        for at in where {
+            Log.info($"listening on {at} ({environment})".toString())
+        }
+        try await server.runAsync(token)
+        return Ok()
+    }
+}
+
+// The answer of an endpoint's error (choice 3657), as `HttpApp.handleAsync` says.
+async Result<void, IoError> httpAnswerError(ref HttpContext ctx, HttpError error) {
+    var status = 500
+    var text = ""
+    match error {
+        Io(cause) => return Error(cause)
+        Problem(p) => {
+            status = p.status
+            text = p.title
+            if !p.detail.isEmpty() {
+                text = $"{text}: {p.detail}".toString()
+            }
+        }
+        Json(e) => {
+            match e.kind {
+                Read(cause) => return Error(cause)
+                InvalidValue(_) => {
+                    status = 422
+                    text = "The body does not read as the type the endpoint asks for."
+                }
+                TooLong(_) or TooLarge(_) => {
+                    status = 413
+                    text = "The body is larger than the endpoint takes."
+                }
+                Write(_) or NotFinite => text = httpReason(500)
+                _ => {
+                    status = 400
+                    text = "The body is not JSON."
+                }
+            }
+        }
+        _ => text = httpReason(500)
+    }
+    if ctx.response.hasStarted() {
+        ctx.abort()
+        return Ok()
+    }
+    return await ctx.response.respondAsync(status, "text/plain; charset=utf-8", $"{text}\n".toString().asBytes())
+}
+
+// What `listen` was asked for, bound when the application runs.
+struct HttpAppListen {
+    string address
+    bool unix
+    ListenOptions options
+}
+
+// The endpoint of an application `fallback` was not given: 404 to every request.
+struct HttpNotFound : IEndpoint {
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        return Error(HttpError.status(404))
+    }
+}
+
+// The host `runAsync` names (choice 3654): a name of capital letters and digits, a letter first,
+// with one `_` between words, since `__` parts the levels of a setting's name.
+Result<AppHost, AppError> httpHostOf(read string name, List<string> args) {
+    var good = !name.isEmpty() && !name.contains("__") && !name.endsWith("_")
+    var first = true
+    for c in name.chars() {
+        var letter = c >= 'A' && c <= 'Z'
+        if first && !letter || !(letter || c >= '0' && c <= '9' || c == '_') {
+            good = false
+        }
+        first = false
+    }
+    if !good {
+        return Error(AppError.Text($"the name of a program, \"{name}\", is capital letters and digits, a letter first, with one `_` between words: \"SHOP\", \"ORDER_SERVICE\"".toString()))
+    }
+    var environment = Environment.get($"{name}__ENVIRONMENT".toString()) ?? ""
+    if environment.isEmpty() {
+        environment = "production"
+    }
+    return Ok(AppHost { name = name.clone(), environment = environment, clock = Clock.system(), args = args })
+}
+
+// The host an address names, `*` for every address (":8080").
+string httpHostPart(read string address) {
+    var colon = address.lastIndexOf(":") ?? address.length()
+    if colon == 0 {
+        return "*"
+    }
+    return address[..colon].clone()
+}
+
+// A panic for a status that is not one of an error.
+void httpErrorStatus(int status) {
+    if status < 400 || status > 599 {
+        panic($"HttpError: {status} is not the status of an error, which is from 400 to 599")
+    }
+}

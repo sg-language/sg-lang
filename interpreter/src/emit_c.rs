@@ -353,7 +353,7 @@ const RAW_RUNTIME: &str = concat!("\n", include_str!("runtime/raw.c"));
 /// processors of its affinity, or every active one of every group where it has the whole system's.
 const PROCESSORS_RUNTIME: &str = concat!("\n", include_str!("runtime/processors.c"));
 
-/// The two clocks the language's own module reads (`Clock.monotonic()`, `Clock.wall()`): the
+/// The two clocks the language's own module reads (`System.monotonic()`, `System.wall()`): the
 /// nanoseconds of the monotonic clock, and of the clock of the system since 1970.
 const CLOCK_RUNTIME: &str = concat!("\n", include_str!("runtime/clock.c"));
 
@@ -14102,7 +14102,10 @@ impl<'a> Emitter<'a> {
                 Some((if lent.runs == Runs::NamedAsync { cname(&lent.body) } else { lent.body.clone() }, None, args))
             }
             ExprKind::Call { name, args, callee: Callee::Plain, .. } if self.asyncs.contains(name.as_str()) => Some((cname(name), None, args)),
-            ExprKind::Call { args, callee: Callee::Static { owner, name }, .. } if self.async_methods.contains(&format!("{owner}.{name}")) => {
+            // `await Shop.loadAsync(...)`, a function of a type, written with its type in front.
+            ExprKind::Call { args, callee: Callee::Static { owner, name }, .. } | ExprKind::Method { args, callee: Callee::Static { owner, name }, .. }
+                if self.async_methods.contains(&format!("{owner}.{name}")) =>
+            {
                 Some((cname(&format!("{owner}.{name}")), None, args))
             }
             ExprKind::Method { recv, name, args, callee: Callee::Method { owner, this, whole }, .. } if self.async_methods.contains(&format!("{owner}.{name}")) => {

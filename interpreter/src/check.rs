@@ -1225,6 +1225,8 @@ fn std_makers(short: &str) -> &'static str {
     match short {
         "Duration" => "`Duration.fromMilliseconds(n)`, `Duration.fromSeconds(n)`",
         "Instant" => "`Instant.now()`",
+        "Clock" => "`Clock.system()`, or `Clock.manual(start)` for a clock a test moves",
+        "AppHost" => "nothing: `HttpApp.runAsync(start, name, args)` gives the host to `start`",
         "Random" => "`Random.fromSeed(seed)` gives the same numbers for the same seed, `Random.fromSystem()` different ones on every run",
         "SecureRandom" => "nothing is made: the functions are called on the type, `SecureRandom.fill(ref bytes)`, `SecureRandom.hexString(32)`",
         "Directory" => "nothing is made: the functions are called on the type, `Directory.list(path)`, `Directory.create(path)`",
@@ -26380,7 +26382,7 @@ impl<'a> Checker<'a> {
                 }
                 // The two readings of the clock, which only `std` and the modules inside it make
                 // (choice 2970).
-                if owner == "Clock" && crate::source::names_std(self.names.module(span)) && matches!(name, "monotonic" | "wall" | "wallSeconds") {
+                if owner == "System" && crate::source::names_std(self.names.module(span)) && matches!(name, "monotonic" | "wall" | "wallSeconds") {
                     self.args(name, args, &[], span)?;
                     *callee = Callee::Clock(match name {
                         "wall" => ClockCall::Wall,
@@ -26390,7 +26392,7 @@ impl<'a> Checker<'a> {
                     return Ok(Ty::Int(IntTy::Long));
                 }
                 // The offset of the time zone of the system at a moment, in seconds.
-                if owner == "Clock" && crate::source::names_std(self.names.module(span)) && name == "offsetAt" {
+                if owner == "System" && crate::source::names_std(self.names.module(span)) && name == "offsetAt" {
                     self.args(name, args, &[Ty::Int(IntTy::Long)], span)?;
                     *callee = Callee::Clock(ClockCall::OffsetAt);
                     return Ok(Ty::Int(IntTy::Int));

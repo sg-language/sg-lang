@@ -24,6 +24,7 @@ of `std`; all are modules inside `std` since choices 2964 and 2972 to 2976
 | [`regex/`](regex/README.md) | Regular expressions matched in a time that grows with the text and no more | `Regex`, `RegexMatch`, `RegexCaptures`, `RegexError`, `RegexErrorKind` | [Regular expressions](https://sg-lang.org/library/regex) |
 | [`compression/`](compression/README.md) | DEFLATE, zlib and gzip, and zip archives over them | `Deflate`, `Zlib`, `Gzip`, `Compressor`, `Decompressor`, `AsyncCompressor`, `AsyncDecompressor`, `Compression`, `Decompression`, `CompressError`, `ZipReader`, `ZipWriter`, `ZipEntry`, `ZipMethod`, `ZipError` | [Compression](https://sg-lang.org/library/compression), [Zip archives](https://sg-lang.org/library/zip) |
 | [`http/`](http/README.md) | The server's side of HTTP/1.1 | `HttpConnection`, `HttpRequest`, `HttpOptions` | [HTTP](https://sg-lang.org/library/http) |
+| [`app/`](app/README.md) | The host of a program: its name, its environment, its clock and its command line, given to the function that builds it, and the error of its start | `AppHost`, `AppError` | [HTTP](https://sg-lang.org/library/http#apphost) |
 | [`encoding/`](encoding/README.md) | Hex, Base64 and percent-encoding, read back strictly; the model every format implements | `Hex`, `Base64`, `Percent`, `EncodingError`, `IEncoder`, `IDecoder`, `DecodeError`, `ValueKind`, `TypeNames`, `NameCase`, `SpecialValue`, `SpecialKind` | [Hex, Base64 and percent](https://sg-lang.org/library/encoding) |
 | [`commandline/`](commandline/README.md) | The command line, declared and read the GNU way | `CommandLine`, `CommandLineArguments`, `CommandLineError` | [The command line](https://sg-lang.org/library/commandline) |
 | [`sql/`](sql/README.md) | The contracts of a database: the interfaces a driver implements, and `Sql.open` by an address | `Sql`, `DbValue`, `DbError`, `IDriver`, `IConnection`, `IRows` | [Databases](https://sg-lang.org/library/sql) |
@@ -68,7 +69,7 @@ file (`include_str!` in `LIBRARY`, `interpreter/src/source.rs`), so nothing is f
 ## A module inside `std` is `std`
 
 A module here has the privileges of the files at the top (choice 2970): it calls the compiler's own functions
-(`System.udpBind`, `Clock.wall`, `Entropy.fill`), writes `unsafe` where it must (`std.net` sets the options
+(`System.udpBind`, `System.wall`, `Entropy.fill`), writes `unsafe` where it must (`std.net` sets the options
 of a socket with the system's own functions on its handle), and is held to the rules where the program calls
 it, as the rest of `std` is (choice 2969): a program that names `UdpOptions` allows nothing for it, a
 freestanding program is refused at its own call of a function that needs the system, and a function of

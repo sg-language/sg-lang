@@ -1,0 +1,24 @@
+// A clock (choice 3641): the system's reads what `DateTime.now()` and `Instant.now()` read; a
+// test's stands still until the test moves it, and a clone of it is the same clock, moved with it.
+void main() {
+    var start = DateTime.utc(2026, 12, 16, 9, 0, 0) ?? DateTime.now()
+    var clock = Clock.manual(start)
+    var held = clock.clone()
+    var at = clock.instant()
+    print(clock.utcNow())
+    print(clock.utcNow() == clock.utcNow())
+    held.advance(Duration.fromSeconds(14 * 86400))
+    print(clock.utcNow())
+    print(clock.instant().since(at))
+    clock.advance(Duration.fromMilliseconds(1))
+    print(held.utcNow())
+    clock.advance(Duration.fromSeconds(0))
+    print(held.instant().since(at))
+
+    var system = Clock.system()
+    var before = DateTime.now()
+    var now = system.utcNow()
+    print(now.compare(before) >= 0 && now.compare(DateTime.now()) <= 0)
+    var first = Instant.now()
+    print(system.instant().compare(first) >= 0)
+}

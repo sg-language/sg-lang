@@ -2,7 +2,7 @@
 // the calendar in UTC (`DateTime`), and one seen at an offset from UTC (`DateTimeOffset`). Written
 // in SG and brought along by the language; a program that names one of these types gets this
 // module, seen from every module with nothing written. Only the readings of the clock and of the
-// time zone of the system (`Clock.monotonic()`, `Clock.wall()`, `Clock.offsetAt(seconds)`) are the
+// time zone of the system (`System.monotonic()`, `System.wall()`, `System.offsetAt(seconds)`) are the
 // compiler's own, and only this module can call them.
 
 // A span of time, in nanoseconds; it may be negative. The arithmetic follows the rule of the
@@ -192,12 +192,12 @@ public struct Instant : ICopyable, IEquatable, IHashable, IComparable {
     long ns
 
     public Instant now() {
-        return Instant { ns = Clock.monotonic() }
+        return Instant { ns = System.monotonic() }
     }
 
     // The time gone by since this moment.
     public Duration elapsed(read this) {
-        return Duration { ns = Clock.monotonic() - this.ns }
+        return Duration { ns = System.monotonic() - this.ns }
     }
 
     // The time from `earlier` to this moment; negative when `earlier` is later.
@@ -216,6 +216,72 @@ public struct Instant : ICopyable, IEquatable, IHashable, IComparable {
     public int compare(read this, read Instant other) {
         return this.ns.compare(other.ns)
     }
+}
+
+// The time a program reads where its rules follow time (choice 3641): limits on rate, the lives of
+// cookies and tokens, the time of a request. The system's, or a test's, which stands still until
+// the test moves it, so that a cookie that runs out in 14 days is tested in a moment, as with .NET's
+// `FakeTimeProvider`:
+//
+//     var clock = Clock.manual(try DateTime.utc(2026, 12, 16, 9, 0, 0))
+//     var issued = clock.utcNow()
+//     clock.advance(Duration.fromSeconds(14 * 86400))
+//     assert(clock.utcNow().since(issued) == Duration.fromSeconds(14 * 86400))
+//
+// A clone is the same clock: a test's clock moved is moved for every clone of it, so the clone the
+// framework holds moves with the test's.
+public struct Clock : IClonable {
+    // A test's clock, `null` for the system's.
+    shared ClockOfTest? test
+
+    // The clock of the system.
+    public Clock system() {
+        return Clock { test = null }
+    }
+
+    // A clock that reads `start`, and moves only when `advance` moves it.
+    public Clock manual(DateTime start) {
+        return Clock { test = new shared ClockOfTest { wall = start.ns, monotonic = System.monotonic(), moved = atomic 0 } }
+    }
+
+    // The moment of the calendar, in UTC: `DateTime.now()` for the system's clock.
+    public DateTime utcNow(read this) {
+        var test = share this.test
+        if test is not null {
+            return DateTime { ns = test.wall + test.moved.load() }
+        }
+        return DateTime { ns = System.wall() }
+    }
+
+    // The moment of the monotonic clock: `Instant.now()` for the system's clock.
+    public Instant instant(read this) {
+        var test = share this.test
+        if test is not null {
+            return Instant { ns = test.monotonic + test.moved.load() }
+        }
+        return Instant { ns = System.monotonic() }
+    }
+
+    // Moves a test's clock on by `span`, for this clock and every clone of it. A panic for the
+    // system's clock, which a program does not move, and for a span that is negative: neither
+    // reading goes back.
+    public void advance(read this, Duration span) {
+        var test = share this.test
+        if test is null {
+            panic("Clock.advance: the system's clock is not moved; `Clock.manual(start)` is a clock a test moves")
+        }
+        if span.ns < 0 {
+            panic($"Clock.advance: {span} is negative, and a clock does not go back")
+        }
+        _ = test.moved.fetchAdd(span.ns)
+    }
+}
+
+// Where a test's clock started, by both readings, and how far it was moved.
+struct ClockOfTest {
+    long wall
+    long monotonic
+    atomic long moved
 }
 
 public enum DayOfWeek : ICopyable, IEquatable, IHashable, IFormattable {
@@ -252,7 +318,7 @@ public struct DateTime : ICopyable, IEquatable, IHashable, IComparable, IFormatt
 
     // The clock of the system: it can be set, and can go back.
     public DateTime now() {
-        return DateTime { ns = Clock.wall() }
+        return DateTime { ns = System.wall() }
     }
 
     public DateTime fromUnixSeconds(long seconds) {
@@ -357,7 +423,7 @@ public struct DateTime : ICopyable, IEquatable, IHashable, IComparable, IFormatt
     // The moment seen at the offset of the time zone of the system then (`TZ` and
     // `/etc/localtime` on Linux and macOS; on Windows the zone set in Windows).
     public DateTimeOffset toLocal(read this) {
-        return DateTimeOffset { ns = this.ns, ahead = Clock.offsetAt(floorDivide(this.ns, 1000000000)) }
+        return DateTimeOffset { ns = this.ns, ahead = System.offsetAt(floorDivide(this.ns, 1000000000)) }
     }
 
     // The moment seen at an offset from UTC: `InvalidOffset` for a day or more either way, or a
@@ -476,9 +542,9 @@ public struct DateTimeOffset : ICopyable, IEquatable, IHashable, IComparable, IF
         long? found = null
         var shift = -1
         while shift <= 1 {
-            var offset = Clock.offsetAt(wall + shift * 86400)
+            var offset = System.offsetAt(wall + shift * 86400)
             var moment = wall - offset
-            if Clock.offsetAt(moment) == offset && (found is null || moment < found) {
+            if System.offsetAt(moment) == offset && (found is null || moment < found) {
                 found = moment
             }
             shift += 1

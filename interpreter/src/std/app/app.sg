@@ -1,0 +1,64 @@
+// The host of a program (choices 3639 to 3645): what a program is given before it is built, its
+// name, its environment, its clock and its command line, and the error of its start. A program of
+// HTTP is built by a function the host is given to, `start`, which `HttpApp.runAsync` calls once:
+//
+//     async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+//         var shop = new shared Shop { clock = host.clock.clone() }
+//         var app = HttpApp(host, share shop)
+//         app.fallback(Orders { shop = share shop })
+//         return Ok(app)
+//     }
+//
+//     async Result<void, AppError> main(List<string> args) {
+//         return await HttpApp.runAsync(start, "SHOP", args)
+//     }
+//
+// It is a module of its own and not a part of `std.http`, as .NET keeps its host apart from
+// ASP.NET Core: a program with no HTTP runs the same host.
+
+// What the framework knows of a program before the program is built.
+public struct AppHost {
+    // The name of the program's settings in the environment, the first level of their names:
+    // `SHOP` for `SHOP__ENVIRONMENT`. Capital letters, digits and `_`, a letter first.
+    public readonly string name
+    // The environment the program runs in (choice 3642): the variable `{name}__ENVIRONMENT`, and
+    // `production` when it is not set or empty. `development` and `test` are the other two the
+    // framework knows; any other name, `staging`, is taken, and is none of the three.
+    public readonly string environment
+    // The time the framework and the program read (choice 3641): the system's, or a test's.
+    public readonly Clock clock
+    // The command line, as `main` was given it (choice 3655).
+    public readonly List<string> args
+
+    // Whether the environment is `development`, where an error may be shown in more detail.
+    public bool isDevelopment(read this) {
+        return this.environment == "development"
+    }
+
+    // Whether the environment is `test`, as the server of a test sets it.
+    public bool isTest(read this) {
+        return this.environment == "test"
+    }
+
+    // Whether the environment is `production`, as it is when nothing names it.
+    public bool isProduction(read this) {
+        return this.environment == "production"
+    }
+}
+
+// The error of a program's start: of a part of `std` the start met, which `try` turns into it, or
+// a text of the program's (choice 3625). The union is open: a variant comes with each part of `std`
+// a start meets, so a `match` on it outside `std` ends with `_`.
+public open union AppError : IFormattable {
+    Io(IoError error)
+    Json(JsonError error)
+    Text(string text)
+
+    public void format(read this, ref Formatter f) {
+        match read this {
+            Io(e) => f.write($"{e}")
+            Json(e) => f.write($"{e}")
+            Text(text) => f.write(text)
+        }
+    }
+}

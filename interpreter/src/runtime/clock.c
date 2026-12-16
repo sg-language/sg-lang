@@ -43,7 +43,7 @@ static inline int64_t sg_clock(int id) {
     return whole * 1000000000 + part * 1000000000 / hz;
 }
 static inline int64_t sg_monotonic(void) { return SG_ASLEEP(sg_clock(CLOCK_MONOTONIC)); }
-/* `Clock.wallSeconds()`: `GetSystemTimeAsFileTime` keeps the time of the last tick of the
+/* `System.wallSeconds()`: `GetSystemTimeAsFileTime` keeps the time of the last tick of the
    system's clock, read for nothing. */
 static inline int64_t sg_wall_seconds(void) {
     FILETIME t;
@@ -51,7 +51,7 @@ static inline int64_t sg_wall_seconds(void) {
     int64_t units = (int64_t)(((uint64_t)t.dwHighDateTime << 32) | t.dwLowDateTime);
     return (units - INT64_C(116444736000000000)) / 10000000;
 }
-/* `Clock.offsetAt(seconds)`: the seconds the time zone of the system is ahead of UTC then, by the
+/* `System.offsetAt(seconds)`: the seconds the time zone of the system is ahead of UTC then, by the
    rules Windows keeps for that year; 0 when Windows does not say. `TZ` is not read. */
 static int32_t sg_local_offset(int64_t seconds) {
     int64_t units = seconds * 10000000 + INT64_C(116444736000000000);
@@ -71,7 +71,7 @@ static inline int64_t sg_clock(clockid_t id) {
     clock_gettime(id, &t);
     return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
-/* `Clock.monotonic()`: on macOS `CLOCK_UPTIME_RAW`, which stops while the machine sleeps, as
+/* `System.monotonic()`: on macOS `CLOCK_UPTIME_RAW`, which stops while the machine sleeps, as
    Linux's `CLOCK_MONOTONIC` and Rust's `Instant`, read in nanoseconds without a `timespec`: 0.105 s
    for 10,000,000 reads where `CLOCK_MONOTONIC` took 0.184 (choice 1674). */
 #if defined(__APPLE__)
@@ -79,7 +79,7 @@ static inline int64_t sg_monotonic(void) { return SG_ASLEEP((int64_t)clock_getti
 #else
 static inline int64_t sg_monotonic(void) { return SG_ASLEEP(sg_clock(CLOCK_MONOTONIC)); }
 #endif
-/* `Clock.wallSeconds()`: on Linux the clock the kernel keeps at its last tick, read without the
+/* `System.wallSeconds()`: on Linux the clock the kernel keeps at its last tick, read without the
    counter of the processor, which costs much in a virtual machine (an HTTP server reads it for
    the `Date` of each answer: 2% of its time, choice 1786); `time` elsewhere. */
 #if defined(__linux__)
@@ -90,7 +90,7 @@ static inline int64_t sg_wall_seconds(void) { return sg_clock(CLOCK_REALTIME_COA
 #else
 static inline int64_t sg_wall_seconds(void) { return (int64_t)time(NULL); }
 #endif
-/* `Clock.offsetAt(seconds)`: the seconds the time zone of the system (`TZ`, `/etc/localtime`) is
+/* `System.offsetAt(seconds)`: the seconds the time zone of the system (`TZ`, `/etc/localtime`) is
    ahead of UTC then; 0 when the C library does not say. The offset is the local date and time
    `localtime_r` gives, counted as seconds since 1970 by the calendar of `std`, less `seconds`:
    `tm_gmtoff` is not POSIX. */

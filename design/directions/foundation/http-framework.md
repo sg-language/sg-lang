@@ -109,8 +109,8 @@ server, which `TestServer` does not.
        return Ok(app)
    }
 
-   async Result<void, AppError> main() {
-       return await HttpApp.runAsync(start, "SHOP")
+   async Result<void, AppError> main(List<string> args) {
+       return await HttpApp.runAsync(start, "SHOP", args)
    }
    ```
 
@@ -124,7 +124,10 @@ server, which `TestServer` does not.
    [server in memory](#the-server-in-memory) of a test, which starts the program the way it starts in
    production. Before it is called the framework has read the settings of the server, set the log and named the
    environment; `"SHOP"` is the name of the program's settings in the environment, the first level of their
-   names, `SHOP__` ([proposal 23](#settings)).
+   names, `SHOP__` ([proposal 23](#settings)), capital letters and digits, a letter first, with one `_` between
+   words (choice 3654). `args` is the command line, which `runAsync` is given as .NET's
+   `WebApplication.CreateBuilder(args)` is, and the host gives `start` as `host.args` (choice 3655): `std`
+   reaches it only through `main`, and a server of a test gives none.
    `AppError` holds an error of any part of `std` that a start meets, which `try` turns into it, or a text of
    the program's; it is an `open union`, as `HttpError` is, a variant added for each part of `std` a start meets
    (choice 3625):
@@ -488,7 +491,8 @@ server, which `TestServer` does not.
     has begun, as [part 5, proposal 3](http-server.md#the-server) answers one of the application: a `Problem` as it
     says, a `Json` 400 or 422 (proposal 20), an `Io` 500, but an `Io` of a client that has gone gets no answer, as
     part 5 counts it. Once the answer has begun, the connection is cut. A panic ends the task of the connection
-    alone (choices 2619 to 2634).
+    alone (choices 2619 to 2634). Until slice 3 writes [proposal 20](#errors), each answer is a line of text with
+    the same status (choice 3657): a `Problem`'s `title`, or `title: detail`; a body too long for its reader 413.
 
 20. **The answers of errors are problems of RFC 9457.** *Decided before the part started ([choice
     3093](../../decisions/2026-12-08.md#checks-of-what-a-request-sent)).* Every error the framework answers, its
@@ -652,8 +656,11 @@ server, which `TestServer` does not.
 28. **The server's own settings come from the same sources.** The section `server` (its addresses, its limits,
     its times to stop, its processes) is read into the options of [part 5](http-server.md#limits), so an operator
     changes a limit with a variable, `SHOP__SERVER__LIMITS__MAX_BODY_BYTES`, without a new build. A program that
-    sets one in `start` wins over all of them. With none, the server listens on `localhost:8080`; in a container
-    it is given `SHOP__SERVER__URLS`.
+    sets one in `start` wins over all of them: it sets `app.server`, the options of `HttpServer`, and asks for its
+    listeners with `app.listen(address, options)` and `app.listenUnix(path, options)`, bound when the application
+    runs (choice 3656). With none, the server listens on `localhost:8080`; in a container it is given
+    `SHOP__SERVER__URLS`. The log says where each listener is and in which environment, and one that does not
+    bind ends the run with an error.
 
 ## Start and end
 
@@ -685,9 +692,12 @@ server, which `TestServer` does not.
 
 37. **A clock.** *Choice 3593.* `host.clock` is the time the framework and its links read: limits on rate,
     sessions, the lives of cookies and tokens, the cache of answers, the time of a request, the health of a
-    check. It is the system's in production. A test gives `TestHost { clock = ManualClock(start) }` and moves it
-    (`clock.advance(14.days())`), so a cookie that runs out in 14 days is tested in a moment, as with .NET's
-    `FakeTimeProvider`. A program reads it too, where its own rules follow time.
+    check. It is the system's in production, `Clock.system()`. A test gives `TestHost { clock = Clock.manual(start) }`
+    and moves it (`clock.advance(Duration.fromSeconds(14 * 86400))`), so a cookie that runs out in 14 days is
+    tested in a moment, as with .NET's `FakeTimeProvider`. A program reads it too, where its own rules follow
+    time. `Clock` is one struct of `std.time`, not an interface (choice 3641): `utcNow()` and `instant()` read it,
+    and a clone is the same clock, so the clone the framework holds moves with the test's; `advance` is a panic
+    for the system's clock and for a span that is negative (choice 3658).
 
 38. **The program stops itself, and work waits for the start.** *Choice 3595.* `host.stop()` begins the end of
     proposal 31 from inside, from an endpoint of administration or a background work that finds the program cannot
@@ -843,8 +853,9 @@ a bottleneck too large to pass.*
 
 *Before the preview ([choices 3581 and 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice, as gone over on 16 December 2026 (choice 3633). Its first slice comes with slice 4 of [the server](http-server.md), the middleware of a connection and the PROXY protocol.*
 
-1. **The application and the context:** *The context's part built on 16 December 2026, before the rest (choices
-   3635 and 3648 to 3653).* `AppHost` with its environment and its clock, `start` and `runAsync`,
+1. **The application and the context:** *Built on 16 December 2026: the context's part first (choices 3635 and
+   3648 to 3653), then the rest (choices 3654 to 3659), its errors answered as a line of text until slice 3.*
+   `AppHost` with its environment and its clock, `start` and `runAsync`,
    `HttpApp`, the framework's fields of the server's context (choice 3621), the parts of the request the server
    does not give yet, the two tokens as built, the trace, `abort`, the reader of lists and their weights; until
    part 7 builds routing, an app ends its pipeline in one `IEndpoint` of its own. The server of the trials on it.

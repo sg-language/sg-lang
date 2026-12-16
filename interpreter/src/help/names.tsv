@@ -109,6 +109,8 @@ AddressPolicy	library type	Types of the library	a type of the library, in HTTP		
 Adler32	library type	Types of the library	a type of the library, in CRC-32 and Adler-32		https://sg-lang.org/library/checksum#adler-32
 Aes128Gcm	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
 Aes256Gcm	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
+AppError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apperror
+AppHost	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apphost
 AsyncCompressor	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#the-async-sides
 AsyncDecompressor	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#the-async-sides
 Atomic	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#atomic-t
@@ -167,6 +169,7 @@ Hmac	library type	Types of the library	a type of the library, in SHA-2, HMAC and
 Http2Options	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#http2options
 HttpAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpanswer
 HttpAnswerHead	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpanswerhead
+HttpApp	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpapp
 HttpBody	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#forms-and-parts-sent
 HttpBodyReader	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpbodyreader
 HttpClient	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpclient
@@ -178,6 +181,7 @@ HttpConnection	library type	Types of the library	a type of the library, in HTTP	
 HttpConnectionBodyReader	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpconnectionbodyreader
 HttpConnectionInfo	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpconnectioninfo
 HttpContext	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpcontext
+HttpError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httperror
 HttpForm	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpform
 HttpFormContent	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpformcontent
 HttpFormOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpformoptions
@@ -204,6 +208,7 @@ IConnector	library type	Types of the library	a type of the library, in HTTP		htt
 IDecoder	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#idecoder
 IDriver	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#idriver-and-writing-a-driver
 IEncoder	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#iencoder
+IEndpoint	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iendpoint
 IHttpApplication	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ihttpapplication
 IHttpBodyStream	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httprequestmessage
 IHttpClientHandler	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#handlers-and-connectors
@@ -249,6 +254,7 @@ Percent	library type	Types of the library	a type of the library, in Hex, Base64 
 Pipeline	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#pipeline
 Place	library type	Types of the library	a type of the library, in What every type has		https://sg-lang.org/library/types#place
 PrivateKey	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures
+Problem	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#problem
 Process	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#process
 ProcessChange	library type	Types of the library	a type of the library, in Shells and terminals		https://sg-lang.org/library/shells#on-command-process-and-pipeline
 ProcessError	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#exitstatus-and-processerror
@@ -324,7 +330,7 @@ Databases	module	Modules of the library	Sql, DbValue, DbError and the three inte
 Encryption	module	Modules of the library	ChaCha20Poly1305, Aes128Gcm, Aes256Gcm and CryptoError, a message sealed under a key both sides hold and opened only when nothing of it was changed		https://sg-lang.org/library/crypto
 Files and folders	module	Modules of the library	File, StreamReader and StreamWriter, the standard streams, the contracts of a stream (IReader, IAsyncReader, IStream and the others), Directory and watching a folder, Path, FileInfo and IoError		https://sg-lang.org/library/files
 Hex, Base64 and percent	module	Modules of the library	Hex, Base64 and the percent-encoding of URLs, bytes written as text and read back, strictly; and the model every format implements		https://sg-lang.org/library/encoding
-HTTP	module	Modules of the library	HttpServer, which serves an application of the program over HTTP/1.1, stops in order and answers an error or a panic itself, and reads forms and files sent as parts; HttpConnection, the server's side of HTTP/1.1 beneath it, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; HttpClient, the client shared by a program, over a pool of connections and a policy of the addresses it may reach, HTTPS through the TLS of std, and the forms and parts it sends; HttpClientConnection, the client's side of one connection; Url, HttpHeaders and HttpMethod, which both sides share		https://sg-lang.org/library/http
+HTTP	module	Modules of the library	HttpApp, a program built by its own start from a host and run with the errors of its endpoint answered; HttpServer, which serves an application of the program over HTTP/1.1, stops in order and answers an error or a panic itself, and reads forms and files sent as parts; HttpConnection, the server's side of HTTP/1.1 beneath it, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; HttpClient, the client shared by a program, over a pool of connections and a policy of the addresses it may reach, HTTPS through the TLS of std, and the forms and parts it sends; HttpClientConnection, the client's side of one connection; Url, HttpHeaders and HttpMethod, which both sides share		https://sg-lang.org/library/http
 JSON	module	Modules of the library	Json, JsonValue and JsonObject, JSON read strictly into values or straight into the types of a program, from a text or a stream, looked into, built and changed, and a value of any type written as JSON, whole, to a stream, or token by token		https://sg-lang.org/library/json
 Log	module	Modules of the library	Log and LogLevel, lines of a log written to the standard error or to a file, a level that is off costing almost nothing, and a message never read for anything in it		https://sg-lang.org/library/log
 Memory and C	module	Modules of the library	Memory for raw memory, the address of the items of a list for C, CString and string.fromCString for text, and C for errno and the last error of the system		https://sg-lang.org/library/memory

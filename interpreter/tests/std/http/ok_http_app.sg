@@ -1,0 +1,160 @@
+// The application of the framework (choices 3639 to 3645, 3654 to 3659): a program built by its
+// own `start` from the host, run by `HttpApp.runAsync`, and the answer to each error an endpoint
+// gives back, a line of text until RFC 9457 is written: a problem with its status and words, a
+// body that is not JSON 400, one whose values are not taken 422, one too long 413, an error of
+// input or output 500 from the server, and a connection cut when the answer had begun. An
+// application with no endpoint answers 404; a name that is not one, an error of `start` and a
+// listener that does not bind end the run with an error before it serves.
+
+struct Shop {
+    atomic long served
+}
+
+struct Orders : IEndpoint {
+    shared Shop shop
+
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        _ = this.shop.served.fetchAdd(1)
+        var path = ctx.request.path().clone()
+        if path == "/missing" {
+            return Error(HttpError.status(404))
+        }
+        if path == "/taken" {
+            return Error(HttpError.problem(409, "Taken", "the name is taken"))
+        }
+        if path == "/gone" {
+            return Error(HttpError.problem(410, "Gone", ""))
+        }
+        if path == "/not-json" {
+            return Error(HttpError.Json(JsonError { line = 1, column = 2, kind = JsonErrorKind.UnexpectedEnd }))
+        }
+        if path == "/values" {
+            return Error(HttpError.Json(JsonError { line = 1, column = 1, kind = JsonErrorKind.InvalidValue(List<JsonValueError>()) }))
+        }
+        if path == "/long" {
+            return Error(HttpError.Json(JsonError { line = 1, column = 1, kind = JsonErrorKind.TooLong(10) }))
+        }
+        if path == "/io" {
+            return Error(HttpError.Io(IoError.InvalidData))
+        }
+        if path == "/late" {
+            try await ctx.response.beginAsync(200, "text/plain")
+            try await ctx.response.writeAsync("half".asBytes())
+            try await ctx.response.flushAsync()
+            return Error(HttpError.status(409))
+        }
+        try await ctx.response.respondAsync(200, "text/plain", $"served {this.shop.served.load()}\n".toString().asBytes())
+        return Ok()
+    }
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    print($"environment {host.environment}: development {host.isDevelopment()}, test {host.isTest()}, production {host.isProduction()}".toString())
+    print($"name {host.name}, args {host.args.length()}".toString())
+    var shop = new shared Shop { served = atomic 0 }
+    var app = HttpApp(host, share shop)
+    app.server.stopOnSignals = false
+    app.listenUnix("app.sock")
+    app.fallback(new Orders { shop = share shop })
+    return Ok(app)
+}
+
+// An application with no endpoint.
+async Result<HttpApp<Shop>, AppError> bare(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop { served = atomic 0 })
+    app.server.stopOnSignals = false
+    app.listenUnix("bare.sock")
+    return Ok(app)
+}
+
+async Result<HttpApp<Shop>, AppError> failing(ref AppHost host) {
+    return Error(AppError.Text("the database is not there"))
+}
+
+async Result<HttpApp<Shop>, AppError> unbound(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop { served = atomic 0 })
+    app.listen("127.0.0.1:not-a-port")
+    return Ok(app)
+}
+
+// The connection, once the server listens at `path`.
+async Result<UnixStream, IoError> connect(read string path) {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync(path)
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// What a request to `path` is answered, written on one line: its head and its body.
+async Result<string, IoError> ask(read string socket, read string path) {
+    var conn = try await connect(socket)
+    try await conn.writeBytesAsync($"GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n".toString().asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var n = await conn.readBytesAsync(ref buffer) ?? 0
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    var text = (string.fromUtf8(all[..]) ?? "?").clone()
+    if text.isEmpty() {
+        return Ok("(closed, nothing sent)")
+    }
+    var shown = ""
+    for line in text.split("\r\n") {
+        if !line.startsWith("date:") {
+            shown = $"{shown}{line.replaceAll("\n", "\\n")} | ".toString()
+        }
+    }
+    return Ok(shown)
+}
+
+async Result<void, IoError> asking(CancellationSource stop) {
+    for path in (List<string> { "/", "/missing", "/taken", "/gone", "/not-json", "/values", "/long", "/io", "/late", "/" }) {
+        print($"{path}: {try await ask("app.sock", path)}".toString())
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> askingBare(CancellationSource stop) {
+    print($"bare: {try await ask("bare.sock", "/anything")}".toString())
+    stop.cancel()
+    return Ok()
+}
+
+// The error a run ended with.
+string outcome(Result<void, AppError> ran) {
+    if ran is Error(e) {
+        return $"{e}".toString()
+    }
+    return "ran"
+}
+
+async Result<void, AppError> main(List<string> args) {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(stop)
+    try await HttpApp.runAsync(start, "SHOP", args, token)
+    _ = await client
+    print("stopped")
+
+    var stopBare = CancellationSource()
+    var tokenBare = stopBare.token()
+    var clientBare = askingBare(stopBare)
+    try await HttpApp.runAsync(bare, "BARE_2", List<string> { "--one" }, tokenBare)
+    _ = await clientBare
+
+    for name in (List<string> { "shop", "SHOP__A", "SHOP_", "2SHOP", "", "SH-OP" }) {
+        print($"\"{name}\": {outcome(await HttpApp.runAsync(start, name))}".toString())
+    }
+    print($"start: {outcome(await HttpApp.runAsync(failing, "SHOP"))}".toString())
+    print($"listen: {outcome(await HttpApp.runAsync(unbound, "SHOP"))}".toString())
+    return Ok()
+}

@@ -1,0 +1,25 @@
+environment production: development false, test false, production true
+name SHOP, args 0
+/: HTTP/1.1 200 OK | content-type: text/plain | connection: close | content-length: 9 |  | served 1\n | 
+/missing: HTTP/1.1 404 Not Found | content-type: text/plain; charset=utf-8 | connection: close | content-length: 10 |  | Not Found\n | 
+/taken: HTTP/1.1 409 Conflict | content-type: text/plain; charset=utf-8 | connection: close | content-length: 25 |  | Taken: the name is taken\n | 
+/gone: HTTP/1.1 410 Gone | content-type: text/plain; charset=utf-8 | connection: close | content-length: 5 |  | Gone\n | 
+/not-json: HTTP/1.1 400 Bad Request | content-type: text/plain; charset=utf-8 | connection: close | content-length: 22 |  | The body is not JSON.\n | 
+/values: HTTP/1.1 422 Unprocessable Content | content-type: text/plain; charset=utf-8 | connection: close | content-length: 58 |  | The body does not read as the type the endpoint asks for.\n | 
+/long: HTTP/1.1 413 Content Too Large | content-type: text/plain; charset=utf-8 | connection: close | content-length: 44 |  | The body is larger than the endpoint takes.\n | 
+/io: HTTP/1.1 500 Internal Server Error | connection: close | content-length: 0 |  |  | 
+/late: HTTP/1.1 200 OK | content-type: text/plain | connection: close | transfer-encoding: chunked |  | 4 | half |  | 
+/: HTTP/1.1 200 OK | content-type: text/plain | connection: close | content-length: 10 |  | served 10\n | 
+stopped
+bare: HTTP/1.1 404 Not Found | content-type: text/plain; charset=utf-8 | connection: close | content-length: 10 |  | Not Found\n | 
+"shop": the name of a program, "shop", is capital letters and digits, a letter first, with one `_` between words: "SHOP", "ORDER_SERVICE"
+"SHOP__A": the name of a program, "SHOP__A", is capital letters and digits, a letter first, with one `_` between words: "SHOP", "ORDER_SERVICE"
+"SHOP_": the name of a program, "SHOP_", is capital letters and digits, a letter first, with one `_` between words: "SHOP", "ORDER_SERVICE"
+"2SHOP": the name of a program, "2SHOP", is capital letters and digits, a letter first, with one `_` between words: "SHOP", "ORDER_SERVICE"
+"": the name of a program, "", is capital letters and digits, a letter first, with one `_` between words: "SHOP", "ORDER_SERVICE"
+"SH-OP": the name of a program, "SH-OP", is capital letters and digits, a letter first, with one `_` between words: "SHOP", "ORDER_SERVICE"
+start: the database is not there
+listen: 127.0.0.1:not-a-port: host not found
+<time> INFO  listening on http+unix:app.sock (production)
+<time> ERROR HttpServer: the application gave an error before it answered: invalid data
+<time> INFO  listening on http+unix:bare.sock (production)
