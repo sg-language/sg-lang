@@ -71,7 +71,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.test == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The whole run takes 45 to 60 minutes, the golden tests 32 to 42 of them; 60 cancelled
+    # runs that had failed nothing.
+    timeout-minutes: 90
     defaults:
       run:
         working-directory: interpreter
