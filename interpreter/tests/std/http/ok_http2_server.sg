@@ -342,11 +342,11 @@ struct Client<S> where S : IStream {
     }
 
     // How the server ends a connection that attacks it: the code of its `GOAWAY`, and whether it
-    // then closed.
+    // then closed. The wait is long, as a loaded machine (the sanitizers, CI) is slow to answer.
     async Result<string, IoError> endingAsync(ref this) {
         var said = "no GOAWAY"
         while true {
-            var frame = try await this.nextAsync(5000)
+            var frame = try await this.nextAsync(20000)
             if frame is null {
                 break
             }

@@ -160,6 +160,11 @@ struct Http2Driver {
         s.peerWindow = this.peer.initialWindow
         s.peerStreams = this.peer.maxStreams ?? Http2UnboundStreams
         this.settled = true
+        // The streams numbered before these settings were known go before the acknowledgement: a
+        // server takes those past its bound for streams the client opened knowing it (section
+        // 6.5.3) and counts them as an attack.
+        this.control.addAll(s.heads)
+        s.heads.clear()
         http2PutSettingsAck(ref this.control)
     }
 
