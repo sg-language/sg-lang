@@ -1,0 +1,4 @@
+void main() {
+    int base = 37
+    print('1'.toDigit(base) ?? -1)
+}

@@ -16,6 +16,7 @@ library: ../docs/library/string.md#char
 | `text.chars()` | the characters of a text, one at a time |
 | `(int)c`, `(char)n`, `n.tryToChar()` | the code of a character, the character of a code, or `null` when no character has it |
 | `c.isAsciiDigit()`, `c.isLetter()`, `c.toUpper()` | tests and changes of case |
+| `c.isAsciiHexDigit()`, `c.toDigit(16)` | whether it is a hex digit; the value of a digit in a base from 2 to 36, or `null` |
 | `text.write(c)`, `c.toString()`, `$"{c}"` | a character into a text |
 | `'a'..='z' => ...` | in a `match`, an arm for a range of characters |
 
@@ -35,7 +36,8 @@ A text is UTF-8, so a `char` takes one to four bytes in it. `text[i]` reads a by
 reads the text character by character. A character constant of ASCII is a `byte` where a `byte` goes, as in
 `text[i] == ':'`; anywhere else it is a `char`, and `var c = 'a'` is a `char`.
 
-The tests of ASCII (`isAsciiDigit`, `isAsciiLetter` ...) answer the same for every script. The tests of Unicode
+The tests of ASCII (`isAsciiDigit`, `isAsciiHexDigit`, `isAsciiLetter` ...) answer the same for every script, and so
+does `toDigit`: its digits are 0 to 9 and the letters of ASCII. The tests of Unicode
 (`isLetter`, `isNumeric`, `isUpper` ...) and `toUpper` and `toLower` follow the tables of Unicode 17.0, one
 character for one. The methods are in [Text](../docs/library/string.md#char).
 

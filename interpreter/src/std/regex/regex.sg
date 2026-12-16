@@ -1274,10 +1274,7 @@ Result<int, RegexError> regexCharEscape(read string pattern, ref nint at) {
             at += 1
             nint digits = 0
             while at < pattern.length() && pattern[at] != '}' {
-                int value = regexHexValue(pattern[at])
-                if value < 0 {
-                    return Error(regexErrorAt(pattern, start, RegexErrorKind.InvalidEscape))
-                }
+                var value = pattern[at].toDigit(16) ?? return Error(regexErrorAt(pattern, start, RegexErrorKind.InvalidEscape))
                 // Past U+10FFFF the value only stays too large.
                 if code <= 0x10FFFF {
                     code = code * 16 + value
@@ -1291,13 +1288,10 @@ Result<int, RegexError> regexCharEscape(read string pattern, ref nint at) {
             at += 1
         } else {
             for _ in 0..2 {
-                int value = -1
-                if at < pattern.length() {
-                    value = regexHexValue(pattern[at])
-                }
-                if value < 0 {
+                if at >= pattern.length() {
                     return Error(regexErrorAt(pattern, start, RegexErrorKind.InvalidEscape))
                 }
+                var value = pattern[at].toDigit(16) ?? return Error(regexErrorAt(pattern, start, RegexErrorKind.InvalidEscape))
                 code = code * 16 + value
                 at += 1
             }
@@ -1325,19 +1319,6 @@ Result<int, RegexError> regexCharEscape(read string pattern, ref nint at) {
         return Ok(e)
     }
     return Error(regexErrorAt(pattern, start, RegexErrorKind.InvalidEscape))
-}
-
-int regexHexValue(byte b) {
-    if b >= '0' && b <= '9' {
-        return b - '0'
-    }
-    if b >= 'a' && b <= 'f' {
-        return b - 'a' + 10
-    }
-    if b >= 'A' && b <= 'F' {
-        return b - 'A' + 10
-    }
-    return -1
 }
 
 // A class `[...]` at `at`.

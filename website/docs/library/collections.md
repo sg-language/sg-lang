@@ -587,6 +587,9 @@ An item is what a key of a `HashMap` can be.
 | `bool contains(read this, read T item)` | Whether it is there |
 | `nint length(read this)`, `bool isEmpty(read this)`, `void clear(ref this)` | The number of items; whether there are none; removes them all |
 | `HashSet<T> clone(read this)` | A copy that owns its items, each one cloned |
+| `void unionWith(ref this, read HashSet<T> other)` | Puts in a copy of each item of `other` that is not here |
+| `void intersectWith(ref this, read HashSet<T> other)` | Keeps only the items `other` has |
+| `void exceptWith(ref this, read HashSet<T> other)` | Takes out the items `other` has |
 
 Adding what is already in a set is ordinary use, so `add` does not panic: `if !seen.add(id) { continue }`.
 
@@ -597,6 +600,11 @@ void main() {
     print(seen.add(3))
     print(seen.remove(1))
     print($"{seen.contains(1)} {seen.length()}")
+    var more = HashSet<int> { 3, 4 }
+    seen.unionWith(more)
+    print(seen.length())
+    seen.exceptWith(more)
+    print(seen)
     var words = HashSet<string>()
     for word in "a b a c a".splitWhitespace() {
         if !words.add(word.clone()) {
@@ -613,6 +621,8 @@ false
 true
 true
 false 2
+3
+{2}
 again: a
 again: a
 ```

@@ -1,0 +1,5 @@
+error: `HashSet<int>` has no method `difference`
+  --> error_set_operation_names.sg:3:7
+ 3 |     a.difference(HashSet<int> { 1 })
+   |       ^^^^^^^^^^
+  hint: `exceptWith`

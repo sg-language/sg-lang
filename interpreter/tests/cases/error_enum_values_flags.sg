@@ -1,0 +1,8 @@
+flags enum Access : uint {
+    Read
+    Write
+}
+
+void main() {
+    _ = Access.values()
+}

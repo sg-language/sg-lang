@@ -20,20 +20,20 @@ use crate::types::Ty;
 
 /// The members the language makes for a struct or an enum of a program (choice 2543): a type of
 /// the program named as one of the language's (`struct List`) is not one for the others.
-pub const MADE: &[&str] = &["clone", "equals", "compare", "fromValue", "fromBytes", "has", "isEmpty", "none", "encode", "decode"];
+pub const MADE: &[&str] = &["clone", "equals", "compare", "fromValue", "fromBytes", "has", "isEmpty", "none", "encode", "decode", "values"];
 
 /// What the language makes for a struct (`numbered` is `None`) or an enum, that it does not write
 /// itself (choice 2543): `clone` of an `IClonable` one, `equals` of an `IEquatable` one, `encode`
 /// of an `IEncodable` one (choice 3190), `decode` of an `IDecodable` one (choice 3212), `fromBytes` of a struct of numbers, and of an enum with
 /// numbers `fromValue`, and `compare` when it is `IComparable`; of a `flags enum` (`flags`) `has`,
-/// `isEmpty` and `none` too.
+/// `isEmpty` and `none` too; of an enum that is a list of names (`listed`) `values`.
 /// A method the checker made in the program's place, the `compare` of an enum with numbers, is
 /// at the name of its type (`at`), and is not one the program writes.
-fn made(interfaces: &[(String, Span)], methods: &[crate::ast::Func], at: Span, of_numbers: bool, numbered: Option<bool>, flags: bool) -> Vec<&'static str> {
+fn made(interfaces: &[(String, Span)], methods: &[crate::ast::Func], at: Span, of_numbers: bool, numbered: Option<bool>, flags: bool, listed: bool) -> Vec<&'static str> {
     let says = |word: &str| interfaces.iter().any(|(name, _)| name == word);
     let numbered = numbered.unwrap_or(false);
     let mut made = Vec::new();
-    for (name, given) in [("clone", says("IClonable")), ("equals", says("IEquatable")), ("encode", says("IEncodable")), ("decode", says("IDecodable")), ("compare", numbered && says("IComparable")), ("fromValue", numbered), ("fromBytes", of_numbers), ("has", flags), ("isEmpty", flags), ("none", flags)] {
+    for (name, given) in [("clone", says("IClonable")), ("equals", says("IEquatable")), ("encode", says("IEncodable")), ("decode", says("IDecodable")), ("compare", numbered && says("IComparable")), ("fromValue", numbered), ("fromBytes", of_numbers), ("has", flags), ("isEmpty", flags), ("none", flags), ("values", listed)] {
         if given && !methods.iter().any(|method| method.name == name && method.name_span != at) {
             made.push(name);
         }
@@ -440,7 +440,7 @@ impl<'a> Builder<'a> {
             // `fromBytes` of a struct of plain data, which every pattern of bits is a value of, as
             // the checker reads it: structs of numbers inside it too.
             let of_numbers = self.decls.reads_from_bytes(&decl.name);
-            self.index.symbols[id].made = made(&decl.interfaces, &decl.methods, decl.name_span, of_numbers, None, false);
+            self.index.symbols[id].made = made(&decl.interfaces, &decl.methods, decl.name_span, of_numbers, None, false, false);
             self.index.symbols[id].interfaces = self.said(&decl.interfaces);
             self.index.globals.insert(decl.name.clone(), id);
             outlined(self, id);
@@ -477,7 +477,7 @@ impl<'a> Builder<'a> {
             };
             let Some(id) = self.symbol(SymbolKind::Enum, &decl.name, name, decl.name_span, None, format!("{words}{open}{flags}{} {name}{types}", decl.word()), Some(Ty::Enum(decl.name.clone())), decl.public) else { continue };
             self.type_params(&decl.generics);
-            self.index.symbols[id].made = made(&decl.interfaces, &decl.methods, decl.name_span, false, Some(decl.numbers.is_some()), decl.flags.is_some());
+            self.index.symbols[id].made = made(&decl.interfaces, &decl.methods, decl.name_span, false, Some(decl.numbers.is_some()), decl.flags.is_some(), crate::check::lists_values(decl));
             self.index.symbols[id].interfaces = self.said(&decl.interfaces);
             self.index.globals.insert(decl.name.clone(), id);
             outlined(self, id);

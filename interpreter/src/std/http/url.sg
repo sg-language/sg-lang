@@ -96,7 +96,7 @@ public struct Url : IEquatable, IClonable, IFormattable, IFromTemplate {
             if !urlByte(c) {
                 return Error(UrlError.Character)
             }
-            if c == '%' && (at + 2 >= text.length() || hexValue(text[at + 1]) < 0 || hexValue(text[at + 2]) < 0) {
+            if c == '%' && (at + 2 >= text.length() || !text[at + 1].isAsciiHexDigit() || !text[at + 2].isAsciiHexDigit()) {
                 return Error(UrlError.Escape)
             }
         }
@@ -580,20 +580,6 @@ bool urlByte(byte c) {
     }
 }
 
-// The value of a hex digit, or -1.
-int hexValue(byte c) {
-    if c >= '0' && c <= '9' {
-        return c - '0'
-    }
-    if c >= 'a' && c <= 'f' {
-        return (int)(c - 'a') + 10
-    }
-    if c >= 'A' && c <= 'F' {
-        return (int)(c - 'A') + 10
-    }
-    return -1
-}
-
 // Whether `host` is a name or a v4 address: labels of letters, digits, `-` and `_` between dots,
 // none empty or longer than 63, 253 at most in all. A name whose last label is a number (`127.1`)
 // or starts with `0x` is a v4 address as a system's `inet_aton` reads it, so it must be one of four
@@ -626,7 +612,7 @@ bool hostName(read string host) {
     var hex = last.length() >= 2 && last[0] == '0' && (last[1] == 'x' || last[1] == 'X')
     if hex {
         for at in 2..last.length() {
-            if hexValue(last[at]) < 0 {
+            if !last[at].isAsciiHexDigit() {
                 hex = false
             }
         }

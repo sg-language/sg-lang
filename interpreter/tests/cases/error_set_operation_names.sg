@@ -1,0 +1,4 @@
+void main() {
+    var a = HashSet<int> { 1 }
+    a.difference(HashSet<int> { 1 })
+}

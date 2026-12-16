@@ -1,0 +1,4 @@
+error: `Shape` is a union: its variants carry data, and are not a list of values
+  --> error_enum_values_union.sg:7:15
+ 7 |     _ = Shape.values()
+   |               ^^^^^^

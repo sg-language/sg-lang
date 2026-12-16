@@ -1,0 +1,4 @@
+void main() {
+    byte b = 65
+    _ = b.toDigit(1)
+}

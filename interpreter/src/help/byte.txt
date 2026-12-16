@@ -50,7 +50,7 @@ DESCRIPTION
      two are never compared, and (char)b and (byte)c go between them.
 
      The methods are in Numbers; the tests of ASCII (isAsciiDigit,
-     toAsciiUpper ...) are in Text.
+     isAsciiHexDigit, toAsciiUpper ...) and toDigit are in Text.
 
 EXAMPLES
    A number from 0 to 255

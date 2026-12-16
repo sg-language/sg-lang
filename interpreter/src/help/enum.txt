@@ -27,6 +27,9 @@ SYNOPSIS
      (byte)value, Name.fromValue(n)
             the number of a variant; the variant of a number, or null
 
+     for value in Name.values() { ... }
+            the variants in the order they are written, lent from one array
+
 DESCRIPTION
      An enum lists its variants, one per line, with no commas, and a value of
      it is always exactly one of them. The variants are names and carry
@@ -52,7 +55,8 @@ DESCRIPTION
      variant stands for a number: the one written, or one more than the
      variant above, the first 0. Two variants with one number are an error, so
      a number names one variant. A cast gives the number, and fromValue goes
-     the other way.
+     the other way. values() gives the variants of any enum but a set of
+     flags, in the order they are written, not in the order of their numbers.
 
      A value that is several of its variants at once, a file both read and
      written, is a set of flags: flags enum Access : uint, whose variants are

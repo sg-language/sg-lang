@@ -1,0 +1,5 @@
+error: `Access` is a `flags enum`, whose value is a set of its flags
+  --> error_enum_values_flags.sg:7:16
+ 7 |     _ = Access.values()
+   |                ^^^^^^
+  hint: each flag of one bit, in the order they are declared: `for flag in ~Access.none()`

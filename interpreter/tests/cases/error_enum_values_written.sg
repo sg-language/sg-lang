@@ -1,0 +1,10 @@
+enum Color {
+    Red
+
+    List<Color> values() {
+        return List<Color>()
+    }
+}
+
+void main() {
+}

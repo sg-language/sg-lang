@@ -1,0 +1,4 @@
+panic: `toDigit`: the base 37 is not from 2 to 36
+  --> panic_char_to_digit_base.sg:3:11
+ 3 |     print('1'.toDigit(base) ?? -1)
+   |           ^^^^^^^^^^^^^^^^^

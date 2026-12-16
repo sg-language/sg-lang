@@ -159,6 +159,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `c.to_uppercase()` (an iterator) | `c.toUpper()` (a `char`) | built | One character for one: `'ß'.toUpper()` is `'ß'`; the text method gives `"SS"` |
 | `c.is_alphabetic()`, `c.is_numeric()`, `c.is_alphanumeric()` | `c.isLetter()`, `c.isNumeric()`, `c.isAlphanumeric()` | built | `isLetter` is the category L, narrower than Alphabetic |
 | `c.is_uppercase()`, `c.is_lowercase()`, `c.is_control()` | `c.isUpper()`, `c.isLower()`, `c.isControl()` | built | The categories Lu and Ll, narrower than Rust's derived properties |
+| `c.is_ascii_hexdigit()`, `c.to_digit(16)` | `c.isAsciiHexDigit()`, `c.toDigit(16)` | built | On a `char` and a `byte`; `toDigit` gives an `int?`, and a base outside 2 to 36 panics where Rust's does too |
 | none (the `caseless` or `unicase` crates) | `s.equalsIgnoreCase(t)`, `s.foldCase()` | built | Full case folding, without the Turkic lines |
 | none (`unicase`'s folding of one `char`) | `c.foldCase()` | built | The simple case folding of one character, the C and S lines of CaseFolding.txt: `'K'` (the Kelvin sign) and `'K'` are both `'k'` (2278) |
 | none (the `unicode-general-category` crate) | `c.category()`, a `UnicodeCategory` | built | `UppercaseLetter` ... `Unassigned`; `abbreviation()` gives `Lu` |
@@ -211,6 +212,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `HashMap<Option<K>, V>`, `HashSet<Option<T>>` | `HashMap<K, V>`, with what a missing value means said before it goes in (`is not null`, `??`) | not in SG | `null` is no key: every missing value would be kept under it without a word (2992). A part of a key may be missing: `HashMap<(int?, string), V>`, a struct with a `T?` field |
 | `HashMap<Box<K>, V>` | `HashMap<K, V>` | not in SG | A table keeps its keys in a block of its own; a `T*` would only add an allocation to each, and the hint drops it (2993) |
 | `HashSet<T>`, `s.insert(x)` | `HashSet<T>`, `set.add(x)` | built | `add` gives `true` if the item was not there |
+| `a.extend(b.iter().cloned())`, `a.retain(\|x\| b.contains(x))`, `a.retain(\|x\| !b.contains(x))` | `a.unionWith(b)`, `a.intersectWith(b)`, `a.exceptWith(b)` | built | In place, as C#'s; Rust's `a.union(&b)` gives an iterator, which has no type here |
 | `for x in v` / `&v` / `&mut v` | `for x in xs` / `read xs` / `ref xs` | built | |
 | `for x in f()? { }` | `for x in try f() { }` | built | |
 | `for (k, v) in &m` | `for e in read map` with `e.key`, `e.value` | built | |
@@ -230,6 +232,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `P::new(1)` | `P.create(1)`, or `P(1)` for short | built | A function without `this` is called on the type |
 | `enum Shape { Circle(i32), Empty }` | `union Shape { Circle(int radius)` / `Empty }` | built | A type whose variants carry data is a `union`, as it is one: what a variant carries has a name. An `enum` is a list of names, whose variants carry nothing; one with a variant that carries data is an error whose hint is `union` |
 | `enum Light { Red, Green }` | `enum Light { Red` / `Green }` | built | |
+| `Light::iter()` (the `strum` crate), a `const ALL: [Light; 2]` written by hand | `Light.values()` | built | In the language: a `read Light[]` of the variants in the order they are written, one array for the whole run |
 | `#[repr(C)] union Bits { word: u32, number: f32 }` | `union Bits { uint word` / `float number }` | built | A union whose lines are fields is C's; a field is read inside `unsafe`. A union holds variants or fields, not both |
 | `#[repr(u8)] enum Block { Image = 0x2C, Trailer = 0x3B }` | `enum Block : byte { Image = 0x2C` / `Trailer = 0x3B }` | built | Its variants carry nothing; without a number a variant has one more than the one above, as in Rust. An enum that names no type has no numbers (Rust gives every enum without data some) |
 | `bitflags! { struct Access: u32 { const READ = 1; const WRITE = 2; } }` (the `bitflags` crate) | `flags enum Access : uint { Read` / `Write }` | built | In the language, with no crate and no macro, and the bits are given unless written. `a.contains(b)` is `a.has(b)`, `Access::empty()` is `Access.none()`, `a.is_empty()` is `a.isEmpty()`, `a.bits()` is `(uint)a`, `Access::from_bits(n)` is `Access.fromValue(n)`, `a.insert(b)` and `a.remove(b)` are `a \|= b` and `a &= ~b`, `!a` is `~a`. Written `Read \| Write`, as `{:?}` writes it. `for flag in a.iter()` is `for flag in a`, each flag of one bit in the order declared (2782). A value holds only flags: there is no `from_bits_retain`, and `from_bits_truncate(n)` is `Access.fromValue(n & (uint)~Access.none()) ?? Access.none()` (2786). No `match` on it, and no interface is written (2715-2731) |

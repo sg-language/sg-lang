@@ -338,8 +338,9 @@ A `char` is written `'a'`, `'é'`, `'\n'` or `'\u{e9}'`. It is not a number: `(i
 
 | Signature | What it does |
 |---|---|
-| `bool isAsciiDigit(read this)`, `isAsciiLetter`, `isAsciiAlphanumeric`, `isAsciiUpper`, `isAsciiLower`, `isAsciiWhitespace`, `isAscii` | Tests on ASCII, on `char` and on `byte` |
+| `bool isAsciiDigit(read this)`, `isAsciiHexDigit`, `isAsciiLetter`, `isAsciiAlphanumeric`, `isAsciiUpper`, `isAsciiLower`, `isAsciiWhitespace`, `isAscii` | Tests on ASCII, on `char` and on `byte`; a hex digit is `0`-`9`, `a`-`f` or `A`-`F` |
 | `toAsciiUpper(read this)`, `toAsciiLower(read this)` | `a`-`z` to `A`-`Z` and back; on `byte` too |
+| `int? toDigit(read this, int base)` | The value of the digit in a base from 2 to 36, `0`-`9` and then the letters in either case, or `null`; on `byte` too. Another base panics |
 | `bool isLetter(read this)`, `isNumeric`, `isAlphanumeric`, `isUpper`, `isLower`, `isControl`, `isWhitespace` | Unicode 17.0's categories: L, N, L or N, Lu, Ll, Cc, and white space |
 | `char toUpper(read this)`, `char toLower(read this)` | One character for one: `'ß'.toUpper()` is `'ß'` |
 | `char foldCase(read this)` | The character as it is compared without case: `'K'` (the Kelvin sign) and `'K'` both give `'k'` |
@@ -355,6 +356,7 @@ void main() {
     print((char)65)
     print(0xD800.tryToChar() ?? '?')
     print('7'.isAsciiDigit())
+    print($"{'f'.isAsciiHexDigit()} {'f'.toDigit(16) ?? -1} {'f'.toDigit(10) ?? -1}")
     print('٣'.isNumeric())
     print('ß'.toUpper())
     print('Q'.isUpper() && 'q'.isLetter())
@@ -371,6 +373,7 @@ It prints:
 A
 ?
 true
+true 15 -1
 true
 ß
 true

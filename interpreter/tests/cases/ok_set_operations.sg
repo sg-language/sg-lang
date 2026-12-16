@@ -1,0 +1,50 @@
+// `unionWith`, `intersectWith` and `exceptWith` change the set they are called on: an item added
+// is a copy that the set owns, an item taken out is let go of. (The compiled program runs under
+// the sanitizers, which see a copy freed twice or never.)
+struct Tag : IEquatable, IHashable, IFormattable {
+    string name
+    List<int> marks
+}
+
+void main() {
+    var a = HashSet<int> { 1, 2, 3, 4 }
+    var b = HashSet<int> { 3, 4, 5 }
+    a.unionWith(b)
+    print(a)
+    a.intersectWith(HashSet<int> { 2, 3, 5, 9 })
+    print(a)
+    a.exceptWith(b)
+    print($"{a} {b}")
+    var words = HashSet<string> { "a", "b" }
+    var more = HashSet<string> { "b", "c", "d" }
+    words.unionWith(more)
+    more.clear()
+    print($"{words} {more}")
+    words.intersectWith(HashSet<string> { "d", "a", "x" })
+    print(words)
+    words.exceptWith(HashSet<string>())
+    words.unionWith(HashSet<string>())
+    print(words)
+    words.intersectWith(HashSet<string>())
+    print($"{words} {words.isEmpty()}")
+    var tags = HashSet<Tag> { Tag { name = "x", marks = List<int> { 1 } } }
+    var given = HashSet<Tag> { Tag { name = "y", marks = List<int> { 2, 3 } }, Tag { name = "x", marks = List<int> { 1 } } }
+    tags.unionWith(given)
+    given.clear()
+    print(tags.length())
+    tags.exceptWith(HashSet<Tag> { Tag { name = "x", marks = List<int> { 1 } } })
+    print(tags)
+    // Each of many items is looked at once, from the last back where items are taken out.
+    var evens = HashSet<int>()
+    var odds = HashSet<int>()
+    for i in 0..1000 {
+        _ = evens.add(i * 2)
+        _ = odds.add(i * 2 + 1)
+    }
+    var all = evens.clone()
+    all.unionWith(odds)
+    var left = all.clone()
+    left.exceptWith(evens)
+    all.intersectWith(evens)
+    print($"{all.length()} {left.length()} {left.contains(1999)} {left.contains(2)} {all == evens} {left == odds}")
+}

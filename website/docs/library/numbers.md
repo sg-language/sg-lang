@@ -72,7 +72,8 @@ A constant is a value of its type: `uint u = int.MaxValue` needs `(uint)`.
 | `char? tryToChar()` | the character of a code, or `null` |
 | `string toString()` | the number as text, as `print` writes it |
 | `byte toAsciiUpper()`, `toAsciiLower` on a `byte` | `a`-`z` to `A`-`Z` and back, as on a `char` |
-| `bool isAsciiDigit()`, `isAsciiLetter`, `isAsciiAlphanumeric`, `isAsciiUpper`, `isAsciiLower`, `isAsciiWhitespace`, `isAscii` on a `byte` | The tests of ASCII of a `char`, on the byte |
+| `bool isAsciiDigit()`, `isAsciiHexDigit`, `isAsciiLetter`, `isAsciiAlphanumeric`, `isAsciiUpper`, `isAsciiLower`, `isAsciiWhitespace`, `isAscii` on a `byte` | The tests of ASCII of a `char`, on the byte |
+| `int? toDigit(int base)` on a `byte` | The value of the digit in a base from 2 to 36, or `null`, as on a `char` |
 
 A `tryTo...` or `wrappingTo...` that can never fail (`n.tryToLong()` on an `int`) is a compile error whose hint
 is to let the value widen on its own.

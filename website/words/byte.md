@@ -38,7 +38,7 @@ and `text.asBytes()` lends them all, with no copy. A `byte` is not a `char`: the
 `(char)b` and `(byte)c` go between them.
 
 The methods are in [Numbers](../docs/library/numbers.md); the tests of ASCII (`isAsciiDigit`,
-`toAsciiUpper` ...) are in [Text](../docs/library/string.md#char).
+`isAsciiHexDigit`, `toAsciiUpper` ...) and `toDigit` are in [Text](../docs/library/string.md#char).
 
 ## Examples
 

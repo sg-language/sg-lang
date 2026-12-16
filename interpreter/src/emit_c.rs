@@ -6765,6 +6765,37 @@ impl<'a> Emitter<'a> {
 
     /// Writes, once, the helpers of a table that give a `V?` (`get` and `remove` of a map) and
     /// the one that needs a copy of the key (`getOrAdd`).
+    /// The operations of sets, each changing the first (choice 3577):
+    /// `static void sg_<what>_<set>(sg_<set>* a, const sg_<set>* b)`. `unionWith` puts in a copy
+    /// of each item of `b` that `a` does not have; `intersectWith` goes over `a` from its last
+    /// entry back, since a removed entry is replaced by the last, which has been looked at;
+    /// `exceptWith` takes out each item of `b`.
+    fn set_helper(&mut self, table: &Ty, what: &str, span: Span) -> Res<String> {
+        let Ty::Set(key) = table else { return Err(not_yet(span, &format!("`{what}` on a `{table}`"))) };
+        let name = mangle(table).ok_or_else(|| not_yet(span, &format!("the type `{table}`")))?;
+        let helper = format!("sg_{what}_{name}");
+        let key_c = self.ctype(key, span)?;
+        if !self.made.insert(helper.clone()) {
+            return Ok(helper);
+        }
+        let body = match what {
+            "unionWith" => {
+                let copy = self.copy_at(key, "&b->entries[i].m_key", span)?;
+                format!("for (int64_t i = 0; i < b->len; i++) if (sg_find_{name}(a, sg_kof_{name}(&b->entries[i].m_key)) < 0) sg_put_{name}(a, {copy});")
+            }
+            "intersectWith" => {
+                let drop = if self.droppable(key) { self.drop_of(key, "gone") } else { String::new() };
+                format!(
+                    "if (b->len == 0) {{ sg_clear_{name}(a); return; }} for (int64_t i = a->len - 1; i >= 0; i--) if (sg_find_{name}(b, sg_kof_{name}(&a->entries[i].m_key)) < 0) \
+                     {{ {key_c} gone = a->entries[i].m_key; sg_take_{name}(a, i); {drop} (void)gone; }}"
+                )
+            }
+            _ => format!("for (int64_t i = 0; i < b->len && a->len > 0; i++) (void)sg_remove_{name}(a, sg_kof_{name}(&b->entries[i].m_key));"),
+        };
+        let _ = writeln!(self.glue, "static void {helper}(sg_{name}* a, const sg_{name}* b) {{ if (a == b) {{ {} return; }} {body} }}", if what == "exceptWith" { format!("sg_clear_{name}(a);") } else { String::new() });
+        Ok(helper)
+    }
+
     fn table_helper(&mut self, table: &Ty, what: &str, span: Span) -> Res<String> {
         let Ty::Map(key, value) = table else { return Err(not_yet(span, &format!("`{what}` on a `{table}`"))) };
         let name = mangle(table).ok_or_else(|| not_yet(span, &format!("the type `{table}`")))?;
@@ -12096,6 +12127,7 @@ impl<'a> Emitter<'a> {
                     Callee::Plain if (list_behind(&recv.ty).is_some() || items_behind(&recv.ty).is_some()) && matches!(name.as_str(), "min" | "max" | "sum") => Effect::Acts,
                     // A power and a remainder can stop the program.
                     Callee::Plain if matches!(recv.ty, Ty::Int(_)) && matches!(name.as_str(), "pow" | "tryPow" | "wrappingPow" | "saturatingPow" | "euclidRemainder") => Effect::Stops,
+                    Callee::Plain if matches!(recv.ty, Ty::Char | Ty::Int(IntTy::Byte)) && name == "toDigit" => Effect::Stops,
                     // A search by a function calls it, which only reads what it is lent.
                     Callee::Plain if (list_behind(&recv.ty).is_some() || items_behind(&recv.ty).is_some()) && matches!(name.as_str(), "binarySearchBy" | "lowerBoundBy" | "upperBoundBy") => Effect::Acts,
                     // So do the methods given a function of an item (choice 3023), but the two
@@ -17185,6 +17217,11 @@ impl<'a> Emitter<'a> {
                             let written = self.value_as(&args[0], key)?;
                             parts.push(self.part(&args[0], key, written, before));
                         }
+                        ("unionWith" | "intersectWith" | "exceptWith", _) => {
+                            let before = self.mark();
+                            let other = self.list_address(&args[0])?;
+                            parts.push(self.part(&args[0], &Ty::Read(Box::new(table.clone())), other, before));
+                        }
                         _ => parts.push(self.key_part(table, &args[0])?),
                     }
                     let (mut values, names) = self.in_order(parts)?;
@@ -17200,6 +17237,10 @@ impl<'a> Emitter<'a> {
                         }
                         ("add", false) => self.reserved(reserved, &format!("sg_add_{base}"), vec![address, values[0].clone()]),
                         ("remove", false) => self.reserved(reserved, &format!("sg_remove_{base}"), vec![address, values[0].clone()]),
+                        ("unionWith" | "intersectWith" | "exceptWith", false) => {
+                            let helper = self.set_helper(table, name, expr.span)?;
+                            self.reserved(reserved, &helper, vec![address, values[0].clone()])
+                        }
                         ("remove", true) => {
                             let helper = self.table_helper(table, "remove", expr.span)?;
                             self.reserved(reserved, &helper, vec![address, values[0].clone()])
@@ -17745,6 +17786,23 @@ impl<'a> Emitter<'a> {
                 // `Header.fromBytes(bytes)`: the count is checked, then the bytes are copied.
                 // `Block.fromValue(n)`: one test of the ends when the numbers follow each other,
                 // a `switch` when they do not.
+                // `Color.values()`: a window of one array of the variants, in the order they are
+                // written; the tag of a variant with a number is its number.
+                Callee::EnumValues(owner) => {
+                    let decl = self.enums[owner.as_str()];
+                    let ty = Ty::Enum(owner.clone());
+                    let (ctype, slice) = (self.ctype(&ty, expr.span)?, self.ctype(&Ty::Slice(Box::new(ty)), expr.span)?);
+                    let array = format!("sg_values_{}", cname(owner));
+                    if self.made.insert(array.clone()) {
+                        let tags: Vec<String> = match decl.numbers {
+                            Some((numbers, _)) => crate::check::variant_numbers(decl, self.consts).into_iter().map(|number| int_literal(number, numbers)).collect(),
+                            None => (0..decl.variants.len()).map(|index| index.to_string()).collect(),
+                        };
+                        let items: Vec<String> = tags.iter().map(|tag| format!("{{ .tag = {tag} }}")).collect();
+                        let _ = writeln!(self.glue, "static const {ctype} {array}[{}] = {{ {} }};", items.len(), items.join(", "));
+                    }
+                    Ok(format!("(({slice}){{ ({ctype}*){array}, {} }})", decl.variants.len()))
+                }
                 Callee::FromValue(owner) => {
                     let decl = self.enums[owner.as_str()];
                     let (numbers, _) = decl.numbers.expect("the checker gives `fromValue` only to an enum with numbers");
@@ -18163,6 +18221,19 @@ impl<'a> Emitter<'a> {
                         }
                     })
                 }
+                // The value of a digit, or `null`; a base outside 2 to 36 panics (choice 3579).
+                Callee::Plain if matches!(recv.ty, Ty::Char | Ty::Int(IntTy::Byte)) && name == "toDigit" => {
+                    let loc = self.loc(expr.span);
+                    let (values, names) = self.two(recv, &args[0], head)?;
+                    let (option, temp) = (self.ctype(&expr.ty, expr.span)?, self.temp());
+                    Ok(sequence(
+                        &names,
+                        format!(
+                            "({{ int32_t {temp}d = sg_to_digit((uint32_t)({}), {}, {loc}); {option} {temp}; {temp}.has = {temp}d >= 0; {temp}.value = {temp}d; {temp}; }})",
+                            values[0], values[1]
+                        ),
+                    ))
+                }
                 // A power, which overflows as `*` does, and a remainder never below zero (choices
                 // 3572, 3573).
                 Callee::Plain if matches!(recv.ty, Ty::Int(_)) && matches!(name.as_str(), "pow" | "tryPow" | "wrappingPow" | "saturatingPow" | "euclidRemainder") => {
@@ -18263,6 +18334,7 @@ impl<'a> Emitter<'a> {
                     Ok(match name.as_str() {
                         "isAscii" => format!("((uint32_t)({value}) < 0x80u)"),
                         "isAsciiDigit" => format!("sg_ascii_digit({value})"),
+                        "isAsciiHexDigit" => format!("sg_ascii_hex({value})"),
                         "isAsciiLetter" => format!("sg_ascii_letter({value})"),
                         "isAsciiAlphanumeric" => format!("sg_ascii_alnum({value})"),
                         "isAsciiUpper" => format!("sg_ascii_upper_is({value})"),

@@ -1,0 +1,6 @@
+error: `seen` is given to its own `exceptWith`
+  the set would be read while it changes
+  --> error_set_operation_itself.sg:3:21
+ 3 |     seen.exceptWith(seen)
+   |                     ^^^^
+  hint: `seen.clear()` takes every item out

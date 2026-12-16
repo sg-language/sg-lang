@@ -612,20 +612,6 @@ long v4Of(read string host) {
     return bits
 }
 
-// The value of a hex digit, or -1.
-int hexOf(byte c) {
-    if c >= '0' && c <= '9' {
-        return c - '0'
-    }
-    if c >= 'a' && c <= 'f' {
-        return (int)(c - 'a') + 10
-    }
-    if c >= 'A' && c <= 'F' {
-        return (int)(c - 'A') + 10
-    }
-    return -1
-}
-
 // The eight groups of 16 bits of a v6 address: groups of up to four hex digits between `:`, one `::`
 // for one group of 0 or more, and the last two groups written as a v4 address if they are. False when
 // the text is not one; a zone (`%en0`) is not taken.
@@ -649,8 +635,12 @@ bool v6Of(read string host, ref int[] groups) {
     while at < n {
         var start = at
         var value = 0
-        while at < n && at - start < 5 && hexOf(host[at]) >= 0 {
-            value = value * 16 + hexOf(host[at])
+        while at < n && at - start < 5 {
+            var digit = host[at].toDigit(16)
+            if digit is null {
+                break
+            }
+            value = value * 16 + digit
             at += 1
         }
         if at < n && host[at] == '.' {

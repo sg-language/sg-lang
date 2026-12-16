@@ -1,0 +1,5 @@
+error: the base 1 is not from 2 to 36
+  the digits of a base are `0` to `9` and then the letters `a` to `z`, in either case
+  --> error_char_to_digit_base.sg:3:19
+ 3 |     _ = b.toDigit(1)
+   |                   ^
