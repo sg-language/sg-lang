@@ -1,0 +1,54 @@
+// A word of the language is the name of a field or a method, after a dot and where the field or
+// the method is declared (choice 3647): `app.use(link)` as ASP.NET Core writes it, a field
+// named `default` or `if`, a method named `read` of an interface, of a struct and of a union, a
+// field set in a literal by its name; C is given names of its own for them.
+
+interface ILinks {
+    int use(read this, int link)
+}
+
+struct App : ILinks {
+    int if
+    int default
+    string match
+    List<int> links
+
+    public int use(read this, int link) {
+        return this.if + this.default + link
+    }
+
+    void read(ref this, int more) {
+        this.if += more
+    }
+
+    bool lock(read this) {
+        return this.links.length() > 0
+    }
+}
+
+union Shape {
+    Circle(double radius)
+    Box(int for, int while)
+
+    int new(read this) {
+        return match this {
+            Circle(_) => 1
+            Box(width, height) => width * height
+        }
+    }
+}
+
+int through(read ILinks links) {
+    return links.use(100)
+}
+
+void main() {
+    var app = App { if = 1, default = 2, match = "m", links = List<int>() }
+    app.read(10)
+    print(app.use(5))
+    print(app.match)
+    print(app.lock())
+    print(through(app))
+    var box = Shape.Box(3, 4)
+    print(box.new())
+}

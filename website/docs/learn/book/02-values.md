@@ -58,6 +58,10 @@ compiler takes any name, but `sg fmt` tells of one that is not written so, with 
 `sg fmt --check` fails for it. One name the compiler does look at: only an interface starts with `I` and a
 capital letter ([chapter 5](05-structs-and-enums.md#built-in-interfaces)).
 
+A word of the language (`use`, `read`, `if`, `lock`) is not a name of a variable, a function or a type, but it is
+the name of a field or a method: after a dot, and where the field or the method is declared. So a type may have a
+method `use` and a field `default`, and `app.use(link)` calls it.
+
 A variable that is never read is an error too, since it is either a leftover or a mistake:
 
 ```sg error

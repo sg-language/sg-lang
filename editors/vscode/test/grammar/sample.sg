@@ -176,4 +176,15 @@ void main() {
         Ok(value) => print(value)
         Error(error) => printError(error)
     }
+    var links = Links { default = 1 }
+    print(links.use(2) + links.default)
+}
+
+// A word of the language names a field or a method.
+struct Links {
+    int default
+
+    int use(read this, int link) {
+        return this.default + link
+    }
 }

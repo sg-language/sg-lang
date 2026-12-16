@@ -18,7 +18,8 @@ learn: ../docs/learn/book/09-modules.md#a-module-and-use
 
 ## What it means
 
-`use` names a module at the top of a file, one on a line, before everything else. Every `public` name of that
+`use` names a module at the top of a file, one on a line, before everything else. After a dot it is a name, as
+every word of the language is there: `app.use(link)` calls a method named `use`. Every `public` name of that
 module can then be written bare in the file: `Account` instead of `accounts.Account`. It counts for that file
 only; each file writes the `use` lines it needs. The files of one module see each other with no `use`.
 
