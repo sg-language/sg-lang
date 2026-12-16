@@ -1693,15 +1693,44 @@ pub(crate) unsafe extern "C" fn enter(number: std::ffi::c_int, name: *const std:
     interp.entered(number as usize, args, ret);
 }
 
-/// What C's library holds for its streams, given on: what a function of C wrote with `printf`
-/// or `puts` goes out before what the program prints next.
+/// What C's library holds for its `stdout`, given on: what a function of C wrote with `printf`
+/// or `puts` goes out before what the program prints next. Only `stdout`, as compiled code gives
+/// on (choice 1545; C's `stderr` holds nothing): `fflush(NULL)` walks every stream of C, and the
+/// C library of macOS walks them without a lock, so that a stream another thread closes or opens
+/// at the same time has its lock broken under the walk, and the process stops for ever or is
+/// ended (see the decision record of 2026-12-16).
 fn c_stdio_flush() {
+    type File = std::ffi::c_void;
     extern "C" {
-        fn fflush(stream: *mut std::ffi::c_void) -> std::ffi::c_int;
+        fn fflush(stream: *mut File) -> std::ffi::c_int;
     }
-    // SAFETY: `fflush(NULL)` gives on every stream of C that is open for output.
+    #[cfg(any(target_vendor = "apple", target_os = "freebsd"))]
+    // SAFETY: C's library keeps `stdout` here, set before any code of the program runs.
+    let out = unsafe {
+        extern "C" {
+            static __stdoutp: *mut File;
+        }
+        __stdoutp
+    };
+    #[cfg(windows)]
+    // SAFETY: the C library of Windows gives its streams by number; 1 is `stdout`.
+    let out = unsafe {
+        extern "C" {
+            fn __acrt_iob_func(number: std::ffi::c_uint) -> *mut File;
+        }
+        __acrt_iob_func(1)
+    };
+    #[cfg(not(any(target_vendor = "apple", target_os = "freebsd", windows)))]
+    // SAFETY: C's library keeps `stdout` here, set before any code of the program runs.
+    let out = unsafe {
+        extern "C" {
+            static stdout: *mut File;
+        }
+        stdout
+    };
+    // SAFETY: `stdout` is a stream of C that stays open for the whole process.
     unsafe {
-        fflush(std::ptr::null_mut());
+        fflush(out);
     }
 }
 
