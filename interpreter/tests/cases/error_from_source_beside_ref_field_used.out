@@ -1,0 +1,9 @@
+error: `errors` cannot be used here: `lx` holds a `ref` borrow of it and is used again later
+  --> error_from_source_beside_ref_field_used.sg:19:5
+ 19 |     errors.clear()
+    |     ^^^^^^
+  `lx` borrowed it here:
+  --> error_from_source_beside_ref_field_used.sg:17:48
+ 17 |     var lx = Lexer { input = "hello", errors = ref errors, at = 0 }
+    |                                                ^^^^^^^^^^
+  hint: finish with `lx` before this line: a borrow ends at its last use

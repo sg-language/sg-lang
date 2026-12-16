@@ -1,0 +1,17 @@
+// What a value taken by value gave on as a `ref` is a `ref` borrow of the place (choice 3526):
+// the place is not touched while it is used again.
+struct Over<from source> {
+    ref List<byte> bytes
+
+    public ref List<byte> release(this) from source {
+        return this.bytes
+    }
+}
+
+void main() {
+    var body = List<byte>()
+    var o = Over { bytes = ref body }
+    var w = o.release()
+    body.add(1)
+    w.add(2)
+}

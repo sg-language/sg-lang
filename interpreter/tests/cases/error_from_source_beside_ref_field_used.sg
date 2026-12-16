@@ -1,0 +1,22 @@
+// The place behind a `ref` field stays lent while the value that holds it is used again: what
+// the value's `from source` method gave does not free it (choice 3525).
+struct Lexer<from source> {
+    read string input
+    ref List<string> errors
+    nint at
+
+    public read string next(ref this) from source {
+        this.at += 1
+        this.errors.add("seen")
+        return this.input[this.at - 1..this.at]
+    }
+}
+
+void main() {
+    var errors = List<string>()
+    var lx = Lexer { input = "hello", errors = ref errors, at = 0 }
+    var a = lx.next()
+    errors.clear()
+    print(a)
+    _ = lx.next()
+}

@@ -1,0 +1,9 @@
+error: `body` cannot be used here: `w` holds a `ref` borrow of it and is used again later
+  --> error_ref_given_on_by_value_then_place_used.sg:15:5
+ 15 |     body.add(1)
+    |     ^^^^
+  `w` borrowed it here:
+  --> error_ref_given_on_by_value_then_place_used.sg:13:28
+ 13 |     var o = Over { bytes = ref body }
+    |                            ^^^^^^^^
+  hint: finish with `w` before this line: a borrow ends at its last use

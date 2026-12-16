@@ -1,0 +1,19 @@
+error: `body[9]` cannot be changed here: `login` borrows from it and is used again later
+  --> json/error_json_in_place_given_on.sg:31:5
+ 31 |     body[9] = 0
+    |     ^^^^^^^
+  `login` borrowed it here:
+  --> json/error_json_in_place_given_on.sg:29:31
+ 29 |     var reader = Json.inPlace(ref body)
+    |                               ^^^^^^^^
+  hint: finish with `login` before this line: a borrow ends at its last use
+
+error: `body[9]` cannot be changed here: `login` borrows from it and is used again later
+  --> json/error_json_in_place_given_on.sg:39:5
+ 39 |     body[9] = 0
+    |     ^^^^^^^
+  `login` borrowed it here:
+  --> json/error_json_in_place_given_on.sg:37:45
+ 37 |     var held = Held { reader = Json.inPlace(ref body) }
+    |                                             ^^^^^^^^
+  hint: finish with `login` before this line: a borrow ends at its last use
