@@ -207,6 +207,11 @@ struct Endpoint<T, R> : IEndpoint where T : IDecodable, R : IEncodable {
 and the program writes only `getOrder`. A request then costs one `await` through the table of `IEndpoint`
 and one through the record of `getOrder`, and allocates nothing for either.
 
+*Since [the inventory of ASP.NET Core](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) (choices 3598 and 3599):* the record holds the whole name of
+the function, its module in front (`tenants.getTenant`), which the router reads to name an endpoint in the log and
+in OpenAPI; and `std` tells two values apart by the address of their records, so that a link made from a function
+finds its route. A program still does not compare two values with `==`.
+
 Middleware does not need the value: a link of the chain is an async method of an interface that awaits the
 next link through the interface (2938). It is set out in [`http-framework.md`](http-framework.md#the-pipeline),
 with a measurement of a chain through tables against one made by generics.
@@ -226,6 +231,7 @@ with a measurement of a chain through tables against one made by generics.
 - The type `async Func<...>` by value, and its values: named async functions and named functions that do not
   wait (proposals 1, 2).
 - A record for each function taken as a value (proposal 3), the entries of an async method's table.
+  The record holds the function's whole name, and `std` may tell two records apart (choices 3598, 3599).
 - `await` through a value, on the stack of the task (proposal 4): the stack and the rooms of 2940, used once
   more.
 - An async function that awaits itself through a value (proposal 5), and the rules that follow calls taught
