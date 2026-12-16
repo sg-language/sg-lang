@@ -488,8 +488,10 @@ async Result<void, IoError> shut(int port) {
     var client = try await connect(port)
     // `SETTINGS_INITIAL_WINDOW_SIZE` 0.
     _ = try await client.startAsync(List<uint> { 4, 0 })
-    try await client.requestAsync(1, "GET", "/big", List<string>(), "")
+    // Taken before the request goes: the server's time starts once it has the request, which may
+    // be before this task runs again.
     var started = Instant.now()
+    try await client.requestAsync(1, "GET", "/big", List<string>(), "")
     print("a window that never opens:")
     try await printAnswers(ref client, 1)
     var took = started.elapsed().milliseconds()
