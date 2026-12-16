@@ -13,13 +13,13 @@ top of the repository, checks them before a commit.
 |---|---|---|
 | [The foundations](foundations.md) | What the language is built on: the choices about safety, memory and notation that every other decision follows. | 8 |
 | [Ownership and borrowing](ownership.md) | Four core rules, and the cases that follow from them: owners, moves and borrows; shared and weak values and `checked`; copying and cleanup. | 66 |
-| [Types](types.md) | Structs, unions, enums, interfaces and methods; missing values (`T?`); type aliases, function values, consts and statics. | 70 |
+| [Types](types.md) | Structs, unions, enums, interfaces and methods; missing values (`T?`); type aliases, function values, consts and statics. | 71 |
 | [`match`, `is` and narrowing](patterns.md) | Patterns, `match` and `is`, and the names a condition opens. | 41 |
 | [Errors and panics](errors.md) | Errors as values (`Result`, `try`, `??`) and what a panic does. | 17 |
 | [Statements, variables and names](statements.md) | How a program is laid out: lines, blocks, loops, assignments, the order things run in, and values and names that are not used; the naming rule. | 34 |
-| [Numbers](numbers.md) | The integer and fractional types, overflow, conversions, bits and bytes, and the math methods. | 48 |
-| [Text and characters](text.md) | `string`, `char` and bytes, building and formatting text, and Unicode. | 43 |
-| [Collections](collections.md) | `List`, `HashMap`, `HashSet`, arrays, slices and ranges, and the checks on their indexes. | 63 |
+| [Numbers](numbers.md) | The integer and fractional types, overflow, conversions, bits and bytes, and the math methods. | 49 |
+| [Text and characters](text.md) | `string`, `char` and bytes, building and formatting text, and Unicode. | 45 |
+| [Collections](collections.md) | `List`, `HashMap`, `HashSet`, arrays, slices and ranges, and the checks on their indexes. | 67 |
 | [Modules and packages](modules.md) | How a program is split into modules, what each one shows, and packages. | 15 |
 | [Tasks, locks and async](concurrency.md) | Tasks and the thread rule, `lock` and `locked`, async and cancellation, atomics. | 91 |
 | [Files, streams, the network and other programs](input-output.md) | Reading and writing files and the standard streams, the network, signals, folders, watching them and keeping paths inside them, and other programs. | 79 |
