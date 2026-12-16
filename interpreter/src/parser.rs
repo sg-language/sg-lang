@@ -4434,6 +4434,7 @@ impl<'a> Parser<'a> {
             } else {
                 return Ok(left);
             };
+            debug_assert_eq!(op.level() as usize, level, "`BinOp::level` says the levels of this table");
             let op_span = self.bump().span;
             // `ready &&= ok`, from Ruby and JavaScript: there is no such assignment.
             if matches!(op, BinOp::And | BinOp::Or) && *self.peek() == Tok::Assign && self.span().start == op_span.end {

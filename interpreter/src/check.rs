@@ -637,12 +637,70 @@ pub struct CastSeen {
     pub idle: u32,
     /// Whether the last reading may still turn out to change nothing: its place says.
     open: bool,
+    /// The parentheses of the value it casts, `(long)(a - b)`, and of the cast itself,
+    /// `((long)count)`, from the `(` to the `)`; how tightly the value holds together
+    /// without them (`Holds`), and where the cast stands.
+    value_parens: Option<Span>,
+    own_parens: Option<Span>,
+    holds: Option<u8>,
+    stands: Stands,
+}
+
+/// How tightly a value holds together as it is written, as a number: the level of the
+/// operator of an operation (`BinOp::level`), `PREFIX` for a value behind `-`, `!` or `~`,
+/// and `TIGHT` for a name, a call, an item or a cast, which hold wherever they stand.
+const PREFIX: u8 = 10;
+const TIGHT: u8 = 11;
+
+/// Where a cast stands, for the parentheses the edit that takes it away takes with it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stands {
+    /// Not known, or behind a prefix (`-`, `^`, `new`): the parentheses of an operation stay.
+    Within,
+    /// As a whole value: of a variable, an argument, a value returned, an index.
+    Whole,
+    /// As a side of an operation: the level of its operator, and whether on the left.
+    Beside(u8, bool),
 }
 
 impl CastSeen {
     /// Whether no reading of the cast changed anything.
     pub fn changes_nothing(&self) -> bool {
         self.reads == self.idle
+    }
+
+    /// The parentheses that go with the cast, from the `(` to the `)`, when the value holds
+    /// together without them where it stands: `long d = (long)(a - b)` becomes `long d = a -
+    /// b`, and `total * (long)(a + b)` keeps them.
+    pub fn parens(&self) -> Option<Span> {
+        let holds = |needed: u8| self.holds.is_some_and(|holds| holds >= needed);
+        match (self.own_parens, self.value_parens) {
+            // `((long)(a - b))`: the outer pair holds the value where the cast stood.
+            (Some(_), Some(value)) => Some(value),
+            (Some(own), None) => holds(TIGHT).then_some(own),
+            (None, Some(value)) => match self.stands {
+                _ if holds(TIGHT) => Some(value),
+                Stands::Whole => self.holds.is_some().then_some(value),
+                // An operation of the same level holds on the left only: `a - b + c` is
+                // `(a - b) + c`, and `c - a - b` is not `c - (a - b)`.
+                Stands::Beside(level, left) => self.holds.filter(|holds| *holds < PREFIX && *holds >= level + u8::from(!left)).map(|_| value),
+                Stands::Within => None,
+            },
+            (None, None) => None,
+        }
+    }
+}
+
+/// How tightly the value of a cast holds together as it is written (`PREFIX`, `TIGHT`);
+/// `None` for one that holds in no place a cast stands in, `c ? a : b`.
+fn holds(expr: &Expr) -> Option<u8> {
+    match &expr.kind {
+        _ if is_simple(expr) => Some(TIGHT),
+        ExprKind::Cast { .. } => Some(TIGHT),
+        ExprKind::Widen(_, inner) | ExprKind::Load(inner) => holds(inner),
+        ExprKind::Binary(op, ..) => Some(op.level()),
+        ExprKind::Unary(..) => Some(PREFIX),
+        _ => None,
     }
 }
 
@@ -754,11 +812,14 @@ impl Names {
     /// the value and the type it is cast to, when that one holds every value of the first, or
     /// is the same, and the value has its type wherever it stands; `None` for a cast that
     /// changes the value, or chooses the type of a number written in the code.
-    fn note_cast(&self, at: usize, written: Span, widened: Option<(IntTy, IntTy)>) {
+    /// `parens`: of the value it casts and of the cast itself, with how tightly the value
+    /// holds together without them.
+    fn note_cast(&self, at: usize, written: Span, widened: Option<(IntTy, IntTy)>, parens: (Option<Span>, Option<Span>, Option<u8>)) {
         let Some(record) = &self.record else { return };
         let mut record = record.borrow_mut();
         let (from, to) = widened.unwrap_or((IntTy::Int, IntTy::Int));
-        let seen = record.casts.entry(at).or_insert(CastSeen { written, from, to, place: to, reads: 0, idle: 0, open: false });
+        let (value_parens, own_parens, holds) = parens;
+        let seen = record.casts.entry(at).or_insert(CastSeen { written, from, to, place: to, reads: 0, idle: 0, open: false, value_parens, own_parens, holds, stands: Stands::Within });
         seen.reads += 1;
         seen.open = false;
         if widened.is_some() {
@@ -768,6 +829,15 @@ impl Names {
                 true => seen.idle += 1,
                 false => seen.open = true,
             }
+        }
+    }
+
+    /// Notes where the cast `expr` stands, if it is one: what the edit that takes it away may
+    /// take with it (`CastSeen::parens`).
+    fn cast_stands(&self, expr: &Expr, stands: Stands) {
+        let (Some(record), ExprKind::Cast { .. }) = (&self.record, &expr.kind) else { return };
+        if let Some(seen) = record.borrow_mut().casts.get_mut(&expr.span.start) {
+            seen.stands = stands;
         }
     }
 
@@ -16008,6 +16078,7 @@ impl<'a> Checker<'a> {
         let found = self.expr(expr, Some(expected))?;
         // `long total = (long)count`: the place says the type, and the value would have
         // become it without the cast (choice 3287).
+        self.names.cast_stands(expr, Stands::Whole);
         let _ = self.names.cast_alone(expr, expected);
         self.coerce(expr, found, expected)
     }
@@ -18893,7 +18964,9 @@ impl<'a> Checker<'a> {
                     let widened = (had == made || had.widens_to(made)) && !had.is_c() && !made.is_c() && !matches!(operand.kind, ExprKind::Int(..));
                     let close = self.src[span.start..operand.span.start].rfind(')').map_or(operand.span.start, |at| span.start + at + 1);
                     let open = self.src[span.start..close].rfind('(').map_or(span.start, |at| span.start + at);
-                    self.names.note_cast(span.start, Span::new(open, close), widened.then_some((had, made)));
+                    let pair = |at: Span| Some(at).filter(|at| enclosed(&self.src[at.start..at.end]) && !self.src[at.start..at.end].contains(['"', '\'']));
+                    let parens = (pair(operand.span), pair(span).filter(|_| open > span.start), holds(operand));
+                    self.names.note_cast(span.start, Span::new(open, close), widened.then_some((had, made)), parens);
                 }
                 self.coerce(operand, found, &from)?;
                 if let (ExprKind::Int(value, _), Ty::Char) = (&operand.kind, &to) {
@@ -19247,6 +19320,8 @@ impl<'a> Checker<'a> {
                 let ty = match wanted {
                     Some(wanted) => {
                         self.typed(inner, &wanted)?;
+                        // `new`, `shared` and `atomic` take the value right after them.
+                        self.names.cast_stands(inner, Stands::Within);
                         wanted
                     }
                     None => self.expr(inner, None)?,
@@ -19289,6 +19364,8 @@ impl<'a> Checker<'a> {
                 let ty = match wanted {
                     Some(wanted) => {
                         self.typed(inner, &wanted)?;
+                        // `new`, `shared` and `atomic` take the value right after them.
+                        self.names.cast_stands(inner, Stands::Within);
                         wanted
                     }
                     None => self.expr(inner, None)?,
@@ -19342,6 +19419,8 @@ impl<'a> Checker<'a> {
                 let ty = match wanted {
                     Some(wanted) => {
                         self.typed(inner, &wanted)?;
+                        // `new`, `shared` and `atomic` take the value right after them.
+                        self.names.cast_stands(inner, Stands::Within);
                         wanted
                     }
                     None => {
@@ -19713,6 +19792,8 @@ impl<'a> Checker<'a> {
                     FitPlace::Get => FitPlace::Get,
                 });
                 self.index_at(count, "the count from the end", counted)?;
+                // `^` takes the value right after it: `^(nint)(a + b)` keeps its parentheses.
+                self.names.cast_stands(count, Stands::Within);
                 end.ty = Ty::Int(IntTy::Nint);
                 expr.ty = Ty::Int(IntTy::Nint);
                 return Ok(());
@@ -19726,6 +19807,7 @@ impl<'a> Checker<'a> {
         let nint = Ty::Int(IntTy::Nint);
         // `items[(nint)count]` with an `int count`: an index takes it as it is (choice 3287),
         // and with a `ulong count` too, checked in its own type (3522).
+        self.names.cast_stands(expr, Stands::Whole);
         match place {
             Some(_) => _ = self.names.cast_in_index(expr),
             None => _ = self.names.cast_alone(expr, &nint),
@@ -21738,6 +21820,8 @@ impl<'a> Checker<'a> {
         }
         match (left_ty.strip_borrow(), right_ty.strip_borrow()) {
             (Ty::Int(_), Ty::Int(_)) => {
+                self.names.cast_stands(left, Stands::Beside(op.level(), true));
+                self.names.cast_stands(right, Stands::Beside(op.level(), false));
                 if let Some((left_written, right_settled)) = beside {
                     // `total + (long)count` with a `long total`: the left side says the type,
                     // and `count` would have become it.
@@ -26856,6 +26940,7 @@ impl<'a> Checker<'a> {
             (Ty::Int(ty), "wrappingAdd" | "wrappingSubtract" | "wrappingMultiply" | "saturatingAdd" | "saturatingSubtract" | "saturatingMultiply") => {
                 arity(1)?;
                 let other = self.int_operand(&mut args[0], Some(*ty), "the argument")?;
+                self.names.cast_stands(&args[0], Stands::Whole);
                 let _ = self.names.cast_alone(&args[0], recv_ty.strip_borrow());
                 let common = Ty::Int(self.common_int(recv, recv_ty.clone(), &mut args[0], Ty::Int(other))?);
                 Ok(common)
@@ -26863,6 +26948,7 @@ impl<'a> Checker<'a> {
             (Ty::Int(ty), "tryAdd" | "trySubtract" | "tryMultiply" | "tryDivide") => {
                 arity(1)?;
                 let other = self.int_operand(&mut args[0], Some(*ty), "the argument")?;
+                self.names.cast_stands(&args[0], Stands::Whole);
                 let _ = self.names.cast_alone(&args[0], recv_ty.strip_borrow());
                 let common = Ty::Int(self.common_int(recv, recv_ty.clone(), &mut args[0], Ty::Int(other))?);
                 Ok(Ty::Nullable(Box::new(common)))
@@ -27186,6 +27272,7 @@ impl<'a> Checker<'a> {
                 let other = self.int_operand(&mut args[0], None, "the argument")?;
                 // `total.min((long)count)`: what the method is called on says the type, as the
                 // left side of an operation does (choice 3287).
+                self.names.cast_stands(&args[0], Stands::Whole);
                 let _ = self.names.cast_alone(&args[0], recv_ty.strip_borrow());
                 Ok(Ty::Int(self.common_int(recv, recv_ty.clone(), &mut args[0], Ty::Int(other))?))
             }
