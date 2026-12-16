@@ -784,4 +784,36 @@
 #                     ^^ keyword.operator.arrow.sg
 #                        ^^^^^^^^^^ entity.name.function.sg
 >    }
+>    var links = Links { default = 1 }
+#    ^^^ storage.type.sg
+#              ^ keyword.operator.assignment.sg
+#                ^^^^^ entity.name.type.sg
+#                                ^ keyword.operator.assignment.sg
+#                                  ^ constant.numeric.integer.sg
+>    print(links.use(2) + links.default)
+#    ^^^^^ entity.name.function.sg
+#                ^^^ entity.name.function.sg
+#                    ^ constant.numeric.integer.sg
+#                       ^ keyword.operator.sg
+>}
+>
+>// A word of the language names a field or a method.
+#^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ comment.line.double-slash.sg
+>struct Links {
+#^^^^^^ storage.type.sg
+#       ^^^^^ entity.name.type.struct.sg
+>    int default
+#    ^^^ storage.type.primitive.sg
+>
+>    int use(read this, int link) {
+#    ^^^ storage.type.primitive.sg
+#        ^^^ storage.type.sg
+#            ^^^^ storage.modifier.sg
+#                 ^^^^ variable.language.this.sg
+#                       ^^^ storage.type.primitive.sg
+>        return this.default + link
+#        ^^^^^^ keyword.control.sg
+#               ^^^^ variable.language.this.sg
+#                            ^ keyword.operator.sg
+>    }
 >}

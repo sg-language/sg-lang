@@ -203,6 +203,9 @@ pub enum Role {
     /// `from` and `where` after the parameters of a function: a word of the head, which a space
     /// stands in front of.
     Clause,
+    /// A word of the language that is the name of a field or a method (`app.use(link)`, choice
+    /// 3647): spaced as a name.
+    Name,
 }
 
 /// What a declared name names, for the naming rule `sg fmt` checks (2470-2471).
@@ -627,13 +630,14 @@ impl<'a> Parser<'a> {
             // `interface` starts an interface at the top level of a file (choice 2904).
             Tok::Ident(name) if name == "interface" => diag.note("`interface` is a word of the language, not a name: it starts an interface at the top level of a file, `interface IShape { ... }`"),
             Tok::Ident(name) if WORDS.contains(&name.as_str()) => {
-                diag.note(format!("`{name}` is a word of the language, not a name"))
+                diag.note(format!("`{name}` is a word of the language, not a name: it names only a field or a method, as in `app.{name}()`"))
             }
             // `var r = 0..5`, `print(0..5)`: a range is not a value.
             Tok::DotDot => diag.note("a range is not a value: it is written at the head of a `for` (`for i in 0..5`) or between the brackets of an index (`xs[1..3]`)"),
             // `void read(...)`: a word that has a token of its own, where a name was wanted.
             word if word.is_word() && wanted.ends_with("name") => {
-                diag.note(format!("{} is a word of the language, not a name", word.describe()))
+                let text = word.text();
+                diag.note(format!("`{text}` is a word of the language, not a name: it names only a field or a method, as in `app.{text}()`"))
             }
             _ => diag,
         }
@@ -915,6 +919,23 @@ impl<'a> Parser<'a> {
         } else {
             Err(self.unexpected(wanted))
         }
+    }
+
+    /// The name of a field or a method, after a dot and where one is declared: there a word of the
+    /// language is a name too (choice 3647), so that `app.use(link)` calls a method named `use`.
+    fn member_name(&mut self, wanted: &str) -> Res<(String, Span)> {
+        let name = match self.peek() {
+            Tok::Ident(name) => name.clone(),
+            word if word.is_word() => {
+                let at = self.i;
+                let name = word.text().to_string();
+                let span = self.bump().span;
+                self.mark(at, Role::Name);
+                return Ok((name, span));
+            }
+            _ => return Err(self.unexpected(wanted)),
+        };
+        Ok((name, self.bump().span))
     }
 
     fn ident(&mut self, wanted: &str) -> Res<(String, Span)> {
@@ -2117,7 +2138,7 @@ impl<'a> Parser<'a> {
         if self.at_outside_name(0) {
             return Err(Diag::error(self.span(), "`as \"name\"` is written after the name of the field").note(FIELD_ORDER));
         }
-        let (member, span) = self.ident("a field or method name")?;
+        let (member, span) = self.member_name("a field or method name")?;
         // `U convert<U>(...)`: a method with type parameters of its own (choice 2813).
         if matches!(self.peek(), Tok::LParen | Tok::Lt) {
             if readonly {
@@ -2386,7 +2407,7 @@ impl<'a> Parser<'a> {
             return Err(Diag::error(self.span(), "an interface has no fields").note(holds));
         }
         let ty = self.type_expr()?;
-        let (member, span) = self.ident("a method name")?;
+        let (member, span) = self.member_name("a method name")?;
         if *self.peek() == Tok::Lt {
             return Err(Diag::error(self.span(), "a method of an interface has no type parameters of its own").note("a call through an interface goes to one method, and a method with type parameters is one for each list of types"));
         }
@@ -2572,7 +2593,7 @@ impl<'a> Parser<'a> {
             let is_async = self.eat_async()?;
             let yields = self.eat_yield()?;
             let ty = self.type_expr()?;
-            let (member, span) = self.ident("a method name")?;
+            let (member, span) = self.member_name("a method name")?;
             self.declares(span, Named::Method);
             let at_method = matches!(self.peek(), Tok::LParen | Tok::Lt);
             if !at_method && union {
@@ -2611,7 +2632,7 @@ impl<'a> Parser<'a> {
                 // the name is not written yet.
                 let (field, span) = match self.src[ty.span.start..ty.span.end].contains(crate::check::HOLE) && matches!(self.peek(), Tok::Comma | Tok::RParen) {
                     true => (format!("{}Name", crate::check::HOLE), Span::new(ty.span.end, ty.span.end)),
-                    false => self.ident("a field name")?,
+                    false => self.member_name("a field name")?,
                 };
                 self.declares(span, Named::Field);
                 if self.at_outside_name(0) {
@@ -4902,16 +4923,15 @@ impl<'a> Parser<'a> {
             if !self.eat(&Tok::Dot) {
                 break;
             }
-            // `file.lock()`: the word `lock` is the name of a method after a dot (choice 1986),
-            // and a name nowhere else.
-            let (name, name_span) = match (self.peek(), self.peek_at(1)) {
-                (Tok::Ident(word), Tok::LParen) if word == "lock" => ("lock".to_string(), self.bump().span),
+            // `file.lock()`, `app.use(link)`: a word of the language is a name after a dot
+            // (choices 1986 and 3647).
+            let (name, name_span) = match self.peek() {
                 // `pair.0`: an item of a tuple by its place (choice 2745).
-                (Tok::Int(place), _) => {
+                Tok::Int(place) => {
                     let place = place.to_string();
                     (place, self.bump().span)
                 }
-                _ => self.ident("a field or method name")?,
+                _ => self.member_name("a field or method name")?,
             };
             // `billing.Line { ... }`: a struct with its module written in front.
             if *self.peek() == Tok::LBrace && self.struct_literals {
@@ -5386,7 +5406,7 @@ impl<'a> Parser<'a> {
                 let items = fields.is_empty() && name.starts_with(char::is_uppercase)
                     && (matches!(p.peek(), Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Interp(_) | Tok::Char(_) | Tok::True | Tok::False | Tok::Minus)
                         || matches!(p.peek(), Tok::Ident(_)) && matches!(p.peek_at(1), Tok::Comma | Tok::RBrace));
-                let (name, span) = p.ident("a field name").map_err(|diag| match items {
+                let (name, span) = p.member_name("a field name").map_err(|diag| match items {
                     true => diag.note(format!(
                         "`{name} {{ ... }}` builds a struct, one `field = value` at a time; a collection is built by the name of its type, not by an alias: `List<int> {{ 1, 2 }}`"
                     )),

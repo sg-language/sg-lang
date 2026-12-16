@@ -146,7 +146,7 @@ void main() {
 
 ```text
 error: expected a variable name, found `in`
-  `in` is a word of the language, not a name
+  `in` is a word of the language, not a name: it names only a field or a method, as in `app.in()`
   --> example.sg:2:9
  2 |     var in = 3
    |         ^^

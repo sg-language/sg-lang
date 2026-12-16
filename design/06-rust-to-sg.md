@@ -222,6 +222,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 
 | Rust | SG | Status | Note |
 |---|---|---|---|
+| `r#match`, `r#use`: a keyword as the name of a field or a method, written raw | `match`, `use`: the word itself, after a dot and where the field or method is declared (`app.use(link)`) | built | Every word of the language is a name there, with nothing written (3647); a variable, a parameter, a function or a type still cannot take one |
 | `struct P { x: i32 }` | `struct P { int x }` | built | One field per line |
 | `P { x: 1 }` | `P { x = 1 }` | built | |
 | `impl P { fn len(&self) -> i32 }` | `int len(read this)` in the struct body | built | Fields are `this.x` |

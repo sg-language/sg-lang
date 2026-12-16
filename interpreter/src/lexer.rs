@@ -208,7 +208,7 @@ impl Tok {
         }
     }
 
-    fn text(&self) -> &'static str {
+    pub(crate) fn text(&self) -> &'static str {
         match self {
             Tok::Var => "var",
             Tok::If => "if",

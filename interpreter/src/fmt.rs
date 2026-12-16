@@ -373,8 +373,11 @@ fn is_spaced(tok: &Tok) -> bool {
 /// wrote (one space for any).
 fn space(settings: &Settings, file: &Tokens, row_start: usize, at: usize) -> Option<bool> {
     let (toks, roles) = (file.toks, file.roles);
-    let (a, ra) = (&toks[at - 1].tok, roles[at - 1]);
-    let (b, rb) = (&toks[at].tok, roles[at]);
+    // A word of the language that names a field or a method is spaced as a name.
+    let name = Tok::Ident(String::new());
+    let named = |at: usize| if roles[at] == Role::Name { &name } else { &toks[at].tok };
+    let (a, ra) = (named(at - 1), roles[at - 1]);
+    let (b, rb) = (named(at), roles[at]);
     // A line never starts with an operator that takes two values: the first token is a sign.
     let before_a = (at >= row_start + 2).then(|| (&toks[at - 2].tok, roles[at - 2]));
     let after_b = toks.get(at + 1).map(|token| &token.tok);

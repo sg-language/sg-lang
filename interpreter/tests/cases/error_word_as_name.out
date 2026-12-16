@@ -1,5 +1,5 @@
 error: expected a variable name, found `weak`
-  `weak` is a word of the language, not a name
+  `weak` is a word of the language, not a name: it names only a field or a method, as in `app.weak()`
   --> error_word_as_name.sg:2:9
  2 |     var weak = 1
    |         ^^^^
