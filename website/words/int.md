@@ -17,6 +17,7 @@ library: ../docs/library/numbers.md
 | `a + b`, `a - b`, `a * b`, `a / b`, `a % b` | arithmetic in `int`; `/` cuts toward zero |
 | `(int)x` | a value of another number type, as an `int` |
 | `x.tryAdd(y)`, `x.wrappingAdd(y)`, `x.saturatingAdd(y)` | arithmetic that says what an overflow does |
+| `x.pow(n)`, `a.euclidRemainder(b)` | a power, and a remainder that is never below zero |
 | `x.tryToInt()`, `x.wrappingToInt()`, `x.saturatingToInt()` | a conversion to `int` that never panics |
 | `int.parse(text)`, `int.parseHex(text)` | the number a text writes, as a `Result<int, NumberError>` |
 | `$"{n:x8}"`, `$"{n:D3}"`, `$"{n,6}"` | an `int` written in hex, with zeros in front, in a width |
@@ -37,7 +38,7 @@ the values and the methods that do not stop it; a release build (`sg build --rel
 the machine does. A cast whose value does not fit follows the same rule. A division by zero, and
 `int.MinValue / -1`, stop the program in every build. Where the program wants one behaviour in every build, a
 method says it: `tryAdd` gives `null`, `wrappingAdd` wraps, `saturatingAdd` stops at the end; the same for
-`Subtract` and `Multiply`, and `tryDivide`.
+`Subtract`, `Multiply` and `Pow`, and `tryDivide`.
 
 Lengths and positions are `nint`, not `int`: `list.length()` gives an `nint`. An `int` is an index as it is,
 since it widens; a length becomes an `int` with `(int)`.

@@ -1,0 +1,5 @@
+error: `int[2]` has no method `min_by_key`
+  --> error_min_by_hint.sg:3:12
+ 3 |     _ = xs.min_by_key(x => -x)
+   |            ^^^^^^^^^^
+  hint: `minByKey`

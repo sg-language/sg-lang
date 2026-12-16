@@ -1,0 +1,4 @@
+panic: division by zero: (-7).euclidRemainder(0)
+  --> panic_euclid_remainder_by_zero.sg:3:11
+ 3 |     print((-7).euclidRemainder(ring))
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^

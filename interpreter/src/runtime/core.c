@@ -1749,6 +1749,30 @@ SG_COLD static _Noreturn void sg_abs_overflow(__int128 a, const char* ty, const 
     if (!sg_called(loc)) fprintf(stderr, "  hint: `tryAbs` gives `null` instead, `wrappingAbs` wraps around, and `unsignedAbs` gives a `%s`\n", unsigned_ty);
     SG_PANIC_END();
 }
+SG_COLD static _Noreturn void sg_pow_overflow(__int128 a, int32_t n, const char* ty, const char* loc) {
+    SG_PANIC_START();
+    fputs(a < 0 ? "panic: overflow: (" : "panic: overflow: ", stderr);
+    sg_err_int(a);
+    fprintf(stderr, "%s.pow(%d) does not fit in %s\n", a < 0 ? ")" : "", (int)n, ty);
+    sg_die_hint(loc, "`tryPow` gives `null` instead, and `wrappingPow` wraps around");
+}
+SG_COLD static _Noreturn void sg_pow_below_zero(const char* name, int32_t n, const char* loc) {
+    SG_PANIC_START();
+    fprintf(stderr, "panic: `%s`: the power %d is below zero\n", name, (int)n);
+    sg_die(loc);
+}
+SG_COLD static _Noreturn void sg_sum_overflow(const char* ty, const char* loc) {
+    SG_PANIC_START();
+    fprintf(stderr, "panic: overflow: the sum of the items does not fit in %s\n", ty);
+    sg_die_hint(loc, "add them up in a wider type: `long total = 0`, then `total += x` for each `x`");
+}
+SG_COLD static _Noreturn void sg_erem_zero(__int128 a, const char* loc) {
+    SG_PANIC_START();
+    fputs(a < 0 ? "panic: division by zero: (" : "panic: division by zero: ", stderr);
+    sg_err_int(a);
+    fputs(a < 0 ? ").euclidRemainder(0)\n" : ".euclidRemainder(0)\n", stderr);
+    sg_die(loc);
+}
 SG_COLD static _Noreturn void sg_clamp_fail(__int128 low, __int128 high, const char* loc) {
     SG_PANIC_START();
     fputs("panic: `clamp`: the low end ", stderr);
@@ -2184,6 +2208,23 @@ static inline T sg_abs_##N(T a, const char* unsigned_ty, const char* loc) { \
     if (SG_NEGATIVE(T, a)) { T r; if (__builtin_expect(__builtin_sub_overflow((T)0, a, &r), 0)) sg_abs_overflow(a, NAME, unsigned_ty, loc); return r; } \
     return a; } \
 static inline T sg_wabs_##N(T a) { return SG_NEGATIVE(T, a) ? (T)(0 - (uint64_t)a) : a; } \
+/* A power by squares, each product tested: `true` when one overflowed, the wrapped result in \
+   `out` either way. A square is made only when a bit of the power is left that needs it. */ \
+static inline bool sg_ipow_##N(T a, int32_t n, T* out, const char* name, const char* loc) { \
+    if (__builtin_expect(n < 0, 0)) sg_pow_below_zero(name, n, loc); \
+    T r = 1; bool over = false; uint32_t e = (uint32_t)n; \
+    while (e) { if (e & 1) over |= __builtin_mul_overflow(r, a, &r); e >>= 1; if (!e) break; over |= __builtin_mul_overflow(a, a, &a); } \
+    *out = r; return over; } \
+static inline T sg_pow_##N(T a, int32_t n, const char* loc) { T r; if (__builtin_expect(sg_ipow_##N(a, n, &r, "pow", loc), 0)) sg_pow_overflow(a, n, NAME, loc); return r; } \
+static inline T sg_wpow_##N(T a, int32_t n, const char* name, const char* loc) { T r; (void)sg_ipow_##N(a, n, &r, name, loc); return r; } \
+static inline T sg_spow_##N(T a, int32_t n, const char* loc) { T r; if (!sg_ipow_##N(a, n, &r, "saturatingPow", loc)) return r; return (SG_NEGATIVE(T, a) && (n & 1)) ? (T)SG_LO(T) : SG_MAX(T); } \
+/* Never below zero: a remainder below zero is moved up by the size of `b`. */ \
+static inline T sg_erem_##N(T a, T b, const char* loc) { \
+    if (__builtin_expect(b == 0, 0)) sg_erem_zero(a, loc); \
+    if ((T)-1 < 0 && b == (T)-1) return 0; \
+    T r = a % b; \
+    if (SG_NEGATIVE(T, r)) r = SG_NEGATIVE(T, b) ? (T)(r - b) : (T)(r + b); \
+    return r; } \
 /* The nearest end of the type where the operator would overflow. */ \
 static inline T sg_sadd_##N(T a, T b) { T r; if (!__builtin_add_overflow(a, b, &r)) return r; return SG_NEGATIVE(T, b) ? (T)SG_LO(T) : SG_MAX(T); } \
 static inline T sg_ssub_##N(T a, T b) { T r; if (!__builtin_sub_overflow(a, b, &r)) return r; return SG_NEGATIVE(T, b) ? SG_MAX(T) : (T)SG_LO(T); } \

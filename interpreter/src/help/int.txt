@@ -20,6 +20,9 @@ SYNOPSIS
      x.tryAdd(y), x.wrappingAdd(y), x.saturatingAdd(y)
             arithmetic that says what an overflow does
 
+     x.pow(n), a.euclidRemainder(b)
+            a power, and a remainder that is never below zero
+
      x.tryToInt(), x.wrappingToInt(), x.saturatingToInt()
             a conversion to int that never panics
 
@@ -49,7 +52,7 @@ DESCRIPTION
      rule. A division by zero, and int.MinValue / -1, stop the program in
      every build. Where the program wants one behaviour in every build, a
      method says it: tryAdd gives null, wrappingAdd wraps, saturatingAdd stops
-     at the end; the same for Subtract and Multiply, and tryDivide.
+     at the end; the same for Subtract, Multiply and Pow, and tryDivide.
 
      Lengths and positions are nint, not int: list.length() gives an nint. An
      int is an index as it is, since it widens; a length becomes an int with

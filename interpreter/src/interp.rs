@@ -8901,6 +8901,28 @@ impl<'a, 'e> Interp<'a, 'e> {
                     }
                     _ => {}
                 }
+                // The items added up from 0 of their type, in their order; an integer overflows
+                // as `+` does (choice 3576).
+                if name == "sum" && matches!(recv, Value::List(_) | Value::Array(_) | Value::Slice(_)) {
+                    let mut total = match &expr.ty {
+                        Ty::Int(ty) => Value::Int(*ty, 0),
+                        Ty::Float(ty) => Value::Float(*ty, 0.0),
+                        other => unreachable!("the checker gives `sum` a number, not {other}"),
+                    };
+                    let items = cells_of(&recv);
+                    for at in 0..items.len() {
+                        let item = strip(items.get(at).expect("an item in range"));
+                        total = match binary(BinOp::Add, total, item, expr.span) {
+                            Ok(total) => total,
+                            Err(_) => {
+                                return Err(Diag::panic(expr.span, format!("overflow: the sum of the items does not fit in {}", expr.ty))
+                                    .hint("add them up in a wider type: `long total = 0`, then `total += x` for each `x`")
+                                    .into())
+                            }
+                        };
+                    }
+                    return Ok(total);
+                }
                 let recv = as_list(recv);
                 if matches!(recv, Value::List(_) | Value::Map(_) | Value::Set(_)) {
                     return self.collection_method(recv, name, values, expr.span);
@@ -8974,6 +8996,31 @@ impl<'a, 'e> Interp<'a, 'e> {
                                 .into());
                         }
                         return Ok(Value::Int(*ty, value.abs()));
+                    }
+                    // A power below zero panics in every build; `pow` overflows as `*` does, and
+                    // the others give `null`, wrap, or give the nearest end (choice 3572).
+                    (Value::Int(ty, value), "pow" | "tryPow" | "wrappingPow" | "saturatingPow", [Value::Int(_, power)]) => {
+                        if *power < 0 {
+                            return Err(Diag::panic(expr.span, format!("`{name}`: the power {power} is below zero")).into());
+                        }
+                        let (wrapped, over) = int_pow(*ty, *value, *power as u32);
+                        return Ok(match name.as_str() {
+                            "pow" if over => {
+                                return Err(Diag::panic(expr.span, format!("overflow: {}.pow({power}) does not fit in {}", receiver_shown(*value), ty.name()))
+                                    .hint("`tryPow` gives `null` instead, and `wrappingPow` wraps around")
+                                    .into())
+                            }
+                            "tryPow" if over => Value::Null,
+                            "saturatingPow" if over => Value::Int(*ty, if *value < 0 && power % 2 == 1 { ty.min() } else { ty.max() }),
+                            _ => Value::Int(*ty, wrapped),
+                        });
+                    }
+                    // Never below zero; division by zero panics, as `%` does (choice 3573).
+                    (Value::Int(ty, a), "euclidRemainder", [Value::Int(_, b)]) => {
+                        if *b == 0 {
+                            return Err(Diag::panic(expr.span, format!("division by zero: {}.euclidRemainder(0)", receiver_shown(*a))).into());
+                        }
+                        return Ok(Value::Int(*ty, a.rem_euclid(*b)));
                     }
                     // The ends of `clamp` in the wrong order, or one that is `NaN`.
                     (Value::Int(ty, value), "clamp", [Value::Int(_, low), Value::Int(_, high)]) => {
@@ -10155,6 +10202,36 @@ impl<'a, 'e> Interp<'a, 'e> {
         // A list of borrows (1732) gives the borrow it holds; any other gives a look at the item
         // or a copy of it.
         let (borrows, looks) = (matches!(item, Ty::Read(_)), matches!(gives, Ty::Read(_)));
+        // The item of the least or the greatest key, each key made once; of equal keys the
+        // first (choice 3575). It is given as `find` gives the item it finds.
+        if matches!(name, "minByKey" | "maxByKey") {
+            let mut best: Option<(usize, Value)> = None;
+            for at in 0..items.len() {
+                let Some(value) = items.get(at) else { break };
+                let given = match lend {
+                    true => Value::Borrow(items.cells().get(at).cloned().unwrap_or_else(|| cell(value.clone()))),
+                    false => fresh(&value),
+                };
+                let key = self.call_lent(func, vec![given], span)?;
+                let better = match &best {
+                    None => true,
+                    Some((_, kept)) => {
+                        let order = self.compare(&key, kept, span)?;
+                        if name == "minByKey" { order.is_lt() } else { order.is_gt() }
+                    }
+                };
+                if better {
+                    best = Some((at, key));
+                }
+            }
+            let Some((at, _)) = best else { return Ok(Value::Null) };
+            let value = items.get(at).expect("an item in range");
+            return Ok(match (borrows, looks, items.cells().get(at).cloned()) {
+                (true, _, _) | (false, false, _) => fresh(&value),
+                (false, true, Some(place)) => Value::Borrow(place),
+                (false, true, None) => Value::Borrow(cell(value)),
+            });
+        }
         let mut count = 0;
         let mut kept: Vec<Cell> = Vec::new();
         let mut gone: Vec<Cell> = Vec::new();
@@ -10449,6 +10526,48 @@ impl<'a, 'e> Interp<'a, 'e> {
                     }
                 }
                 Ok(Value::Null)
+            }
+            // The least and the greatest item, the first of equal ones; of fractional numbers as
+            // `a.min(b)` has them: the first `NaN` if there is one, and -0 less than 0 (choice 3574).
+            (Value::List(items), "min" | "max") => {
+                let items = items.clone();
+                let number = |value: &Value| match value {
+                    Value::Float(_, x) => Some(*x),
+                    Value::Borrow(place) => match &*place.borrow() {
+                        Value::Float(_, x) => Some(*x),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let mut best: Option<usize> = None;
+                for at in 0..items.len() {
+                    let Some(current) = best else {
+                        best = Some(at);
+                        continue;
+                    };
+                    let (item, kept) = (items.get(at).expect("an item in range"), items.get(current).expect("an item in range"));
+                    let better = match (number(&item), number(&kept)) {
+                        (_, Some(b)) if b.is_nan() => break,
+                        (Some(x), _) if x.is_nan() => {
+                            best = Some(at);
+                            break;
+                        }
+                        (Some(x), Some(b)) if name == "min" => x < b || (x == b && x.is_sign_negative() && !b.is_sign_negative()),
+                        (Some(x), Some(b)) => x > b || (x == b && !x.is_sign_negative() && b.is_sign_negative()),
+                        _ => {
+                            let order = self.compare(&item, &kept, span)?;
+                            if name == "min" { order.is_lt() } else { order.is_gt() }
+                        }
+                    };
+                    if better {
+                        best = Some(at);
+                    }
+                }
+                let Some(at) = best else { return Ok(Value::Null) };
+                Ok(match items.is_bytes() {
+                    true => items.get(at).map_or(Value::Null, |item| Value::Borrow(cell(item))),
+                    false => items.cells().get(at).cloned().map_or(Value::Null, Value::Borrow),
+                })
             }
             (Value::List(items), "sort") if items.sort_bytes() => Ok(Value::Void),
             (Value::List(items), "sort") => {
@@ -13662,6 +13781,37 @@ fn ascii_method(code: u32, name: &str) -> Result<bool, u32> {
         "toAsciiUpper" => Err(byte.to_ascii_uppercase() as u32),
         _ => Err(byte.to_ascii_lowercase() as u32),
     }
+}
+
+/// A number in front of a method as a message writes it: in parentheses when it is negative.
+fn receiver_shown(value: i128) -> String {
+    match value < 0 {
+        true => format!("({value})"),
+        false => value.to_string(),
+    }
+}
+
+/// `value` to the power `power` in the type, wrapped as compiled code wraps it, and whether it
+/// overflowed: each product of a square and multiply is tested, as compiled code tests it, and
+/// a square is made only when a bit of the power is left that needs it.
+fn int_pow(ty: IntTy, value: i128, power: u32) -> (i128, bool) {
+    let (mut base, mut power, mut result, mut over) = (value, power, 1i128, false);
+    let mut times = |a: i128, b: i128| {
+        let exact = a.checked_mul(b);
+        over |= !exact.is_some_and(|exact| ty.fits(exact));
+        ty.wrap(a.wrapping_mul(b))
+    };
+    while power > 0 {
+        if power & 1 == 1 {
+            result = times(result, base);
+        }
+        power >>= 1;
+        if power == 0 {
+            break;
+        }
+        base = times(base, base);
+    }
+    (result, over)
 }
 
 /// What C23's `<stdbit.h>` finds in the bits of an integer, read without its sign; `count` is

@@ -1,0 +1,6 @@
+void main() {
+    var counts = List<int> { int.MaxValue - 1, 1 }
+    print(counts.sum())
+    counts.add(1)
+    print(counts.sum())
+}

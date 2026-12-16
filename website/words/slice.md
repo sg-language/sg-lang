@@ -40,10 +40,11 @@ when they share no item, as `ref xs[..k]` beside `ref xs[k..]`.
 
 An index into a slice is checked against the slice's own length, and the ends of a range against the length of
 what it is taken from, in every build: a wrong one stops the program with a panic, never reads memory outside.
-`get(i)` gives `null` instead. A slice has the methods of a list that only look (`length`, `get`, `indexOf`,
-`contains`, `binarySearch`, `binarySearchBy` and the bounds, and `any`, `all`, `count`, `find`, `findIndex` and
-`filter` and `map`, given a [lambda](lambda.md)), each counting from the start of the slice; through a `ref T[]` it
-also has `sort`, `sortBy`, `sortByKey`, `reverse` and `copyFrom`.
+`get(i)` gives `null` instead. A slice has the methods of a list that only look (`length`, `isEmpty`, `get`,
+`first`, `last`, `min`, `max`, `sum`, `indexOf`, `contains`, `binarySearch`, `binarySearchBy` and the bounds, and
+`any`, `all`, `count`, `find`, `findIndex`, `filter`, `map`, `minByKey` and `maxByKey`, given a
+[lambda](lambda.md)), each counting from the start of the slice; through a `ref T[]` it also has `sort`, `sortBy`,
+`sortByKey`, `reverse` and `copyFrom`.
 
 ## Examples
 

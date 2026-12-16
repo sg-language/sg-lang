@@ -1,0 +1,60 @@
+// `min`, `max` and `sum` on lists, arrays and windows: the item is lent where it lies, the first
+// of equal ones, or `null` when there is none; a sum is of the type of an item, 0 when there is
+// none. (The compiled program runs under the sanitizers.)
+struct Box : IComparable, IFormattable {
+    string label
+    int size
+
+    int compare(read this, read Box other) {
+        return this.size - other.size
+    }
+}
+
+T? least<T>(read List<T> xs) where T : IComparable, ICopyable {
+    return xs.min()
+}
+
+void show(read int[] window) {
+    print($"{window.min() ?? -1} {window.max() ?? -1} {window.sum()}")
+}
+
+void main() {
+    var numbers = List<int> { 3, 1, 4, 1, 5, 9, 2, 6 }
+    print($"{numbers.min() ?? -1} {numbers.max() ?? -1} {numbers.sum()}")
+    var none = List<int>()
+    print($"{none.min() is null} {none.max() is null} {none.sum()}")
+
+    // An array, windows of it and of a list, and an empty window.
+    int[4] squares = int[4] { 9, 0, 4, 1 }
+    print($"{squares.min() ?? -1} {squares.max() ?? -1} {squares.sum()}")
+    show(squares[1..3])
+    show(numbers[5..])
+    show(numbers[8..])
+
+    // Text and structs are lent, not copied; of equal items the first.
+    var words = List<string> { "pear", "apple", "fig" }
+    print($"{words.min() ?? "none"} {words.max() ?? "none"} {words[1..].max() ?? "none"}")
+    var boxes = List<Box> { Box { label = "a", size = 3 }, Box { label = "b", size = 1 }, Box { label = "c", size = 1 }, Box { label = "d", size = 3 } }
+    var small = boxes.min()
+    var big = boxes.max()
+    if small is not null && big is not null {
+        print($"{small.label} {big.label}")
+    }
+    print(least(List<char> { 'q', 'a', 'z' }) ?? '?')
+
+    // Fractional numbers as `a.min(b)` has them: a `NaN` wins, and -0 is less than 0.
+    var halves = List<double> { 1.5, -0.0, 0.0, 2.5 }
+    print($"{halves.min() ?? 9.0} {halves.max() ?? 9.0} {halves.sum()}")
+    var zeros = List<double> { 0.0, -0.0 }
+    print($"{zeros.min() ?? 9.0} {zeros.max() ?? 9.0} {List<double> { -0.0 }.sum()}")
+    var holes = List<double> { 1.0, double.NaN, -5.0 }
+    print($"{holes.min() ?? 9.0} {holes.max() ?? 9.0} {List<double> { double.NaN, 1.0 }.min() ?? 9.0}")
+    float[3] tenths = float[3] { 0.1, 0.2, 0.3 }
+    print($"{tenths.sum()} {tenths.max() ?? 0.0}")
+
+    // A sum of each integer type, in that type.
+    byte[3] bytes = byte[3] { 200, 50, 5 }
+    var longs = List<long> { long.MaxValue, -1, 1 }
+    var sizes = List<nint> { 1, 2, 3 }
+    print($"{bytes.sum()} {bytes.max() ?? 0} {longs.sum()} {sizes.sum()}")
+}

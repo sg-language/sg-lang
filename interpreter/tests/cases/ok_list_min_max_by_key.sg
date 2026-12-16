@@ -1,0 +1,39 @@
+// `minByKey` and `maxByKey`: the item of the least and the greatest key, the first of equal
+// keys, each key made once; lent as `find` gives an item. (The compiled program runs under the
+// sanitizers.)
+struct Person {
+    string name
+    int age
+}
+
+void main() {
+    var people = List<Person> { Person { name = "Ann", age = 30 }, Person { name = "Bob", age = 25 }, Person { name = "Cy", age = 30 } }
+    var oldest = people.maxByKey(p => p.age)
+    var youngest = people.minByKey(p => p.age)
+    if oldest is not null && youngest is not null {
+        print($"{oldest.name} {youngest.name}")
+    }
+    // A key lent from the item, and a key that owns, made and let go of once each.
+    var last = people.maxByKey(p => read p.name)
+    if last is not null {
+        print(last.name)
+    }
+    var words = List<string> { "pear", "Apple", "fig", "banana" }
+    print($"{words.minByKey(w => w.toUpper()) ?? "none"} {words.maxByKey(w => w.toUpper()) ?? "none"}")
+
+    // A lambda that reads a variable around it, and one that counts its calls.
+    int target = 4
+    print(words.minByKey(w => (w.length() - target).abs()) ?? "none")
+    var calls = 0
+    _ = words.maxByKey(w => {
+        calls += 1
+        return w.length()
+    })
+    print($"{calls} calls for {words.length()} items")
+
+    // An array, a window and nothing.
+    int[5] numbers = int[5] { 3, -8, 8, -3, 0 }
+    print($"{numbers.minByKey(n => n.abs()) ?? -1} {numbers.maxByKey(n => n.abs()) ?? -1} {numbers[3..].maxByKey(n => -n) ?? -1}")
+    var none = List<Person>()
+    print($"{none.minByKey(p => p.age) is null} {numbers[5..].maxByKey(n => n) is null}")
+}

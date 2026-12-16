@@ -1,0 +1,6 @@
+2147483647
+panic: overflow: the sum of the items does not fit in int
+  --> panic_list_sum_overflow.sg:5:11
+ 5 |     print(counts.sum())
+   |           ^^^^^^^^^^^^
+  hint: add them up in a wider type: `long total = 0`, then `total += x` for each `x`

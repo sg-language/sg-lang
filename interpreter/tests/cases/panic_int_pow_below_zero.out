@@ -1,0 +1,4 @@
+panic: `tryPow`: the power -1 is below zero
+  --> panic_int_pow_below_zero.sg:3:11
+ 3 |     print(2.tryPow(power) ?? 0)
+   |           ^^^^^^^^^^^^^^^

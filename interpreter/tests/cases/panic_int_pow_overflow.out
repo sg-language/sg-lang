@@ -1,0 +1,6 @@
+1162261467
+panic: overflow: 3.pow(21) does not fit in int
+  --> panic_int_pow_overflow.sg:3:11
+ 3 |     print(3.pow(21))
+   |           ^^^^^^^^^
+  hint: `tryPow` gives `null` instead, and `wrappingPow` wraps around
