@@ -1,0 +1,13 @@
+// `Json.encodeTo` passes the text on to the stream it is given, whichever writer that is, and an
+// async function does not hold its thread: `Json.encode` gives the text, which an async writer
+// takes. Reading and writing a `JsonValue` as text in an async function: `ok_json_async`.
+
+async void writeAsync(ref MemoryWriter memory, read JsonValue value) {
+    _ = Json.encodeTo(ref memory, value)
+}
+
+async void main() {
+    var memory = MemoryWriter.create()
+    await writeAsync(ref memory, JsonValue.Null)
+    _ = memory.close()
+}

@@ -2772,11 +2772,10 @@ void jsonWriteInside(ref JsonWriter w, read JsonValue value, nint level) {
 }
 
 // `value` at `level` written by `jsonWriteDeep` with nothing passed on: the writer never holds as
-// much as would be, so the stream is one of memory that is given nothing.
+// much as would be.
 void jsonWriteHeld(ref JsonWriter w, read JsonValue value, nint level) {
-    var none = MemoryWriter.create()
+    var none = JsonPassNowhere {}
     _ = jsonWriteDeep(ref w, value, level, ref none, nint.MaxValue)
-    _ = none.close()
 }
 
 // Writes the `[` or the `{` that opens an array or an object at `level`, and gives `true`; any
@@ -2810,8 +2809,10 @@ bool jsonWriteOpens(ref JsonWriter w, read JsonValue value, nint level) {
 // nothing of the stack, and passed on to `stream` each time the writer holds `block` bytes of it:
 // what `Json.encodeTo` writes with, and what `jsonWriteInside` goes on with where the stack runs
 // low. The items of an array or an object are written in a loop of its own, until an array or an
-// object starts among them.
-Result<void, IoError> jsonWriteDeep(ref JsonWriter w, read JsonValue value, nint base, ref IWriter stream, nint block) {
+// object starts among them. Where the text goes is a type of its own, not an `IWriter`:
+// `jsonWriteHeld` passes it nowhere, and writing a `JsonValue` as text then calls no `writeBytes`
+// that may hold the thread, which an async function may not do.
+Result<void, IoError> jsonWriteDeep<P>(ref JsonWriter w, read JsonValue value, nint base, ref P stream, nint block) where P : IJsonPass {
     if !jsonWriteOpens(ref w, value, base) {
         return Ok()
     }
@@ -2822,7 +2823,7 @@ Result<void, IoError> jsonWriteDeep(ref JsonWriter w, read JsonValue value, nint
     next.add(0)
     while open.length() > 0 {
         if w.buffer.length() >= block {
-            try w.flushTo(ref stream)
+            try jsonPassOn(ref w, ref stream)
         }
         nint last = open.length() - 1
         nint level = base + open.length()
@@ -2850,7 +2851,7 @@ Result<void, IoError> jsonWriteDeep(ref JsonWriter w, read JsonValue value, nint
                         return Ok()
                     }
                     if w.buffer.length() >= block {
-                        try w.flushTo(ref stream)
+                        try jsonPassOn(ref w, ref stream)
                     }
                 }
                 if !inside {
@@ -2890,7 +2891,7 @@ Result<void, IoError> jsonWriteDeep(ref JsonWriter w, read JsonValue value, nint
                             return Ok()
                         }
                         if w.buffer.length() >= block {
-                            try w.flushTo(ref stream)
+                            try jsonPassOn(ref w, ref stream)
                         }
                     }
                     if !inside && w.spaces >= 0 {
@@ -2909,6 +2910,37 @@ Result<void, IoError> jsonWriteDeep(ref JsonWriter w, read JsonValue value, nint
         }
     }
     return Ok()
+}
+
+// What `JsonWriter.flushTo` does, to where `jsonWriteDeep` passes the text.
+Result<void, IoError> jsonPassOn<P>(ref JsonWriter w, ref P stream) where P : IJsonPass {
+    if w.apart > 0 {
+        return Ok()
+    }
+    try stream.pass(w.buffer.asBytes())
+    w.buffer.clear()
+    return Ok()
+}
+
+// Where `jsonWriteDeep` passes the text on each time it holds a block.
+interface IJsonPass {
+    Result<void, IoError> pass(ref this, read byte[] bytes)
+}
+
+// To a stream: what `Json.encodeTo` writes with.
+struct JsonPassOn<from stream> : IJsonPass {
+    ref IWriter stream
+
+    Result<void, IoError> pass(ref this, read byte[] bytes) {
+        return this.stream.writeBytes(bytes)
+    }
+}
+
+// Nowhere: `jsonWriteHeld` gives a block so large that nothing is passed on.
+struct JsonPassNowhere : IJsonPass {
+    Result<void, IoError> pass(ref this, read byte[] bytes) {
+        return Ok()
+    }
 }
 
 // `value` told to an encoder, at `level` of the values of JSON around it that this walk went
@@ -3070,7 +3102,8 @@ struct JsonStream<from stream> : IEncoder {
         if !this.w.value() {
             return
         }
-        match jsonWriteDeep(ref this.w, value, this.w.levels, ref this.stream, JsonBlock) {
+        var to = JsonPassOn { stream = ref this.stream }
+        match jsonWriteDeep(ref this.w, value, this.w.levels, ref to, JsonBlock) {
             Ok => {}
             Error(cause) => {
                 this.failed = cause
