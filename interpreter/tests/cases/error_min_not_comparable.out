@@ -1,0 +1,5 @@
+error: `min` compares the items, and `Point` is not `IComparable`
+  --> error_min_not_comparable.sg:8:16
+ 8 |     _ = points.min()
+   |                ^^^
+  hint: add it to the definition: `Point : IComparable`

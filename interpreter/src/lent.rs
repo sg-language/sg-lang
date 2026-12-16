@@ -37,7 +37,7 @@ fn lent(ty: &Ty) -> bool {
 
 /// The methods of the items of a list, an array or a window given a function (choices 3023,
 /// 3035, 3037, 3038).
-pub const ITEM_FUNC_METHODS: &[&str] = &["any", "all", "count", "find", "findIndex", "filter", "removeAll", "sortBy", "map", "sortByKey", "binarySearchBy", "lowerBoundBy", "upperBoundBy"];
+pub const ITEM_FUNC_METHODS: &[&str] = &["any", "all", "count", "find", "findIndex", "filter", "removeAll", "sortBy", "map", "sortByKey", "binarySearchBy", "lowerBoundBy", "upperBoundBy", "minByKey", "maxByKey"];
 
 /// The searches by a function, given the key before it.
 pub const SEARCHES_BY: &[&str] = &["binarySearchBy", "lowerBoundBy", "upperBoundBy"];

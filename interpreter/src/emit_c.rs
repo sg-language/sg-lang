@@ -6474,6 +6474,54 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.glue, "static inline __typeof__({get}(({window}){{ 0 }}, 0)) {helper}({window} v) {{ return {get}(v, {at}); }}");
                 self.sigs.insert(helper.clone(), Vec::new());
             }
+            // `get` of the place of the least or the greatest item, the first of equal ones, -1
+            // when there is none (choice 3574). A fractional number as `a.min(b)` has it: the
+            // first `NaN` ends the search, and -0 is less than 0.
+            "min" | "max" => {
+                let get = self.window_helper(slice, "get", span)?;
+                let (value, inner) = match &**item {
+                    Ty::Read(inner) if matches!(**inner, Ty::Int(_) | Ty::Char | Ty::Float(_)) => ("*v.ptr", &**inner),
+                    _ => ("v.ptr", &**item),
+                };
+                let (below, sign) = if what == "min" { ("<", "") } else { (">", "!") };
+                let step = match inner {
+                    Ty::Int(_) | Ty::Char => format!("if ({value}[i] {below} {value}[at]) at = i;"),
+                    Ty::Float(_) => {
+                        let kept = self.ctype(inner, span)?;
+                        format!(
+                            "{kept} x = {value}[i], b = {value}[at]; if (b != b) break; if (x != x) {{ at = i; break; }} \
+                             if (x {below} b || (x == b && {sign}signbit(x) && {}signbit(b))) at = i;",
+                            if what == "min" { "!" } else { "" }
+                        )
+                    }
+                    _ => format!("if ({}(&v.ptr[i], &v.ptr[at], NULL) {below} 0) at = i;", self.item_compare(item, slice, span)?),
+                };
+                let _ = writeln!(
+                    self.glue,
+                    "static inline __typeof__({get}(({window}){{ 0 }}, 0)) {helper}({window} v) {{ int64_t at = v.len > 0 ? 0 : -1; \
+                     for (int64_t i = 1; i < v.len; i++) {{ {step} }} return {get}(v, at); }}"
+                );
+                self.sigs.insert(helper.clone(), Vec::new());
+            }
+            // The items added up from 0 in their order: an integer tested at each step in a
+            // checked build and wrapped in a release build, as `+` is (choice 3576).
+            "sum" | "wsum" => {
+                let (value, inner) = match &**item {
+                    Ty::Read(inner) => ("*v.ptr[i]", &**inner),
+                    _ => ("v.ptr[i]", &**item),
+                };
+                let total = self.ctype(inner, span)?;
+                let step = match inner {
+                    Ty::Int(ty) if what == "sum" => format!("if (__builtin_expect(__builtin_add_overflow(s, {value}, &s), 0)) sg_sum_overflow(\"{}\", loc);", ty.name()),
+                    Ty::Int(_) => format!("s = ({total})((uint64_t)s + (uint64_t){value});"),
+                    _ => format!("s += {value};"),
+                };
+                let _ = writeln!(
+                    self.glue,
+                    "static inline {total} {helper}(const char* loc, {window} v) {{ (void)loc; {total} s = 0; for (int64_t i = 0; i < v.len; i++) {{ {step} }} return s; }}"
+                );
+                self.sigs.insert(helper.clone(), Vec::new());
+            }
             // The position of the first item that is equal, or -1.
             "index" => {
                 let (given, equal) = match &**item {
@@ -6899,6 +6947,23 @@ impl<'a> Emitter<'a> {
                 };
                 self.sigs.insert(helper.clone(), if what == "get" { vec![nint] } else { Vec::new() });
             }
+            // Those of a window of all the items.
+            "min" | "max" | "sum" | "wsum" => {
+                let slice = Ty::Slice(item.clone());
+                let window = self.ctype(&slice, span)?;
+                let of = self.window_helper(&slice, what, span)?;
+                let _ = match what {
+                    "min" | "max" => writeln!(
+                        self.glue,
+                        "static inline __typeof__({of}(({window}){{ 0 }})) {helper}(const {list_c}* v) {{ return {of}(({window}){{ v->ptr, v->len }}); }}"
+                    ),
+                    _ => writeln!(
+                        self.glue,
+                        "static inline __typeof__({of}((const char*)0, ({window}){{ 0 }})) {helper}(const char* loc, const {list_c}* v) {{ return {of}(loc, ({window}){{ v->ptr, v->len }}); }}"
+                    ),
+                };
+                self.sigs.insert(helper.clone(), Vec::new());
+            }
             // `get` of the first or the last place; an empty list has neither (`(uint64_t)-1`
             // is past its length).
             "first" | "last" => {
@@ -6980,6 +7045,27 @@ impl<'a> Emitter<'a> {
     }
 
     /// The function `sg_sort` compares two items of this type with, written once.
+    /// What `find`, `minByKey` and `maxByKey` give of the item at `i` of a window `v`, and of
+    /// none: `returned` as `item_func_helper` has it, `ret_c` its type in C.
+    fn found_item(&mut self, returned: &Ty, item: &Ty, ret_c: &str, span: Span) -> Res<(String, String)> {
+        Ok(match (returned, item) {
+            // A list of borrows (1732) gives the borrow it holds.
+            (_, Ty::Read(inner)) => ("v.ptr[i]".to_string(), self.lent_none(&Ty::Nullable(inner.clone()))),
+            // An item that is a `T?` already is given as it is (choice 3179): a look at the
+            // value in it, or the item itself when it is copied.
+            (Ty::Read(option), _) if is_option(item) => (self.lend("&v.ptr[i]", item, span)?, self.lent_none(option)),
+            (option, _) if option == item && is_option(item) => ("v.ptr[i]".to_string(), format!("({ret_c}){{ false }}")),
+            // A look at the item where it is.
+            (Ty::Read(option), _) => {
+                let at = if *item == Ty::Str { "sg_view(&v.ptr[i])" } else { "&v.ptr[i]" };
+                (at.to_string(), self.lent_none(option))
+            }
+            // A copy of the item.
+            (option, _) if is_option(option) => (format!("({ret_c}){{ true, v.ptr[i] }}"), format!("({ret_c}){{ false }}")),
+            _ => ("v.ptr[i]".to_string(), "NULL".to_string()),
+        })
+    }
+
     fn item_compare(&mut self, item: &Ty, holder: &Ty, span: Span) -> Res<String> {
         let name = mangle(item).ok_or_else(|| not_yet(span, &format!("putting the items of a `{holder}` in order")))?;
         let helper = format!("sg_order_{name}");
@@ -7160,7 +7246,7 @@ impl<'a> Emitter<'a> {
             }
             // A look at an item whose `T?` is not a pair: a copy kept beside the statement,
             // pointed at; the list still owns the item, so the copy is never dropped (see `get`).
-            "find" if gives != expr.ty => {
+            "find" | "minByKey" | "maxByKey" if gives != expr.ty => {
                 let (ctype, temp) = (self.ctype(&gives, expr.span)?, self.temp());
                 self.pre.push(format!("{ctype} {temp} = {result};"));
                 Ok(format!("(&{temp})"))
@@ -7184,7 +7270,7 @@ impl<'a> Emitter<'a> {
         // `findIndex`, and a copy of an item that is looked at whose `T?` is not a pair.
         let returned = match what {
             "findIndex" | "binarySearchBy" | "lowerBoundBy" | "upperBoundBy" => nint.clone(),
-            "find" => match (gives, item) {
+            "find" | "minByKey" | "maxByKey" => match (gives, item) {
                 (Ty::Read(option), item) if !matches!(item, Ty::Read(_)) && !is_option(option) => (**option).clone(),
                 _ => gives.clone(),
             },
@@ -7211,23 +7297,31 @@ impl<'a> Emitter<'a> {
             "find" => {
                 let test = test(self, "&v.ptr[i]")?;
                 let ret_c = self.ctype(&returned, span)?;
-                let (some, none) = match (&returned, item) {
-                    // A list of borrows (1732) gives the borrow it holds.
-                    (_, Ty::Read(inner)) => ("v.ptr[i]".to_string(), self.lent_none(&Ty::Nullable(inner.clone()))),
-                    // An item that is a `T?` already is given as it is (choice 3179): a look at
-                    // the value in it, or the item itself when it is copied.
-                    (Ty::Read(option), _) if is_option(item) => (self.lend("&v.ptr[i]", item, span)?, self.lent_none(option)),
-                    (option, _) if option == item && is_option(item) => ("v.ptr[i]".to_string(), format!("({ret_c}){{ false }}")),
-                    // A look at the item where it is.
-                    (Ty::Read(option), _) => {
-                        let at = if *item == Ty::Str { "sg_view(&v.ptr[i])" } else { "&v.ptr[i]" };
-                        (at.to_string(), self.lent_none(option))
-                    }
-                    // A copy of the item.
-                    (option, _) if is_option(option) => (format!("({ret_c}){{ true, v.ptr[i] }}"), format!("({ret_c}){{ false }}")),
-                    _ => ("v.ptr[i]".to_string(), "NULL".to_string()),
-                };
+                let (some, none) = self.found_item(&returned, item, &ret_c, span)?;
                 format!("static inline {ret_c} {helper}({window} v{extra}) {{ for (int64_t i = 0; i < v.len; i++) if ({test}) return {some}; return {none}; }}")
+            }
+            // The item of the least or the greatest key, the first of equal keys, given as `find`
+            // gives the one it finds (choice 3575). Each key is made once and compared as
+            // `sortByKey` compares keys; the one kept is swapped with each that is made, so a key
+            // that owns is dropped once, and where a panic unwinds.
+            "minByKey" | "maxByKey" => {
+                let made = test(self, "&v.ptr[j]")?;
+                let first = test(self, "&v.ptr[0]")?;
+                let ret_c = self.ctype(&returned, span)?;
+                let (some, none) = self.found_item(&returned, item, &ret_c, span)?;
+                let key_c = self.ctype(ret, span)?;
+                let order = self.item_compare(ret, &slice, span)?;
+                let below = if what == "minByKey" { "<" } else { ">" };
+                let (cleanup, dropped_key, dropped_best) = match (self.droppable(ret), self.unwinds) {
+                    (false, _) => (String::new(), String::new(), String::new()),
+                    (true, true) => (format!(" __attribute__((cleanup(sg_drop_{})))", mangle(ret).ok_or_else(missing)?), String::new(), String::new()),
+                    (true, false) => (String::new(), format!(" {}", self.drop_of(ret, "k")), format!("{} ", self.drop_of(ret, "best"))),
+                };
+                format!(
+                    "static inline {ret_c} {helper}({window} v{extra}) {{ if (v.len == 0) return {none}; int64_t i = 0; {key_c} best{cleanup} = {first}; \
+                     for (int64_t j = 1; j < v.len; j++) {{ {key_c} k{cleanup} = {made}; \
+                     if ({order}(&k, &best, NULL) {below} 0) {{ {key_c} t = best; best = k; k = t; i = j; }}{dropped_key} }} {dropped_best}return {some}; }}"
+                )
             }
             // The copies are added to a list that a panic of the function drops, in a program
             // that unwinds; it is given out of the variable, which the drop then finds empty.
@@ -11998,6 +12092,10 @@ impl<'a> Emitter<'a> {
                     // The built-in methods of numbers and text compute a value and nothing else.
                     // A list is only read by these.
                     Callee::Plain if list_behind(&recv.ty).is_some() && matches!(name.as_str(), "length" | "get" | "indexOf" | "contains" | "binarySearch" | "lowerBound" | "upperBound" | "isEmpty" | "first" | "last") => Effect::Reads,
+                    // The least and the greatest item can call a `compare`, and a sum can overflow.
+                    Callee::Plain if (list_behind(&recv.ty).is_some() || items_behind(&recv.ty).is_some()) && matches!(name.as_str(), "min" | "max" | "sum") => Effect::Acts,
+                    // A power and a remainder can stop the program.
+                    Callee::Plain if matches!(recv.ty, Ty::Int(_)) && matches!(name.as_str(), "pow" | "tryPow" | "wrappingPow" | "saturatingPow" | "euclidRemainder") => Effect::Stops,
                     // A search by a function calls it, which only reads what it is lent.
                     Callee::Plain if (list_behind(&recv.ty).is_some() || items_behind(&recv.ty).is_some()) && matches!(name.as_str(), "binarySearchBy" | "lowerBoundBy" | "upperBoundBy") => Effect::Acts,
                     // So do the methods given a function of an item (choice 3023), but the two
@@ -17232,10 +17330,12 @@ impl<'a> Emitter<'a> {
                         "length" => return Ok(format!("{}->len", self.list_address(recv)?)),
                         "isEmpty" => return Ok(format!("({}->len == 0)", self.list_address(recv)?)),
                         "add" | "reverse" | "clear" => format!("sg_{name}_{base}"),
-                        "get" | "first" | "last" => self.list_helper(list, name, expr.span)?,
-                        // These panic at a place outside the list, so they are told where they are.
-                        "insert" | "removeAt" => {
-                            let helper = self.list_helper(list, name, expr.span)?;
+                        "get" | "first" | "last" | "min" | "max" => self.list_helper(list, name, expr.span)?,
+                        // These panic at a place outside the list, or where a sum overflows, so
+                        // they are told where they are.
+                        "insert" | "removeAt" | "sum" => {
+                            let what = if name == "sum" && !self.checked { "wsum" } else { name.as_str() };
+                            let helper = self.list_helper(list, what, expr.span)?;
                             let loc = self.loc(expr.span);
                             let at = Part { ctype: "const char*".to_string(), value: loc, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: expr.span, owns: None };
                             let before = self.mark();
@@ -17263,7 +17363,7 @@ impl<'a> Emitter<'a> {
                         // A look at an item that may not be there: it is kept beside the
                         // statement, and what is given is a pointer to it. The list still
                         // owns the item, so this copy of it is never dropped.
-                        "get" | "first" | "last" => {
+                        "get" | "first" | "last" | "min" | "max" => {
                             let Ty::List(item) = &list else { unreachable!("it is a list") };
                             let option = or_null(item);
                             if got_as_it_is(&option) {
@@ -17297,8 +17397,18 @@ impl<'a> Emitter<'a> {
                         }
                         ("length", _) => return Ok(format!("{}.len", self.window(recv)?)),
                         ("isEmpty", _) => return Ok(format!("({}.len == 0)", self.window(recv)?)),
-                        ("get" | "first" | "last", _) => self.window_helper(&slice, name, expr.span)?,
+                        ("get" | "first" | "last" | "min" | "max", _) => self.window_helper(&slice, name, expr.span)?,
                         ("indexOf" | "contains", _) => self.window_helper(&slice, "index", expr.span)?,
+                        // Told where it is, for an overflow.
+                        ("sum", _) => {
+                            let helper = self.window_helper(&slice, if self.checked { "sum" } else { "wsum" }, expr.span)?;
+                            let loc = self.loc(expr.span);
+                            let at = Part { ctype: "const char*".to_string(), value: loc, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: expr.span, owns: None };
+                            let before = self.mark();
+                            let window = self.window(recv)?;
+                            let receiver = self.part(recv, &Ty::Read(Box::new(slice.clone())), window, before);
+                            return self.call_with(helper, vec![at, receiver], args, false, &expr.ty);
+                        }
                         ("sort" | "reverse", _) => self.window_helper(&slice, name, expr.span)?,
                         _ => return Err(not_yet(expr.span, &format!("the method `{name}`"))),
                     };
@@ -17313,8 +17423,8 @@ impl<'a> Emitter<'a> {
                     };
                     match name.as_str() {
                         // See `get` of a list.
-                        "get" | "first" | "last" if got_as_it_is(&or_null(item)) => Ok(called),
-                        "get" | "first" | "last" => {
+                        "get" | "first" | "last" | "min" | "max" if got_as_it_is(&or_null(item)) => Ok(called),
+                        "get" | "first" | "last" | "min" | "max" => {
                             let (ctype, temp) = (self.ctype(&or_null(item), expr.span)?, self.temp());
                             self.pre.push(format!("{ctype} {temp} = {called};"));
                             Ok(format!("(&{temp})"))
@@ -18052,6 +18162,30 @@ impl<'a> Emitter<'a> {
                             )
                         }
                     })
+                }
+                // A power, which overflows as `*` does, and a remainder never below zero (choices
+                // 3572, 3573).
+                Callee::Plain if matches!(recv.ty, Ty::Int(_)) && matches!(name.as_str(), "pow" | "tryPow" | "wrappingPow" | "saturatingPow" | "euclidRemainder") => {
+                    let ty = match (&recv.ty, &expr.ty) {
+                        (_, Ty::Int(ty)) => *ty,
+                        (Ty::Int(ty), _) => *ty,
+                        _ => unreachable!("tested above"),
+                    };
+                    let n = int_name(ty);
+                    let loc = self.loc(expr.span);
+                    let (values, names) = self.two(recv, &args[0], head)?;
+                    let (value, power) = (&values[0], &values[1]);
+                    let made = match name.as_str() {
+                        "euclidRemainder" => format!("sg_erem_{n}({value}, {power}, {loc})"),
+                        "pow" if self.checked => format!("sg_pow_{n}({value}, {power}, {loc})"),
+                        "pow" | "wrappingPow" => format!("sg_wpow_{n}({value}, {power}, \"{name}\", {loc})"),
+                        "saturatingPow" => format!("sg_spow_{n}({value}, {power}, {loc})"),
+                        _ => {
+                            let (option, int, temp) = (self.ctype(&expr.ty, expr.span)?, int_ctype(ty), self.temp());
+                            format!("({{ {option} {temp}; {int} {temp}r; {temp}.has = !sg_ipow_{n}({value}, {power}, &{temp}r, \"tryPow\", {loc}); {temp}.value = {temp}r; {temp}; }})")
+                        }
+                    };
+                    Ok(sequence(&names, made))
                 }
                 Callee::Plain if matches!(recv.ty, Ty::Float(_)) && matches!(name.as_str(), "pow" | "atan2" | "min" | "max" | "hypot" | "copySign" | "ieeeRemainder") => {
                     let Ty::Float(ty) = recv.ty else { unreachable!("tested above") };

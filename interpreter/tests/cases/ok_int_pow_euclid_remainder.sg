@@ -1,0 +1,28 @@
+// `pow`, `tryPow`, `wrappingPow`, `saturatingPow` and `euclidRemainder` on the integer types,
+// at the ends of each type. (The compiled program runs under the sanitizers.)
+void main() {
+    // A power is a product: 0 to the power 0 is 1, and a negative number keeps its sign at an
+    // odd power.
+    print($"{2.pow(10)} {(-2).pow(3)} {(-2).pow(4)} {0.pow(0)} {0.pow(5)} {7.pow(0)} {7.pow(1)}")
+    print($"{(-1).pow(1000001)} {1.pow(int.MaxValue)} {(-1).pow(int.MaxValue - 1)}")
+
+    // The ends of a type: what fits is given, the step past it is not.
+    print($"{((long)-2).pow(63)} {((ulong)2).pow(63)} {((sbyte)-2).pow(7)} {((byte)2).pow(7)}")
+    print($"{3.tryPow(19) ?? -1} {3.tryPow(20) ?? -1} {((long)-2).tryPow(63) ?? -1} {((long)2).tryPow(63) ?? -1}")
+
+    // Wrapped as the bits of the product are, and held at the nearest end.
+    print($"{3.wrappingPow(40)} {((long)3).wrappingPow(40)} {((byte)3).wrappingPow(5)} {2.wrappingPow(32)}")
+    print($"{3.saturatingPow(40)} {(-3).saturatingPow(41)} {(-3).saturatingPow(40)} {((byte)2).saturatingPow(9)}")
+    print($"{int.MinValue.saturatingPow(2)} {int.MinValue.saturatingPow(3)} {((uint)10).saturatingPow(10)}")
+
+    // A remainder never below zero, whatever the signs; `%` keeps the sign of `a`.
+    print($"{-7 % 3} {(-7).euclidRemainder(3)} {7.euclidRemainder(-3)} {(-7).euclidRemainder(-3)} {7.euclidRemainder(3)}")
+    print($"{(-6).euclidRemainder(3)} {0.euclidRemainder(5)} {int.MinValue.euclidRemainder(-1)} {int.MinValue.euclidRemainder(int.MinValue)}")
+    print($"{(int.MinValue + 1).euclidRemainder(int.MinValue)} {long.MinValue.euclidRemainder(3)} {((byte)250).euclidRemainder(7)}")
+
+    // The place before the first, counted round a ring of five.
+    int length = 5
+    for at in 0..3 {
+        print((at - 1).euclidRemainder(length))
+    }
+}

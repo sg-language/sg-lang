@@ -1515,7 +1515,7 @@ fn conversion(from: &Ty, name: &str, span: Span) -> Res<IntTy> {
 /// The methods of a fractional number that an integer does not have either.
 const FRACTIONAL: &[&str] = &[
     "sqrt", "floor", "ceil", "round", "truncate", "exp", "log", "log2", "log10", "sin", "cos", "tan", "asin", "acos", "atan",
-    "atan2", "pow", "fusedMultiplyAdd", "hypot", "copySign", "ieeeRemainder", "scaleByPowerOfTwo", "exponent", "isFinite",
+    "atan2", "fusedMultiplyAdd", "hypot", "copySign", "ieeeRemainder", "scaleByPowerOfTwo", "exponent", "isFinite",
     "isSignNegative", "isNaN", "isInfinite",
 ];
 
@@ -1545,6 +1545,16 @@ fn clamp_ends(args: &[Expr]) -> Res<()> {
         }
     }
     Ok(())
+}
+
+/// An integer written as a number, with `-` in front or not.
+fn written_int(expr: &Expr) -> Option<i128> {
+    match &expr.kind {
+        ExprKind::Int(value, _) => Some(*value),
+        ExprKind::Unary(UnOp::Neg, inner) => written_int(inner).map(|value| -value),
+        ExprKind::Widen(_, inner) | ExprKind::FitIndex { expr: inner, .. } => written_int(inner),
+        _ => None,
+    }
 }
 
 /// `tryToInt`, `wrappingToByte`, `saturatingToShort` and the others: a conversion to an integer type.
@@ -1610,7 +1620,8 @@ const INT_METHODS: &[&str] = &[
     "tryAdd", "trySubtract", "tryMultiply", "tryDivide", "countOnes", "countZeros", "leadingZeros", "trailingZeros",
     "leadingOnes", "trailingOnes", "reverseBytes", "reverseBits", "rotateLeft", "rotateRight", "isPowerOfTwo",
     "nextPowerOfTwo", "log2", "toLittleEndian", "toBigEndian", "tryToChar", "toString", "compare", "equals", "clamp",
-    "abs", "tryAbs", "wrappingAbs", "unsignedAbs", "tryNegate", "wrappingNegate", "min", "max",
+    "abs", "tryAbs", "wrappingAbs", "unsignedAbs", "tryNegate", "wrappingNegate", "min", "max", "pow", "tryPow",
+    "wrappingPow", "saturatingPow", "euclidRemainder",
 ];
 /// The methods of a `float` and a `double`, besides `FLOAT_ONE`, for the same.
 const FLOAT_METHODS: &[&str] = &[
@@ -1643,6 +1654,8 @@ fn item_func_name(name: &str) -> Option<&'static str> {
         "FindIndex" | "indexWhere" | "position" | "indexOfFirst" | "findFirstIndex" => Some("findIndex"),
         "removeIf" | "removeWhere" | "RemoveAll" | "DeleteFunc" | "deleteFunc" => Some("removeAll"),
         "Select" | "ConvertAll" | "transform" => Some("map"),
+        "minBy" | "MinBy" | "min_by_key" | "minByOrNull" => Some("minByKey"),
+        "maxBy" | "MaxBy" | "max_by_key" | "maxByOrNull" => Some("maxByKey"),
         _ => None,
     }
 }
@@ -1652,6 +1665,7 @@ fn item_func_name(name: &str) -> Option<&'static str> {
 const ITEM_METHODS: &[&str] = &[
     "length", "get", "indexOf", "contains", "binarySearch", "lowerBound", "upperBound", "sort", "binarySearchBy", "lowerBoundBy", "upperBoundBy", "sortBy",
     "sortByKey", "reverse", "copyFrom", "any", "all", "count", "find", "findIndex", "filter", "map", "isEmpty", "first", "last",
+    "min", "max", "minByKey", "maxByKey", "sum",
 ];
 
 /// An order or a search by a key, as other languages write them: the largest key first is an
@@ -26361,7 +26375,7 @@ impl<'a> Checker<'a> {
                     let rest: Vec<&str> = args[1..].iter().map(|arg| &self.src[arg.span.start..arg.span.end]).collect();
                     let rest = rest.join(", ");
                     let fractional = FRACTIONAL.contains(&method.as_str()) || FLOAT_ONE.contains(&method.as_str());
-                    let both = matches!(method.as_str(), "abs" | "min" | "max" | "clamp");
+                    let both = matches!(method.as_str(), "abs" | "min" | "max" | "clamp" | "pow");
                     let receiver = match found.strip_borrow() {
                         Ty::Float(_) if fractional || both => Some(operand),
                         Ty::Int(_) if both => Some(operand),
@@ -27059,6 +27073,32 @@ impl<'a> Checker<'a> {
                 self.coerce(recv, recv_ty.clone(), target)?;
                 Ok(Ty::Int(*ty))
             }
+            // `x.pow(n)`: `x` multiplied by itself, `n` an `int`. It overflows as `*` does; `tryPow`
+            // gives `null` there, `wrappingPow` wraps and `saturatingPow` gives the nearest end
+            // (choice 3572). A power below zero panics in every build, and is an error when it is
+            // written as a number.
+            (Ty::Int(ty), "pow" | "tryPow" | "wrappingPow" | "saturatingPow") => {
+                arity(1)?;
+                self.int_operand(&mut args[0], Some(IntTy::Int), "the power")?;
+                if let Some(power) = written_int(&args[0]).filter(|power| *power < 0) {
+                    return Err(Diag::error(args[0].span, format!("the power {power} is below zero: an integer has no power below zero"))
+                        .hint(format!("a fraction of one is a `double`: `((double){}).pow({power})`", &self.src[recv.span.start..recv.span.end])));
+                }
+                self.coerce(recv, recv_ty.clone(), target)?;
+                Ok(match name {
+                    "tryPow" => Ty::Nullable(Box::new(Ty::Int(*ty))),
+                    _ => Ty::Int(*ty),
+                })
+            }
+            // `a.euclidRemainder(b)`: what is left of `a` after the whole multiples of `b`, never
+            // below zero (choice 3573). The two meet as with `%`, and fail as it does.
+            (Ty::Int(ty), "euclidRemainder") => {
+                arity(1)?;
+                let other = self.int_operand(&mut args[0], Some(*ty), "the argument")?;
+                self.names.cast_stands(&args[0], Stands::Whole);
+                let _ = self.names.cast_alone(&args[0], recv_ty.strip_borrow());
+                Ok(Ty::Int(self.common_int(recv, recv_ty.clone(), &mut args[0], Ty::Int(other))?))
+            }
             // A power of two is a question of a number that is never negative.
             (Ty::Int(ty), "isPowerOfTwo" | "nextPowerOfTwo" | "log2") => {
                 arity(0)?;
@@ -27555,7 +27595,7 @@ impl<'a> Checker<'a> {
                 }
                 if matches!(target, Ty::Int(_)) && (FRACTIONAL.contains(&name) || FLOAT_ONE.contains(&name)) {
                     let text = &self.src[recv.span.start..recv.span.end];
-                    let given = if matches!(name, "atan2" | "pow" | "fusedMultiplyAdd" | "hypot" | "copySign" | "ieeeRemainder" | "scaleByPowerOfTwo") { "..." } else { "" };
+                    let given = if matches!(name, "atan2" | "fusedMultiplyAdd" | "hypot" | "copySign" | "ieeeRemainder" | "scaleByPowerOfTwo") { "..." } else { "" };
                     return Err(diag.hint(format!("it is a method of `double`: `((double){text}).{name}({given})`")));
                 }
                 // The names of C's `<math.h>`, and of the methods of an integer, that are written
@@ -27578,6 +27618,14 @@ impl<'a> Checker<'a> {
                         "log1p" | "logP1" | "ln1p" => Some("`x.logOnePlus()`"),
                         "fabs" => Some("`x.abs()`"),
                         "fmin" | "fmax" => Some("`a.min(b)` and `a.max(b)`"),
+                        "power" | "Pow" | "ipow" => Some("`x.pow(n)`"),
+                        "checkedPow" | "checked_pow" => Some("`x.tryPow(n)`, which gives `null` where `pow` would overflow"),
+                        "wrapping_pow" => Some("`x.wrappingPow(n)`"),
+                        "saturating_pow" => Some("`x.saturatingPow(n)`"),
+                        "euclidRemainder" if float => Some("`euclidRemainder` is a method of the integer types; `a % b` is C's `fmod`, and `a.ieeeRemainder(b)` the remainder of IEEE 754"),
+                        "rem_euclid" | "remEuclid" | "floorMod" | "mod" | "modulo" | "euclidMod" if !float => {
+                            Some("`a.euclidRemainder(b)`, which is never negative; `a % b` has the sign of `a`")
+                        }
                         "trunc" => Some("`x.truncate()`"),
                         "isfinite" => Some("`x.isFinite()`"),
                         "signbit" | "isNegative" => Some("`x.isSignNegative()`"),
@@ -27738,7 +27786,11 @@ impl<'a> Checker<'a> {
             _ if needs == "IComparable" && can_order => Ok(()),
             Ty::Param(param, _) => Err(self.ask_for(Diag::error(name_span, format!("`{name}` compares the items, and `{param}` is not asked to be `{needs}`")), param, needs)),
             Ty::Struct(inner) | Ty::Enum(inner) => Err(lacks(Diag::error(name_span, format!("`{name}` compares the items, and `{inner}` is not `{needs}`")), self.names, self.src, inner, needs)),
-            Ty::List(_) | Ty::Set(_) | Ty::Map(..) if needs == "IComparable" => Err(Diag::error(name_span, format!("`{name}` {} the items in order, and a collection has no order of its own", if name == "sort" { "puts" } else { "looks for a place among" }))),
+            Ty::List(_) | Ty::Set(_) | Ty::Map(..) if needs == "IComparable" => Err(Diag::error(name_span, format!("`{name}` {}, and a collection has no order of its own", match name {
+                "sort" => "puts the items in order",
+                "min" | "max" => "compares the items",
+                _ => "looks for a place among the items in order",
+            }))),
             other => Err(Diag::error(name_span, format!("`{name}` compares the items, and `{other}` is not `{needs}`"))
                 .note(format!("`{needs}`: numbers{}, `char`, `string` and the types written with `: {needs}`", if needs == "IEquatable" { ", `bool`" } else { "" }))),
         };
@@ -27992,11 +28044,33 @@ impl<'a> Checker<'a> {
                 self.item_func(&mut args[0], vec![param], made.clone(), name, shown)?;
                 Ok(Ty::List(Box::new(made)))
             }
+            // The least and the greatest item, lent as `first` lends one, or `null` when there is
+            // none; of equal items the first (choice 3574).
+            (Ty::List(item), "min" | "max") => {
+                arity(0)?;
+                compares(item, "IComparable")?;
+                Ok(lent_or_null(item.strip_borrow()))
+            }
+            // The items added up, in the type of an item; 0 when there is none. An integer
+            // overflows as `+` does (choice 3576).
+            (Ty::List(item), "sum") => {
+                arity(0)?;
+                match item.strip_borrow() {
+                    Ty::Int(ty) if !ty.is_c() => Ok(Ty::Int(*ty)),
+                    Ty::Float(ty) => Ok(Ty::Float(*ty)),
+                    other => Err(Diag::error(name_span, format!("`sum` adds the items up, and `{other}` is not a number"))
+                        .note("`sum` is on the integer types, `float` and `double`")),
+                }
+            }
             // In the order of a key the function gives for each item (choice 3038): a value, or
-            // a part of the item lent, compared as `sort` compares items.
-            (Ty::List(item), "sortByKey") => {
+            // a part of the item lent, compared as `sort` compares items. `minByKey` and
+            // `maxByKey` give the item of the least and the greatest key, lent as `min` lends
+            // one, each key made once (choice 3575).
+            (Ty::List(item), "sortByKey" | "minByKey" | "maxByKey") => {
                 arity(1)?;
-                changes()?;
+                if name == "sortByKey" {
+                    changes()?;
+                }
                 let param = self.key_param(item);
                 let key = self.item_result(&args[0], &param, name, shown)?;
                 let orders = match key.strip_borrow() {
@@ -28006,16 +28080,21 @@ impl<'a> Checker<'a> {
                     _ => false,
                 };
                 if !orders {
-                    let diag = Diag::error(args[0].span, format!("`sortByKey` compares the keys, and `{key}` is not `IComparable`"));
+                    let diag = Diag::error(args[0].span, format!("`{name}` compares the keys, and `{key}` is not `IComparable`"));
                     return Err(match key.strip_borrow() {
                         Ty::Struct(inner) | Ty::Enum(inner) => lacks(diag, self.names, self.src, inner, "IComparable"),
-                        Ty::Void => Diag::error(args[0].span, "`sortByKey` puts the items in the order of the key the function returns, and this one returns nothing"),
-                        _ => diag.note("`IComparable`: numbers, `char`, `string` and the types written with `: IComparable`")
+                        Ty::Void if name == "sortByKey" => Diag::error(args[0].span, "`sortByKey` puts the items in the order of the key the function returns, and this one returns nothing"),
+                        Ty::Void => Diag::error(args[0].span, format!("`{name}` compares the keys the function returns, and this one returns nothing")),
+                        _ if name == "sortByKey" => diag.note("`IComparable`: numbers, `char`, `string` and the types written with `: IComparable`")
                             .hint("to put the items in an order of their own, compare two of them: `sortBy((a, b) => ...)`"),
+                        _ => diag.note("`IComparable`: numbers, `char`, `string` and the types written with `: IComparable`"),
                     });
                 }
                 self.item_func(&mut args[0], vec![param], key, name, shown)?;
-                Ok(Ty::Void)
+                Ok(match name {
+                    "sortByKey" => Ty::Void,
+                    _ => lent_or_null(item.strip_borrow()),
+                })
             }
             // A lambda takes the item as `sortBy` gives one, and the key as the type of the key
             // given (choice 3035).
@@ -28116,6 +28195,7 @@ impl<'a> Checker<'a> {
                     Ty::List(_) => &[
                         "add", "addAll", "get", "length", "indexOf", "contains", "binarySearch", "lowerBound", "upperBound", "sort", "sortBy", "sortByKey", "binarySearchBy", "lowerBoundBy", "upperBoundBy", "removeLast", "reverse", "clear", "copyFrom",
                         "any", "all", "count", "find", "findIndex", "filter", "removeAll", "map", "isEmpty", "first", "last", "insert", "removeAt",
+                        "min", "max", "minByKey", "maxByKey", "sum",
                     ],
                     Ty::Map(..) => &["add", "get", "getOrAdd", "contains", "remove", "length", "clear", "isEmpty"],
                     _ => &["add", "contains", "remove", "length", "clear", "isEmpty"],
@@ -28132,6 +28212,9 @@ impl<'a> Checker<'a> {
                     (Ty::List(_), "pop") => Some("removeLast"),
                     (Ty::List(_), "front" | "firstOrNull") => Some("first"),
                     (Ty::List(_), "back" | "peek" | "Last" | "LastOrDefault" | "lastOrNull") => Some("last"),
+                    (Ty::List(_), "Min" | "minOrNull" | "minimum") => Some("min"),
+                    (Ty::List(_), "Max" | "maxOrNull" | "maximum") => Some("max"),
+                    (Ty::List(_), "Sum" | "sumOf") => Some("sum"),
                     (_, "containsKey" | "has" | "includes") => Some("contains"),
                     (Ty::List(_), _) if search_name(name).is_some() => search_name(name),
                     (Ty::List(_), _) if item_func_name(name).is_some() => item_func_name(name),

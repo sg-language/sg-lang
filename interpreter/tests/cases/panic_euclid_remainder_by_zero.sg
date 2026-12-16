@@ -1,0 +1,4 @@
+void main() {
+    int ring = 0
+    print((-7).euclidRemainder(ring))
+}

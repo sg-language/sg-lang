@@ -1,0 +1,5 @@
+error: `List<int>` has no method `Max`
+  --> error_min_max_names.sg:3:12
+ 3 |     _ = xs.Max()
+   |            ^^^
+  hint: `max`

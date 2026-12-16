@@ -16,7 +16,10 @@ library: ../docs/library/collections.md#listt
 | `List<T> { a, b }` | a list with these items |
 | `xs.add(item)` | adds the item at the end |
 | `xs[i]`, `xs[^1]` | the item at `i`, the last item |
-| `xs.length()` | the number of items |
+| `xs.length()`, `xs.isEmpty()` | the number of items, and whether there are none |
+| `xs.first()`, `xs.last()` | the first and the last item, or `null` when there is none |
+| `xs.insert(i, item)`, `xs.removeAt(i)` | puts an item in at a place, takes the one at a place out |
+| `xs.min()`, `xs.max()`, `xs.sum()` | the least and the greatest item, and the items added up |
 | `for x in xs` | each item in turn |
 | `read T[]`, `ref T[]` | a function that takes any list or array |
 | `List<read T>` | a list of borrows, which copies nothing |
@@ -26,6 +29,7 @@ library: ../docs/library/collections.md#listt
 | `xs.filter(x => ...)`, `xs.removeAll(x => ...)` | a new list of copies of the items that say yes; those items taken out, where they are |
 | `xs.map(x => ...)` | a new list of what the lambda makes of each item |
 | `xs.sortByKey(x => ...)` | puts the items in the order of a key the lambda gives for each |
+| `xs.minByKey(x => ...)`, `xs.maxByKey(...)` | the item of the least or the greatest key |
 
 ## What it means
 

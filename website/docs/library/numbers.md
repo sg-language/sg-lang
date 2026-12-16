@@ -113,6 +113,9 @@ On every integer type:
 | `T? tryAdd(T other)`, `trySubtract`, `tryMultiply`, `tryDivide` | `null` where the operator would panic (overflow, or division by 0) |
 | `T wrappingAdd(T other)`, `wrappingSubtract`, `wrappingMultiply` | the result wrapped around |
 | `T saturatingAdd(T other)`, `saturatingSubtract`, `saturatingMultiply` | the nearest end of the type |
+| `T pow(int n)` | the number multiplied by itself `n` times, `1` for `n` = 0; it overflows as `*` does, and a power below zero is a panic in every build |
+| `T? tryPow(int n)`, `T wrappingPow(int n)`, `T saturatingPow(int n)` | the power, as `null`, wrapped around, or at the nearest end where `pow` would overflow |
+| `T euclidRemainder(T other)` | what is left after the whole multiples of `other`, never below zero: `(-7).euclidRemainder(3)` is 2, where `-7 % 3` is -1; a division by 0 is a panic, as with `%` |
 | `T min(T other)`, `T max(T other)`, `T clamp(T low, T high)` | the smaller, the larger, the value kept inside `low..=high` |
 | `int compare(T other)`, `bool equals(T other)` | what `<` and `==` are short for |
 
@@ -138,7 +141,8 @@ void main() {
     print(int.MinValue.unsignedAbs())
     print(int.MinValue.tryAbs() ?? 0)
     print(7.compare(9))
-    print($"{-7 / 2} {-7 % 3}")
+    print($"{-7 / 2} {-7 % 3} {(-7).euclidRemainder(3)}")
+    print($"{2.pow(10)} {3.tryPow(40) ?? -1} {3.saturatingPow(40)}")
 }
 ```
 
@@ -153,7 +157,8 @@ It prints:
 2147483648
 0
 -1
--3 -1
+-3 -1 2
+1024 -1 2147483647
 ```
 
 ## Bits

@@ -1,0 +1,4 @@
+void main() {
+    int[2] xs = int[2] { 1, 2 }
+    _ = xs.min_by_key(x => -x)
+}

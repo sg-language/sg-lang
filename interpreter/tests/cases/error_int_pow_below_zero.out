@@ -1,0 +1,5 @@
+error: the power -2 is below zero: an integer has no power below zero
+  --> error_int_pow_below_zero.sg:3:17
+ 3 |     print(x.pow(-2))
+   |                 ^^
+  hint: a fraction of one is a `double`: `((double)x).pow(-2)`
