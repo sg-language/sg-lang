@@ -165,7 +165,9 @@ The last large work before the preview comes after them ([choices 3581 to
 3. [The framework](http-framework.md), part 6, every slice, and the middleware of a connection and the PROXY
    protocol of [the server](http-server.md), its slice 4 without the counts (3583). Gone over and decided
    ([3618 to 3634](../../decisions/2026-12-16.md#the-framework-gone-over)): brought to the server as built, nothing
-   measured while it is built, and the rivals of every comparison taken from a source their own people wrote.
+   measured while it is built, and the rivals of every comparison taken from a source their own people wrote. The
+   plan of the first slice and of the server's fourth decided ([3635 to 3647](../../decisions/2026-12-16.md#the-first-slices-of-the-framework-and-the-server));
+   the server's fourth slice built: the PROXY protocol, the links of a connection and the log of its bytes.
 4. [Routing](http-routing.md), part 7, every slice.
 5. [The middleware](http-middleware.md), part 8, every slice.
 

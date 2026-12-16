@@ -183,7 +183,7 @@ not found
 | `Result<void, IoError> listenUnix(read this, read string path, ListenOptions options = ListenOptions {})` | Listens at a path of the machine |
 | `List<int> ports(read this)` | The ports it listens at for TCP, in the order of `listen`: the one the system chose for port 0 |
 | `async Result<void, IoError> runAsync(read this, read CancellationToken token)` | Serves until the token is cancelled, or a signal comes, then stops; a second call is a panic |
-| `async void serveConnectionAsync<S>(read this, S stream, HttpProtocols protocols = HttpProtocols.Http1)`, `where S : IStream` | Serves a connection the program took itself, a stream in memory or a socket of a kind SG does not have, with the limits and the stop of the server's own, in the versions of HTTP `protocols` names, as a listener without TLS takes them; ends when the connection ends. It is not counted against `maxConnections` |
+| `async void serveConnectionAsync<S>(read this, S stream, ListenOptions options = ListenOptions {})`, `where S : IStream` | Serves a connection the program took itself, a stream in memory or a socket of a kind SG does not have, with the limits and the stop of the server's own, as a listener with `options` serves one: its name, TLS, its versions of HTTP, the [PROXY protocol](#before-http-the-proxy-protocol-and-the-links-of-a-connection), its links and the log of its bytes; ends when the connection ends. It is not counted against `maxConnections`; a panic for options of TLS that `listen` would refuse |
 | `long connectionLimit(read this)` | How many connections the listeners keep open at once |
 | `long refusedConnections(read this)` | How many connections were closed as they came, the limit reached |
 | `long abortedRequests(read this)` | How many requests were left unanswered because their client went |
@@ -238,6 +238,13 @@ after any task of a group panicked.
 | `string name` | the address or the path | The listener's name, as `ctx.connection.listener()` gives it |
 | `TlsServerOptions? tls` | `null` | The certificates and protocols of [TLS](./tls.md#the-servers-side): the listener speaks [HTTPS](#https) |
 | `HttpProtocols? protocols` | `null` | The versions of HTTP the listener speaks: `null` for both over TLS, chosen by ALPN, and HTTP/1.1 alone without it ([HTTP/2](#http2)) |
+| `bool proxyProtocol` | `false` | Each connection starts with the header of the [PROXY protocol](#before-http-the-proxy-protocol-and-the-links-of-a-connection), versions 1 and 2, which names the client |
+| `bool logBytes` | `false` | Each read and write of a connection written in the log at the level of debugging, after TLS |
+| `List<IConnectionMiddleware*> links` | empty | The [links of each connection](#before-http-the-proxy-protocol-and-the-links-of-a-connection), in the order they run |
+
+| Signature | What it does |
+|---|---|
+| `void use(ref this, IConnectionMiddleware* link)` | Adds a link after those added before it |
 
 ## HTTPS
 
@@ -334,6 +341,70 @@ Each bound against what an attacker sends ends the connection with `ENHANCE_YOUR
 When the server stops it sends a `GOAWAY` that takes no new stream and a `PING` behind it, then, once the `PING`
 comes back or a second has passed, a `GOAWAY` that names the last stream it answers; the streams up to it are
 answered within `shutdownTimeout`. A connection with no stream open is closed after `idleTimeout`.
+
+## Before HTTP: the PROXY protocol and the links of a connection
+
+A server behind a balancer of TCP (AWS's network balancer, HAProxy, nginx's `stream`) sees the balancer as its
+client. With `proxyProtocol` the balancer writes, before anything else, a header that names the client, and
+`ctx.connection.remote()` gives it: version 1, a line of text (`PROXY TCP4 203.0.113.7 10.0.0.1 40000 443`), or
+version 2, of bytes. Turn it on only on a listener that nothing but the balancer reaches, since anyone who reaches it
+could say they are anyone. A connection without a header, or with one that does not read, is closed with no answer,
+and so is one whose header does not end within `headTimeout`. `LOCAL`, the balancer's own check of health,
+`UNKNOWN`, and a family other than TCP over IPv4 or IPv6 keep the addresses of the socket; what version 2 carries
+after the addresses (its TLVs) is passed over. The header comes before TLS, as balancers send it.
+
+A link of a connection runs once for each connection, never for each request, as Kestrel's middleware of a
+connection: it is given the connection and the rest of the chain, and the connection is served when it awaits the
+rest, which returns when the connection ends. A link that returns without the rest refuses the connection, which
+closes with no answer and costs no handshake of TLS:
+
+```sg nocheck
+struct OnlyInside : IConnectionMiddleware {
+    public async Result<void, IoError> invokeAsync(read this, ref ConnectionContext conn, read ConnectionNext next) {
+        var remote = conn.remote()
+        if remote is null || !remote.host().startsWith("10.") {
+            return Ok()
+        }
+        return await next.runAsync(ref conn)
+    }
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Hello {})
+    var options = ListenOptions { proxyProtocol = true }
+    options.use(new OnlyInside {})
+    try server.listen(":8080", options)
+    return await server.runAsync(CancellationToken.None)
+}
+```
+
+The order on a connection is the PROXY header, the links in the order `use` added them, TLS, the log of the bytes,
+and HTTP. A link is one value for every connection of its listener, lent `read`: what it keeps between connections
+is `atomic` or `locked`. An error it gives back is written in the log, and the connection closes. With `logBytes`
+each read and write of a connection is a line of the log at the level of debugging, as text when it is UTF-8 and in
+hex when it is not, after TLS, so that what a client really sent is seen: with its passwords and cookies, so for
+development only.
+
+## `IConnectionMiddleware`
+
+`public interface IConnectionMiddleware : ISendable { async Result<void, IoError> invokeAsync(read this, ref
+ConnectionContext conn, read ConnectionNext next) }`: a link of the chain of a connection.
+
+## `ConnectionContext`
+
+| Signature | What it does |
+|---|---|
+| `long id(read this)` | The number of the connection, the one `ctx.connection.id()` gives its requests |
+| `read string listener(read this)` | The listener's name |
+| `SocketAddress? remote(read this)`, `SocketAddress? local(read this)` | The addresses of the client and of the server, as the PROXY header gave them or as the socket has them; `null` for a connection of a socket of the machine or of `serveConnectionAsync` |
+| `CancellationToken aborted` | A field: cancelled when the connection closes, its client gone, `abort` called or the stop's time run out |
+| `void abort(ref this)` | Closes the connection; its requests being served see `ctx.aborted` cancelled |
+
+## `ConnectionNext`
+
+| Signature | What it does |
+|---|---|
+| `async Result<void, IoError> runAsync(read this, ref ConnectionContext conn)` | Runs the next link, or serves the connection after the last; returns when the connection ends |
 
 ## `IHttpApplication`
 
@@ -693,8 +764,8 @@ async Result<void, IoError> serve(CancellationToken token) {
 | Signature | What it does |
 |---|---|
 | `long id(read this)` | The number of the connection, from 1, in the order the server took them |
-| `read string listener(read this)` | The listener's name; empty for `serveConnectionAsync` |
-| `SocketAddress? remote(read this)`, `SocketAddress? local(read this)` | The addresses of the client and of the server, for TCP; `null` otherwise |
+| `read string listener(read this)` | The listener's name; for `serveConnectionAsync` the name its options give, empty by default |
+| `SocketAddress? remote(read this)`, `SocketAddress? local(read this)` | The addresses of the client and of the server, for TCP, as the [PROXY header](#before-http-the-proxy-protocol-and-the-links-of-a-connection) gave them on a listener that reads it; `null` otherwise |
 | `read TlsInfo? tls(read this)` | What TLS agreed on, over [HTTPS](#https): its [`version()`, `cipher()`, `protocol()` and `serverName()`](./tls.md#the-servers-side); `null` over HTTP |
 
 ## `HttpServerCounters`

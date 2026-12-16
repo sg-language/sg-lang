@@ -1,0 +1,239 @@
+// The links of a connection (choices 3583, 3636, 3637 and 3646): each is given the connection and
+// the rest of the chain, runs once for each connection in the order `use` added them, and sees the
+// connection end when `next` returns. A link refuses a connection by returning without `next`; one
+// that calls `abort` first has nothing served; one that gives an error has it written in the log,
+// and the connection closes. `serveConnectionAsync` serves a stream of the program's own as a
+// listener with the same options serves one, links and name and the log of the bytes, which writes
+// each read and write at the level of debugging. A listener runs its links for each connection it
+// takes, and a listener without links serves as it did.
+
+struct Echo : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var text = $"connection on `{ctx.connection.listener()}`".toString()
+        return await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+    }
+}
+
+struct Tag : IConnectionMiddleware {
+    string tag
+
+    public async Result<void, IoError> invokeAsync(read this, ref ConnectionContext conn, read ConnectionNext next) {
+        print($"{this.tag}: before, on `{conn.listener()}`, an address {conn.remote() is not null}, closed {conn.aborted.isCancelled()}")
+        var result = await next.runAsync(ref conn)
+        print($"{this.tag}: after")
+        return result
+    }
+}
+
+struct Refuse : IConnectionMiddleware {
+    public async Result<void, IoError> invokeAsync(read this, ref ConnectionContext conn, read ConnectionNext next) {
+        print("refuse: not served")
+        return Ok()
+    }
+}
+
+struct AbortFirst : IConnectionMiddleware {
+    public async Result<void, IoError> invokeAsync(read this, ref ConnectionContext conn, read ConnectionNext next) {
+        conn.abort()
+        print($"abort: closed {conn.aborted.isCancelled()}")
+        return await next.runAsync(ref conn)
+    }
+}
+
+struct Fail : IConnectionMiddleware {
+    public async Result<void, IoError> invokeAsync(read this, ref ConnectionContext conn, read ConnectionNext next) {
+        return Error(IoError.PermissionDenied)
+    }
+}
+
+struct Counted {
+    atomic long connections
+    atomic long ended
+}
+
+// Counts the connections of a listener, and those that ended.
+struct Count : IConnectionMiddleware {
+    shared Counted counted
+
+    public async Result<void, IoError> invokeAsync(read this, ref ConnectionContext conn, read ConnectionNext next) {
+        _ = this.counted.connections.fetchAdd(1)
+        var result = await next.runAsync(ref conn)
+        _ = this.counted.ended.fetchAdd(1)
+        return result
+    }
+}
+
+// A connection in memory: its input the requests, and what the server wrote shown when it ends.
+struct Memory : IStream, IDisposable {
+    List<byte> input
+    nint at
+    List<byte> output
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = buffer.length().min(this.input.length() - this.at)
+        buffer[0..count].copyFrom(this.input[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        this.output.addAll(bytes)
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return this.writeBytes(bytes)
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            this.output.addAll(piece)
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return this.writePieces(pieces)
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    void dispose(ref this) {
+        var text = string.fromUtf8(this.output[..]) ?? "?"
+        if text.length() == 0 {
+            print("  nothing was written")
+            return
+        }
+        print($"  {text[..text.indexOf('\r') ?? text.length()]}, {text[(text.indexOf("\r\n\r\n") ?? 0) + 4..]}")
+    }
+}
+
+const string Get = "GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n"
+
+Memory memory() {
+    var input = List<byte>()
+    input.addAll(Get.asBytes())
+    return Memory { input = input, at = 0, output = List<byte>() }
+}
+
+async Result<string, IoError> ask(int port) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync(Get.asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    var text = string.fromUtf8(all[..]) ?? "?"
+    return Ok($"{text[..text.indexOf('\r') ?? text.length()]}, {text[(text.indexOf("\r\n\r\n") ?? 0) + 4..]}".toString())
+}
+
+async void clients(int counted, int bare, CancellationSource stop) {
+    match await talk(counted, bare) {
+        Ok() => {}
+        Error(e) => print($"the client failed: {e}")
+    }
+    stop.cancel()
+}
+
+async Result<void, IoError> talk(int counted, int bare) {
+    for _ in 0..3 {
+        print($"a listener with a link: {try await ask(counted)}")
+    }
+    print($"a listener without: {try await ask(bare)}")
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Echo {}, HttpServerOptions { stopOnSignals = false })
+
+    print("two links:")
+    var options = ListenOptions { name = "memory" }
+    options.use(new Tag { tag = "first" })
+    options.use(new Tag { tag = "second" })
+    await server.serveConnectionAsync(memory(), options)
+
+    print("a link that refuses:")
+    var refusing = ListenOptions {}
+    refusing.use(new Tag { tag = "outer" })
+    refusing.use(new Refuse {})
+    await server.serveConnectionAsync(memory(), refusing)
+
+    print("a link that aborts:")
+    var aborting = ListenOptions {}
+    aborting.use(new AbortFirst {})
+    await server.serveConnectionAsync(memory(), aborting)
+
+    print("a link that fails:")
+    var failing = ListenOptions {}
+    failing.use(new Fail {})
+    await server.serveConnectionAsync(memory(), failing)
+
+    print("the log of the bytes:")
+    var dir = try await Directory.createTempAsync()
+    var log = $"{dir}/bytes.log".toString()
+    try await Log.toFileAsync(log)
+    Log.setLevel(LogLevel.Debug)
+    await server.serveConnectionAsync(memory(), ListenOptions { logBytes = true })
+    Log.setLevel(LogLevel.Info)
+    Log.toStandardError()
+    var written = try await File.readTextAsync(log)
+    for line in written.split("\n") {
+        if line.length() == 0 {
+            continue
+        }
+        // The time at the start and the date of the answer change from run to run.
+        var shown = line[(line.indexOf("DEBUG") ?? 0)..].clone()
+        var date = shown.indexOf("date: ")
+        if date is not null {
+            shown = $"{shown[..date]}date: <date>{shown[(shown[date..].indexOf("\\r") ?? 0) + date..]}".toString()
+        }
+        print($"  {shown}")
+    }
+    try await Directory.deleteAllAsync(dir)
+
+    var counts = new shared Counted { connections = atomic 0, ended = atomic 0 }
+    var listening = ListenOptions { name = "front" }
+    listening.use(new Count { counted = share counts })
+    try server.listen("127.0.0.1:0", listening)
+    try server.listen("127.0.0.1:0")
+    var ports = server.ports()
+    var stop = CancellationSource()
+    var token = stop.token()
+    var asking = clients(ports[0], ports[1], stop)
+    try await server.runAsync(token)
+    await asking
+    print($"the link counted {counts.connections.load()} connections, {counts.ended.load()} ended")
+    print("stopped")
+    return Ok()
+}

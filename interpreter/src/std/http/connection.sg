@@ -1,0 +1,492 @@
+// What a server does with a connection before HTTP and around it (part 5, proposals 7 and 8,
+// choices 3583 and 3635 to 3638), as Kestrel's middleware of a connection: the header of the PROXY
+// protocol, read on a listener whose options turn it on; a chain of links, each given the connection
+// and the rest, run once for each connection and never for each request; and a log of the bytes.
+//
+//     struct OnlyInside : IConnectionMiddleware {
+//         public async Result<void, IoError> invokeAsync(read this, ref ConnectionContext conn, read ConnectionNext next) {
+//             if !isInside(conn.remote()) {
+//                 conn.abort()
+//                 return Ok()
+//             }
+//             return await next.runAsync(ref conn)
+//         }
+//     }
+//
+//     var options = ListenOptions { proxyProtocol = true }
+//     options.use(new OnlyInside {})
+//     try server.listen(":8080", options)
+//
+// The order on a connection: the PROXY header, the links in the order `use` added them, TLS, the
+// log of the bytes, HTTP. A link sees the client's address the PROXY header gave, and a connection it
+// refuses costs no handshake.
+
+// ---- the links
+
+// A link of the chain of a connection: it looks at the connection, refuses it by returning without
+// awaiting `next`, or awaits `next`, which serves the connection and returns when it ends. One value
+// for every connection of its listener, lent `read`: what it keeps between connections is `atomic` or
+// `locked`. An error it gives back is written in the log, and the connection closes.
+public interface IConnectionMiddleware : ISendable {
+    async Result<void, IoError> invokeAsync(read this, ref ConnectionContext conn, read ConnectionNext next)
+}
+
+// A connection as its links see it: its number, its listener, the addresses of both ends (the
+// client's as the PROXY header gave it), and a token cancelled when it closes.
+public struct ConnectionContext {
+    HttpConnectionInfo info
+    // The connection, until the server takes it to serve it.
+    HttpStream? stream
+    CancellationSource source
+    // Cancelled when the connection closes: its client went, `abort` was called, or the server's time
+    // to stop ran out.
+    public CancellationToken aborted
+
+    // The number of the connection, from 1, in the order the server took them; the number
+    // `ctx.connection.id()` gives its requests.
+    public long id(read this) {
+        return this.info.number
+    }
+
+    // The name of the listener, as `ListenOptions.name` gave it.
+    public read string listener(read this) from this {
+        return this.info.name
+    }
+
+    // The address of the client: the one the PROXY header said, or the socket's, for TCP; `null`
+    // otherwise.
+    public SocketAddress? remote(read this) {
+        return this.info.remoteAt
+    }
+
+    // The address the client reached, as the PROXY header said it or as the socket has it.
+    public SocketAddress? local(read this) {
+        return this.info.localAt
+    }
+
+    // Closes the connection: a link that refuses it, or one that cuts it while it is served. The
+    // requests it has being served see `ctx.aborted` cancelled.
+    public void abort(ref this) {
+        this.source.cancel()
+    }
+}
+
+// The rest of the chain of a connection, lent to a link for the time of its call.
+public struct ConnectionNext<from chain> {
+    read List<IConnectionMiddleware*> links
+    nint at
+    read IConnectionRest rest
+
+    // Runs the next link, or serves the connection after the last; returns when the connection ends.
+    public async Result<void, IoError> runAsync(read this, ref ConnectionContext conn) {
+        var link = this.links.get(this.at)
+        if link is null {
+            return await this.rest.runAsync(ref conn)
+        }
+        var next = ConnectionNext { links = this.links, at = this.at + 1, rest = this.rest }
+        return await link.invokeAsync(ref conn, next)
+    }
+}
+
+// What a chain ends in: the server's serving of the connection.
+interface IConnectionRest {
+    async Result<void, IoError> runAsync(read this, ref ConnectionContext conn)
+}
+
+// ---- what a listener does with a connection
+
+// What the options of a listener say of its connections, shared by them.
+struct HttpListenSetup {
+    string name
+    // The options of TLS of a listener of HTTPS.
+    shared TlsServerOptions? tls
+    HttpProtocols protocols
+    bool proxy
+    bool logBytes
+    List<IConnectionMiddleware*> links
+
+    // Whether a connection is served as it is taken, with nothing before HTTP but TLS.
+    bool plain(read this) {
+        return !this.proxy && !this.logBytes && this.links.length() == 0
+    }
+}
+
+// The setup of a listener at `place` from its options; `InvalidInput` for options of TLS with no
+// certificate, no version of HTTP, or a protocol of HTTP that `protocols` leaves out.
+Result<shared HttpListenSetup, IoError> httpSetupOf(ListenOptions options, read string place) {
+    var protocols = httpProtocolsOf(options)
+    var tls = try httpTlsOf(options.tls, protocols)
+    var name = options.name
+    if name.length() == 0 {
+        name = place.clone()
+    }
+    return Ok(new shared HttpListenSetup { name = name, tls = tls, protocols = protocols, proxy = options.proxyProtocol, logBytes = options.logBytes, links = options.links })
+}
+
+// Serves a connection whose listener reads a PROXY header, runs links or logs bytes: the header
+// within the time of a head, then the chain. A connection without a header, or with one that does not
+// read, is closed.
+async void httpServeChained<A>(shared HttpServerCore<A> core, HttpStream stream, shared HttpListenSetup setup, HttpConnectionInfo info, HttpSlot<A>? slot, CancellationSource aborted) where A : IHttpApplication {
+    await System.yieldAsync()
+    var given = stream
+    if setup.proxy {
+        var limit = CancellationSource.linked(aborted.token())
+        if core.options.connection.headTimeout > 0 {
+            limit.cancelAfter(core.options.connection.headTimeout)
+        }
+        match await httpReadProxy(ref given, limit.token()) {
+            Read(header) => {
+                if header.remote is not null {
+                    info.remoteAt = header.remote
+                    info.localAt = header.local
+                }
+                given = HttpStream { inner = new HttpPrefixed { first = header.after, at = 0, inner = given } }
+            }
+            Refused => {
+                _ = await given.closeAsync()
+                _ = slot
+                return
+            }
+        }
+    }
+    var token = aborted.token()
+    var conn = ConnectionContext { info = info, stream = given, source = aborted, aborted = token }
+    var rest = HttpRest { core = share core, setup = share setup }
+    var next = ConnectionNext { links = setup.links, at = 0, rest = rest }
+    if await next.runAsync(ref conn) is Error(e) {
+        Log.error($"HttpServer: a link of connection {conn.info.number} gave an error: {e}".toString())
+    }
+    // A connection a link refused, or that the chain did not reach the end of.
+    var left = conn.stream.take()
+    if left is not null {
+        _ = await left.closeAsync()
+    }
+    _ = slot
+}
+
+// The end of the chain: TLS on a listener of HTTPS, the log of the bytes, then HTTP.
+struct HttpRest<A> : IConnectionRest where A : IHttpApplication {
+    shared HttpServerCore<A> core
+    shared HttpListenSetup setup
+
+    async Result<void, IoError> runAsync(read this, ref ConnectionContext conn) {
+        var stream = conn.stream.take() ?? return Ok()
+        if conn.source.token().isCancelled() {
+            _ = await stream.closeAsync()
+            return Ok()
+        }
+        var info = HttpConnectionInfo { number = conn.info.number, name = conn.info.name.clone(), remoteAt = conn.info.remoteAt, localAt = conn.info.localAt, secured = null }
+        // Cancelled with the connection's, and by HTTP when it closes the connection itself.
+        var serving = CancellationSource.linked(conn.source.token())
+        match read this.setup.tls {
+            null => {
+                if this.setup.logBytes {
+                    stream = HttpStream { inner = new HttpLoggedStream { inner = stream, number = info.number } }
+                }
+                await httpServePlain(share this.core, stream, this.setup.protocols, info, serving)
+            }
+            var tls => await httpSecure(share this.core, stream, share tls, info, serving, this.setup.logBytes)
+        }
+        return Ok()
+    }
+}
+
+// ---- the PROXY protocol
+
+// What a PROXY header said: the addresses of both ends, `null` when it named none (`LOCAL`,
+// `UNKNOWN`, a family other than TCP over IPv4 or IPv6), and the bytes read after it.
+struct HttpProxyHeader {
+    SocketAddress? remote
+    SocketAddress? local
+    List<byte> after
+}
+
+union HttpProxyRead {
+    Read(HttpProxyHeader header)
+    Refused
+}
+
+// What the bytes at the start of a connection are, as far as they go.
+union HttpProxyFound {
+    // Not yet a whole header, and nothing yet that is not one.
+    More
+    // Not a header of either version.
+    Bad
+    // A header of `length` bytes.
+    Header(nint length, SocketAddress? remote, SocketAddress? local)
+}
+
+// The 12 bytes a header of version 2 starts with.
+const string HttpProxySignature = "\r\n\r\n\u{0}\r\nQUIT\n"
+
+// The longest header of version 1, its line break included.
+const nint HttpProxyLineMost = 107
+
+// Reads the PROXY header at the start of a connection, versions 1 and 2, until `token` is cancelled;
+// what follows it in the reads is kept for HTTP.
+async HttpProxyRead httpReadProxy(ref HttpStream stream, read CancellationToken token) {
+    var got = List<byte>()
+    var buffer = byte[512](0)
+    while true {
+        match httpProxyParse(got[..]) {
+            More => {}
+            Bad => return HttpProxyRead.Refused
+            Header(length, remote, local) => {
+                var after = List<byte>()
+                after.addAll(got[length..])
+                return HttpProxyRead.Read(HttpProxyHeader { remote = remote, local = local, after = after })
+            }
+        }
+        nint n = 0
+        match await stream.readBytesAsync(ref buffer[..], token) {
+            Ok(count) => n = count
+            Error(_) => {}
+        }
+        if n == 0 {
+            return HttpProxyRead.Refused
+        }
+        got.addAll(buffer[..n])
+    }
+}
+
+// Reads a PROXY header from the bytes a connection began with: version 1, a line of text, or
+// version 2, of bytes (HAProxy's description of the protocol, 2020).
+HttpProxyFound httpProxyParse(read byte[] got) {
+    var signature = HttpProxySignature.asBytes()
+    nint seen = got.length().min(signature.length())
+    if got[..seen] == signature[..seen] {
+        return httpProxyParseV2(got)
+    }
+    var start = "PROXY ".asBytes()
+    seen = got.length().min(start.length())
+    if got[..seen] != start[..seen] {
+        return HttpProxyFound.Bad
+    }
+    return httpProxyParseV1(got)
+}
+
+// `PROXY TCP4 1.2.3.4 5.6.7.8 1111 2222\r\n`, `PROXY TCP6 ...`, or `PROXY UNKNOWN ...\r\n`, whose
+// addresses are not read.
+HttpProxyFound httpProxyParseV1(read byte[] got) {
+    nint end = -1
+    for i in 0..got.length() {
+        if got[i] == '\n' {
+            end = i
+            break
+        }
+    }
+    if end < 0 {
+        return got.length() < HttpProxyLineMost ? HttpProxyFound.More : HttpProxyFound.Bad
+    }
+    if end + 1 > HttpProxyLineMost || end < 1 || got[end - 1] != '\r' {
+        return HttpProxyFound.Bad
+    }
+    var line = string.fromUtf8(got[6..end - 1]) ?? return HttpProxyFound.Bad
+    var words = List<string>()
+    for word in line.split(" ") {
+        words.add(word.clone())
+    }
+    if words.length() >= 1 && words[0] == "UNKNOWN" {
+        return HttpProxyFound.Header(end + 1, null, null)
+    }
+    if words.length() != 5 {
+        return HttpProxyFound.Bad
+    }
+    var v6 = false
+    if words[0] == "TCP6" {
+        v6 = true
+    } else if words[0] != "TCP4" {
+        return HttpProxyFound.Bad
+    }
+    var remote = httpProxyAddress(words[1], words[3], v6) ?? return HttpProxyFound.Bad
+    var local = httpProxyAddress(words[2], words[4], v6) ?? return HttpProxyFound.Bad
+    return HttpProxyFound.Header(end + 1, remote, local)
+}
+
+// An address of a header of version 1: a host of digits and dots for TCP4, of hex digits, colons
+// and dots for TCP6, with no zone, and a port of 1 to 5 digits up to 65535.
+SocketAddress? httpProxyAddress(read string host, read string port, bool v6) {
+    if host.length() == 0 || port.length() == 0 || port.length() > 5 {
+        return null
+    }
+    for c in host.asBytes() {
+        var digit = c >= '0' && c <= '9'
+        var hex = (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+        if !(digit || c == '.' || (v6 && (hex || c == ':'))) {
+            return null
+        }
+    }
+    for c in port.asBytes() {
+        if c < '0' || c > '9' {
+            return null
+        }
+    }
+    var number = int.parse(port) ?? return null
+    if number > 65535 {
+        return null
+    }
+    var text = v6 ? $"[{host}]:{number}".toString() : $"{host}:{number}".toString()
+    var address = SocketAddress.parse(text) ?? return null
+    if address.host().contains(":") != v6 {
+        return null
+    }
+    return address
+}
+
+// A header of version 2: the signature, the version and command, the family, the length of what
+// follows, the addresses, then TLVs, which are passed over.
+HttpProxyFound httpProxyParseV2(read byte[] got) {
+    if got.length() < 16 {
+        return HttpProxyFound.More
+    }
+    if got[12] >> 4 != 2 {
+        return HttpProxyFound.Bad
+    }
+    var command = got[12] & 0xf
+    if command > 1 {
+        return HttpProxyFound.Bad
+    }
+    nint length = 16 + (((nint)got[14] << 8) | got[15])
+    if got.length() < length {
+        return HttpProxyFound.More
+    }
+    var family = got[13] >> 4
+    var transport = got[13] & 0xf
+    if family > 3 || transport > 2 {
+        return HttpProxyFound.Bad
+    }
+    // The address block's length for each family.
+    nint need = 0
+    if family == 1 {
+        need = 12
+    } else if family == 2 {
+        need = 36
+    } else if family == 3 {
+        need = 216
+    }
+    if length - 16 < need {
+        return HttpProxyFound.Bad
+    }
+    // `LOCAL`: the balancer's own connection, a check of its health; the connection's addresses stay.
+    if command == 0 || transport != 1 || family == 0 || family == 3 {
+        return HttpProxyFound.Header(length, null, null)
+    }
+    var block = got[16..16 + need]
+    if family == 1 {
+        var remote = httpProxyV4(block[0..4], block[8..10]) ?? return HttpProxyFound.Bad
+        var local = httpProxyV4(block[4..8], block[10..12]) ?? return HttpProxyFound.Bad
+        return HttpProxyFound.Header(length, remote, local)
+    }
+    var remote = httpProxyV6(block[0..16], block[32..34]) ?? return HttpProxyFound.Bad
+    var local = httpProxyV6(block[16..32], block[34..36]) ?? return HttpProxyFound.Bad
+    return HttpProxyFound.Header(length, remote, local)
+}
+
+SocketAddress? httpProxyV4(read byte[] host, read byte[] port) {
+    var number = ((int)port[0] << 8) | port[1]
+    var text = $"{host[0]}.{host[1]}.{host[2]}.{host[3]}:{number}".toString()
+    var address = SocketAddress.parse(text) ?? return null
+    return address
+}
+
+SocketAddress? httpProxyV6(read byte[] host, read byte[] port) {
+    var number = ((int)port[0] << 8) | port[1]
+    var text = "["
+    for i in 0..8 {
+        if i > 0 {
+            text.write(":")
+        }
+        var group = ((int)host[2 * i] << 8) | host[2 * i + 1]
+        text.write($"{group:x}")
+    }
+    text.write($"]:{number}")
+    var address = SocketAddress.parse(text) ?? return null
+    return address
+}
+
+// ---- the log of the bytes
+
+// A connection whose reads and writes are written in the log at the level of debugging, as
+// Kestrel's `UseConnectionLogging`: what HTTP reads and writes, after TLS, so that what a client
+// really sent is seen. It writes passwords and cookies as they pass: a tool of development.
+struct HttpLoggedStream : IStream {
+    HttpStream inner
+    long number
+
+    void logged(read this, read string way, read byte[] bytes) {
+        Log.debug($"connection {this.number} {way} {bytes.length()} bytes: {httpBytesText(bytes)}".toString())
+    }
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        var n = try this.inner.readBytes(ref buffer)
+        this.logged("read", buffer[..n])
+        return Ok(n)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        this.logged("wrote", bytes)
+        return this.inner.writeBytes(bytes)
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return this.inner.flush()
+    }
+
+    public Result<void, IoError> close(this) {
+        return this.inner.close()
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        var n = try await this.inner.readBytesAsync(ref buffer, token)
+        this.logged("read", buffer[..n])
+        return Ok(n)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        this.logged("wrote", bytes)
+        return await this.inner.writeBytesAsync(bytes, token)
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return await this.inner.flushAsync(token)
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return await this.inner.closeAsync()
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            this.logged("wrote", piece)
+        }
+        return this.inner.writePieces(pieces)
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        for piece in pieces {
+            this.logged("wrote", piece)
+        }
+        return await this.inner.writePiecesAsync(pieces, token)
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return this.inner.closeSending()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return await this.inner.closeSendingAsync(token)
+    }
+}
+
+// Bytes as the log writes them: as text when they are UTF-8, the log escaping what is not seen
+// (`\r`, `\n`, `\u0000`); as hex digits after `0x` when they are not.
+string httpBytesText(read byte[] bytes) {
+    if string.fromUtf8(bytes) is Ok(text) {
+        return text.clone()
+    }
+    var hex = "0x"
+    for b in bytes {
+        hex.write($"{b:x2}")
+    }
+    return hex
+}

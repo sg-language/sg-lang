@@ -1,0 +1,156 @@
+// The PROXY protocol of `std.http`'s `HttpServer` fuzzed compiled (choices 3583, 3638 and 3646),
+// through a stream in memory that `serveConnectionAsync` serves as a listener with `proxyProtocol`
+// serves one: the input after its first byte is what a balancer and its client send, a header of
+// version 1 or 2 and the requests after it, until the input ends. A connection ends answered or
+// closed, never with a panic; the application sees both addresses or neither, each one that reads
+// back as itself. The first byte chooses how:
+//   bits 1-2   the most a read of the stream gives: all there is room for, 1, 7 or 64 bytes
+//   bit 3      HTTP/1.1 alone, or HTTP/2 beside it, told apart by the first bytes after the header
+//   bit 4      a link of the connection in front, which looks at the addresses the header gave
+
+extern {
+    void sgFuzzInput(raw byte target)
+}
+
+// The client's side of the connection: the input, a read giving `step` bytes at most, and an end
+// when it ends; writes are counted, and fail once they would pass `failAfter` bytes (-1: never).
+struct Given : IStream {
+    List<byte> input
+    nint at
+    nint step
+    nint written
+    nint failAfter
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = buffer.length().min(this.step).min(this.input.length() - this.at)
+        buffer[0..count].copyFrom(this.input[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        return this.wrote(bytes.length())
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return this.wrote(bytes.length())
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        nint count = 0
+        for piece in pieces {
+            count += piece.length()
+        }
+        return this.wrote(count)
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return this.writePieces(pieces)
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+
+    Result<void, IoError> wrote(ref this, nint count) {
+        if this.failAfter >= 0 && this.written + count > this.failAfter {
+            return Error(IoError.ConnectionReset)
+        }
+        this.written += count
+        return Ok()
+    }
+}
+
+struct Site : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var remote = ctx.connection.remote()
+        var local = ctx.connection.local()
+        if (remote is null) != (local is null) {
+            panic("one address of the two")
+        }
+        if remote is not null {
+            sameWhenRead(remote)
+        }
+        if local is not null {
+            sameWhenRead(local)
+        }
+        return await ctx.response.respondAsync(200, "text/plain", "seen".asBytes())
+    }
+}
+
+// An address the header gave reads back as itself.
+void sameWhenRead(SocketAddress address) {
+    var text = $"{address}".toString()
+    match SocketAddress.parse(text) {
+        Ok(again) => {
+            if again != address {
+                panic($"{text} reads back as {again}")
+            }
+        }
+        Error(_) => panic($"{text} does not read")
+    }
+}
+
+struct Look : IConnectionMiddleware {
+    public async Result<void, IoError> invokeAsync(read this, ref ConnectionContext conn, read ConnectionNext next) {
+        if (conn.remote() is null) != (conn.local() is null) {
+            panic("one address of the two, in a link")
+        }
+        return await next.runAsync(ref conn)
+    }
+}
+
+const nint[4] Steps = { 0, 1, 7, 64 }
+
+export int sgFuzz(nint length) {
+    if length == 0 {
+        return 0
+    }
+    var bytes = List<byte>.repeat(0, length)
+    unsafe sgFuzzInput(bytes.pointer())
+    var how = bytes[0]
+    var step = Steps[(nint)((how >> 1) & 3)]
+    if step == 0 {
+        step = length
+    }
+    var options = ListenOptions { proxyProtocol = true }
+    if (how & 8) != 0 {
+        options.protocols = HttpProtocols.Http1 | HttpProtocols.Http2
+    }
+    if (how & 16) != 0 {
+        options.use(new Look {})
+    }
+    var stream = Given { input = bytes, at = 1, step = step, written = 0, failAfter = -1 }
+    var connection = HttpOptions { headTimeout = 2000, idleTimeout = 2000 }
+    serve(stream, connection, options).wait()
+    return 0
+}
+
+async void serve(Given stream, HttpOptions connection, ListenOptions options) {
+    var server = HttpServer(Site {}, HttpServerOptions { connection = connection, stopOnSignals = false })
+    await server.serveConnectionAsync(stream, options)
+}

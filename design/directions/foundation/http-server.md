@@ -193,6 +193,15 @@ program.
    the log at the level of debugging, as Kestrel's `UseConnectionLogging`, to find what a client really sent.
    A filter of addresses and limits for each address are middleware of [`http-middleware.md`](http-middleware.md#in-front).
 
+   *Built on 16 December 2026, the fourth slice without its counts ([choices 3583 and 3635 to 3638,
+   3646](../../decisions/2026-12-16.md#the-first-slices-of-the-framework-and-the-server)):* a link is an
+   `IConnectionMiddleware` added by `ListenOptions.use`, and does not read bytes before HTTP: the PROXY header is
+   read by the server itself (3637); the log of the bytes is the option `logBytes`, not a link, since it wraps the
+   stream as TLS does, and logs after TLS (3636); `LOCAL`, the balancer's own check of health, is taken and keeps
+   the socket's addresses, the TLVs of version 2 are passed over, and the header is read within the time of a head
+   (3638). `serveConnectionAsync` takes `ListenOptions`, so a stream of the program's own is served as a
+   listener's is (3646). The rule is [Before HTTP, as built](../../rules/library.md#before-http-as-built).
+
 ## Limits
 
 9. **The limits, set again against those of the others.** In `HttpOptions` (each connection) and
@@ -425,7 +434,8 @@ generics as the language has them (an async method through a table, 2936 to 2942
    against the one on `HttpConnection`.
 2. **The memory of a connection:** no block while it waits, the pool in slabs that gives back.
 3. **The slowest answers,** in the runtime, on a machine of its own.
-4. **Middleware of a connection,** the PROXY protocol, the log of bytes, and the counts.
+4. **Middleware of a connection,** the PROXY protocol, the log of bytes, and the counts. *Built on 16 December
+   2026 without the counts, which come with the metrics.*
 5. **Several processes:** sockets handed down, systemd's too, the master, the reload.
 6. **Speed:** the headers found as the head is read, a file sent by the system.
 

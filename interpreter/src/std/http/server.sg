@@ -77,6 +77,25 @@ public struct ListenOptions {
     // ALPN, and HTTP/1.1 alone without it. Without TLS `Http2` alone speaks HTTP/2 to a client that
     // knows it does, and both tell a client of HTTP/2 by the first 24 bytes it sends.
     public HttpProtocols? protocols = null
+    // The PROXY protocol, versions 1 and 2 (choice 3638): each connection starts with the header a
+    // balancer in front of the server writes (AWS's network balancer, HAProxy, nginx), read within
+    // the time of a head, and `ctx.connection.remote()` is the client it names. Only for a listener
+    // that nothing but the balancer reaches: anyone else could say they are someone they are not. A
+    // connection without a header, or with one that does not read, is closed; `LOCAL`, the
+    // balancer's own check of health, and `UNKNOWN` keep the addresses of the socket.
+    public bool proxyProtocol = false
+    // Each read and write of a connection written in the log at the level of debugging, after TLS
+    // (choice 3636), as Kestrel's `UseConnectionLogging`; with passwords and cookies as they pass,
+    // so for development.
+    public bool logBytes = false
+    // The links of a connection, in the order they run; `use` adds one.
+    public List<IConnectionMiddleware*> links = List<IConnectionMiddleware*>()
+
+    // Adds a link to the chain each connection of the listener runs through, after the PROXY
+    // header and before TLS and HTTP.
+    public void use(ref this, IConnectionMiddleware* link) {
+        this.links.add(link)
+    }
 }
 
 // ---- the server
@@ -118,16 +137,11 @@ public struct HttpServer<A> where A : IHttpApplication {
     // the connections are taken once `runAsync` runs.
     // HTTPS options with no certificate are `InvalidInput`.
     public Result<void, IoError> listen(read this, read string address, ListenOptions options = ListenOptions {}) {
-        var protocols = httpProtocolsOf(options)
-        var tls = try httpTlsOf(options.tls, protocols)
+        var setup = try httpSetupOf(options, address)
         var listener = try TcpListener.bind(address)
-        var name = options.name
-        if name.length() == 0 {
-            name = address.clone()
-        }
         var port = listener.port()
         lock this.core.listeners as l {
-            l.tcp.add(HttpTcpListening { listener = listener, name = name, tls = tls, protocols = protocols })
+            l.tcp.add(HttpTcpListening { listener = listener, setup = setup })
             l.ports.add(port)
         }
         return Ok()
@@ -135,15 +149,10 @@ public struct HttpServer<A> where A : IHttpApplication {
 
     // Listens at a path of the machine, where it makes the file of the socket.
     public Result<void, IoError> listenUnix(read this, read string path, ListenOptions options = ListenOptions {}) {
-        var protocols = httpProtocolsOf(options)
-        var tls = try httpTlsOf(options.tls, protocols)
+        var setup = try httpSetupOf(options, path)
         var listener = try UnixListener.bind(path)
-        var name = options.name
-        if name.length() == 0 {
-            name = path.clone()
-        }
         lock this.core.listeners as l {
-            l.unix.add(HttpUnixListening { listener = listener, name = name, tls = tls, protocols = protocols })
+            l.unix.add(HttpUnixListening { listener = listener, setup = setup })
         }
         return Ok()
     }
@@ -242,13 +251,21 @@ public struct HttpServer<A> where A : IHttpApplication {
 
     // Serves a connection the program took itself, with the limits and the stop of the server's
     // own (proposal 5): a stream in memory, a socket of a kind SG does not have. Ends when the
-    // connection ends. `protocols` as a listener without TLS takes them.
-    public async void serveConnectionAsync<S>(read this, S stream, HttpProtocols protocols = HttpProtocols.Http1) where S : IStream {
-        var info = HttpConnectionInfo { number = this.core.ids.fetchAdd(1) + 1, name = "", remoteAt = null, localAt = null, secured = null }
+    // connection ends. It is served as a listener with `options` serves one (choice 3646): its name,
+    // TLS, its versions of HTTP, the PROXY header, its links and the log of its bytes; a panic for
+    // options of TLS a listener would refuse.
+    public async void serveConnectionAsync<S>(read this, S stream, ListenOptions options = ListenOptions {}) where S : IStream {
+        var setup = httpSetupOf(options, "") ?? panic("serveConnectionAsync: options of TLS with no certificate, no version of HTTP, or a protocol of HTTP that `protocols` leaves out")
+        var info = HttpConnectionInfo { number = this.core.ids.fetchAdd(1) + 1, name = setup.name.clone(), remoteAt = null, localAt = null, secured = null }
         // A stream SG does not know tells that its client went only by a read or a write that
         // fails (choice 3433).
         var aborted = CancellationSource.linked(this.core.cut.token())
-        await httpServePlain(share this.core, HttpStream { inner = new stream }, protocols, info, aborted)
+        if setup.plain() && setup.tls is null {
+            await httpServePlain(share this.core, HttpStream { inner = new stream }, setup.protocols, info, aborted)
+            return
+        }
+        HttpSlot<A>? none = null
+        await httpServeChained(share this.core, HttpStream { inner = new stream }, share setup, info, none, aborted)
     }
 }
 
@@ -291,17 +308,12 @@ struct HttpListeners {
 
 struct HttpTcpListening {
     TcpListener listener
-    string name
-    // The options of TLS of a listener of HTTPS.
-    shared TlsServerOptions? tls
-    HttpProtocols protocols
+    shared HttpListenSetup setup
 }
 
 struct HttpUnixListening {
     UnixListener listener
-    string name
-    shared TlsServerOptions? tls
-    HttpProtocols protocols
+    shared HttpListenSetup setup
 }
 
 // The versions of HTTP a listener speaks: both over TLS, HTTP/1.1 without it, unless the options
@@ -377,11 +389,15 @@ async void httpTakeTcpUntil<A>(shared HttpServerCore<A> core, HttpTcpListening a
                 var slot = HttpSlot { core = share core }
                 var remote = stream.remoteAddress()
                 if remote is Ok(address) {
-                    var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.name.clone(), remoteAt = address, localAt = stream.localAddress(), secured = null }
+                    var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.setup.name.clone(), remoteAt = address, localAt = stream.localAddress(), secured = null }
                     var aborted = CancellationSource.linked(core.cut.token())
                     System.hangUpCancels(stream, aborted)
-                    match read at.tls {
-                        null => connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, at.protocols, info, slot, aborted))
+                    if !at.setup.plain() {
+                        connections.add(httpServeChained(share core, HttpStream { inner = new stream }, share at.setup, info, slot, aborted))
+                        continue
+                    }
+                    match read at.setup.tls {
+                        null => connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, at.setup.protocols, info, slot, aborted))
                         var tls => connections.add(httpServeSecured(share core, stream, share tls, info, slot, aborted))
                     }
                 }
@@ -409,11 +425,15 @@ async void httpTakeUnixUntil<A>(shared HttpServerCore<A> core, HttpUnixListening
                     continue
                 }
                 var slot = HttpSlot { core = share core }
-                var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.name.clone(), remoteAt = null, localAt = null, secured = null }
+                var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.setup.name.clone(), remoteAt = null, localAt = null, secured = null }
                 var aborted = CancellationSource.linked(core.cut.token())
                 System.unixHangUpCancels(stream, aborted)
-                match read at.tls {
-                    null => connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, at.protocols, info, slot, aborted))
+                if !at.setup.plain() {
+                    connections.add(httpServeChained(share core, HttpStream { inner = new stream }, share at.setup, info, slot, aborted))
+                    continue
+                }
+                match read at.setup.tls {
+                    null => connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, at.setup.protocols, info, slot, aborted))
                     var tls => connections.add(httpServeSecured(share core, stream, share tls, info, slot, aborted))
                 }
             }
@@ -494,21 +514,30 @@ async void httpServePlain<A>(shared HttpServerCore<A> core, HttpStream stream, H
 // handshake that fails closes the connection.
 async void httpServeSecured<A, S>(shared HttpServerCore<A> core, S stream, shared TlsServerOptions options, HttpConnectionInfo info, HttpSlot<A> slot, CancellationSource aborted) where A : IHttpApplication where S : IStream {
     await System.yieldAsync()
+    await httpSecure(share core, stream, share options, info, aborted, false)
+    _ = slot
+}
+
+// The handshake of TLS, then the requests over it, their bytes logged when `logBytes`.
+async void httpSecure<A, S>(shared HttpServerCore<A> core, S stream, shared TlsServerOptions options, HttpConnectionInfo info, CancellationSource aborted, bool logBytes) where A : IHttpApplication where S : IStream {
     var limit = CancellationSource.linked(aborted.token())
     limit.cancelAfter(HttpHandshakeMilliseconds)
     match await TlsStream.acceptAsync(stream, options, limit.token()) {
         Ok(tls) => {
             info.secured = tls.info()
             var h2 = (tls.protocol() ?? "") == "h2"
+            var secured = HttpStream { inner = new tls }
+            if logBytes {
+                secured = HttpStream { inner = new HttpLoggedStream { inner = secured, number = info.number } }
+            }
             if h2 {
-                await http2Serve(share core, HttpStream { inner = new tls }, info, aborted, false)
+                await http2Serve(share core, secured, info, aborted, false)
             } else {
-                await httpServe(share core, HttpStream { inner = new tls }, info, aborted, false)
+                await httpServe(share core, secured, info, aborted, false)
             }
         }
         Error(_) => {}
     }
-    _ = slot
 }
 
 // The time a handshake of TLS may take, as Kestrel's.
