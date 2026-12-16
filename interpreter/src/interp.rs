@@ -8187,7 +8187,8 @@ impl<'a, 'e> Interp<'a, 'e> {
         let ExprKind::Await(inner) = &expr.kind else { unreachable!() };
         // `await f(x)` of a `read async Func` runs the lambda or the function it was lent here,
         // on the fiber of the task that awaits it (choice 3042).
-        if let ExprKind::Call { callee: Callee::Value { .. }, .. } = &inner.kind {
+        // So does one through an `async Func` value, a variable's or a field's (choice 3612).
+        if let ExprKind::Call { callee: Callee::Value { .. }, .. } | ExprKind::Method { callee: Callee::FieldValue(_, true), .. } = &inner.kind {
             return self.expr(inner, frame);
         }
         if let ExprKind::Call { name, args, callee: Callee::Plain, .. } = &inner.kind {
@@ -8348,7 +8349,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             }
             Callee::Method { owner, this, whole } => self.method_call(expr, recv, Some(owner), name, *this, *whole, args, frame, false),
             Callee::Interface { this, .. } => self.method_call(expr, recv, None, name, *this, false, args, frame, false),
-            Callee::FieldValue(index) => {
+            Callee::FieldValue(index, _) => {
                 let Value::Struct(_, fields) = owned(self.place(recv, frame)?.borrow().clone()) else {
                     unreachable!("the checker only lets a field of a struct be called")
                 };

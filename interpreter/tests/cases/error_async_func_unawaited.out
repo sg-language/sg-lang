@@ -1,0 +1,6 @@
+error: `h` is an `async Func`, which is awaited where it is called
+  a task is started from a function named where the call is written; the frame of the function behind a value is known only while the program runs
+  --> error_async_func_unawaited.sg:9:16
+ 9 |     var task = h(4)
+   |                ^^^^
+  hint: `await h(4)` runs it here; to keep a task of it, start a function that awaits it: `async int runAwaited(async Func<int, int> f, int arg) { return await f(arg) }`, then `var task = runAwaited(h, 4)`

@@ -1,0 +1,5 @@
+error: `count` is a method of `Shop`, and a method bound to a value is not a function value
+  --> error_async_func_method.sg:13:30
+ 13 |     async Func<int, int> h = shop.count
+    |                              ^^^^^^^^^^
+  hint: a function at the top level that calls it is one: `async int shopCount(read Shop shop, int extra) { return await shop.count(extra) }`

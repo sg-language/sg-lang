@@ -994,10 +994,13 @@ pub enum Callee {
     /// is written (choice 2938).
     Interface { interface: String, slot: usize, this: This, is_async: bool, types: Vec<String> },
     /// A call through a function value kept in a variable: `test(order)`. `is_async`: through
-    /// a `read async Func`, awaited where it is called (choice 3039).
-    Value { is_async: bool },
-    /// A call through a function value kept in a field: `this.test(order)`; the field's position.
-    FieldValue(usize),
+    /// an `async Func`, awaited where it is called. `lent`: through a `read async Func`
+    /// parameter, which may hold a lambda and is compiled as a copy for what it is lent (choice
+    /// 3039); otherwise through a value of the program, awaited through its record (choice 3607).
+    Value { is_async: bool, lent: bool },
+    /// A call through a function value kept in a field: `this.test(order)`; the field's position,
+    /// and whether it is an `async Func`, awaited through its record (choice 3607).
+    FieldValue(usize, bool),
     /// A call through a `CFunc` kept in a variable: a call of C, with what the function takes.
     CValue(Vec<Ty>),
     /// A call through a `CFunc` kept in a field: the field's position and what it takes.

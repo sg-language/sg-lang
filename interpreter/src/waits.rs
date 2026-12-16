@@ -48,6 +48,16 @@ enum Why {
     CallsValue(String),
 }
 
+/// How a function reached by a call through a value was given to it: to a `Func` that does
+/// not wait, lent to a `read async Func` (choice 3039), or kept as an `async Func` value of the
+/// program (choice 3604). A call through a value may run one given the way it is called.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Given {
+    Plain,
+    Lent,
+    Kept,
+}
+
 /// What one body does that matters here, in the order it is written.
 #[derive(Default)]
 struct Body {
@@ -63,8 +73,12 @@ struct Body {
     calls: Vec<(String, Span)>,
     /// Of those, the ones not written, with what calls them, for the message.
     unwritten: Vec<(String, Span, Site)>,
-    /// The calls through a function value: how many arguments, the return type, where.
-    values: Vec<(usize, Ty, Span, bool)>,
+    /// The calls through a function value: how many arguments, the return type, where, and
+    /// what kind of value it is.
+    values: Vec<(usize, Ty, Span, Given)>,
+    /// A function name lent to a `read async Func` just found, under its borrow: not counted
+    /// again as a value kept.
+    lent_ref: Option<Span>,
     /// Whether it calls C, which may call any `export` function back.
     calls_c: bool,
 }
@@ -93,7 +107,7 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
     // A lambda given to a method of the items (choice 3023) runs only where it is written, and
     // is looked at there.
     let own = bodies.len();
-    let mut lambdas: Vec<(String, &Block, usize, Ty, bool)> = Vec::new();
+    let mut lambdas: Vec<(String, &Block, usize, Ty, Given)> = Vec::new();
     let mut in_place: HashSet<usize> = HashSet::new();
     for body in bodies.iter().map(|(_, body)| *body).chain(prog.tests.iter().map(|test| &test.body)) {
         walk_block(
@@ -104,7 +118,8 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
                 }
                 if let (ExprKind::Lambda(lambda), Ty::Read(func)) = (&expr.kind, &expr.ty) {
                     if let Ty::Func(params, ret, waits) = &**func {
-                        lambdas.push((format!("{LAMBDA}{}", lambda.id), &lambda.body, params.len(), (**ret).clone(), *waits));
+                        let given = if *waits { Given::Lent } else { Given::Plain };
+                        lambdas.push((format!("{LAMBDA}{}", lambda.id), &lambda.body, params.len(), (**ret).clone(), given));
                     }
                 }
             },
@@ -112,7 +127,7 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
         );
     }
     lambdas.retain(|(name, ..)| !name.strip_prefix(LAMBDA).and_then(|id| id.parse().ok()).is_some_and(|id: usize| in_place.contains(&id)));
-    let mut taken: Vec<(String, usize, Ty, bool)> = Vec::new();
+    let mut taken: Vec<(String, usize, Ty, Given)> = Vec::new();
     for (name, body, params, ret, waits) in lambdas {
         taken.push((name.clone(), params, ret, waits));
         bodies.push((name, body));
@@ -177,7 +192,8 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
     }
     for test in &prog.tests {
         finder.begin();
-        walk_block(&test.body, &mut |expr| look(expr, &mut Body::default(), &mut taken, &mut finder), &mut |_| {});
+        let mut scan = Body::default();
+        walk_block(&test.body, &mut |expr| look(expr, &mut scan, &mut taken, &mut finder), &mut |_| {});
     }
 
     // Which functions wait: those that do it themselves, then those that call them, until
@@ -287,7 +303,7 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
 }
 
 /// Refuses what holds the thread in the body of an async function.
-fn held_in(body: &Block, holds: &HashMap<String, Why>, taken: &[(String, usize, Ty, bool)], exports: &[String], finder: &mut Finder) -> Res<()> {
+fn held_in(body: &Block, holds: &HashMap<String, Why>, taken: &[(String, usize, Ty, Given)], exports: &[String], finder: &mut Finder) -> Res<()> {
     let mut error: Option<Diag> = None;
     finder.begin();
     // The calls a `.name`, `[i]` or `[a..b]` follows: `await` takes all of what follows it, so
@@ -336,7 +352,7 @@ fn held_in(body: &Block, holds: &HashMap<String, Why>, taken: &[(String, usize, 
                 // A method of the items calls the function it is given (choice 3023).
                 _ if item_func(expr).is_some() => match item_func(expr).expect("tested") {
                     ItemFunc::Named(name, span) => call(name, span),
-                    ItemFunc::Value(count, ret, span) => value_target(taken, holds, count, &ret, false).map(|target| {
+                    ItemFunc::Value(count, ret, span) => value_target(taken, holds, count, &ret, Given::Plain).map(|target| {
                         let diag = Diag::error(span, format!("this function value could be {}, which holds the thread until it is done, and an async function does not hold its thread", could_be(&target)));
                         explained(diag, &target, holds).note(NO_HOLD).hint(RUN_APART)
                     }),
@@ -386,8 +402,8 @@ fn held_in(body: &Block, holds: &HashMap<String, Why>, taken: &[(String, usize, 
                     })
                 }
                 ExprKind::Call { name, name_span, callee: Callee::Plain, .. } => call(name, *name_span),
-                ExprKind::Call { args, name_span, callee: Callee::Value { .. } | Callee::FieldValue(_), .. }
-                | ExprKind::Method { args, name_span, callee: Callee::FieldValue(_), .. } => value_target(taken, holds, args.len(), &expr.ty, lent_async(expr)).map(|target| {
+                ExprKind::Call { args, name_span, callee: Callee::Value { .. } | Callee::FieldValue(..), .. }
+                | ExprKind::Method { args, name_span, callee: Callee::FieldValue(..), .. } => value_target(taken, holds, args.len(), &expr.ty, lent_async(expr)).map(|target| {
                     let diag = Diag::error(*name_span, format!("this function value could be {}, which holds the thread until it is done, and an async function does not hold its thread", could_be(&target)));
                     explained(diag, &target, holds).note(NO_HOLD).hint(RUN_APART)
                 }),
@@ -788,7 +804,7 @@ fn stream_name(expr: &Expr) -> Option<&str> {
 /// Refuses an async function that awaits itself, directly or through other async functions.
 /// An await of a `read async Func` may run any async function lent to one of its kind (choice
 /// 3041), whose frame would lie in the frame of the copy that awaits it.
-fn awaits_itself(start: &str, scans: &HashMap<&str, Body>, asyncs: &std::collections::HashSet<&str>, taken: &[(String, usize, Ty, bool)]) -> Res<()> {
+fn awaits_itself(start: &str, scans: &HashMap<&str, Body>, asyncs: &std::collections::HashSet<&str>, taken: &[(String, usize, Ty, Given)]) -> Res<()> {
     // Breadth first, with the way back to `start` for the message.
     let mut came_from: HashMap<&str, (&str, Span)> = HashMap::new();
     let mut queue: Vec<&str> = vec![start];
@@ -796,8 +812,8 @@ fn awaits_itself(start: &str, scans: &HashMap<&str, Body>, asyncs: &std::collect
     while at < queue.len() {
         let name = queue[at];
         at += 1;
-        let lent = scans[name].values.iter().filter(|(.., lent)| *lent).flat_map(|(count, ret, span, _)| {
-            taken.iter().filter(move |(_, params, returns, given)| *given && params == count && returns == ret).map(move |(target, ..)| (target, span))
+        let lent = scans[name].values.iter().filter(|(.., given)| *given == Given::Lent).flat_map(|(count, ret, span, _)| {
+            taken.iter().filter(move |(_, params, returns, given)| *given == Given::Lent && params == count && returns == ret).map(move |(target, ..)| (target, span))
         });
         for (callee, span) in scans[name].awaits.iter().map(|(callee, span)| (callee, span)).chain(lent) {
             let Some(callee_name) = asyncs.get(callee.as_str()) else {
@@ -826,7 +842,7 @@ fn awaits_itself(start: &str, scans: &HashMap<&str, Body>, asyncs: &std::collect
                 };
                 // A function lent to a `read async Func` is awaited in the copy it is lent to;
                 // a lambda that starts it as a task gives it a task of its own instead.
-                let lent = chain.iter().any(|(name, span)| scans[name].values.iter().any(|(.., at, lent)| *lent && at == span));
+                let lent = chain.iter().any(|(name, span)| scans[name].values.iter().any(|(.., at, given)| *given == Given::Lent && at == span));
                 return Err(diag.note("an awaited call runs inside the task of its caller, so a task that holds itself would have no end").hint(match lent {
                     true => "lend a lambda that starts the function as a task of its own and awaits the task: `x => { var task = f(x); return await task }`",
                     false => "keep the call's task in a variable, which gives it a task of its own: `var task = f(x)`, then `await task`",
@@ -843,20 +859,25 @@ fn awaits_itself(start: &str, scans: &HashMap<&str, Body>, asyncs: &std::collect
 }
 
 /// A function a call through a value may run, among those whose address is taken and the
-/// lambdas: one of as many parameters and the same result, lent to a `read async Func` when the
-/// call is through one (`lent`, choice 3039) and to a function value of another kind when not.
-fn value_target(taken: &[(String, usize, Ty, bool)], waits: &HashMap<String, Why>, count: usize, ret: &Ty, lent: bool) -> Option<String> {
-    taken.iter().find(|(name, params, returns, given)| *params == count && returns == ret && *given == lent && waits.contains_key(name)).map(|(name, ..)| name.clone())
+/// lambdas: one of as many parameters and the same result, given the way the call is through
+/// (`how`): lent to a `read async Func` (choice 3039), kept as an `async Func` (choice 3610), or
+/// to a function value that does not wait.
+fn value_target(taken: &[(String, usize, Ty, Given)], waits: &HashMap<String, Why>, count: usize, ret: &Ty, how: Given) -> Option<String> {
+    taken.iter().find(|(name, params, returns, given)| *params == count && returns == ret && *given == how && waits.contains_key(name)).map(|(name, ..)| name.clone())
 }
 
-/// Whether a call through a value is one through a `read async Func`.
-fn lent_async(call: &Expr) -> bool {
-    matches!(call.kind, ExprKind::Call { callee: Callee::Value { is_async: true }, .. })
+/// What kind of value a call through a value is through.
+fn lent_async(call: &Expr) -> Given {
+    match &call.kind {
+        ExprKind::Call { callee: Callee::Value { is_async: true, lent: true }, .. } => Given::Lent,
+        ExprKind::Call { callee: Callee::Value { is_async: true, lent: false }, .. } | ExprKind::Method { callee: Callee::FieldValue(_, true), .. } => Given::Kept,
+        _ => Given::Plain,
+    }
 }
 
 /// Records what one expression does: a `wait`, a call, a call through a value, a function
 /// whose address is taken.
-fn look(expr: &Expr, scan: &mut Body, taken: &mut Vec<(String, usize, Ty, bool)>, finder: &mut Finder) {
+fn look(expr: &Expr, scan: &mut Body, taken: &mut Vec<(String, usize, Ty, Given)>, finder: &mut Finder) {
     for call in finder.calls(expr) {
         scan.calls.push((call.name.clone(), call.span));
         scan.unwritten.push((call.name, call.span, call.site));
@@ -897,16 +918,28 @@ fn look(expr: &Expr, scan: &mut Body, taken: &mut Vec<(String, usize, Ty, bool)>
             scan.calls.push((format!("{owner}.{name}"), *name_span))
         }
         ExprKind::Call { name, name_span, callee: Callee::Plain, .. } => scan.calls.push((name.clone(), *name_span)),
-        ExprKind::Call { args, name_span, callee: Callee::Value { .. } | Callee::FieldValue(_), .. }
-        | ExprKind::Method { args, name_span, callee: Callee::FieldValue(_), .. } => scan.values.push((args.len(), expr.ty.clone(), *name_span, lent_async(expr))),
+        ExprKind::Call { args, name_span, callee: Callee::Value { .. } | Callee::FieldValue(..), .. }
+        | ExprKind::Method { args, name_span, callee: Callee::FieldValue(..), .. } => scan.values.push((args.len(), expr.ty.clone(), *name_span, lent_async(expr))),
         // A method of the items calls the function it is given (choice 3023).
         _ if item_func(expr).is_some() => match item_func(expr).expect("tested") {
             ItemFunc::Named(name, span) => scan.calls.push((name.to_string(), span)),
-            ItemFunc::Value(count, ret, span) => scan.values.push((count, ret, span, false)),
+            ItemFunc::Value(count, ret, span) => scan.values.push((count, ret, span, Given::Plain)),
         },
+        // A function lent to a `read async Func` is borrowed where it is given; by value, an
+        // async function is kept (choice 3604).
+        ExprKind::Borrow { expr: inner, .. } if matches!((&inner.kind, &inner.ty), (ExprKind::FuncRef(_), Ty::Func(_, _, true))) => {
+            let (ExprKind::FuncRef(name), Ty::Func(params, ret, _)) = (&inner.kind, &inner.ty) else { unreachable!("matched above") };
+            taken.push((name.clone(), params.len(), (**ret).clone(), Given::Lent));
+            scan.lent_ref = Some(inner.span);
+        }
         ExprKind::FuncRef(name) => {
             if let Ty::Func(params, ret, waits) = &expr.ty {
-                taken.push((name.clone(), params.len(), (**ret).clone(), *waits));
+                let given = match waits {
+                    false => Given::Plain,
+                    true if scan.lent_ref.take() == Some(expr.span) => return,
+                    true => Given::Kept,
+                };
+                taken.push((name.clone(), params.len(), (**ret).clone(), given));
             }
         }
         _ => {}
@@ -1168,7 +1201,7 @@ pub(crate) fn walk_expr<'a>(expr: &'a Expr, each: &mut dyn FnMut(&'a Expr), lock
 }
 
 /// Finds every `lock` block in a body and refuses what waits inside it.
-fn locks_in(block: &Block, waits: &HashMap<String, Why>, taken: &[(String, usize, Ty, bool)], exports: &[String], finder: &mut Finder) -> Res<()> {
+fn locks_in(block: &Block, waits: &HashMap<String, Why>, taken: &[(String, usize, Ty, Given)], exports: &[String], finder: &mut Finder) -> Res<()> {
     let mut error = None;
     each_lock(block, &mut |stmt| {
         let StmtKind::Lock { when, body, .. } = &stmt.kind else { unreachable!("a `lock` statement") };
@@ -1249,7 +1282,7 @@ fn arms_in<'a>(expr: &'a Expr, arms: &mut Vec<&'a Block>) {
 }
 
 /// What waits inside the body of one `lock` block, as an error.
-fn inside(body: &Block, waits: &HashMap<String, Why>, taken: &[(String, usize, Ty, bool)], exports: &[String], finder: &mut Finder) -> Res<()> {
+fn inside(body: &Block, waits: &HashMap<String, Why>, taken: &[(String, usize, Ty, Given)], exports: &[String], finder: &mut Finder) -> Res<()> {
     let mut error: Option<Diag> = None;
     let mut nested = None;
     finder.begin();
@@ -1306,7 +1339,7 @@ fn inside(body: &Block, waits: &HashMap<String, Why>, taken: &[(String, usize, T
                 // A method of the items calls the function it is given (choice 3023).
                 _ if item_func(expr).is_some() => match item_func(expr).expect("tested") {
                     ItemFunc::Named(name, span) => called(name, span, waits),
-                    ItemFunc::Value(count, ret, span) => value_target(taken, waits, count, &ret, false).map(|target| {
+                    ItemFunc::Value(count, ret, span) => value_target(taken, waits, count, &ret, Given::Plain).map(|target| {
                         let diag = Diag::error(span, format!("this function value could be {}, which waits, and a `lock` block does not wait", could_be(&target)));
                         explained(diag, &target, waits).note(NO_WAIT).hint("call it before the block or after it")
                     }),
@@ -1318,8 +1351,8 @@ fn inside(body: &Block, waits: &HashMap<String, Why>, taken: &[(String, usize, T
                     let diag = Diag::error(*name_span, format!("this call through `{}` could run `{method}`, which waits, and a `lock` block does not wait", short_name(interface)));
                     explained(diag, &target, waits).note(NO_WAIT).hint("call it before the block or after it")
                 }),
-                ExprKind::Call { args, name_span, callee: Callee::Value { .. } | Callee::FieldValue(_), .. }
-                | ExprKind::Method { args, name_span, callee: Callee::FieldValue(_), .. } => value_target(taken, waits, args.len(), &expr.ty, lent_async(expr)).map(|target| {
+                ExprKind::Call { args, name_span, callee: Callee::Value { .. } | Callee::FieldValue(..), .. }
+                | ExprKind::Method { args, name_span, callee: Callee::FieldValue(..), .. } => value_target(taken, waits, args.len(), &expr.ty, lent_async(expr)).map(|target| {
                     let diag = Diag::error(*name_span, format!("this function value could be {}, which waits, and a `lock` block does not wait", could_be(&target)));
                     explained(diag, &target, waits).note(NO_WAIT).hint("call it before the block or after it")
                 }),
@@ -1363,7 +1396,7 @@ fn inside(body: &Block, waits: &HashMap<String, Why>, taken: &[(String, usize, T
 }
 
 /// The error for the function that gives the value of a static, when it waits.
-fn static_waits(decl: &StaticDecl, scan: &Body, waits: &HashMap<String, Why>, taken: &[(String, usize, Ty, bool)], exports: &[String]) -> Res<()> {
+fn static_waits(decl: &StaticDecl, scan: &Body, waits: &HashMap<String, Why>, taken: &[(String, usize, Ty, Given)], exports: &[String]) -> Res<()> {
     let Some(why) = waits.get(&decl.init) else { return Ok(()) };
     let name = decl.local.clone().unwrap_or_else(|| short_name(&decl.name).to_string());
     let diag = match why {

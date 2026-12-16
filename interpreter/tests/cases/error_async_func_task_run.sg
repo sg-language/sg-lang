@@ -1,0 +1,11 @@
+// `Task.run` starts a function that does not wait; an `async Func` value is awaited where it is
+// called (choice 3607).
+async int twice(int x) {
+    return x * 2
+}
+
+void main() {
+    async Func<int, int> h = twice
+    var task = Task.run(h, 4)
+    print(task.wait())
+}

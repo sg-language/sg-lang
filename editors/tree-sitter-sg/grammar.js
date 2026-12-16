@@ -169,8 +169,8 @@ module.exports = grammar({
     // what follows the `{` says, `first = 1` or `1, 2`.
     [$.struct_expression, $._collection_type],
 
-    // `async Func<int, int> f` is a field of that type, which the compiler refuses with its
-    // reason, and `async Func<int, int> make()` an async method that returns a `Func`.
+    // `async Func<int, int> f` is a field of that type, an async function kept as a value, and
+    // `async Func<int, int> make()` an async method that returns a `Func`.
     [$._plain_type, $.async_type],
   ],
 
@@ -536,7 +536,9 @@ module.exports = grammar({
     )), ')'),
 
     // `read async Func<int, bool>`: a function lent to an async function that may wait.
-    async_type: $ => prec.dynamic(-1, seq('async', field('type', $.generic_type))),
+    // Without `read`, an async function kept as a value, which may be missing or kept in an
+    // array: `async Func<int, int>?`, `async Func<int, int>[4]`.
+    async_type: $ => prec.dynamic(-1, seq('async', field('type', choice($.generic_type, $.nullable_type, $.array_type, $.slice_type)))),
 
     primitive_type: _ => token(choice(...PRIMITIVE_TYPES)),
 

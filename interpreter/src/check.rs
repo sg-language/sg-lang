@@ -2840,7 +2840,7 @@ fn interface_methods(prog: &Program, names: &mut Names, src: &str) -> Res<()> {
             }
             // A call through an interface runs a method found when the program runs, which has
             // no copy for what it would be lent (choice 3031): it takes no `read async Func`.
-            if let Some(param) = method.params.iter().find(|param| param.ty.is_async) {
+            if let Some(param) = method.params.iter().find(|param| param.ty.is_async && param.ty.mode == Some(Mode::Read)) {
                 return Err(Diag::error(param.ty.span, "a method of an interface takes no `read async Func`")
                     .note("a call through an interface runs the method of the type behind the value, found when the program runs, and a function that may wait is lent only to a call of a function or a method named where the call is written")
                     .hint("a method of the type itself takes one"));
@@ -6259,15 +6259,16 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
                     .note("a `Func` has no place for `from`, so a call through one is to borrow from every borrow it is given; the borrow check does not do that yet")
                     .hint("a `Func` that returns the value itself is in the language, and a function that returns a borrow is called by its name"));
             }
-            // A function that may wait is lent to an async function, which awaits it while it
-            // runs: it is no value that is kept.
-            if ty.is_async && !(async_param == Some(true) && ty.mode == Some(Mode::Read) && ty.suffixes.is_empty() && ty.holder.is_none()) {
-                let diag = Diag::error(ty.span, "an `async Func` is a `read` parameter of an async function, and nothing else")
+            // A function that may wait, lent to an async function, which awaits it while it runs
+            // (choice 3039). By value, `async Func<...>` is a value of its own, kept as a `Func`
+            // is (choice 3604).
+            if ty.is_async && ty.mode == Some(Mode::Read) && !(async_param == Some(true) && ty.suffixes.is_empty() && ty.holder.is_none()) {
+                let diag = Diag::error(ty.span, "a `read async Func` is a parameter of an async function, and nothing else")
                     .note("it is a function lent to the call that may wait: the function awaits it while it runs, and does not keep it");
                 return Err(match async_param {
                     Some(true) => diag.hint("`read async Func<...> name`"),
                     Some(false) => diag.hint("make the function async, or take a `read Func<...>`, whose function does not wait"),
-                    None => diag.hint("a function kept in a value is a `Func<...>`, given a named function, which does not wait"),
+                    None => diag.hint("an async function kept in a value is an `async Func<...>`, without `read`"),
                 });
             }
             let resolved = params.iter().map(|param| resolve_type(param, names, false)).collect::<Res<Vec<_>>>()?;
@@ -7396,7 +7397,7 @@ thread_local! {
     /// C once the fields of every type are known.
     static CFUNCS: std::cell::RefCell<Vec<(Ty, Span)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// While the type of a parameter is resolved, whether its function is async (`Some`): a
-    /// parameter of an async function is the one place an `async Func` is written (choice
+    /// parameter of an async function is the one place a `read async Func` is written (choice
     /// 3039). Taken by the type itself, not by those in it.
     static ASYNC_PARAM: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     /// The count each `[Name]` in a type stood for, by where the name is written, and the full
@@ -7759,17 +7760,19 @@ fn generic_wrapper(short: &str, sig: &FuncSig, expected: Option<&Ty>) -> String 
         first.make_ascii_uppercase();
     }
     let params: Vec<String> = sig.params.iter().zip(&sig.param_names).map(|(ty, name)| format!("{} {name}", one(ty))).collect();
+    // A call lends to `read` without a word (choice 3354).
     let args: Vec<String> = sig.params.iter().zip(&sig.param_names).map(|(ty, name)| match ty {
-        Ty::Read(_) => format!("read {name}"),
         Ty::Ref(_) => format!("ref {name}"),
         _ => name.clone(),
     }).collect();
-    let call = format!("{short}({})", args.join(", "));
+    // An async function's is async too, and awaits the call (choice 3604).
+    let (word_async, awaited) = if sig.is_async { ("async ", "await ") } else { ("", "") };
+    let call = format!("{awaited}{short}({})", args.join(", "));
     let body = match sig.ret {
         Ty::Void => call,
         _ => format!("return {call}"),
     };
-    format!("{} {short}{word}({}) {{ {body} }}", one(&sig.ret), params.join(", "))
+    format!("{word_async}{} {short}{word}({}) {{ {body} }}", one(&sig.ret), params.join(", "))
 }
 
 /// `larger<int>(1, 2)`: each call of a generic function written with its types, in a body
@@ -10858,20 +10861,22 @@ impl<'a> Checker<'a> {
             None => Vec::new(),
         };
         params.extend(sig.params.iter().zip(&sig.param_names).map(|(ty, name)| format!("{ty} {name}")));
+        // A call lends to `read` without a word (choice 3354).
         let args: Vec<String> = sig.params.iter().zip(&sig.param_names).map(|(ty, name)| match ty {
-            Ty::Read(_) => format!("read {name}"),
             Ty::Ref(_) => format!("ref {name}"),
             _ => name.clone(),
         }).collect();
+        // An async method's is async too, and awaits the call (choice 3604).
+        let (word_async, awaited) = if sig.is_async { ("async ", "await ") } else { ("", "") };
         let call = match sig.this {
-            Some(_) => format!("{value}.{name}({})", args.join(", ")),
-            None => format!("{ty}.{name}({})", args.join(", ")),
+            Some(_) => format!("{awaited}{value}.{name}({})", args.join(", ")),
+            None => format!("{awaited}{ty}.{name}({})", args.join(", ")),
         };
         let body = match sig.ret {
             Ty::Void => call,
             _ => format!("return {call}"),
         };
-        let wrapper = format!("{} {value}{word}({}) {{ {body} }}", sig.ret, params.join(", "));
+        let wrapper = format!("{word_async}{} {value}{word}({}) {{ {body} }}", sig.ret, params.join(", "));
         let diag = match (sig.this.is_some(), bound) {
             (true, true) => Diag::error(at, format!("`{name}` is a method of `{ty}`, and a method bound to a value is not a function value")),
             (true, false) => Diag::error(at, format!("`{ty}.{name}` is a method, and a method is not a function value")),
@@ -15247,7 +15252,7 @@ impl<'a> Checker<'a> {
         // function is one the call names (choice 3031).
         let (ExprKind::Call { args, callee, .. } | ExprKind::Method { args, callee, .. }) = &call.kind else { unreachable!("only a call is given lambdas") };
         let through = match callee {
-            Callee::Value { .. } | Callee::CValue(_) | Callee::FieldValue(_) | Callee::CFieldValue(..) => Some("a function value"),
+            Callee::Value { .. } | Callee::CValue(_) | Callee::FieldValue(..) | Callee::CFieldValue(..) => Some("a function value"),
             Callee::Interface { .. } => Some("an interface"),
             _ => None,
         };
@@ -18439,11 +18444,20 @@ impl<'a> Checker<'a> {
             // Lent to a `read async Func`, a function is called by its name where the parameter
             // is awaited, an async one or not (choice 3040).
             let lent_async = matches!(expected, Some(Ty::Read(inner)) if matches!(**inner, Ty::Func(_, _, true)));
-            if sig.is_async && !lent_async {
-                return Err(Diag::error(expr.span, format!("`{}` is async, and an async function is called by its name, not kept as a value", short_name(name)))
-                    .hint(format!("call it: `{}(...)` starts it as a task, `await {}(...)` runs it here", short_name(name), short_name(name))));
+            // An async function is kept as an `async Func<...>` (choice 3604), which is awaited
+            // where it is called; a `Func<...>` is called without waiting.
+            let plain = |ty: &Ty| match ty.strip_borrow() {
+                Ty::Nullable(inner) => matches!(**inner, Ty::Func(_, _, false)),
+                ty => matches!(ty, Ty::Func(_, _, false)),
+            };
+            if sig.is_async && expected.is_some_and(plain) {
+                let short = short_name(name);
+                let written: Vec<String> = sig.params.iter().map(Ty::to_string).chain(std::iter::once(sig.ret.to_string())).collect();
+                return Err(Diag::error(expr.span, format!("`{short}` is async, and a `Func<...>` holds a function that does not wait"))
+                    .note("a function that may wait is awaited where it is called, through an `async Func<...>`")
+                    .hint(format!("`async Func<{}>`, then `await f(...)`", written.join(", "))));
             }
-            let ty = Ty::Func(sig.params.clone().into(), Box::new(sig.ret.clone()), lent_async);
+            let ty = Ty::Func(sig.params.clone().into(), Box::new(sig.ret.clone()), lent_async || sig.is_async);
             expr.kind = ExprKind::FuncRef(name.clone());
             return Ok(ty);
         }
@@ -22514,6 +22528,33 @@ impl<'a> Checker<'a> {
         self.lent_twice(None, args, params)
     }
 
+    /// The error of a call through an `async Func` value, a variable's or a field's, that is not
+    /// awaited (choice 3607): a task is started from a function named where the call is
+    /// written, so the hint writes one that awaits the value, and starts that.
+    fn kept_unawaited(&self, name: &str, params: &[Ty], ret: &Ty, span: Span) -> Diag {
+        let text = &self.src[span.start..span.end];
+        let types: Vec<String> = params.iter().map(Ty::to_string).chain(std::iter::once(ret.to_string())).collect();
+        let named: Vec<String> = params.iter().enumerate().map(|(at, ty)| format!("{ty} {}", if at == 0 { "arg".to_string() } else { format!("arg{}", at + 1) })).collect();
+        let passed: Vec<String> = (0..params.len()).map(|at| if at == 0 { "arg".to_string() } else { format!("arg{}", at + 1) }).collect();
+        let body = match ret {
+            Ty::Void => format!("await f({})", passed.join(", ")),
+            _ => format!("return await f({})", passed.join(", ")),
+        };
+        let func = format!("async {ret} runAwaited(async Func<{}> f{}) {{ {body} }}", types.join(", "), named.iter().map(|param| format!(", {param}")).collect::<String>());
+        // `h(x, y)` becomes `runAwaited(h, x, y)`; `this.h(x)` becomes `runAwaited(this.h, x)`.
+        let open = text.find('(').unwrap_or(text.len());
+        let (callee_text, rest) = text.split_at(open);
+        let rest = rest.strip_prefix('(').unwrap_or(rest);
+        let started = match rest.trim_start().starts_with(')') {
+            true => format!("runAwaited({callee_text})"),
+            false => format!("runAwaited({callee_text}, {rest}"),
+        };
+        let shown = name.rsplit('.').next().unwrap_or(name);
+        Diag::error(span, format!("`{shown}` is an `async Func`, which is awaited where it is called"))
+            .note("a task is started from a function named where the call is written; the frame of the function behind a value is known only while the program runs")
+            .hint(format!("`await {text}` runs it here; to keep a task of it, start a function that awaits it: `{func}`, then `var task = {started}`"))
+    }
+
     fn call(&mut self, name: &str, name_span: Span, args: &mut Vec<Expr>, callee: &mut Callee, span: Span) -> Res<Ty> {
         let awaited = std::mem::take(&mut self.awaiting);
         let arity = |count: usize| takes(name, count, args.len(), span);
@@ -22535,15 +22576,24 @@ impl<'a> Checker<'a> {
                 true => diag.note(format!("a call through a `Func` is given every argument: `{name}` does not know the default values of the function it holds")),
                 false => diag,
             })?;
-            *callee = Callee::Value { is_async: waits };
+            // Lent: a `read async Func` parameter, which may hold a lambda (choice 3039). Any
+            // other is a value of the program, awaited through its record (choice 3607).
+            let var = self.find(name).expect("found above");
+            let lent = waits && var.param && matches!(&var.declared, Ty::Read(inner) if matches!(**inner, Ty::Func(_, _, true)));
+            *callee = Callee::Value { is_async: waits, lent };
             // A function that may wait is awaited where it is called, as the `await` of an
             // async function's call is (choice 3039): no task of it is kept.
             if waits && !awaited {
-                let text = &self.src[span.start..span.end];
-                return Err(Diag::error(span, format!("`{name}` is an `async Func`, which is awaited where it is called"))
-                    .note("it is lent to this function for the call, and a task of it would outlive what it reaches")
-                    .hint(format!("`await {text}`"))
-                    .fix(Span::new(span.start, span.start), "await "));
+                return Err(match lent {
+                    true => {
+                        let text = &self.src[span.start..span.end];
+                        Diag::error(span, format!("`{name}` is an `async Func`, which is awaited where it is called"))
+                            .note("it is lent to this function for the call, and a task of it would outlive what it reaches")
+                            .hint(format!("`await {text}`"))
+                            .fix(Span::new(span.start, span.start), "await ")
+                    }
+                    false => self.kept_unawaited(name, &params, &ret, span),
+                });
             }
             return Ok(*ret);
         }
@@ -23791,11 +23841,10 @@ impl<'a> Checker<'a> {
                 (ty?, false)
             }
         };
-        // `await f(x)` of a `read async Func` gives what the function returns (choice 3039).
-        if let ExprKind::Call { name, callee: Callee::Value { .. }, .. } = &inner.kind {
-            if self.find(name).is_some_and(|var| matches!(var.current.strip_borrow(), Ty::Func(_, _, true))) {
-                return Ok(ty);
-            }
+        // `await f(x)` of a `read async Func` or of an `async Func` value, and `await
+        // this.f(x)` of one kept in a field, give what the function returns (choices 3039, 3607).
+        if let ExprKind::Call { callee: Callee::Value { is_async: true, .. }, .. } | ExprKind::Method { callee: Callee::FieldValue(_, true), .. } = &inner.kind {
+            return Ok(ty);
         }
         let Ty::Task(result) = ty.strip_borrow() else {
             let diag = Diag::error(inner.span, format!("`await` waits for a task, and this is a `{ty}`"));
@@ -24231,10 +24280,23 @@ impl<'a> Checker<'a> {
                 .hint(format!("the function and what it is given are written apart: `Task.run({called}{sep}{args})`")));
         }
         let found = self.expr(first, None)?;
-        let Ty::Func(params, ret, _) = found.strip_borrow().clone() else {
+        let Ty::Func(params, ret, waits) = found.strip_borrow().clone() else {
             return Err(Diag::error(first.span, format!("`Task.run` starts a function, and this is a `{found}`")).hint("`Task.run(work, x)` starts `work(x)` as a task"));
         };
         let func = self.src[first.span.start..first.span.end].to_string();
+        // An async function is a task when it is called; one kept as a value is awaited where
+        // it is called (choice 3607).
+        if waits {
+            let given: Vec<&str> = rest.iter().map(|arg| &self.src[arg.span.start..arg.span.end]).collect();
+            return Err(match &first.kind {
+                ExprKind::FuncRef(name) => Diag::error(first.span, format!("`{}` is async, and its call starts it as a task", short_name(name)))
+                    .note("`Task.run` starts a function that does not wait, on a thread of the pool")
+                    .hint(format!("`var task = {}({})`", short_name(name), given.join(", "))),
+                _ => Diag::error(first.span, format!("`{func}` is an `async Func`, which is awaited where it is called"))
+                    .note("`Task.run` starts a function that does not wait, on a thread of the pool; a task is started from an async function named where the call is written")
+                    .hint(format!("`await {func}({})`, or a function that awaits it, called without `await`", given.join(", "))),
+            });
+        }
         if rest.len() != params.len() {
             return Err(Diag::error(span, format!("`{func}` takes {}, {} given after it", arguments(params.len()), rest.len())));
         }
@@ -26943,10 +27005,16 @@ impl<'a> Checker<'a> {
                             self.c_value_call(name, args, params, span)?;
                             Callee::CFieldValue(position, params.to_vec())
                         }
-                        _ => {
+                        Ty::Func(_, _, waits) => {
+                            let waits = *waits;
                             self.args(name, args, params, span)?;
-                            Callee::FieldValue(position)
+                            // Awaited where it is called, through its record (choice 3607).
+                            if waits && !awaited {
+                                return Err(self.kept_unawaited(name, params, ret, span));
+                            }
+                            Callee::FieldValue(position, waits)
                         }
+                        _ => unreachable!("matched above"),
                     };
                     return Ok((**ret).clone());
                 }

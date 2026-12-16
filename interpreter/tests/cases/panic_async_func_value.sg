@@ -1,0 +1,25 @@
+// A panic in an async function awaited through a value unwinds its frame, which lies on the
+// stack of the task, and the frames of those that await it (choice 3607).
+async int check(int x) {
+    await Task.delay(1)
+    var kept = List<string> { "one", "two" }
+    if x > 2 {
+        panic($"too large: {x} ({kept.length()})")
+    }
+    return x
+}
+
+async int through(async Func<int, int> f, int x) {
+    var held = List<string> { "held" }
+    int got = await f(x)
+    return got + (int)held.length()
+}
+
+async void run() {
+    print(await through(check, 1))
+    print(await through(check, 3))
+}
+
+void main() {
+    run().wait()
+}

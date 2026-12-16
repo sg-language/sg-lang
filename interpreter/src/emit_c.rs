@@ -815,6 +815,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         implementors: &prog.implementors,
         dyns: Vec::new(),
         tables: Vec::new(),
+        kept_records: Vec::new(),
     };
     // Every struct and enum is named first, so that a type can point at itself or at a later
     // one. Then the types themselves, each after the types it holds by value.
@@ -1051,6 +1052,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     }
     // The tables of the interfaces the code holds values of, and what calls through them.
     emitter.interfaces_written()?;
+    emitter.records_written()?;
     // What a body reaches is declared before the copies that are given it.
     protos.insert_str(0, &std::mem::take(&mut emitter.side_protos));
     bodies.push_str(&std::mem::take(&mut emitter.side_bodies));
@@ -2638,6 +2640,12 @@ fn interface_runner(interface: &str, method: &str) -> String {
     format!("sg_ip_{}_{method}", cname(interface))
 }
 
+/// The C name of the record of the async function `name` kept as a value of type `ty` (choice
+/// 3606).
+fn record_name(name: &str, ty: &Ty) -> String {
+    format!("sg_rec_{}_{}", mangle(ty).expect("a function type has a C name"), cname(name))
+}
+
 /// The room of the frame of an async function where the frames of the async methods it awaits
 /// through an interface lie (`sg_islot`): one for all of them, since one waits at a time.
 const ISLOT: &str = "sg_is";
@@ -2719,7 +2727,7 @@ fn may_leave_or_wait(expr: &Expr) -> bool {
 /// Whether a function takes a `read async Func`: it is written only as the copies made for what
 /// the calls lend it, as nothing else can be given there (choice 3041).
 fn lent_waiting(func: &Func) -> bool {
-    func.params.iter().any(|param| param.ty.is_async)
+    func.params.iter().any(|param| param.ty.is_async && param.ty.mode == Some(Mode::Read))
 }
 
 /// Whether the body of a lambda waits: it holds an `await`, a `select` that is awaited, or an
@@ -3261,6 +3269,9 @@ struct Emitter<'a> {
     /// The tables the code names, each a type and an interface it has, in the order they were
     /// first named: written with the table types.
     tables: Vec<(Ty, String)>,
+    /// The async functions the code takes as values, with the `async Func` type each is taken
+    /// as: each has a record (choice 3606), written once every body is (`records_written`).
+    kept_records: Vec<(String, Ty, Span)>,
     /// The functions of the language's own module left out of the C (`Program::left_out`).
     left_out: &'a std::collections::BTreeSet<String>,
     /// The files of the program: a type name is looked up from the file it is written in.
@@ -4544,6 +4555,41 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.glue, "static void sg_drop_{name}({task}** v) {{ {task}* t = *v; if (!t) return; *v = NULL; sg_task_cut(&t->head); sg_task_join(&t->head, NULL); {drop_result}sg_task_free(t); }}");
                 let _ = writeln!(self.glue, "static inline {gives} sg_wait_{name}({task}* t, const char* loc) {{ sg_task_join(&t->head, loc);{took} {take}sg_task_free(t);{back} }}");
             }
+            // An async function kept as a value (choice 3606): a pointer to the record of the
+            // function, which holds the size and the alignment of its frame, what puts the
+            // arguments in a frame (and is told the stack of the task and where the call is), what
+            // runs the frame until it waits or has ended, and its whole name. The entries of an
+            // async method in the table of an interface (choice 2940), so it is awaited the same
+            // way: `sg_ra_...` takes the room for the frame and starts the function, `sg_rp_...`
+            // runs it.
+            Ty::Func(params, ret, true) => {
+                if !self.made.insert(name.clone()) {
+                    return Ok(());
+                }
+                self.made.insert("tasks".to_string());
+                let mut takes = Vec::new();
+                for param in params {
+                    takes.push(self.ctype(param, span)?);
+                }
+                let gives = self.ctype(ret, span)?;
+                let (out, out_named, out_passed) = match **ret {
+                    Ty::Void | Ty::Never => (String::new(), String::new(), ""),
+                    _ => (format!(", {gives}*"), format!(", {gives}* out"), ", out"),
+                };
+                let taken: String = takes.iter().map(|param| format!(", {param}")).collect();
+                let named: String = takes.iter().enumerate().map(|(index, param)| format!(", {param} a{index}")).collect();
+                let passed: String = (0..takes.len()).map(|index| format!(", a{index}")).collect();
+                let _ = writeln!(self.types, "typedef const struct sg_R_{name}* sg_{name};");
+                let _ = writeln!(self.late_types, "struct sg_R_{name} {{ size_t s; size_t a; void (*m)(void*, sg_ichunk**, const char*{taken}); bool (*p)(void*{out}); const char* name; }};");
+                let (starter, runner) = (format!("sg_ra_{name}"), format!("sg_rp_{name}"));
+                let _ = writeln!(self.glue_protos, "static inline void {starter}(sg_islot* room, sg_{name} f, const char* at{named});\nstatic inline bool {runner}(sg_islot* room{out_named});");
+                let _ = writeln!(
+                    self.glue,
+                    "static inline void {starter}(sg_islot* room, sg_{name} f, const char* at{named}) {{ void* frame = sg_iframe_take(room, f->s, f->a); room->table = f; f->m(frame, room->stack, at{passed}); }}\n\
+                     static inline bool {runner}(sg_islot* room{out_named}) {{ return ((sg_{name})room->table)->p(room->at{out_passed}); }}"
+                );
+                self.sigs.insert(starter, params.to_vec());
+            }
             // A function value is the address of a function: one pointer. So is a pointer to a
             // function of C, whose types are C's.
             Ty::Func(params, ret, _) | Ty::CFunc(params, ret) => {
@@ -5194,6 +5240,49 @@ impl<'a> Emitter<'a> {
             }
         }
         Ok(name)
+    }
+
+    /// Writes, once every body is written, the record of each async function the code takes as
+    /// a value (choice 3606): the size and the alignment of its frame, what starts it in a frame
+    /// (`sg_rm_...`, which hands it the stack of the task when it awaits through an interface or
+    /// a value itself, and where it was called when it is told that), what runs it
+    /// (`sg_rr_...`, which copies what it gives out of the frame when it ends), and its whole
+    /// name.
+    fn records_written(&mut self) -> Res<()> {
+        for (name, ty, span) in std::mem::take(&mut self.kept_records) {
+            let Ty::Func(params, ret, _) = &ty else { unreachable!("a record is of an `async Func`") };
+            let machine = cname(&name);
+            let of = mangle(&ty).expect("a function type has a C name");
+            let mut takes = Vec::new();
+            for param in params.iter() {
+                takes.push(self.ctype(param, span)?);
+            }
+            let named: String = takes.iter().enumerate().map(|(index, param)| format!(", {param} a{index}")).collect();
+            let passed: String = (0..takes.len()).map(|index| format!(", a{index}")).collect();
+            let (starts, runs) = (format!("sg_rm_{of}_{machine}"), format!("sg_rr_{of}_{machine}"));
+            let hands = match self.made.contains(&format!("roomy {machine}")) {
+                true => format!(" ((F_{machine}*)f)->{ISLOT}.stack = stack;"),
+                false => " (void)stack;".to_string(),
+            };
+            let (at, unused) = match self.tracked.contains(&format!("a_init_{machine}")) {
+                true => (", at", ""),
+                false => ("", " (void)at;"),
+            };
+            let _ = writeln!(self.glue_protos, "static void {starts}(void* f, sg_ichunk** stack, const char* at{named});");
+            let _ = writeln!(self.glue, "static void {starts}(void* f, sg_ichunk** stack, const char* at{named}) {{{unused} a_init_{machine}((F_{machine}*)f{passed}{at});{hands} }}");
+            let gives = self.ctype(ret, span)?;
+            let (out_named, copied) = match **ret {
+                Ty::Void | Ty::Never => (String::new(), String::new()),
+                _ => (format!(", {gives}* out"), format!(" *out = ((F_{machine}*)f)->sg_ret;")),
+            };
+            let _ = writeln!(self.glue_protos, "static bool {runs}(void* f{out_named});");
+            let _ = writeln!(self.glue, "static bool {runs}(void* f{out_named}) {{ if (!a_poll_{machine}((F_{machine}*)f)) return false;{copied} return true; }}");
+            let record = record_name(&name, &ty);
+            let shown = c_string(&name);
+            let _ = writeln!(self.glue_protos, "static const struct sg_R_{of} {record};");
+            let _ = writeln!(self.glue, "static const struct sg_R_{of} {record} = {{ sizeof(F_{machine}), _Alignof(F_{machine}), {starts}, {runs}, {shown} }};");
+        }
+        Ok(())
     }
 
     /// Writes, once every body is written, what the values of interfaces need (choice 2928).
@@ -10405,16 +10494,29 @@ impl<'a> Emitter<'a> {
             }
             ExprKind::Borrow { mutable: false, expr } => match &bare(expr).kind {
                 ExprKind::Var(name) => name,
-                _ => return Ok(None),
+                _ => return self.kept_lent(arg),
             },
             ExprKind::Var(name) => name,
-            _ => return Ok(None),
+            _ => return self.kept_lent(arg),
         };
         if self.bound.is_empty() {
-            return Ok(None);
+            return self.kept_lent(arg);
         }
         let cname = self.local(named).cname.clone();
-        Ok(self.bound.get(&cname).map(|lent| (lent.clone(), cname)))
+        match self.bound.get(&cname) {
+            Some(lent) => Ok(Some((lent.clone(), cname))),
+            None => self.kept_lent(arg),
+        }
+    }
+
+    /// An argument that is not a lambda, a function's name or what this copy was lent: one
+    /// given to a `read async Func` is an `async Func` value of the program, which the compiled
+    /// code does not lend yet (choice 3609).
+    fn kept_lent(&self, arg: &Expr) -> Res<Option<(Lent, String)>> {
+        match &arg.ty {
+            Ty::Read(inner) if matches!(**inner, Ty::Func(_, _, true)) => Err(not_yet(arg.span, "an `async Func` value given to a `read async Func`")),
+            _ => Ok(None),
+        }
     }
 
     /// The copy of the function `name` for a call that gives it lambdas, asked for if it was not
@@ -13870,6 +13972,62 @@ impl<'a> Emitter<'a> {
             this.pre.push(format!("{ctype} {temp} = {value};"));
             Ok(temp)
         };
+        // An `async Func` value, a variable's or a field's (choice 3607): its frame lies in the
+        // room this function keeps for such calls (`sg_islot`), shared with its awaits through
+        // interfaces, which the call takes as large as the record says; the function is then
+        // started and run through the record.
+        let kept = match &inner.kind {
+            ExprKind::Call { name, args, callee: Callee::Value { is_async: true, lent: false }, .. } => {
+                let local = self.local(name);
+                let place = if local.ty.is_borrow() { format!("(*{})", local.cname) } else { local.cname.clone() };
+                let (value, ty) = match local.ty.strip_borrow() {
+                    Ty::Nullable(inner) if lent_option(&local.ty).is_some() => (place, (**inner).clone()),
+                    Ty::Nullable(inner) => (format!("{place}.value"), (**inner).clone()),
+                    ty => (place, ty.clone()),
+                };
+                Some((value, ty, args))
+            }
+            ExprKind::Method { recv, name, args, callee: Callee::FieldValue(_, true), .. } => {
+                let mut place = self.look(recv)?;
+                let mut ty = recv.ty.strip_borrow();
+                while let Some(inner) = pointee(ty) {
+                    place = format!("(*{place})");
+                    ty = inner;
+                }
+                let Ty::Struct(owner) = ty else { return Err(not_yet(inner.span, "this call")) };
+                let decl: &'a StructDecl = self.structs[owner.as_str()];
+                let field = decl.fields.iter().find(|field| field.name == *name).expect("the checker found the field");
+                let ty = self.written(&field.ty)?;
+                Some((format!("{place}.m_{name}"), ty, args))
+            }
+            _ => None,
+        };
+        if let Some((value, ty, args)) = kept {
+            self.made.insert("tasks".to_string());
+            self.need(&ty, inner.span)?;
+            let of = mangle(&ty).expect("a function type has a C name");
+            let ctype = self.ctype(&ty, inner.span)?;
+            self.pre.push(format!("sg_islot {ISLOT};"));
+            let at = self.loc(inner.span);
+            let leading = [("sg_islot*".to_string(), format!("(&{ISLOT})")), (ctype, value), ("const char*".to_string(), at)]
+                .into_iter()
+                .map(|(ctype, value)| Part { ctype, value, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: inner.span, owns: None })
+                .collect();
+            self.site = Some(inner.span);
+            let init = self.call_with(format!("sg_ra_{of}"), leading, args, head, &Ty::Void)?;
+            self.pre.push(format!("{init};"));
+            let runs = format!("sg_rp_{of}");
+            if matches!(expr.ty, Ty::Void | Ty::Never) {
+                self.resume_point(expr.span);
+                self.pre.push(format!("if (!{runs}(&{ISLOT})) return false;"));
+                return Ok("((void)0)".to_string());
+            }
+            let (ctype, temp) = (self.ctype(&expr.ty, expr.span)?, self.temp());
+            self.pre.push(format!("{ctype} {temp};"));
+            self.resume_point(expr.span);
+            self.pre.push(format!("if (!{runs}(&{ISLOT}, &{temp})) return false;"));
+            return Ok(temp);
+        }
         // A `read async Func`, in the copy made for what it was lent (choice 3041): a body or a
         // function that does not wait is called, and a machine or an async function awaited.
         let mut reached = None;
@@ -15822,6 +15980,15 @@ impl<'a> Emitter<'a> {
                     false => format!("(({ctype})(void (*)(void))sg_c_{})", short_name(name)),
                 })
             }
+            // An async function, kept as a value: the address of its record (choice 3606).
+            ExprKind::FuncRef(name) if matches!(expr.ty, Ty::Func(_, _, true)) => {
+                self.need(&expr.ty, expr.span)?;
+                let record = record_name(name, &expr.ty);
+                if self.made.insert(record.clone()) {
+                    self.kept_records.push((name.clone(), expr.ty.clone(), expr.span));
+                }
+                Ok(format!("(&{record})"))
+            }
             ExprKind::FuncRef(name) => Ok(format!("f_{}", cname(name))),
             ExprKind::CVar(name) => Ok(format!("sg_cv_{}()", cname(name))),
             ExprKind::Constant { ty, name } => Ok(constant(ty, name)),
@@ -17111,7 +17278,7 @@ impl<'a> Emitter<'a> {
                     self.call_at(expr.span, method_cname(owner, name), Some(receiver), args, false, &expr.ty)
                 }
                 // A call through a function value kept in a field.
-                Callee::FieldValue(_) => {
+                Callee::FieldValue(..) => {
                     let mut place = self.look(recv)?;
                     let mut ty = recv.ty.strip_borrow();
                     while let Some(inner) = pointee(ty) {

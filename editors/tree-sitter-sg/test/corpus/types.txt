@@ -832,6 +832,69 @@ Tuples, with names of their items and without
     body: (block)))
 
 ================================================================================
+An async function kept as a value
+================================================================================
+
+struct Endpoint {
+    async Func<string, int> handler
+    async Func<int, int>? fallback
+}
+
+void main() {
+    async Func<int, int> h = twice
+    async Func<int, int>[2] pair = pair
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (struct_declaration
+    name: (type_identifier)
+    body: (field_declaration_list
+      (field_declaration
+        type: (async_type
+          type: (generic_type
+            type: (type_identifier)
+            type_arguments: (type_arguments
+              (primitive_type)
+              (primitive_type))))
+        name: (field_identifier))
+      (field_declaration
+        type: (async_type
+          type: (nullable_type
+            type: (generic_type
+              type: (type_identifier)
+              type_arguments: (type_arguments
+                (primitive_type)
+                (primitive_type)))))
+        name: (field_identifier))))
+  (function_declaration
+    return_type: (primitive_type)
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block
+      (variable_declaration
+        type: (async_type
+          type: (generic_type
+            type: (type_identifier)
+            type_arguments: (type_arguments
+              (primitive_type)
+              (primitive_type))))
+        name: (identifier)
+        value: (identifier))
+      (variable_declaration
+        type: (async_type
+          type: (array_type
+            element: (generic_type
+              type: (type_identifier)
+              type_arguments: (type_arguments
+                (primitive_type)
+                (primitive_type)))
+            length: (integer_literal)))
+        name: (identifier)
+        value: (identifier)))))
+
+================================================================================
 A function lent to an async function that may wait
 ================================================================================
 

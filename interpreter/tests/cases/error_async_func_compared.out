@@ -1,0 +1,4 @@
+error: operator `==` is not defined for `async Func<int, int>` and `async Func<int, int>`
+  --> error_async_func_compared.sg:9:11
+ 9 |     print(f == g)
+   |           ^^^^^^
