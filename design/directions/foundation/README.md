@@ -161,7 +161,7 @@ The last large work before the preview comes after them ([choices 3581 to
    listener, a clock, an endpoint named by its module and function, links made from the function, a state for
    each group, endpoints tested without a server, and the versions of an API, each carried by the page of its part.
 2. [The async function kept as a value](async-function-values.md), part 3, which routing needs (3582). Decided
-   ([3604 to 3615](../../decisions/2026-12-16.md#an-async-function-kept-as-a-value)); both its slices are built.
+   ([3604 to 3614](../../decisions/2026-12-16.md#an-async-function-kept-as-a-value), [3616](../../decisions/2026-12-16.md#where-the-word-of-an-async-function-value-goes)); both its slices are built.
 3. [The framework](http-framework.md), part 6, every slice, and the middleware of a connection and the PROXY
    protocol of [the server](http-server.md), its slice 4 without the counts (3583).
 4. [Routing](http-routing.md), part 7, every slice.
@@ -212,7 +212,7 @@ once, with a page and choices of its own (3068):
 | What | Asked by | What it is |
 |---|---|---|
 | Code made from the fields of a struct | [`fields.md`](fields.md#what-the-language-gains), for [JSON](json.md), settings, rows | Two interfaces whose bodies the compiler writes, a table of names, two words on a field; `skip` leaves a field out of the text of `IFormattable` too (3144). Decided when its part started (3187 to 3202); writing built (3203 to 3210), reading (3212 to 3220) and reading without a copy (3221 to 3225), and the two words on a field, `as "name"` and `skip` (3226 to 3229) |
-| An async function kept as a value | [`async-function-values.md`](async-function-values.md#what-the-language-gains), for [routing](http-routing.md) | `async Func<...>` by value, awaited on the stack of the task |
+| An async function kept as a value | [`async-function-values.md`](async-function-values.md#what-the-language-gains), for [routing](http-routing.md) | `Func<..., async R>` by value, awaited on the stack of the task |
 | A template | [`localization.md`](localization.md#what-the-language-gains) (`Message`), [`sql.md`](sql.md#what-the-language-gains) (`SqlText`), [`http-client.md`](http-client.md#addresses) (`Url`), [`observability.md`](observability.md#the-log) (`LogText`), [`benchmarks.md`](benchmarks.md#the-cases) (`HtmlText`) | A `$"..."` given to a type that names `IFromTemplate` becomes calls of that type, its template and its values apart, each value with its type, the text it was written by and its format: a message translated, a command whose values cannot become SQL, an address whose values cannot change its shape, a line whose values become fields, a page whose values are escaped for their place. One feature with [a page of its own](template.md), written before the first slice that takes it, which programs can name too (3137); `Message` (3107), `SqlText` (3110, 3111), `Url` (3126) and `HtmlText` (3143) are decided |
 | A record of a type | [`http-framework.md`](http-framework.md#what-the-language-gains), for the items of a request | Its size, its alignment and how a value of it ends; not reflection. Items kept by their type are decided (3094) |
 | `IValidatable` | [`http-framework.md`](http-framework.md#what-the-language-gains) | A check the decoding the compiler makes calls, once every field has read (3092) |

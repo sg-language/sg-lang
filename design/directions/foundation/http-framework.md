@@ -54,7 +54,7 @@ program's own start against the real server, in memory.
   - `try`, which turns an error into the variant of a union that holds it
     ([error conversion](../../rules/errors.md#error-conversion));
   - a plain `shared T`, only read and counted atomically, which goes to every task (choice 361);
-  - a lent async function, `read async Func<A, R>`, as a parameter of an async function (choices 3039 to 3042);
+  - a lent async function, `read Func<A, async R>`, as a parameter of an async function (choices 3039 to 3042);
   - and from the parts before this one: code made from the fields of a struct ([`fields.md`](fields.md)), an
     async function kept as a value ([`async-function-values.md`](async-function-values.md)), JSON read into a
     struct and read in place ([`json.md`](json.md)), and the server ([`http-server.md`](http-server.md)).

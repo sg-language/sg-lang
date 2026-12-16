@@ -1,6 +1,6 @@
-error: a `read async Func` is a parameter of an async function, and nothing else
+error: a `read Func<..., async R>` is a parameter of an async function, and nothing else
   it is a function lent to the call that may wait: the function awaits it while it runs, and does not keep it
   --> error_lambda_await_not_async.sg:3:11
- 3 | int apply(read async Func<int, int> f, int x) {
+ 3 | int apply(read Func<int, async int> f, int x) {
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^
   hint: make the function async, or take a `read Func<...>`, whose function does not wait

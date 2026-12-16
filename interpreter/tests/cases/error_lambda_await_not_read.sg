@@ -1,6 +1,6 @@
-// A lambda that waits is lent to a `read async Func` parameter (choice 3039); one taken by value
-// is an `async Func` value, which holds a named function (choice 3604).
-async int apply(async Func<int, int> f, int x) {
+// A lambda that waits is lent to a `read Func<..., async R>` parameter (choice 3039); one taken by value
+// is an async function value, which holds a named function (choice 3604).
+async int apply(Func<int, async int> f, int x) {
     return await f(x)
 }
 

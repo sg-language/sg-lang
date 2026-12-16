@@ -1,10 +1,10 @@
-// A `read async Func` is not given to a `read Func` (choice 3040): a function that does not
+// A `read Func<..., async R>` is not given to a `read Func` (choice 3040): a function that does not
 // wait calls what it is given without waiting.
 int plain(read Func<int, int> f, int x) {
     return f(x)
 }
 
-async int apply(read async Func<int, int> f, int x) {
+async int apply(read Func<int, async int> f, int x) {
     return plain(f, x)
 }
 

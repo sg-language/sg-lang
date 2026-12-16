@@ -693,8 +693,8 @@ pub enum Ty {
     /// `HashMap<K, V>`: built in.
     Map(Box<Ty>, Box<Ty>),
     /// `Func<A, B, R>`: the address of a named function that takes `A` and `B` and returns `R`,
-    /// or a lambda lent to a call. `true` for `async Func<A, B, R>`, one that may wait: only a
-    /// `read` parameter of an async function, called with `await` (choices 3039-3042).
+    /// or a lambda lent to a call. `true` for `Func<A, B, async R>`, one that may wait, called with
+    /// `await` (choices 3039-3042, 3604, 3616).
     Func(Box<[Ty]>, Box<Ty>, bool),
     /// `CFunc<A, B, R>`: a pointer to a function as C calls it, which may be `null`: an
     /// `export` function of SG, a function of C, or an address C gave. Plain data.
@@ -1118,11 +1118,14 @@ impl fmt::Display for Ty {
             Ty::Map(key, value) => write!(f, "HashMap<{key}, {value}>"),
             Ty::Set(item) => write!(f, "HashSet<{item}>"),
             Ty::Func(params, ret, _) | Ty::CFunc(params, ret) => {
-                f.write_str(match self { Ty::Func(_, _, true) => "async Func<", Ty::Func(..) => "Func<", _ => "CFunc<" })?;
+                f.write_str(if matches!(self, Ty::CFunc(..)) { "CFunc<" } else { "Func<" })?;
                 for param in params {
                     write!(f, "{param}, ")?;
                 }
-                write!(f, "{ret}>")
+                // `Func<int, async int>`: the word in front of what it gives, as an async function
+                // is written (choice 3616).
+                let word = if matches!(self, Ty::Func(_, _, true)) { "async " } else { "" };
+                write!(f, "{word}{ret}>")
             }
             Ty::Entry(key, value) => write!(f, "entry of HashMap<{key}, {value}>"),
             Ty::Tuple(items, labels) => {

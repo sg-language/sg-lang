@@ -1,5 +1,5 @@
-// A `read async Func` is awaited or given on as it is, and not kept (choices 3031, 3039).
-async int apply(read async Func<int, int> f, int x) {
+// A `read Func<..., async R>` is awaited or given on as it is, and not kept (choices 3031, 3039).
+async int apply(read Func<int, async int> f, int x) {
     var g = f
     return await g(x)
 }

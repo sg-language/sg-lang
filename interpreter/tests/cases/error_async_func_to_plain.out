@@ -1,6 +1,6 @@
 error: `twice` is async, and a `Func<...>` holds a function that does not wait
-  a function that may wait is awaited where it is called, through an `async Func<...>`
+  a function that may wait is awaited where it is called, through a `Func<..., async R>`
   --> error_async_func_to_plain.sg:8:24
  8 |     Func<int, int> f = twice
    |                        ^^^^^
-  hint: `async Func<int, int>`, then `await f(...)`
+  hint: `Func<int, async int>`, then `await f(...)`

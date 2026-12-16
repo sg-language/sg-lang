@@ -1,4 +1,4 @@
-// What a lambda lent to a `read async Func` waits for (choice 3041): a delay, a locked value
+// What a lambda lent to a `read Func<..., async R>` waits for (choice 3041): a delay, a locked value
 // with `await lock ... when`, the channels of `await select`, a token cancelled while it waits,
 // and a method awaited through an interface. Its machine comes back to where it waited, with
 // what it reaches, which the function that awaits it gives it each time (choice 3056).
@@ -21,7 +21,7 @@ struct Adder : IStep {
     }
 }
 
-async int each(int times, read async Func<int, int> step) {
+async int each(int times, read Func<int, async int> step) {
     var sum = 0
     for i in 0..times {
         sum += await step(i)

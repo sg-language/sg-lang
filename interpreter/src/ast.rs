@@ -994,12 +994,12 @@ pub enum Callee {
     /// is written (choice 2938).
     Interface { interface: String, slot: usize, this: This, is_async: bool, types: Vec<String> },
     /// A call through a function value kept in a variable: `test(order)`. `is_async`: through
-    /// an `async Func`, awaited where it is called. `lent`: through a `read async Func`
+    /// an async function value, awaited where it is called. `lent`: through a `read Func<..., async R>`
     /// parameter, which may hold a lambda and is compiled as a copy for what it is lent (choice
     /// 3039); otherwise through a value of the program, awaited through its record (choice 3607).
     Value { is_async: bool, lent: bool },
     /// A call through a function value kept in a field: `this.test(order)`; the field's position,
-    /// and whether it is an `async Func`, awaited through its record (choice 3607).
+    /// and whether it is an async function value, awaited through its record (choice 3607).
     FieldValue(usize, bool),
     /// A call through a `CFunc` kept in a variable: a call of C, with what the function takes.
     CValue(Vec<Ty>),
@@ -1933,8 +1933,8 @@ pub struct TypeExpr {
     /// `vector` right before the name: `vector byte[16]`, the array as one vector of C
     /// (choices 2408, 2413).
     pub vector: bool,
-    /// `async` right before `Func`: `read async Func<int, bool>`, a function that may wait
-    /// (choice 3039).
+    /// `async` in front of what a `Func` gives: `Func<int, async bool>`, a function that may
+    /// wait (choices 3039, 3616).
     pub is_async: bool,
     /// With its module when one is written: `billing.Line`.
     pub name: String,

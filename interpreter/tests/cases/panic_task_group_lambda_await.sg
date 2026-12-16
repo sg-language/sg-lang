@@ -1,9 +1,9 @@
-// A lambda lent to a `read async Func` that panics between its waits, in a task of a
+// A lambda lent to a `read Func<..., async R>` that panics between its waits, in a task of a
 // `TaskGroup` (choice 3041): the frames of the lambda, of the function it is lent to and of the
 // task unwind, each dropping what it holds once. The leak check of the compiled program holds
 // it.
 
-async int each(int times, read async Func<int, int> step) {
+async int each(int times, read Func<int, async int> step) {
     var held = List<string> { "held by each" }
     var sum = 0
     for i in 0..times {

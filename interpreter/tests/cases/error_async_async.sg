@@ -1,0 +1,14 @@
+// `async` in front of a function makes the function async; the value it gives says its own
+// `async` inside the `Func`: `async Func<int, async int> pick()` (choice 3616).
+async int slowInc(int x) {
+    return x + 1
+}
+
+async async Func<int, int> pick() {
+    return slowInc
+}
+
+async void main() {
+    var h = await pick()
+    print(await h(1))
+}

@@ -45,7 +45,7 @@ for what an async method of an interface costs, with nothing allocated for a cal
   first calls a task allocates nothing for them. The call is awaited where it is written, and a method may
   await itself through the interface (2938), since its frame does not lie in its caller's. Measured: an
   `await` in place 1.4 ns, through an interface 2.1 ns, a wrapper through an interface 6.8 ns.
-- **A lent async function** ([`read async Func<A, R>`](../../rules/types.md#lent-async-function), choices
+- **A lent async function** ([`read Func<A, async R>`](../../rules/types.md#lent-async-function), choices
   3039 to 3042) is a parameter of an async function and nothing else. It takes a lambda that awaits, a named
   async function, or a named function that does not wait, and is awaited where it is called or given on. It
   is compiled as a copy of the function for each function given, so it calls by name; it is never kept.
@@ -99,8 +99,8 @@ There are three ways among them.
 
 ## The value
 
-1. **`async Func<A, R>` is a type of value.** It is the notation of the lent one (3039) without `read`, and
-   holds a named top-level async function, by the rules of [a function
+1. **`Func<A, async R>` is a type of value.** It is the notation of the lent one (3039) without `read`, with
+   `async` in front of what the function gives, where an async function writes it (3616), and holds a named top-level async function, by the rules of [a function
    value](../../rules/types.md#function-value-details): not a method, not a function inside a struct, not
    `main`, not a function of the language, not a generic function.
 
@@ -109,7 +109,7 @@ There are three ways among them.
        ...
    }
 
-   async Func<OrderKey, ref HttpContext, Result<Order, HttpError>> handler = getOrder
+   Func<OrderKey, ref HttpContext, async Result<Order, HttpError>> handler = getOrder
    ```
 
    It is `ICopyable`, owns nothing and captures nothing. It goes where a `Func` goes: a variable, a field, a
@@ -146,7 +146,7 @@ There are three ways among them.
    takes its own block as every task does:
 
    ```sg
-   async R run<A, R>(async Func<A, R> f, A arg) {
+   async R run<A, R>(Func<A, async R> f, A arg) {
        return await f(arg)
    }
 
@@ -160,7 +160,7 @@ There are three ways among them.
    (2938): its frame does not lie in its caller's, so no circle of sizes is made. Only calls by name make the
    circle, and the error stays for them.
 
-6. **A value is lent on** to a `read async Func` parameter as a `Func` in a variable is, by its name, `handler`; the
+6. **A value is lent on** to a `read Func<..., async R>` parameter as a `Func` in a variable is, by its name, `handler`; the
    copy made for that call awaits through the record.
 
 ## The rules that follow calls
@@ -193,7 +193,7 @@ interface IEndpoint {
 }
 
 struct Endpoint<T, R> : IEndpoint where T : IDecodable, R : IEncodable {
-    async Func<T, ref HttpContext, Result<R, HttpError>> handler
+    Func<T, ref HttpContext, async Result<R, HttpError>> handler
 
     async Result<void, HttpError> handle(ref this, ref HttpContext ctx) {
         T args = try ctx.readRoute<T>()
@@ -228,7 +228,7 @@ with a measurement of a chain through tables against one made by generics.
 
 ## What the language gains
 
-- The type `async Func<...>` by value, and its values: named async functions and named functions that do not
+- The type `Func<..., async R>` by value, and its values: named async functions and named functions that do not
   wait (proposals 1, 2).
 - A record for each function taken as a value (proposal 3), the entries of an async method's table.
   The record holds the function's whole name, and `std` may tell two records apart (choices 3598, 3599).
@@ -264,7 +264,7 @@ third point is a test.*
    itself through a value; the rules that follow calls. The page of `Func` on the site, and the page from Rust to
    SG, gain the value. *Built.*
 2. **The rest** (proposals 2, 6). A function that does not wait as a value, and a value lent on to
-   `read async Func` in compiled code. *Built.*
+   `read Func<..., async R>` in compiled code. *Built.*
 
 Each slice is tested interpreted and compiled, under the sanitizers; then routing is built on it, in the seventh
 part.

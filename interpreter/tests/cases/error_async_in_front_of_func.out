@@ -1,0 +1,6 @@
+error: `async` is not written in front of a type: the type of an async function says it in front of what the function gives
+  in front of a function, `async` makes the function async: `async Func<int, int> pick()` is an async function that gives a `Func<int, int>`
+  --> error_async_in_front_of_func.sg:8:5
+ 8 |     async Func<int, int> h = slowInc
+   |     ^^^^^
+  hint: an async function kept as a value: `Func<int, async int>`

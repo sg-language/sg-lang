@@ -1,0 +1,5 @@
+error: `async` in a type is written only in front of what a `Func` gives
+  `Func<int, async int>` holds a function that is awaited; an async function is written `async int count()`
+  --> error_async_in_list.sg:3:22
+ 3 |     var items = List<async int>()
+   |                      ^^^^^

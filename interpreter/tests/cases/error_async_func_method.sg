@@ -10,7 +10,7 @@ struct Shop {
 
 async void run() {
     var shop = Shop { open = 1 }
-    async Func<int, int> h = shop.count
+    Func<int, async int> h = shop.count
 }
 
 void main() {

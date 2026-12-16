@@ -2724,7 +2724,7 @@ fn may_leave_or_wait(expr: &Expr) -> bool {
     may_leave(expr) || holds_await(expr)
 }
 
-/// Whether a function takes a `read async Func`: it is written only as the copies made for what
+/// Whether a function takes a `read Func<..., async R>`: it is written only as the copies made for what
 /// the calls lend it, as nothing else can be given there (choice 3041).
 fn lent_waiting(func: &Func) -> bool {
     func.params.iter().any(|param| param.ty.is_async && param.ty.mode == Some(Mode::Read))
@@ -3134,7 +3134,7 @@ struct BodyFn {
 /// A lambda given to a `read Func` parameter, as the copy of the function it is given to sees it
 /// (choice 3019): the function of C its body is written as, which takes what the lambda reaches
 /// first, and the type of that, a pointer to a struct of the addresses of what it reaches. Given
-/// to a `read async Func`, a function of the program is lent too, by its name (choice 3041).
+/// to a `read Func<..., async R>`, a function of the program is lent too, by its name (choice 3041).
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Lent {
     body: String,
@@ -3154,7 +3154,7 @@ enum Runs {
     Named,
     /// An async function of the program, `body` its name: awaited by it.
     NamedAsync,
-    /// An `async Func` value of the program (choice 3609), `env` its C type, `body` the name of
+    /// An async function value of the program (choice 3609), `env` its C type, `body` the name of
     /// that type: awaited through its record, as one in a variable is.
     Kept,
 }
@@ -3272,7 +3272,7 @@ struct Emitter<'a> {
     /// The tables the code names, each a type and an interface it has, in the order they were
     /// first named: written with the table types.
     tables: Vec<(Ty, String)>,
-    /// The functions the code takes as `async Func` values, async or not (choice 3605), with the
+    /// The functions the code takes as async function values, async or not (choice 3605), with the
     /// type each is taken as: each has a record (choice 3606), written once every body is (`records_written`).
     kept_records: Vec<(String, Ty, Span)>,
     /// The functions of the language's own module left out of the C (`Program::left_out`).
@@ -5246,14 +5246,14 @@ impl<'a> Emitter<'a> {
     }
 
     /// Writes, once every body is written, the record of each function the code takes as an
-    /// `async Func` value (choice 3606): the size and the alignment of its frame, what starts it in a frame
+    /// async function value (choice 3606): the size and the alignment of its frame, what starts it in a frame
     /// (`sg_rm_...`, which hands it the stack of the task when it awaits through an interface or
     /// a value itself, and where it was called when it is told that), what runs it
     /// (`sg_rr_...`, which copies what it gives out of the frame when it ends), and its whole
     /// name.
     fn records_written(&mut self) -> Res<()> {
         for (name, ty, span) in std::mem::take(&mut self.kept_records) {
-            let Ty::Func(params, ret, _) = &ty else { unreachable!("a record is of an `async Func`") };
+            let Ty::Func(params, ret, _) = &ty else { unreachable!("a record is of an async function value") };
             let machine = cname(&name);
             let of = mangle(&ty).expect("a function type has a C name");
             let mut takes = Vec::new();
@@ -10292,7 +10292,7 @@ impl<'a> Emitter<'a> {
     /// the function around it waits (`lasting`): it is then in the frame of that function.
     fn lambda_fn(&mut self, lambda: &'a Lambda, lasting: bool, span: Span) -> Res<(Lent, String)> {
         let Ty::Func(params, ret, waits) = &lambda.func else { unreachable!("the checker gives a lambda the function it is given as") };
-        // One given to a `read async Func` that awaits is a machine of its own (choice 3041); one
+        // One given to a `read Func<..., async R>` that awaits is a machine of its own (choice 3041); one
         // that does not is a body as any other.
         if *waits && lambda_waits(lambda) {
             return self.lambda_machine(lambda, params, ret, span);
@@ -10395,7 +10395,7 @@ impl<'a> Emitter<'a> {
         Ok((lent, format!("(&({env}){{ {addresses}0 }})")))
     }
 
-    /// A lambda that waits, given to a `read async Func` (choice 3041): its body is the machine
+    /// A lambda that waits, given to a `read Func<..., async R>` (choice 3041): its body is the machine
     /// of an async function of its own, which takes the address of the struct of what it reaches
     /// and then its parameters, and keeps them in its frame with its variables. The copy of the
     /// function it is given to awaits it where it awaits the parameter, in a frame of its own
@@ -10505,7 +10505,7 @@ impl<'a> Emitter<'a> {
 
     /// An argument that gives a call a lambda: one written there, or, in a copy made for a
     /// lambda, the parameter given it, passed on (`read keep`). Gives the lambda and its value.
-    /// A function of the program named for a `read async Func` is lent by its name (choice
+    /// A function of the program named for a `read Func<..., async R>` is lent by its name (choice
     /// 3041): it has no frame to give.
     fn lent_arg(&mut self, arg: &'a Expr, lasting: bool) -> Res<Option<(Lent, String)>> {
         let arg = bare(arg);
@@ -10534,7 +10534,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// An argument that is not a lambda, a function's name or what this copy was lent: one
-    /// given to a `read async Func` is an `async Func` value of the program, lent by its value,
+    /// given to a `read Func<..., async R>` is an async function value of the program, lent by its value,
     /// the pointer to its record (choice 3609). One copy serves every value of the type.
     fn kept_lent(&mut self, arg: &'a Expr) -> Res<Option<(Lent, String)>> {
         let Ty::Read(func) = &arg.ty else { return Ok(None) };
@@ -14008,7 +14008,7 @@ impl<'a> Emitter<'a> {
             this.pre.push(format!("{ctype} {temp} = {value};"));
             Ok(temp)
         };
-        // An `async Func` value, a variable's or a field's (choice 3607): its frame lies in the
+        // An async function value, a variable's or a field's (choice 3607): its frame lies in the
         // room this function keeps for such calls (`sg_islot`), shared with its awaits through
         // interfaces, which the call takes as large as the record says; the function is then
         // started and run through the record.
@@ -14071,12 +14071,12 @@ impl<'a> Emitter<'a> {
             self.pre.push(format!("if (!{runs}(&{ISLOT}, &{temp})) return false;"));
             return Ok(temp);
         }
-        // A `read async Func`, in the copy made for what it was lent (choice 3041): a body or a
+        // A `read Func<..., async R>`, in the copy made for what it was lent (choice 3041): a body or a
         // function that does not wait is called, and a machine or an async function awaited.
         let mut reached = None;
         if let ExprKind::Call { name, args, callee: Callee::Value { .. }, .. } = &inner.kind {
             let held = self.local(name).cname.clone();
-            let lent = self.bound.get(&held).cloned().expect("a function with a `read async Func` is written only as a copy for what it is lent");
+            let lent = self.bound.get(&held).cloned().expect("a function with a `read Func<..., async R>` is written only as a copy for what it is lent");
             match lent.runs {
                 Runs::Body => {
                     let part = Part { ctype: lent.env, value: held, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: inner.span, owns: None };

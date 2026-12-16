@@ -8185,9 +8185,9 @@ impl<'a, 'e> Interp<'a, 'e> {
     #[inline(never)]
     fn await_value(&mut self, expr: &'a Expr, frame: &mut Frame) -> Res<Value> {
         let ExprKind::Await(inner) = &expr.kind else { unreachable!() };
-        // `await f(x)` of a `read async Func` runs the lambda or the function it was lent here,
+        // `await f(x)` of a `read Func<..., async R>` runs the lambda or the function it was lent here,
         // on the fiber of the task that awaits it (choice 3042).
-        // So does one through an `async Func` value, a variable's or a field's (choice 3612).
+        // So does one through an async function value, a variable's or a field's (choice 3612).
         if let ExprKind::Call { callee: Callee::Value { .. }, .. } | ExprKind::Method { callee: Callee::FieldValue(_, true), .. } = &inner.kind {
             return self.expr(inner, frame);
         }

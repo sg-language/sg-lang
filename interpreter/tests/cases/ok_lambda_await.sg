@@ -1,4 +1,4 @@
-// A lambda that waits, lent to a `read async Func` (choices 3039-3042): the function awaits it
+// A lambda that waits, lent to a `read Func<..., async R>` (choices 3039-3042): the function awaits it
 // where it awaits the parameter. Given a lambda that waits, one that does not, an async
 // function or one that is not; given on as it is; in a method that changes `this`; a lambda
 // in a lambda; a generic function that finds its type from what the lambda returns; `try` in
@@ -10,7 +10,7 @@ struct Counter {
     int hits
     List<string> seen
 
-    async int visit(ref this, int times, read async Func<int, string> name) {
+    async int visit(ref this, int times, read Func<int, async string> name) {
         for i in 0..times {
             var got = await name(i)
             this.hits += (int)got.length()
@@ -32,7 +32,7 @@ async int? fetchPort(int i) {
     return null
 }
 
-async int retry(int times, read async Func<int, int?> attempt) {
+async int retry(int times, read Func<int, async int?> attempt) {
     for i in 0..times {
         var got = await attempt(i)
         if got is not null {
@@ -52,19 +52,19 @@ string plainName(int i) {
 }
 
 // Gives the function on as it is, to another async function.
-async int twice(read async Func<int, int> f, int x) {
+async int twice(read Func<int, async int> f, int x) {
     return await apply(f, x) + await apply(f, x + 1)
 }
 
-async int apply(read async Func<int, int> f, int x) {
+async int apply(read Func<int, async int> f, int x) {
     return await f(x)
 }
 
-async U pick<T, U>(read List<T> xs, read async Func<read T, U> f) where U : ISendable {
+async U pick<T, U>(read List<T> xs, read Func<read T, async U> f) where U : ISendable {
     return await f(xs[0])
 }
 
-async Result<int, string> parseAll(read List<string> xs, read async Func<read string, Result<int, string>> parse) {
+async Result<int, string> parseAll(read List<string> xs, read Func<read string, async Result<int, string>> parse) {
     var total = 0
     for x in read xs {
         total += try await parse(x)

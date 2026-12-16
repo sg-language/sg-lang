@@ -1,6 +1,6 @@
-// A panic in a function that does not wait, awaited through an `async Func` value (choice
+// A panic in a function that does not wait, awaited through an async function value (choice
 // 3605), unwinds the frames of those that await it; so does one in a value lent on to a
-// `read async Func` (choice 3609).
+// `read Func<..., async R>` (choice 3609).
 int check(int x) {
     var kept = List<string> { "one", "two" }
     if x > 2 {
@@ -9,19 +9,19 @@ int check(int x) {
     return x
 }
 
-async int relay(read async Func<int, int> f, int x) {
+async int relay(read Func<int, async int> f, int x) {
     var held = List<string> { "relayed" }
     return await f(x) + (int)held.length()
 }
 
-async int through(async Func<int, int> f, int x) {
+async int through(Func<int, async int> f, int x) {
     var held = List<string> { "held" }
     int got = await relay(f, x)
     return got + (int)held.length()
 }
 
 async void run() {
-    async Func<int, int> h = check
+    Func<int, async int> h = check
     print(await h(1))
     print(await through(h, 2))
     print(await through(h, 3))

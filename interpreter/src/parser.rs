@@ -1002,11 +1002,14 @@ impl<'a> Parser<'a> {
         if vector {
             self.bump();
         }
-        // `async Func<int, bool>`: a word only here, right before `Func` (choice 3039).
-        let is_async = self.at_word("async") && matches!(self.peek_at(1), Tok::Ident(next) if next == "Func");
-        if is_async {
+        // `async Func<int, bool>`: the word goes in front of what the function gives,
+        // `Func<int, async bool>` (choice 3616); in front of a function it makes the function
+        // async. Read on, so the error writes the type as it is written now.
+        let async_in_front = (self.at_word("async") && matches!(self.peek_at(1), Tok::Ident(next) if next == "Func")).then(|| self.span());
+        if async_in_front.is_some() {
             self.bump();
         }
+        let mut is_async = false;
         let mut args = Vec::new();
         // `(shared Node)[2]`, `(vector byte[16])[4]`: a type with a word in front of it, in
         // parentheses where a name stands, and where they are (choices 3172, 3173).
@@ -1031,9 +1034,26 @@ impl<'a> Parser<'a> {
         };
         if parens.is_none() && !is_tuple(&name) && self.eat(&Tok::Lt) {
             loop {
+                // `Func<int, async int>`: an async function, which gives an `int` once awaited
+                // (choice 3616), the word where an async function writes it.
+                let word = self.at_word("async").then(|| self.span());
+                if let Some(word) = word {
+                    if name != "Func" {
+                        return Err(Diag::error(word, "`async` in a type is written only in front of what a `Func` gives")
+                            .note("`Func<int, async int>` holds a function that is awaited; an async function is written `async int count()`"));
+                    }
+                    self.bump();
+                }
                 args.push(self.type_expr()?);
                 if !self.eat(&Tok::Comma) {
+                    if word.is_some() {
+                        is_async = true;
+                    }
                     break;
+                }
+                if let Some(word) = word {
+                    return Err(Diag::error(word, "`async` is written in front of what the function gives, the last type of the `Func`")
+                        .hint("`Func<int, async int>`, awaited where it is called"));
                 }
             }
             self.expect(Tok::Gt, "`>`")?;
@@ -1118,7 +1138,37 @@ impl<'a> Parser<'a> {
             at += run.max(1);
         }
         self.mark(first, Role::Type);
+        if let Some(word) = async_in_front {
+            return Err(self.async_in_front_of_func(word, &args));
+        }
         Ok(TypeExpr { mode, holder, checked, locked, atomic, raw, vector, is_async, name, args, suffixes, span: Span::new(start.start, self.prev_end()) })
+    }
+
+    /// `async Func<int, int>` where a type is written: the word goes in front of what the
+    /// function gives (choice 3616). `async async Func<...> pick()` comes here too, its second
+    /// word read as the type's.
+    fn async_in_front_of_func(&self, word: Span, args: &[TypeExpr]) -> Diag {
+        let rest = &self.src[word.end..self.prev_end()];
+        let written: Vec<&str> = args.iter().map(|arg| &self.src[arg.span.start..arg.span.end]).collect();
+        let suffix = &self.src[args.last().map_or(word.end, |arg| arg.span.end)..self.prev_end()];
+        let suffix = suffix.trim_start().strip_prefix('>').unwrap_or(suffix);
+        let hint = match written.split_last() {
+            Some((last, firsts)) => {
+                let firsts: String = firsts.iter().map(|first| format!("{first}, ")).collect();
+                format!("`Func<{firsts}async {last}>{suffix}`")
+            }
+            None => format!("`{}`", rest.trim()),
+        };
+        let diag = Diag::error(word, "`async` is not written in front of a type: the type of an async function says it in front of what the function gives")
+            .note("in front of a function, `async` makes the function async: `async Func<int, int> pick()` is an async function that gives a `Func<int, int>`");
+        // `async async Func<int, int> pick()`: an async function that gives one.
+        let twice = self.src[..word.start].trim_end().ends_with("async")
+            && matches!(self.peek(), Tok::Ident(_))
+            && matches!(self.peek_at(1), Tok::LParen | Tok::Lt);
+        match (twice, self.peek()) {
+            (true, Tok::Ident(name)) => diag.hint(format!("an async function that gives an async function: `async {} {name}(...)`", hint.trim_matches('`'))),
+            _ => diag.hint(format!("an async function kept as a value: {hint}")),
+        }
     }
 
     /// `(int, string)`, `(int quotient, int remainder)`: the types of the items of a tuple, two
@@ -1181,14 +1231,6 @@ impl<'a> Parser<'a> {
         }
         if args.len() == 1 {
             let written = &self.src[args[0].span.start..args[0].span.end];
-            // `(async Func<int, int>) pick()`: without the parentheses, the `async` would be the
-            // function's own (choice 3605).
-            if args[0].is_async && matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::LParen | Tok::Lt) {
-                let Tok::Ident(name) = self.peek() else { unreachable!("matched above") };
-                return Err(Diag::error(Span::new(open.start, self.prev_end()), "a tuple has two items or more, and parentheses do not make the type a function returns `async`")
-                    .note("`async` in front of a function makes the function async")
-                    .hint(format!("a function that does not wait returns an `{written}` through an alias: `alias Handler = {written}`, then `Handler {name}(...)`; an async one writes `async {written} {name}(...)`")));
-            }
             return Err(Diag::error(Span::new(open.start, self.prev_end()), "a tuple has two items or more")
                 .hint(format!("one value is written without parentheses: `{written}`"))
                 .fix(Span::new(open.start, self.prev_end()), written.to_string()));
@@ -1712,7 +1754,9 @@ impl<'a> Parser<'a> {
             program.funcs.push(init);
         } else {
             // A type that was read and refused (`int?? find()`) keeps its own hint.
-            let started = (matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::QuestionQuestion)) || *self.peek() == Tok::LParen;
+            let started = (matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::QuestionQuestion))
+                || *self.peek() == Tok::LParen
+                || (self.at_word("async") && matches!(self.peek_at(1), Tok::Ident(next) if next == "Func"));
             let ret = self.type_expr().map_err(|d| match started {
                 true => d,
                 false => d.hint("only `use` lines, structs, unions, enums, interfaces, aliases, distinct types, consts, statics, functions, `extern` blocks and tests are written at the top level: `void main() { ... }`"),
@@ -2941,8 +2985,9 @@ impl<'a> Parser<'a> {
             return Err(Diag::error(self.span(), "a method is not called by C: `export` is written on a function at the top level")
                 .hint("C reaches a value through the pointer it is given: `export void step(raw void data) { var s = unsafe (ref State)data ... }`"));
         }
-        // `async Func<int, int> f` is a field of that type, which the checker refuses with its
-        // reason, and `async Func<int, int> make()` a method that returns one.
+        // `async Func<int, int> f` is read as a field, whose type tells where the word goes
+        // (choice 3616), and `async Func<int, int> make()` as an async method that returns a
+        // `Func`.
         if self.at_word("async") && matches!(self.peek_at(1), Tok::Ident(next) if next == "Func") {
             if let Some(n) = self.type_len(0) {
                 if matches!(self.peek_at(n), Tok::Ident(_)) && *self.peek_at(n + 1) != Tok::LParen && *self.peek_at(n + 1) != Tok::Lt {
@@ -3156,6 +3201,10 @@ impl<'a> Parser<'a> {
             loop {
                 n += 1;
                 if matches!(self.peek_at(n), Tok::Read | Tok::Ref) {
+                    n += 1;
+                }
+                // `Func<int, async int>` (choice 3616).
+                if matches!(self.peek_at(n), Tok::Ident(word) if word == "async") && matches!(self.peek_at(n + 1), Tok::Ident(_) | Tok::LParen) {
                     n += 1;
                 }
                 n += self.type_len(n)?;

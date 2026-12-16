@@ -2343,10 +2343,6 @@
       "members": [
         {
           "type": "SYMBOL",
-          "name": "async_type"
-        },
-        {
-          "type": "SYMBOL",
           "name": "shared_type"
         },
         {
@@ -2674,42 +2670,21 @@
       ]
     },
     "async_type": {
-      "type": "PREC_DYNAMIC",
-      "value": -1,
-      "content": {
-        "type": "SEQ",
-        "members": [
-          {
-            "type": "STRING",
-            "value": "async"
-          },
-          {
-            "type": "FIELD",
-            "name": "type",
-            "content": {
-              "type": "CHOICE",
-              "members": [
-                {
-                  "type": "SYMBOL",
-                  "name": "generic_type"
-                },
-                {
-                  "type": "SYMBOL",
-                  "name": "nullable_type"
-                },
-                {
-                  "type": "SYMBOL",
-                  "name": "array_type"
-                },
-                {
-                  "type": "SYMBOL",
-                  "name": "slice_type"
-                }
-              ]
-            }
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "async"
+        },
+        {
+          "type": "FIELD",
+          "name": "type",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_type"
           }
-        ]
-      }
+        }
+      ]
     },
     "primitive_type": {
       "type": "TOKEN",
@@ -2894,8 +2869,17 @@
           "type": "SEQ",
           "members": [
             {
-              "type": "SYMBOL",
-              "name": "_type"
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "_type"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "async_type"
+                }
+              ]
             },
             {
               "type": "REPEAT",
@@ -2907,8 +2891,17 @@
                     "value": ","
                   },
                   {
-                    "type": "SYMBOL",
-                    "name": "_type"
+                    "type": "CHOICE",
+                    "members": [
+                      {
+                        "type": "SYMBOL",
+                        "name": "_type"
+                      },
+                      {
+                        "type": "SYMBOL",
+                        "name": "async_type"
+                      }
+                    ]
                   }
                 ]
               }
@@ -7646,10 +7639,6 @@
     [
       "struct_expression",
       "_collection_type"
-    ],
-    [
-      "_plain_type",
-      "async_type"
     ]
   ],
   "precedences": [],

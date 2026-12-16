@@ -1,5 +1,5 @@
-// A `read async Func` is awaited where it is called (choice 3039): no task of it is kept.
-async int apply(read async Func<int, int> f, int x) {
+// A `read Func<..., async R>` is awaited where it is called (choice 3039): no task of it is kept.
+async int apply(read Func<int, async int> f, int x) {
     return f(x)
 }
 

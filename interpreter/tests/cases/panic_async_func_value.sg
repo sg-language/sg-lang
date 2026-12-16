@@ -9,7 +9,7 @@ async int check(int x) {
     return x
 }
 
-async int through(async Func<int, int> f, int x) {
+async int through(Func<int, async int> f, int x) {
     var held = List<string> { "held" }
     int got = await f(x)
     return got + (int)held.length()

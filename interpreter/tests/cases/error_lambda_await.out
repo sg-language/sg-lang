@@ -7,4 +7,4 @@ error: this lambda does not wait: `await` is not written in it
   --> error_lambda_await.sg:10:14
  10 |     each(xs, x => {
     |              ^^^^^^
-  hint: a lambda that waits is given to a `read async Func<...>` parameter of an async function, which awaits it
+  hint: a lambda that waits is given to a `read Func<..., async R>` parameter of an async function, which awaits it

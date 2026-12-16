@@ -8,7 +8,7 @@ struct Counter {
 }
 
 async int fact(int n) {
-    async Func<int, int> me = fact
+    Func<int, async int> me = fact
     if n <= 1 {
         return 1
     }
@@ -44,7 +44,7 @@ interface IEndpoint {
 }
 
 struct Endpoint<T> : IEndpoint where T : IFormattable {
-    async Func<string, T> handler
+    Func<string, async T> handler
 
     async string handle(ref this, string input) {
         T answer = await this.handler(input)
@@ -52,7 +52,7 @@ struct Endpoint<T> : IEndpoint where T : IFormattable {
     }
 }
 
-async int useIt(async Func<int, int> f, int x) {
+async int useIt(Func<int, async int> f, int x) {
     return await f(x) + 1
 }
 
@@ -62,13 +62,13 @@ async int inc(int x) {
 }
 
 struct RouteTable {
-    List<async Func<int, int>> routes
+    List<Func<int, async int>> routes
 }
 
-static locked RouteTable Routes = RouteTable { routes = List<async Func<int, int>>() }
+static locked RouteTable Routes = RouteTable { routes = List<Func<int, async int>>() }
 
 async int serve(nint at, int x) {
-    async Func<int, int>? found = null
+    Func<int, async int>? found = null
     lock Routes as r {
         found = r.routes[at]
     }
@@ -82,15 +82,15 @@ async void run() {
     print(await fact(6))
 
     var counter = Counter { hits = 0 }
-    async Func<read string, ref Counter, int> m = measure
+    Func<read string, ref Counter, async int> m = measure
     int a = await m("abcd", ref counter)
     int b = await m("xy", ref counter)
     print($"{a} {b} {counter.hits}")
 
-    async Func<string, void> n = note
+    Func<string, async void> n = note
     await n("noted")
 
-    async Func<string, string>? maybe = null
+    Func<string, async string>? maybe = null
     if maybe is null {
         print("empty")
     }
@@ -99,7 +99,7 @@ async void run() {
         print(await maybe("loud"))
     }
 
-    var table = HashMap<string, async Func<string, string>>()
+    var table = HashMap<string, Func<string, async string>>()
     table.add("greet", greet)
     table.add("shout", shout)
     for key in (List<string> { "greet", "shout" }) {

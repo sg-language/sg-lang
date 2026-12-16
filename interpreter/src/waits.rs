@@ -49,7 +49,7 @@ enum Why {
 }
 
 /// How a function reached by a call through a value was given to it: to a `Func` that does
-/// not wait, lent to a `read async Func` (choice 3039), or kept as an `async Func` value of the
+/// not wait, lent to a `read Func<..., async R>` (choice 3039), or kept as an async function value of the
 /// program (choice 3604). A call through a value may run one given the way it is called.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Given {
@@ -76,7 +76,7 @@ struct Body {
     /// The calls through a function value: how many arguments, the return type, where, and
     /// what kind of value it is.
     values: Vec<(usize, Ty, Span, Given)>,
-    /// A function name lent to a `read async Func` just found, under its borrow: not counted
+    /// A function name lent to a `read Func<..., async R>` just found, under its borrow: not counted
     /// again as a value kept.
     lent_ref: Option<Span>,
     /// Whether it calls C, which may call any `export` function back.
@@ -802,7 +802,7 @@ fn stream_name(expr: &Expr) -> Option<&str> {
 }
 
 /// Refuses an async function that awaits itself, directly or through other async functions.
-/// An await of a `read async Func` may run any async function lent to one of its kind (choice
+/// An await of a `read Func<..., async R>` may run any async function lent to one of its kind (choice
 /// 3041), whose frame would lie in the frame of the copy that awaits it.
 fn awaits_itself(start: &str, scans: &HashMap<&str, Body>, asyncs: &std::collections::HashSet<&str>, taken: &[(String, usize, Ty, Given)]) -> Res<()> {
     // Breadth first, with the way back to `start` for the message.
@@ -840,7 +840,7 @@ fn awaits_itself(start: &str, scans: &HashMap<&str, Body>, asyncs: &std::collect
                             .related(last_span, format!("`{}` awaits `{short}` here", short_name(last_name)))
                     }
                 };
-                // A function lent to a `read async Func` is awaited in the copy it is lent to;
+                // A function lent to a `read Func<..., async R>` is awaited in the copy it is lent to;
                 // a lambda that starts it as a task gives it a task of its own instead.
                 let lent = chain.iter().any(|(name, span)| scans[name].values.iter().any(|(.., at, given)| *given == Given::Lent && at == span));
                 return Err(diag.note("an awaited call runs inside the task of its caller, so a task that holds itself would have no end").hint(match lent {
@@ -860,7 +860,7 @@ fn awaits_itself(start: &str, scans: &HashMap<&str, Body>, asyncs: &std::collect
 
 /// A function a call through a value may run, among those whose address is taken and the
 /// lambdas: one of as many parameters and the same result, given the way the call is through
-/// (`how`): lent to a `read async Func` (choice 3039), kept as an `async Func` (choice 3610), or
+/// (`how`): lent to a `read Func<..., async R>` (choice 3039), kept as an async function value (choice 3610), or
 /// to a function value that does not wait.
 fn value_target(taken: &[(String, usize, Ty, Given)], waits: &HashMap<String, Why>, count: usize, ret: &Ty, how: Given) -> Option<String> {
     taken.iter().find(|(name, params, returns, given)| *params == count && returns == ret && *given == how && waits.contains_key(name)).map(|(name, ..)| name.clone())
@@ -925,7 +925,7 @@ fn look(expr: &Expr, scan: &mut Body, taken: &mut Vec<(String, usize, Ty, Given)
             ItemFunc::Named(name, span) => scan.calls.push((name.to_string(), span)),
             ItemFunc::Value(count, ret, span) => scan.values.push((count, ret, span, Given::Plain)),
         },
-        // A function lent to a `read async Func` is borrowed where it is given; by value, an
+        // A function lent to a `read Func<..., async R>` is borrowed where it is given; by value, an
         // async function is kept (choice 3604).
         ExprKind::Borrow { expr: inner, .. } if matches!((&inner.kind, &inner.ty), (ExprKind::FuncRef(_), Ty::Func(_, _, true))) => {
             let (ExprKind::FuncRef(name), Ty::Func(params, ret, _)) = (&inner.kind, &inner.ty) else { unreachable!("matched above") };

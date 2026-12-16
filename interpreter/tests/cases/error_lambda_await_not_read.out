@@ -1,6 +1,6 @@
-error: a lambda is given to a `read async Func<int, int>` parameter, and this one takes an `async Func<int, int>` it may keep
+error: a lambda is given to a `read Func<int, async int>` parameter, and this one takes a `Func<int, async int>` it may keep
   a lambda is lent to the call it is given to and lives as long as the call: it is not kept, returned or given to a task
   --> error_lambda_await_not_read.sg:8:23
  8 |     print(await apply(x => x, 1))
    |                       ^^^^^^
-  hint: write the parameter `read async Func<int, int>`, or give the name of a function
+  hint: write the parameter `read Func<int, async int>`, or give the name of a function

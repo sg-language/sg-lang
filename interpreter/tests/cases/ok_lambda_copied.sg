@@ -89,7 +89,7 @@ T pickFirst<T>(read List<T> xs, read Func<read T, bool> keep) where T : ICopyabl
     return xs[0]
 }
 
-async long awaitSum(int n, read async Func<int, int> step) {
+async long awaitSum(int n, read Func<int, async int> step) {
     long sum = 0
     for i in 0..n {
         sum += await step(i)

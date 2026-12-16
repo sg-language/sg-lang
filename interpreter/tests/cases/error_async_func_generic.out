@@ -1,6 +1,6 @@
 error: `first` is written once for any `T`, so its name alone is not the address of one function
   a generic function is compiled once for each list of types it is called with
   --> error_async_func_generic.sg:7:30
- 7 |     async Func<int, int> h = first
+ 7 |     Func<int, async int> h = first
    |                              ^^^^^
   hint: a function of your own that calls it for one type has an address: `async int firstInt(int x) { return await first(x) }`

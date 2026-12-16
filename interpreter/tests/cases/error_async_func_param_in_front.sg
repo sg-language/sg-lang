@@ -1,0 +1,8 @@
+// A lent async function is a `read Func<int, async int>` (choices 3039, 3616).
+async int retry(read async Func<int, int>? step) {
+    return 0
+}
+
+async void main() {
+    print(await retry(null))
+}

@@ -1,0 +1,10 @@
+// The type of an async function says `async` in front of what the function gives,
+// `Func<int, async int>`, not in front of the type (choice 3616).
+async int slowInc(int x) {
+    return x + 1
+}
+
+async void main() {
+    async Func<int, int> h = slowInc
+    print(await h(1))
+}
