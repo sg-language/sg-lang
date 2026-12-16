@@ -1,14 +1,19 @@
 # The HTTP framework
 
-*Part 6 of [the foundation](README.md). Written on 7 December 2026, before any of it is built. Nothing here is
-decided until the part starts and this page is gone over together (choice
-[3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page,
-and get the numbers of choices then. Some were decided before, on 8 December 2026, each marked where it stands: the
-state of a program and its items (proposals 3, 4 and 11, choice 3094), the problems that answer errors and the check
-of what was read (proposals 20 and 21, choices 3092 and 3093), the names of settings in the environment (proposal
-23, choice 3101), a `test` block that awaits (proposal 32, choice 3097), `HttpError` open (proposal 19, choice 3148)
-and a setting left unset (proposal 23, choice 3155). Forms and files (proposal 8) were built on 13 December 2026, before the rest ([choices 3438 to 3443](../../decisions/2026-12-13.md#the-forms-and-the-parts)). [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 34 to 39 on 16 December 2026 (choices 3586, 3593, 3595, 3596 and 3601, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)), each in its section. It is the layer of ASP.NET Core: what a program writes, above
-[the server](http-server.md) of part 5. Routing, what an endpoint asks for and the links made from a route are
+*Part 6 of [the foundation](README.md). Written on 7 December 2026, gone over and decided on 16 December 2026
+([choices 3618 to 3634](../../decisions/2026-12-16.md#the-framework-gone-over)), before any of it is built. Some
+proposals were decided before, on 8 December 2026, each marked where it stands: the state of a program and its items
+(proposals 3, 4 and 11, choice 3094), the problems that answer errors and the check of what was read (proposals 20
+and 21, choices 3092 and 3093), the names of settings in the environment (proposal 23, choice 3101), a `test` block
+that awaits (proposal 32, choice 3097), `HttpError` open (proposal 19, choice 3148) and a setting left unset
+(proposal 23, choice 3155). Forms and files (proposal 8) were built on 13 December 2026, before the rest ([choices
+3438 to 3443](../../decisions/2026-12-13.md#the-forms-and-the-parts)). [The inventory of ASP.NET
+Core](aspnetcore-inventory.md) added proposals 34 to 39 (choices 3586, 3593, 3595, 3596 and 3601, [the
+record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)), each in its section. Gone over, the page was
+brought to the server as built (3618 to 3621), its measurements left to those of the modules (3622), what leans on
+several processes or on a file sent by the system left to those slices of the server (3623), and the rest taken as
+it stood (3624 to 3633). It is the layer of ASP.NET Core: what a program writes, above [the server](http-server.md)
+of part 5. Routing, what an endpoint asks for and the links made from a route are
 [`http-routing.md`](http-routing.md), part 7; middleware ready to use is part 8.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
@@ -35,12 +40,13 @@ program's own start against the real server, in memory.
 
 ## Where SG stands
 
-- There is no layer above the protocol. `std.http` has `HttpConnection`, from which a program pulls its
-  requests ([HTTP](../../../website/docs/library/http.md)), and part 5 proposes `HttpServer` beneath this page. A
-  program matches the target by hand, writes its own answers to errors, and passes what it shares down to each
-  connection.
-- There are no settings: a program reads `Environment.get(name)` and its `CommandLine` itself, and JSON reads a
-  `JsonValue`, not a struct, until [`fields.md`](fields.md) and [`json.md`](json.md) are built.
+- There is no layer above the server. `std.http` has `HttpServer`, which serves an `IHttpApplication` and gives it
+  an `HttpContext` of a request, an answer, the connection, the server's counts and two tokens; a body read as a
+  stream, as JSON into a type and as a form; and `HttpConnection` beneath it
+  ([HTTP](../../../website/docs/library/http.md)). A program matches the path by hand, writes its own answers to
+  errors, and keeps what it shares in its application.
+- There are no settings: a program reads `Environment.get(name)` and its `CommandLine` itself, and reads a file of
+  JSON into a type of its own.
 - A test of a server binds a socket, or writes a stream of its own that gives the requests from memory and keeps
   the answers, as the tests of `std.http` do. A `test` block does not await: it waits for a task with `wait()`.
 - What the framework is built from:
@@ -106,15 +112,29 @@ server, which `TestServer` does not.
    }
    ```
 
-   `start` is given as a lent async function, which the language has. A function and not lines of `main`,
+   `start` is given as a lent async function, `read Func<ref AppHost, async Result<HttpApp<S>, AppError>>`, the
+   type `S` found from what it gives (choice 3624): `runAsync` awaits it once and keeps it not, so it needs no
+   [async function value](async-function-values.md). `HttpApp(host, share shop)` copies from the host what it
+   needs, the environment and the clock, and holds no borrow of it. A function and not lines of `main`,
    because three callers run it: `runAsync` in the one process, each worker when a program runs [several
-   processes](http-server.md#several-processes) (the master runs none of it, so it opens no database), and the
+   processes](http-server.md#several-processes) (the master runs none of it, so it opens no database; this comes
+   with the server's slice 5, after the preview, choice 3623), and the
    [server in memory](#the-server-in-memory) of a test, which starts the program the way it starts in
    production. Before it is called the framework has read the settings of the server, set the log and named the
    environment; `"SHOP"` is the name of the program's settings in the environment, the first level of their
    names, `SHOP__` ([proposal 23](#settings)).
    `AppError` holds an error of any part of `std` that a start meets, which `try` turns into it, or a text of
-   the program's.
+   the program's; it is an `open union`, as `HttpError` is, a variant added for each part of `std` a start meets
+   (choice 3625):
+
+   ```sg
+   public open union AppError {
+       Io(IoError error)
+       Json(JsonError error)
+       Settings(SettingsError error)
+       Text(string text)
+   }
+   ```
 
 2. **`HttpApp<S>` is the application of the server.** It names `IHttpApplication`
    ([part 5, proposal 1](http-server.md#the-server)), so `HttpServer` runs it as it runs any, and holds the state
@@ -160,6 +180,7 @@ server, which `TestServer` does not.
    | `request` | The request where it lies in the block of the connection: its head, its body, its form (proposals 6 to 8) |
    | `response` | The answer: its status, its headers and cookies, its body (proposal 9) |
    | `connection` | The connection: its number, the listener's name, the addresses of both ends, TLS (proposal 10) |
+   | `server` | What the server counts, as built |
    | `user` | Who asks, once a link of authentication has said so; `null` before and without one (proposal 10) |
    | `items` | Values of the program's own types, set by a link for the rest of the request (proposal 11) |
 
@@ -186,6 +207,13 @@ server, which `TestServer` does not.
    their place. A connection keeps one context
    and uses it again for each of its requests, so a request allocates none.
 
+   It is the server's own `HttpContext`, which has `request`, `response`, `connection`, `server`, `aborted` and
+   `stopping` as built: the framework adds its fields, `user`, `items`, `traceId` and `endpoint`, to it, with no
+   type wrapped around it, so a link of a package and an endpoint see one context with the framework or without
+   it, and the context of a server without the framework holds those few fields empty (choice 3621).
+   `IHttpApplication` keeps `Result<void, IoError>`; `HttpApp` names it, and turns the `HttpError` of a link or
+   an endpoint into its answer ([proposal 19](#errors)).
+
    The context is one type for every stream a server serves. The head and the body that fit the block are in
    memory, and an answer is written into the connection's buffer, as `HttpConnection` writes it today; the stream
    is reached only when a body is read past what the block holds or an answer is sent before it ends, through one
@@ -209,44 +237,24 @@ server, which `TestServer` does not.
    `HttpConnection` lasts today; the compiler says where. What is needed after is copied first, or the body read
    first.
 
-7. **The body, whole, as a stream, or as a type:**
+7. **The body, as a stream or as a type,** as the server built it, and never whole (choices
+   [3460](../../decisions/2026-12-14.md#the-body-as-a-stream-alone), 3618 and 3619):
 
    | Signature | What it does |
    |---|---|
-   | `async Result<read byte[], HttpError> readBodyAsync(ref this)` | The body whole, up to the limit; 413 past it |
-   | `bodyReader(ref this)` | The body as a stream, an `IAsyncReader` that borrows the request, of any length up to the limit ([part 5, proposal 17](http-server.md#what-the-application-is-given)) |
-   | `async Result<T, HttpError> readJsonAsync<T>(ref this) where T : IDecodable` | The body read into `T` ([`json.md`](json.md#the-calls)); 415 when its type is not JSON, 400 with where it went wrong ([proposal 20](#errors)) |
-   | `async Result<T, HttpError> readJsonInPlaceAsync<T>(ref this) where T : IDecodable` | The same into a type that carries a borrow, its text lent from the body where it lies ([`json.md`, proposal 15](json.md#reading-in-place)) |
+   | `HttpBodyReader bodyReader(ref this)` | The body as a stream, an `IAsyncReader` that borrows the request, of any length up to the limit ([part 5, proposal 17](http-server.md#what-the-application-is-given)) |
+   | `async Result<T, JsonError> readJsonAsync<T>(ref this, JsonOptions options = JsonOptions {}) where T : IDecodable, ISendable` | The body read into `T` over the stream, only the value held; `try` in an endpoint turns its error into `HttpError.Json`, answered 400, or 422 with where it went wrong ([proposal 20](#errors)) |
 
-   Read in place, the body is gathered whole into the block of the connection and read there, and what the type
-   lends borrows the request until it ends; the answer, a part of its own, is written meanwhile. A login of 60
-   bytes allocates nothing:
+   `readJsonAsync` does not look at the type the request says: the 415 of a body that is not JSON belongs to the
+   body an endpoint asks for, in [part 7](http-routing.md#what-an-endpoint-asks-for), as ASP.NET Core answers it
+   where it binds a parameter from the body. The framework reads no body whole and none in place: a body held whole
+   lets a client make the server hold as much as its limit allows, and an async call gives no borrow back
+   ([what an async call is given](../../rules/concurrency.md#what-an-async-call-is-given)). A program that reads
+   JSON in place reads the body into a list of its own through `bodyReader()` and gives it to
+   [`Json.inPlace(ref bytes)`](json.md#reading-in-place).
 
-   ```sg
-   struct Login<from body> : IDecodable {
-       read string user
-       read string password
-   }
-
-   async Result<void, HttpError> logIn(ref HttpContext ctx, read Shop shop) {
-       var login = try await ctx.request.readJsonInPlaceAsync<Login>()
-       var session = try await shop.users.check(login.user, login.password, ctx.aborted)
-       ...
-   }
-   ```
-
-   *As [the slice that reads a value that
-   borrows](../../decisions/2026-12-09.md#reading-a-value-that-borrows-from-its-input) built it on 9 December 2026,*
-   a type parameter that the result of a function names is not a type that carries a borrow, so
-   `readJsonInPlaceAsync<Login>` cannot be written as it stands here. JSON reads in place from a reader that lends,
-   from which the type reads itself ([its proposal 15](json.md#reading-in-place), [choice
-   3242](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)). And an async function gives no borrow back
-   ([what an async call is given](../../rules/concurrency.md#what-an-async-call-is-given)), which `readBodyAsync`
-   above does too: a body is read in place in two steps, awaited and then read where it lies. How a request gives
-   the two is decided when this part starts.
-
-   An endpoint that takes larger bodies raises its limit before it reads
-   ([part 5, proposal 15](http-server.md#what-the-application-is-given)); part 7 lets a route say it.
+   An endpoint that takes larger bodies raises its limit before it reads (`ctx.request.setMaxBodyBytes`, as
+   built); part 7 lets a route say it.
 
 8. **Forms and files.** `readFormAsync` reads `application/x-www-form-urlencoded` into a form whose values are
    decoded where they lie; `multipartReader` reads `multipart/form-data` as a stream of parts, each with its
@@ -278,20 +286,20 @@ server, which `TestServer` does not.
 
    | Signature | What it does |
    |---|---|
-   | `Result<void, HttpError> setHeader(ref this, read string name, read string value)`, `appendHeader(...)` | A header, checked as `addHeader` checks it today |
+   | `HttpHeaders headers` | The headers, a field, as built: `ctx.response.headers.set(name, value)` and `add`, each checked (choice 3620) |
    | `Result<void, HttpError> appendCookie(ref this, read string name, read string value, CookieOptions options = CookieOptions {})` | A cookie; its name and value checked (no `;`, no control byte) |
    | `async Result<void, HttpError> respondAsync(ref this, int status, read string contentType, read byte[] body)` | An answer whole, as today |
    | `async Result<void, HttpError> writeJsonAsync<T>(ref this, read T value, int status = 200) where T : IEncodable` | An answer of JSON, written into the buffer of the connection as it goes ([`json.md`, proposal 7](json.md#writing-from-a-type)) |
    | `beginAsync`, `writeAsync`, `flushAsync`, `endAsync` | An answer in parts, as today; `flushAsync` sends what is written now, for a stream of events |
-   | `async Result<void, HttpError> sendFileAsync(ref this, read string path, ...)` | A file, or a range of it, sent by the system ([part 5, proposal 18](http-server.md#what-the-application-is-given)) |
    | `Result<void, HttpError> redirect(ref this, read string path, int status = 302)` | To a path of this site: one `/` that another `/` or a `\` does not follow; `//host`, `/\host` and `https://...` are errors, so that a client's `?next=` sends no one elsewhere |
    | `Result<void, HttpError> redirectAway(ref this, read string url, int status = 302)` | To another site; only `http` and `https` |
    | `bool hasStarted(read this)` | Whether the head of the answer has gone |
 
    `CookieOptions` are safe by default: `HttpOnly`, `Secure`, `SameSite=Lax`, the path `/`; a program turns each
-   off by name, where ASP.NET Core's are off but for the path. A header set once the head has gone is a panic, a
-   mistake of the program, as a second answer is today; a link that adds one after `next` asks `hasStarted`
-   first, or uses the filter of [proposal 18](#the-pipeline).
+   off by name, where ASP.NET Core's are off but for the path. A header set once the head has gone is not sent; a
+   link that adds one after `next` asks `hasStarted` first, or uses the filter of [proposal 18](#the-pipeline).
+   A file sent by the system, `sendFileAsync` ([part 5, proposal 18](http-server.md#what-the-application-is-given)),
+   comes with the server's slice 6, among the measurements, and not in the slices of this part (choice 3623).
 
 10. **The connection, and who asks.** `ctx.connection` gives the server's part ([part 5, proposal
     15](http-server.md#what-the-application-is-given)): a number, the listener's name, the addresses of both ends
@@ -321,7 +329,9 @@ server, which `TestServer` does not.
     when the request ends, `dispose` and all. One value of each type: a link that needs two of one type gives
     each a type of its own. The values lie in a room of the context that is used again for the next request, so
     after a connection's first requests a value set costs a copy. The type is told by a record the compiler writes
-    for each type a program keeps there, the one thing [the language gains](#what-the-language-gains) for it.
+    for each type a program keeps there, the one thing [the language gains](#what-the-language-gains) for it, and
+    for the filters of an endpoint (choices 3587 and 3626): the name of a generic function is no `Func` value, so
+    a function of `std` cannot let a value of any type go without it.
     Items are for what a program and its packages add; what `std` sets has a part of its own (`user`) or a
     field (`traceId`).
 
@@ -401,9 +411,11 @@ server, which `TestServer` does not.
     compiler can put in place. It needs a method with a type parameter in an interface of `std`, asked for only
     after `where` (the language has them only in its own, [`fields.md`](fields.md#what-the-language-gains)), and
     it changes the type of the app with each link, so a link added under an `if` needs a type for either way.
-    Proposed: the table. The first slice measures both, the chain of types written by hand as the compiler would
-    make it, with 1, 5 and 10 links on the table of HTTP; if the table costs more than 1% of an answer with five
-    links, the chain of types is proposed again, with what the language would gain for it.
+    Taken: the table (choice 3622). It is not measured while it is built: the two, the chain of types written by
+    hand as the compiler would make it, with 1, 5 and 10 links on the table of HTTP, are measured with the modules
+    before the preview ([choice 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)); if
+    the table costs more than 1% of an answer with five links there, the chain of types is proposed again, with
+    what the language would gain for it.
 
 18. **A link lends to the rest of the pipeline; it keeps no callback.** What ASP.NET Core does with
     `OnStarting`, a header added just before the head of the answer goes, and with a body it wraps, a compression
@@ -614,7 +626,8 @@ server, which `TestServer` does not.
 
 27. **Read once.** Settings are read at the start and do not change while the program serves: a program never
     holds two versions of them at once. A change is taken by a restart, or by [the reload of part
-    5](http-server.md#several-processes), which starts new workers. The environment is named by
+    5](http-server.md#several-processes), which starts new workers once the server's slice 5 is built, after the
+    preview (choice 3623). The environment is named by
     `SHOP__ENVIRONMENT`, `production` by default; `development` and `test` are the other two the framework knows.
 
 28. **The server's own settings come from the same sources.** The section `server` (its addresses, its limits,
@@ -683,7 +696,9 @@ server, which `TestServer` does not.
     ```
 
     `TestServer.startAsync` does what `runAsync` does, with the environment `test`, the test's settings over the
-    program's, and no listener; each client is a connection over a stream of two ends in memory, handed to the
+    program's, and no listener; each client is a connection over a stream of two ends in memory,
+    `MemoryPipe.pair()`, a type of `std` as Go's `net.Pipe` is (choice 3632; .NET's `MemoryStream` is a buffer
+    that runs one way, so its name would mislead), handed to the
     server by [`serveConnectionAsync`](http-server.md#listeners-and-transports), so a request of a test passes
     through the parser, the limits and the stop of the server a client meets. ASP.NET Core's `TestServer` is a
     server of its own and runs none of Kestrel's code. A client sends requests and reads answers (a status,
@@ -726,7 +741,8 @@ server, which `TestServer` does not.
 ## What changes for a program today
 
 - A server is written as a function that builds it, on `HttpApp`. The server of the trials is written again on
-  it and kept beside those on `HttpServer` and on `HttpConnection`, to measure the cost of each layer.
+  it and kept beside those on `HttpServer` and on `HttpConnection`, so that the measurements of the modules
+  measure the cost of each layer.
 - `HttpConnection` and `HttpServer` stay beneath it, for a program that wants them.
 - JSON gains the option of comments, off by default.
 - The site gains a page of the framework: the program, the context, middleware, errors, settings, start and end,
@@ -750,6 +766,8 @@ server, which `TestServer` does not.
 - **Callbacks kept until the answer starts or ends** (`OnStarting`, `OnCompleted`): a link lends a filter for the
   rest (proposal 18), and writes after `next` what comes after.
 - **Exceptions that answer** (`BadHttpRequestException`, a filter of exceptions): an error is a value.
+- **A body read whole, or in place, by the framework** (choice 3618): a body is read as a stream, as JSON into a
+  type or as a form, and a program that wants it in place reads it into a list of its own.
 - **Settings read again when a file changes** (`IOptionsMonitor`): a program whose settings change under it while
   it serves has two of them at once.
 - **A page of errors with the code and the stack anywhere but in development.**
@@ -781,42 +799,48 @@ body), JSON, the server, and the lent async function that `start` is given as.
 
 ## What it costs, and how it is measured
 
+*Nothing is measured while the part is built (choice 3622): what follows is measured with the modules before the
+preview ([choice 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), unless a slice meets
+a bottleneck too large to pass.*
+
 - **The framework's own cost:** an `HttpApp` with no middleware and one endpoint answers at most 2% slower than
-  an `IHttpApplication` written bare that matches the same path by hand, measured before the first slice is
-  merged; the table of HTTP gains the three layers, `HttpConnection`, `HttpServer` and `HttpApp`.
+  an `IHttpApplication` written bare that matches the same path by hand; the table of HTTP gains the three
+  layers, `HttpConnection`, `HttpServer` and `HttpApp`.
 - **A link:** the chain through tables against the chain of types written by hand, with 1, 5 and 10 links that
   do nothing (proposal 17); then each link of part 8 on its page.
 - **Allocations:** none for a request on the common path after a connection's first requests, a link and an item
-  included, counted by a test that serves 10,000 requests.
+  included. This one is a test, built with the slices: it serves 10,000 requests and counts.
 - **Memory:** the size of a context, in each connection, written in the ceiling of [part 5, proposal
   11](http-server.md#limits).
 - **The start:** the time from the start of the process to its first answer.
-- **Each slice before and after,** taken in turns, on the stand of `trials/server`.
 - **At the end,** in [`benchmarks.md`](benchmarks.md): one program of a few endpoints, with a log
   of requests, authentication and CORS, JSON in and out, against ASP.NET Core's minimal API, axum, Go's
   `net/http` with chi and http.zig, on Linux; the time to start against ASP.NET Core with and without native AOT.
+  Each rival's program is built from its framework's own template or examples, the source and its commit written
+  beside it, and the load is given by known tools ([its proposal 9](benchmarks.md#the-rules), choice 3634). A
+  file sent by the system is not one of its cases (choice 3623).
 
 ## The slices
 
-*Before the preview ([choices 3581 and 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice, after the inventory of ASP.NET Core, which may write this page again. Its first slice comes with slice 4 of [the server](http-server.md), the middleware of a connection.*
+*Before the preview ([choices 3581 and 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice, as gone over on 16 December 2026 (choice 3633). Its first slice comes with slice 4 of [the server](http-server.md), the middleware of a connection and the PROXY protocol.*
 
 1. **The application and the context:** `AppHost` with its environment and its clock, `start` and `runAsync`,
-   `HttpApp`, the parts of the context (the request, the answer, the connection), the body whole, as a stream and
-   as JSON, the two tokens, the trace, `abort`, the reader of lists and their weights; until part 7 builds routing, an app ends its pipeline in one `IEndpoint` of its own.
-   The server of the trials on it, measured against the one on `HttpServer`.
+   `HttpApp`, the framework's fields of the server's context (choice 3621), the parts of the request the server
+   does not give yet, the two tokens as built, the trace, `abort`, the reader of lists and their weights; until
+   part 7 builds routing, an app ends its pipeline in one `IEndpoint` of its own. The server of the trials on it.
 2. **The pipeline:** `IMiddleware`, `Next`, links before routing, the filter of an answer, the order of the links
-   of `std` written and checked, and the measurement of tables against types.
-3. **Errors:** `HttpError`, problems of RFC 9457, the shaper of problems, development's answer, and `IValidatable` with the reading of
-   [`fields.md`](fields.md#the-slices).
+   of `std` written and checked.
+3. **Errors:** `HttpError`, `AppError`, problems of RFC 9457, the shaper of problems, development's answer, and
+   `IValidatable` with the reading of [`fields.md`](fields.md#the-slices).
 4. **Settings:** the sources, comments in the file, names in the environment, the command line, `Secret` and
    `_FILE`, the check at the start, the server's own settings.
 5. **Start and end:** work in the background, `host.started` and `host.stop()`, the order of an end, the state
-   let go of; the start run in each
-   worker of several processes.
-6. **The server in memory:** a stream of two ends in memory, `TestServer` and its client, a `test` that awaits,
-   `TestContext`, and the clock a test moves.
-7. **The rest of the request:** the query, cookies and `deleteCookie`, forms and parts, items with the record of a type, and the
-   body read in place.
+   let go of. The start run in each worker of several processes comes with the server's slice 5, after the
+   preview (choice 3623).
+6. **The server in memory:** `MemoryPipe`, `TestServer` and its client, a `test` that awaits, `TestContext`, and
+   the clock a test moves.
+7. **The rest of the request and the answer:** the query, cookies, `deleteCookie` and the redirects, items with the
+   record of a type.
 
-Each slice is tested interpreted and compiled, under the sanitizers; what reads input from outside (the query,
-cookies, forms, parts, settings) is fuzzed; and each is measured before and after, the two taken in turns.
+Each slice is tested interpreted and compiled, under the sanitizers, and what reads input from outside (the query,
+cookies, settings) is fuzzed. None is measured while it is built (choice 3622).

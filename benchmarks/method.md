@@ -10,6 +10,11 @@ No measurement is made, chosen or reported so that it favours SG. In particular:
   program and the library people use for the job, in their fastest ordinary build (`--release`,
   `ReleaseFast`); nothing is slowed down, left unbuffered or written the long way. When a faster ordinary way
   is shown for Rust or Zig, it is taken and everything is measured again, also when SG loses by it.
+- **Taken from their people where they wrote it** (choice 3634): a rival's program comes from a source its own
+  people wrote, so that no result can be put down to a rival written badly. For TechEmpower's cases it is the entry
+  of TechEmpower's repository, at a fixed commit and with its licence; for a program of a framework it is built from
+  the framework's own template or examples, its source and commit written beside it, and what is added kept small
+  and marked. Load is given by known tools (wrk2 at a fixed rate, h2load for HTTP/2), not by a client of SG's own.
 - **The same work.** The same algorithm where one is named, the same input, the same output byte for byte,
   checked before anything is timed; a case where the programs do different work (a check one skips, a
   Unicode rule one ignores) is said beside the numbers or made the same.

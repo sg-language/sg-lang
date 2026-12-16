@@ -163,7 +163,9 @@ The last large work before the preview comes after them ([choices 3581 to
 2. [The async function kept as a value](async-function-values.md), part 3, which routing needs (3582). Decided
    ([3604 to 3614](../../decisions/2026-12-16.md#an-async-function-kept-as-a-value), [3616](../../decisions/2026-12-16.md#where-the-word-of-an-async-function-value-goes)); both its slices are built.
 3. [The framework](http-framework.md), part 6, every slice, and the middleware of a connection and the PROXY
-   protocol of [the server](http-server.md), its slice 4 without the counts (3583).
+   protocol of [the server](http-server.md), its slice 4 without the counts (3583). Gone over and decided
+   ([3618 to 3634](../../decisions/2026-12-16.md#the-framework-gone-over)): brought to the server as built, nothing
+   measured while it is built, and the rivals of every comparison taken from a source their own people wrote.
 4. [Routing](http-routing.md), part 7, every slice.
 5. [The middleware](http-middleware.md), part 8, every slice.
 
