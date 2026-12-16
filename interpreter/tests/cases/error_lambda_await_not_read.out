@@ -1,6 +1,6 @@
-error: an `async Func` is a `read` parameter of an async function, and nothing else
-  it is a function lent to the call that may wait: the function awaits it while it runs, and does not keep it
-  --> error_lambda_await_not_read.sg:2:17
- 2 | async int apply(async Func<int, int> f, int x) {
-   |                 ^^^^^^^^^^^^^^^^^^^^
-  hint: `read async Func<...> name`
+error: a lambda is given to a `read async Func<int, int>` parameter, and this one takes an `async Func<int, int>` it may keep
+  a lambda is lent to the call it is given to and lives as long as the call: it is not kept, returned or given to a task
+  --> error_lambda_await_not_read.sg:8:23
+ 8 |     print(await apply(x => x, 1))
+   |                       ^^^^^^
+  hint: write the parameter `read async Func<int, int>`, or give the name of a function

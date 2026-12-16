@@ -21,6 +21,7 @@ library: ../docs/library/tasks.md#taskr
 | `await f(x)` | runs `f` as part of this task, and gives what it returns |
 | `f(x).wait()` | waits for it from code that is not async |
 | `async int retry(read async Func<int, int?> attempt)` | takes a function lent to the call that may wait: a lambda that awaits, or an async function by its name |
+| `async Func<int, int> step = twice`, `await step(4)` | an async function kept as a value, awaited where it is called |
 | `async yield string lines(int count) { ... }` | an iterator function that waits between its items, gone over with `await for` |
 
 ## What it means
@@ -38,9 +39,11 @@ A task started without `await` follows the rule of every task: what it is given 
 borrow goes to it, and a `shared` value goes as one more owner. `await f(xs)` ends before the caller goes
 on, so it may borrow. Every task is waited for, on every path, with `await` or with `wait`.
 
-An async function is not a value: it is called by its name, not kept in a variable or given to `Task.run`.
-It goes by its name to a `read async Func` parameter of another async function, which awaits it where it calls
-it, as it goes to a lambda that awaits ([`x => ...`](lambda.md)).
+An async function goes by its name to a `read async Func` parameter of another async function, which awaits it
+where it calls it, as it goes to a lambda that awaits ([`x => ...`](lambda.md)). Kept in a variable, a field or a
+list, it is an [`async Func<...>`](func.md) value, awaited where it is called, `await step(x)`: a task is started
+from a function named where the call is written, so a call through a value without `await` is refused, and
+`Task.run` starts no async function.
 
 `async yield T name(...)` is an [iterator function](yield.md) that may await between its items. Its call
 starts no task: it is called at the head of `await for x in name(...)`, which waits while it does.
@@ -351,7 +354,7 @@ error: `total` takes a `read List<int>` here, and a call without `await` starts 
   hint: `await total(numbers)` runs it as part of this task, where it can borrow
 ```
 
-### An async function kept as a value
+### An async function given to `Task.run`
 
 ```sg error
 async int answer() {
@@ -365,11 +368,12 @@ void main() {
 ```
 
 ```text
-error: `answer` is async, and an async function is called by its name, not kept as a value
+error: `answer` is async, and its call starts it as a task
+  `Task.run` starts a function that does not wait, on a thread of the pool
   --> example.sg:6:25
  6 |     var task = Task.run(answer)
    |                         ^^^^^^
-  hint: call it: `answer(...)` starts it as a task, `await answer(...)` runs it here
+  hint: `var task = answer()`
 ```
 
 ### An async function that awaits itself

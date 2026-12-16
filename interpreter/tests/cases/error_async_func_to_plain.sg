@@ -1,0 +1,10 @@
+// A `Func` holds a function that does not wait; an async one goes in an `async Func` (choice
+// 3604).
+async int twice(int x) {
+    return x * 2
+}
+
+void main() {
+    Func<int, int> f = twice
+    print(f(1))
+}

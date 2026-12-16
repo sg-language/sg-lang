@@ -1,9 +1,9 @@
 # An async function kept as a value
 
-*Part 3 of [the foundation](README.md). Written on 7 December 2026, before any of it is built. Nothing here is
-decided until the part starts and this page is gone over together (choice
-[3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page,
-and get the numbers of choices then.*
+*Part 3 of [the foundation](README.md). Written on 7 December 2026, gone over and decided on 16 December 2026: the
+proposals numbered 1 to 9 here are [choices 3604 to 3612](../../decisions/2026-12-16.md#an-async-function-kept-as-a-value),
+in their order, and 3613 and 3614 say how it is measured and in what slices it is built. The first slice is
+built; the rules are [Async function value](../../rules/types.md#async-function-value).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The value](#the-value) · [Awaiting it](#awaiting-it) ·
@@ -239,6 +239,10 @@ with a measurement of a chain through tables against one made by generics.
 
 ## What it costs, and how it is measured
 
+*Choice 3613: nothing here is measured while the part is built; the call, the memory and the router are measured
+with [the modules before the preview](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography). The
+third point is a test.*
+
 - **A call.** Measured as the async methods of an interface were, on the same program of 100,000,000 calls
   that do almost nothing: an `await` through a value beside one in place (1.4 ns) and one through an
   interface (2.1 ns), and a wrapper that awaits through a value beside one through an interface (6.8 ns).
@@ -252,14 +256,15 @@ with a measurement of a chain through tables against one made by generics.
 
 ## The slices
 
-*Before the preview ([choice 3582](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice, before [routing](http-routing.md).*
+*Before the preview ([choice 3582](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice, before [routing](http-routing.md). The slices are choice 3614.*
 
-1. **The value and its `await`.** The type, the value of a named async function, the record, `await` through
-   it on the stack of the task, interpreted and compiled; the errors of a call kept as a task, of a lambda, a
-   method or a generic function given, each with its hint; an async function that awaits itself through a
-   value. The page of types on the site, and the page from Rust to SG, gain the value.
-2. **The rest.** A function that does not wait as a value, a value lent on to `read async Func`, and the rules
-   that follow calls.
+1. **The value and its `await`** (proposals 1, 3, 4, 5, 7, 8, 9). The type, the value of a named async function,
+   the record, `await` through it on the stack of the task, interpreted and compiled; the errors of a call kept as
+   a task, of a lambda, a method or a generic function given, each with its hint; an async function that awaits
+   itself through a value; the rules that follow calls. The page of `Func` on the site, and the page from Rust to
+   SG, gain the value. *Built.*
+2. **The rest** (proposals 2, 6). A function that does not wait as a value, and a value lent on to
+   `read async Func` in compiled code.
 
-Each slice is tested interpreted and compiled, under the sanitizers, and measured before and after, the two
-taken in turns; then routing is built on it, in the seventh part.
+Each slice is tested interpreted and compiled, under the sanitizers; then routing is built on it, in the seventh
+part.

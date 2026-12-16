@@ -1,0 +1,13 @@
+// A generic function is not a value (choice 2831): the hint's function is async, and awaits it.
+async T first<T>(T x) where T : ISendable {
+    return x
+}
+
+async void run() {
+    async Func<int, int> h = first
+    print(await h(1))
+}
+
+void main() {
+    run().wait()
+}

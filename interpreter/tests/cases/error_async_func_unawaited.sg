@@ -1,0 +1,15 @@
+// An `async Func` value is awaited where it is called (choice 3607): the hint writes a function
+// that awaits it, which a call without `await` starts as a task.
+async int twice(int x) {
+    return x * 2
+}
+
+async void run() {
+    async Func<int, int> h = twice
+    var task = h(4)
+    print(await task)
+}
+
+void main() {
+    run().wait()
+}

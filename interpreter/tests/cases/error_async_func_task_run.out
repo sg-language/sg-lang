@@ -1,0 +1,6 @@
+error: `h` is an `async Func`, which is awaited where it is called
+  `Task.run` starts a function that does not wait, on a thread of the pool; a task is started from an async function named where the call is written
+  --> error_async_func_task_run.sg:9:25
+ 9 |     var task = Task.run(h, 4)
+   |                         ^
+  hint: `await h(4)`, or a function that awaits it, called without `await`

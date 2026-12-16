@@ -1,0 +1,18 @@
+// A method bound to a value is not a function value: the hint's function is async, and awaits
+// the method.
+struct Shop {
+    int open
+
+    async int count(read this, int extra) {
+        return this.open + extra
+    }
+}
+
+async void run() {
+    var shop = Shop { open = 1 }
+    async Func<int, int> h = shop.count
+}
+
+void main() {
+    run().wait()
+}

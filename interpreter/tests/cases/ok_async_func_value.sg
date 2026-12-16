@@ -1,0 +1,136 @@
+// An async function kept as a value (choices 3604-3612): in a variable, a list, a map, a
+// field, a `T?`, a `locked` static read by many tasks; awaited through it, its frame on the
+// stack of the task; an async function that awaits itself through a value; a generic struct
+// with an interface that keeps one, as a router does; borrows given through it; a value given
+// to a task.
+struct Counter {
+    int hits
+}
+
+async int fact(int n) {
+    async Func<int, int> me = fact
+    if n <= 1 {
+        return 1
+    }
+    return n * await me(n - 1)
+}
+
+async int measure(read string text, ref Counter counter) {
+    await Task.delay(1)
+    counter.hits += 1
+    return (int)text.length()
+}
+
+async void note(string text) {
+    await Task.delay(1)
+    print(text)
+}
+
+async string greet(string name) {
+    return $"hello {name}".toString()
+}
+
+async string shout(string name) {
+    await Task.delay(1)
+    return name.toUpper()
+}
+
+async int lengthOf(string text) {
+    return (int)text.length()
+}
+
+interface IEndpoint {
+    async string handle(ref this, string input)
+}
+
+struct Endpoint<T> : IEndpoint where T : IFormattable {
+    async Func<string, T> handler
+
+    async string handle(ref this, string input) {
+        T answer = await this.handler(input)
+        return $"<{answer}>".toString()
+    }
+}
+
+async int useIt(async Func<int, int> f, int x) {
+    return await f(x) + 1
+}
+
+async int inc(int x) {
+    await Task.delay(1)
+    return x + 1
+}
+
+struct RouteTable {
+    List<async Func<int, int>> routes
+}
+
+static locked RouteTable Routes = RouteTable { routes = List<async Func<int, int>>() }
+
+async int serve(nint at, int x) {
+    async Func<int, int>? found = null
+    lock Routes as r {
+        found = r.routes[at]
+    }
+    if found is not null {
+        return await found(x)
+    }
+    return -1
+}
+
+async void run() {
+    print(await fact(6))
+
+    var counter = Counter { hits = 0 }
+    async Func<read string, ref Counter, int> m = measure
+    int a = await m("abcd", ref counter)
+    int b = await m("xy", ref counter)
+    print($"{a} {b} {counter.hits}")
+
+    async Func<string, void> n = note
+    await n("noted")
+
+    async Func<string, string>? maybe = null
+    if maybe is null {
+        print("empty")
+    }
+    maybe = shout
+    if maybe is not null {
+        print(await maybe("loud"))
+    }
+
+    var table = HashMap<string, async Func<string, string>>()
+    table.add("greet", greet)
+    table.add("shout", shout)
+    for key in (List<string> { "greet", "shout" }) {
+        var f = table[key]
+        print(await f("sg"))
+    }
+
+    List<IEndpoint*> endpoints = List<IEndpoint*>()
+    endpoints.add(new Endpoint<string> { handler = greet })
+    endpoints.add(new Endpoint<int> { handler = lengthOf })
+    for i in 0..endpoints.length() {
+        print(await endpoints[i].handle("routing"))
+    }
+
+    var task = useIt(fact, 4)
+    print(await task)
+
+    lock Routes as r {
+        r.routes.add(inc)
+    }
+    var tasks = List<Task<int>>()
+    for i in 0..4 {
+        tasks.add(serve(0, (int)i))
+    }
+    int sum = 0
+    for x in await Task.whenAll(tasks) {
+        sum += x
+    }
+    print(sum)
+}
+
+void main() {
+    run().wait()
+}

@@ -1,0 +1,9 @@
+2
+panic: too large: 3 (2)
+  --> panic_async_func_value.sg:7:9
+ 7 |         panic($"too large: {x} ({kept.length()})")
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_async_func_value.sg:24:5
+ 24 |     run().wait()
+    |     ^^^^^
