@@ -1227,6 +1227,7 @@ fn std_makers(short: &str) -> &'static str {
         "Instant" => "`Instant.now()`",
         "Clock" => "`Clock.system()`, or `Clock.manual(start)` for a clock a test moves",
         "AppHost" => "nothing: `HttpApp.runAsync(start, name, args)` gives the host to `start`",
+        "Checks" => "nothing: the `decode` the compiler writes gives one to `validate`",
         "Random" => "`Random.fromSeed(seed)` gives the same numbers for the same seed, `Random.fromSystem()` different ones on every run",
         "SecureRandom" => "nothing is made: the functions are called on the type, `SecureRandom.fill(ref bytes)`, `SecureRandom.hexString(32)`",
         "Directory" => "nothing is made: the functions are called on the type, `Directory.list(path)`, `Directory.create(path)`",
@@ -3545,6 +3546,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
             };
         }
     }
+    checked_names(prog, names)?;
 
     // From here on a generic struct written with an interface has it for the types that have
     // it (choice 2825).
@@ -9226,6 +9228,9 @@ fn writes_for_the_compiler(name: &str) -> bool {
             | "keep"
             // And a field that borrows from the input, in a type that does (choice 3224).
             | "twice"
+            // And the value of a struct that names `IValidatable`, checked (choice 3668).
+            | "checksOf"
+            | "checksFound"
     );
     writes || reads || tuple.is_some_and(|count| (2..=TUPLE_ITEMS_ENCODED).contains(&count))
 }
@@ -9395,6 +9400,66 @@ const WRITES_BESIDE_ITS_VIEW: [&str; 2] = ["std.json.InPlaceBytes", "std.json.Js
 
 /// The full name of the code of a mistake of reading (choice 3213).
 pub(crate) const DECODE_ERROR: &str = "std.encoding.DecodeError";
+
+/// The full name of the interface of a type that checks what was read into it (choice 3092).
+const VALIDATABLE: &str = "std.encoding.IValidatable";
+
+/// The checks of a `Checks` that name a field, by its name as a text.
+const CHECKS_NAMING: [&str; 3] = ["fail", "length", "range"];
+
+/// In the `validate` of a struct that names `IValidatable`, a check names a field written as a text
+/// (choice 3667): one the struct does not read, a name it does not have or a field with `skip`, is a
+/// mistake here, where a name given otherwise is a panic when the value is read. An enum or a union is
+/// not checked: what is read of it is not named by a field.
+fn checked_names(prog: &Program, names: &Names) -> Res<()> {
+    let validates = |name: &str| names.implements.get(name).is_some_and(|said| names.names_interface(said, VALIDATABLE));
+    if let Some(decl) = prog.enums.iter().find(|decl| validates(&decl.name)) {
+        let span = decl.interfaces.iter().find(|(interface, _)| short_name(interface) == "IValidatable").map_or(decl.name_span, |(_, span)| *span);
+        let word = decl.word();
+        let a = if word == "enum" { "an" } else { "a" };
+        return Err(Diag::error(span, format!("{a} {word} is not checked by `IValidatable`: a struct is"))
+            .note("a check names a field of the struct, where the format read it"));
+    }
+    for decl in prog.structs.iter().filter(|decl| validates(&decl.name)) {
+        let Some(func) = decl.methods.iter().find(|func| func.name == "validate" && func.params.len() == 1) else { continue };
+        let checks = &func.params[0].name;
+        let read: Vec<&str> = decl.fields.iter().filter(|field| field.words.skip.is_none()).map(|field| field.name.as_str()).collect();
+        let mut wrong = None;
+        crate::waits::walk_block(
+            &func.body,
+            &mut |expr| {
+                let ExprKind::Method { recv, name, args, .. } = &expr.kind else { return };
+                if wrong.is_some() || !CHECKS_NAMING.contains(&name.as_str()) || !matches!(&recv.kind, ExprKind::Var(var) if var == checks) {
+                    return;
+                }
+                if let Some(Expr { kind: ExprKind::Str(text), span, .. }) = args.first() {
+                    if !read.contains(&text.as_str()) {
+                        wrong = Some((text.clone(), *span));
+                    } else if span.end >= span.start + 2 {
+                        // The name inside the quotes is a use of the field, which a rename of
+                        // the field renames and the editor goes to the field from.
+                        names.note(Span::new(span.start + 1, span.end - 1), || Meant::Member { owner: decl.name.clone(), name: text.clone() });
+                    }
+                }
+            },
+            &mut |_| {},
+        );
+        if let Some((text, span)) = wrong {
+            let short = short_name(&decl.name);
+            let skipped = decl.fields.iter().any(|field| field.name == text && field.words.skip.is_some());
+            let diag = match skipped {
+                true => Diag::error(span, format!("`{text}` is a field of `{short}` with `skip`, which no format reads, so no check is of it")),
+                false => Diag::error(span, format!("`{text}` is not a field of `{short}`")),
+            };
+            let listed: Vec<String> = read.iter().map(|name| format!("`{name}`")).collect();
+            return Err(diag.note(match listed.is_empty() {
+                true => format!("a check names a field `{short}` reads, as the struct writes it, and it reads none"),
+                false => format!("a check names a field `{short}` reads, as the struct writes it: {}", listed.join(", ")),
+            }));
+        }
+    }
+    Ok(())
+}
 
 /// What a field of a type that borrows from its input borrows from it, which the `decode` the
 /// compiler makes reads (choice 3224): a text, bytes, or a value of a type that borrows, each
@@ -9617,7 +9682,9 @@ fn made_decode(span: Span, sig: &FuncSig, owner: &str, structs: &Structs, enums:
         (None, None) => return Vec::new(),
     };
     let decoder = sig.params.first().map_or(&Ty::Void, Ty::strip_borrow);
-    crate::encodable::decode_body(&ReadType { name: base_name(owner), types: &types }, &reads, decoder, span, &mut |ty: &Ty| written_type(ty, span))
+    // A struct that names `IValidatable` is checked once every field has read (choice 3092).
+    let validates = matches!(reads, Reads::Struct(_)) && names.implements.get(base_name(owner)).is_some_and(|said| names.names_interface(said, VALIDATABLE));
+    crate::encodable::decode_body(&ReadType { name: base_name(owner), types: &types, validates }, &reads, decoder, span, &mut |ty: &Ty| written_type(ty, span))
 }
 
 /// Without an `encode` of its own, an `IEncodable` type is written field by field, so each field

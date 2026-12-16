@@ -18,8 +18,11 @@ struct JsonKept {
     nint at
     // The error is of the list that holds the token, not of the token.
     bool holder
-    // The member left out, of `Missing`; empty otherwise.
+    // The member left out, of `Missing`, or the field a check is of, of `Failed`; empty otherwise.
     string name
+    // Of `Failed`: the code of the check, and its message.
+    string check = ""
+    string message = ""
 }
 
 // A variant of a union open around the one being read: the depth of its object, and whether the
@@ -1124,6 +1127,17 @@ struct JsonDecoder<from source> : IDecoder {
         return this.keep(DecodeError.Missing, JsonWantNothing, false, names.name(index, this.case).clone())
     }
 
+    public DecodeError check(ref this, read TypeNames names, nint index, read string code, read string message) {
+        if this.kept.length() >= this.most {
+            return DecodeError.TooManyErrors
+        }
+        this.kept.add(JsonKept { code = DecodeError.Failed, wanted = JsonWantNothing, at = this.reader.at, holder = false, name = names.name(index, this.case).clone(), check = code.clone(), message = message.clone() })
+        if this.kept.length() >= this.most {
+            return DecodeError.TooManyErrors
+        }
+        return DecodeError.Failed
+    }
+
     // What the call that started the reading gives once the type has read itself, `given` the
     // code its `decode` gave, if one: `null` when the value was read and only spaces follow it.
     // A mistake of the text is the error alone (choice 3263); otherwise the errors of the value
@@ -1476,11 +1490,13 @@ List<JsonValueError> jsonPlaced(read byte[] bytes, read List<JsonKept> kept, int
                 }
             }
             columnAt = start.max(columnAt)
-            var path = jsonPathOf(bytes, open, wrong.holder)
+            var pointer = string.withCapacity(32)
+            var path = jsonPathOf(bytes, open, wrong.holder, ref pointer)
             if wrong.name.length() > 0 {
                 jsonPathName(ref path, wrong.name)
+                jsonPointerName(ref pointer, wrong.name)
             }
-            placed.add(JsonValueError { code = wrong.code, path = path, line = line, column = column, wanted = wrong.wanted })
+            placed.add(JsonValueError { code = wrong.code, path = path, pointer = pointer, line = line, column = column, check = wrong.check.clone(), told = wrong.message.clone(), wanted = wrong.wanted })
             next += 1
         }
     }
@@ -1488,8 +1504,9 @@ List<JsonValueError> jsonPlaced(read byte[] bytes, read List<JsonKept> kept, int
 }
 
 // The path of the value being read in the arrays and objects `open`, from the value of the
-// text, `$`: `$.lines[2].price`. With `holder`, the path of what holds that value.
-string jsonPathOf(read byte[] bytes, read List<JsonStep> open, bool holder) {
+// text, `$`: `$.lines[2].price`. With `holder`, the path of what holds that value. Its JSON
+// Pointer (choice 3669) is written into `pointer`: `#/lines/2/price`.
+string jsonPathOf(read byte[] bytes, read List<JsonStep> open, bool holder, ref string pointer) {
     nint count = open.length()
     if holder {
         // Without the last part an array or an object open gives.
@@ -1502,10 +1519,12 @@ string jsonPathOf(read byte[] bytes, read List<JsonStep> open, bool holder) {
     }
     var path = string.withCapacity(32)
     path.write('$')
+    pointer.write('#')
     for i in 0..count {
         if open[i].array {
             if open[i].index >= 0 {
                 path.write($"[{open[i].index}]")
+                pointer.write($"/{open[i].index}")
             }
         } else if open[i].from >= 0 {
             var written = string.fromUtf8(bytes[open[i].from..open[i].to]) ?? "?"
@@ -1513,12 +1532,49 @@ string jsonPathOf(read byte[] bytes, read List<JsonStep> open, bool holder) {
                 var name = string.withCapacity(written.length())
                 jsonUnescapeTo(ref name, written)
                 jsonPathName(ref path, name)
+                jsonPointerName(ref pointer, name)
             } else {
                 jsonPathName(ref path, written)
+                jsonPointerName(ref pointer, written)
             }
         }
     }
     return path
+}
+
+// Adds a member to a JSON Pointer written as the fragment of an address (RFC 6901, sections 3 and
+// 6): `/name`, its `~` written `~0` and its `/` `~1`, and each byte an address does not take in a
+// fragment as `%` and its two digits, the bytes of a character not of ASCII among them. A name of
+// more than `JsonPathName` bytes is cut there, as a path cuts it, and `...` follows.
+void jsonPointerName(ref string pointer, read string name) {
+    var bytes = name.asBytes()
+    nint length = bytes.length()
+    bool cut = false
+    if length > JsonPathName {
+        length = JsonPathName
+        while length > 0 && bytes[length] & 0xC0 == 0x80 {
+            length -= 1
+        }
+        cut = true
+    }
+    pointer.write('/')
+    for i in 0..length {
+        byte c = bytes[i]
+        if c == '~' {
+            pointer.write("~0")
+        } else if c == '/' {
+            pointer.write("~1")
+        } else if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '!' || c == '$' || c == '&' || c == '\'' || c == '(' || c == ')' || c == '*' || c == '+' || c == ',' || c == ';' || c == '=' || c == ':' || c == '@' || c == '?' {
+            pointer.write((char)c)
+        } else {
+            pointer.write('%')
+            pointer.write(JsonHexDigits[c >> 4].toAsciiUpper())
+            pointer.write(JsonHexDigits[c & 15].toAsciiUpper())
+        }
+    }
+    if cut {
+        pointer.write("...")
+    }
 }
 
 // Adds a member to a path: `.name` for a name written as an identifier is, and `["a name"]` for

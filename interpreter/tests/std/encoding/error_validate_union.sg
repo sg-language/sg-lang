@@ -1,0 +1,12 @@
+// A union is not checked by `IValidatable`: a check names a field of a struct (choice 3667).
+union Shape : IDecodable, IValidatable {
+    Circle(double radius)
+    Square(double side)
+
+    public void validate(read this, ref Checks check) {
+    }
+}
+
+void main() {
+    _ = Json.decode<Shape>("{}")
+}

@@ -1,0 +1,5 @@
+reading
+panic: Checks.range: from 120 to 13 is no range
+  --> encoding/panic_checks_range.sg:6:9
+ 6 |         check.range("age", this.age, 120, 13)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

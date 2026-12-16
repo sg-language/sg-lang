@@ -1,0 +1,15 @@
+// A check named by a text the compiler cannot see is looked for when the value is read (choice
+// 3667): a name that is no field of the struct is a panic, a mistake of the program.
+struct SignUp : IDecodable, IValidatable {
+    string name
+
+    public void validate(read this, ref Checks check) {
+        var field = $"{this.name}s".toString()
+        check.fail(field, "plural", "is plural")
+    }
+}
+
+void main() {
+    print("reading")
+    _ = Json.decode<SignUp>("{\"name\": \"name\"}")
+}

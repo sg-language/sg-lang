@@ -31,7 +31,7 @@ a stream (`IReader`, `IWriter`). The rest is kept by subject in modules inside i
 | `std.regex` | Regular expressions: `Regex`, `RegexMatch`, `RegexCaptures` |
 | `std.compression` | DEFLATE, zlib, gzip and zip archives: `Gzip`, `Zlib`, `ZipReader`, `ZipWriter` |
 | `std.http` | The framework: `HttpApp`, `IEndpoint`, `IMiddleware`, `IAnswerFilter`, `HttpError`; the server: `HttpServer`, `IHttpApplication`, `HttpContext`; the server's side of one connection: `HttpConnection`, `HttpRequest`; the client: `HttpClient` over a pool, `HttpRequestMessage`, `HttpAnswer`, `AddressPolicy`, `IHttpClientHandler`, `IHttpBodyStream`, `IConnector`, and the client's side of a connection: `HttpClientConnection`, `HttpAnswerHead`, `HttpClientError`; and what both sides share: `Url`, `HttpHeaders`, `HttpMethod` |
-| `std.encoding` | Hex, Base64 and percent: `Hex`, `Base64`, `Percent`; the model every format implements: `IEncoder`, `IDecoder`, `ILendingDecoder` |
+| `std.encoding` | Hex, Base64 and percent: `Hex`, `Base64`, `Percent`; the model every format implements: `IEncoder`, `IDecoder`, `ILendingDecoder`; the checks of what was read: `IValidatable`, `Checks` |
 | `std.commandline` | The command line: `CommandLine`, `CommandLineArguments` |
 | `std.sql` | The contracts of a database: `Sql`, `IDriver`, `IConnection`, `IRows` |
 
@@ -149,7 +149,8 @@ with neither is called on the type (`Duration.fromSeconds(1)`). A `Result<T, E>`
   addresses it may reach; `HttpClientConnection`, the client's side of one connection, an answer read strictly.
 - [Hex, Base64 and percent](./encoding.md): `Hex`, `Base64` and `Percent`, bytes written
   as text and read back strictly; and the model every format implements, `IEncoder` and `IDecoder`, through
-  which a value is written into a format and read back, and `ILendingDecoder`, which reads one without a copy.
+  which a value is written into a format and read back, and `ILendingDecoder`, which reads one without a copy;
+  `IValidatable` and `Checks`, which check what was read.
 - [The command line](./commandline.md): `CommandLine` and `CommandLineArguments`, flags, options
   and words read the GNU way.
 - [Normal forms of Unicode](./unicode.md): `Unicode.normalize` and `Unicode.isNormalized`,

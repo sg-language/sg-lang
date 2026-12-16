@@ -566,3 +566,7 @@ ok Cache { value = 4, hits = 2 } 0 0
 in UpperSnake
 ok Token { accessToken = "abc", expiresIn = 60, scope = "read", context = 9 } hidden 0
 ok Cache { value = 4, hits = 2 } 0 0
+ok 2 3
+error Failed
+Failed Window.w range: must be from 1 to 10
+Failed Window.height taller: is less than the width

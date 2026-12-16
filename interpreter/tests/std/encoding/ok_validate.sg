@@ -1,0 +1,172 @@
+// `IValidatable` (choices 3092 and 3666 to 3669, 3676): the `decode` the compiler makes calls
+// `validate` once every field has read, and each check that fails is an error of the reading, kept
+// in the decoder at the field it names, with the code of the check and its message, gathered with
+// the others up to the decoder's limit. A struct with a field that did not read is not checked; a
+// JSON Pointer places each error in the names the client sent.
+
+struct Line : IDecodable, IValidatable {
+    string sku
+    int count
+
+    public void validate(read this, ref Checks check) {
+        check.range("count", this.count, 1, 99)
+        check.length("sku", this.sku, 3, 3)
+    }
+}
+
+struct SignUp : IDecodable, IValidatable {
+    string name as "full-name"
+    int age
+    string email
+    double score = 0.5
+    List<Line> lines = List<Line>()
+    skip int seen = 0
+
+    public void validate(read this, ref Checks check) {
+        check.length("name", this.name, 1, 5)
+        check.range("age", this.age, 13, 120)
+        check.range("score", this.score, 0.0, 1.0)
+        if !this.email.contains("@") {
+            check.fail("email", "email", "is not an address")
+        }
+        // A rule over two fields.
+        if this.age < 18 && this.lines.length() > 0 {
+            check.fail("lines", "adult", "are taken from an adult alone")
+        }
+    }
+}
+
+// Every check, many times: the errors stop at the decoder's limit.
+struct Many : IDecodable, IValidatable {
+    int n
+
+    public void validate(read this, ref Checks check) {
+        for _ in 0..30 {
+            check.range("n", this.n, 1, 2)
+        }
+    }
+}
+
+// A type that borrows from its input is checked too.
+struct Login<from input> : IDecodable, IValidatable {
+    read string user
+
+    public void validate(read this, ref Checks check) {
+        check.length("user", this.user, 3, 8)
+    }
+}
+
+// A `decode` written by hand calls no `validate`.
+struct ByHand : IDecodable, IValidatable {
+    int n
+
+    public Result<ByHand, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        return Ok(ByHand { n = try from.readInt() })
+    }
+
+    public void validate(read this, ref Checks check) {
+        check.range("n", this.n, 1, 2)
+    }
+}
+
+void show<T>(read string text) where T : IDecodable, ISendable {
+    match Json.decode<T>(text) {
+        Ok(_) => print("  read")
+        Error(e) => {
+            print($"  {e}")
+            match read e.kind {
+                InvalidValue(errors) => {
+                    for x in errors {
+                        print($"    {x.pointer} {x.code} \"{x.check}\" {x.message()}")
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+void main() {
+    print("values that read and pass every check:")
+    show<SignUp>("{\"full-name\": \"Ann\", \"age\": 30, \"email\": \"a@b\", \"lines\": [{\"sku\": \"abc\", \"count\": 2}]}")
+    print("every check that fails, in the order of the checks:")
+    show<SignUp>("{\"full-name\": \"Annabelle\", \"age\": 13, \"email\": \"ab\", \"score\": 1.5, \"lines\": [{\"sku\": \"abc\", \"count\": 2}]}")
+    print("a length counts characters, not bytes:")
+    show<SignUp>("{\"full-name\": \"Ébène\", \"age\": 30, \"email\": \"a@b\"}")
+    show<SignUp>("{\"full-name\": \"Ébènes\", \"age\": 30, \"email\": \"a@b\"}")
+    show<SignUp>("{\"full-name\": \"\", \"age\": 30, \"email\": \"a@b\"}")
+    print("a field that did not read: the struct is not checked, its items are:")
+    show<SignUp>("{\"full-name\": \"Annabelle\", \"age\": \"x\", \"email\": \"ab\", \"lines\": [{\"sku\": \"ab\", \"count\": 0}, {\"sku\": \"abc\", \"count\": 5}, {\"sku\": \"abcd\", \"count\": 100}]}")
+    print("an item that fails leaves the struct that holds it unchecked:")
+    show<SignUp>("{\"full-name\": \"Annabelle\", \"age\": 30, \"email\": \"a@b\", \"lines\": [{\"sku\": \"ab\", \"count\": 1}]}")
+    print("the names of a pointer:")
+    // A key of a map is a name of the input: `~`, `/`, `%`, a space and a letter not of ASCII are
+    // escaped, and a name longer than 64 bytes is cut.
+    show<HashMap<string, Line>>("{\"a~b/c d%é\": {\"sku\": \"abc\", \"count\": 0}}")
+    show<HashMap<string, Line>>("{\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\": {\"sku\": \"abc\", \"count\": 0}}")
+    show<List<Line>>("[{\"sku\": \"abc\", \"count\": 1}, {\"sku\": \"abc\", \"count\": 0}]")
+    print("as many errors as the decoder keeps:")
+    var text = string.withCapacity(1000)
+    text.write("[")
+    for i in 0..5 {
+        if i > 0 {
+            text.write(",")
+        }
+        text.write("{\"n\": 0}")
+    }
+    text.write("]")
+    match Json.decode<List<Many>>(text) {
+        Ok(_) => print("  read")
+        Error(e) => {
+            match read e.kind {
+                InvalidValue(errors) => print($"  {errors.length()} errors, the last {errors[errors.length() - 1]}")
+                _ => print($"  {e}")
+            }
+        }
+    }
+    match Json.decode<List<Many>>(text, JsonOptions { maxErrors = 31 }) {
+        Ok(_) => print("  read")
+        Error(e) => {
+            match read e.kind {
+                InvalidValue(errors) => print($"  {errors.length()} errors, the last {errors[errors.length() - 1]}")
+                _ => print($"  {e}")
+            }
+        }
+    }
+    print("a type that borrows from its input:")
+    var bytes = List<byte>()
+    for b in "{\"user\": \"ab\"}".asBytes() {
+        bytes.add(b)
+    }
+    var place = Json.inPlace(ref bytes)
+    match Login.decode(ref place) {
+        Ok(login) => print($"  {login.user}")
+        Error(code) => print($"  {place.error(code)}")
+    }
+    print("a stream of values, each checked:")
+    var given = List<byte>()
+    for b in "[{\"sku\": \"abc\", \"count\": 1}, {\"sku\": \"abc\", \"count\": 0}]".asBytes() {
+        given.add(b)
+    }
+    var stream = MemoryReader.create(given)
+    var values = JsonValues<Line>.create()
+    for _ in 0..3 {
+        match values.next(ref stream) {
+            Ok(line) => {
+                if line is null {
+                    print("  end")
+                } else {
+                    print($"  {line.sku} {line.count}")
+                }
+            }
+            Error(e) => {
+                match read e.kind {
+                    InvalidValue(errors) => print($"  {errors[0].pointer} {errors[0]}")
+                    _ => print($"  {e}")
+                }
+            }
+        }
+    }
+    print("a `decode` written by hand:")
+    show<ByHand>("7")
+}

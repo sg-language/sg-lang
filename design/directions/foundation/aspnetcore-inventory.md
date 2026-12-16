@@ -176,7 +176,7 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 | `[FromServices]`, `[FromKeyedServices]` | **Otherwise:** `read S state` | Part 7, proposal 9 |
 | `HttpContext`, `CancellationToken`, `ClaimsPrincipal`, `Stream`, `PipeReader`, `IFormFile` as parameters | **Otherwise:** all from the context, the last parameter of every shape | Part 7, proposal 9 |
 | `TryParse`, `BindAsync` (a type that reads itself) | **Otherwise:** a type of the program reads itself through the code made from fields, or writes its `decode` | [`fields.md`](fields.md) |
-| Validation (.NET 10 `AddValidation`, data annotations, `IValidatableObject`) | **Takes:** `IValidatable`, called by the `decode` the compiler makes (choice 3092) | Part 6, proposal 21 |
+| Validation (.NET 10 `AddValidation`, data annotations, `IValidatableObject`) | **Takes:** `IValidatable`, called by the `decode` the compiler makes (choice 3092); built, with `Checks.fail`, `length` and `range` (choices 3665 to 3669) | Part 6, proposal 21 |
 | A 400 with `ValidationProblemDetails` | **Otherwise:** a problem of RFC 9457 with `errors` as its example writes them; a body that reads but fails is 422 (choice 3093) | Part 6, proposal 20 |
 | JSON read with the case of names ignored (the defaults of the web) | **Otherwise:** names are read as written; `NameCase` names another case | [`json.md`](json.md) |
 

@@ -515,7 +515,7 @@ server, which `TestServer` does not.
       "instance": "/orders",
       "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
       "errors": [
-        { "pointer": "#/lines/2/price", "code": "number", "detail": "must be a number" },
+        { "pointer": "#/lines/2/price", "code": "wrongKind", "detail": "must be a number" },
         { "pointer": "#/email", "code": "email", "detail": "is not an address" }
       ]
     }
@@ -561,7 +561,7 @@ server, which `TestServer` does not.
         int age
         string email
 
-        void validate(read this, ref Checks check) {
+        public void validate(read this, ref Checks check) {
             check.length("name", this.name, 1, 100)
             check.range("age", this.age, 13, 120)
             if !this.email.contains("@") {
@@ -582,7 +582,12 @@ server, which `TestServer` does not.
     is a check of what comes in, not a rule that every value of the type holds: a program that builds a `SignUp` is
     not checked. The rule on every value, a word in front of a field (`range(13, 120) int age`, [deferred by choice
     3084](../../decisions/2026-12-07.md#two-words-on-a-field-again)), is not needed for the framework to start and
-    waits; it can come later beside this, its failures errors of reading too.
+    waits; it can come later beside this, its failures errors of reading too. *Built on 16 December 2026 ([choices
+    3665 to 3669 and 3676](../../decisions/2026-12-16.md#the-errors-of-the-framework)):* `Checks` has `fail`, `length`,
+    which counts characters, and `range`; a failure is `DecodeError.Failed`, given to the decoder by
+    `IDecoder.check`, and in JSON placed by a pointer beside its path. A name in `validate` that is no field the
+    struct reads is an error of the compiler, one made while the program runs a panic; a struct that holds a value
+    whose check failed is not checked, as one of its fields did not read.
 
 22. **In development, the error is shown.** When the environment ([proposal 27](#settings)) is `development`, the
     answer of a 500 says the error and where it was given back, as ASP.NET Core shows its page of exceptions
@@ -867,8 +872,10 @@ a bottleneck too large to pass.*
    written on the page of the framework and checked with the first link of `std` in part 8.*
    `IMiddleware`, `Next`, links before routing, the filter of an answer, the order of the links
    of `std` written and checked.
-3. **Errors:** `HttpError`, `AppError`, problems of RFC 9457, the shaper of problems, development's answer, and
-   `IValidatable` with the reading of [`fields.md`](fields.md#the-slices).
+3. **Errors:** *Decided on 16 December 2026 (choices 3665 to 3676), in two pull requests; the first, `IValidatable`
+   with its checks and the JSON Pointer of an error, built the same day.* `HttpError`, `AppError`, problems of RFC
+   9457, the shaper of problems, development's answer, and `IValidatable` with the reading of
+   [`fields.md`](fields.md#the-slices).
 4. **Settings:** the sources, comments in the file, names in the environment, the command line, `Secret` and
    `_FILE`, the check at the start, the server's own settings.
 5. **Start and end:** work in the background, `host.started` and `host.stop()`, the order of an end, the state

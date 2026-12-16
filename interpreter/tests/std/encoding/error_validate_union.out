@@ -1,0 +1,5 @@
+error: a union is not checked by `IValidatable`: a struct is
+  a check names a field of the struct, where the format read it
+  --> encoding/error_validate_union.sg:2:27
+ 2 | union Shape : IDecodable, IValidatable {
+   |                           ^^^^^^^^^^^^

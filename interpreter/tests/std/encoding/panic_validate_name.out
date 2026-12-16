@@ -1,0 +1,5 @@
+reading
+panic: SignUp.validate: `names` is not a field of `SignUp` that is read
+  --> encoding/panic_validate_name.sg:3:8
+ 3 | struct SignUp : IDecodable, IValidatable {
+   |        ^^^^^^

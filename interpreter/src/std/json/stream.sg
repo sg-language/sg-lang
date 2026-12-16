@@ -645,10 +645,12 @@ struct JsonGather {
                 var moved = List<JsonValueError>()
                 for error in errors {
                     string path = error.path.clone()
+                    string pointer = error.pointer.clone()
                     if item {
                         path = $"$[{this.index}]{error.path[1..]}".toString()
+                        pointer = $"#/{this.index}{error.pointer[1..]}".toString()
                     }
-                    moved.add(JsonValueError { code = error.code, path = path, line = this.lines + error.line, column = this.across(error.line, error.column), wanted = error.wanted })
+                    moved.add(JsonValueError { code = error.code, path = path, pointer = pointer, line = this.lines + error.line, column = this.across(error.line, error.column), check = error.check.clone(), told = error.told.clone(), wanted = error.wanted })
                 }
                 return JsonError { line = line, column = column, kind = JsonErrorKind.InvalidValue(moved) }
             }

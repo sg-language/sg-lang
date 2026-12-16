@@ -356,6 +356,11 @@ struct LentLines<from source> : ILendingDecoder {
         this.errors.add($"Missing {names.typeName()}.{names.name(index, NameCase.AsWritten)} at line {this.at + 1}".toString())
         return DecodeError.Missing
     }
+
+    public DecodeError check(ref this, read TypeNames names, nint index, read string code, read string message) {
+        this.errors.add($"Failed {names.typeName()}.{names.name(index, NameCase.AsWritten)} {code}: {message}".toString())
+        return DecodeError.Failed
+    }
 }
 
 // A decoder over the lines of `text`, which what it reads borrows.

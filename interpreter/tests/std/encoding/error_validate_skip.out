@@ -1,0 +1,5 @@
+error: `visits` is a field of `SignUp` with `skip`, which no format reads, so no check is of it
+  a check names a field `SignUp` reads, as the struct writes it: `name`
+  --> encoding/error_validate_skip.sg:7:21
+ 7 |         check.range("visits", this.visits, 0, 10)
+   |                     ^^^^^^^^

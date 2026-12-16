@@ -1,0 +1,42 @@
+values that read and pass every check:
+  read
+every check that fails, in the order of the checks:
+  $["full-name"]: must be from 1 to 5 characters long (line 1, column 105), and 3 more
+    #/full-name Failed "length" must be from 1 to 5 characters long
+    #/score Failed "range" must be from 0 to 1
+    #/email Failed "email" is not an address
+    #/lines Failed "adult" are taken from an adult alone
+a length counts characters, not bytes:
+  read
+  $["full-name"]: must be from 1 to 5 characters long (line 1, column 50)
+    #/full-name Failed "length" must be from 1 to 5 characters long
+  $["full-name"]: must be from 1 to 5 characters long (line 1, column 44)
+    #/full-name Failed "length" must be from 1 to 5 characters long
+a field that did not read: the struct is not checked, its items are:
+  $.age: must be a whole number (line 1, column 35), and 4 more
+    #/age WrongKind "" must be a whole number
+    #/lines/0/count Failed "range" must be from 1 to 99
+    #/lines/0/sku Failed "length" must be 3 characters long
+    #/lines/2/count Failed "range" must be from 1 to 99
+    #/lines/2/sku Failed "length" must be 3 characters long
+an item that fails leaves the struct that holds it unchecked:
+  $.lines[0].sku: must be 3 characters long (line 1, column 89)
+    #/lines/0/sku Failed "length" must be 3 characters long
+the names of a pointer:
+  $["a~b/c d%é"].count: must be from 1 to 99 (line 1, column 40)
+    #/a~0b~1c%20d%25%C3%A9/count Failed "range" must be from 1 to 99
+  $["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"...].count: must be from 1 to 99 (line 1, column 99)
+    #/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.../count Failed "range" must be from 1 to 99
+  $[1].count: must be from 1 to 99 (line 1, column 55)
+    #/1/count Failed "range" must be from 1 to 99
+as many errors as the decoder keeps:
+  100 errors, the last $[3].n: must be from 1 to 2 (line 1, column 36)
+  31 errors, the last $[1].n: must be from 1 to 2 (line 1, column 18)
+a type that borrows from its input:
+  $.user: must be from 3 to 8 characters long (line 1, column 14)
+a stream of values, each checked:
+  abc 1
+  #/1/count $[1].count: must be from 1 to 99 (line 1, column 55)
+  end
+a `decode` written by hand:
+  read

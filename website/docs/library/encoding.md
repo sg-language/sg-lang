@@ -380,7 +380,7 @@ fields.
 
 A struct, a union or an enum that names [`IDecodable`](../../words/interface.md) is read back from a format the same
 way: the compiler writes its `decode`, a function of the type that asks a decoder for each part of the value in the
-order the input holds it. A format is a type that names [`IDecoder`](#idecoder) and writes its 30 calls. `decode` is
+order the input holds it. A format is a type that names [`IDecoder`](#idecoder) and writes its 31 calls. `decode` is
 called on the type, since there is no value before it is read, and gives the value or the first error:
 
 ```sg nocheck
@@ -436,6 +436,50 @@ public Result<Port, DecodeError> decode<D>(ref D from) where D : IDecoder {
     return Ok(Port(number))
 }
 ```
+
+### Checking what was read
+
+A struct that names [`IValidatable`](#ivalidatable-and-checks) checks the value read into it: the `decode` the
+compiler writes calls its `validate` once every field has read, so a value is checked the same way whatever format it
+comes from. Each check names a field as the struct writes it, adds its error when the value fails it, and the next
+check runs:
+
+```sg
+struct SignUp : IDecodable, IValidatable {
+    string name
+    int age
+    string email
+
+    public void validate(read this, ref Checks check) {
+        check.length("name", this.name, 1, 100)
+        check.range("age", this.age, 13, 120)
+        if !this.email.contains("@") {
+            check.fail("email", "email", "is not an address")
+        }
+    }
+}
+
+void main() {
+    match Json.decode<SignUp>("{\"name\": \"Ann\", \"age\": 9, \"email\": \"ann\"}") {
+        Ok(signUp) => print(signUp.name)
+        Error(e) => print(e)
+    }
+}
+```
+
+This prints `$.age: must be from 13 to 120 (line 1, column 41), and 1 more`.
+
+A check that fails is an error of the reading, `Failed`, kept by the decoder at the field it names, in the name the
+format reads (`as "name"`), with the check's code and message, and gathered with the other errors up to the
+format's limit: [JSON](json.md) lists `$.age: must be from 13 to 120` beside `$.lines[2].price: must be a number`. A
+field that did not read leaves no value to check, so `validate` is not called then, and neither is the `validate` of
+a struct that holds a value that failed its own: the input is told first of the values that did not read, then,
+once they read, of those that fail a check. A rule over two fields is written in the same method. A value a program
+builds is not checked, and a `decode` written by hand calls no `validate`.
+
+A field a check names as a text in `validate` is checked by the compiler: a name the struct does not have, or a field
+with `skip`, which no format reads, is an error, and the editor takes such a name for a use of its field: renaming the field renames it, and it goes to the field. A name made while the program runs that is no field is a panic. A
+union or an enum is not checked by `IValidatable`.
 
 ### Reading without a copy
 
@@ -555,6 +599,7 @@ the reading, never a value read wrong.
 | | `Result<void, DecodeError> reserve(ref this, nint bytes)` | Asks for room in what the reading may hold: `bytes` more, for an item of a list, an entry of a map or what a box owns, said before it is kept. `TooLarge` when the limit of the format has less left; a format with no limit gives `Ok()`. The texts and the bytes a decoder gives it counts itself. The `decode` the compiler writes, and a list, a set, a map or a box read inside one written by hand, ask it |
 | | `DecodeError fail(ref this, DecodeError code)` | Keeps an error a `decode` found itself, at the value being read, and gives the code to give back: `TooManyErrors` once the format's limit of errors is reached |
 | | `DecodeError missing(ref this, read TypeNames names, nint index)` | Keeps the error of the member `index` of `names` that the input left out, and gives the code to give back, as `fail` does |
+| | `DecodeError check(ref this, read TypeNames names, nint index, read string code, read string message)` | Keeps the error of a check of [`IValidatable`](#ivalidatable-and-checks) that the member `index` of `names` fails, with the check's code and message, `"length"` and `"must be from 1 to 100 characters long"`, and gives `Failed`, or `TooManyErrors` as `fail` does. It is called once the struct has read, so the error is placed at its end, as one of a member left out is |
 
 ## `ILendingDecoder`
 
@@ -570,6 +615,20 @@ input with `read`: what is behind a `ref` field is lent as a borrow of the decod
 |---|---|---|
 | `ILendingDecoder<from source> : IDecoder` | `Result<read string, DecodeError> readLentString(ref this) from source` | A text the input holds: what `readString` gives, lent |
 | | `Result<read byte[], DecodeError> readLentBytes(ref this) from source` | Bytes the input holds: what `readBytes` gives, lent |
+
+## `IValidatable` and `Checks`
+
+A type that checks what was read into it ([Checking what was read](#checking-what-was-read)), and what its checks
+found. A `Checks` is given to `validate` by the `decode` the compiler writes; a program makes none. One that finds no
+error holds no memory.
+
+| Type | Signature | What it does |
+|---|---|---|
+| `IValidatable` | `void validate(read this, ref Checks check)` | Checks the value once every field has read; a struct writes it `public` |
+| `Checks` | `void fail(ref this, read string name, read string code, read string message)` | The field `name` fails a check of the program's: `code` says which, for a client to tell it by, `"email"`, and `message` what is wrong, for a person, `"is not an address"`. Neither should hold what was read: they are written back to the client as they are |
+| | `void length(ref this, read string name, read string text, nint min, nint max)` | The text has from `min` to `max` characters, counted as a person sees them, not as bytes; code `"length"`, message `"must be from 1 to 100 characters long"`, or `"must be 3 characters long"` when `min` is `max`. A panic for a `max` under `min` or a `min` under 0 |
+| | `void range<T>(ref this, read string name, read T value, read T min, read T max) where T : IComparable, IFormattable` | The value is from `min` to `max`, both taken; code `"range"`, message `"must be from 13 to 120"`. A panic for a `max` under `min` |
+| | `bool failed(read this)` | Whether a check failed |
 
 ## `DecodeError`
 
@@ -591,6 +650,7 @@ Why a value could not be read. The enum is `open`: a code added later goes to th
 | `TooLarge` | An input larger than the format's limit, or a value that takes more memory than it ([JSON's `maxMemory`](json.md#the-memory-of-a-reading)) |
 | `TooManyErrors` | More errors than the format keeps |
 | `ReadFailed` | An error of the stream the input comes from |
+| `Failed` | A value that read, and that a check of its type's [`validate`](#ivalidatable-and-checks) does not take |
 
 | Signature | What it does |
 |---|---|

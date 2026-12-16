@@ -48,6 +48,8 @@ const VARIANT: &str = "(variant)";
 const VALUE: &str = "(value)";
 const FLAG: &str = "(flag)";
 const CODE: &str = "(code)";
+const CHECKED: &str = "(checked)";
+const CHECKS: &str = "(checks)";
 
 /// The local of a `decode` the compiler makes that holds the field `index`, or tells whether
 /// the input named it.
@@ -593,6 +595,9 @@ pub(crate) enum Lent {
 pub(crate) struct ReadType<'r> {
     pub name: &'r str,
     pub types: &'r [Ty],
+    /// A struct that names `IValidatable` (choice 3092): its value is checked once every field
+    /// has read.
+    pub validates: bool,
 }
 
 /// The body of the `decode` of a type (choices 3191, 3212 to 3219): what a program would write
@@ -638,9 +643,27 @@ impl Reader<'_> {
         let mut body = vec![at.stmt(StmtKind::Expr(at.attempt(at.from("beginStruct", vec![at.names(&table)]))))];
         let (read, values) = self.read_fields(fields, &|at: &Made| at.names(&table));
         body.extend(read);
+        let read_names: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
         let fields = fields.iter().zip(values).map(|(field, value)| FieldInit { name: field.name.clone(), span: at.span, value, index: 0 }).collect();
         let types = of.types.iter().map(|ty| (self.write)(ty)).collect();
-        body.push(at.give(at.result("Ok", at.expr(ExprKind::StructLit { name: of.name.to_string(), name_span: at.span, types, fields }))));
+        let made = at.expr(ExprKind::StructLit { name: of.name.to_string(), name_span: at.span, types, fields });
+        if !of.validates {
+            body.push(at.give(at.result("Ok", made)));
+            return body;
+        }
+        // `var (checked) = Order { ... }`, `var (checks) = std.encoding.checksOf()`,
+        // `(checked).validate(ref (checks))`, `try std.encoding.checksFound<D>(ref from, read Order#names,
+        // "id\nlines\n", read (checks))` and `return Ok((checked))`: the value its `validate`
+        // checked (choice 3668), with the names of the fields that are read, which a check names.
+        let names: String = read_names.iter().map(|name| format!("{name}\n")).collect();
+        body.push(at.stmt(StmtKind::Let { ty: None, name: CHECKED.to_string(), name_span: at.span, init: made, unpack: None }));
+        let start = at.expr(ExprKind::Call { name: "std.encoding.checksOf".to_string(), name_span: at.span, args: Vec::new(), callee: Callee::Plain });
+        body.push(at.stmt(StmtKind::Let { ty: None, name: CHECKS.to_string(), name_span: at.span, init: start, unpack: None }));
+        body.push(at.stmt(StmtKind::Expr(at.call(at.var(CHECKED), "validate", vec![at.lend(true, at.var(CHECKS))]))));
+        let args = vec![at.lend(true, at.var(FROM)), at.names(&table), at.text(&names), at.lend(false, at.var(CHECKS))];
+        let given = at.expr(ExprKind::Call { name: "std.encoding.checksFound".to_string(), name_span: at.span, args, callee: Callee::Typed(vec![self.decoder.clone()]) });
+        body.push(at.stmt(StmtKind::Expr(at.attempt(given))));
+        body.push(at.give(at.result("Ok", at.var(CHECKED))));
         body
     }
 

@@ -344,9 +344,15 @@ error of the value, in the order of the text, so that one answer tells of all th
 
 | Field | What it is |
 |---|---|
-| `DecodeError code` | What is wrong: `Missing`, `Null`, `WrongKind`, `OutOfRange`, `WrongLength`, `Twice`, `UnknownMember`, `UnknownVariant` or `InvalidText` ([`DecodeError`](encoding.md#decodeerror)) |
+| `DecodeError code` | What is wrong: `Missing`, `Null`, `WrongKind`, `OutOfRange`, `WrongLength`, `Twice`, `UnknownMember`, `UnknownVariant`, `InvalidText`, or `Failed`, a check of the type's [`validate`](encoding.md#checking-what-was-read) ([`DecodeError`](encoding.md#decodeerror)) |
 | `string path` | Where the value is, from the value of the text, `$`: `$.lines[1].price`. A name not written as an identifier is stands in brackets, `$.counts["two words"]`, with what cannot be seen in it escaped, and a name of the text longer than 64 bytes is cut |
-| `long line`, `long column` | Where the value starts in the text, from 1, the column in characters; a member left out is placed at the end of its object |
+| `string pointer` | The same place as a JSON Pointer (RFC 6901) written as the fragment of an address, `#/lines/1/price`, as an answer of RFC 9457 places an error: a `~` of a name is written `~0`, a `/` `~1`, and a byte an address does not take in a fragment `%` and two digits, `#/counts/two%20words`. A name longer than 64 bytes is cut as in `path` |
+| `long line`, `long column` | Where the value starts in the text, from 1, the column in characters; a member left out, and a field a check does not take, is placed at the end of its object |
+| `string check` | Of `Failed`, the code the check gave, `"length"`, `"range"` or the program's; empty otherwise |
+
+| Signature | What it does |
+|---|---|
+| `string message(read this)` | What is wrong, in English, without the place: `must be a number`, or the message of the check |
 
 `{error}` writes one as `$.lines[1].price: must be a number (line 5, column 34)`, and `{e}` of the `JsonError`
 writes the first and how many more there are; its `line` and `column` are those of the first. No value of the

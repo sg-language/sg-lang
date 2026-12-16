@@ -574,6 +574,11 @@ struct LineReader : IDecoder {
         this.errors.add($"Missing {names.typeName()}.{names.name(index, NameCase.AsWritten)} at line {this.at + 1}".toString())
         return DecodeError.Missing
     }
+
+    public DecodeError check(ref this, read TypeNames names, nint index, read string code, read string message) {
+        this.errors.add($"Failed {names.typeName()}.{names.name(index, NameCase.AsWritten)} {code}: {message}".toString())
+        return DecodeError.Failed
+    }
 }
 
 LineReader readerOf(read Lines written) {
@@ -1256,6 +1261,36 @@ void words() {
     }
 }
 
+// A type that checks what was read (choice 3092): each check that fails is given to the decoder
+// with the field, the code and the message, in the order of the checks.
+struct Window : IEncodable, IDecodable, IValidatable {
+    int width as "w"
+    int height
+
+    public void validate(read this, ref Checks check) {
+        check.range("width", this.width, 1, 10)
+        check.range("height", this.height, 1, 10)
+        if this.width > this.height {
+            check.fail("height", "taller", "is less than the width")
+        }
+    }
+}
+
+void checks() {
+    for window in (List<Window> { Window { width = 2, height = 3 }, Window { width = 12, height = 3 } }) {
+        var to = Lines { lines = List<string>(), depth = 0 }
+        window.encode(ref to)
+        var from = readerOf(to)
+        match Window.decode(ref from) {
+            Ok(back) => print($"ok {back.width} {back.height}")
+            Error(code) => print($"error {code}")
+        }
+        for error in read from.errors {
+            print(error)
+        }
+    }
+}
+
 void showToken(Result<Token, DecodeError> found) {
     match found {
         Ok(token) => print($"ok {token} {token.secret} {token.reads}")
@@ -1271,4 +1306,5 @@ void main() {
     arrays()
     timing()
     words()
+    checks()
 }

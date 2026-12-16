@@ -218,6 +218,11 @@ struct Tokens : IDecoder {
         this.kept.add(DecodeError.Missing)
         return DecodeError.Missing
     }
+
+    public DecodeError check(ref this, read TypeNames names, nint index, read string code, read string message) {
+        this.kept.add(DecodeError.Failed)
+        return DecodeError.Failed
+    }
 }
 
 // The tokens of `text`, which is JSON, by the reader of tokens.

@@ -1,0 +1,13 @@
+// A length from more to fewer characters is a mistake of the program (choice 3666).
+struct SignUp : IDecodable, IValidatable {
+    string name
+
+    public void validate(read this, ref Checks check) {
+        check.length("name", this.name, 10, 1)
+    }
+}
+
+void main() {
+    print("reading")
+    _ = Json.decode<SignUp>("{\"name\": \"Ann\"}")
+}

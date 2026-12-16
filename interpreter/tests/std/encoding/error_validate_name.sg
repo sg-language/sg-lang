@@ -1,0 +1,15 @@
+// A check in `validate` names a field written as a text (choice 3667): one the struct does not
+// have is a mistake when the program is checked, and the note lists the fields that are read.
+struct SignUp : IDecodable, IValidatable {
+    string name
+    int age
+
+    public void validate(read this, ref Checks check) {
+        check.range("age", this.age, 13, 120)
+        check.length("nmae", this.name, 1, 100)
+    }
+}
+
+void main() {
+    _ = Json.decode<SignUp>("{}")
+}
