@@ -6679,6 +6679,99 @@ fn the_c_of_std_is_not_taken_from_a_cache_others_can_write() {
     assert_eq!(objects_in(&cache), Vec::new());
 }
 
+/// The answer of a 500 of the framework (choices 3093 and 3673): in `development` its `detail` is
+/// the text of the error; in any other environment it says nothing of it. The error is written in
+/// the log with the trace either way; read the same interpreted and compiled.
+#[test]
+fn an_app_in_development_says_the_error_of_a_500() {
+    const PROGRAM: &str = r#"struct Shop {
+    int count
+}
+
+struct Failing : IEndpoint {
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        return Error(HttpError.Io(IoError.InvalidData))
+    }
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop { count = 0 })
+    app.server.stopOnSignals = false
+    app.listenUnix("dev.sock")
+    app.fallback(new Failing {})
+    return Ok(app)
+}
+
+async Result<UnixStream, IoError> connect() {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync("dev.sock")
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+async Result<void, IoError> ask(CancellationSource stop) {
+    var stream = try await connect()
+    try await stream.writeBytesAsync("GET /orders HTTP/1.1\r\nhost: x\r\nconnection: close\r\ntraceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\r\n\r\n".asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var n = await stream.readBytesAsync(ref buffer) ?? 0
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    var text = (string.fromUtf8(all[..]) ?? "?").clone()
+    print(text[(text.indexOf("\r\n\r\n") ?? 0) + 4..])
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, AppError> main(List<string> args) {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = ask(stop)
+    try await HttpApp.runAsync(start, "SHOP", args, token)
+    _ = await client
+    return Ok()
+}
+"#;
+    let dir = work("an_app_in_development_says_the_error_of_a_500");
+    std::fs::write(dir.join("dev.sg"), PROGRAM).unwrap();
+    let compiler = has_compiler();
+    if compiler {
+        let built = Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "dev.sg", "-o", "dev"]).current_dir(&dir).stdin(Stdio::null()).finished();
+        assert!(built.status.success(), "{}", text(&built.stderr));
+    }
+    let logged = "ERROR HttpApp: the request of trace 4bf92f3577b34da6a3ce929d0e0e4736 ended in an error before it was answered: invalid data\n";
+    for (value, shown) in [
+        (None, r#"{"type":"about:blank","title":"Internal Server Error","status":500,"instance":"/orders","traceId":"4bf92f3577b34da6a3ce929d0e0e4736"}"#),
+        (
+            Some("development"),
+            r#"{"type":"about:blank","title":"Internal Server Error","status":500,"detail":"invalid data","instance":"/orders","traceId":"4bf92f3577b34da6a3ce929d0e0e4736"}"#,
+        ),
+    ] {
+        let with = |command: &mut Command| -> (i32, String, String) {
+            command.env_remove("SHOP__ENVIRONMENT");
+            if let Some(value) = value {
+                command.env("SHOP__ENVIRONMENT", value);
+            }
+            let _ = std::fs::remove_file(dir.join("dev.sock"));
+            ran(&command.current_dir(&dir).stdin(Stdio::null()).finished())
+        };
+        let ways = [(with(Command::new(env!("CARGO_BIN_EXE_sg")).arg("dev.sg")), "interpreted")];
+        let compiled = compiler.then(|| with(&mut Command::new(dir.join(if cfg!(windows) { "dev.exe" } else { "dev" }))));
+        for ((code, out, err), way) in ways.into_iter().chain(compiled.map(|c| (c, "compiled"))) {
+            assert_eq!((code, out.as_str()), (0, format!("{shown}\n").as_str()), "{value:?}, {way}");
+            assert!(err.contains(logged), "{value:?}, {way}: {err}");
+        }
+    }
+}
+
 /// The environment of a program of the framework (choice 3654): the variable `{name}__ENVIRONMENT`,
 /// `production` when it is not set or is empty, and any other name taken as it is; read the same
 /// interpreted and compiled. The start ends with an error, so nothing listens.

@@ -171,7 +171,7 @@ if (!existsSync(join(manRoot, 'man7'))) {
 // told apart.
 const SITE = 'SG Programming Language';
 const BOOK = 'The SG Book';
-const PARTS = { learn: 'Learn SG', reference: 'SG Reference', library: 'SG Library', manual: 'SG Manual', benchmarks: 'SG Benchmarks', about: 'About SG' };
+const PARTS = { learn: 'Learn SG', reference: 'SG Reference', library: 'SG Library', manual: 'SG Manual', benchmarks: 'SG Benchmarks', about: 'About SG', problems: 'SG Problems' };
 const built = join(plain, 'build');
 const htmlFiles = (folder) =>
   readdirSync(folder, { withFileTypes: true }).flatMap((entry) =>

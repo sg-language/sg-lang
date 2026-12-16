@@ -202,7 +202,7 @@ async Result<UnixStream, IoError> connect(read string path) {
 // What a request to `path` is answered, written on one line: its head and its body.
 async Result<string, IoError> ask(read string socket, read string path) {
     var conn = try await connect(socket)
-    try await conn.writeBytesAsync($"GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n".toString().asBytes())
+    try await conn.writeBytesAsync($"GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\ntraceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\r\n\r\n".toString().asBytes())
     var all = List<byte>()
     var buffer = byte[4096]
     while true {
@@ -248,7 +248,9 @@ async Result<void, HttpClientError> overHttp2() {
     var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2, connector = new ToSocket {} })
     for path in (List<string> { "/", "/nested", "/unsized", "/parts", "/unended", "/missing" }) {
         var url = Url.parse($"http://127.0.0.1{path}".toString()) ?? panic("an address")
-        var answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, url), CancellationToken.None)
+        var request = HttpRequestMessage(HttpMethod.Get, url)
+        _ = request.headers.add("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+        var answer = try await api.sendAsync(request, CancellationToken.None)
         var status = answer.status()
         var wraps = ""
         var headers = answer.headers()

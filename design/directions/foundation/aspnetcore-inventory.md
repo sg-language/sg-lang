@@ -177,7 +177,7 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 | `HttpContext`, `CancellationToken`, `ClaimsPrincipal`, `Stream`, `PipeReader`, `IFormFile` as parameters | **Otherwise:** all from the context, the last parameter of every shape | Part 7, proposal 9 |
 | `TryParse`, `BindAsync` (a type that reads itself) | **Otherwise:** a type of the program reads itself through the code made from fields, or writes its `decode` | [`fields.md`](fields.md) |
 | Validation (.NET 10 `AddValidation`, data annotations, `IValidatableObject`) | **Takes:** `IValidatable`, called by the `decode` the compiler makes (choice 3092); built, with `Checks.fail`, `length` and `range` (choices 3665 to 3669) | Part 6, proposal 21 |
-| A 400 with `ValidationProblemDetails` | **Otherwise:** a problem of RFC 9457 with `errors` as its example writes them; a body that reads but fails is 422 (choice 3093) | Part 6, proposal 20 |
+| A 400 with `ValidationProblemDetails` | **Otherwise:** a problem of RFC 9457 with `errors` as its example writes them; a body that reads but fails is 422 (choice 3093); built, each error with its pointer, code and message (choices 3670 to 3675) | Part 6, proposal 20 |
 | JSON read with the case of names ignored (the defaults of the web) | **Otherwise:** names are read as written; `NameCase` names another case | [`json.md`](json.md) |
 
 ## Filters
@@ -209,8 +209,8 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 | ASP.NET Core | SG | Where |
 |---|---|---|
 | `UseExceptionHandler`, `IExceptionHandler` | **Otherwise:** an error is a value of `HttpError`; the program turns its own errors into it | Part 6, proposal 19 |
-| `AddProblemDetails`, `IProblemDetailsService` | **Takes:** every error answered as a problem of RFC 9457 (choice 3093) | Part 6, proposal 20 |
-| `CustomizeProblemDetails` | **New:** a value the app is given that adds members to every problem, or turns an error of the program into one | [choice 3596](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
+| `AddProblemDetails`, `IProblemDetailsService` | **Takes:** every error answered as a problem of RFC 9457 (choice 3093); built, a line of text to a client whose `Accept` takes no JSON (choices 3670 to 3674) | Part 6, proposal 20 |
+| `CustomizeProblemDetails` | **New:** a value the app is given that adds members to every problem, or turns an error of the program into one; built, `app.shapeProblems(...)` with an `IProblemShaper` (choice 3675) | [choice 3596](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
 | `UseDeveloperExceptionPage` | **Takes,** in `development` alone | Part 6, proposal 22 |
 | `UseStatusCodePages` | **Leaves:** the answers of errors are the problems | Part 8, "Not taken" |
 | An unhandled exception answered 500 | **Otherwise:** a panic ends the task of the connection (choices 2619 to 2634) | Part 6, proposal 19 |

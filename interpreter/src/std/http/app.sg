@@ -97,8 +97,11 @@ public struct Next<from chain> {
     }
 }
 
-// An answer a program chose for an error (choice 3640): its status, the words of it and what
-// more is to be said. Until the framework writes RFC 9457, it is answered as a line of text.
+// An answer a program chose for an error (choice 3640), written as a problem of RFC 9457 (choices
+// 3670 to 3675): `application/problem+json` with its `type`, `title`, `status`, `detail` and
+// `instance`, the members the program added, and the trace of the request; or, to a client whose
+// `Accept` takes no JSON, one line of text. A program makes one with `Problem.create` or
+// `HttpError.problem`, and gives it back as `HttpError.Problem(problem)`.
 public struct Problem {
     // From 400 to 599.
     public int status
@@ -107,6 +110,52 @@ public struct Problem {
     // What more the client is told; nothing when empty. Never what the request sent: it is
     // written back to the client as it is.
     public string detail = ""
+    // An address that names the kind of problem; `about:blank` says no more than the status.
+    public string type = "about:blank"
+    // The path of the request, which the framework sets before the shapers run; never the query,
+    // which may hold a token.
+    public string instance = ""
+    // What `add` added, in its order.
+    JsonObject members
+
+    // A problem of `status` with the program's words: `Problem.create(409, "Taken", "the name is
+    // taken")`. A panic for a status that is not one of an error, from 400 to 599.
+    public Problem create(int status, read string title, read string detail = "") {
+        httpErrorStatus(status)
+        return Problem { status = status, title = title.clone(), detail = detail.clone(), members = JsonObject.create() }
+    }
+
+    // Adds a member of the program's own, written as JSON writes `value`, after the members of RFC
+    // 9457: `problem.add("balance", 30)`. A name added again has its value replaced. A panic for a
+    // name the framework writes (`type`, `title`, `status`, `detail`, `instance`, `traceId`,
+    // `errors`), and for a value JSON cannot write.
+    public void add<T>(ref this, read string name, read T value) where T : IEncodable {
+        if httpProblemWrites(name) {
+            panic($"Problem: `{name}` is a member the framework writes, so a program does not add it")
+        }
+        match Json.encode(value) {
+            Ok(text) => {
+                match Json.parse(text) {
+                    Ok(held) => this.members.set(name, held)
+                    Error(e) => panic($"Problem: the member `{name}` does not read back: {e}")
+                }
+            }
+            Error(e) => panic($"Problem: the member `{name}` is a value JSON cannot write: {e}")
+        }
+    }
+
+    // The same problem, its members copied.
+    public Problem clone(read this) {
+        return Problem { status = this.status, title = this.title.clone(), detail = this.detail.clone(), type = this.type.clone(), instance = this.instance.clone(), members = this.members.clone() }
+    }
+}
+
+// What changes every problem before it is written (choices 3596 and 3675), given to the application
+// with `shapeProblems`: it adds members, or turns an error of a variant of the program's into its
+// status and `type`. One value for every request, lent `read`, as a link is. It is given the
+// error the problem answers; `traceId` and `errors` are written after it, so it cannot take them out.
+public interface IProblemShaper : ISendable {
+    void shape(read this, ref Problem problem, read HttpContext ctx, read HttpError error)
 }
 
 // The error of an endpoint (choice 3640): an answer the program chose, a body that did not read,
@@ -122,14 +171,13 @@ public open union HttpError : IFormattable {
     // is not one of an error, from 400 to 599.
     public HttpError status(int status) {
         httpErrorStatus(status)
-        return HttpError.Problem(Problem { status = status, title = httpReason(status) })
+        return HttpError.Problem(Problem.create(status, httpReason(status)))
     }
 
     // An answer of `status` with the program's words: `HttpError.problem(409, "Taken", "the name
     // is taken")`. A panic for a status that is not one of an error.
     public HttpError problem(int status, read string title, read string detail) {
-        httpErrorStatus(status)
-        return HttpError.Problem(Problem { status = status, title = title.clone(), detail = detail.clone() })
+        return HttpError.Problem(Problem.create(status, title, detail))
     }
 
     public void format(read this, ref Formatter f) {
@@ -164,13 +212,15 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     nint beforeRouting
     // Whether `useBeforeRouting` came after `use`, which the start refuses (choice 3663).
     bool misordered
+    // What changes every problem before it is written, in the order given.
+    List<IProblemShaper*> shapers
 
     // An application of `host` that holds `state`. What it needs of the host, the environment and
     // the clock, is copied, so it keeps no borrow of it.
     public HttpApp<S> create(read AppHost host, shared S state) {
         return HttpApp<S> {
             state = state, environment = host.environment.clone(), clock = host.clock.clone(), listens = List<HttpAppListen>(), endpoint = new HttpNotFound {},
-            links = List<IMiddleware*>(), beforeRouting = 0, misordered = false
+            links = List<IMiddleware*>(), beforeRouting = 0, misordered = false, shapers = List<IProblemShaper*>()
         }
     }
 
@@ -204,20 +254,28 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         this.beforeRouting += 1
     }
 
+    // Adds a shaper of problems (choices 3596 and 3675), run on every problem the application writes,
+    // after those added before.
+    public void shapeProblems(ref this, IProblemShaper* shaper) {
+        this.shapers.add(shaper)
+    }
+
     // The endpoint every request ends in (choice 3645); with none, every request is answered 404.
     public void fallback(ref this, IEndpoint* endpoint) {
         this.endpoint = endpoint
     }
 
-    // Runs the pipeline, and answers the error a link or the endpoint gives back (choice 3657): a `Problem` with its
-    // status and its words, a body that did not read 400, 413 or 422, as a line of text. An `Io` is
-    // given to the server, which answers 500 or, when the client has gone, nothing. Once an answer
-    // has begun, the connection is cut.
+    // Runs the pipeline, and answers the error a link or the endpoint gives back as a problem of RFC
+    // 9457 (choices 3657 and 3670 to 3675): a `Problem` as it says; a body that is not JSON 400, one
+    // too long 413, and one whose values are not taken 422 with each error; an `Io`, or any other
+    // error, 500, written in the log with the trace and, in `development`, said in its `detail`. An
+    // error of a client that has gone, or of a connection a limit closed, is given to the server,
+    // which answers nothing. Once an answer has begun, the connection is cut.
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
         var next = Next { links = this.links, at = 0, endpoint = this.endpoint }
         match await next.runAsync(ref ctx) {
             Ok => return Ok()
-            Error(error) => return await httpAnswerError(ref ctx, error)
+            Error(error) => return await httpAnswerError(ref ctx, error, this.environment, this.shapers)
         }
     }
 
@@ -278,44 +336,169 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     }
 }
 
-// The answer of an endpoint's error (choice 3657), as `HttpApp.handleAsync` says.
-async Result<void, IoError> httpAnswerError(ref HttpContext ctx, HttpError error) {
-    var status = 500
-    var text = ""
-    match error {
-        Io(cause) => return Error(cause)
-        Problem(p) => {
-            status = p.status
-            text = p.title
-            if !p.detail.isEmpty() {
-                text = $"{text}: {p.detail}".toString()
-            }
-        }
+// The type of the problem of a request whose values are not taken (choice 3093): its page says what
+// `errors` and its members are.
+const string HttpInvalidRequest = "https://sg-lang.org/problems/invalid-request"
+
+// The answer of an endpoint's error, as `HttpApp.handleAsync` says.
+async Result<void, IoError> httpAnswerError(ref HttpContext ctx, HttpError error, read string environment, read List<IProblemShaper*> shapers) {
+    // An error of the connection, or of the stream the body was read from.
+    var connection = false
+    match read error {
+        Io(_) => connection = true
         Json(e) => {
-            match e.kind {
-                Read(cause) => return Error(cause)
-                InvalidValue(_) => {
-                    status = 422
-                    text = "The body does not read as the type the endpoint asks for."
-                }
-                TooLong(_) or TooLarge(_) => {
-                    status = 413
-                    text = "The body is larger than the endpoint takes."
-                }
-                Write(_) or NotFinite => text = httpReason(500)
-                _ => {
-                    status = 400
-                    text = "The body is not JSON."
-                }
+            match read e.kind {
+                Read(_) => connection = true
+                _ => {}
             }
         }
-        _ => text = httpReason(500)
+        _ => {}
     }
     if ctx.response.hasStarted() {
+        if connection {
+            return Error(httpCauseOf(error))
+        }
         ctx.abort()
         return Ok()
     }
-    return await ctx.response.respondAsync(status, "text/plain; charset=utf-8", $"{text}\n".toString().asBytes())
+    if connection && ctx.aborted.isCancelled() {
+        // The client has gone, or a limit closed the connection and answered it.
+        return Error(httpCauseOf(error))
+    }
+    var problem = Problem.create(500, httpReason(500))
+    var failed = true
+    match read error {
+        Problem(p) => {
+            problem = p.clone()
+            failed = false
+        }
+        Json(e) => {
+            match read e.kind {
+                InvalidValue(_) => {
+                    problem = Problem.create(422, "The request has values that are not taken.", "The body does not read as the type the endpoint asks for.")
+                    problem.type = HttpInvalidRequest
+                    failed = false
+                }
+                TooLong(_) or TooLarge(_) => {
+                    problem = Problem.create(413, httpReason(413), "The body is larger than the endpoint takes.")
+                    failed = false
+                }
+                Read(_) or Write(_) or NotFinite => {}
+                _ => {
+                    problem = Problem.create(400, httpReason(400), "The body is not JSON.")
+                    failed = false
+                }
+            }
+        }
+        _ => {}
+    }
+    if failed {
+        // Nothing of the error is said to the client but in development: it is in the log, with
+        // the trace the client is given.
+        Log.error($"HttpApp: the request of trace {ctx.traceId} ended in an error before it was answered: {error}".toString())
+        if environment == "development" {
+            problem.detail = $"{error}".toString()
+        }
+    }
+    problem.instance = ctx.request.path().clone()
+    for shaper in shapers {
+        shaper.shape(ref problem, ctx, error)
+    }
+    httpErrorStatus(problem.status)
+    if !ctx.request.accepts("application/problem+json") && !ctx.request.accepts("application/json") {
+        var text = problem.title.clone()
+        if !problem.detail.isEmpty() {
+            if text.endsWith(".") {
+                text = $"{text} {problem.detail}".toString()
+            } else {
+                text = $"{text}: {problem.detail}".toString()
+            }
+        }
+        return await ctx.response.respondAsync(problem.status, "text/plain; charset=utf-8", $"{text}\n".toString().asBytes())
+    }
+    var w = JsonWriter.create()
+    w.beginObject()
+    w.name("type")
+    w.writeString(problem.type)
+    w.name("title")
+    w.writeString(problem.title)
+    w.name("status")
+    w.writeInt(problem.status)
+    if !problem.detail.isEmpty() {
+        w.name("detail")
+        w.writeString(problem.detail)
+    }
+    if !problem.instance.isEmpty() {
+        w.name("instance")
+        w.writeString(problem.instance)
+    }
+    var names = problem.members.names()
+    var values = problem.members.values()
+    for i in 0..names.length() {
+        w.name(names[i])
+        values[i].encode(ref w)
+    }
+    w.name("traceId")
+    w.writeString($"{ctx.traceId}".toString())
+    match read error {
+        Json(e) => {
+            match read e.kind {
+                InvalidValue(errors) => {
+                    w.name("errors")
+                    w.beginArray()
+                    for one in errors {
+                        w.beginObject()
+                        w.name("pointer")
+                        w.writeString(one.pointer)
+                        w.name("code")
+                        if one.code == DecodeError.Failed {
+                            w.writeString(one.check)
+                        } else {
+                            w.writeString(httpCodeName(one.code))
+                        }
+                        w.name("detail")
+                        w.writeString(one.message())
+                        w.endObject()
+                    }
+                    w.endArray()
+                }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    w.endObject()
+    return await ctx.response.respondAsync(problem.status, "application/problem+json", w.text().asBytes())
+}
+
+// The error of the connection an `HttpError` holds.
+IoError httpCauseOf(HttpError error) {
+    match error {
+        Io(e) => return e
+        Json(e) => {
+            match e.kind {
+                Read(cause) => return cause
+                _ => return IoError.InvalidData
+            }
+        }
+        _ => return IoError.InvalidData
+    }
+}
+
+// The code of an error of reading in an answer (choice 3670): the name of its variant in camelCase,
+// `wrongKind`.
+string httpCodeName(DecodeError code) {
+    var name = $"{code}".toString()
+    if name.isEmpty() {
+        return name
+    }
+    var first = name[..1].toLower()
+    return $"{first}{name[1..]}".toString()
+}
+
+// Whether a problem's member `name` is one the framework writes (choice 3671).
+bool httpProblemWrites(read string name) {
+    return name == "type" || name == "title" || name == "status" || name == "detail" || name == "instance" || name == "traceId" || name == "errors"
 }
 
 // What `listen` was asked for, bound when the application runs.

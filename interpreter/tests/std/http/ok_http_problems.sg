@@ -1,0 +1,188 @@
+// The answers of errors as problems of RFC 9457 (choices 3670 to 3675): `application/problem+json`
+// with `type`, `title`, `status`, `detail`, `instance` (the path, never the query), the members a
+// program added and the trace of the request; a body whose values are not taken 422 with the type
+// of `sg-lang.org` and each error's pointer, code and message, a check's own code among them; a
+// body that is not JSON 400 and one too long 413, with no list; an error of input or output 500,
+// which says nothing of the error outside development. The shapers run in the order given, on every
+// problem, and see the error. A client whose `Accept` takes no JSON is answered one line of text.
+
+struct Shop {
+    int count
+}
+
+struct Line : IDecodable, IValidatable {
+    string sku
+    double price
+
+    public void validate(read this, ref Checks check) {
+        check.length("sku", this.sku, 3, 3)
+    }
+}
+
+struct Order : IDecodable, IValidatable {
+    string email as "e-mail"
+    List<Line> lines
+
+    public void validate(read this, ref Checks check) {
+        if !this.email.contains("@") {
+            check.fail("email", "email", "is not an address")
+        }
+    }
+}
+
+struct Money : IEncodable {
+    long cents
+    string currency
+}
+
+struct Orders : IEndpoint {
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        if path == "/orders" {
+            var order = try await ctx.request.readJsonAsync<Order>(JsonOptions { maxBytes = 200 })
+            try await ctx.response.respondAsync(201, "text/plain", $"{order.lines.length()} lines\n".toString().asBytes())
+            return Ok()
+        }
+        if path == "/balance" {
+            var problem = Problem.create(409, "Not enough", "the balance is too low")
+            problem.add("balance", Money { cents = 3050, currency = "EUR" })
+            problem.add("accounts", List<string> { "main", "savings" })
+            problem.add("tries", 1)
+            // A name added again has its value replaced, where it was.
+            problem.add("tries", 2)
+            problem.type = "https://example.com/problems/balance"
+            return Error(HttpError.Problem(problem))
+        }
+        if path == "/io" {
+            return Error(HttpError.Io(IoError.InvalidData))
+        }
+        return Error(HttpError.status(404))
+    }
+}
+
+// Adds what each problem says of the API, and a mark to its title, so that the order shows.
+struct Versioned : IProblemShaper {
+    public void shape(read this, ref Problem problem, read HttpContext ctx, read HttpError error) {
+        problem.add("version", "2")
+        problem.title = $"{problem.title} (a)".toString()
+    }
+}
+
+// Runs after `Versioned`: sees its title, and the error the problem answers.
+struct Marked : IProblemShaper {
+    public void shape(read this, ref Problem problem, read HttpContext ctx, read HttpError error) {
+        problem.title = $"{problem.title} (b)".toString()
+        match read error {
+            Io(_) => problem.add("cause", "the connection")
+            Json(_) => problem.add("cause", "the body")
+            Problem(p) => problem.add("cause", $"the program, {p.status}".toString())
+            _ => {}
+        }
+    }
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop { count = 0 })
+    app.server.stopOnSignals = false
+    app.listenUnix("problems.sock")
+    app.fallback(new Orders {})
+    return Ok(app)
+}
+
+async Result<HttpApp<Shop>, AppError> shaped(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop { count = 0 })
+    app.server.stopOnSignals = false
+    app.listenUnix("shaped.sock")
+    app.shapeProblems(new Versioned {})
+    app.shapeProblems(new Marked {})
+    app.fallback(new Orders {})
+    return Ok(app)
+}
+
+// The connection, once the server listens at `path`.
+async Result<UnixStream, IoError> connect(read string path) {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync(path)
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// What a request is answered, written on one line: its head and its body. Every request names its
+// trace, so that the answer is the same in each run.
+async Result<string, IoError> ask(read string socket, read string method, read string target, read string headers, read string body) {
+    var conn = try await connect(socket)
+    var head = $"{method} {target} HTTP/1.1\r\nhost: x\r\nconnection: close\r\ntraceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\r\n{headers}".toString()
+    if !body.isEmpty() {
+        head = $"{head}content-type: application/json\r\ncontent-length: {body.length()}\r\n".toString()
+    }
+    try await conn.writeBytesAsync($"{head}\r\n{body}".toString().asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var n = await conn.readBytesAsync(ref buffer) ?? 0
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    var text = (string.fromUtf8(all[..]) ?? "?").clone()
+    var shown = ""
+    for line in text.split("\r\n") {
+        if !line.startsWith("date:") && !line.startsWith("connection:") {
+            shown = $"{shown}{line.replaceAll("\n", "\\n")} | ".toString()
+        }
+    }
+    return Ok(shown)
+}
+
+async Result<void, IoError> asking(CancellationSource stop) {
+    // A body whose values are not taken: a price that is no number, which leaves the order
+    // unchecked; a check of an item that fails, which does too; and a check of the order, placed
+    // at the field in the name the client sent.
+    print($"values: {try await ask("problems.sock", "POST", "/orders?token=secret", "", "{\"e-mail\":\"nobody\",\"lines\":[{\"sku\":\"abc\",\"price\":1},{\"sku\":\"ab\",\"price\":\"two\"}]}")}".toString())
+    print($"checks: {try await ask("problems.sock", "POST", "/orders", "", "{\"e-mail\":\"nobody\",\"lines\":[{\"sku\":\"ab\",\"price\":2}]}")}".toString())
+    print($"order: {try await ask("problems.sock", "POST", "/orders", "", "{\"e-mail\":\"nobody\",\"lines\":[{\"sku\":\"abc\",\"price\":2}]}")}".toString())
+    print($"read: {try await ask("problems.sock", "POST", "/orders", "", "{\"e-mail\":\"a@b\",\"lines\":[]}")}".toString())
+    print($"not JSON: {try await ask("problems.sock", "POST", "/orders", "", "{\"e-mail\":")}".toString())
+    print($"too long: {try await ask("problems.sock", "POST", "/orders", "", $"{{\"e-mail\":\"{"a".repeat(300)}\",\"lines\":[]}}".toString())}".toString())
+    print($"members: {try await ask("problems.sock", "GET", "/balance", "", "")}".toString())
+    print($"io: {try await ask("problems.sock", "GET", "/io", "", "")}".toString())
+    // The types a client takes.
+    print($"json: {try await ask("problems.sock", "GET", "/missing", "accept: application/json\r\n", "")}".toString())
+    print($"problem: {try await ask("problems.sock", "GET", "/missing", "accept: application/problem+json\r\n", "")}".toString())
+    print($"any: {try await ask("problems.sock", "GET", "/missing", "accept: text/html, */*;q=0.1\r\n", "")}".toString())
+    print($"html: {try await ask("problems.sock", "GET", "/missing", "accept: text/html\r\n", "")}".toString())
+    print($"refused: {try await ask("problems.sock", "GET", "/missing", "accept: application/json;q=0, text/plain\r\n", "")}".toString())
+    print($"text values: {try await ask("problems.sock", "POST", "/orders", "accept: text/plain\r\n", "{\"e-mail\":1,\"lines\":[]}")}".toString())
+    print($"text members: {try await ask("problems.sock", "GET", "/balance", "accept: text/plain\r\n", "")}".toString())
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> askingShaped(CancellationSource stop) {
+    print($"shaped 404: {try await ask("shaped.sock", "GET", "/missing", "", "")}".toString())
+    print($"shaped values: {try await ask("shaped.sock", "POST", "/orders", "", "{\"e-mail\":1,\"lines\":[]}")}".toString())
+    print($"shaped io: {try await ask("shaped.sock", "GET", "/io", "", "")}".toString())
+    print($"shaped text: {try await ask("shaped.sock", "GET", "/balance", "accept: text/plain\r\n", "")}".toString())
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, AppError> main(List<string> args) {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(stop)
+    try await HttpApp.runAsync(start, "SHOP", args, token)
+    _ = await client
+
+    var stopShaped = CancellationSource()
+    var tokenShaped = stopShaped.token()
+    var clientShaped = askingShaped(stopShaped)
+    try await HttpApp.runAsync(shaped, "SHOP", List<string>(), tokenShaped)
+    _ = await clientShaped
+    return Ok()
+}

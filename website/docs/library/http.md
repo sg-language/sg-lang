@@ -157,11 +157,12 @@ async Result<UnixStream, IoError> connect() {
     return Error(IoError.ConnectionRefused)
 }
 
-// A client in the same program, so that the example ends: it asks twice, then stops the server.
+// A client in the same program, so that the example ends: it asks twice, then stops the server. It
+// names the trace of its requests, so that the answer is the same each time.
 async Result<void, IoError> ask(CancellationSource stop) {
     for path in (List<string> { "/hello", "/other" }) {
         var conn = try await connect()
-        try await conn.writeBytesAsync($"GET {path} HTTP/1.1\r\nhost: here\r\nconnection: close\r\n\r\n".toString().asBytes())
+        try await conn.writeBytesAsync($"GET {path} HTTP/1.1\r\nhost: here\r\nconnection: close\r\ntraceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\r\n\r\n".toString().asBytes())
         var got = List<byte>()
         var buffer = byte[4096](0)
         while true {
@@ -192,7 +193,7 @@ It prints, with the log's line on the standard error:
 
 ```text
 /hello: HTTP/1.1 200 OK, hello 1
-/other: HTTP/1.1 404 Not Found, Not Found
+/other: HTTP/1.1 404 Not Found, {"type":"about:blank","title":"Not Found","status":404,"instance":"/other","traceId":"4bf92f3577b34da6a3ce929d0e0e4736"}
 ```
 
 | Signature | What it does |
@@ -203,6 +204,7 @@ It prints, with the log's line on the standard error:
 | `void listenUnix(ref this, read string path, ListenOptions options = ListenOptions {})` | Listens at a path of the machine once the application runs |
 | `void use(ref this, IMiddleware* link)` | Adds a [link](#the-pipeline) after those added before it |
 | `void useBeforeRouting(ref this, IMiddleware* link)` | Adds a link that runs before the endpoint is found, before every link of `use`; `start` adds these first, and one added after a link of `use` ends the run before it serves |
+| `void shapeProblems(ref this, IProblemShaper* shaper)` | Adds a [shaper](#iproblemshaper) run on every problem the application writes, after those added before it |
 | `void fallback(ref this, IEndpoint* endpoint)` | The endpoint every request ends in; with none, every request is answered 404. Once routing comes, it answers what no route takes, as ASP.NET Core's `MapFallback` |
 | `async Result<void, IoError> handleAsync(read this, ref HttpContext ctx)` | Runs the links and the endpoint, and answers the error one of them gives back, as [`HttpError`](#httperror) says |
 
@@ -320,7 +322,7 @@ async Result<UnixStream, IoError> connect() {
 async Result<void, IoError> ask(CancellationSource stop) {
     for key in (List<string> { "", "x-key: 1\r\n" }) {
         var conn = try await connect()
-        try await conn.writeBytesAsync($"GET / HTTP/1.1\r\nhost: here\r\n{key}connection: close\r\n\r\n".toString().asBytes())
+        try await conn.writeBytesAsync($"GET / HTTP/1.1\r\nhost: here\r\naccept: text/plain\r\n{key}connection: close\r\n\r\n".toString().asBytes())
         var got = List<byte>()
         var buffer = byte[4096](0)
         while true {
@@ -463,16 +465,47 @@ is `atomic` or `locked`; it reaches the state of the program through a `share` o
 ## `HttpError`
 
 `public open union HttpError { Problem(Problem problem), Json(JsonError error), Io(IoError error) }`: the error
-of an endpoint. `try` turns a `JsonError` and an `IoError` into it. The application answers it as a line of text,
-until the framework writes the problems of RFC 9457:
+of an endpoint or a link. `try` turns a `JsonError` and an `IoError` into it. It is `open`: a `match` on it ends
+with `_`.
 
-- a `Problem`, with its status and `title`, or `title: detail`;
-- a body that is not JSON or is cut short, 400; one whose values are not of the type, 422; one too long for its
-  reader, 413;
-- an `Io`, given to the server, which answers 500 and writes the error in its log, or nothing when the client has
-  gone.
+The application answers it, when no answer has begun, as a problem of RFC 9457: `application/problem+json`, or
+one line of text, its `title` and its `detail`, to a client whose `Accept` takes neither
+`application/problem+json`, `application/json` nor `*/*`. A client that sends no `Accept` is answered JSON.
 
-Once an answer has begun, the connection is cut. It is `open`: a `match` on it ends with `_`.
+| The error | The answer |
+|---|---|
+| A [`Problem`](#problem) | As it says |
+| A `Json` of a body that is not JSON, or is cut short | 400 |
+| A `Json` of a body longer than its reader takes, `TooLong` or `TooLarge` | 413 |
+| A `Json` of a body that is JSON whose values are not taken, a check of [`IValidatable`](./encoding.md#ivalidatable-and-checks) that failed among them | 422, of the type [`https://sg-lang.org/problems/invalid-request`](../problems/invalid-request.md), with `errors` |
+| An `Io`, a `Json` of writing, or any other | 500, its error written in the log with the trace; in the environment `development` its `detail` is the text of the error. Where the error was given back is not said: a `Result` does not carry it |
+| An `Io` of a client that has gone, or of a connection a limit closed | Nothing: the server counts it |
+
+```json
+{
+  "type": "https://sg-lang.org/problems/invalid-request",
+  "title": "The request has values that are not taken.",
+  "status": 422,
+  "detail": "The body does not read as the type the endpoint asks for.",
+  "instance": "/orders",
+  "traceId": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "errors": [
+    { "pointer": "#/lines/1/price", "code": "wrongKind", "detail": "must be a number" }
+  ]
+}
+```
+
+Every answer has `type`, `title`, `status` and `instance`, the path of the request without its query, which may
+hold a token, and `traceId`, the [trace](#traceid) of the request; `detail` when there is more to say, then the
+members the program [added](#problem). Each item of `errors` is a value the body sent that is not taken: its
+`pointer`, a JSON Pointer in the names the client sent; its `code`, the [`DecodeError`](./encoding.md#decodeerror) in
+camelCase (`wrongKind`, `missing`, `outOfRange`, `unknownMember`) or the code a check gave; and its `detail`,
+what is wrong in English. No value the request sent is written back. A form or a body of parts the server
+refuses, and a body past `maxBodyBytes`, are answered by the server itself, a line of text, before the endpoint
+is given an error.
+
+Once an answer has begun, the connection is cut. The [shapers](#iproblemshaper) run on every problem before it is
+written.
 
 | Signature | What it does |
 |---|---|
@@ -481,13 +514,68 @@ Once an answer has begun, the connection is cut. It is `open`: a `match` on it e
 
 ## `Problem`
 
-An answer a program chose for an error.
+An answer a program chose for an error, written as a problem of RFC 9457. A program makes one with
+`Problem.create`, adds what more it has to say, and gives it back:
+
+```sg
+struct Money : IEncodable {
+    long cents
+    string currency
+}
+
+HttpError tooLow(long cents) {
+    var problem = Problem.create(409, "Not enough", "the balance is too low")
+    problem.type = "https://example.com/problems/balance"
+    problem.add("balance", Money { cents = cents, currency = "EUR" })
+    return HttpError.Problem(problem)
+}
+
+void main() {
+    match tooLow(3050) {
+        Problem(p) => print($"{p.status} {p.title}, {p.type}")
+        _ => {}
+    }
+}
+```
+
+It prints:
+
+```text
+409 Not enough, https://example.com/problems/balance
+```
+
+and the client is answered
+`{"type":"https://example.com/problems/balance","title":"Not enough","status":409,"detail":"the balance is too low","instance":"/pay","balance":{"cents":3050,"currency":"EUR"},"traceId":"..."}`.
 
 | Field | What it is |
 |---|---|
 | `int status` | From 400 to 599 |
 | `string title` | The words of the status, `Not Found`, or the program's |
 | `string detail` | What more the client is told; nothing when empty |
+| `string type` | An address that names the kind of problem; `about:blank`, which says no more than the status, unless the program names its own |
+| `string instance` | The path of the request, which the application sets before the shapers run |
+
+| Signature | What it does |
+|---|---|
+| `Problem Problem.create(int status, read string title, read string detail = "")` | A problem of `status` with the program's words; a panic for a status that is not from 400 to 599 |
+| `void add<T>(ref this, read string name, read T value) where T : IEncodable` | Adds a member of the program's own, written as JSON writes `value`, after those of RFC 9457; a name added again has its value replaced. A panic for a name the application writes (`type`, `title`, `status`, `detail`, `instance`, `traceId`, `errors`) and for a value JSON cannot write |
+| `Problem clone(read this)` | The same problem, its members copied |
+
+## `IProblemShaper`
+
+`public interface IProblemShaper : ISendable { void shape(read this, ref Problem problem, read HttpContext ctx,
+read HttpError error) }`: what changes every problem before it is written, given with `app.shapeProblems(...)`
+and run in the order given, as ASP.NET Core's `CustomizeProblemDetails`. It adds members, the version of the
+API or a code of the program's, or sets the status and the `type` from the error it is given. `traceId` and
+`errors` are written after it, so it cannot take them out; a status it sets outside 400 to 599 is a panic.
+
+```sg nocheck
+struct Versioned : IProblemShaper {
+    public void shape(read this, ref Problem problem, read HttpContext ctx, read HttpError error) {
+        problem.add("version", "2")
+    }
+}
+```
 
 ## `HttpServer`
 
