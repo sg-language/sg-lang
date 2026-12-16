@@ -8,11 +8,19 @@
 // answer is compressed only once the application allows it, over HTTP as the options say; a
 // client that offers `h2` alone is given HTTP/2, which a listener of TLS speaks by default; a
 // client of plain HTTP on the port of HTTPS hears an alert, and the server goes on; options with
-// no certificate are refused at `listen`.
+// no certificate are refused at `listen`. Behind a balancer, the PROXY header comes before TLS.
 
 struct Shop : IHttpApplication {
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
         var path = ctx.request.path().clone()
+        if path == "/who" {
+            var remote = ctx.connection.remote()
+            var text = "nobody"
+            if remote is not null {
+                text = $"{remote}".toString()
+            }
+            return await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+        }
         if path == "/allowed" {
             ctx.response.allowCompression()
         }
@@ -88,6 +96,31 @@ async Result<string, IoError> ask(int port, bool secure, string host, string pat
     return Ok($"{status}, plain: {body[..body.indexOf(" and") ?? body.length()]}".toString())
 }
 
+// A balancer in front of a listener of HTTPS that reads the PROXY protocol: the header before
+// TLS, then the request over TLS; what the application took the client to be.
+async Result<string, IoError> proxied(int port, read string root) {
+    var tcp = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await tcp.writeBytesAsync("PROXY TCP4 203.0.113.7 10.0.0.1 40000 443\r\n".asBytes())
+    var roots = Roots.fromPem(root) ?? panic("the roots")
+    var tls = match await TlsStream.connectAsync(tcp, "server.example.com", TlsClientOptions { roots = roots, protocols = List<string> { "http/1.1" } }) {
+        Ok(made) => made
+        Error(e) => return Ok($"refused: {e}".toString())
+    }
+    try await tls.writeBytesAsync("GET /who HTTP/1.1\r\nhost: server.example.com\r\nconnection: close\r\n\r\n".asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var count = try await tls.readBytesAsync(ref buffer)
+        if count == 0 {
+            break
+        }
+        all.addAll(buffer[..count])
+    }
+    try await tls.closeAsync()
+    var text = string.fromUtf8(all[..]) ?? "?"
+    return Ok(text[(text.indexOf("\r\n\r\n") ?? 0) + 4..].clone())
+}
+
 // A client that speaks HTTP to the port of HTTPS: what it hears.
 async Result<string, IoError> plainToSecure(int port) {
     var tcp = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
@@ -121,15 +154,15 @@ async Result<string, IoError> h2Alone(int port, read string root) {
     }
 }
 
-async void clients(int secure, int plain, string root, CancellationSource stop) {
-    match await talk(secure, plain, root) {
+async void clients(int secure, int plain, int behind, string root, CancellationSource stop) {
+    match await talk(secure, plain, behind, root) {
         Ok() => {}
         Error(e) => print($"the client failed: {e}")
     }
     stop.cancel()
 }
 
-async Result<void, IoError> talk(int secure, int plain, string root) {
+async Result<void, IoError> talk(int secure, int plain, int behind, string root) {
     // The client of HTTP, which offers `h2` and `http/1.1` and reaches an address: no name.
     var options = HttpClientOptions { addresses = AddressPolicy.Any, decompress = false }
     options.tls.roots = Roots.fromPem(root) ?? panic("the roots")
@@ -149,6 +182,7 @@ async Result<void, IoError> talk(int secure, int plain, string root) {
     print($"h2 alone: {try await h2Alone(secure, root)}")
     print($"HTTP to the port of HTTPS: {try await plainToSecure(secure)}")
     print($"after it: {try await ask(secure, true, "server.example.com", "/", root)}")
+    print($"behind a balancer: {try await proxied(behind, root)}")
     return Ok()
 }
 
@@ -182,10 +216,15 @@ async Result<void, IoError> main() {
     }
     try server.listen("127.0.0.1:0", ListenOptions { tls = TlsServerOptions { certificates = List<TlsCertificate> { certificate } } })
     try server.listen("127.0.0.1:0")
+    var again = match TlsCertificate.create(Certificate.fromPem(pems["p256"]) ?? panic("the chain"), keyOf(pems["p256 key"])) {
+        Ok(made) => made
+        Error(e) => panic($"{e}")
+    }
+    try server.listen("127.0.0.1:0", ListenOptions { tls = TlsServerOptions { certificates = List<TlsCertificate> { again } }, proxyProtocol = true })
     var ports = server.ports()
     var stop = CancellationSource()
     var token = stop.token()
-    var asking = clients(ports[0], ports[1], pems["root"].clone(), stop)
+    var asking = clients(ports[0], ports[1], ports[2], pems["root"].clone(), stop)
     try await server.runAsync(token)
     await asking
     print("stopped")

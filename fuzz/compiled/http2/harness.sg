@@ -231,5 +231,5 @@ export int sgFuzz(nint length) {
 
 async void serve(Site app, Given stream, HttpOptions connection, HttpProtocols protocols) {
     var server = HttpServer(app, HttpServerOptions { connection = connection, stopOnSignals = false })
-    await server.serveConnectionAsync(stream, protocols)
+    await server.serveConnectionAsync(stream, ListenOptions { protocols = protocols })
 }

@@ -1,0 +1,26 @@
+v1 TCP4: HTTP/1.1 200 OK: remote 203.0.113.7:40000, local 10.0.0.1:443
+v1 TCP6: HTTP/1.1 200 OK: remote [2001:db8::7]:40000, local [2001:db8::1]:443
+v1 UNKNOWN: HTTP/1.1 200 OK: remote the socket's, local the socket's
+v1 in pieces: HTTP/1.1 200 OK: remote 198.51.100.2:1, local 10.0.0.1:80
+v2 TCP4: HTTP/1.1 200 OK: remote 203.0.113.7:40000, local 10.0.0.1:443
+v2 TCP6: HTTP/1.1 200 OK: remote [2001:db8::7]:40000, local [2001:db8::1]:443
+v2 with TLVs: HTTP/1.1 200 OK: remote 203.0.113.7:40000, local 10.0.0.1:443
+v2 LOCAL: HTTP/1.1 200 OK: remote the socket's, local the socket's
+v2 UNSPEC: HTTP/1.1 200 OK: remote the socket's, local the socket's
+v2 over UDP: HTTP/1.1 200 OK: remote the socket's, local the socket's
+v2 in pieces: HTTP/1.1 200 OK: remote 203.0.113.7:40000, local 10.0.0.1:443
+no header: closed with no answer
+v1 bad address: closed with no answer
+v1 v6 address as TCP4: closed with no answer
+v1 port past 65535: closed with no answer
+v1 a zone: closed with no answer
+v1 two spaces: closed with no answer
+v1 no CR: closed with no answer
+v1 too long: closed with no answer
+v2 version 1: closed with no answer
+v2 command 2: closed with no answer
+v2 block too short: closed with no answer
+cut short: closed with no answer
+without the option: HTTP/1.1 400 Bad Request: Bad Request
+HTTP/2 after the header: a frame of type 4
+stopped

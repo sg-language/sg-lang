@@ -1,0 +1,206 @@
+// The PROXY protocol on a listener whose options turn it on (choices 3583 and 3638): the header a
+// balancer writes, version 1 as a line and version 2 as bytes, names the client the application
+// sees as `ctx.connection.remote()`, and the address it reached as `local()`. `UNKNOWN`, `LOCAL`
+// (the balancer's own check of health) and a family other than TCP keep the socket's addresses; the
+// TLVs of version 2 are passed over. A header may come in pieces, and the request may come in the
+// same write as the header. A connection with no header, a header that does not read, or one that
+// does not end within the time of a head is closed with no answer. A listener without the option
+// reads a PROXY line as a request, which is a bad one. HTTP/2 by its first bytes after the header.
+
+struct Who : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var remote = ctx.connection.remote()
+        var local = ctx.connection.local()
+        var text = "remote "
+        if remote is not null {
+            var host = remote.host()
+            // The socket's own address is the loopback, with a port the system chose.
+            if host == "127.0.0.1" {
+                text.write("the socket's")
+            } else {
+                text.write($"{remote}")
+            }
+        } else {
+            text.write("none")
+        }
+        text.write(", local ")
+        if local is not null {
+            if local.host() == "127.0.0.1" {
+                text.write("the socket's")
+            } else {
+                text.write($"{local}")
+            }
+        } else {
+            text.write("none")
+        }
+        return await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+    }
+}
+
+const string Get = "GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n"
+
+// Sends each of `pieces` in turn, a moment apart, and reads until the server closes: the status line
+// and the body, or what the end was.
+async Result<string, IoError> send(int port, read List<List<byte>> pieces) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    for piece in pieces {
+        try await conn.writeBytesAsync(piece[..])
+        if pieces.length() > 1 {
+            await Task.delay(20)
+        }
+    }
+    var all = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        match await conn.readBytesAsync(ref buffer[..]) {
+            Ok(n) => {
+                if n == 0 {
+                    break
+                }
+                all.addAll(buffer[..n])
+            }
+            Error(_) => break
+        }
+    }
+    if all.length() == 0 {
+        return Ok("closed with no answer")
+    }
+    var text = string.fromUtf8(all[..]) ?? "?"
+    var status = text[..text.indexOf('\r') ?? text.length()].clone()
+    var body = text[(text.indexOf("\r\n\r\n") ?? text.length() - 4) + 4..].clone()
+    return Ok($"{status}: {body}".toString())
+}
+
+List<byte> bytes(read string text) {
+    var list = List<byte>()
+    list.addAll(text.asBytes())
+    return list
+}
+
+// A header of version 2: the signature, the version and `command`, `family`, then `block` as its
+// addresses and what follows them.
+List<byte> v2(byte command, byte family, read List<byte> block) {
+    var header = List<byte> { 0x0d, 0x0a, 0x0d, 0x0a, 0x00, 0x0d, 0x0a, 0x51, 0x55, 0x49, 0x54, 0x0a }
+    header.add(0x20 | command)
+    header.add(family)
+    header.add((byte)(block.length() >> 8))
+    header.add((byte)(block.length() & 0xff))
+    header.addAll(block[..])
+    return header
+}
+
+// The addresses of TCP over IPv4: 203.0.113.7:40000 to 10.0.0.1:443.
+List<byte> v4Block() {
+    return List<byte> { 203, 0, 113, 7, 10, 0, 0, 1, 0x9c, 0x40, 0x01, 0xbb }
+}
+
+// 2001:db8::7 port 40000 to 2001:db8::1 port 443.
+List<byte> v6Block() {
+    var block = List<byte> { 0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7 }
+    block.addAll(List<byte> { 0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 }[..])
+    block.addAll(List<byte> { 0x9c, 0x40, 0x01, 0xbb }[..])
+    return block
+}
+
+List<List<byte>> whole(read List<byte> header) {
+    var one = header.clone()
+    one.addAll(Get.asBytes())
+    return List<List<byte>> { one }
+}
+
+// The header in three pieces, the first of one byte, then the request.
+List<List<byte>> apart(read List<byte> header) {
+    var pieces = List<List<byte>>()
+    nint third = header.length() / 3
+    pieces.add(List<byte> { header[0] })
+    var middle = List<byte>()
+    middle.addAll(header[1..third * 2])
+    pieces.add(middle)
+    var last = List<byte>()
+    last.addAll(header[third * 2..])
+    pieces.add(last)
+    pieces.add(bytes(Get))
+    return pieces
+}
+
+async void clients(int port, int bare, CancellationSource stop) {
+    match await talk(port, bare) {
+        Ok() => {}
+        Error(e) => print($"the client failed: {e}")
+    }
+    stop.cancel()
+}
+
+async Result<void, IoError> talk(int port, int bare) {
+    print($"v1 TCP4: {try await send(port, whole(bytes("PROXY TCP4 203.0.113.7 10.0.0.1 40000 443\r\n")))}")
+    print($"v1 TCP6: {try await send(port, whole(bytes("PROXY TCP6 2001:db8::7 2001:db8::1 40000 443\r\n")))}")
+    print($"v1 UNKNOWN: {try await send(port, whole(bytes("PROXY UNKNOWN 1.2.3.4 whatever\r\n")))}")
+    print($"v1 in pieces: {try await send(port, apart(bytes("PROXY TCP4 198.51.100.2 10.0.0.1 1 80\r\n")))}")
+    print($"v2 TCP4: {try await send(port, whole(v2(1, 0x11, v4Block())))}")
+    print($"v2 TCP6: {try await send(port, whole(v2(1, 0x21, v6Block())))}")
+    var tlvs = v4Block()
+    // A TLV of type 0x04 (`NOOP`) of 3 bytes, and one of AWS's (0xEA) of 5.
+    tlvs.addAll(List<byte> { 0x04, 0x00, 0x03, 1, 2, 3, 0xea, 0x00, 0x05, 1, 0x61, 0x62, 0x63, 0x64 }[..])
+    print($"v2 with TLVs: {try await send(port, whole(v2(1, 0x11, tlvs)))}")
+    print($"v2 LOCAL: {try await send(port, whole(v2(0, 0x00, List<byte>())))}")
+    print($"v2 UNSPEC: {try await send(port, whole(v2(1, 0x00, List<byte>())))}")
+    print($"v2 over UDP: {try await send(port, whole(v2(1, 0x12, v4Block())))}")
+    print($"v2 in pieces: {try await send(port, apart(v2(1, 0x11, v4Block())))}")
+    print($"no header: {try await send(port, List<List<byte>> { bytes(Get) })}")
+    print($"v1 bad address: {try await send(port, whole(bytes("PROXY TCP4 203.0.113 10.0.0.1 40000 443\r\n")))}")
+    print($"v1 v6 address as TCP4: {try await send(port, whole(bytes("PROXY TCP4 2001:db8::7 10.0.0.1 40000 443\r\n")))}")
+    print($"v1 port past 65535: {try await send(port, whole(bytes("PROXY TCP4 203.0.113.7 10.0.0.1 65536 443\r\n")))}")
+    print($"v1 a zone: {try await send(port, whole(bytes("PROXY TCP6 fe80::1%en0 2001:db8::1 40000 443\r\n")))}")
+    print($"v1 two spaces: {try await send(port, whole(bytes("PROXY TCP4  203.0.113.7 10.0.0.1 40000 443\r\n")))}")
+    print($"v1 no CR: {try await send(port, whole(bytes("PROXY TCP4 203.0.113.7 10.0.0.1 40000 443\n")))}")
+    var long = "PROXY UNKNOWN "
+    while long.length() < 120 {
+        long.write("x")
+    }
+    long.write("\r\n")
+    print($"v1 too long: {try await send(port, whole(bytes(long)))}")
+    var version = v2(1, 0x11, v4Block())
+    version[12] = 0x11
+    print($"v2 version 1: {try await send(port, whole(version))}")
+    print($"v2 command 2: {try await send(port, whole(v2(2, 0x11, v4Block())))}")
+    print($"v2 block too short: {try await send(port, whole(v2(1, 0x21, v4Block())))}")
+    print($"cut short: {try await send(port, List<List<byte>> { bytes("PROXY TCP4 203.0.113.7") })}")
+    print($"without the option: {try await send(bare, whole(bytes("PROXY TCP4 203.0.113.7 10.0.0.1 40000 443\r\n")))}")
+    var h2 = bytes("PROXY TCP4 203.0.113.7 10.0.0.1 40000 443\r\n")
+    h2.addAll("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".asBytes())
+    print($"HTTP/2 after the header: {try await firstFrame(port, h2)}")
+    return Ok()
+}
+
+// The type of the first frame the server sends to a client that sent `sent` and nothing more: a
+// server of HTTP/2 starts with its settings, type 4.
+async Result<string, IoError> firstFrame(int port, read List<byte> sent) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync(sent[..])
+    var head = byte[9](0)
+    nint got = 0
+    while got < 9 {
+        var n = try await conn.readBytesAsync(ref head[got..])
+        if n == 0 {
+            return Ok("closed")
+        }
+        got += n
+    }
+    return Ok($"a frame of type {head[3]}".toString())
+}
+
+async Result<void, IoError> main() {
+    var options = HttpServerOptions { stopOnSignals = false }
+    options.connection.headTimeout = 500
+    var server = HttpServer(Who {}, options)
+    try server.listen("127.0.0.1:0", ListenOptions { proxyProtocol = true, protocols = HttpProtocols.Http1 | HttpProtocols.Http2 })
+    try server.listen("127.0.0.1:0")
+    var ports = server.ports()
+    var stop = CancellationSource()
+    var token = stop.token()
+    var asking = clients(ports[0], ports[1], stop)
+    try await server.runAsync(token)
+    await asking
+    print("stopped")
+    return Ok()
+}
