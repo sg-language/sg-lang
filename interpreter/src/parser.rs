@@ -1181,6 +1181,14 @@ impl<'a> Parser<'a> {
         }
         if args.len() == 1 {
             let written = &self.src[args[0].span.start..args[0].span.end];
+            // `(async Func<int, int>) pick()`: without the parentheses, the `async` would be the
+            // function's own (choice 3605).
+            if args[0].is_async && matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::LParen | Tok::Lt) {
+                let Tok::Ident(name) = self.peek() else { unreachable!("matched above") };
+                return Err(Diag::error(Span::new(open.start, self.prev_end()), "a tuple has two items or more, and parentheses do not make the type a function returns `async`")
+                    .note("`async` in front of a function makes the function async")
+                    .hint(format!("a function that does not wait returns an `{written}` through an alias: `alias Handler = {written}`, then `Handler {name}(...)`; an async one writes `async {written} {name}(...)`")));
+            }
             return Err(Diag::error(Span::new(open.start, self.prev_end()), "a tuple has two items or more")
                 .hint(format!("one value is written without parentheses: `{written}`"))
                 .fix(Span::new(open.start, self.prev_end()), written.to_string()));

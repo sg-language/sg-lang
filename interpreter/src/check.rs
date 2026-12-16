@@ -15551,7 +15551,7 @@ impl<'a> Checker<'a> {
                 // value says it, with `read` in front of it.
                 match self.ret_found {
                     true => self.typed(value, &ret)?,
-                    false => self.given(value, &ret, Given::Returned)?,
+                    false => self.given(value, &ret, Given::Returned).map_err(|diag| self.async_head(diag, &ret))?,
                 }
                 match self.holds(&ret) {
                     true => self.returned_borrow(value),
@@ -15567,6 +15567,26 @@ impl<'a> Checker<'a> {
             }
             None => Ok(()),
         }
+    }
+
+    /// An async function returned where a `Func<...>` is, from a function written `async
+    /// Func<...> name(...)`: the `async` there is the function's own, and the one who wrote it
+    /// may have meant the type (choices 3604, 3605). The way to write either is told.
+    fn async_head(&self, diag: Diag, ret: &Ty) -> Diag {
+        let plain = match ret {
+            Ty::Nullable(inner) => &**inner,
+            ty => ty,
+        };
+        let Ty::Func(params, back, false) = plain else { return diag };
+        if !self.is_async || self.lambda.is_some() || !diag.msg.ends_with("a `Func<...>` holds a function that does not wait") {
+            return diag;
+        }
+        let short = self.func_name.rsplit('.').next().unwrap_or(&self.func_name);
+        let written: Vec<String> = params.iter().map(Ty::to_string).chain(std::iter::once(back.to_string())).collect();
+        let null = if matches!(ret, Ty::Nullable(_)) { "?" } else { "" };
+        let func = format!("async Func<{}>{null}", written.join(", "));
+        diag.note(format!("the `async` in front of `{short}` makes it an async function, which returns a `{ret}`"))
+            .hint(format!("a function that does not wait returns an `{func}` through an alias: `alias Handler = {func}`, then `Handler {short}(...)`; an async one writes `async {func} {short}(...)`"))
     }
 
     /// An expression whose value is not used: a statement, or an arm of a `match` statement.

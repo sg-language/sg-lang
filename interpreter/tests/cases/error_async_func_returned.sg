@@ -1,0 +1,22 @@
+// `async` in front of a function is the function's own, also where the type it returns is a
+// `Func<...>`: `pick` is async and returns a `Func<int, int>`, which holds no async function
+// (choices 3604, 3605).
+int twice(int x) {
+    return x * 2
+}
+
+async int slowInc(int x) {
+    return x + 1
+}
+
+async Func<int, int> pick(bool fast) {
+    if fast {
+        return twice
+    }
+    return slowInc
+}
+
+async void main() {
+    var f = await pick(false)
+    print(f(1))
+}
