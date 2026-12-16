@@ -367,3 +367,36 @@ error: expected `null`, a variant name or a tuple, found `1`
 ```
 
 A number is compared with `<` and `>`, or sorted by a `match`, where `1..=65535` is a pattern.
+
+### A type in place of a pattern
+
+```sg error
+alias Handler = Func<int, int>
+
+struct Route {
+    Handler? handler
+}
+
+int twice(int n) {
+    return n * 2
+}
+
+void main() {
+    var route = Route { handler = twice }
+    if route.handler is Handler run {
+        print(run(3))
+    }
+}
+```
+
+```text
+error: `is` tests for `null`, a variant or the items of a tuple, not a type
+  a value of an enum or a union is tested with the name of its variant: `shape is Circle(r)`
+  --> example.sg:13:25
+ 13 |     if route.handler is Handler run {
+    |                         ^^^^^^^^^^^
+  hint: a `T?` value is tested for `null`; copy it into a local first: `var run = route.handler`, then `if run is not null { ... run ... }`
+```
+
+`is` has no pattern of a type. A `T?` is a `T` where `x is not null` holds, and a field is copied into a local
+first, since only a local is narrowed.

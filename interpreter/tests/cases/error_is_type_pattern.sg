@@ -1,0 +1,16 @@
+alias Handler = Func<int, int>
+
+struct Route {
+    Handler? handler
+}
+
+int twice(int n) {
+    return n * 2
+}
+
+void main() {
+    var route = Route { handler = twice }
+    if route.handler is Handler run {
+        print(run(3))
+    }
+}
