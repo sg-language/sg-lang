@@ -10,7 +10,8 @@ safe in every case, faster than every rival on its work, low in memory and proce
 This page says how the end shows whether they hold. Some were decided before the part started, on 8 December 2026,
 each marked where it stands: the rivals (proposal 1, choice 3142), the escaping of fortunes (proposal 2, choice
 3143), the machines (proposal 10, choice 3141), and the services a program keeps in its state (proposal 4, choice
-3158).*
+3158). Where the programs of the rivals and the load come from (proposals 5 and 9) was decided on 16 December 2026,
+when the framework was gone over ([choice 3634](../../decisions/2026-12-16.md#the-framework-gone-over)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [The rivals](#the-rivals) · [The cases](#the-cases) · [Under load](#under-load) · [The rules](#the-rules) ·
@@ -77,8 +78,8 @@ program in each rival, so that what a user of SG gets is measured, and not a par
 
 5. **A load at a fixed rate, not only as fast as it goes:** each case is run at rates from a tenth of the most a
    rival takes up to past the most SG takes, by a client that keeps its rate whatever the server does and counts a
-   late answer from when it was due (wrk2's way, so that a server that stalls is not measured only by the requests
-   it let in). Reported at each rate: the 50th, 99th and 99.9th percentile of the time of an answer, the processor
+   late answer from when it was due, so that a server that stalls is not measured only by the requests it let in:
+   wrk2 itself, and h2load for HTTP/2, known tools and not a client of SG's own (choice 3634). Reported at each rate: the 50th, 99th and 99.9th percentile of the time of an answer, the processor
    time a thousand answers cost, and the memory.
 
 6. **Past the breaking point:** what each server does at twice the rate it takes: answers some in time and refuses
@@ -94,9 +95,13 @@ program in each rival, so that what a user of SG gets is measured, and not a par
 ## The rules
 
 9. **The rules of [how it is measured](../../../benchmarks/method.md#fairness) hold:** each rival written as its
-   people write it and built as they ship it (.NET's Release with its server's collector, Go's defaults, Rust's
-   `--release`, Zig's `ReleaseFast`), the same work byte for byte, every case published, SG as it ships with every
-   check it has.
+   people write it, and taken from a source they wrote, so that no result can be put down to a rival written badly
+   (choice 3634): for TechEmpower's six, the entries of TechEmpower's repository at a fixed commit, with their
+   licences, which the people of each framework tuned; where there is none (the framework's program of part 6, the
+   shop), the framework's own template or examples (`dotnet new web`, axum's `examples/`, chi's), the source and its
+   commit written beside the program, and what is added to them kept small and marked. Each is built as they ship
+   it (.NET's Release with its server's collector, Go's defaults, Rust's `--release`, Zig's `ReleaseFast`), the
+   same work byte for byte, every case published, SG as it ships with every check it has.
 
 10. **The same ground for all, in a cloud, by the hour.** *Decided before the part started ([choice
     3141](../../decisions/2026-12-08.md#the-last-measurement-and-html-from-a-template)).* Three machines of one
@@ -130,8 +135,8 @@ program in each rival, so that what a user of SG gets is measured, and not a par
 
 ## The slices
 
-1. **The ground:** the machines, their provider and budget asked first, the client at a fixed rate, the harness that
-   runs the rounds in turns and writes the tables.
+1. **The ground:** the machines, their provider and budget asked first, wrk2 and h2load, the harness that runs the
+   rounds in turns and writes the tables.
 2. **TechEmpower's six,** as soon as the parts they need are built (the server, JSON, routing, the driver of
    PostgreSQL); the cases of the parts with each part.
 3. **The shop,** in SG and in each rival.
