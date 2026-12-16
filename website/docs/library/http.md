@@ -114,8 +114,9 @@ A program of HTTP is built by a function of its own, `start`, from the host the 
 `HttpApp.runAsync`, which names the host, calls `start` once, binds the listeners `start` asked for (or
 `localhost:8080`), writes in the log where each listens and in which environment, and serves until the program
 is stopped. `HttpApp` is the application [`HttpServer`](#httpserver) runs; it holds the state of the program, a
-struct of its own made in `start` and held `shared`, and the endpoint every request ends in. The pipeline,
-routing, the settings and the server in memory of a test come in the slices that follow.
+struct of its own made in `start` and held `shared`, the [links](#the-pipeline) a request goes through, and the
+endpoint every request ends in. Routing, the settings and the server in memory of a test come in the slices that
+follow.
 
 ```sg
 struct Shop {
@@ -197,17 +198,239 @@ It prints, with the log's line on the standard error:
 | Signature | What it does |
 |---|---|
 | `HttpApp<S> HttpApp(read AppHost host, shared S state)` | An application of `host` that holds `state`; the environment and the clock of the host are copied, so it keeps no borrow of it |
-| `async Result<void, AppError> HttpApp.runAsync(read Func<ref AppHost, async Result<HttpApp<S>, AppError>> start, read string name, List<string> args = List<string>(), read CancellationToken token = CancellationToken.None)` | Runs a program: the host named `name`, its environment the variable `{name}__ENVIRONMENT`, its command line `args`; `start` called once; its listeners bound; served until `token` is cancelled, or a signal comes when `server.stopOnSignals` is on. A name that is not one, an error of `start` and a listener that does not bind end the run before it serves. The type `S` is found from what `start` gives |
+| `async Result<void, AppError> HttpApp.runAsync(read Func<ref AppHost, async Result<HttpApp<S>, AppError>> start, read string name, List<string> args = List<string>(), read CancellationToken token = CancellationToken.None)` | Runs a program: the host named `name`, its environment the variable `{name}__ENVIRONMENT`, its command line `args`; `start` called once; its listeners bound; served until `token` is cancelled, or a signal comes when `server.stopOnSignals` is on. A name that is not one, an error of `start`, links added out of their [order](#the-order-of-the-links) and a listener that does not bind end the run before it serves. The type `S` is found from what `start` gives |
 | `void listen(ref this, read string address, ListenOptions options = ListenOptions {})` | Listens for TCP at `host:port` once the application runs, as [`HttpServer.listen`](#httpserver) does |
 | `void listenUnix(ref this, read string path, ListenOptions options = ListenOptions {})` | Listens at a path of the machine once the application runs |
+| `void use(ref this, IMiddleware* link)` | Adds a [link](#the-pipeline) after those added before it |
+| `void useBeforeRouting(ref this, IMiddleware* link)` | Adds a link that runs before the endpoint is found, before every link of `use`; `start` adds these first, and one added after a link of `use` ends the run before it serves |
 | `void fallback(ref this, IEndpoint* endpoint)` | The endpoint every request ends in; with none, every request is answered 404. Once routing comes, it answers what no route takes, as ASP.NET Core's `MapFallback` |
-| `async Result<void, IoError> handleAsync(read this, ref HttpContext ctx)` | Runs the endpoint and answers the error it gives back, as [`HttpError`](#httperror) says |
+| `async Result<void, IoError> handleAsync(read this, ref HttpContext ctx)` | Runs the links and the endpoint, and answers the error one of them gives back, as [`HttpError`](#httperror) says |
 
 | Field | What it is |
 |---|---|
 | `HttpServerOptions server` | The options of the server, set in `start`: [`HttpServerOptions`](#httpserveroptions) |
 | `string environment` | The environment of the host, read-only |
 | `Clock clock` | The [clock](./time.md#clock) of the host, read-only |
+
+## The pipeline
+
+Before its endpoint, a request goes through the links of the application, in the order `start` added them. A link
+is an [`IMiddleware`](#imiddleware): it is given the context and the rest of the pipeline, a
+[`Next`](#next), and awaits the rest when it wants to. One that answers the request itself, or gives back an
+error, returns without awaiting it, and the links after it and the endpoint never see the request. What it writes
+after the rest returns runs once the answer is written. A link is one value for every request, lent `read`: what
+it keeps between requests is `atomic` or `locked`, and what it keeps for one request is a variable of its call.
+
+A link that changes the answer the rest writes gives the rest a filter, an [`IAnswerFilter`](#ianswerfilter),
+with `next.runWithAsync`: the filter sees the head of the answer as it begins and each part of its body as it is
+written, and writes what it makes of them to the filters outside it and then to the connection. Of filters given
+inside each other, the inner one sees the answer first. An answer the rest began and did not end is ended through
+the filter when the rest returns; an answer that never began, such as the one to an error given back, goes without
+it. An error of a filter cuts the answer, so that the client never takes a body cut short for a whole one. A
+request with no filter pays one test of a length as its answer begins.
+
+```sg
+struct Shop {
+    atomic long served
+}
+
+// A link before routing: it counts every request, answered or refused.
+struct Count : IMiddleware {
+    shared Shop shop
+
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        _ = this.shop.served.fetchAdd(1)
+        return await next.runAsync(ref ctx)
+    }
+}
+
+// A link that refuses a request without its key.
+struct RequireKey : IMiddleware {
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        if ctx.request.header("x-key") is null {
+            return Error(HttpError.status(401))
+        }
+        return await next.runAsync(ref ctx)
+    }
+}
+
+// A link that gives the rest a filter, which signs the answer under its body.
+struct Sign : IMiddleware {
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        return await next.runWithAsync(ref ctx, new Signed {})
+    }
+}
+
+struct Signed : IAnswerFilter {
+    public void starting(ref this, ref AnswerHead head) {
+        _ = head.headers.add("x-signed", "yes")
+        var length = head.length
+        if length is not null {
+            head.length = length + "-- the shop\n".length()
+        }
+    }
+
+    public async Result<void, IoError> writeAsync(ref this, read byte[] part, ref IAnswerSink to) {
+        return await to.writeAsync(part)
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, ref IAnswerSink to) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> endAsync(ref this, ref IAnswerSink to) {
+        return await to.writeAsync("-- the shop\n".asBytes())
+    }
+}
+
+struct Hello : IEndpoint {
+    shared Shop shop
+
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        try await ctx.response.respondAsync(200, "text/plain", $"hello, request {this.shop.served.load()}\n".toString().asBytes())
+        return Ok()
+    }
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var shop = new shared Shop { served = atomic 0 }
+    var app = HttpApp(host, share shop)
+    app.server.stopOnSignals = false
+    app.listenUnix("links.sock")
+    app.useBeforeRouting(new Count { shop = share shop })
+    app.use(new RequireKey {})
+    app.use(new Sign {})
+    app.fallback(new Hello { shop = share shop })
+    return Ok(app)
+}
+
+// The connection, once the server listens.
+async Result<UnixStream, IoError> connect() {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync("links.sock")
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// A client in the same program, so that the example ends: it asks without the key and with it.
+async Result<void, IoError> ask(CancellationSource stop) {
+    for key in (List<string> { "", "x-key: 1\r\n" }) {
+        var conn = try await connect()
+        try await conn.writeBytesAsync($"GET / HTTP/1.1\r\nhost: here\r\n{key}connection: close\r\n\r\n".toString().asBytes())
+        var got = List<byte>()
+        var buffer = byte[4096](0)
+        while true {
+            var n = try await conn.readBytesAsync(ref buffer[..])
+            if n == 0 {
+                break
+            }
+            got.addAll(buffer[0..n])
+        }
+        var text = string.fromUtf8(got[..]) ?? ""
+        print($"{text.before("\r\n") ?? ""}: {(text.after("\r\n\r\n") ?? "").trim().replaceAll("\n", " / ")}".toString())
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, AppError> main(List<string> args) {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = ask(stop)
+    try await HttpApp.runAsync(start, "SHOP", args, token)
+    _ = await client
+    return Ok()
+}
+```
+
+It prints, with the log's line on the standard error:
+
+```text
+HTTP/1.1 401 Unauthorized: Unauthorized
+HTTP/1.1 200 OK: hello, request 2 / -- the shop
+```
+
+### The order of the links
+
+The links run in the order `start` adds them, and the order is the program's to get right, as in ASP.NET Core.
+Those of `useBeforeRouting` run first, before the endpoint is found, for what changes the request it is found by:
+the path taken off in front, a rewrite, the scheme and the host a proxy forwarded. A link of `useBeforeRouting`
+added after one of `use` ends the run before it serves, with the order written in the error. The rest go in the
+order ASP.NET Core writes for its own, and a link of the program that does one of these things takes its place:
+
+| | Links | ASP.NET Core |
+|---|---|---|
+| 1 | The answers of errors | `UseExceptionHandler`, first |
+| 2 | Forwarded headers, the host, the path taken off in front, with `useBeforeRouting` | `UseForwardedHeaders`, `UseHostFiltering`, `UsePathBase` |
+| | *The endpoint is found* | `UseRouting` |
+| 3 | HTTPS and HSTS, the headers of security | `UseHsts`, `UseHttpsRedirection` |
+| 4 | The log of requests | `UseHttpLogging` |
+| 5 | CORS | `UseCors` |
+| 6 | Authentication | `UseAuthentication` |
+| 7 | The protection against other sites | `UseAntiforgery` |
+| 8 | Authorization | `UseAuthorization` |
+| 9 | Sessions | `UseSession` |
+| 10 | Limits on rate | `UseRateLimiter` |
+| 11 | Timeouts | `UseRequestTimeouts` |
+| 12 | Caching | `UseOutputCache` |
+| 13 | Compression | `UseResponseCompression` |
+| 14 | The program's own links | Anywhere |
+| | *The endpoint* | |
+
+A link that answers the request itself goes after those that must see every request (the log, the answers of
+errors) and before what it saves the rest from. A link only for development is added under an `if` in `start`:
+the pipeline is made as the program starts.
+
+## `IMiddleware`
+
+`public interface IMiddleware : ISendable { async Result<void, HttpError> invokeAsync(read this, ref HttpContext
+ctx, read Next next) }`: a link of the pipeline. It is shared by every connection's task, so it is lent `read`.
+
+## `Next`
+
+The rest of the pipeline, lent to a link for the time of its call.
+
+| Signature | What it does |
+|---|---|
+| `async Result<void, HttpError> runAsync(read this, ref HttpContext ctx)` | Runs the next link, or the endpoint after the last |
+| `async Result<void, HttpError> runWithAsync(read this, ref HttpContext ctx, IAnswerFilter* filter)` | Runs the rest with `filter` on its answer, inside the filters of the links before; ends through the filter an answer the rest began and did not end. A panic when the answer has begun |
+
+## `IAnswerFilter`
+
+What a link puts on the answer the rest of the pipeline writes: what ASP.NET Core does with `OnStarting`, a header
+added as the answer begins, and with a body it wraps, a compression. One value for one request, owned by the
+answer while the link's `next` runs; what it keeps between parts are its fields, and it is let go of after
+`endAsync`.
+
+| Signature | What it does |
+|---|---|
+| `void starting(ref this, ref AnswerHead head)` | Sees the head before it goes, and changes what it changes: a header added, the length of a body it makes longer, or `null` for one it compresses |
+| `async Result<void, IoError> writeAsync(ref this, read byte[] part, ref IAnswerSink to)` | A part of the body; what the filter makes of it is written to `to` |
+| `async Result<void, IoError> flushAsync(ref this, ref IAnswerSink to)` | The program flushed the answer: what the filter keeps is written to `to`, which is then sent |
+| `async Result<void, IoError> endAsync(ref this, ref IAnswerSink to)` | The body has ended: what the filter keeps is written to `to` |
+
+## `AnswerHead`
+
+The head of an answer as a filter sees it.
+
+| Field | What it is |
+|---|---|
+| `int status` | The status |
+| `string contentType` | The `content-type`, none when empty |
+| `long? length` | The length of the body; `null` for one of no known length, sent in chunks over HTTP/1.1 |
+| `HttpHeaders headers` | The headers of the answer |
+
+## `IAnswerSink`
+
+What a filter writes to: the filters outside it, then the connection.
+
+| Signature | What it does |
+|---|---|
+| `async Result<void, IoError> writeAsync(ref this, read byte[] part)` | Writes a part of the body |
 
 ## `AppHost`
 
@@ -934,7 +1157,7 @@ A boundary has 1 to 70 of the characters RFC 2046 gives it, with no space at its
 |---|---|
 | `HttpHeaders headers` | The headers of the answer, a public field, sent as it begins and empty again for the next request; one the connection writes itself (`content-length`, `transfer-encoding`, `connection`, `date`) is `InvalidInput` then |
 | `async Result<void, IoError> respondAsync(ref this, int status, read string contentType, read byte[] body)` | Answers with a body of known length |
-| `beginAsync(ref this, int status, read string contentType, long? length = null)`, `writeAsync(ref this, read byte[] part)`, `endAsync(ref this)`, `flushAsync(ref this)` | An answer in parts, as `HttpConnection` writes one |
+| `beginAsync(ref this, int status, read string contentType, long? length = null)`, `writeAsync(ref this, read byte[] part)`, `endAsync(ref this)`, `flushAsync(ref this)` | An answer in parts, as `HttpConnection` writes one. Under the [filters](#ianswerfilter) of an application's links, each goes through them, and `respondAsync` is a begin, a part and an end |
 | `bool hasStarted(read this)` | Whether the answer has begun, so that its status and headers are set |
 | `void closeAfterAnswer(ref this)` | Closes the connection once the request is answered |
 | `HttpHeaders trailers` | The trailers of the answer, a public field, sent after its body when `supportsTrailers()` and dropped otherwise; `content-length`, `transfer-encoding` and `connection` are `InvalidInput` as the answer ends |

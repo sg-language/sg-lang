@@ -109,6 +109,7 @@ AddressPolicy	library type	Types of the library	a type of the library, in HTTP		
 Adler32	library type	Types of the library	a type of the library, in CRC-32 and Adler-32		https://sg-lang.org/library/checksum#adler-32
 Aes128Gcm	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
 Aes256Gcm	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
+AnswerHead	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#answerhead
 AppError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apperror
 AppHost	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apphost
 AsyncCompressor	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#the-async-sides
@@ -200,6 +201,8 @@ HttpServerOptions	library type	Types of the library	a type of the library, in HT
 HttpServerRequest	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpserverrequest
 HttpServerResponse	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpserverresponse
 HttpWeighed	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpweighed
+IAnswerFilter	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ianswerfilter
+IAnswerSink	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ianswersink
 IAsyncReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IAsyncWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IConnection	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#iconnection
@@ -213,6 +216,7 @@ IHttpApplication	library type	Types of the library	a type of the library, in HTT
 IHttpBodyStream	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httprequestmessage
 IHttpClientHandler	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#handlers-and-connectors
 ILendingDecoder	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#ilendingdecoder
+IMiddleware	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#imiddleware
 Instant	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#instant
 IoError	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#ioerror
 IReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
@@ -243,6 +247,7 @@ MemoryReader	library type	Types of the library	a type of the library, in Files a
 MemoryWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#bytes-in-memory
 Multicast	library type	Types of the library	a type of the library, in Socket options		https://sg-lang.org/library/netoptions#multicast
 NameCase	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#typenames-and-namecase
+Next	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#next
 NextHandler	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#handlers-and-connectors
 NormalizationForm	library type	Types of the library	a type of the library, in Normal forms of Unicode		https://sg-lang.org/library/unicode
 NumberError	library type	Types of the library	a type of the library, in Numbers		https://sg-lang.org/library/numbers#numbers-from-text

@@ -23,11 +23,78 @@
 // `localhost:8080`), writes in the log where it listens, and serves until the program is stopped.
 // Until routing (part 7) an application ends in the one endpoint `fallback` gives it, and stays
 // the answer to what no route takes once routing comes, as ASP.NET Core's `MapFallback`.
+//
+// Before the endpoint a request goes through the links of the pipeline (choices 3660 to 3664), in
+// the order `start` added them: those of `useBeforeRouting` first, then those of `use`. A link is
+// given the context and the rest of the pipeline, and awaits the rest when it wants to:
+//
+//     struct Timing : IMiddleware {
+//         public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+//             var started = Instant.now()
+//             var result = await next.runAsync(ref ctx)
+//             Log.info($"{ctx.request.method()} {ctx.request.path()} {started.elapsed()}")
+//             return result
+//         }
+//     }
+//
+//     app.use(new Timing {})
+//
+// A link that answers itself returns without awaiting `next`; one that changes the answer the rest
+// writes gives it a filter with `next.runWithAsync` (`IAnswerFilter`).
 
 // What answers a request (choice 3645): shared by every connection's task, so lent `read`, as
 // `IHttpApplication.handleAsync` is. An error it gives back is answered by the application.
 public interface IEndpoint : ISendable {
     async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx)
+}
+
+// A link of the pipeline (part 6, proposal 14): it looks at the request, answers it itself or gives
+// back an error without awaiting `next`, or awaits `next`, which runs the links after it and the
+// endpoint. One value for every request, lent `read`: what it keeps between requests is `atomic` or
+// `locked`, what it keeps for one request a variable of its call.
+public interface IMiddleware : ISendable {
+    async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next)
+}
+
+// The rest of the pipeline, lent to a link for the time of its call.
+public struct Next<from chain> {
+    read List<IMiddleware*> links
+    nint at
+    read IEndpoint endpoint
+
+    // Runs the next link, or the endpoint after the last.
+    public async Result<void, HttpError> runAsync(read this, ref HttpContext ctx) {
+        var link = this.links.get(this.at)
+        if link is null {
+            return await this.endpoint.handleAsync(ref ctx)
+        }
+        var next = Next { links = this.links, at = this.at + 1, endpoint = this.endpoint }
+        return await link.invokeAsync(ref ctx, next)
+    }
+
+    // Runs the rest with `filter` on the answer it writes (choices 3660 and 3661): the filter sees
+    // the head as the answer begins and each part of its body, inside the filters of the links
+    // before. When the rest returns with an answer begun and not ended, it is ended through the
+    // filter; an answer not begun, as one to an error given back, goes without it. A panic when the
+    // answer has begun: the filter would see a body whose head it did not.
+    public async Result<void, HttpError> runWithAsync(read this, ref HttpContext ctx, IAnswerFilter* filter) {
+        if ctx.response.hasStarted() {
+            panic("`runWithAsync` gives a filter to an answer that has begun; it would see a body whose head it did not")
+        }
+        var before = ctx.response.filters.length()
+        ctx.response.filters.add(filter)
+        var done = await this.runAsync(ref ctx)
+        if done is Ok && ctx.response.unended() {
+            match await ctx.response.endAsync() {
+                Ok => {}
+                Error(e) => done = Error(HttpError.Io(e))
+            }
+        }
+        while ctx.response.filters.length() > before {
+            _ = ctx.response.filters.removeLast()
+        }
+        return done
+    }
 }
 
 // An answer a program chose for an error (choice 3640): its status, the words of it and what
@@ -91,12 +158,19 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     public HttpServerOptions server = HttpServerOptions {}
     List<HttpAppListen> listens
     IEndpoint* endpoint
+    // The links of the pipeline, those before routing first.
+    List<IMiddleware*> links
+    // How many of `links`, from the first, run before routing.
+    nint beforeRouting
+    // Whether `useBeforeRouting` came after `use`, which the start refuses (choice 3663).
+    bool misordered
 
     // An application of `host` that holds `state`. What it needs of the host, the environment and
     // the clock, is copied, so it keeps no borrow of it.
     public HttpApp<S> create(read AppHost host, shared S state) {
         return HttpApp<S> {
-            state = state, environment = host.environment.clone(), clock = host.clock.clone(), listens = List<HttpAppListen>(), endpoint = new HttpNotFound {}
+            state = state, environment = host.environment.clone(), clock = host.clock.clone(), listens = List<HttpAppListen>(), endpoint = new HttpNotFound {},
+            links = List<IMiddleware*>(), beforeRouting = 0, misordered = false
         }
     }
 
@@ -112,17 +186,36 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         this.listens.add(HttpAppListen { address = path.clone(), unix = true, options = options })
     }
 
+    // Adds a link to the pipeline, after those added before (part 6, proposal 15). A link only for
+    // development is added under an `if`: the pipeline is made as the program starts.
+    public void use(ref this, IMiddleware* link) {
+        this.links.add(link)
+    }
+
+    // Adds a link that runs before the endpoint is found, for what changes the request it is found
+    // by: the path taken off in front, a rewrite, the scheme and host of a proxy. They run before
+    // every link of `use`, so `start` adds them first; one added after a link of `use` is an error
+    // of the start, which `runAsync` gives back before it listens (choice 3663).
+    public void useBeforeRouting(ref this, IMiddleware* link) {
+        if this.links.length() > this.beforeRouting {
+            this.misordered = true
+        }
+        this.links.insert(this.beforeRouting, link)
+        this.beforeRouting += 1
+    }
+
     // The endpoint every request ends in (choice 3645); with none, every request is answered 404.
     public void fallback(ref this, IEndpoint* endpoint) {
         this.endpoint = endpoint
     }
 
-    // Runs the endpoint, and answers the error it gives back (choice 3657): a `Problem` with its
+    // Runs the pipeline, and answers the error a link or the endpoint gives back (choice 3657): a `Problem` with its
     // status and its words, a body that did not read 400, 413 or 422, as a line of text. An `Io` is
     // given to the server, which answers 500 or, when the client has gone, nothing. Once an answer
     // has begun, the connection is cut.
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
-        match await this.endpoint.handleAsync(ref ctx) {
+        var next = Next { links = this.links, at = 0, endpoint = this.endpoint }
+        match await next.runAsync(ref ctx) {
             Ok => return Ok()
             Error(error) => return await httpAnswerError(ref ctx, error)
         }
@@ -131,11 +224,14 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     // Runs a program (choices 3624, 3654 to 3656): names the host `name` (its environment is the
     // variable `{name}__ENVIRONMENT`), calls `start` once, binds the listeners it asked for, writes
     // in the log where it listens, and serves until `token` is cancelled or the program is stopped
-    // by a signal. An error before the server serves (a name that is not one, `start`'s, a listener
-    // that does not bind) is given back, and `main` ends with 1.
+    // by a signal. An error before the server serves (a name that is not one, `start`'s, links
+    // added out of their order, a listener that does not bind) is given back, and `main` ends with 1.
     public async Result<void, AppError> runAsync(read Func<ref AppHost, async Result<HttpApp<S>, AppError>> start, read string name, List<string> args = List<string>(), read CancellationToken token = CancellationToken.None) {
         var host = try httpHostOf(name, args)
         var app = try await start(ref host)
+        if app.misordered {
+            return Error(AppError.Text("`useBeforeRouting` was called after `use`: a link before routing runs before every link of `use`, so `start` adds them in that order, `app.useBeforeRouting(...)` for each and then `app.use(...)` for each"))
+        }
         var listens = app.listens
         app.listens = List<HttpAppListen>()
         if listens.isEmpty() {
