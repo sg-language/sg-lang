@@ -36,7 +36,8 @@ SYNOPSIS
             awaits, or an async function by its name
 
      async Func<int, int> step = twice, await step(4)
-            an async function kept as a value, awaited where it is called
+            an async function kept as a value, awaited where it is called; a
+            function that does not wait goes in too
 
      async yield string lines(int count) { ... }
             an iterator function that waits between its items, gone over with
@@ -64,10 +65,11 @@ DESCRIPTION
      An async function goes by its name to a read async Func parameter of
      another async function, which awaits it where it calls it, as it goes to
      a lambda that awaits (x => ...). Kept in a variable, a field or a list,
-     it is an async Func<...> value, awaited where it is called, await
-     step(x): a task is started from a function named where the call is
-     written, so a call through a value without await is refused, and Task.run
-     starts no async function.
+     it is an async Func<...> value, which holds a function that does not wait
+     too, awaited where it is called, await step(x), and lent on to a read
+     async Func by its name: a task is started from a function named where the
+     call is written, so a call through a value without await is refused, and
+     Task.run starts no async function.
 
      async yield T name(...) is an iterator function that may await between
      its items. Its call starts no task: it is called at the head of await for

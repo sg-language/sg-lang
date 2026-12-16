@@ -21,7 +21,7 @@ library: ../docs/library/tasks.md#taskr
 | `await f(x)` | runs `f` as part of this task, and gives what it returns |
 | `f(x).wait()` | waits for it from code that is not async |
 | `async int retry(read async Func<int, int?> attempt)` | takes a function lent to the call that may wait: a lambda that awaits, or an async function by its name |
-| `async Func<int, int> step = twice`, `await step(4)` | an async function kept as a value, awaited where it is called |
+| `async Func<int, int> step = twice`, `await step(4)` | an async function kept as a value, awaited where it is called; a function that does not wait goes in too |
 | `async yield string lines(int count) { ... }` | an iterator function that waits between its items, gone over with `await for` |
 
 ## What it means
@@ -41,7 +41,8 @@ on, so it may borrow. Every task is waited for, on every path, with `await` or w
 
 An async function goes by its name to a `read async Func` parameter of another async function, which awaits it
 where it calls it, as it goes to a lambda that awaits ([`x => ...`](lambda.md)). Kept in a variable, a field or a
-list, it is an [`async Func<...>`](func.md) value, awaited where it is called, `await step(x)`: a task is started
+list, it is an [`async Func<...>`](func.md) value, which holds a function that does not wait too, awaited where it
+is called, `await step(x)`, and lent on to a `read async Func` by its name: a task is started
 from a function named where the call is written, so a call through a value without `await` is refused, and
 `Task.run` starts no async function.
 
