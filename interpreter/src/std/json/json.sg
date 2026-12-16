@@ -536,22 +536,52 @@ const nint JsonPathName = 64
 // value of it is not one of the type. `code` is what is wrong, `path` where the value is from the
 // value of the text, `$`, as `$.lines[2].price`, and `line` and `column` where it starts in the
 // text, both from 1, the column in characters. It is written as
-// `$.lines[2].price: must be a number (line 1, column 40)`. A member left out is placed at the end
-// of its object, and a name of the input in a path is written with what cannot be seen escaped and
-// cut after 64 bytes; no value of the input is in an error.
+// `$.lines[2].price: must be a number (line 1, column 40)`. `pointer` is the same place as a JSON
+// Pointer written as the fragment of an address (RFC 6901, choice 3669), `#/lines/2/price`, which an
+// answer of RFC 9457 gives. A member left out, and a field a check of `IValidatable` does not take
+// (`Failed`), is placed at the end of its object, and a name of the input in a path and in a pointer
+// is written with what cannot be seen escaped and cut after 64 bytes; no value of the input is in an
+// error.
 public struct JsonValueError : IEquatable, IFormattable {
     public readonly DecodeError code
     public readonly string path
+    public readonly string pointer
     public readonly long line
     public readonly long column
+    // Of `Failed`, the code the check gave, `"length"`, `"range"` or the program's; empty otherwise.
+    public readonly string check
+    // Of `Failed`, the message the check gave.
+    string told
     // What the call that found it read for: one of `JsonWant...`.
     int wanted
+
+    // What is wrong, in English, without the place: `must be a number`, or the message of a check.
+    public string message(read this) {
+        if this.code == DecodeError.Failed {
+            return this.told.clone()
+        }
+        return $"{JsonTold { code = this.code, wanted = this.wanted }}".toString()
+    }
 
     public void format(read this, ref Formatter f) {
         f.write(this.path)
         f.write(": ")
-        jsonTell(ref f, this.code, this.wanted)
+        if this.code == DecodeError.Failed {
+            f.write(this.told)
+        } else {
+            jsonTell(ref f, this.code, this.wanted)
+        }
         f.write($" (line {this.line}, column {this.column})")
+    }
+}
+
+// The message of an error of a value that is not of a check, written alone.
+struct JsonTold : IFormattable {
+    DecodeError code
+    int wanted
+
+    public void format(read this, ref Formatter f) {
+        jsonTell(ref f, this.code, this.wanted)
     }
 }
 
@@ -627,6 +657,7 @@ void jsonTell(ref Formatter f, DecodeError code, int wanted) {
         TooLarge => f.write("is too large")
         TooManyErrors => f.write("has too many errors")
         ReadFailed => f.write("could not be read")
+        Failed => f.write("fails a check of its type")
         _ => f.write($"{code}")
     }
 }

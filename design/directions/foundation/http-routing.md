@@ -159,7 +159,7 @@ itself for the links before it, and its links made from a route, here from the e
    struct NewOrder : IDecodable, IValidatable {
        string customer
        List<NewLine> lines
-       void validate(read this, ref Checks check) {
+       public void validate(read this, ref Checks check) {
            check.count("lines", this.lines, 1, 100)
        }
    }

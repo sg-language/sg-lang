@@ -310,7 +310,9 @@ are for, the memory, as one budget.
    writes the first and how many more there are. A text that is not JSON is that error alone, with no list, also
    when values before the mistake were wrong, so a `match` on the kind tells a body that is not JSON from one
    whose values are not taken ([choice 3093](../../decisions/2026-12-08.md#checks-of-what-a-request-sent)). A
-   `JsonValueError` is a type of `std.json`: `code`, `path`, `line` and `column`, written as
+   `JsonValueError` is a type of `std.json`: `code`, `path`, `line` and `column` (and, since [16 December
+   2026](../../decisions/2026-12-16.md#the-errors-of-the-framework), `pointer`, the same place as a JSON Pointer,
+   `check`, the code of a check of `IValidatable`, and `message()`), written as
    `$.lines[2].price: must be a number (line 1, column 40)`, its message from the code and from what was read
    for (`must be from 0 to 255`, `must be a string`, `is missing`). Nothing of a path is kept while a value is
    read: when the reading has ended with errors the text is walked once more, token by token, and each error,

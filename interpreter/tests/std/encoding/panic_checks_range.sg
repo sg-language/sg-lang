@@ -1,0 +1,13 @@
+// A range from a larger value to a smaller one is a mistake of the program (choice 3666).
+struct SignUp : IDecodable, IValidatable {
+    int age
+
+    public void validate(read this, ref Checks check) {
+        check.range("age", this.age, 120, 13)
+    }
+}
+
+void main() {
+    print("reading")
+    _ = Json.decode<SignUp>("{\"age\": 30}")
+}

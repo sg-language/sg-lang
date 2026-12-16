@@ -1,0 +1,5 @@
+reading
+panic: Checks.length: from 10 to 1 is no length
+  --> encoding/panic_checks_length.sg:6:9
+ 6 |         check.length("name", this.name, 10, 1)
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

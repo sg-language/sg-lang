@@ -38,6 +38,7 @@ struct Whole<from source> : ILendingDecoder {
     public Result<void, DecodeError> reserve(ref this, nint bytes) { return Ok() }
     public DecodeError fail(ref this, DecodeError code) { return code }
     public DecodeError missing(ref this, read TypeNames names, nint index) { return DecodeError.Missing }
+    public DecodeError check(ref this, read TypeNames names, nint index, read string code, read string message) { return DecodeError.Failed }
     public Result<read string, DecodeError> readLentString(ref this) from source { return Ok(this.input) }
     public Result<read byte[], DecodeError> readLentBytes(ref this) from source { return Ok(this.input.asBytes()) }
 }

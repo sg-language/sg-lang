@@ -126,6 +126,7 @@ CertificateError	library type	Types of the library	a type of the library, in Cer
 CFunc	library type	Types of the library	a pointer to a function as C calls it: an export function of SG or a function of C, called inside unsafe, and null where C has none	cfunc	https://sg-lang.org/reference/cfunc
 ChaCha20Poly1305	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
 Channel	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#channelt-and-sendert
+Checks	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#ivalidatable-and-checks
 Clock	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#clock
 Command	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#command
 CommandLine	library type	Types of the library	a type of the library, in The command line		https://sg-lang.org/library/commandline
@@ -223,6 +224,7 @@ IReader	library type	Types of the library	a type of the library, in Files and fo
 IRows	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#irows
 ISeekableReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IStream	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
+IValidatable	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#ivalidatable-and-checks
 IWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 Json	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-text-is-not-json
 JsonError	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-text-is-not-json

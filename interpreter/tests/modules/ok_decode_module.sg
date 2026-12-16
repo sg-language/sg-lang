@@ -208,6 +208,11 @@ struct Words : IDecoder {
         this.errors.add($"Missing {names.typeName()}.{names.name(index, NameCase.AsWritten)} at word {this.at}".toString())
         return DecodeError.Missing
     }
+
+    public DecodeError check(ref this, read TypeNames names, nint index, read string code, read string message) {
+        this.errors.add($"Failed {names.typeName()}.{names.name(index, NameCase.AsWritten)} {code}: {message}".toString())
+        return DecodeError.Failed
+    }
 }
 
 Words wordsOf(read string text) {

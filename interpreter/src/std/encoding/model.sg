@@ -151,6 +151,11 @@ public interface IDecoder {
     // Keeps the error of a member the input left out, the member `index` of `names`, and gives the
     // code to give back, as `fail` does.
     DecodeError missing(ref this, read TypeNames names, nint index)
+    // Keeps the error of a check of `IValidatable` that the member `index` of `names` fails (choice
+    // 3668), with the code of the check and its message, `"length"` and `"must be from 1 to 100
+    // characters long"`, and gives the code to give back, `Failed`, as `fail` does. It is called once
+    // the struct has read, so the error is placed at its end, as one of a member left out is.
+    DecodeError check(ref this, read TypeNames names, nint index, read string code, read string message)
 }
 
 // A decoder that lends from its input (choices 3214, 3221): a text or bytes the input holds,
@@ -162,6 +167,126 @@ public interface ILendingDecoder<from source> : IDecoder {
     Result<read string, DecodeError> readLentString(ref this) from source
     // Bytes the input holds: what `readBytes` gives, lent.
     Result<read byte[], DecodeError> readLentBytes(ref this) from source
+}
+
+// A type that checks what was read into it (choices 3092 and 3666): the `decode` the compiler makes
+// calls `validate` once every field has read, so every way a value comes in, a body, a form, the
+// settings, a row, is checked the same way, and what fails is an error of the reading, with a place,
+// a code and a message, gathered with the others. A field that did not read leaves no value to
+// check, so `validate` is not called then. A value a program builds is not checked; a `decode`
+// written by hand calls no `validate`.
+//
+//     struct SignUp : IDecodable, IValidatable {
+//         string name
+//         int age
+//
+//         void validate(read this, ref Checks check) {
+//             check.length("name", this.name, 1, 100)
+//             check.range("age", this.age, 13, 120)
+//         }
+//     }
+public interface IValidatable {
+    void validate(read this, ref Checks check)
+}
+
+// What the checks of a `validate` found (choice 3666). Each check is of a field, named as the
+// struct writes it, `"name"`, and its error is placed where the format read that field, in the name
+// the format reads (`as "name"`); each adds its error and goes on. A name that is no field of the
+// struct is a mistake of the compiler when it is written as a text in `validate` (choice 3667), and a
+// panic when the value is read otherwise. A `Checks` that finds no error holds no memory.
+public struct Checks {
+    List<CheckFailure> failures
+
+    // The field `name` fails a check of the program's: `code` says which, for a client to tell it
+    // by, `"email"`, and `message` what is wrong, for a person, `"is not an address"`. Neither holds
+    // what was read: they are written back to the client as they are.
+    public void fail(ref this, read string name, read string code, read string message) {
+        this.failures.add(CheckFailure { name = name.clone(), code = code.clone(), message = message.clone() })
+    }
+
+    // The text `text` of the field `name` has from `min` to `max` characters, counted as a person
+    // sees them, not as bytes; `"length"`, `"must be from 1 to 100 characters long"` otherwise.
+    public void length(ref this, read string name, read string text, nint min, nint max) {
+        if min < 0 || max < min {
+            panic($"Checks.length: from {min} to {max} is no length")
+        }
+        nint count = 0
+        for _ in text.chars() {
+            count += 1
+            if count > max {
+                break
+            }
+        }
+        if count < min || count > max {
+            if min == max {
+                this.fail(name, "length", $"must be {min} characters long".toString())
+            } else {
+                this.fail(name, "length", $"must be from {min} to {max} characters long".toString())
+            }
+        }
+    }
+
+    // The value `value` of the field `name` is from `min` to `max`, both taken; `"range"`, `"must be
+    // from 13 to 120"` otherwise.
+    public void range<T>(ref this, read string name, read T value, read T min, read T max) where T : IComparable, IFormattable {
+        if max < min {
+            panic($"Checks.range: from {min} to {max} is no range")
+        }
+        if value < min || value > max {
+            this.fail(name, "range", $"must be from {min} to {max}".toString())
+        }
+    }
+
+    // Whether a check failed.
+    public bool failed(read this) {
+        return this.failures.length() > 0
+    }
+}
+
+// A check that failed: the field, its code and its message.
+struct CheckFailure {
+    string name
+    string code
+    string message
+}
+
+// The checks the `decode` the compiler makes gives to the `validate` of a struct that names
+// `IValidatable` (choice 3668), once every field has read.
+Checks checksOf() {
+    return Checks { failures = List<CheckFailure>() }
+}
+
+// What those checks found, each error kept in the decoder at the field it names: the member of
+// `names` whose name in `fields`, the names of the struct as it writes them one to a line, it is.
+// `Failed` when a check failed, or the code that stops the reading, `TooManyErrors`.
+Result<void, DecodeError> checksFound<D>(ref D from, read TypeNames names, read string fields, read Checks checks) where D : IDecoder {
+    if !checks.failed() {
+        return Ok()
+    }
+    var given = DecodeError.Failed
+    for failure in read checks.failures {
+        given = from.check(names, checkedField(names, fields, failure.name), failure.code, failure.message)
+        if given.stops() {
+            return Error(given)
+        }
+    }
+    return Error(given)
+}
+
+// The place among `names` of the field `name`, one of the lines of `fields`.
+nint checkedField(read TypeNames names, read string fields, read string name) {
+    nint index = 0
+    nint start = 0
+    for i in 0..fields.length() {
+        if fields[i] == '\n' {
+            if fields[start..i] == name {
+                return index
+            }
+            index += 1
+            start = i + 1
+        }
+    }
+    panic($"{names.typeName()}.validate: `{name}` is not a field of `{names.typeName()}` that is read")
 }
 
 // Why a value could not be read (choice 3213). A code a new version adds goes to the `_` of a
@@ -195,13 +320,15 @@ public open enum DecodeError : ICopyable, IEquatable, IHashable, IFormattable {
     TooManyErrors
     // An error of the stream the input comes from.
     ReadFailed
+    // A value that read, and that a check of its type's `validate` does not take (choice 3668).
+    Failed
 
     // Whether the reading stops at it: a mistake of the input itself or of a limit. Any other is
     // kept, and the reading goes on.
     public bool stops(read this) {
         return match this {
             InvalidInput or TooDeep or TooLarge or TooManyErrors or ReadFailed => true
-            Missing or Null or WrongKind or OutOfRange or WrongLength or Twice or UnknownMember or UnknownVariant or InvalidText => false
+            Missing or Null or WrongKind or OutOfRange or WrongLength or Twice or UnknownMember or UnknownVariant or InvalidText or Failed => false
         }
     }
 }

@@ -1,0 +1,5 @@
+error: `nmae` is not a field of `SignUp`
+  a check names a field `SignUp` reads, as the struct writes it: `name`, `age`
+  --> encoding/error_validate_name.sg:9:22
+ 9 |         check.length("nmae", this.name, 1, 100)
+   |                      ^^^^^^

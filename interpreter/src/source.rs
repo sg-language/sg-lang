@@ -209,7 +209,7 @@ pub static STD_MODULES: &[StdModule] = &[
             ("encoding/model.sg", include_str!("std/encoding/model.sg"), MODEL),
             ("encoding/address.sg", include_str!("std/encoding/address.sg"), &[ADDRESS_TEXT]),
         ],
-        types: &["Hex", "Base64", "Percent", "EncodingError", "IEncoder", "NameCase", "TypeNames", "SpecialValue", "IDecoder", "ILendingDecoder", "DecodeError", "ValueKind", "SpecialKind"],
+        types: &["Hex", "Base64", "Percent", "EncodingError", "IEncoder", "NameCase", "TypeNames", "SpecialValue", "IDecoder", "ILendingDecoder", "DecodeError", "ValueKind", "SpecialKind", "IValidatable", "Checks"],
     },
     StdModule { name: "commandline", module: "std.commandline", files: &[("commandline/commandline.sg", include_str!("std/commandline/commandline.sg"), COMMAND_LINE)], types: COMMAND_LINE },
     StdModule {
@@ -320,7 +320,7 @@ const HTTP_APP: &[&str] = &["HttpApp", "IEndpoint", "HttpError", "Problem", "IMi
 /// The frames of HTTP/2, HPACK and the streams, which the server and the client both speak.
 const HTTP2: &[&str] = &["HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent"];
 const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "EncodingError"];
-const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue", "IDecoder", "ILendingDecoder", "DecodeError", "ValueKind", "SpecialKind"];
+const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue", "IDecoder", "ILendingDecoder", "DecodeError", "ValueKind", "SpecialKind", "IValidatable", "Checks"];
 /// What brings the file of the model that writes and reads a `SocketAddress`: a name no program
 /// writes, given when a program has both (`add_std`).
 const ADDRESS_TEXT: &str = "#SocketAddress";

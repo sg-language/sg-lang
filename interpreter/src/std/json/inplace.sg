@@ -258,6 +258,10 @@ public struct JsonInPlace<from source> : ILendingDecoder {
         return this.decoder.missing(names, index)
     }
 
+    public DecodeError check(ref this, read TypeNames names, nint index, read string code, read string message) {
+        return this.decoder.check(names, index, code, message)
+    }
+
     // A string, lent from the bytes: where it lies when it has no escape, and otherwise written
     // without its escapes over where it lay, its bytes as they were kept for an error.
     public Result<read string, DecodeError> readLentString(ref this) from source {

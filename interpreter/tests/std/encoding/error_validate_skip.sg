@@ -1,0 +1,13 @@
+// A field with `skip` is read from no format, so no check is of it (choice 3667).
+struct SignUp : IDecodable, IValidatable {
+    string name
+    skip int visits = 0
+
+    public void validate(read this, ref Checks check) {
+        check.range("visits", this.visits, 0, 10)
+    }
+}
+
+void main() {
+    _ = Json.decode<SignUp>("{}")
+}
