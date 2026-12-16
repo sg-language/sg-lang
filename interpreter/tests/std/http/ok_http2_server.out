@@ -5,6 +5,9 @@ two streams at once:
   5: 200 echo:the second body
 trailers asked for:
   7: 200 trailers supported: true, trailers
+a stream the program cuts, beside one answered:
+  11: 200 http localhost 4bf92f3577b34da6a3ce929d0e0e4736 false
+  9: reset INTERNAL_ERROR
 within the window: 65535 bytes, then nothing
 once the window opened: 100000 bytes, ended true
 rapid reset: GOAWAY ENHANCE_YOUR_CALM, then closed

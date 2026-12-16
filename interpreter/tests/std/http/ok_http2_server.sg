@@ -4,7 +4,8 @@
 // the input.
 //
 // The application sees `ctx.request.majorVersion()` 2, reads bodies as streams, sends trailers;
-// streams of one connection are answered at once; an answer larger than the client's window waits
+// streams of one connection are answered at once; `ctx.abort()` resets its stream alone, with
+// `INTERNAL_ERROR`, and the trace and the host come from the stream's head; an answer larger than the client's window waits
 // for its `WINDOW_UPDATE`. Each bound against an attacker ends its connection with
 // `ENHANCE_YOUR_CALM` and is counted in `ctx.server.abusiveConnections()`: streams opened and
 // reset by the hundred, headers continued without end, frames of no request; a frame on a stream
@@ -40,6 +41,14 @@ struct Site : IHttpApplication {
         if path == "/big" {
             var big = List<byte>.repeat('x', BigBytes)
             return await ctx.response.respondAsync(200, "text/plain", big[..])
+        }
+        if path == "/abort" {
+            ctx.abort()
+            return Ok()
+        }
+        if path == "/context" {
+            var text = $"{ctx.request.scheme()} {ctx.request.host()} {ctx.traceId} {ctx.request.accepts("text/html")}".toString()
+            return await ctx.response.respondAsync(200, "text/plain", text.asBytes())
         }
         if path == "/counts" {
             var counts = $"abusive {ctx.server.abusiveConnections()}".toString()
@@ -384,6 +393,11 @@ async Result<void, IoError> requests(int port) {
     print("trailers asked for:")
     try await client.requestAsync(7, "GET", "/trailers", List<string> { "te", "trailers" }, "")
     try await printAnswers(ref client, 1)
+    print("a stream the program cuts, beside one answered:")
+    try await client.requestAsync(9, "POST", "/abort", List<string>(), "unread")
+    var trace = List<string> { "traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01", "accept", "text/*;q=0" }
+    try await client.requestAsync(11, "GET", "/context", trace, "")
+    try await printAnswers(ref client, 2)
 
     // On a connection of its own, the windows of the connection and of the stream 65,535 bytes:
     // the server sends what they let it, and the rest once they open.

@@ -476,7 +476,7 @@ async void httpServeTaken<A>(shared HttpServerCore<A> core, HttpStream stream, H
 // knowledge, or the one its first 24 bytes tell when both (choice 3510).
 async void httpServePlain<A>(shared HttpServerCore<A> core, HttpStream stream, HttpProtocols protocols, HttpConnectionInfo info, CancellationSource aborted) where A : IHttpApplication {
     if !protocols.has(HttpProtocols.Http2) {
-        await httpServe(share core, stream, info, aborted, false)
+        await httpServe(share core, stream, info, aborted, null, Random.fromSystem())
         return
     }
     if !protocols.has(HttpProtocols.Http1) {
@@ -506,7 +506,7 @@ async void httpServePlain<A>(shared HttpServerCore<A> core, HttpStream stream, H
         await http2Serve(share core, stream, info, aborted, true)
         return
     }
-    await httpServe(share core, HttpStream { inner = new HttpPrefixed { first = first, at = 0, inner = stream } }, info, aborted, false)
+    await httpServe(share core, HttpStream { inner = new HttpPrefixed { first = first, at = 0, inner = stream } }, info, aborted, null, Random.fromSystem())
 }
 
 // Serves a connection of a listener of HTTPS: the handshake of TLS in the connection's own task,
@@ -533,7 +533,7 @@ async void httpSecure<A, S>(shared HttpServerCore<A> core, S stream, shared TlsS
             if h2 {
                 await http2Serve(share core, secured, info, aborted, false)
             } else {
-                await httpServe(share core, secured, info, aborted, false)
+                await httpServe(share core, secured, info, aborted, null, Random.fromSystem())
             }
         }
         Error(_) => {}
@@ -547,8 +547,10 @@ const int HttpHandshakeMilliseconds = 10000
 // the client goes (the loop of the network tells of a listener's connection, choice 3433), when a
 // limit or a read or write that fails closes the connection, and when the stop's time runs out
 // (proposal 16): the connection then closes, and the request is not answered (choice 3437).
-// `overHttp2`: the stream is one of HTTP/2 (`Http2Pipe`), which brings one request.
-async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpConnectionInfo info, CancellationSource aborted, bool overHttp2) where A : IHttpApplication {
+// `pipe`: the stream is one of HTTP/2, which brings one request, `null` over HTTP/1. `random` makes
+// the identifiers of the traces of requests that bring none.
+async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpConnectionInfo info, CancellationSource aborted, Http2Pipe? pipe, Random random) where A : IHttpApplication {
+    var overHttp2 = pipe is not null
     var options = core.options.connection
     var writing = HttpWriting.create(options)
     writing.closing = core.closing.token()
@@ -561,12 +563,13 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
     bool secured = info.secured is not null
     var cell = new shared checked HttpCell {
         stream = stream, writing = writing, inApp = false, abortion = aborted, aborted = kept, cut = core.cut.token(), byServer = false, offered = HttpPacking.Plain, allowable = HttpPacking.Plain,
-        packing = null, packingOwed = -1
+        packing = null, packingOwed = -1, pipe = pipe
     }
     var ctx = HttpContext {
-        request = HttpServerRequest { reading = reading, cell = share cell, major = overHttp2 ? 2 : 1, pathStart = 0, pathEnd = 0, queryStart = 0, queryEnd = 0, decoded = null, formBytes = List<byte>(), formMarks = List<nint>(), formRead = false },
+        request = HttpServerRequest { reading = reading, cell = share cell, major = overHttp2 ? 2 : 1, secured = secured, pathStart = 0, pathEnd = 0, queryStart = 0, queryEnd = 0, decoded = null, formBytes = List<byte>(), formMarks = List<nint>(), formRead = false },
         response = HttpServerResponse { cell = share cell, headers = HttpHeaders(), trailers = HttpHeaders() },
-        connection = info, server = HttpServerCounters { counts = share core.counts }, aborted = given, stopping = core.stopping.token()
+        connection = info, server = HttpServerCounters { counts = share core.counts }, aborted = given, stopping = core.stopping.token(),
+        traceId = TraceId { high = 0, low = 0 }
     }
     while true {
         Result<bool, IoError> head = Ok(false)
@@ -583,6 +586,7 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
             break
         }
         ctx.request.found()
+        ctx.traceId = httpTraceOf(ctx.request.reading, ref random)
         if ctx.response.headers.count() > 0 {
             ctx.response.headers = HttpHeaders()
         }
@@ -669,6 +673,8 @@ struct HttpCell : IDisposable {
     HttpPacking allowable
     Compression? packing
     long packingOwed
+    // The stream of HTTP/2 the request came on, for `ctx.abort()` to reset; `null` over HTTP/1.
+    Http2Pipe? pipe
 
     // How an answer of `status`, `contentType` and `headers` goes out: as `offered` says when it is
     // one compression makes smaller, `Plain` when it is not one a client's `accept-encoding`
@@ -867,6 +873,27 @@ public struct HttpContext {
     // Cancelled when the server begins to stop: an answer that goes on as long as its client stays
     // ends then.
     public CancellationToken stopping
+    // The trace of the request, W3C's: the client's `traceparent` when it reads, else a new one
+    // (choices 3643 and 3650).
+    public TraceId traceId
+
+    // Cuts the connection on purpose, for a client that sends what the program will not read on
+    // (choice 3595): `aborted` is cancelled, nothing more is read or sent, and the request is not
+    // answered; an answer begun is cut. Over HTTP/1.1 the connection closes once the application
+    // returns; over HTTP/2 its stream alone is reset at once (`INTERNAL_ERROR`), as Kestrel's
+    // `Abort`. Not counted in `abortedRequests()`: the client did not go.
+    public void abort(ref this) {
+        ref this.request.cell as c {
+            c.cancel(true)
+            c.writing.keep = false
+            var pipe = ref c.pipe
+            if pipe is not null {
+                lock pipe.conn as s {
+                    s.resetKey(pipe.id)
+                }
+            }
+        }
+    }
 }
 
 // What a server counts while it serves, read by its requests.
@@ -900,6 +927,8 @@ public struct HttpServerRequest {
     shared checked HttpCell cell
     // 1, or 2 for a stream of HTTP/2.
     int major
+    // The connection is one of TLS.
+    bool secured
     // Where the path and the query lie in the block; the path decoded, when it had escapes.
     nint pathStart
     nint pathEnd
@@ -961,9 +990,56 @@ public struct HttpServerRequest {
         return null
     }
 
-    // The host the request is for, with its port when it has one, as written.
-    public read byte[] host(read this) from this {
-        return this.reading.host()
+    // The host the request is for, with its port when it has one, as written (`shop.example:8080`):
+    // that of the target when it is a whole URL, of `:authority` over HTTP/2, else of `Host`; empty
+    // for HTTP/1.0 without one. Checked as the head is read, so it is ASCII (choice 3648).
+    public read string host(read this) from this {
+        return httpText(this.reading.host())
+    }
+
+    // `https` over TLS, else `http`.
+    public read string scheme(read this) {
+        return this.secured ? "https" : "http"
+    }
+
+    // The type of the body as its `content-type` says it, parameters included; `null` with none, or
+    // one that is not UTF-8.
+    public read string? contentType(read this) from this {
+        var value = this.reading.header("content-type")
+        if value is null {
+            return null
+        }
+        var text = httpText(value)
+        if text.length() == 0 && value.length() > 0 {
+            return null
+        }
+        return text
+    }
+
+    // The length of the body as its `content-length` says it; `null` with none, as for a body in
+    // chunks.
+    public long? contentLength(read this) {
+        if this.reading.header("content-length") is null {
+            return null
+        }
+        return this.reading.bodyLength
+    }
+
+    // Whether the request's `Accept` takes `mediaType` (`application/json`): with no `Accept`,
+    // every type; else the range that names it most nearly decides (`type/sub`, then `type/*`, then
+    // `*/*`), and a weight of 0 refuses it. Parameters of a range other than `q` are not looked at
+    // (choice 3651).
+    public bool accepts(read this, read string mediaType) {
+        return httpAccepts(this.reading, mediaType)
+    }
+
+    // The items of the lists of every header named `name` (`accept-language`, `accept-encoding`),
+    // in the order written, each with its weight in thousandths (choice 3651); an item whose weight
+    // does not read is left out. Nothing is sorted or kept: lent from the request.
+    public yield HttpWeighed weighed(read this, read string name) from this {
+        for item in httpWeighed(this.reading, name) {
+            yield item
+        }
     }
 
     // 2 for HTTP/2, 1 for HTTP/1.x (choice 3511).

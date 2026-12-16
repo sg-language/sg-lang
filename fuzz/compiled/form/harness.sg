@@ -88,12 +88,48 @@ struct Given : IStream {
     }
 }
 
+// What the framework adds to the context (choices 3648 to 3652), read from any head: the trace is
+// 32 hex digits in small letters and not all zero; each weighed item is not empty, its weight 0 to
+// 1000.
+void lookAtContext(read HttpContext ctx) {
+    var trace = $"{ctx.traceId}".toString()
+    if trace.length() != 32 || trace == "00000000000000000000000000000000" {
+        panic($"a trace `{trace}`")
+    }
+    for c in trace.asBytes() {
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+            panic($"a trace `{trace}`")
+        }
+    }
+    _ = ctx.request.host().length()
+    _ = ctx.request.scheme()
+    _ = ctx.request.contentType()
+    _ = ctx.request.contentLength()
+    _ = ctx.request.accepts("application/json")
+    _ = ctx.request.accepts("text/html")
+    for name in (List<string> { "accept", "accept-language", "accept-encoding" }) {
+        for item in ctx.request.weighed(name) {
+            if item.value.length() == 0 || item.weight < 0 || item.weight > 1000 {
+                panic($"an item `{item.value}` of weight {item.weight}")
+            }
+        }
+    }
+}
+
 struct Forms : IHttpApplication {
     HttpFormOptions options
     int reading
     long body
 
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        lookAtContext(ctx)
+        if ctx.request.path() == "/abort" {
+            ctx.abort()
+            if await ctx.response.respondAsync(200, "text/plain", "x".asBytes()) is Ok {
+                panic("an answer after `abort()`")
+            }
+            return Ok()
+        }
         ctx.request.setMaxBodyBytes(this.body)
         if ctx.request.path() == "/form" {
             if await ctx.request.receiveFormAsync(this.options) is Ok(true) {

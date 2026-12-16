@@ -424,14 +424,25 @@ and writes the answer at once; a program does not make one, the server gives it.
 | `HttpServerCounters server` | What the server counts, as [`HttpServer`](#httpserver) gives it: an application answers its own `/stats` with it |
 | `CancellationToken aborted` | Cancelled when the request is not to be served any longer: its client went, a limit closed the connection, or the server stopped and its time ran out |
 | `CancellationToken stopping` | Cancelled when the server begins to stop: an answer that goes on for as long as its client stays ends then |
+| `TraceId traceId` | The [trace](#traceid) of the request: the client's `traceparent` when it is in the form of version `00`, else a new one |
+
+| Signature | What it does |
+|---|---|
+| `void abort(ref this)` | Cuts the connection on purpose, for a client that sends what the program will not read on: `aborted` is cancelled, nothing more is read or sent, and the request is not answered; an answer begun is cut. Over HTTP/1.1 the connection closes once the application returns; over HTTP/2 its stream alone is reset at once, with `INTERNAL_ERROR`. Not counted in `abortedRequests()` |
 
 ## `HttpServerRequest`
 
-As [`HttpRequest`](#httprequest): `method()`, `target()`, `host()`, `minorVersion()`, `header(name)`,
+As [`HttpRequest`](#httprequest): `method()`, `target()`, `minorVersion()`, `header(name)`,
 `headerCount()`, `headerName(i)`, `headerValue(i)`, `hasBody()`, read where they lie; and:
 
 | Signature | What it does |
 |---|---|
+| `read string host(read this)` | The host the request is for, with its port when it has one, as written: that of the target when it is a whole URL, of `:authority` over HTTP/2, else of `Host`; empty for HTTP/1.0 without one |
+| `read string scheme(read this)` | `https` over TLS, else `http` |
+| `read string? contentType(read this)` | The type of the body as its `content-type` says it, parameters included; `null` with none |
+| `long? contentLength(read this)` | The length of the body as its `content-length` says it; `null` with none, as for a body in chunks |
+| `bool accepts(read this, read string mediaType)` | Whether the request's `Accept` takes `mediaType`: with no `Accept`, every type; else the range that names it most nearly decides (`type/sub`, then `type/*`, then `*/*`), and a weight of 0 refuses it. Parameters of a range other than `q` are not looked at |
+| `yield HttpWeighed weighed(read this, read string name)` | The items of the lists of every header named `name` (`accept-language`), in the order written, each with its [weight](#httpweighed); an item whose weight does not read is left out. Nothing is sorted or kept |
 | `int majorVersion(read this)` | 2 for a stream of [HTTP/2](#http2), 1 otherwise; `minorVersion()` is 0 over HTTP/2 |
 | `read string path(read this)` | The path, its escapes decoded but `%2F`, which stays, so that a decoded `/` never makes two segments of one; as written when it decodes to what is not UTF-8; `/` for a whole URL with no path, empty for `*` |
 | `string? query(read this, read string name)` | The value of the first `name=value` of the query with that name, both decoded, `+` a space; `null` when there is none |
@@ -441,6 +452,43 @@ As [`HttpRequest`](#httprequest): `method()`, `target()`, `host()`, `minorVersio
 | `async Result<bool, IoError> receiveFormAsync(ref this, HttpFormOptions options = HttpFormOptions {})` | Reads the body as a form of `application/x-www-form-urlencoded`, as a stream into a block of the form's own, `maxTextBytes` at most, and decodes it there: `true` when it is read; `false` when it was answered 415 (another type, or a charset other than UTF-8), 413 (past the body's limit or one of `options`) or 400 (a name or a value that is not UTF-8, or chunks that break HTTP), or the client went or a rate ran out, each of which closes the connection and cancels `ctx.aborted`. A request without a body or a type has an empty form; a type it gives must be a form's without a body too. A panic once a part of the body was read as a stream |
 | `HttpForm form(read this)` | The form `receiveFormAsync` read, lent from the request; a panic before |
 | `HttpMultipartReader multipartReader(ref this, HttpFormOptions options = HttpFormOptions {})` | The body as `multipart/form-data`, a stream of parts lent from the request; a panic once the body was read as a form |
+
+```sg
+struct Negotiating : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var languages = ""
+        for item in ctx.request.weighed("accept-language") {
+            languages.write($"{item.value}={item.weight} ")
+        }
+        var json = ctx.request.accepts("application/json")
+        print($"{ctx.request.scheme()}://{ctx.request.host()} json {json} {languages}trace {ctx.traceId}")
+        return await ctx.response.respondAsync(200, "text/plain", "seen".asBytes())
+    }
+}
+
+async Result<void, IoError> ask(int port, CancellationSource stop) {
+    var client = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await client.writeBytesAsync("GET / HTTP/1.1\r\nHost: shop.example\r\nAccept: text/*, application/json;q=0\r\nAccept-Language: tr, en;q=0.5\r\ntraceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\r\nConnection: close\r\n\r\n".asBytes())
+    var buffer = byte[4096](0)
+    while try await client.readBytesAsync(ref buffer[..]) > 0 {
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Negotiating {}, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = ask(server.ports()[0], stop)
+    try await server.runAsync(token)
+    try await client
+    return Ok()
+}
+```
+
+It prints `http://shop.example json false tr=1000 en=500 trace 4bf92f3577b34da6a3ce929d0e0e4736`.
 
 A body comes as the client sends it, through a buffer of the program's, so a body of any size takes no more memory
 than the buffer; the block of the connection is not grown for it. Its reads are held to `minBodyRate` and to no time
@@ -564,6 +612,23 @@ async Result<void, IoError> main() {
 ```text
 true
 ```
+
+## `TraceId`
+
+`public struct TraceId : ICopyable, IEquatable, IHashable, IFormattable`: the identifier of W3C's trace context,
+sixteen bytes, written as 32 hex digits in small letters (`4bf92f3577b34da6a3ce929d0e0e4736`), never all zero. The
+server gives each request one, `ctx.traceId`: that of the client's `traceparent` when the request has exactly one
+and it is in the form of version `00` (55 bytes, small letters, neither identifier all zero), as .NET and
+OpenTelemetry take it from any client; else a new one, from a fast generator, since it decides nothing.
+
+## `HttpWeighed`
+
+An item of a list of RFC 9110 with its weight, as [`weighed`](#httpserverrequest) gives it, lent from the request:
+
+| Field | What it is |
+|---|---|
+| `read string value` | The item as written, without its parameters (`gzip`, `text/html`, `tr-TR`) |
+| `int weight` | Its `q` in thousandths, 0 to 1000; 1000 when it has none |
 
 ## `HttpBodyReader`
 

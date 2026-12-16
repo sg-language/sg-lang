@@ -400,6 +400,8 @@ struct Http2Connection {
     // The streams opened since the shared state was last looked at, whose tasks are to start.
     List<uint> opened
     List<CancellationToken> openedTokens
+    // Seeds the generators of the streams' traces, so that a stream asks the system for none.
+    Random random
 
     Http2Connection create(read HttpOptions options) {
         var now = Instant.now()
@@ -407,7 +409,8 @@ struct Http2Connection {
             options = options, limits = options.http2, decoder = HpackDecoder.create(), fields = HpackFields.create(), peer = Http2Peer {}, sendWindow = 65535,
             receiveWindow = options.http2.connectionWindow, lastStream = 0, settingsAcked = false, gathering = 0, gathered = List<byte>(), gatheredEnded = false, control = List<byte>(),
             goAway = 0, goAwayLast = 0, goAwaySent = null, closing = false, failed = false, abusive = false, idleSince = now, calmSince = now, resets = 0, answeredBefore = 0,
-            idleFrames = 0, requests = 0, opened = List<uint>(), openedTokens = List<CancellationToken>()
+            idleFrames = 0, requests = 0, opened = List<uint>(), openedTokens = List<CancellationToken>(),
+            random = Random.fromSystem()
         }
     }
 
@@ -1048,7 +1051,8 @@ async bool http2Run<A>(shared HttpServerCore<A> core, ref HttpStream stream, ref
                 var agreed => secured = agreed.clone()
             }
             var number = HttpConnectionInfo { number = info.number, name = info.name.clone(), remoteAt = info.remoteAt, localAt = info.localAt, secured = secured }
-            tasks.add(http2Stream(share core, share state, conn.opened[i], number, conn.openedTokens[i].clone()))
+            var seed = (long)(conn.random.nextUlong() >> 1)
+            tasks.add(http2Stream(share core, share state, conn.opened[i], number, conn.openedTokens[i].clone(), seed))
         }
         conn.opened.clear()
         conn.openedTokens.clear()
@@ -1100,11 +1104,12 @@ async bool http2Send(ref HttpStream stream, read byte[] bytes, read HttpOptions 
 // The request is served in a group of its own, so that a panic of the application, which ends
 // that task alone, comes back here; the connection is then told the task ended, and answers 500
 // for an answer not begun or resets the stream for one begun.
-async void http2Stream<A>(shared HttpServerCore<A> core, shared locked Http2Shared state, uint id, HttpConnectionInfo info, CancellationToken reset) where A : IHttpApplication {
+// `seed` seeds the generator of the identifier of its trace.
+async void http2Stream<A>(shared HttpServerCore<A> core, shared locked Http2Shared state, uint id, HttpConnectionInfo info, CancellationToken reset, long seed) where A : IHttpApplication {
     var pipe = Http2Pipe { conn = share state, id = id }
     var aborted = CancellationSource.linked(reset)
     var serving = TaskGroup()
-    serving.add(httpServe(share core, HttpStream { inner = new pipe }, info, aborted, true))
+    serving.add(httpServe(share core, HttpStream { inner = new pipe }, info, aborted, Http2Pipe { conn = share state, id = id }, Random.fromSeed(seed)))
     _ = await serving.whenAll(CancellationToken.None)
     lock state as s {
         s.taskEnded(id)

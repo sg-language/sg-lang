@@ -1,0 +1,28 @@
+http host `shop.example:8080` type `application/json; charset=utf-8` length 2 body true
+http host `other.example` type `none` length none body true
+http host `` type `none` length 0 body false
+traces:
+  sampled: kept
+  not sampled: kept
+  none: new
+  in capitals: new
+  version 01: new
+  more after it: new
+  trace all zero: new
+  parent all zero: new
+  two of them: new
+  two requests of one connection: 2 identifiers, the same false
+accepts:
+  none: application/json true; text/html true; text/plain true; image/png true; 
+  text/* but html: application/json false; text/html true; text/plain false; image/png false; 
+  any but json: application/json false; text/html true; text/plain true; image/png true; 
+  a weight that does not read: application/json false; text/html false; text/plain false; image/png true; 
+weighed:
+  [tr-TR 1000][tr 900][en 250][x-"a,b" 1][fr 0]
+  none: ``
+abort:
+  before an answer: (closed, nothing sent)
+  an answer begun: HTTP/1.1 200 OK | content-type: text/plain | transfer-encoding: chunked |  | 4 | half | 
+  counted: aborted 0
+stopped
+<time> ERROR after abort: aborted true, answer refused

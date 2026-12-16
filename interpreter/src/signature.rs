@@ -89,16 +89,20 @@ pub fn open_call(text: &str, at: usize) -> Option<(Span, usize)> {
             }
             depth == 0
         })?;
-        let name = tokens.get(opened.checked_sub(1)?)?;
-        return match &name.tok {
-            Tok::Ident(_) if tokens[paren].tok == Tok::LParen && name.span.end == tokens[opened].span.start => Some((name.span, commas)),
-            _ => None,
-        };
+        let at = opened.checked_sub(1)?;
+        let name = tokens.get(at)?;
+        return (named(&tokens, at) && tokens[paren].tok == Tok::LParen && name.span.end == tokens[opened].span.start).then_some((name.span, commas));
     }
     let name = tokens.get(before)?;
-    match &name.tok {
-        Tok::Ident(_) if tokens[paren].tok == Tok::LParen && name.span.end == tokens[paren].span.start => Some((name.span, commas)),
-        _ => None,
+    (named(&tokens, before) && tokens[paren].tok == Tok::LParen && name.span.end == tokens[paren].span.start).then_some((name.span, commas))
+}
+
+/// Whether the token at `at` is the name of what is called: a name, or a word of the language
+/// after a dot, the name of a method there (choice 3647), `app.use(`.
+fn named(tokens: &[lexer::Token], at: usize) -> bool {
+    match &tokens[at].tok {
+        Tok::Ident(_) => true,
+        word => word.is_word() && at.checked_sub(1).is_some_and(|dot| tokens[dot].tok == Tok::Dot),
     }
 }
 

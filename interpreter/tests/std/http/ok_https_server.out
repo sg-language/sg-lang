@@ -1,11 +1,11 @@
 no certificate: invalid input
-HttpClient over HTTPS: over Tls13, protocol h2, name none
-by name, not allowed: HTTP/1.1 200 OK, plain: over Tls13, protocol http/1.1, name server.example.com
+HttpClient over HTTPS: https over Tls13, protocol h2, name none
+by name, not allowed: HTTP/1.1 200 OK, plain: https over Tls13, protocol http/1.1, name server.example.com
 by name, allowed: HTTP/1.1 200 OK, gzip
 over HTTP: HTTP/1.1 200 OK, gzip
 over HTTP, allowed: HTTP/1.1 200 OK, gzip
 h2 alone: taken, protocol h2
 HTTP to the port of HTTPS: the alert UnexpectedMessage
-after it: HTTP/1.1 200 OK, plain: over Tls13, protocol http/1.1, name server.example.com
+after it: HTTP/1.1 200 OK, plain: https over Tls13, protocol http/1.1, name server.example.com
 behind a balancer: 203.0.113.7:40000
 stopped

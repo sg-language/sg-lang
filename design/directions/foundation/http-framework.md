@@ -7,7 +7,9 @@ proposals were decided before, on 8 December 2026, each marked where it stands: 
 and 21, choices 3092 and 3093), the names of settings in the environment (proposal 23, choice 3101), a `test` block
 that awaits (proposal 32, choice 3097), `HttpError` open (proposal 19, choice 3148) and a setting left unset
 (proposal 23, choice 3155). Forms and files (proposal 8) were built on 13 December 2026, before the rest ([choices
-3438 to 3443](../../decisions/2026-12-13.md#the-forms-and-the-parts)). [The inventory of ASP.NET
+3438 to 3443](../../decisions/2026-12-13.md#the-forms-and-the-parts)); what the framework adds to the server's
+context, `traceId`, `abort()` and the parts of the request of proposals 6 and 34, on 16 December 2026, before the
+rest of the first slice ([choices 3648 to 3653](../../decisions/2026-12-16.md#the-context-of-a-request-built)). [The inventory of ASP.NET
 Core](aspnetcore-inventory.md) added proposals 34 to 39 (choices 3586, 3593, 3595, 3596 and 3601, [the
 record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)), each in its section. Gone over, the page was
 brought to the server as built (3618 to 3621), its measurements left to those of the modules (3622), what leans on
@@ -201,9 +203,11 @@ server, which `TestServer` does not.
    }
    ```
 
-   `ctx.aborted`, `ctx.stopping`, `ctx.traceId` and `ctx.endpoint` are `public readonly` fields of the whole
+   `ctx.aborted`, `ctx.stopping`, `ctx.traceId` and `ctx.endpoint` are `public` fields of the whole
    (proposals 12, 13, 16), so they too are lent beside a part that is lent `ref`, the token of the request
-   beside the reader of its body. The parts are types a program does not build, so it cannot put another in
+   beside the reader of its body. They are not `readonly`, which is given only when a value is built: the
+   connection's one context takes a new trace for each request; a program may set its own, as ASP.NET Core's
+   `TraceIdentifier` is set. The parts are types a program does not build, so it cannot put another in
    their place. A connection keeps one context
    and uses it again for each of its requests, so a request allocates none.
 
@@ -220,17 +224,20 @@ server, which `TestServer` does not.
    call of a table for each such wait, where a wait on the network costs far more. So an `IHttpApplication` is
    one interface, and a request that fits the block calls no table on its way.
 
-6. **The request,** read where it lies, each part found when it is first asked for:
+6. **The request,** read where it lies, each part found when it is first asked for. *Built on 16 December 2026
+   but `pathBase`, `query`'s second form and `cookie` ([choices 3648 and 3649](../../decisions/2026-12-16.md#the-context-of-a-request-built)):
+   `pathBase` comes with the link that takes the path off in front (part 8), with nothing to fill it before;
+   the query and cookies are slice 7.*
 
    | Signature | What it does |
    |---|---|
    | `read string method(read this)` | As `HttpRequest` gives it today |
    | `read string path(read this)` | The path, `%` escapes decoded but `%2F`, which stays, as ASP.NET Core keeps it, so that a decoded `/` never makes two segments of one; lent from the block, or from the context's own room when it had escapes |
-   | `read string pathBase(read this)` | The part of the path a link took off in front (a program served under `/shop`) |
+   | `read string pathBase(read this)` | The part of the path a link took off in front (a program served under `/shop`); with the link of part 8 |
    | `read string? query(read this, read string name)`, `queryAll(...)` | A value of the query, decoded; the first, or every one |
    | `read byte[]? header(read this, read string name)`, `headerCount`, `headerName`, `headerValue` | As today; the headers asked for most are found as the head is read ([part 5, proposal 19](http-server.md#what-the-application-is-given)) |
    | `read string? cookie(read this, read string name)` | A cookie of the request, the `cookie` header read when one is first asked for |
-   | `read string scheme(read this)`, `read string host(read this)` | `http` or `https`, and the host, as the connection says or as a link of forwarded headers (part 8) has set them from a proxy the program trusts |
+   | `read string scheme(read this)`, `read string host(read this)` | `http` or `https`, and the host, as the connection says or as a link of forwarded headers (part 8) has set them from a proxy the program trusts; the host that of the target when it is a whole URL, of `:authority` over HTTP/2, else of `Host`, empty for HTTP/1.0 without one |
    | `read string? contentType(read this)`, `long? contentLength(read this)`, `bool hasBody(read this)` | What the head says of the body |
 
    What is lent from the request lasts until its body is read, which may move the block, as a view of
@@ -341,18 +348,30 @@ server, which `TestServer` does not.
     waits on the second too and ends at once when the server stops, where its request would otherwise be cut at
     the end of the time to stop (`IHostApplicationLifetime.ApplicationStopping` in ASP.NET Core).
 
-13. **A trace for each request.** `ctx.traceId` is the identifier of W3C's trace context, sixteen bytes, made
-    for each request or taken from the client's `traceparent`, as
+13. **A trace for each request.** *Built on 16 December 2026 ([choices 3643 and
+    3650](../../decisions/2026-12-16.md#the-context-of-a-request-built)).* `ctx.traceId` is a `TraceId`, the
+    identifier of W3C's trace context, sixteen bytes written as 32 hex digits in small letters, made for each
+    request by a fast generator seeded from the system for each connection, or taken from the client's
+    `traceparent` when the request has exactly one in the form of version `00` (55 bytes, small letters, neither
+    identifier all zero), as
     [`observability.md`](observability.md) sets; it is in the log of the request and in every answer
     of an error ([proposal 20](#errors)), so that a client who reports an error gives the line of the log with it.
 
-34. **Small parts of the context.** *Choice 3595 ([the inventory](aspnetcore-inventory.md#the-context-of-a-request)).*
-    `ctx.abort()` cuts the connection on purpose, for a client that sends what the program will not read on;
+34. **Small parts of the context.** *Choice 3595 ([the inventory](aspnetcore-inventory.md#the-context-of-a-request));
+    `abort` and the reader of lists built on 16 December 2026 ([choices 3651 and
+    3652](../../decisions/2026-12-16.md#the-context-of-a-request-built)), `If-None-Match` left to the answers that
+    send an `ETag`.*
+    `ctx.abort()` cuts the connection on purpose, for a client that sends what the program will not read on:
+    over HTTP/1.1 the connection closes, with no answer or the answer begun cut, once the application returns;
+    over HTTP/2 its stream alone is reset at once, with `INTERNAL_ERROR`, as Kestrel's `Abort`;
     `ctx.response.deleteCookie(name, options)` sends the cookie with the path and the domain it was set with and
     a time in the past; and a reader of the lists of RFC 9110 and their weights reads `Accept`,
     `Accept-Encoding`, `Accept-Language` and `If-None-Match` where they lie
     (`ctx.request.accepts("application/json")`, `ctx.request.weighed("accept-encoding")`), which the answers of
-    errors (proposal 20), files and compression read already, as ASP.NET Core's typed headers.
+    errors (proposal 20), files and compression read already, as ASP.NET Core's typed headers. `accepts` takes
+    every type with no `Accept`, else lets the range that names the type most nearly decide (`type/sub`, then
+    `type/*`, then `*/*`), a weight of 0 refusing it; `weighed` gives the items in the order written, each with
+    its weight in thousandths, sorting and keeping nothing.
 
 ## The pipeline
 
@@ -824,7 +843,8 @@ a bottleneck too large to pass.*
 
 *Before the preview ([choices 3581 and 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice, as gone over on 16 December 2026 (choice 3633). Its first slice comes with slice 4 of [the server](http-server.md), the middleware of a connection and the PROXY protocol.*
 
-1. **The application and the context:** `AppHost` with its environment and its clock, `start` and `runAsync`,
+1. **The application and the context:** *The context's part built on 16 December 2026, before the rest (choices
+   3635 and 3648 to 3653).* `AppHost` with its environment and its clock, `start` and `runAsync`,
    `HttpApp`, the framework's fields of the server's context (choice 3621), the parts of the request the server
    does not give yet, the two tokens as built, the trace, `abort`, the reader of lists and their weights; until
    part 7 builds routing, an app ends its pipeline in one `IEndpoint` of its own. The server of the trials on it.
