@@ -12,7 +12,7 @@ library: ../docs/library/tasks.md#taskr
 | Form | What it is |
 |---|---|
 | `await f(x)` | runs the async function `f` as part of this task, and gives what it returns |
-| `await attempt(i)` | calls a `read async Func` parameter: a lambda or a function lent to the call, which may wait |
+| `await attempt(i)` | calls a `read Func<..., async R>` parameter: a lambda or a function lent to the call, which may wait |
 | `await t` | waits for the task `t` and takes it |
 | `_ = await t` | waits, and drops what it gave on purpose |
 | `try await t` | waits, and passes an error on |
@@ -31,7 +31,7 @@ async waits with `t.wait()` instead.
 
 `await f(x)` runs `f` as part of the task that awaits it, with no task of its own, so `f` may borrow:
 `await total(numbers)`. `await t` takes the task kept in `t`, which cannot be awaited again. What it
-gives is used, or dropped with `_ =`; a `Task<void>` gives nothing to drop. A `read async Func` parameter is
+gives is used, or dropped with `_ =`; a `Task<void>` gives nothing to drop. A `read Func<..., async R>` parameter is
 called only this way, `await attempt(i)`: what it was lent ends with the call, so no task of it is kept.
 
 `await` is an expression. It may stand in an argument, an operand, the condition of an `if` or a `while`,

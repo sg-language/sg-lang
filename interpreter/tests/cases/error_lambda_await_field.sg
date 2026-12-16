@@ -1,7 +1,7 @@
-// A field keeps an `async Func` value, which holds a named function: a lambda is lent to a call
+// A field keeps an async function value, which holds a named function: a lambda is lent to a call
 // (choices 3039, 3604).
 struct Holder {
-    async Func<int, int> f
+    Func<int, async int> f
 }
 
 void main() {

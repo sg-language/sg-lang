@@ -17,8 +17,10 @@ learn: ../docs/learn/book/04-functions.md#functions-as-values
 | `Func<int, bool> keep = isEven`, `count(xs, isEven)` | the name of a function at the top level, as a value |
 | `count(xs, x => x > limit)`, `fold(xs, 0, (a, b) => a + b)` | a lambda, written where a `read Func<...>` parameter takes it |
 | `int count(read List<int> xs, read Func<read int, bool> keep)` | a parameter lent a function for the call: a lambda or a named one |
-| `async int retry(int times, read async Func<int, int?> attempt)` | a parameter of an async function lent one that may wait, called as `await attempt(i)` |
-| `async Func<int, int> step = twice`, `await step(4)` | a function kept as a value that may wait, awaited where it is called |
+| `async int retry(int times, read Func<int, async int?> attempt)` | a parameter of an async function lent one that may wait, called as `await attempt(i)` |
+| `Func<int, async int> step = twice`, `await step(4)` | a function kept as a value that may wait, awaited where it is called |
+| `Func<int, async int> pick(bool fast)` | a function that gives one that may wait |
+| `async Func<int, async int> pickLater()` | an async function that waits, then gives one that may wait |
 | `keep(4)`, `rule.check(x)` | a call through the variable or the field that holds it |
 | `List<Func<int, int>>`, `Func<read string, void>?` | kept in a collection, or missing |
 | `Task.run(work, 1000)` | a task that runs the function it holds |
@@ -38,7 +40,7 @@ default values of the function it holds. What it returns is a value, not a borro
 
 Only a function at the top level is a value. A method, a function of the language (`print`) and `main` are not;
 nor is a generic function, which is many functions, one for each list of types; nor an iterator function, which
-is called at the head of a `for`. An `async` function is held by an `async Func<...>`, below. A function of C is a
+is called at the head of a `for`. An `async` function is held by a `Func<..., async R>`, below. A function of C is a
 [`CFunc`](cfunc.md), a type of its own. A `Func` holds no hidden state, and is not compared with `==` and not
 written as text.
 
@@ -49,27 +51,28 @@ call where the `Func` returns nothing, `o => total += o.amount`) or a block that
 variables around it, and `this`, for as long as the call runs: a variable it only reads is lent to the call as
 `read`, one it changes as `ref`, as if it were one more argument, so nothing else changes them meanwhile and the
 lambda moves none of them out. `return` and `try` leave the lambda, `break` and `continue` only a loop of its
-own, and it does not `await` (one given to a `read async Func` may, below). A named function goes to such a
+own, and it does not `await` (one given to a `read Func<..., async R>` may, below). A named function goes to such a
 parameter by its name, `count(xs, isOdd)`; a `Func` in a variable goes by its name too, `count(xs, f)`, and is
 lent. The function given one calls it, or gives it on as it is to another `read Func` parameter, and does
 nothing else with it, since it cannot tell a lambda from a named function.
 
-A `read async Func<...>` is a parameter of an async function, and nothing else: a function lent to the call that
-may wait. The function awaits it where it calls it, `await attempt(i)`, or gives it on as it is to another
-`read async Func`; it is given a lambda that awaits, a named async function, or a named function that does not
+`async` in front of what a `Func` gives, `Func<int, async int>`, makes it a function that may wait, as `async int
+count()` is written. A `read Func<int, async int>` is a parameter of an async function, and nothing else: a function
+lent to the call that may wait. The function awaits it where it calls it, `await attempt(i)`, or gives it on as it
+is to another such parameter; it is given a lambda that awaits, a named async function, or a named function that does not
 wait, by its name. A method of an interface takes none.
 
-An `async Func<...>`, without `read`, is a value that holds a named function at the top level, an async one or
+A `Func<..., async R>`, without `read`, is a value that holds a named function at the top level, an async one or
 one that does not wait, which awaited is called and has ended by then: kept, copied, put in a field, a list or a
 map and given to another task as a `Func` is, and awaited where it is called, `await step(x)`, or
-`await this.step(x)` through a field. It is lent on to a `read async Func` parameter by its name,
+`await this.step(x)` through a field. It is lent on to a `read Func<..., async R>` parameter by its name,
 `await retry(3, step)`. A call through it without `await` is refused, since a task is started from a function
 named where the call is written; a function that awaits the value is started instead. An async function may
-await itself through one. A `Func` does not hold an async function, and `Task.run` does not start one. As the
-type a function returns, it is named by an alias, `alias Handler = async Func<int, int>`, then
-`Handler pick(bool fast)`: `async` in front of a function makes the function async, so
-`async Func<int, int> pick(bool fast)` is an async function that returns a `Func<int, int>`, and an async function
-that returns an `async Func` is written `async async Func<int, int> pick(bool fast)`.
+await itself through one. A `Func` does not hold an async function, and `Task.run` does not start one. A function
+gives one as it gives any value, `Func<int, async int> pick(bool fast)`. `async` in front of a function makes the
+function async, and the word inside the `Func` is the value's own: `async Func<int, async int> pick(int id)` waits and
+gives a function that may wait, `async Func<int, int> pick(int id)` waits and gives one that does not. `async` in
+front of the type, `async Func<int, int> step`, is refused, and so is `async` in front of any other type.
 
 Compiled, a call given a lambda runs a copy of the function it calls, made for that call: the copy calls the
 lambda's body by its name, and the body reaches the variables around it by their addresses, kept on the stack,
@@ -77,7 +80,7 @@ or by a copy of a number it only reads that nothing changes while the call runs.
 through a pointer, and the C compiler puts the body in its place, so the loop runs as the one written by hand. A
 call through an interface or through a `Func` is not given a lambda, since the function it runs is found only
 when the program runs. A lambda that waits is an async function of its own, whose frame lies in the frame of the
-copy that awaits it. An `async Func` value is one pointer to a record the compiler writes once for each function
+copy that awaits it. An async function value is one pointer to a record the compiler writes once for each function
 taken as one, in the read-only data: the size and the alignment of its frame, what starts it, what runs it, and
 its name. Its frame lies on a stack the task keeps, in a room the awaiting function takes once for all such calls,
 so after the first calls of a task an `await` through a value allocates nothing. The frame of a function that does
@@ -85,7 +88,7 @@ not wait holds only what it gives: it is called as it starts. A value lent on ru
 given to for every value of its type, which awaits through the record.
 
 The checker follows the calls through a `Func` as it follows calls by name: in a `lock` block, a call through
-one is refused when it could be a function that waits. An `await` through an `async Func` could be any function
+one is refused when it could be a function that waits. An `await` through a `Func<..., async R>` could be any function
 taken as one, async or not, with as many parameters and the same return type. `Task.run` takes a `Func` where it takes
 the name of a function.
 
@@ -232,7 +235,7 @@ string shout(string name) {
 
 struct Command {
     string name
-    async Func<string, string> run
+    Func<string, async string> run
 }
 
 async void main() {
@@ -592,11 +595,11 @@ async void main() {
 
 ```text
 error: `later` is async, and a `Func<...>` holds a function that does not wait
-  a function that may wait is awaited where it is called, through an `async Func<...>`
+  a function that may wait is awaited where it is called, through a `Func<..., async R>`
   --> example.sg:6:24
  6 |     Func<int, int> f = later
    |                        ^^^^^
-  hint: `async Func<int, int>`, then `await f(...)`
+  hint: `Func<int, async int>`, then `await f(...)`
 ```
 
 ### An async function returned as a `Func`
@@ -625,12 +628,12 @@ async void main() {
 
 ```text
 error: `later` is async, and a `Func<...>` holds a function that does not wait
-  a function that may wait is awaited where it is called, through an `async Func<...>`
+  a function that may wait is awaited where it is called, through a `Func<..., async R>`
   the `async` in front of `pick` makes it an async function, which returns a `Func<int, int>`
   --> example.sg:13:12
  13 |     return later
     |            ^^^^^
-  hint: a function that does not wait returns an `async Func<int, int>` through an alias: `alias Handler = async Func<int, int>`, then `Handler pick(...)`; an async one writes `async async Func<int, int> pick(...)`
+  hint: an async function kept as a value is a `Func<int, async int>`: `async Func<int, async int> pick(...)`, or `Func<int, async int> pick(...)` for a function that does not wait
 ```
 
 ### An async function value called without `await`
@@ -641,19 +644,19 @@ async int later(int x) {
 }
 
 async void main() {
-    async Func<int, int> f = later
+    Func<int, async int> f = later
     var task = f(1)
     print(await task)
 }
 ```
 
 ```text
-error: `f` is an `async Func`, which is awaited where it is called
+error: `f` holds an async function, which is awaited where it is called
   a task is started from a function named where the call is written; the frame of the function behind a value is known only while the program runs
   --> example.sg:7:16
  7 |     var task = f(1)
    |                ^^^^
-  hint: `await f(1)` runs it here; to keep a task of it, start a function that awaits it: `async int runAwaited(async Func<int, int> f, int arg) { return await f(arg) }`, then `var task = runAwaited(f, 1)`
+  hint: `await f(1)` runs it here; to keep a task of it, start a function that awaits it: `async int runAwaited(Func<int, async int> f, int arg) { return await f(arg) }`, then `var task = runAwaited(f, 1)`
 ```
 
 ### A call that could wait, in a `lock` block

@@ -2025,7 +2025,7 @@ The parameters and their types come from the `Func`. The lambda reaches the vari
 arguments of the call: what it reads is lent as `read`, what it changes as `ref`, checked against the call's other
 arguments, and none is moved out. It is written only as an argument: not in a variable, a field or a list, not
 returned, not given to a `Func` the function may keep or to `Task.run`. `return` and `try` leave the lambda;
-`break` and `continue` work only in a loop of its own; it does not `await`, unless it is given to a `read async Func`
+`break` and `continue` work only in a loop of its own; it does not `await`, unless it is given to a `read Func<..., async R>`
 parameter of an async function, which awaits it where it calls it (`await attempt(i)`). The function given one only
 calls it or gives it on, as it is, to another `read Func` parameter. A call through an interface or a `Func` is not
 given one.

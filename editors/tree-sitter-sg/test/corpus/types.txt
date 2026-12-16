@@ -836,13 +836,13 @@ An async function kept as a value
 ================================================================================
 
 struct Endpoint {
-    async Func<string, int> handler
-    async Func<int, int>? fallback
+    Func<string, async int> handler
+    Func<int, async int>? fallback
 }
 
 void main() {
-    async Func<int, int> h = twice
-    async Func<int, int>[2] pair = pair
+    Func<int, async int> h = twice
+    Func<int, async int>[2] pair = pair
 }
 
 --------------------------------------------------------------------------------
@@ -852,21 +852,21 @@ void main() {
     name: (type_identifier)
     body: (field_declaration_list
       (field_declaration
-        type: (async_type
+        type: (generic_type
+          type: (type_identifier)
+          type_arguments: (type_arguments
+            (primitive_type)
+            (async_type
+              type: (primitive_type))))
+        name: (field_identifier))
+      (field_declaration
+        type: (nullable_type
           type: (generic_type
             type: (type_identifier)
             type_arguments: (type_arguments
               (primitive_type)
-              (primitive_type))))
-        name: (field_identifier))
-      (field_declaration
-        type: (async_type
-          type: (nullable_type
-            type: (generic_type
-              type: (type_identifier)
-              type_arguments: (type_arguments
-                (primitive_type)
-                (primitive_type)))))
+              (async_type
+                type: (primitive_type)))))
         name: (field_identifier))))
   (function_declaration
     return_type: (primitive_type)
@@ -874,23 +874,23 @@ void main() {
     parameters: (parameter_list)
     body: (block
       (variable_declaration
-        type: (async_type
-          type: (generic_type
-            type: (type_identifier)
-            type_arguments: (type_arguments
-              (primitive_type)
-              (primitive_type))))
+        type: (generic_type
+          type: (type_identifier)
+          type_arguments: (type_arguments
+            (primitive_type)
+            (async_type
+              type: (primitive_type))))
         name: (identifier)
         value: (identifier))
       (variable_declaration
-        type: (async_type
-          type: (array_type
-            element: (generic_type
-              type: (type_identifier)
-              type_arguments: (type_arguments
-                (primitive_type)
-                (primitive_type)))
-            length: (integer_literal)))
+        type: (array_type
+          element: (generic_type
+            type: (type_identifier)
+            type_arguments: (type_arguments
+              (primitive_type)
+              (async_type
+                type: (primitive_type))))
+          length: (integer_literal))
         name: (identifier)
         value: (identifier)))))
 
@@ -898,10 +898,16 @@ void main() {
 A function lent to an async function that may wait
 ================================================================================
 
-async int retry(int times, read async Func<int, int?> attempt) {
+async int retry(int times, read Func<int, async int?> attempt) {
 }
 
 async Func<int, int> make() {
+}
+
+Func<int, async int> pick(bool fast) {
+}
+
+async Func<int, async int> pickLater() {
 }
 
 --------------------------------------------------------------------------------
@@ -916,12 +922,12 @@ async Func<int, int> make() {
         name: (identifier))
       (parameter
         type: (reference_type
-          type: (async_type
-            type: (generic_type
-              type: (type_identifier)
-              type_arguments: (type_arguments
-                (primitive_type)
-                (nullable_type
+          type: (generic_type
+            type: (type_identifier)
+            type_arguments: (type_arguments
+              (primitive_type)
+              (async_type
+                type: (nullable_type
                   type: (primitive_type))))))
         name: (identifier)))
     body: (block))
@@ -931,6 +937,29 @@ async Func<int, int> make() {
       type_arguments: (type_arguments
         (primitive_type)
         (primitive_type)))
+    name: (identifier)
+    parameters: (parameter_list)
+    body: (block))
+  (function_declaration
+    return_type: (generic_type
+      type: (type_identifier)
+      type_arguments: (type_arguments
+        (primitive_type)
+        (async_type
+          type: (primitive_type))))
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter
+        type: (primitive_type)
+        name: (identifier)))
+    body: (block))
+  (function_declaration
+    return_type: (generic_type
+      type: (type_identifier)
+      type_arguments: (type_arguments
+        (primitive_type)
+        (async_type
+          type: (primitive_type))))
     name: (identifier)
     parameters: (parameter_list)
     body: (block)))

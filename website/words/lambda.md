@@ -1,7 +1,7 @@
 ---
 name: x => ...
 kind: sign
-summary: A lambda: a function written where a call gives it to a read Func parameter, which reaches the variables around it while the call runs, and may wait when given to a read async Func.
+summary: A lambda: a function written where a call gives it to a read Func parameter, which reaches the variables around it while the call runs, and may wait when given to a read Func whose result is async.
 see: Func, read, ref, return, f<T>, yield, lock, List, await, async
 learn: ../docs/learn/book/04-functions.md#lambdas
 ---
@@ -15,7 +15,7 @@ learn: ../docs/learn/book/04-functions.md#lambdas
 | `x => { ... return ... }` | a block, which returns on every path where the `Func` returns a value |
 | `o => total += o.amount`, `x => list.add(x)` | an assignment or a call, where the `Func` returns nothing |
 | `void each(read List<int> xs, read Func<read int, void> does)` | the parameter that takes one: a `read Func<...>` |
-| `async int retry(int times, read async Func<int, int?> attempt)` | the parameter of an async function that takes one that may wait, called as `await attempt(i)` |
+| `async int retry(int times, read Func<int, async int?> attempt)` | the parameter of an async function that takes one that may wait, called as `await attempt(i)` |
 
 ## What it means
 
@@ -37,10 +37,10 @@ written in a lambda reaches the parameters of the one around it.
 only in a loop of the lambda's own: nothing inside a lambda leaves the code around it.
 
 A lambda given to a `read Func` does not `await`: the function it is given to calls it as a function that does
-not wait. One given to a `read async Func` parameter of an async function may: the function awaits it where it
+not wait. One given to a `read Func<..., async R>` parameter of an async function may: the function awaits it where it
 calls it, `await attempt(i)`, and it waits there as the function would, for a delay, a channel, a lock or a task.
 Such a parameter takes a named async function too, or a named function that does not wait, by its name, and is
-only awaited or given on as it is to another `read async Func`.
+only awaited or given on as it is to another `read Func<..., async R>`.
 
 A named function goes to the same parameter by its name, `countIf(xs, isOdd)`. The function given either
 calls it, or gives it on as it is to another `read Func` parameter, and does nothing else with it.
@@ -231,7 +231,7 @@ async int? fetchPort(int i) {
     return null
 }
 
-async int retry(int times, read async Func<int, int?> attempt) {
+async int retry(int times, read Func<int, async int?> attempt) {
     for i in 0..times {
         var got = await attempt(i)
         if got is not null {
@@ -334,7 +334,7 @@ error: this lambda does not wait: `await` is not written in it
   --> example.sg:9:14
  9 |     each(xs, x => {
    |              ^^^^^^
-  hint: a lambda that waits is given to a `read async Func<...>` parameter of an async function, which awaits it
+  hint: a lambda that waits is given to a `read Func<..., async R>` parameter of an async function, which awaits it
 ```
 
 ### A borrow kept in a new list

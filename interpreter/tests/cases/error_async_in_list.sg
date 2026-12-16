@@ -1,0 +1,5 @@
+// `async` in a type is written only in front of what a `Func` gives (choice 3616).
+void main() {
+    var items = List<async int>()
+    print(items.length())
+}

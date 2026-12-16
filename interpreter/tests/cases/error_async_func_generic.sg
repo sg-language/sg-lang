@@ -4,7 +4,7 @@ async T first<T>(T x) where T : ISendable {
 }
 
 async void run() {
-    async Func<int, int> h = first
+    Func<int, async int> h = first
     print(await h(1))
 }
 

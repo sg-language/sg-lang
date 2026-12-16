@@ -1,0 +1,69 @@
+// What a function gives may be an async function: `Func<int, async int> pick()` does not wait
+// and gives one; `async Func<int, async int> pickLater()` waits and gives one; `async Func<int,
+// int> pickStep()` waits and gives a function that does not (choice 3616).
+int twice(int x) {
+    return x * 2
+}
+
+async int slowInc(int x) {
+    return x + 1
+}
+
+Func<int, async int> pick(bool fast) {
+    if fast {
+        return twice
+    }
+    return slowInc
+}
+
+async Func<int, async int> pickLater(int x) {
+    var seen = await slowInc(x)
+    return seen > 1 ? slowInc : twice
+}
+
+async Func<int, int> pickStep(int x) {
+    _ = await slowInc(x)
+    return twice
+}
+
+struct Router {
+    Func<int, async int> fallback
+
+    Func<int, async int> route(read this, int code) {
+        if code == 1 {
+            return slowInc
+        }
+        return this.fallback
+    }
+
+    async Func<int, async int>? find(read this, int code) {
+        _ = await slowInc(code)
+        if code == 0 {
+            return null
+        }
+        return this.route(code)
+    }
+}
+
+async int retry(read Func<int, async int> step, int x) {
+    return await step(x)
+}
+
+async void main() {
+    var a = pick(true)
+    var b = pick(false)
+    print(await a(5))
+    print(await b(5))
+    Func<int, async int> c = await pickLater(1)
+    print(await c(5))
+    var d = await pickStep(1)
+    print(d(5))
+    var router = Router { fallback = twice }
+    var e = router.route(1)
+    print(await e(10))
+    print(await retry(router.route(2), 10))
+    print(await router.find(0) is null)
+    var found = await router.find(1) ?? twice
+    print(await found(20))
+    print(await retry(x => x + await slowInc(x), 3))
+}

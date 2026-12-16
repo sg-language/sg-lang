@@ -118,7 +118,7 @@ fn misused(name: &str, ty: &Ty, span: Span) -> Diag {
     let diag = Diag::error(span, format!("`{name}` is a `{ty}`, which is called or lent on to a call, and not used otherwise"))
         .note("a `read Func` parameter may be given a lambda, which lives only as long as the call it is given to: it is not kept, returned or given anywhere it could outlive the call, for a named function too, since the function cannot tell which it was given");
     match ty.strip_borrow() {
-        Ty::Func(_, _, true) => diag.hint(format!("await it, `await {name}(...)`, or give it on to a `read async Func` parameter of a function of the program: `await work(1, {name})`")),
+        Ty::Func(_, _, true) => diag.hint(format!("await it, `await {name}(...)`, or give it on to a `read Func<..., async R>` parameter of a function of the program: `await work(1, {name})`")),
         _ => diag.hint(format!("call it, `{name}(...)`, or give it on to a `read Func` parameter of a function of the program: `f({name})`; a function that keeps a function takes a `Func<...>` and is given a named one")),
     }
 }

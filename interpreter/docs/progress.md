@@ -1166,7 +1166,7 @@ compiled as the loop it replaces (3023, 3032, 3033). The type a lambda returns i
 the program finds its types the same way; `binarySearchBy`, `lowerBoundBy` and `upperBoundBy` take a lambda too
 (3034-3038).
 
-An async function takes a lambda that waits as a `read async Func` and awaits it where it calls it, `await retry(5,
+An async function takes a lambda that waits as a `read Func<..., async R>` and awaits it where it calls it, `await retry(5,
 i => await fetchPort(i))` (3039-3042, 3045-3048); compiled, such a lambda is a machine of its own, 1.03 to 1.06
 times the named async function written in its place, and 1.25 times since the change below made that function
 faster ([slower than C](../../benchmarks/slower-than-c.md)). A lambda holds a copy of each number it only reads,

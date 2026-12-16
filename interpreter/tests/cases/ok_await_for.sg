@@ -43,7 +43,7 @@ async yield int both(int n) {
 }
 
 // Given a lambda that waits and one that does not.
-async yield int chosen(int n, read Func<int, bool> keep, read async Func<int, int> step) {
+async yield int chosen(int n, read Func<int, bool> keep, read Func<int, async int> step) {
     for i in 0..n {
         if keep(i) {
             yield await step(i)

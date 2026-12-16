@@ -169,9 +169,6 @@ module.exports = grammar({
     // what follows the `{` says, `first = 1` or `1, 2`.
     [$.struct_expression, $._collection_type],
 
-    // `async Func<int, int> f` is a field of that type, an async function kept as a value, and
-    // `async Func<int, int> make()` an async method that returns a `Func`.
-    [$._plain_type, $.async_type],
   ],
 
   rules: {
@@ -483,7 +480,6 @@ module.exports = grammar({
 
     // A type that does not start with `read` or `ref`: what a variable is declared with.
     _owned_type: $ => choice(
-      $.async_type,
       $.shared_type,
       $.weak_type,
       $.raw_pointer_type,
@@ -535,10 +531,9 @@ module.exports = grammar({
       $.vector_type,
     )), ')'),
 
-    // `read async Func<int, bool>`: a function lent to an async function that may wait.
-    // Without `read`, an async function kept as a value, which may be missing or kept in an
-    // array: `async Func<int, int>?`, `async Func<int, int>[4]`.
-    async_type: $ => prec.dynamic(-1, seq('async', field('type', choice($.generic_type, $.nullable_type, $.array_type, $.slice_type)))),
+    // `Func<int, async bool>`: what an async function gives, in front of the last type of a
+    // `Func` (choice 3616); the checker refuses it anywhere else.
+    async_type: $ => seq('async', field('type', $._type)),
 
     primitive_type: _ => token(choice(...PRIMITIVE_TYPES)),
 
@@ -556,7 +551,7 @@ module.exports = grammar({
       field('type_arguments', $.type_arguments),
     ),
 
-    type_arguments: $ => seq('<', commaSep1($._type), '>'),
+    type_arguments: $ => seq('<', commaSep1(choice($._type, $.async_type)), '>'),
 
     pointer_type: $ => seq(field('type', $._plain_type), '*'),
 

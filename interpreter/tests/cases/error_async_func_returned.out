@@ -1,7 +1,7 @@
 error: `slowInc` is async, and a `Func<...>` holds a function that does not wait
-  a function that may wait is awaited where it is called, through an `async Func<...>`
+  a function that may wait is awaited where it is called, through a `Func<..., async R>`
   the `async` in front of `pick` makes it an async function, which returns a `Func<int, int>`
   --> error_async_func_returned.sg:16:12
  16 |     return slowInc
     |            ^^^^^^^
-  hint: a function that does not wait returns an `async Func<int, int>` through an alias: `alias Handler = async Func<int, int>`, then `Handler pick(...)`; an async one writes `async async Func<int, int> pick(...)`
+  hint: an async function kept as a value is a `Func<int, async int>`: `async Func<int, async int> pick(...)`, or `Func<int, async int> pick(...)` for a function that does not wait

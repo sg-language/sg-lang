@@ -545,7 +545,7 @@ held is dropped (`dispose` runs), whoever waits for it panics in turn, and the g
 connection does not end the server. The program then ends with 1, and a test fails. A panic anywhere else,
 or inside a `lock` block, still ends the program at once.
 
-An async function takes a function that may wait as a `read async Func<...>` parameter, and awaits it where it
+An async function takes a function that may wait as a `read Func<..., async R>` parameter, and awaits it where it
 calls it. It is given a [lambda](04-functions.md#lambdas) that awaits, or an async function by its name:
 
 ```sg
@@ -557,7 +557,7 @@ async int? fetchPort(int i) {
     return null
 }
 
-async int retry(int times, read async Func<int, int?> attempt) {
+async int retry(int times, read Func<int, async int?> attempt) {
     for i in 0..times {
         var got = await attempt(i)
         if got is not null {

@@ -1,7 +1,7 @@
-// A lambda lives only as long as the call it is given to: an `async Func` value holds a named
+// A lambda lives only as long as the call it is given to: an async function value holds a named
 // function (choice 3604).
 async void run() {
-    async Func<int, int> h = x => x + 1
+    Func<int, async int> h = x => x + 1
 }
 
 void main() {

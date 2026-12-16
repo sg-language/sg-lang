@@ -1,0 +1,9 @@
+// `async` goes in front of what the function gives, the last type of the `Func` (choice 3616).
+int twice(int x) {
+    return x * 2
+}
+
+void main() {
+    Func<async int, int> h = twice
+    print(h(1))
+}

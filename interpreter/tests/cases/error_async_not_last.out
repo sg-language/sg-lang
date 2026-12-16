@@ -1,0 +1,5 @@
+error: `async` is written in front of what the function gives, the last type of the `Func`
+  --> error_async_not_last.sg:7:10
+ 7 |     Func<async int, int> h = twice
+   |          ^^^^^
+  hint: `Func<int, async int>`, awaited where it is called

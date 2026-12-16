@@ -1,10 +1,10 @@
-// An `async Func` value is not compared with `==`, as a `Func` is not (choice 3604).
+// An async function value is not compared with `==`, as a `Func` is not (choice 3604).
 async int twice(int x) {
     return x * 2
 }
 
 void main() {
-    async Func<int, int> f = twice
-    async Func<int, int> g = twice
+    Func<int, async int> f = twice
+    Func<int, async int> g = twice
     print(f == g)
 }

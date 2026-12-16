@@ -1,9 +1,9 @@
-// A function that does not wait kept as an `async Func` value (choice 3605): in a variable, a
+// A function that does not wait kept as an async function value (choice 3605): in a variable, a
 // list, a map, a field, a `T?`, beside async functions in a router; awaited through it, it is
-// called and has ended. A value lent on to a `read async Func` by its name (choice 3609): from
+// called and has ended. A value lent on to a `read Func<..., async R>` by its name (choice 3609): from
 // a variable, a parameter, a field and a list, passed on from one copy to another, beside a
 // lambda and a function named there.
-alias Handler = async Func<int, int>
+alias Handler = Func<int, async int>
 
 struct Counter {
     int hits
@@ -50,7 +50,7 @@ interface IEndpoint {
 }
 
 struct Endpoint : IEndpoint {
-    async Func<read Request, string> handler
+    Func<read Request, async string> handler
 
     async string handle(ref this, read Request request) {
         return await this.handler(request)
@@ -61,22 +61,22 @@ struct Endpoint : IEndpoint {
     }
 }
 
-async string relay(read async Func<read Request, string> f, read Request request) {
+async string relay(read Func<read Request, async string> f, read Request request) {
     return $"[{await f(request)}]".toString()
 }
 
-async int apply(read async Func<int, int> f, int x) {
+async int apply(read Func<int, async int> f, int x) {
     return await f(x) + 1
 }
 
 // A copy lends on what it was lent, a value among them.
-async int applyTwice(read async Func<int, int> f, int x) {
+async int applyTwice(read Func<int, async int> f, int x) {
     int first = await apply(f, x)
     return await apply(f, first)
 }
 
 // A lambda in a copy awaits what the copy was lent.
-async int each(read async Func<int, int> f, List<int> xs) {
+async int each(read Func<int, async int> f, List<int> xs) {
     int sum = 0
     for x in xs {
         sum += await f(x)
@@ -84,16 +84,16 @@ async int each(read async Func<int, int> f, List<int> xs) {
     return sum
 }
 
-async int around(read async Func<int, int> f, int x) {
+async int around(read Func<int, async int> f, int x) {
     return await each(y => await f(y) + 1, List<int> { x, x })
 }
 
-async int fromParam(async Func<int, int> f, int x) {
+async int fromParam(Func<int, async int> f, int x) {
     return await apply(f, x)
 }
 
 struct Holder {
-    async Func<int, int> work
+    Func<int, async int> work
 }
 
 async int fromRef(ref Holder holder, int x) {
@@ -107,15 +107,15 @@ Handler pick(bool fast) {
     return slowInc
 }
 
-async int useIt(async Func<int, int> f, int x) {
+async int useIt(Func<int, async int> f, int x) {
     return await f(x) + 1
 }
 
 struct Box<T> where T : ISendable {
-    async Func<T, T> work
+    Func<T, async T> work
 }
 
-static locked List<async Func<int, int>> Kept = List<async Func<int, int>>()
+static locked List<Func<int, async int>> Kept = List<Func<int, async int>>()
 
 // Where the type is known: what a function returns, an item added, `?:`, a parameter of a
 // task, a field of a generic struct, a `locked` static.
@@ -123,13 +123,13 @@ async void places() {
     var fast = pick(true)
     var slow = pick(false)
     print($"{await fast(3)} {await slow(3)}")
-    var map = HashMap<int, async Func<int, int>>()
+    var map = HashMap<int, Func<int, async int>>()
     map.add(1, twice)
     map[1] = slowInc
     var one = map[1]
     print(await one(1))
     bool flag = map.length() > 0
-    async Func<int, int> either = flag ? twice : slowInc
+    Func<int, async int> either = flag ? twice : slowInc
     print(await either(7))
     var task = useIt(twice, 4)
     print(await task)
@@ -138,7 +138,7 @@ async void places() {
     lock Kept as k {
         k.add(twice)
     }
-    async Func<int, int>? got = null
+    Func<int, async int>? got = null
     lock Kept as k {
         got = k[0]
     }
@@ -148,23 +148,23 @@ async void places() {
 }
 
 async void run() {
-    async Func<int, int> h = twice
+    Func<int, async int> h = twice
     print(await h(21))
 
-    async Func<string, void> n = note
+    Func<string, async void> n = note
     await n("kept")
 
     var counter = Counter { hits = 0 }
-    async Func<read string, ref Counter, int> m = measure
+    Func<read string, ref Counter, async int> m = measure
     int a = await m("abcd", ref counter)
     int b = await m("xy", ref counter)
     print($"{a} {b} {counter.hits}")
 
-    async Func<string, List<string>> doubled = pair
+    Func<string, async List<string>> doubled = pair
     var got = await doubled("one")
     print($"{got.length()} {got[1]}")
 
-    async Func<int, int>? maybe = null
+    Func<int, async int>? maybe = null
     if maybe is null {
         print("empty")
     }
@@ -173,7 +173,7 @@ async void run() {
         print(await maybe(5))
     }
 
-    var list = List<async Func<int, int>> { twice, slowInc }
+    var list = List<Func<int, async int>> { twice, slowInc }
     for f in read list {
         print(await f(10))
     }

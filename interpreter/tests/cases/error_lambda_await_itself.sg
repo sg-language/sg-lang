@@ -1,6 +1,6 @@
 // A lambda that awaits the function it is written in, which awaits the call it is given to
 // (choice 3041): the frame of the function would lie inside itself.
-async int apply(read async Func<int, int> f, int x) {
+async int apply(read Func<int, async int> f, int x) {
     return await f(x)
 }
 

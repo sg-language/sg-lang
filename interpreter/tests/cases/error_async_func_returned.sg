@@ -1,6 +1,6 @@
 // `async` in front of a function is the function's own, also where the type it returns is a
 // `Func<...>`: `pick` is async and returns a `Func<int, int>`, which holds no async function
-// (choices 3604, 3605).
+// (choices 3604, 3616).
 int twice(int x) {
     return x * 2
 }
