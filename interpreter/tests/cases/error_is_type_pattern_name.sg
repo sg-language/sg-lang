@@ -1,0 +1,6 @@
+void main() {
+    int? count = 3
+    if count is int {
+        print(count)
+    }
+}

@@ -1,0 +1,6 @@
+error: `is` tests for `null`, a variant or the items of a tuple, not a type
+  a value of an enum or a union is tested with the name of its variant: `shape is Circle(r)`
+  --> error_is_type_pattern_name.sg:3:17
+ 3 |     if count is int {
+   |                 ^^^
+  hint: a `T?` value is tested for `null`, and is a `T` inside the block: `if count is not null { ... count ... }`

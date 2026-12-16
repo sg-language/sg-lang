@@ -4520,6 +4520,9 @@ impl<'a> Parser<'a> {
         if negated {
             self.bump();
         }
+        if let Some(diag) = self.is_type_pattern(&operand) {
+            return Err(diag);
+        }
         let start = operand.span.start;
         let expr = Box::new(operand);
         let kind = match self.peek() {
@@ -4539,6 +4542,37 @@ impl<'a> Parser<'a> {
             _ => return Err(self.unexpected("`null`, a variant name or a tuple").note("`is` tests for `null`, for one variant of an enum or a union, or for the items of a tuple: `pair is (0, y)`")),
         };
         Ok(Expr { ty: Ty::Void, moved: false, kind, span: Span::new(start, self.prev_end()) })
+    }
+
+    /// `x is Handler f`, `x is int`: a type with a name bound after it, or a type of numbers, text
+    /// or truth, written where `is` takes a pattern. `is` has no type pattern (choice 3617): a
+    /// `T?` value is narrowed by testing it for `null`.
+    fn is_type_pattern(&self, operand: &Expr) -> Option<Diag> {
+        let len = self.type_len(0)?;
+        let named = matches!(self.peek_at(len), Tok::Ident(_));
+        let builtin = matches!(self.peek(), Tok::Ident(word) if word.starts_with(|c: char| c.is_ascii_lowercase()) && Ty::from_name(word).is_some());
+        if !named && !builtin {
+            return None;
+        }
+        let end = if named { len + 1 } else { len };
+        let span = self.span().to(self.toks[self.i + end - 1].span);
+        let bound = match self.peek_at(len) {
+            Tok::Ident(name) if named => Some(name.clone()),
+            _ => None,
+        };
+        let written = &self.src[operand.span.start..operand.span.end];
+        let hint = match &operand.kind {
+            ExprKind::Var(_) => format!("a `T?` value is tested for `null`, and is a `T` inside the block: `if {written} is not null {{ ... {written} ... }}`"),
+            _ => {
+                // `h.handler`: a field is copied into a local first, which is narrowed then.
+                let last = written.rsplit('.').next().filter(|name| name.chars().all(|c| c.is_alphanumeric() || c == '_')).unwrap_or("value");
+                let local = bound.as_deref().unwrap_or(last);
+                format!("a `T?` value is tested for `null`; copy it into a local first: `var {local} = {written}`, then `if {local} is not null {{ ... {local} ... }}`")
+            }
+        };
+        Some(Diag::error(span, "`is` tests for `null`, a variant or the items of a tuple, not a type")
+            .note("a value of an enum or a union is tested with the name of its variant: `shape is Circle(r)`")
+            .hint(hint))
     }
 
     /// `p with { x = 3 }`: a copy of a struct with the fields written changed, as in C#. It
