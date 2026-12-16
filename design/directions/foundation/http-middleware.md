@@ -9,7 +9,7 @@ the order checked at the start (proposal 1, choice 3106), authorization open unt
 route in the log of requests, not its path (proposal 20, choice 3145). It sets out the links of the pipeline that
 `std` gives, written on the contracts of [the framework](http-framework.md) (part 6) and of
 [routing](http-routing.md) (part 7). The answers of errors are part 6's own; TLS is part 12, compression beyond gzip
-and deflate part 16, the log's format part 17.*
+and deflate part 16, the log's format part 17. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 22 to 25 on 16 December 2026 and changed the places of proposal 1 (choices 3586 and 3588 to 3592, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The order](#the-order) · [In front](#in-front) · [Files](#files) ·
@@ -62,10 +62,12 @@ which needs no token.
 1. **Each link of `std` has its place, and a program that adds one out of it is told at the start.** *Decided
    before the part started ([choice
    3106](../../decisions/2026-12-08.md#authorization-compression-and-the-order-of-the-links)).* The places,
-   in order: in front (forwarded headers, the host, HTTPS), the log of requests, files, cross-origin rules,
+   in order: in front (forwarded headers, the host, HTTPS), the log of requests, cross-origin rules,
    authentication, the language of the request ([`localization.md`](localization.md#the-language-of-a-request)),
-   protection against other sites, authorization, limits on rate, timeouts, caching, compression,
-   the endpoint. `app.use(Authorization {})` before `app.use(Authentication {...})` is an error when the program
+   protection against other sites, authorization, sessions, limits on rate, timeouts, caching, compression,
+   the endpoint. *Choice 3586:* files are a route and have no place, sessions take theirs after authorization,
+   and the order is written beside ASP.NET Core's ([the inventory](aspnetcore-inventory.md#the-order-of-the-middleware), [part 6,
+   proposal 35](http-framework.md#the-pipeline)). `app.use(Authorization {})` before `app.use(Authentication {...})` is an error when the program
    starts, which names the two links and writes the whole order of the links of `std`, so that the program is
    mended at once; the links are never put in order quietly, since a program then runs in an order it does not
    say. ASP.NET Core gives an order in its documentation and finds a wrong one at a request, or never. A link of
@@ -109,7 +111,8 @@ which needs no token.
 
 7. **Files are a route.** `app.routes.files("/assets", "public/assets")` adds `GET` and `HEAD` of
    `/assets/{*path}`, served from a folder opened with `Directory.openRoot`, so no `..`, no link out and no name of
-   the system's leads outside it, as tested by choices 2066 to 2077. Being a route, it is found like any other, an
+   the system's leads outside it, as tested by choices 2066 to 2077. Being a route, it is found like any other and passes every link, authorization and limits among them (choice
+   3586), as `MapStaticAssets` does since .NET 9, an
    endpoint of the program wins over it by the rule of the most specific, and `routes.files("/", "public")` is the
    site whose missing pages go on to the fallback. The links before it run for it too: a folder of files behind
    authorization is a group with a policy.
@@ -178,6 +181,64 @@ which needs no token.
     ASP.NET Core's `[AllowAnonymous]`. One `Route` that names a policy and `anonymous` both is an error at the
     start, since one of the two would be passed over.
 
+22. **Several schemes, and signing in.** *Choice 3588.* `Authentication` names a default scheme, and may name a
+    function of the program that chooses one by the request, ASP.NET Core's `ForwardDefaultSelector`: cookies for
+    the pages and a bearer token for `/api` in one program.
+
+    ```sg
+    app.use(Authentication {
+        schemes = [CookieScheme { ... }, JwtScheme { ... }],
+        default = "cookies",
+        choose = byPath,          // a function: "/api/..." gives "bearer"
+    })
+    ```
+
+    `ctx.signInAsync(user)` sets the user and has the scheme that keeps it write it (the cookie of a login, its
+    identifier made anew, [proposal 21](#sessions)); `ctx.signOutAsync()` takes it away. An endpoint that needs a
+    user it does not have gives `HttpError.challenge()`, one whose user may not gives `HttpError.forbid()`, and
+    the scheme answers each its own way (401 with `www-authenticate`, a redirect to the page of login, 403).
+    The schemes of `std` gain two:
+    - **OAuth 2.0 of a provider that is not OpenID Connect** (GitHub's login): the code with PKCE and a `state`
+      checked, the token taken from the provider, the user read from the provider's own address of the user, which
+      the program names, an email taken only when the provider says it is the primary one and verified. After
+      [part 14](http-client.md).
+    - **The certificate of a client:** the certificate TLS checked against the roots the listener names
+      ([part 12, proposal 11](tls.md)) gives the user: its subject, its names, the hash of its key. After part 12's
+      proposal 11.
+
+23. **Authorization of a resource.** *Choice 3589.* An endpoint asks a policy about the value it read:
+
+    ```sg
+    var order = try await state.db.orderAsync(key.id, ctx.aborted) ?? return Error(HttpError.status(404))
+    try await ctx.authorizeAsync("owner", order)
+    ```
+
+    A requirement of the program's own is given the user, the endpoint and the resource, a `read` of an item by its
+    type as items are read ([part 6, proposal 11](http-framework.md#the-context-of-a-request)); without a user
+    the answer is the scheme's challenge, refused it is 403. ASP.NET Core's
+    `IAuthorizationService.AuthorizeAsync(user, resource, policy)`.
+
+24. **The parts of an account.** *Choice 3590.* No store of users, no tables and no pages, which are a product
+    of their own; the parts every program with logins needs, each in `std`:
+    - **A token of a purpose that runs out:** `protector.seal(purpose, value, life)`, through proposal 25, for a
+      reset of a password, an email to confirm, a link to unsubscribe; opened only for its purpose and within its
+      life, and bound to the user's stamp, so that a change of password takes back every reset sent before it.
+    - **TOTP** (RFC 6238): a secret made, its address for an app of authentication (`otpauth://`), a code checked
+      within one step either way, a code used once not taken again.
+    - **Failures counted for the account,** a partition of the limits of proposal 13 keyed by the account the
+      request names, with a lock after them that ends by itself, and the same answer and the same time for an
+      account that does not exist, so that no one learns which do.
+    - **The stamp,** a value the program keeps for each user and changes at a change of password or a log out
+      everywhere, which the scheme of cookies checks (proposal 11) and the tokens above are bound to.
+
+25. **Data protection.** *Choice 3591.* A protector seals a value for a purpose and opens it, with a time, by a
+    ring of keys, as ASP.NET Core's Data Protection: ChaCha20-Poly1305 ([`crypto.md`](crypto.md#encryption)), a
+    key for each purpose derived from the key of the ring, a new key every 90 days, the old ones kept to open. The
+    ring is kept in a folder, or in a store of the program's that names `IKeyStore` (a database, a vault), so that
+    several servers behind a balancer open what each other sealed; its keys are written sealed by a key the program
+    gives, never in plain text. The scheme of cookies, sessions and the tokens of proposal 24 use it, and a program
+    seals its own values with it.
+
 ## Limits
 
 13. **Limits on rate, by partitions.** A limiter is a fixed window, a sliding window, a bucket of tokens, or a
@@ -233,6 +294,9 @@ which needs no token.
     run together, each within 5 s, their result kept for a second so that probes cannot drive a database; the
     answer says `ok` or `failing` and nothing more unless the route asks for each check by name, since a probe
     that answers anyone tells them what the program depends on.
+
+    A program that serves the probes only to the platform puts them on a listener of its own
+    ([part 7, proposal 18](http-routing.md#groups-and-what-a-route-says)).
 
 ## The log of requests
 
@@ -300,10 +364,12 @@ wait for part 11.
 3. **Cross-origin:** CORS, and the protection against requests from other sites.
 4. **Limits:** limits on rate, timeouts, compressed bodies.
 5. **Caching and compression:** the cache of answers, conditional requests, compression of answers.
-6. **Authorization,** and authentication by a key of an API.
+6. **Authorization,** of a route and of a resource, and authentication by a key of an API, with several schemes,
+   signing in and out, the challenge and the refusal.
 7. **Sessions.**
-8. **After part 11:** cookies of a login, bearer tokens with keys of the program, HTTPS and HSTS with part 12;
-   **after [part 14](http-client.md):** keys fetched from an issuer, OpenID Connect.
+8. **After part 11:** data protection and its ring, cookies of a login, bearer tokens with keys of the program, the
+   parts of an account, HTTPS and HSTS with part 12, the certificate of a client after part 12's proposal 11;
+   **after [part 14](http-client.md):** keys fetched from an issuer, OpenID Connect, OAuth 2.0.
 
 Each slice is tested interpreted and compiled, under the sanitizers, with a test for every way a client can
 misbehave against it (a forged forwarded header, a path out of the folder, an origin inside another, a token with

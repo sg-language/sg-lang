@@ -7,7 +7,7 @@ and get the numbers of choices then. Some were decided before, on 8 December 202
 state of a program and its items (proposals 3, 4 and 11, choice 3094), the problems that answer errors and the check
 of what was read (proposals 20 and 21, choices 3092 and 3093), the names of settings in the environment (proposal
 23, choice 3101), a `test` block that awaits (proposal 32, choice 3097), `HttpError` open (proposal 19, choice 3148)
-and a setting left unset (proposal 23, choice 3155). Forms and files (proposal 8) were built on 13 December 2026, before the rest ([choices 3438 to 3443](../../decisions/2026-12-13.md#the-forms-and-the-parts)). It is the layer of ASP.NET Core: what a program writes, above
+and a setting left unset (proposal 23, choice 3155). Forms and files (proposal 8) were built on 13 December 2026, before the rest ([choices 3438 to 3443](../../decisions/2026-12-13.md#the-forms-and-the-parts)). [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 34 to 39 on 16 December 2026 (choices 3586, 3593, 3595, 3596 and 3601, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)), each in its section. It is the layer of ASP.NET Core: what a program writes, above
 [the server](http-server.md) of part 5. Routing, what an endpoint asks for and the links made from a route are
 [`http-routing.md`](http-routing.md), part 7; middleware ready to use is part 8.*
 
@@ -336,6 +336,14 @@ server, which `TestServer` does not.
     [`observability.md`](observability.md) sets; it is in the log of the request and in every answer
     of an error ([proposal 20](#errors)), so that a client who reports an error gives the line of the log with it.
 
+34. **Small parts of the context.** *Choice 3595 ([the inventory](aspnetcore-inventory.md#the-context-of-a-request)).*
+    `ctx.abort()` cuts the connection on purpose, for a client that sends what the program will not read on;
+    `ctx.response.deleteCookie(name, options)` sends the cookie with the path and the domain it was set with and
+    a time in the past; and a reader of the lists of RFC 9110 and their weights reads `Accept`,
+    `Accept-Encoding`, `Accept-Language` and `If-None-Match` where they lie
+    (`ctx.request.accepts("application/json")`, `ctx.request.weighed("accept-encoding")`), which the answers of
+    errors (proposal 20), files and compression read already, as ASP.NET Core's typed headers.
+
 ## The pipeline
 
 14. **Middleware wraps the rest of the pipeline.** A link is a struct with an async method that is given the
@@ -416,6 +424,16 @@ server, which `TestServer` does not.
     ends, the filter is let go of with the link's frame, which the compiler sees, since it is a variable of the
     link. What ASP.NET Core does in `OnCompleted` is written after `next`. A request with no filter pays one test
     of a pointer when its answer begins.
+
+35. **The order of the links, written down.** *Choice 3586.* The page of the middleware gives each link of `std`
+    its place ([part 8, proposal 1](http-middleware.md#the-order)), and the start refuses a link out of it
+    (choice 3106). The places, beside the place ASP.NET Core's documentation gives each, are those of [the
+    inventory](aspnetcore-inventory.md#the-order-of-the-middleware): the answers of errors around everything; before the endpoint
+    is found, forwarded headers, the host and the path taken off in front; then HTTPS and HSTS and the headers of
+    security, the log of requests, CORS, authentication, the language of the request, the protection against
+    other sites, authorization, sessions, limits on rate, timeouts, caching, compression, the program's links,
+    the links of the groups, the filters of the endpoint (part 7) and the endpoint. Files are a route, so they
+    pass every link. The site writes the order on the page of the framework, as .NET writes it.
 
 ## Errors
 
@@ -531,6 +549,19 @@ server, which `TestServer` does not.
     answer of a 500 says the error and where it was given back, as ASP.NET Core shows its page of exceptions
     there. In any other environment, and by default, it does not.
 
+36. **A shaper of problems.** *Choice 3596.* An app is given values of a type that names `IProblemShaper`, run in
+    the order given on every problem before it is written:
+
+    ```sg
+    public interface IProblemShaper {
+        void shape(read this, ref Problem problem, read HttpContext ctx, read HttpError error)
+    }
+    ```
+
+    It adds members (the version of the API, a code of the program's), or turns an error of a program's variant
+    into its status and `type`, as `CustomizeProblemDetails` and `IProblemDetailsWriter` do. It cannot write a
+    value of the request back where proposal 20 does not, and it cannot take `traceId` out.
+
 ## Settings
 
 23. **One struct, from several sources, each over the one before.** *The names in the environment were decided
@@ -620,6 +651,18 @@ server, which `TestServer` does not.
     a worker that reads a queue, runs the same host, `AppHost.runAsync`, with its settings, its work in the
     background and its end, and no server.
 
+37. **A clock.** *Choice 3593.* `host.clock` is the time the framework and its links read: limits on rate,
+    sessions, the lives of cookies and tokens, the cache of answers, the time of a request, the health of a
+    check. It is the system's in production. A test gives `TestHost { clock = ManualClock(start) }` and moves it
+    (`clock.advance(14.days())`), so a cookie that runs out in 14 days is tested in a moment, as with .NET's
+    `FakeTimeProvider`. A program reads it too, where its own rules follow time.
+
+38. **The program stops itself, and work waits for the start.** *Choice 3595.* `host.stop()` begins the end of
+    proposal 31 from inside, from an endpoint of administration or a background work that finds the program cannot
+    go on (`IHostApplicationLifetime.StopApplication`); the code that called it goes on, and is stopped with the
+    rest. `host.started` is a token cancelled when the server takes connections, which a background work awaits
+    before it begins what needs the server (`ApplicationStarted`).
+
 ## The server in memory
 
 32. **A test runs the program's own start, against the real server, in memory.**
@@ -662,6 +705,23 @@ server, which `TestServer` does not.
 
     Result<HttpApp<Shop>, AppError> build(read AppHost host, shared Shop shop) { ... }
     ```
+
+39. **An endpoint tested without a server.** *Choice 3601.* A `test` block, and nothing else, makes a context
+    from a request written in memory, and calls an endpoint as a function; its answer is a value of its type,
+    looked at with no HTTP between:
+
+    ```sg
+    test "a tenant is found" {
+        var ctx = TestContext.get("/api/tenants/7")
+        var answer = try await getTenant(TenantKey { id = 7 }, tenants, ref ctx.context)
+        assert(answer.value.name == "north")
+    }
+    ```
+
+    `TestContext.post(path, body)` gives a body, `withUser(user)` a user, `withClock(clock)` the clock; what the
+    endpoint wrote through `ctx.response` is read back from `ctx`. A context is a type no program builds
+    (proposal 5), so the maker is known to the compiler as one a `test` block alone may call. A handler of the
+    minimal APIs of ASP.NET Core is tested this way, a method that gives `TypedResults`.
 
 ## What changes for a program today
 
@@ -708,6 +768,7 @@ server, which `TestServer` does not.
   ([`async-function-values.md`, proposal 3](async-function-values.md#the-value)).
 - **`IValidatable`**, an interface of the language beside the two of `fields.md`, whose `validate` the `decode`
   that the compiler makes calls (proposal 21).
+- **A maker of a context that only a `test` block calls** (proposal 39): the compiler refuses it anywhere else.
 - **A `test` block that awaits,** as `main` does (choice 3097, decided before the part started): a test with an
   `await` in it runs as an async function, and a test without one runs as it runs today; `.wait()` stays, for a
   test that waits for a task it does not await. Today an `await` in a test is an error,
@@ -739,20 +800,22 @@ body), JSON, the server, and the lent async function that `start` is given as.
 
 *Before the preview ([choices 3581 and 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice, after the inventory of ASP.NET Core, which may write this page again. Its first slice comes with slice 4 of [the server](http-server.md), the middleware of a connection.*
 
-1. **The application and the context:** `AppHost` with its environment, `start` and `runAsync`, `HttpApp`, the
-   parts of the context (the request, the answer, the connection), the body whole, as a stream and as JSON, the
-   two tokens, the trace; until part 7 builds routing, an app ends its pipeline in one `IEndpoint` of its own.
+1. **The application and the context:** `AppHost` with its environment and its clock, `start` and `runAsync`,
+   `HttpApp`, the parts of the context (the request, the answer, the connection), the body whole, as a stream and
+   as JSON, the two tokens, the trace, `abort`, the reader of lists and their weights; until part 7 builds routing, an app ends its pipeline in one `IEndpoint` of its own.
    The server of the trials on it, measured against the one on `HttpServer`.
-2. **The pipeline:** `IMiddleware`, `Next`, links before routing, the filter of an answer, and the measurement of
-   tables against types.
-3. **Errors:** `HttpError`, problems of RFC 9457, development's answer, and `IValidatable` with the reading of
+2. **The pipeline:** `IMiddleware`, `Next`, links before routing, the filter of an answer, the order of the links
+   of `std` written and checked, and the measurement of tables against types.
+3. **Errors:** `HttpError`, problems of RFC 9457, the shaper of problems, development's answer, and `IValidatable` with the reading of
    [`fields.md`](fields.md#the-slices).
 4. **Settings:** the sources, comments in the file, names in the environment, the command line, `Secret` and
    `_FILE`, the check at the start, the server's own settings.
-5. **Start and end:** work in the background, the order of an end, the state let go of; the start run in each
+5. **Start and end:** work in the background, `host.started` and `host.stop()`, the order of an end, the state
+   let go of; the start run in each
    worker of several processes.
-6. **The server in memory:** a stream of two ends in memory, `TestServer` and its client, a `test` that awaits.
-7. **The rest of the request:** the query, cookies, forms and parts, items with the record of a type, and the
+6. **The server in memory:** a stream of two ends in memory, `TestServer` and its client, a `test` that awaits,
+   `TestContext`, and the clock a test moves.
+7. **The rest of the request:** the query, cookies and `deleteCookie`, forms and parts, items with the record of a type, and the
    body read in place.
 
 Each slice is tested interpreted and compiled, under the sanitizers; what reads input from outside (the query,

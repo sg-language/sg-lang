@@ -8,13 +8,14 @@ the template, the case of a path and the slash at its end (proposals 1 to 3, cho
 an endpoint (proposal 9, choice 3096), a description of the API as the last slice (proposal 15, choices 3102 and
 3103), and what a query and a link may leave out (proposals 7 and 14, choice 3155). It sets out how a request finds
 its endpoint, what an endpoint asks for and gives, and the links made from a route, inside [the
-framework](http-framework.md) of part 6; middleware ready to use is part 8.*
+framework](http-framework.md) of part 6; middleware ready to use is part 8. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 16 to 22 on 16 December 2026 and changed 13 to 15 (choices 3587, 3592, 3594, 3596 and 3598 to 3603, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [Templates](#templates) · [Finding the endpoint](#finding-the-endpoint) ·
 [What an endpoint asks for](#what-an-endpoint-asks-for) · [What an endpoint gives](#what-an-endpoint-gives) ·
 [Groups and what a route says](#groups-and-what-a-route-says) ·
-[Links made from a route](#links-made-from-a-route) · [A description of the API](#a-description-of-the-api) ·
+[Links made from a route](#links-made-from-a-route) · [Versions of an API](#versions-of-an-api) ·
+[A description of the API](#a-description-of-the-api) ·
 [Not taken](#not-taken) ·
 [What the language gains](#what-the-language-gains) · [What it costs](#what-it-costs-and-how-it-is-measured) ·
 [The slices](#the-slices)
@@ -59,7 +60,7 @@ SG takes Go's and axum's error when the program starts for two routes that could
 specific wins of all three; ASP.NET Core's matching that ignores the case of a letter, for the letters of ASCII
 alone; axum's types that say what an endpoint asks for, in a few shapes since SG has no functions of any number of
 type parameters; ASP.NET Core's struct of parameters (`[AsParameters]`), its groups, what an endpoint says of
-itself for the links before it, and its links made from a route by its name.
+itself for the links before it, and its links made from a route, here from the endpoint's function so that the compiler checks them (choice 3599).
 
 ## Templates
 
@@ -166,7 +167,7 @@ itself for the links before it, and its links made from a route by its name.
    async Result<Created<Order>, HttpError> placeOrder(NoArgs args, NewOrder order, read Shop shop,
                                                       ref HttpContext ctx) {
        var placed = try await shop.db.place(order, ctx.aborted)
-       return Ok(Created(ctx.links.path("order", OrderKey { id = placed.id }), placed))
+       return Ok(Created(ctx.links.path(getOrder, OrderKey { id = placed.id }), placed))
    }
    ```
 
@@ -185,6 +186,7 @@ itself for the links before it, and its links made from a route by its name.
    | `post`, `put`, `patch` | `R f(T args, B body, read S state, ref HttpContext ctx)` | Requests with a body, read before the call |
    | `map(methods, template, f)` | The shape of `get` | Any methods, a body read inside |
 
+   `S` is the state of the group the route is added to, the program's when the route is in none (proposal 19).
    `R` is `Result<A, HttpError>`, the function is async or not (part 3, proposal 2), and `T`, `B`, `S` and `A`
    are found from the function given, so a route is written with its template and the function's name alone. A
    parameter the function does not use is still written: one shape for each kind of method, as Go's handlers have
@@ -199,6 +201,36 @@ itself for the links before it, and its links made from a route by its name.
     `B`, awaits the function through its record, and writes `A`. A request costs one call through the table of
     `IEndpoint` and one through the record of the function, and allocates nothing for either; the frames lie on the
     stack of the task.
+
+16. **Filters of an endpoint.** *Choice 3587.* A filter runs after the arguments of the endpoint are read and
+    checked ([`IValidatable`](http-framework.md#errors)), around the call, which a link of the pipeline cannot,
+    since a link runs before they are read:
+
+    ```sg
+    public interface IEndpointFilter {
+        async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, ref EndpointCall call)
+    }
+
+    struct SameTenant : IEndpointFilter {
+        async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, ref EndpointCall call) {
+            var key = call.args<TenantKey>() ?? return await call.nextAsync(ref ctx)
+            if key.tenant != ctx.user?.tenant {
+                return Error(HttpError.status(403))
+            }
+            return await call.nextAsync(ref ctx)
+        }
+    }
+
+    admin.filter(SameTenant {})
+    ```
+
+    `call.args<T>()` lends the arguments as a `read T?`, `null` when the endpoint reads another type, `call.body<B>()`
+    the body the same way, by the record of a type that items use
+    ([part 6, proposal 11](http-framework.md#the-context-of-a-request)); `call.endpoint` is what the route says.
+    A filter answers in place of the endpoint by not calling `nextAsync`, and after it reads `call.status`, the
+    status the answer was written with. A group's filters run outer group first, then the route's, as ASP.NET
+    Core's endpoint filters and MVC's action filters; each is one call through the table of `IEndpointFilter`, and
+    an endpoint with none pays nothing.
 
 ## What an endpoint gives
 
@@ -221,6 +253,26 @@ itself for the links before it, and its links made from a route by its name.
     A plain `T` is not written by itself, as in axum: `Json(order)` says the format, and a type of the program
     that names `IAnswer` writes itself, a union of two kinds of success among them.
 
+17. **Answers of a status, of a stream and of events.** *Choice 3594.* `Status(202)` is a success with that status
+    and no body. `StreamAnswer { type, length, reader }` copies a reader (an `IAsyncReader`) out as it is read, its
+    length when it is known, `chunked` when not. A stream of events is written through the context:
+
+    ```sg
+    async Result<Written, HttpError> prices(NoArgs args, read Shop shop, ref HttpContext ctx) {
+        var events = try await ctx.response.beginEventsAsync()
+        while !ctx.aborted.isCancelled() && !ctx.stopping.isCancelled() {
+            var price = try await shop.prices.nextAsync(ctx.aborted)
+            try await events.sendAsync("price", price)      // event: price, data: the JSON of price
+        }
+        return Ok(Written {})
+    }
+    ```
+
+    `text/event-stream`, each event sent as it is written, a comment every 15 s while nothing is sent so that a
+    proxy keeps the connection, and an end when the client goes or the server stops (part 6, proposal 12), as
+    .NET 10's `TypedResults.ServerSentEvents`. A route of events says it has no timeout
+    ([part 8, proposal 14](http-middleware.md#limits)).
+
 ## Groups and what a route says
 
 12. **A group is a prefix with links and settings of its own:**
@@ -242,10 +294,11 @@ itself for the links before it, and its links made from a route by its name.
 13. **What a route says of itself, for the links before it:**
 
     ```sg
-    app.routes.get("/orders/{id}", getOrder, Route { name = "order", policy = "staff" })
+    app.routes.get("/orders/{id}", getOrder, Route { policy = "staff" })
     ```
 
-    `Route` is a struct of options, as `JsonOptions` is: `name` for links, `policy` and `anonymous` for
+    `Route` is a struct of options, as `JsonOptions` is: `name`, in place of the one the endpoint is given
+   (proposal 20), `policy` and `anonymous` for
     authorization ([part 8, proposal 12](http-middleware.md#who-asks-and-may-they)), `cors`, `rateLimit`,
     `maxBodyBytes` (this route's limit on a body, [part 5, proposal
     15](http-server.md#what-the-application-is-given)), `timeout`, `cache` and `compress` ([part 8, proposals 16
@@ -256,21 +309,123 @@ itself for the links before it, and its links made from a route by its name.
     as items are, by its type (`Route { extra = ... }`,
     [part 6, proposal 11](http-framework.md#the-context-of-a-request)).
 
-## Links made from a route
-
-14. **A link is made from a route's name and a struct of its values:**
+18. **Groups of a listener.** *Choice 3592.* `app.routes.listener("admin")` is a group whose routes are found
+    only for a request that came through the listener of that name
+    ([part 5, proposal 4](http-server.md#listeners-and-transports)): a port of the inner network, a Unix socket.
 
     ```sg
-    var path = ctx.links.path("order", OrderKey { id = 7, withLines = true })   // "/orders/7?withLines=true"
+    try server.listen("0.0.0.0:443", ...)                       // the internet
+    try server.listenUnix("/run/shop/admin.sock", "admin")      // the machine alone
+    var admin = app.routes.listener("admin")
+    admin.health("/health")
+    admin.post("/cache/clear", clearCache)
     ```
+
+    A request through another listener does not find them: it is answered 404, as a path no route has, and not
+    403, which would say they are there. ASP.NET Core's `RequireHost("*:8081")`, matched by the listener and not
+    by a port a proxy can rewrite.
+
+19. **A group has a state of its own.** *Choice 3600.* A group is given a `share` of a value the program holds
+    `shared`, most often a field of its state, and the endpoints of the group are given it in place of the whole:
+
+    ```sg
+    struct Shop {
+        ShopSettings settings
+        shared Tenants tenants
+        shared Orders orders
+    }
+
+    var group = app.routes.group("/api/tenants", share shop.tenants)
+    group.get("/{id}", getTenant)      // async Result<Json<Tenant>, HttpError> getTenant(TenantKey key, read Tenants state, ref HttpContext ctx)
+    ```
+
+    A feature sees what it needs, as a controller sees what its constructor is given, and a package adds its routes
+    to a group of a state of its own type without knowing the program's ([proposal 22](#groups-and-what-a-route-says)).
+    A group inside it keeps the state unless it is given another; a group given none keeps its parent's. axum's
+    `Router::with_state` for a part of the router.
+
+20. **An endpoint is named by its module and its function.** *Choice 3598.* `tenants.getTenant`: the name of the
+    module, from the root of the program, and of the function, as the record of the function holds it
+    ([part 3](async-function-values.md#routing-with-it)), with nothing written. The name is the endpoint's in
+    the log of requests ([part 8, proposal 20](http-middleware.md#the-log-of-requests)), in `ctx.endpoint`, and
+    the `operationId` of OpenAPI; the tag of OpenAPI is the module's last name, `tenants`, unless the group gives
+    one (`Route { tags = [...] }`). A function given to two routes, or two names that would be one, are an error at
+    the start, unless one says `Route { name = "..." }`; a route of several versions of an API is one route
+    (proposal 21). What .NET takes from a controller and an action comes from the module and the function.
+
+22. **A feature is a folder.** *Choices 3596 and 3602.* A folder is a module, so the endpoints of a feature that
+    .NET keeps in a controller are the functions of a folder, and the folder gives a public function that adds
+    them to a group it is handed:
+
+    ```sg
+    // tenants/routes.sg
+    public void addRoutes(ref RouteGroup<Tenants> group) {
+        group.get("/{id}", getTenant)
+        group.get("/", listTenants)
+        group.post("/", createTenant)
+    }
+
+    // main.sg, in start
+    tenants.addRoutes(ref app.routes.group("/api/tenants", share shop.tenants))
+    ```
+
+    A package gives its routes the same way, its group of a state of its own type (proposal 19). The site says this
+    on a page of its own, a program of many endpoints, with the names (proposal 20), the links (proposal 14), and
+    the tests of an endpoint without a server ([part 6, proposal 39](http-framework.md#what-changes-for-a-program-today)).
+
+## Links made from a route
+
+14. **A link is made from the endpoint's function and a struct of its values.** *Changed by choice 3599.*
+
+    ```sg
+    var path = ctx.links.path(getOrder, OrderKey { id = 7, withLines = true })   // "/orders/7?withLines=true"
+    ```
+
+    `path<T, ...>` takes the function, whose type says the `T` it reads, so a struct of another type is an error of
+    the compiler, not of the request. The route is found by the record of the function (part 3).
 
     The context lends the links of the app, `ctx.links`. The struct is written by `fields.md` into the template:
     the fields named in it fill its segments, the others the query, a field at the default written for it, or a `T?`
     that is `null`, left out, so that the link reads back as the same value. Each value is escaped for where it
     goes, so a `/` in a value is `%2F` in a segment and an `&` is `%26` in a query, and a link never leads elsewhere
-    than its route. A name that no route has, or a struct of another type than its route reads, is a panic, a
-    mistake of the program, shown with the name and both types; a test that makes each link once finds them all. A
-    program behind a path taken off in front (`pathBase`) gets it in front of every link.
+    than its route. A function that no route has is a panic, a mistake of the program, shown with its name; a test
+    that makes each link once finds them all. A program behind a path taken off in front (`pathBase`) gets it in
+    front of every link, and a link made in a request of a version of the API is of that version (proposal 21).
+
+## Versions of an API
+
+21. **Versions, as `Asp.Versioning` gives them.** *Choice 3603; the shape is gone over when the part starts.*
+
+    ```sg
+    var api = app.routes.group("/api", share shop.tenants).versioned(ApiVersioning {
+        readers = [VersionIn.query("api-version"), VersionIn.segment()],
+    })
+    var both = api.versions(1, 2)
+    both.get("/{version}/tenants", listTenants)             // one route, two versions
+    var one = api.versions(1, Version { deprecated = Date(2027, 1, 1), sunset = Date(2027, 7, 1),
+                                        link = "https://shop.example/api/v1-ends" })
+    one.get("/{version}/tenants/{id}", tenantsV1.getTenant)
+    api.versions(2).get("/{version}/tenants/{id}", getTenant)
+    ```
+
+    - **A version** is `ApiVersion`: a major and a minor, or a date (`2026-12-16`), written `1`, `1.0`, `v1` or
+      the date.
+    - **Where it is read** is said by readers that name `IApiVersionReader`: `std` reads the query, a segment of
+      the path (`{version}` in the template, a whole segment as every value is, so `/api/v2/tenants`), a header, and a parameter of the media type; by default the query
+      `api-version` and the segment, as `Asp.Versioning` reads by default. Two readers that read two versions in one
+      request are answered 400.
+    - **A route of several versions** is one route and one endpoint, so its name and its links are one
+      (proposals 14 and 20); a route outside every group of versions (health, files) is neutral.
+    - **A request of no version** is answered 400, unless the program names a default
+      (`ApiVersioning { default = ApiVersion(1) }`); one of a version no route of the path serves, 400 with a
+      problem whose `type` is a page of `sg-lang.org` and which lists the versions there are. The tree of routes
+      finds the path first and the version after, so a version costs a look in a short list.
+    - **What an answer says:** `api-supported-versions` and `api-deprecated-versions` on every answer of a route of
+      versions; for a version the program marks, `deprecation` (RFC 9745) and `sunset` (RFC 8594), and a `link`
+      to its page with `rel="deprecation"` and `rel="sunset"`.
+    - `ctx.apiVersion` is the version of the request, and a link made in it is of that version.
+    - **A document of OpenAPI for each version** (proposal 15), the operations of a deprecated version marked
+      `deprecated`.
 
 ## A description of the API
 
@@ -282,7 +437,11 @@ itself for the links before it, and its links made from a route by its name.
     built, for the clients made from it. It needs the language to describe a type, its fields, their types and
     names outside and which have a default, without a value: `describe`, a third member the compiler makes from
     the fields, beside `encode` and `decode` ([`fields.md`, proposal 14](fields.md#a-description-of-a-type)). It
-    is the last slice of this part, built without waiting for a program that asks. The checks of
+    is the last slice of this part, built without waiting for a program that asks. *Choices 3596 and 3603:* the doc
+    comments of a type, of a field and of the endpoint's function are the descriptions of the schema, the field
+    and the operation, as .NET 10 takes them from its comments; a document is made for each version of the API
+    (proposal 21); and a package changes the document through transformers, interfaces of a document, of an
+    operation and of a schema, run in the order given, as .NET 9's. The checks of
     [`IValidatable`](http-framework.md#errors) are code, so they are not in the schema; a check written as a word
     on a field ([deferred by choice 3084](../../decisions/2026-12-07.md#two-words-on-a-field-again)) would be.
 
@@ -313,6 +472,8 @@ itself for the links before it, and its links made from a route by its name.
   the fields beside `encode` and `decode`, written into a describer that a format of schemas implements (OpenAPI,
   JSON Schema), for every type that names `IEncodable` or `IDecodable`, and left out of a program that never calls
   it; [`fields.md`, proposal 14](fields.md#a-description-of-a-type) sets it out. For the last slice.
+- **The name of a function in its record, and two records told apart** (proposals 14 and 20), which
+  [part 3](async-function-values.md#routing-with-it) gives.
 - Nothing else: the router is code of `std` over an async function kept as a value (part 3), the code made from
   fields (part 2) and the framework (part 6).
 
@@ -336,10 +497,14 @@ itself for the links before it, and its links made from a route by its name.
    `HEAD`, `OPTIONS`, the slash, the fallback; endpoints that read from the context; the measurement on GitHub's
    routes.
 2. **What an endpoint asks for and gives:** the shapes, the format of a route and a query, the body by its type,
-   the answers of `std`.
-3. **Groups and what a route says:** groups of a prefix and of a host, their links, `Route`, `ctx.endpoint`.
-4. **Links made from a route.**
-5. **A description of the API,** with the description of a type, the last slice of the part.
+   the answers of `std` with a status, a stream and events, the filters of an endpoint.
+3. **Groups and what a route says:** groups of a prefix, of a host and of a listener, a state for each group,
+   their links and filters, the name of an endpoint, `Route`, `ctx.endpoint`; the page of the site on a program
+   of many endpoints.
+4. **Links made from a route,** from the function.
+5. **Versions of an API.**
+6. **A description of the API,** with the description of a type, the doc comments, a document for each version and
+   the transformers, the last slice of the part.
 
 Each slice is tested interpreted and compiled, under the sanitizers; the reading of a path, a route and a query is
 fuzzed, and so is the making of a tree from templates; each is measured before and after, the two taken in turns.

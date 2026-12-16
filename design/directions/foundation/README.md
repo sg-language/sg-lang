@@ -154,9 +154,12 @@ the server and the client, built ([choices 3509 to 3518](../../decisions/2026-12
 The last large work before the preview comes after them ([choices 3581 to
 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)), taken whole and held to ASP.NET Core:
 
-1. An inventory of the whole surface of ASP.NET Core, on a page of its own, which says for each piece what SG
+1. An [inventory of the whole surface of ASP.NET Core](aspnetcore-inventory.md), on a page of its own, which says for each piece what SG
    takes, leaves or does otherwise; the pages of parts 6 to 8, written on 7 December 2026, are written again from
-   it where they fall short (3585).
+   it where they fall short (3585). Written, with the choices it led to ([3586 to 3603](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)):
+   filters of an endpoint, several schemes and signing in, the parts of an account, data protection, groups of a
+   listener, a clock, an endpoint named by its module and function, links made from the function, a state for
+   each group, endpoints tested without a server, and the versions of an API, each carried by the page of its part.
 2. [The async function kept as a value](async-function-values.md), part 3, which routing needs (3582).
 3. [The framework](http-framework.md), part 6, every slice, and the middleware of a connection and the PROXY
    protocol of [the server](http-server.md), its slice 4 without the counts (3583).
@@ -168,14 +171,16 @@ Then each module of the library is measured ([choice
 slowest answers and speed (its slices 2, 3 and 6) with it, and then comes the preview.
 
 The other parts, and the other slices of the parts above, come after the preview in the order of the table:
-WebSocket, the translation of messages, and the log, the metrics and the traces among them (3584), and several
-processes of the server (3583). Until the preview the language gains a feature only when any program can use it;
+WebSocket, the translation of messages, and the log, the metrics and the traces among them (3584), several
+processes of the server (3583), and a certificate of development, a cache of the program's values and passkeys
+(3597). Until the preview the language gains a feature only when any program can use it;
 one that would serve `std` alone is done without (3306, as
 [3392](../../decisions/2026-12-12.md#a-template-made-at-once) reads it). Of [what the pages ask of the
 language](#what-the-pages-ask-of-the-language), that leaves the barrier of cryptography, which only `std` calls
 and which is built (3316), the template that `Url` takes, whose first slice is built (3392), the async function
 kept as a value (3582), and what the framework and routing ask (a record of a type, `IValidatable`, a `test` that
-awaits, a description of a type) as the inventory of 3585 leaves them. The wipe was there already (`Memory.zeroSecurely`, 1240).
+awaits, a description of a type, a context that only a test makes, the name of a function in its record), as the
+inventory left them. The wipe was there already (`Memory.zeroSecurely`, 1240).
 
 | | Page | What it sets out |
 |---|---|---|
