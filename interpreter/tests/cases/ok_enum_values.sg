@@ -1,0 +1,49 @@
+// `values()` gives the variants of an enum in the order they are written, an enum with numbers
+// too, lent from one array for the whole run. (The compiled program runs under the sanitizers.)
+enum Color : ICopyable, IFormattable, IEquatable, IHashable {
+    Red
+    Green
+    Blue
+
+    string paint(this) {
+        return $"<{this}>".toString()
+    }
+}
+
+enum Block : byte, IFormattable {
+    Trailer = 0x3B
+    Image = 0x2C
+    Extension = 0x21
+}
+
+open enum Signal : IFormattable {
+    Stop
+    Go
+}
+
+read Color[] palette() {
+    return Color.values()
+}
+
+void main() {
+    print(Color.values())
+    for color in Color.values() {
+        print(color.paint())
+    }
+    var blocks = Block.values()
+    print($"{blocks.length()} {blocks[0]} {(byte)blocks[1]} {blocks.first() is null}")
+    for block in Block.values() {
+        print($"{block} {(byte)block}")
+    }
+    print($"{Signal.values()} {Signal.values().length()}")
+    var counts = HashMap<Color, int>()
+    for color in palette() {
+        counts.add(color, 0)
+    }
+    print($"{counts.length()} {Color.values().contains(Color.Blue)} {Color.values().indexOf(Color.Green) ?? -1}")
+    print(Color.values().last() ?? Color.Red)
+    var copied = List<Color>()
+    copied.addAll(Color.values())
+    copied.reverse()
+    print(copied)
+}

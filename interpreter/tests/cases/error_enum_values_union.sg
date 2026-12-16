@@ -1,0 +1,8 @@
+union Shape {
+    Circle(int radius)
+    Empty
+}
+
+void main() {
+    _ = Shape.values()
+}

@@ -65,6 +65,7 @@ Pair { first = 1, second = 2 }
 | `bool has(this, T flags)` | For a `flags enum`: whether the set has every flag of `flags` |
 | `bool isEmpty(this)` | For a `flags enum`: whether the set has no flag |
 | `T T.none()` | For a `flags enum`: the set with no flag |
+| `read T[] T.values()` | For an enum that is a list of names, with numbers or not: its variants in the order they are written, lent from one array for the whole run. A `flags enum` goes over its flags with `for flag in ~T.none()` |
 
 ```sg
 enum Level : int, ICopyable, IComparable, IFormattable {
@@ -80,6 +81,7 @@ flags enum Access : byte {
 void main() {
     print(Level.fromValue(5) ?? Level.Low)
     print(Level.fromValue(2) is null)
+    print(Level.values())
     print(Level.Low.compare(Level.High) < 0)
     var access = Access.fromValue(3) ?? Access.none()
     print($"{access}: {access.has(Access.Write)} {access.isEmpty()} {Access.fromValue(4) is null}")
@@ -91,6 +93,7 @@ It prints:
 ```text
 High
 true
+[Low, High]
 true
 Read | Write: true false true
 ```

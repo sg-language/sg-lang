@@ -1,0 +1,33 @@
+// `isAsciiHexDigit` and `toDigit` on a `char` and on a `byte`: a digit is `0`-`9` and then the
+// letters in either case, as far as the base goes, and anything else is `null`. (The compiled
+// program runs under the sanitizers.)
+int hexOf(read string text) {
+    int value = 0
+    for at in 0..text.length() {
+        var digit = text[at].toDigit(16) ?? return -1
+        value = value * 16 + digit
+    }
+    return value
+}
+
+void main() {
+    print($"{'a'.isAsciiHexDigit()} {'F'.isAsciiHexDigit()} {'9'.isAsciiHexDigit()} {'g'.isAsciiHexDigit()} {'é'.isAsciiHexDigit()}")
+    byte b = 70
+    byte past = 0xC8
+    print($"{b.isAsciiHexDigit()} {past.isAsciiHexDigit()} {((byte)'/').isAsciiHexDigit()} {((byte)':').isAsciiHexDigit()}")
+    print($"{'7'.toDigit(10) ?? -1} {'f'.toDigit(16) ?? -1} {'F'.toDigit(16) ?? -1} {'z'.toDigit(36) ?? -1} {'Z'.toDigit(36) ?? -1}")
+    print($"{'1'.toDigit(2) ?? -1} {'2'.toDigit(2) ?? -1} {'9'.toDigit(8) ?? -1} {'a'.toDigit(10) ?? -1} {'@'.toDigit(36) ?? -1}")
+    print($"{'é'.toDigit(16) ?? -1} {'٣'.toDigit(10) ?? -1} {b.toDigit(16) ?? -1} {past.toDigit(36) ?? -1}")
+    print($"{hexOf("ff")} {hexOf("C0de")} {hexOf("12x")} {hexOf("")}")
+    for base in 2..37 {
+        if ('z'.toDigit(base) ?? -1) != (base == 36 ? 35 : -1) {
+            print($"base {base}")
+        }
+    }
+    var bytes = "7fG".asBytes()
+    var digits = List<int>()
+    for at in 0..bytes.length() {
+        digits.add(bytes[at].toDigit(16) ?? -1)
+    }
+    print(digits)
+}

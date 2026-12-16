@@ -18,6 +18,7 @@ learn: ../docs/learn/book/05-structs-and-enums.md#enums
 | `flags enum Name : uint { A ... }` | an enum whose value is a set of its variants: see `flags` |
 | `public open enum Name { A ... }` | an enum that a later version may add variants to: see `open` |
 | `(byte)value`, `Name.fromValue(n)` | the number of a variant; the variant of a number, or `null` |
+| `for value in Name.values() { ... }` | the variants in the order they are written, lent from one array |
 
 ## What it means
 
@@ -37,7 +38,8 @@ but no fields.
 An enum with numbers names its integer type first, `enum Block : byte`: any of `byte`, `sbyte`, `short`,
 `ushort`, `int`, `uint`, `long`, `ulong` and `nint`. Each variant stands for a number: the one written, or one
 more than the variant above, the first 0. Two variants with one number are an error, so a number names one
-variant. A cast gives the number, and `fromValue` goes the other way.
+variant. A cast gives the number, and `fromValue` goes the other way. `values()` gives the variants of any enum
+but a set of flags, in the order they are written, not in the order of their numbers.
 
 A value that is several of its variants at once, a file both read and written, is a set of flags:
 `flags enum Access : uint`, whose variants are bits, on the page of `flags`.

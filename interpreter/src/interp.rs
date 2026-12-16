@@ -8426,6 +8426,11 @@ impl<'a, 'e> Interp<'a, 'e> {
                 let bytes = byte_values(&owned(self.expr(&args[0], frame)?));
                 Ok(text_of_utf8(bytes))
             }
+            // A new window of the variants each time: what compiled code lends from one array.
+            Callee::EnumValues(owner) => {
+                let count = self.enums[owner.as_str()].variants.len();
+                Ok(Value::Slice(Items::of((0..count).map(|index| cell(Value::Enum(owner.as_str().into(), index, Rc::new(Vec::new())))).collect())))
+            }
             Callee::FromValue(owner) => {
                 let Value::Int(_, wanted) = owned(self.expr(&args[0], frame)?) else { unreachable!("the checker makes the argument an integer") };
                 let decl = self.enums[owner.as_str()];
@@ -9014,6 +9019,19 @@ impl<'a, 'e> Interp<'a, 'e> {
                             "saturatingPow" if over => Value::Int(*ty, if *value < 0 && power % 2 == 1 { ty.min() } else { ty.max() }),
                             _ => Value::Int(*ty, wrapped),
                         });
+                    }
+                    // The value of a digit in a base from 2 to 36, or `null`; another base panics
+                    // (choice 3579).
+                    (Value::Char(_) | Value::Int(..), "toDigit", [Value::Int(_, base)]) => {
+                        if !(2..=36).contains(base) {
+                            return Err(Diag::panic(expr.span, format!("`toDigit`: the base {base} is not from 2 to 36")).into());
+                        }
+                        let code = match &recv {
+                            Value::Char(value) => *value as u32,
+                            Value::Int(_, value) => *value as u32,
+                            _ => unreachable!(),
+                        };
+                        return Ok(char::from_u32(code).and_then(|c| c.to_digit(*base as u32)).map_or(Value::Null, |digit| Value::Int(IntTy::Int, digit as i128)));
                     }
                     // Never below zero; division by zero panics, as `%` does (choice 3573).
                     (Value::Int(ty, a), "euclidRemainder", [Value::Int(_, b)]) => {
@@ -10454,6 +10472,56 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// The methods of `List<T>`, `HashMap<K, V>` and `HashSet<T>`.
     fn collection_method(&mut self, recv: Value, name: &str, mut args: Vec<Value>, span: Span) -> Res<Value> {
         match (&recv, name) {
+            // The operations of sets, in place (choice 3577). The items added are copies, as
+            // `clone` makes them; the order is what the table makes of the adds and removes, as
+            // in compiled code.
+            (Value::Set(items), "unionWith" | "intersectWith" | "exceptWith") => {
+                let other = match &args[0] {
+                    Value::Set(other) => other.clone(),
+                    Value::Borrow(place) => match &*place.borrow() {
+                        Value::Set(other) => other.clone(),
+                        _ => unreachable!("the checker gives a set"),
+                    },
+                    _ => unreachable!("the checker gives a set"),
+                };
+                if Rc::ptr_eq(items, &other) {
+                    if name == "exceptWith" {
+                        items.borrow_mut().clear();
+                    }
+                    return Ok(Value::Void);
+                }
+                match name {
+                    "unionWith" => {
+                        let missing: Vec<Value> = {
+                            let (here, there) = (items.borrow(), other.borrow());
+                            there.keys().zip(there.values()).filter(|(key, _)| !here.contains_key(key)).map(|(_, value)| value.clone()).collect()
+                        };
+                        for value in missing {
+                            let copy = self.cloned(&value, span)?;
+                            items.borrow_mut().insert(key_of(&copy), copy);
+                        }
+                    }
+                    "intersectWith" => {
+                        // From the last entry back, as compiled code goes: a removed entry is
+                        // replaced by the last, which has been looked at already.
+                        let mut here = items.borrow_mut();
+                        let there = other.borrow();
+                        for at in (0..here.len()).rev() {
+                            let key = here.keys[at].clone();
+                            if !there.contains_key(&key) {
+                                here.remove(&key);
+                            }
+                        }
+                    }
+                    _ => {
+                        let mut here = items.borrow_mut();
+                        for key in other.borrow().keys() {
+                            here.remove(key);
+                        }
+                    }
+                }
+                Ok(Value::Void)
+            }
             // A place outside the list panics as `xs[i]` does; `insert` takes the length too,
             // which puts the item last (choices 3536, 3537).
             (Value::List(items), "insert" | "removeAt") => {
@@ -13773,6 +13841,7 @@ fn ascii_method(code: u32, name: &str) -> Result<bool, u32> {
     match name {
         "isAscii" => Ok(byte.is_ascii()),
         "isAsciiDigit" => Ok(byte.is_ascii_digit()),
+        "isAsciiHexDigit" => Ok(byte.is_ascii_hexdigit()),
         "isAsciiLetter" => Ok(byte.is_ascii_alphabetic()),
         "isAsciiAlphanumeric" => Ok(byte.is_ascii_alphanumeric()),
         "isAsciiUpper" => Ok(byte.is_ascii_uppercase()),

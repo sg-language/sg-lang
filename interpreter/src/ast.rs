@@ -951,6 +951,9 @@ pub enum Callee {
     StructFromBytes(String),
     /// `Block.fromValue(n)`: the variant of an enum with numbers that has the number, or `null`.
     FromValue(String),
+    /// `Color.values()`: the variants of an enum that is a list of names, in the order they
+    /// are written (choice 3580).
+    EnumValues(String),
     /// `File.readText(path)`, `File.open(path)` and the other functions of `File`.
     Io(IoCall),
     /// `File.readTextAsync(path)` and the other async functions of `File`: a task that gives

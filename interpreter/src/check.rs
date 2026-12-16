@@ -1547,6 +1547,13 @@ fn clamp_ends(args: &[Expr]) -> Res<()> {
     Ok(())
 }
 
+/// Whether the language gives an enum `values()` (choice 3580): one that is a list of names,
+/// plain or with numbers. A `flags enum` is gone over with `for flag in ~T.none()`, and the
+/// variants of a union carry data.
+pub(crate) fn lists_values(decl: &EnumDecl) -> bool {
+    decl.word() == "enum" && decl.flags.is_none()
+}
+
 /// An integer written as a number, with `-` in front or not.
 fn written_int(expr: &Expr) -> Option<i128> {
     match &expr.kind {
@@ -1578,7 +1585,7 @@ fn is_text_value(ty: &Ty) -> bool {
 /// are left out: the change is what they are called for.
 fn gives_only(name: &str, callee: &Callee) -> bool {
     match callee {
-        Callee::Join | Callee::WithCapacity | Callee::ListRepeat | Callee::ListWithCapacity | Callee::FromBytes { .. } | Callee::FloatFromBits(_) | Callee::StructFromBytes(_) | Callee::FromValue(_) => true,
+        Callee::Join | Callee::WithCapacity | Callee::ListRepeat | Callee::ListWithCapacity | Callee::FromBytes { .. } | Callee::FloatFromBits(_) | Callee::StructFromBytes(_) | Callee::FromValue(_) | Callee::EnumValues(_) => true,
         Callee::Cancel(call) => *call != CancelCall::Cancel && *call != CancelCall::Check,
         Callee::Net(NetCall::Port | NetCall::Reader) => true,
         Callee::Plain => !matches!(name, "removeLast" | "removeAt" | "add" | "remove" | "getOrAdd" | "next" | "makeUnique"),
@@ -1596,12 +1603,14 @@ fn peel_try(expr: &Expr) -> &Expr {
 }
 
 /// The methods of `char` and `byte` that test a character against ASCII.
-const ASCII_TESTS: &[&str] = &["isAscii", "isAsciiDigit", "isAsciiLetter", "isAsciiAlphanumeric", "isAsciiUpper", "isAsciiLower", "isAsciiWhitespace"];
+const ASCII_TESTS: &[&str] = &[
+    "isAscii", "isAsciiDigit", "isAsciiHexDigit", "isAsciiLetter", "isAsciiAlphanumeric", "isAsciiUpper", "isAsciiLower", "isAsciiWhitespace",
+];
 
 /// The methods of `char` and of `string`, for a name that is not one of them.
 const CHAR_METHODS: &[&str] = &[
-    "isAscii", "isAsciiDigit", "isAsciiLetter", "isAsciiAlphanumeric", "isAsciiUpper", "isAsciiLower", "isAsciiWhitespace",
-    "toAsciiUpper", "toAsciiLower", "isWhitespace", "utf8Length", "toString", "equals", "compare",
+    "isAscii", "isAsciiDigit", "isAsciiHexDigit", "isAsciiLetter", "isAsciiAlphanumeric", "isAsciiUpper", "isAsciiLower",
+    "isAsciiWhitespace", "toAsciiUpper", "toAsciiLower", "toDigit", "isWhitespace", "utf8Length", "toString", "equals", "compare",
     "isLetter", "isNumeric", "isAlphanumeric", "isUpper", "isLower", "isControl", "toUpper", "toLower", "foldCase", "category",
 ];
 /// The methods of `char` that need the Unicode tables.
@@ -3665,6 +3674,11 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
         }
         if let (Some(_), Some(func)) = (decl.numbers, decl.methods.iter().find(|func| func.name == "fromValue")) {
             return Err(Diag::error(func.name_span, format!("`{}` has numbers, and the language gives it `fromValue`", short_name(&decl.name))));
+        }
+        // `Color.values()` is made by the language for an enum that is a list of names (choice
+        // 3580).
+        if let (true, Some(func)) = (lists_values(decl), decl.methods.iter().find(|func| func.name == "values")) {
+            return Err(Diag::error(func.name_span, format!("`{}` is an enum, and the language gives it `values`", short_name(&decl.name))));
         }
         let flags = decl.flags.map(|_| decl.variants.iter().map(|variant| variant.number.clone().expect("every flag has a const")).collect());
         enums.insert(decl.name.clone(), EnumInfo { variants, methods, numbers: decl.numbers.map(|(ty, _)| ty), flags, open: decl.open, generics, asked: Asked::default() });
@@ -18493,7 +18507,7 @@ impl<'a> Checker<'a> {
                 let built_in = matches!(name.as_str(), "fromCode" | "fromErrno") && matches!(&recv.kind, ExprKind::Var(owner) if owner == IO_ERROR);
                 // `Block.fromValue(n)` is a function the language gives an enum with numbers.
                 // `Access.none()` one it gives a `flags enum`.
-                let from_value = |owner: &str| (name == "fromValue" && self.enums[owner].numbers.is_some()) || (name == "none" && self.enums[owner].flags.is_some());
+                let from_value = |owner: &str| (name == "fromValue" && self.enums[owner].numbers.is_some()) || (name == "none" && self.enums[owner].flags.is_some()) || name == "values";
                 if let Some(owner) = self.enum_named(recv).filter(|owner| !built_in && !self.methods_of(owner).contains_key(name.as_str()) && !from_value(owner)) {
                     // `await Shape.Circle(f())` awaits no call in it.
                     self.awaiting = false;
@@ -20049,6 +20063,11 @@ impl<'a> Checker<'a> {
         let variants = &enums[owner].variants;
         let Some(position) = variants.iter().position(|(variant, _)| variant == name) else {
             let diag = Diag::error(name_span, format!("`{}` has no variant `{name}`", Ty::Enum(owner.to_string())));
+            // C#'s `Enum.GetValues`, Swift's `allCases`, Kotlin's `entries` (choice 3580).
+            let listed = enums[owner].flags.is_none() && variants.iter().all(|(_, fields)| fields.is_empty());
+            if listed && matches!(name, "GetValues" | "getValues" | "allCases" | "AllCases" | "entries" | "variants" | "all" | "cases" | "iter") {
+                return Err(diag.hint(format!("`{}.values()`: the variants in the order they are written", short_name(owner))).fix(name_span, "values"));
+            }
             return Err(match nearest(name, variants.iter().map(|(variant, _)| variant.as_str())) {
                 Some(close) => diag.meant(close),
                 None => diag,
@@ -24004,6 +24023,22 @@ impl<'a> Checker<'a> {
             self.flags_made = Some(FlagsCall::None(owner.to_string(), numbers));
             return Ok(Ty::Enum(owner.to_string()));
         }
+        // `Color.values()`: the variants of an enum that is a list of names, lent for the whole
+        // run (choice 3580).
+        if let Some(info) = self.enums.get(owner).filter(|_| name == "values" && !methods.contains_key(name)) {
+            let short = short_name(owner);
+            if info.flags.is_some() {
+                return Err(Diag::error(name_span, format!("`{short}` is a `flags enum`, whose value is a set of its flags"))
+                    .hint(format!("each flag of one bit, in the order they are declared: `for flag in ~{short}.none()`")));
+            }
+            if info.variants.iter().any(|(_, fields)| !fields.is_empty()) || !info.generics.is_empty() {
+                return Err(Diag::error(name_span, format!("`{short}` is a union: its variants carry data, and are not a list of values")));
+            }
+            self.names.note(name_span, || Meant::Member { owner: owner.to_string(), name: name.to_string() });
+            self.args(name, args, &[], span)?;
+            *callee = Callee::EnumValues(owner.to_string());
+            return Ok(Ty::Read(Box::new(Ty::Slice(Box::new(Ty::Enum(owner.to_string()))))));
+        }
         // `Block.fromValue(n)`: the variant that has the number, or `null`.
         if let Some(numbers) = self.enums.get(owner).and_then(|info| info.numbers).filter(|_| name == "fromValue") {
             self.names.note(name_span, || Meant::Member { owner: owner.to_string(), name: name.to_string() });
@@ -27131,6 +27166,19 @@ impl<'a> Checker<'a> {
                 self.coerce(recv, recv_ty.clone(), target)?;
                 Ok(target.clone())
             }
+            // `c.toDigit(16)`: the value of a digit in a base from 2 to 36, `0`-`9` and then the
+            // letters in either case, or `null` (choice 3579). Another base panics, and is an
+            // error when it is written as a number.
+            (Ty::Char | Ty::Int(IntTy::Byte), "toDigit") => {
+                arity(1)?;
+                self.int_operand(&mut args[0], Some(IntTy::Int), "the base")?;
+                if let Some(base) = written_int(&args[0]).filter(|base| !(2..=36).contains(base)) {
+                    return Err(Diag::error(args[0].span, format!("the base {base} is not from 2 to 36"))
+                        .note("the digits of a base are `0` to `9` and then the letters `a` to `z`, in either case"));
+                }
+                self.coerce(recv, recv_ty.clone(), target)?;
+                Ok(Ty::Nullable(Box::new(Ty::Int(IntTy::Int))))
+            }
             // What the Unicode tables say of a character: a letter (category L), a number (N),
             // an upper or a lower case letter (Lu, Ll), a control character (Cc).
             (Ty::Char, _) if UNICODE_TESTS.contains(&name) => {
@@ -27635,7 +27683,7 @@ impl<'a> Checker<'a> {
                         return Err(diag.hint(instead));
                     }
                 }
-                if matches!(target, Ty::Int(_)) && (ASCII_TESTS.contains(&name) || matches!(name, "toAsciiUpper" | "toAsciiLower")) {
+                if matches!(target, Ty::Int(_)) && (ASCII_TESTS.contains(&name) || matches!(name, "toAsciiUpper" | "toAsciiLower" | "toDigit")) {
                     return Err(diag.note("the ASCII methods are on `byte` and `char`"));
                 }
                 if matches!(target, Ty::Int(_)) && matches!(name, "isWhitespace" | "utf8Length") {
@@ -27682,7 +27730,7 @@ impl<'a> Checker<'a> {
                 }
                 // The closest method of the number, or the one a name cut short starts (choice 2239).
                 let numbers: Vec<&str> = match target {
-                    Ty::Int(IntTy::Byte) => INT_METHODS.iter().chain(ASCII_TESTS).chain(&["toAsciiUpper", "toAsciiLower"]).copied().collect(),
+                    Ty::Int(IntTy::Byte) => INT_METHODS.iter().chain(ASCII_TESTS).chain(&["toAsciiUpper", "toAsciiLower", "toDigit"]).copied().collect(),
                     Ty::Int(_) => INT_METHODS.to_vec(),
                     Ty::Float(_) => FLOAT_METHODS.iter().chain(FLOAT_ONE).copied().collect(),
                     _ => Vec::new(),
@@ -28140,6 +28188,27 @@ impl<'a> Checker<'a> {
                 self.arg(&mut args[0], &self.table_key_param(item))?;
                 Ok(Ty::Bool)
             }
+            // The operations of sets, each changing this one (choice 3577): `unionWith` adds a
+            // copy of each item of the other that is not here, `intersectWith` keeps only the
+            // items the other has, `exceptWith` takes out those it has.
+            (Ty::Set(item), "unionWith" | "intersectWith" | "exceptWith") => {
+                arity(1)?;
+                changes()?;
+                if name == "unionWith" && self.holds(item) {
+                    return Err(Diag::error(name_span, format!("`unionWith` on a `HashSet<{item}>` is not in the language yet: the items carry borrows"))
+                        .hint("add them one by one with `add`"));
+                }
+                self.args(name, args, &[Ty::Read(Box::new(Ty::Set(item.clone())))], span)?;
+                if self.written_into_itself(recv, &args[0]).is_err() {
+                    let into = &self.src[recv.span.start..recv.span.end];
+                    let diag = Diag::error(args[0].span, format!("`{into}` is given to its own `{name}`")).note("the set would be read while it changes");
+                    return Err(match name {
+                        "exceptWith" => diag.hint(format!("`{into}.clear()` takes every item out")),
+                        _ => diag.hint(format!("with itself, `{into}` stays as it is")),
+                    });
+                }
+                Ok(Ty::Void)
+            }
             // `true` if the item was there.
             (Ty::Set(item), "remove") => {
                 arity(1)?;
@@ -28195,10 +28264,10 @@ impl<'a> Checker<'a> {
                     Ty::List(_) => &[
                         "add", "addAll", "get", "length", "indexOf", "contains", "binarySearch", "lowerBound", "upperBound", "sort", "sortBy", "sortByKey", "binarySearchBy", "lowerBoundBy", "upperBoundBy", "removeLast", "reverse", "clear", "copyFrom",
                         "any", "all", "count", "find", "findIndex", "filter", "removeAll", "map", "isEmpty", "first", "last", "insert", "removeAt",
-                        "min", "max", "minByKey", "maxByKey", "sum",
+                        "min", "max", "minByKey", "maxByKey", "sum", "clone",
                     ],
-                    Ty::Map(..) => &["add", "get", "getOrAdd", "contains", "remove", "length", "clear", "isEmpty"],
-                    _ => &["add", "contains", "remove", "length", "clear", "isEmpty"],
+                    Ty::Map(..) => &["add", "get", "getOrAdd", "contains", "remove", "length", "clear", "isEmpty", "clone"],
+                    _ => &["add", "contains", "remove", "length", "clear", "isEmpty", "clone", "unionWith", "intersectWith", "exceptWith"],
                 };
                 // Names the same thing has in other languages.
                 let other_name = match (target, name) {
@@ -28206,6 +28275,9 @@ impl<'a> Checker<'a> {
                     (Ty::List(_), "copyFromSlice" | "copy_from_slice") => Some("copyFrom"),
                     (Ty::List(_), "Insert" | "splice") => Some("insert"),
                     (Ty::List(_), "remove" | "RemoveAt" | "delete" | "swap_remove") => Some("removeAt"),
+                    (Ty::Set(_), "union" | "UnionWith" | "formUnion" | "addAll" | "extend" | "update") => Some("unionWith"),
+                    (Ty::Set(_), "intersect" | "intersection" | "IntersectWith" | "formIntersection" | "retainAll" | "intersection_update") => Some("intersectWith"),
+                    (Ty::Set(_), "except" | "difference" | "ExceptWith" | "subtract" | "removeAll" | "difference_update") => Some("exceptWith"),
                     (_, "push" | "append" | "insert" | "put" | "set") => Some("add"),
                     (_, "count" | "size" | "len" | "Count") => Some("length"),
                     (_, "is_empty" | "IsEmpty" | "empty") => Some("isEmpty"),
@@ -30061,7 +30133,7 @@ mod tests {
     fn number_methods_are_methods() {
         let ints = INT_METHODS.iter().map(|name| ("int n = 4", name));
         let floats = FLOAT_METHODS.iter().chain(FLOAT_ONE).map(|name| ("double n = 2.0", name));
-        let bytes = ASCII_TESTS.iter().chain(&["toAsciiUpper", "toAsciiLower"]).map(|name| ("byte n = 65", name));
+        let bytes = ASCII_TESTS.iter().chain(&["toAsciiUpper", "toAsciiLower", "toDigit"]).map(|name| ("byte n = 65", name));
         for (declared, name) in ints.chain(floats).chain(bytes) {
             let src = format!("void main() {{\n    {declared}\n    _ = n.{name}()\n}}\n");
             let mut out = Vec::new();

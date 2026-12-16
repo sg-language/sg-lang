@@ -4097,6 +4097,19 @@ static inline bool sg_ascii_letter(uint32_t c) { return (c | 32u) - 'a' < 26u; }
 static inline bool sg_ascii_alnum(uint32_t c) { return sg_ascii_digit(c) || sg_ascii_letter(c); }
 static inline uint32_t sg_ascii_upper(uint32_t c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 static inline uint32_t sg_ascii_lower(uint32_t c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+static inline bool sg_ascii_hex(uint32_t c) { return c - '0' < 10u || (c | 32u) - 'a' < 6u; }
+SG_COLD static _Noreturn void sg_digit_base(int32_t base, const char* loc) {
+    SG_PANIC_START();
+    fprintf(stderr, "panic: `toDigit`: the base %d is not from 2 to 36\n", (int)base);
+    sg_die(loc);
+}
+// The value of the digit `c` in `base`, `0`-`9` and then the letters in either case, or -1
+// (choice 3579); a base outside 2 to 36 panics.
+static inline int32_t sg_to_digit(uint32_t c, int32_t base, const char* loc) {
+    if (__builtin_expect((uint32_t)base - 2u > 34u, 0)) sg_digit_base(base, loc);
+    uint32_t digit = c - '0' < 10u ? c - '0' : (c | 32u) - 'a' < 26u ? (c | 32u) - 'a' + 10u : 99u;
+    return digit < (uint32_t)base ? (int32_t)digit : -1;
+}
 SG_COLD static _Noreturn void sg_assert_fail_t(const char* text, sg_str l, sg_str r, const char* loc) {
     SG_PANIC_START();
     fprintf(stderr, "panic: assert failed: %s\n", text);

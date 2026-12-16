@@ -1,0 +1,4 @@
+error: `Color` is an enum, and the language gives it `values`
+  --> error_enum_values_written.sg:4:17
+ 4 |     List<Color> values() {
+   |                 ^^^^^^
