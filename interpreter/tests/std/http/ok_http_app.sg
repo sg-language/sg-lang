@@ -1,10 +1,11 @@
 // The application of the framework (choices 3639 to 3645, 3654 to 3659): a program built by its
 // own `start` from the host, run by `HttpApp.runAsync`, and the answer to each error an endpoint
-// gives back, a line of text until RFC 9457 is written: a problem with its status and words, a
-// body that is not JSON 400, one whose values are not taken 422, one too long 413, an error of
-// input or output 500 from the server, and a connection cut when the answer had begun. An
-// application with no endpoint answers 404; a name that is not one, an error of `start` and a
-// listener that does not bind end the run with an error before it serves.
+// gives back, to a client that takes text alone a line of text (choice 3672; the problems of RFC
+// 9457 are `ok_http_problems`): a problem with its status and words, a body that is not JSON 400,
+// one whose values are not taken 422, one too long 413, an error of input or output 500 written in
+// the log with the trace, and a connection cut when the answer had begun. An application with no
+// endpoint answers 404; a name that is not one, an error of `start` and a listener that does not
+// bind end the run with an error before it serves.
 
 struct Shop {
     atomic long served
@@ -92,7 +93,7 @@ async Result<UnixStream, IoError> connect(read string path) {
 // What a request to `path` is answered, written on one line: its head and its body.
 async Result<string, IoError> ask(read string socket, read string path) {
     var conn = try await connect(socket)
-    try await conn.writeBytesAsync($"GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n".toString().asBytes())
+    try await conn.writeBytesAsync($"GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\naccept: text/plain\r\ntraceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\r\n\r\n".toString().asBytes())
     var all = List<byte>()
     var buffer = byte[4096]
     while true {

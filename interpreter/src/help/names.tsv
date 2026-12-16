@@ -220,6 +220,7 @@ ILendingDecoder	library type	Types of the library	a type of the library, in Hex,
 IMiddleware	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#imiddleware
 Instant	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#instant
 IoError	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#ioerror
+IProblemShaper	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iproblemshaper
 IReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IRows	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#irows
 ISeekableReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream

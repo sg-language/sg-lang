@@ -22,7 +22,8 @@ The types are seen from every file of a program, with no `require` line and no `
   `weighed`.
 - `app.sg`: the application of the framework (choices 3639 to 3645, 3654 to 3659): `HttpApp`, which a program's
   `start` builds from the host of [`std.app`](../app/README.md) and `HttpApp.runAsync` runs, `IEndpoint`, and
-  `HttpError` and `Problem`, answered as a line of text until RFC 9457 is written.
+  `HttpError`, `Problem` and `IProblemShaper`, answered as problems of RFC 9457 (choices 3670 to 3675), or a line of
+  text to a client whose `Accept` takes no JSON.
 - `client.sg`: the client's side of a connection.
 - `pool.sg`: `HttpClient`, its pool, Happy Eyeballs, the policy of addresses, the handlers, HTTPS, redirects and the opening of a compressed body.
 - `url.sg`: `Url`.

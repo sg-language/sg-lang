@@ -495,8 +495,10 @@ server, which `TestServer` does not.
     has begun, as [part 5, proposal 3](http-server.md#the-server) answers one of the application: a `Problem` as it
     says, a `Json` 400 or 422 (proposal 20), an `Io` 500, but an `Io` of a client that has gone gets no answer, as
     part 5 counts it. Once the answer has begun, the connection is cut. A panic ends the task of the connection
-    alone (choices 2619 to 2634). Until slice 3 writes [proposal 20](#errors), each answer is a line of text with
-    the same status (choice 3657): a `Problem`'s `title`, or `title: detail`; a body too long for its reader 413.
+    alone (choices 2619 to 2634). Each answer is a problem of [proposal 20](#errors); a body too long for its reader
+    is 413. A form or a body of parts the server refuses, and a body past the server's limit, are answered by the
+    server itself as a line of text, before the endpoint is given an error ([choice
+    3677](../../decisions/2026-12-17.md#the-answers-of-the-framework-as-problems)).
 
 20. **The answers of errors are problems of RFC 9457.** *Decided before the part started ([choice
     3093](../../decisions/2026-12-08.md#checks-of-what-a-request-sent)).* Every error the framework answers, its
@@ -551,6 +553,15 @@ server, which `TestServer` does not.
     program's `Problem` has the members above and may add its own, a type of the program that names
     `IEncodable`.
 
+    *Built on 17 December 2026 ([choices 3670 to 3675 and
+    3677](../../decisions/2026-12-17.md#the-answers-of-the-framework-as-problems)):* a code is the name of the
+    `DecodeError` in camelCase (`wrongKind`) or a check's own; `Problem` has `type` and `instance` beside its
+    status and words, is made with `Problem.create`, and `problem.add(name, value)` adds a member, a name the
+    framework writes being a panic; a client whose `Accept` takes neither `application/problem+json`,
+    `application/json` nor `*/*` is answered a line of text, one with no `Accept` JSON. The page of the type is
+    [`sg-lang.org/problems/invalid-request`](../../../website/docs/problems/invalid-request.md). The members
+    `parameter` and `header` come with the readers of the query, the route and the headers, in part 7.
+
 21. **A type checks what was read.** *Decided before the part started ([choice
     3092](../../decisions/2026-12-08.md#checks-of-what-a-request-sent)).* A type that names `IValidatable`
     writes one method,
@@ -591,7 +602,10 @@ server, which `TestServer` does not.
 
 22. **In development, the error is shown.** When the environment ([proposal 27](#settings)) is `development`, the
     answer of a 500 says the error and where it was given back, as ASP.NET Core shows its page of exceptions
-    there. In any other environment, and by default, it does not.
+    there. In any other environment, and by default, it does not. *Built on 17 December 2026 ([choice
+    3673](../../decisions/2026-12-17.md#the-answers-of-the-framework-as-problems)):* the `detail` of the 500 is the
+    text of the error. Where it was given back is not said: a `Result` does not carry the place of its
+    `Error(...)`, which would ask a feature of the language.
 
 36. **A shaper of problems.** *Choice 3596.* An app is given values of a type that names `IProblemShaper`, run in
     the order given on every problem before it is written:
@@ -604,7 +618,10 @@ server, which `TestServer` does not.
 
     It adds members (the version of the API, a code of the program's), or turns an error of a program's variant
     into its status and `type`, as `CustomizeProblemDetails` and `IProblemDetailsWriter` do. It cannot write a
-    value of the request back where proposal 20 does not, and it cannot take `traceId` out.
+    value of the request back where proposal 20 does not, and it cannot take `traceId` out. *Built on 17 December
+    2026 ([choice 3675](../../decisions/2026-12-17.md#the-answers-of-the-framework-as-problems)):* given with
+    `app.shapeProblems(shaper)`, a value as a filter is, run in the order given once `instance` is set;
+    `traceId` and `errors` are written after it.
 
 ## Settings
 
@@ -863,7 +880,7 @@ a bottleneck too large to pass.*
 *Before the preview ([choices 3581 and 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice, as gone over on 16 December 2026 (choice 3633). Its first slice comes with slice 4 of [the server](http-server.md), the middleware of a connection and the PROXY protocol.*
 
 1. **The application and the context:** *Built on 16 December 2026: the context's part first (choices 3635 and
-   3648 to 3653), then the rest (choices 3654 to 3659), its errors answered as a line of text until slice 3.*
+   3648 to 3653), then the rest (choices 3654 to 3659).*
    `AppHost` with its environment and its clock, `start` and `runAsync`,
    `HttpApp`, the framework's fields of the server's context (choice 3621), the parts of the request the server
    does not give yet, the two tokens as built, the trace, `abort`, the reader of lists and their weights; until
@@ -872,8 +889,9 @@ a bottleneck too large to pass.*
    written on the page of the framework and checked with the first link of `std` in part 8.*
    `IMiddleware`, `Next`, links before routing, the filter of an answer, the order of the links
    of `std` written and checked.
-3. **Errors:** *Decided on 16 December 2026 (choices 3665 to 3676), in two pull requests; the first, `IValidatable`
-   with its checks and the JSON Pointer of an error, built the same day.* `HttpError`, `AppError`, problems of RFC
+3. **Errors:** *Decided on 16 December 2026 (choices 3665 to 3676), in two pull requests, and built: the first,
+   `IValidatable` with its checks and the JSON Pointer of an error, the same day; the second, the answers of RFC
+   9457, the shaper and development's 500, on 17 December (choice 3677).* `HttpError`, `AppError`, problems of RFC
    9457, the shaper of problems, development's answer, and `IValidatable` with the reading of
    [`fields.md`](fields.md#the-slices).
 4. **Settings:** the sources, comments in the file, names in the environment, the command line, `Secret` and

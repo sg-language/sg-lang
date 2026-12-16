@@ -151,6 +151,10 @@ for (const id of ['library', 'benchmarks', 'about']) {
   if (existsSync(folder)) for (const src of ordered(folder)) sectionPages[id].push(addDoc(src, id));
 }
 const statusPage = addDoc(join(docs, 'status.md'), null);
+// The pages of the types of problems of RFC 9457 an application of SG answers, whose addresses are those
+// types (`https://sg-lang.org/problems/invalid-request`): in no section, as Status is, and named in a tab as a
+// work of their own.
+for (const src of ordered(join(docs, 'problems'))) addDoc(src, null, { work: 'SG Problems' });
 
 // ---------------------------------------------------------------------------------------------------------
 // The names of the language: the index, the pages of the words, and the types of the library
