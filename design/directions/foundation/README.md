@@ -154,7 +154,7 @@ the server and the client, built ([choices 3509 to 3518](../../decisions/2026-12
 The last large work before the preview comes after them ([choices 3581 to
 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)), taken whole and held to ASP.NET Core:
 
-1. An inventory of the whole surface of ASP.NET Core, on a page of its own, which says for each piece what SG
+1. An [inventory of the whole surface of ASP.NET Core](aspnetcore-inventory.md), on a page of its own, which says for each piece what SG
    takes, leaves or does otherwise; the pages of parts 6 to 8, written on 7 December 2026, are written again from
    it where they fall short (3585).
 2. [The async function kept as a value](async-function-values.md), part 3, which routing needs (3582).
