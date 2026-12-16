@@ -242,7 +242,9 @@ release refuses it. It is shown while the program has mistakes as well.
 When the program has no mistake, what is written and not needed is shown dimmed: a `use` that brings no name
 the file uses, and a cast of an integer that changes nothing where it stands. `long total = (long)count` with an
 `int count`, `total + (long)count`, `items[(nint)count]` and `(long)total` are such casts, and each comes with
-the quick fix `sg: take the cast away`. A cast that says a type is none: `var wide = (long)count`,
+the quick fix `sg: take the cast away`. The parentheses the value was written in for the cast go with it where
+the value holds together without them: `long d = (long)(a - b)` becomes `long d = a - b`, and
+`total * (long)(a + b)` becomes `total * (a + b)`. A cast that says a type is none: `var wide = (long)count`,
 `(long)count * 2` and `(long)count * count` each multiply or keep the value in a `long` because of it, and of
 `(long)a * (long)b` the left one stays. Neither is an error, and `sg`, `sg build` and `sg test` say nothing of them.
 

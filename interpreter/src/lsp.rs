@@ -957,8 +957,12 @@ fn publish(state: &Arc<Mutex<State>>, out: &Out, open: &Opened, analyses: Vec<An
                 let ((uri, range), None) = places.of(cast.written) else { continue };
                 if analysis.open.iter().any(|file| uri_of(file) == uri) {
                     let diagnostic = idle_cast(range, cast);
-                    let edit = Json::obj(vec![("range", range_json(range)), ("newText", Json::str(String::new()))]);
-                    let fix = Fixable { range, diagnostic: diagnostic.clone(), title: "sg: take the cast away".to_string(), edit: Json::obj(vec![("changes", Json::obj(vec![(uri.as_str(), Json::Arr(vec![edit]))]))]), preferred: true };
+                    let taken = |range: Range| Json::obj(vec![("range", range_json(range)), ("newText", Json::str(String::new()))]);
+                    // With the cast go the parentheses that held the value for it, where it
+                    // holds together without them: `(long)(a - b)` leaves `a - b`.
+                    let parens = cast.parens().into_iter().flat_map(|at| [Span::new(at.start, at.start + 1), Span::new(at.end - 1, at.end)]);
+                    let edits = std::iter::once(range).chain(parens.map(|at| places.of(at).0 .1)).map(taken).collect();
+                    let fix = Fixable { range, diagnostic: diagnostic.clone(), title: "sg: take the cast away".to_string(), edit: Json::obj(vec![("changes", Json::obj(vec![(uri.as_str(), Json::Arr(edits))]))]), preferred: true };
                     shown.push((uri, diagnostic, vec![fix]));
                 }
             }

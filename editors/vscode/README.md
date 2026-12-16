@@ -47,7 +47,8 @@ While a declaration is wrong, what is shown of the names comes from the program 
 When the program
 has no error, a `use` line that brings no name the file uses is shown dimmed, and so is a cast of an
 integer that changes nothing where it stands (`long total = (long)count`), with the quick fix
-`sg: take the cast away`.
+`sg: take the cast away`, which takes with it the parentheses the value no longer needs
+(`(long)(a - b)` leaves `a - b`).
 
 ## What a name is
 

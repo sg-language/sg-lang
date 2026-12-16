@@ -149,6 +149,19 @@ impl Client {
     }
 
     /// Asks for the fixes on the lines of `diagnostic` and gives the one edit of the first.
+    /// Every edit of the first fix the server offers for `diagnostic`.
+    fn fix_edits(&mut self, uri: &str, diagnostic: &Json) -> Vec<Json> {
+        let params = Json::obj(vec![
+            ("textDocument", Json::obj(vec![("uri", Json::str(uri))])),
+            ("range", diagnostic.get("range").clone()),
+            ("context", Json::obj(vec![("diagnostics", Json::Arr(vec![diagnostic.clone()]))])),
+        ]);
+        let reply = self.request("textDocument/codeAction", params);
+        let action = reply.get("result").as_array().first().cloned().expect("a fix");
+        let Json::Obj(changes) = action.get("edit").get("changes").clone() else { panic!("no changes") };
+        changes[0].1.as_array().to_vec()
+    }
+
     fn fix(&mut self, uri: &str, diagnostic: &Json) -> (Json, String) {
         let params = Json::obj(vec![
             ("textDocument", Json::obj(vec![("uri", Json::str(uri))])),
@@ -523,6 +536,13 @@ void main() {
     var counter = new Counter { count = (long)count } // dimmed
     long h = (long)(count * 2) // dimmed
     print(total - (long)(count + 1)) // dimmed
+    print((long)(count - 1) + total) // dimmed
+    print(total + (long)(count * 2)) // dimmed
+    print(-(long)(total - 1)) // dimmed
+    print(items[^(nint)(count - 2)]) // dimmed
+    print(((long)count) * total) // dimmed
+    print(total * ((long)(count + 1))) // dimmed
+    print(twice((long)(count))) // dimmed
     print(items[(nint)(count - 3)]) // dimmed
     print(items[(nint)count - 1 * count])
     ulong first = 0
@@ -583,10 +603,27 @@ fn dims_a_cast_that_changes_nothing() {
     let pair = found.iter().find(|shown| CASTS.lines().nth(line_of(shown)).unwrap().contains("(long)count * (long)count")).unwrap();
     assert_eq!(pair.get("range").get("start").get("character").as_u64(), Some(24));
     // The program without them is right, and writes what it wrote with them.
-    let edits: Vec<Json> = found.iter().map(|shown| client.fix(&uri, shown).0).collect();
+    let edits: Vec<Json> = found.iter().flat_map(|shown| client.fix_edits(&uri, shown)).collect();
     let fixed = apply_all(CASTS, &edits);
     let casts = |text: &str| text.matches("(long)").count() + text.matches("(int)").count() + text.matches("(nint)").count();
     assert_eq!(casts(&fixed), casts(CASTS) - found.len());
+    // The parentheses that held the value for the cast go with it where the value holds
+    // together without them, and stay where it does not.
+    for line in [
+        "long h = count * 2",
+        "print(total - (count + 1))",
+        "print(items[count - 3])",
+        "print(items.get(total - 6) ?? 0)",
+        "print(count - 1 + total)",
+        "print(total + count * 2)",
+        "print(-(total - 1))",
+        "print(items[^(count - 2)])",
+        "print(count * total)",
+        "print(total * (count + 1))",
+        "print(twice(count))",
+    ] {
+        assert!(fixed.lines().any(|written| written.trim_start().starts_with(&format!("{line} //"))), "{line}\n{fixed}");
+    }
     let without = folder("idle_cast_without").join("main.sg");
     std::fs::write(&without, &fixed).unwrap();
     let wrote = |path: &Path| {
