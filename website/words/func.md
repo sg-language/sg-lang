@@ -65,7 +65,11 @@ map and given to another task as a `Func` is, and awaited where it is called, `a
 `await this.step(x)` through a field. It is lent on to a `read async Func` parameter by its name,
 `await retry(3, step)`. A call through it without `await` is refused, since a task is started from a function
 named where the call is written; a function that awaits the value is started instead. An async function may
-await itself through one. A `Func` does not hold an async function, and `Task.run` does not start one.
+await itself through one. A `Func` does not hold an async function, and `Task.run` does not start one. As the
+type a function returns, it is named by an alias, `alias Handler = async Func<int, int>`, then
+`Handler pick(bool fast)`: `async` in front of a function makes the function async, so
+`async Func<int, int> pick(bool fast)` is an async function that returns a `Func<int, int>`, and an async function
+that returns an `async Func` is written `async async Func<int, int> pick(bool fast)`.
 
 Compiled, a call given a lambda runs a copy of the function it calls, made for that call: the copy calls the
 lambda's body by its name, and the body reaches the variables around it by their addresses, kept on the stack,
@@ -593,6 +597,40 @@ error: `later` is async, and a `Func<...>` holds a function that does not wait
  6 |     Func<int, int> f = later
    |                        ^^^^^
   hint: `async Func<int, int>`, then `await f(...)`
+```
+
+### An async function returned as a `Func`
+
+```sg error
+int twice(int x) {
+    return x * 2
+}
+
+async int later(int x) {
+    return x
+}
+
+async Func<int, int> pick(bool fast) {
+    if fast {
+        return twice
+    }
+    return later
+}
+
+async void main() {
+    var f = await pick(false)
+    print(f(1))
+}
+```
+
+```text
+error: `later` is async, and a `Func<...>` holds a function that does not wait
+  a function that may wait is awaited where it is called, through an `async Func<...>`
+  the `async` in front of `pick` makes it an async function, which returns a `Func<int, int>`
+  --> example.sg:13:12
+ 13 |     return later
+    |            ^^^^^
+  hint: a function that does not wait returns an `async Func<int, int>` through an alias: `alias Handler = async Func<int, int>`, then `Handler pick(...)`; an async one writes `async async Func<int, int> pick(...)`
 ```
 
 ### An async function value called without `await`

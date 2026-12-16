@@ -1,0 +1,6 @@
+error: a tuple has two items or more, and parentheses do not make the type a function returns `async`
+  `async` in front of a function makes the function async
+  --> error_async_func_return_parens.sg:7:1
+ 7 | (async Func<int, int>) pick() {
+   | ^^^^^^^^^^^^^^^^^^^^^^
+  hint: a function that does not wait returns an `async Func<int, int>` through an alias: `alias Handler = async Func<int, int>`, then `Handler pick(...)`; an async one writes `async async Func<int, int> pick(...)`

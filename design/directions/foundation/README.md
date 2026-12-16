@@ -161,7 +161,7 @@ The last large work before the preview comes after them ([choices 3581 to
    listener, a clock, an endpoint named by its module and function, links made from the function, a state for
    each group, endpoints tested without a server, and the versions of an API, each carried by the page of its part.
 2. [The async function kept as a value](async-function-values.md), part 3, which routing needs (3582). Decided
-   ([3604 to 3614](../../decisions/2026-12-16.md#an-async-function-kept-as-a-value)); both its slices are built.
+   ([3604 to 3615](../../decisions/2026-12-16.md#an-async-function-kept-as-a-value)); both its slices are built.
 3. [The framework](http-framework.md), part 6, every slice, and the middleware of a connection and the PROXY
    protocol of [the server](http-server.md), its slice 4 without the counts (3583).
 4. [Routing](http-routing.md), part 7, every slice.

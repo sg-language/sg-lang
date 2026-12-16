@@ -1,0 +1,14 @@
+// Parentheses do not make the type a function returns an `async Func<...>`: a tuple has two
+// items or more, and the `async` in front of a function is the function's own (choice 3605).
+int twice(int x) {
+    return x * 2
+}
+
+(async Func<int, int>) pick() {
+    return twice
+}
+
+async void main() {
+    var f = pick()
+    print(await f(1))
+}
