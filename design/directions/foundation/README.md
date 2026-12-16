@@ -170,6 +170,7 @@ The last large work before the preview comes after them ([choices 3581 to
    the server's fourth slice built: the PROXY protocol, the links of a connection and the log of its bytes. The
    first slice built: the context's parts ([3648 to 3653](../../decisions/2026-12-16.md#the-context-of-a-request-built)),
    then the host, the application and its endpoint ([3654 to 3659](../../decisions/2026-12-16.md#the-application-of-the-framework-built)).
+   The second slice built: the pipeline, its links and the filter of an answer ([3660 to 3664](../../decisions/2026-12-16.md#the-pipeline-of-the-framework-built)).
 4. [Routing](http-routing.md), part 7, every slice.
 5. [The middleware](http-middleware.md), part 8, every slice.
 

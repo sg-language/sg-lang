@@ -1,0 +1,21 @@
+/: HTTP/1.1 200 OK | content-type: text/plain | x-link: first | x-link: second | x-link: third | x-wrap: [] | connection: close | content-length: 10 |  | [shop / 3] | 
+/nested: HTTP/1.1 200 OK | content-type: text/plain | x-link: first | x-link: second | x-link: third | x-wrap: <> | x-wrap: [] | connection: close | content-length: 18 |  | [<shop /nested 6>] | 
+/unsized: HTTP/1.1 200 OK | content-type: text/plain | x-link: first | x-link: second | x-link: third | x-wrap: () | x-wrap: [] | connection: close | transfer-encoding: chunked |  | 1 | [ | 1 | ( | f | shop /unsized 9 | 1 | ) | 1 | ] | 0 |  |  | 
+/parts: HTTP/1.1 200 OK | content-type: text/plain | x-link: first | x-link: second | x-link: third | x-wrap: <> | x-wrap: [] | connection: close | transfer-encoding: chunked |  | 1 | [ | 1 | < | 4 | one, | 1 | | | 1 | | | 3 | two | 1 | > | 1 | ] | 0 |  |  | 
+/unended: HTTP/1.1 200 OK | content-type: text/plain | x-link: first | x-link: second | x-link: third | x-wrap: [] | connection: close | content-length: 6 |  | [half] | 
+/blocked: HTTP/1.1 403 Forbidden | content-type: text/plain | x-link: first | x-link: second | x-link: third | connection: close | content-length: 20 |  | blocked by the gate\n | 
+/refused: HTTP/1.1 403 Forbidden | content-type: text/plain; charset=utf-8 | x-link: first | x-link: second | x-link: third | connection: close | content-length: 31 |  | Forbidden: refused by the gate\n | 
+/missing: HTTP/1.1 404 Not Found | content-type: text/plain; charset=utf-8 | x-link: first | x-link: second | x-link: third | connection: close | content-length: 10 |  | Not Found\n | 
+/late: HTTP/1.1 200 OK | content-type: text/plain | x-link: first | x-link: second | x-link: third | x-wrap: [] | connection: close | transfer-encoding: chunked |  | 1 | [ | 4 | half |  | 
+/failing: HTTP/1.1 200 OK | content-type: text/plain | x-link: first | x-link: second | x-link: third | connection: close | transfer-encoding: chunked |  | 4 | one, |  | 
+/: HTTP/1.1 200 OK | content-type: text/plain | x-link: first | x-link: second | x-link: third | x-wrap: [] | connection: close | content-length: 11 |  | [shop / 33] | 
+HTTP/2 /: 200, x-wrap [], [shop / 36]
+HTTP/2 /nested: 200, x-wrap <> [], [<shop /nested 39>]
+HTTP/2 /unsized: 200, x-wrap () [], [(shop /unsized 42)]
+HTTP/2 /parts: 200, x-wrap <> [], [<one,||two>]
+HTTP/2 /unended: 200, x-wrap [], [half]
+HTTP/2 /missing: 404, x-wrap, Not Found\n
+stopped
+misordered: `useBeforeRouting` was called after `use`: a link before routing runs before every link of `use`, so `start` adds them in that order, `app.useBeforeRouting(...)` for each and then `app.use(...)` for each
+<time> INFO  listening on http+unix:pipeline.sock (production)
+<time> INFO  listening on http+unix:pipeline2.sock (production)

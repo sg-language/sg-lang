@@ -439,29 +439,33 @@ server, which `TestServer` does not.
     the table costs more than 1% of an answer with five links there, the chain of types is proposed again, with
     what the language would gain for it.
 
-18. **A link lends to the rest of the pipeline; it keeps no callback.** What ASP.NET Core does with
+18. **A link gives the rest of the pipeline a filter; it keeps no callback.** What ASP.NET Core does with
     `OnStarting`, a header added just before the head of the answer goes, and with a body it wraps, a compression
-    of the answer, a link does with a filter it lends for the time of its `next`:
+    of the answer, a link does with a filter it gives the answer for the time of its `next`:
 
     ```sg
     public interface IAnswerFilter {
         void starting(ref this, ref AnswerHead head)
         async Result<void, IoError> writeAsync(ref this, read byte[] part, ref IAnswerSink to)
+        async Result<void, IoError> flushAsync(ref this, ref IAnswerSink to)
         async Result<void, IoError> endAsync(ref this, ref IAnswerSink to)
     }
 
-    var filter = Gzip(level)
-    return await next.runWithAsync(ref ctx, ref filter)
+    return await next.runWithAsync(ref ctx, new Gzip(level))
     ```
 
-    The answer then goes through the filter: its head when it begins, each part as it is written; when `next`
-    ends, the filter is let go of with the link's frame, which the compiler sees, since it is a variable of the
-    link. What ASP.NET Core does in `OnCompleted` is written after `next`. A request with no filter pays one test
-    of a pointer when its answer begins.
+    The answer then goes through the filter: its head when it begins, each part as it is written, a flush, its
+    end; when `next` returns, an answer begun and not ended is ended through it, and the filter is let go of. The
+    filter is a value the answer owns, not a variable of the link lent to it, since the context names no lifetime
+    that would hold such a borrow (choice 3660); a request with a filter allocates it once. An answer not begun
+    when `next` returns, as the one to an error, goes without it (choice 3661). What ASP.NET Core does in
+    `OnCompleted` is written after `next`. A request with no filter pays one test of a length when its answer
+    begins.
 
 35. **The order of the links, written down.** *Choice 3586.* The page of the middleware gives each link of `std`
     its place ([part 8, proposal 1](http-middleware.md#the-order)), and the start refuses a link out of it
-    (choice 3106). The places, beside the place ASP.NET Core's documentation gives each, are those of [the
+    (choice 3106), from the first link of `std`, in part 8 (choice 3664); until then the page of the framework
+    writes the order, and the start refuses a link of `useBeforeRouting` added after one of `use` (choice 3663). The places, beside the place ASP.NET Core's documentation gives each, are those of [the
     inventory](aspnetcore-inventory.md#the-order-of-the-middleware): the answers of errors around everything; before the endpoint
     is found, forwarded headers, the host and the path taken off in front; then HTTPS and HSTS and the headers of
     security, the log of requests, CORS, authentication, the language of the request, the protection against
@@ -859,7 +863,9 @@ a bottleneck too large to pass.*
    `HttpApp`, the framework's fields of the server's context (choice 3621), the parts of the request the server
    does not give yet, the two tokens as built, the trace, `abort`, the reader of lists and their weights; until
    part 7 builds routing, an app ends its pipeline in one `IEndpoint` of its own. The server of the trials on it.
-2. **The pipeline:** `IMiddleware`, `Next`, links before routing, the filter of an answer, the order of the links
+2. **The pipeline:** *Built on 16 December 2026 (choices 3660 to 3664): the filter given as a value, the order
+   written on the page of the framework and checked with the first link of `std` in part 8.*
+   `IMiddleware`, `Next`, links before routing, the filter of an answer, the order of the links
    of `std` written and checked.
 3. **Errors:** `HttpError`, `AppError`, problems of RFC 9457, the shaper of problems, development's answer, and
    `IValidatable` with the reading of [`fields.md`](fields.md#the-slices).

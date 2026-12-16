@@ -89,7 +89,7 @@ gone over when each part starts.*
 | `UseRouting`, `UseEndpoints` | **Otherwise:** the endpoint is found before the pipeline, always; `useBeforeRouting` for what changes the path | Part 6, proposals 15 and 16 |
 | `Map`, `MapWhen`, `UseWhen` | **Otherwise:** groups of a prefix, of a host and of a listener; a condition of the program is an `if` inside its link | Part 7, proposal 12; [choice 3592](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
 | `ShortCircuit()` on an endpoint | **Leaves:** a route that should pass the links is `anonymous`, and the links in front (the host, forwarded headers) must run for every route | - |
-| `OnStarting`, `OnCompleted` | **Otherwise:** a filter of the answer lent for the time of `next`; what comes after is written after `next` | Part 6, proposal 18 |
+| `OnStarting`, `OnCompleted` | **Otherwise:** a filter of the answer given for the time of `next` (choice 3660); what comes after is written after `next` | Part 6, proposal 18 |
 | A body wrapped (compression of an answer) | **Takes,** through the same filter | Part 6, proposal 18 |
 | The order of the middleware | **Takes, and checks it:** [below](#the-order-of-the-middleware) | Part 8, proposal 1 |
 

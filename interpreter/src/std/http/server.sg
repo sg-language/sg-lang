@@ -567,7 +567,7 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
     }
     var ctx = HttpContext {
         request = HttpServerRequest { reading = reading, cell = share cell, major = overHttp2 ? 2 : 1, secured = secured, pathStart = 0, pathEnd = 0, queryStart = 0, queryEnd = 0, decoded = null, formBytes = List<byte>(), formMarks = List<nint>(), formRead = false },
-        response = HttpServerResponse { cell = share cell, headers = HttpHeaders(), trailers = HttpHeaders() },
+        response = HttpServerResponse { cell = share cell, headers = HttpHeaders(), trailers = HttpHeaders(), filters = List<IAnswerFilter*>() },
         connection = info, server = HttpServerCounters { counts = share core.counts }, aborted = given, stopping = core.stopping.token(),
         traceId = TraceId { high = 0, low = 0 }
     }
@@ -792,6 +792,43 @@ struct HttpCell : IDisposable {
         }
     }
 
+    // Cuts the connection, as `ctx.abort()` says.
+    void cutAnswer(ref this) {
+        this.cancel(true)
+        this.writing.keep = false
+        var pipe = ref this.pipe
+        if pipe is not null {
+            lock pipe.conn as s {
+                s.resetKey(pipe.id)
+            }
+        }
+    }
+
+    // Sends a part of an answer begun in parts, compressed when the server compresses it.
+    async Result<void, IoError> sendPartAsync(ref this, read byte[] part) {
+        if this.gone() {
+            return Error(IoError.Cancelled(Cancelled {}))
+        }
+        Result<void, IoError> done = Ok()
+        if this.packing is not null {
+            done = await this.packAsync(part)
+        } else {
+            done = await this.writing.writeAsync(ref this.stream, part, CancellationToken.None)
+        }
+        this.after(done)
+        return done
+    }
+
+    // Sends what is written of the answer now, as `flushAsync` says.
+    async Result<void, IoError> sendNowAsync(ref this) {
+        if this.gone() {
+            return Error(IoError.Cancelled(Cancelled {}))
+        }
+        var done = await this.packFlushAsync()
+        this.after(done)
+        return done
+    }
+
     void cancel(ref this, bool byServer) {
         if !this.aborted.isCancelled() {
             this.byServer = byServer
@@ -884,14 +921,7 @@ public struct HttpContext {
     // `Abort`. Not counted in `abortedRequests()`: the client did not go.
     public void abort(ref this) {
         ref this.request.cell as c {
-            c.cancel(true)
-            c.writing.keep = false
-            var pipe = ref c.pipe
-            if pipe is not null {
-                lock pipe.conn as s {
-                    s.resetKey(pipe.id)
-                }
-            }
+            c.cutAnswer()
         }
     }
 }
@@ -1316,9 +1346,18 @@ public struct HttpServerResponse {
     // gRPC sends its status; dropped when it does not. `content-length`, `transfer-encoding` and
     // `connection` are `InvalidInput` as the answer ends.
     public HttpHeaders trailers
+    // The filters links gave the answer (choice 3660), the outer first.
+    List<IAnswerFilter*> filters
 
-    // Answers with a body of known length; `contentType` empty writes no `content-type`.
+    // Answers with a body of known length; `contentType` empty writes no `content-type`. An answer
+    // with filters is begun with the length, written in one part and ended, so that a filter may
+    // change its length.
     public async Result<void, IoError> respondAsync(ref this, int status, read string contentType, read byte[] body) {
+        if this.filters.length() > 0 {
+            try await this.beginAsync(status, contentType, body.length())
+            try await this.writeAsync(body)
+            return await this.endAsync()
+        }
         ref this.cell as c {
             if c.gone() {
                 return Error(IoError.Cancelled(Cancelled {}))
@@ -1345,6 +1384,22 @@ public struct HttpServerResponse {
     // Starts an answer whose body is sent in parts: in chunks without `length`, as they are with it.
     // One the server compresses goes in chunks, its length held to as one sent as it is.
     public async Result<void, IoError> beginAsync(ref this, int status, read string contentType, long? length = null) {
+        if this.filters.length() > 0 {
+            // The filters see the head, the inner first.
+            var head = AnswerHead { status = status, contentType = contentType.clone(), length = length, headers = this.headers.replace(HttpHeaders()) }
+            var at = this.filters.length()
+            while at > 0 {
+                at -= 1
+                this.filters[at].starting(ref head)
+            }
+            this.headers = head.headers
+            return await this.beginPlainAsync(head.status, head.contentType, head.length)
+        }
+        return await this.beginPlainAsync(status, contentType, length)
+    }
+
+    // Begins an answer as the filters left its head.
+    async Result<void, IoError> beginPlainAsync(ref this, int status, read string contentType, long? length) {
         ref this.cell as c {
             if c.gone() {
                 return Error(IoError.Cancelled(Cancelled {}))
@@ -1368,24 +1423,29 @@ public struct HttpServerResponse {
 
     // Sends a part of the answer `beginAsync` started.
     public async Result<void, IoError> writeAsync(ref this, read byte[] part) {
+        if this.filters.length() > 0 {
+            var sink = HttpAnswerSink { filters = this.filters.replace(List<IAnswerFilter*>()), depth = 0, cell = share this.cell }
+            sink.depth = sink.filters.length()
+            var done = await sink.writeAsync(part)
+            this.filters = sink.filters
+            return this.afterFilters(done)
+        }
         ref this.cell as c {
-            if c.gone() {
-                return Error(IoError.Cancelled(Cancelled {}))
-            }
-            Result<void, IoError> done = Ok()
-            if c.packing is not null {
-                done = await c.packAsync(part)
-            } else {
-                done = await c.writing.writeAsync(ref c.stream, part, CancellationToken.None)
-            }
-            c.after(done)
-            return done
+            return await c.sendPartAsync(part)
         }
     }
 
     // Ends the answer `beginAsync` started; `InvalidInput` for one begun with a length that was not
     // all sent, and the connection closes.
     public async Result<void, IoError> endAsync(ref this) {
+        if this.filters.length() > 0 {
+            // Each filter, the inner first, writes what it keeps through the ones outside it, and is
+            // let go of.
+            var sink = HttpAnswerSink { filters = this.filters.replace(List<IAnswerFilter*>()), depth = 0, cell = share this.cell }
+            var done = await sink.endAsync()
+            this.filters = sink.filters
+            try this.afterFilters(done)
+        }
         ref this.cell as c {
             if c.gone() {
                 return Error(IoError.Cancelled(Cancelled {}))
@@ -1407,14 +1467,35 @@ public struct HttpServerResponse {
     // Sends what is written of the answer now; of one the server compresses, all it compressed,
     // so that the client opens every byte written so far.
     public async Result<void, IoError> flushAsync(ref this) {
-        ref this.cell as c {
-            if c.gone() {
-                return Error(IoError.Cancelled(Cancelled {}))
-            }
-            var done = await c.packFlushAsync()
-            c.after(done)
-            return done
+        if this.filters.length() > 0 {
+            var sink = HttpAnswerSink { filters = this.filters.replace(List<IAnswerFilter*>()), depth = 0, cell = share this.cell }
+            var done = await sink.flushAsync()
+            this.filters = sink.filters
+            try this.afterFilters(done)
         }
+        ref this.cell as c {
+            return await c.sendNowAsync()
+        }
+    }
+
+    // After the filters wrote: an error cuts the answer, so that the client never takes a body a
+    // filter did not finish for a whole one.
+    Result<void, IoError> afterFilters(ref this, Result<void, IoError> done) {
+        if done is Error(_) {
+            ref this.cell as c {
+                c.cutAnswer()
+            }
+        }
+        return done
+    }
+
+    // Whether the answer is begun and not ended.
+    bool unended(read this) {
+        var begun = false
+        ref this.cell as c {
+            begun = c.writing.answer.begun()
+        }
+        return begun
     }
 
     // Allows this answer to be compressed over HTTPS (choice 3502), before it begins: one that
@@ -1453,6 +1534,112 @@ public struct HttpServerResponse {
         ref this.cell as c {
             c.writing.keep = false
         }
+    }
+}
+
+// ---- the filters of an answer
+
+// The head of an answer as a filter sees it before it goes (choice 3660): a filter changes what it
+// changes, a header added, the length taken from an answer it compresses.
+public struct AnswerHead {
+    public int status
+    // The `content-type`, none when empty.
+    public string contentType
+    // The length of the body; `null` for one of no known length, sent in chunks over HTTP/1.1.
+    public long? length
+    public HttpHeaders headers
+}
+
+// What a filter writes the answer to: the filters outside it, then the connection.
+public interface IAnswerSink {
+    async Result<void, IoError> writeAsync(ref this, read byte[] part)
+}
+
+// A filter of an answer (part 6, proposal 18, choices 3660 to 3662), given by a link to the rest of
+// the pipeline with `next.runWithAsync`: what ASP.NET Core does with `OnStarting` and with a body it
+// wraps. It sees the head as the answer begins and each part of the body as it is written, and writes
+// what it makes of them to `to`. Of filters given inside each other, the inner one sees the answer
+// first. One value for one request, owned by the answer while the link's `next` runs; what it keeps
+// between parts are its fields. An error it gives back cuts the answer.
+//
+//     struct Counted : IAnswerFilter {
+//         long bytes
+//         public void starting(ref this, ref AnswerHead head) {
+//             _ = head.headers.add("x-counted", "yes")
+//         }
+//         public async Result<void, IoError> writeAsync(ref this, read byte[] part, ref IAnswerSink to) {
+//             this.bytes += part.length()
+//             return await to.writeAsync(part)
+//         }
+//         public async Result<void, IoError> flushAsync(ref this, ref IAnswerSink to) {
+//             return Ok()
+//         }
+//         public async Result<void, IoError> endAsync(ref this, ref IAnswerSink to) {
+//             Log.info($"{this.bytes} bytes")
+//             return Ok()
+//         }
+//     }
+//
+//     return await next.runWithAsync(ref ctx, new Counted { bytes = 0 })
+public interface IAnswerFilter {
+    // The head, before it goes.
+    void starting(ref this, ref AnswerHead head)
+    // A part of the body.
+    async Result<void, IoError> writeAsync(ref this, read byte[] part, ref IAnswerSink to)
+    // The program asked for what is written to be sent now: what the filter keeps of it is written to
+    // `to`, which is then sent.
+    async Result<void, IoError> flushAsync(ref this, ref IAnswerSink to)
+    // The body has ended: what the filter keeps is written to `to`. The filter is let go of after it.
+    async Result<void, IoError> endAsync(ref this, ref IAnswerSink to)
+}
+
+// The filters of an answer while they write: what one writes goes through those outside it, the
+// first `depth`, and then to the connection. A filter is taken out of the list while it writes and
+// put back after, so that a part allocates nothing.
+struct HttpAnswerSink : IAnswerSink {
+    List<IAnswerFilter*> filters
+    nint depth
+    shared checked HttpCell cell
+
+    public async Result<void, IoError> writeAsync(ref this, read byte[] part) {
+        if this.depth == 0 {
+            ref this.cell as c {
+                return await c.sendPartAsync(part)
+            }
+        }
+        this.depth -= 1
+        var at = this.depth
+        var filter = this.filters.removeAt(at)
+        var done = await filter.writeAsync(part, ref this)
+        this.filters.insert(at, filter)
+        this.depth = at + 1
+        return done
+    }
+
+    // Each filter, the inner first, writes what it keeps through those outside it.
+    async Result<void, IoError> flushAsync(ref this) {
+        var at = this.filters.length()
+        while at > 0 {
+            at -= 1
+            this.depth = at
+            var filter = this.filters.removeAt(at)
+            var done = await filter.flushAsync(ref this)
+            this.filters.insert(at, filter)
+            if done is Error(_) {
+                return done
+            }
+        }
+        return Ok()
+    }
+
+    // Each filter, the inner first, writes what it keeps through those outside it, and is let go of.
+    async Result<void, IoError> endAsync(ref this) {
+        while this.filters.length() > 0 {
+            var filter = this.filters.removeAt(this.filters.length() - 1)
+            this.depth = this.filters.length()
+            try await filter.endAsync(ref this)
+        }
+        return Ok()
     }
 }
 
