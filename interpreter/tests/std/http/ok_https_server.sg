@@ -4,7 +4,8 @@
 // input.
 //
 // The application sees what TLS agreed on (`ctx.connection.tls()`: the version, `h2` chosen when
-// the listener names no protocol and `HttpClient` offers both, the name asked for) and `null` over HTTP; over HTTPS an
+// the listener names no protocol and `HttpClient` offers both, the name asked for) and `null` over HTTP,
+// and `ctx.request.scheme()` `https` over TLS, HTTP/2 too; over HTTPS an
 // answer is compressed only once the application allows it, over HTTP as the options say; a
 // client that offers `h2` alone is given HTTP/2, which a listener of TLS speaks by default; a
 // client of plain HTTP on the port of HTTPS hears an alert, and the server goes on; options with
@@ -24,10 +25,10 @@ struct Shop : IHttpApplication {
         if path == "/allowed" {
             ctx.response.allowCompression()
         }
-        string said = "over HTTP"
+        string said = $"{ctx.request.scheme()} over HTTP".toString()
         match read ctx.connection.tls() {
             null => {}
-            var tls => said = $"over {tls.version()}, protocol {tls.protocol() ?? "none"}, name {tls.serverName() ?? "none"}".toString()
+            var tls => said = $"{ctx.request.scheme()} over {tls.version()}, protocol {tls.protocol() ?? "none"}, name {tls.serverName() ?? "none"}".toString()
         }
         var body = said.clone()
         while body.length() < 2000 {

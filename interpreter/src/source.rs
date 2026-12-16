@@ -190,13 +190,14 @@ pub static STD_MODULES: &[StdModule] = &[
             ("http/server.sg", include_str!("std/http/server.sg"), HTTP_SERVER),
             ("http/form.sg", include_str!("std/http/form.sg"), HTTP_SERVER),
             ("http/connection.sg", include_str!("std/http/connection.sg"), HTTP_SERVER),
+            ("http/context.sg", include_str!("std/http/context.sg"), HTTP_SERVER),
             ("http/frames.sg", include_str!("std/http/frames.sg"), HTTP2),
             ("http/hpack.sg", include_str!("std/http/hpack.sg"), HTTP2),
             ("http/http2stream.sg", include_str!("std/http/http2stream.sg"), HTTP2),
             ("http/http2.sg", include_str!("std/http/http2.sg"), HTTP_SERVER),
             ("http/http2client.sg", include_str!("std/http/http2client.sg"), HTTP_POOL),
         ],
-        types: &["HttpConnection", "HttpRequest", "HttpConnectionBodyReader", "HttpOptions", "Http2Options", "HttpProtocols", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext"],
+        types: &["HttpConnection", "HttpRequest", "HttpConnectionBodyReader", "HttpOptions", "Http2Options", "HttpProtocols", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext", "TraceId", "HttpWeighed"],
     },
     StdModule {
         name: "encoding",
@@ -310,7 +311,7 @@ const HTTP_POOL: &[&str] = &["HttpClient", "HttpClientOptions", "AddressPolicy",
 /// The server (choices 3423 to 3429), over the reading and the writing of `http.sg`.
 /// The forms and the parts of a request (choices 3438 to 3443) come with it: its calls give them;
 /// and the frames of HTTP/2 and HPACK (choices 3509 and 3514), which it will speak.
-const HTTP_SERVER: &[&str] = &["HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext"];
+const HTTP_SERVER: &[&str] = &["HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext", "TraceId", "HttpWeighed"];
 /// The frames of HTTP/2, HPACK and the streams, which the server and the client both speak.
 const HTTP2: &[&str] = &["HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent"];
 const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "EncodingError"];

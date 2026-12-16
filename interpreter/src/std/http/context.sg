@@ -1,0 +1,183 @@
+// What the framework adds to the context of a request (part 6, choices 3635 and 3648 to 3652): the
+// identifier of W3C's trace context, taken from the client's `traceparent` or made, and a reader of
+// the lists of RFC 9110 and their weights, `Accept` and the like, read where they lie.
+
+// The identifier of W3C's trace context: sixteen bytes, written as 32 hex digits in small letters
+// (`4bf92f3577b34da6a3ce929d0e0e4736`), never all zero. `ctx.traceId` is one for each request,
+// in the log of the request and in the answer of an error, so that a client who reports an error
+// gives the line of the log with it (choice 3650). It decides nothing: it is a number to find lines
+// by, so it is made by a fast generator and not the system's random bytes.
+public struct TraceId : ICopyable, IEquatable, IHashable, IFormattable {
+    // The first eight bytes, big-endian, then the last eight.
+    ulong high
+    ulong low
+
+    // A new identifier, never all zero.
+    TraceId next(ref Random random) {
+        while true {
+            var high = random.nextUlong()
+            var low = random.nextUlong()
+            if (high | low) != 0 {
+                return TraceId { high = high, low = low }
+            }
+        }
+    }
+
+    // The 32 hex digits.
+    public void format(read this, ref Formatter f) {
+        var digits = byte[32]
+        for i in 0..16 {
+            digits[15 - i] = HttpHexDigits[(this.high >> (ulong)(4 * i)) & 15]
+            digits[31 - i] = HttpHexDigits[(this.low >> (ulong)(4 * i)) & 15]
+        }
+        f.write(string.fromUtf8(digits[..]) ?? "")
+    }
+}
+
+const byte[16] HttpHexDigits = { '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f' }
+
+// The trace of a request: that of its `traceparent` when it has exactly one and the header is in
+// the form of version `00` (choice 3643): 55 bytes, `00-` then 32 hex digits, `-`, 16, `-`, 2, in
+// small letters, neither identifier all zero. It is taken from any client, as .NET and OpenTelemetry
+// take it; one that does not read gives way to a new identifier.
+TraceId httpTraceOf(read HttpReading reading, ref Random random) {
+    nint found = -1
+    var seen = 0
+    for i in 0..reading.headerCount() {
+        if httpSameName(reading.headerName(i).asBytes(), "traceparent".asBytes()) {
+            seen += 1
+            found = i
+        }
+    }
+    if seen == 1 {
+        var value = reading.headerValue(found)
+        if value.length() == 55 && value[0] == '0' && value[1] == '0' && value[2] == '-' && value[35] == '-' && value[52] == '-' {
+            var high = httpHexUlong(value, 3)
+            var low = httpHexUlong(value, 19)
+            var parent = httpHexUlong(value, 36)
+            if high is not null && low is not null && parent is not null && httpHexLower(value[53]) && httpHexLower(value[54]) && (high | low) != 0 && parent != 0 {
+                return TraceId { high = high, low = low }
+            }
+        }
+    }
+    return TraceId.next(ref random)
+}
+
+// The 16 hex digits in small letters at `at`, as a number; `null` when one is not.
+ulong? httpHexUlong(read byte[] value, nint at) {
+    ulong n = 0
+    for i in at..at + 16 {
+        var c = value[i]
+        if !httpHexLower(c) {
+            return null
+        }
+        n = (n << 4) | (ulong)httpHexValue(c)
+    }
+    return n
+}
+
+bool httpHexLower(byte c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
+}
+
+// An item of a list of RFC 9110 with its weight: `value` as written, its parameters but `q` left out
+// (`gzip`, `text/html`, `tr-TR`), lent from the request; `weight` its `q` in thousandths, 0 to 1000,
+// 1000 when it has none (choice 3651).
+public struct HttpWeighed<from request> {
+    public read string value
+    public int weight
+}
+
+// The items of every header named `name` in the order written, as `HttpServerRequest.weighed` gives
+// them: an item with a weight that does not read (`q=2`, `q=0.5.1`) or that is empty, or not UTF-8,
+// is left out.
+yield HttpWeighed httpWeighed(read HttpReading reading, read string name) from reading {
+    for i in 0..reading.headerCount() {
+        if !httpSameName(reading.headerName(i).asBytes(), name.asBytes()) {
+            continue
+        }
+        var list = reading.headerValue(i)
+        nint at = 0
+        while at < list.length() {
+            var end = httpListItemEnd(list, at)
+            var semi = at
+            while semi < end && list[semi] != ';' {
+                semi += 1
+            }
+            var start = at
+            var stop = semi
+            httpSpaceless(list, ref start, ref stop)
+            if start < stop {
+                var weight = 1000
+                if semi < end {
+                    weight = httpWeight(list, semi + 1, end)
+                }
+                if weight >= 0 {
+                    // Not UTF-8, it is `""`.
+                    var text = httpText(list[start..stop])
+                    if text.length() > 0 {
+                        yield HttpWeighed { value = text, weight = weight }
+                    }
+                }
+            }
+            at = end + 1
+        }
+    }
+}
+
+// Where the item of a list that starts at `at` ends: at the next `,` outside a quoted string, or
+// at the end.
+nint httpListItemEnd(read byte[] list, nint at) {
+    var quoted = false
+    var end = at
+    while end < list.length() {
+        var c = list[end]
+        if quoted {
+            if c == '\\' {
+                end += 1
+            } else if c == '"' {
+                quoted = false
+            }
+        } else if c == '"' {
+            quoted = true
+        } else if c == ',' {
+            return end
+        }
+        end += 1
+    }
+    return list.length()
+}
+
+// Whether the request's `Accept` takes `mediaType` (`application/json`): with no `Accept`, every
+// type is taken (RFC 9110, 12.5.1); else the range that names it most nearly decides, `type/sub`
+// before `type/*` before `*/*`, and a weight of 0 refuses it. The parameters of a range other than
+// `q` are not looked at.
+bool httpAccepts(read HttpReading reading, read string mediaType) {
+    var want = mediaType.asBytes()
+    nint slash = 0
+    while slash < want.length() && want[slash] != '/' {
+        slash += 1
+    }
+    var any = false
+    // How nearly the range that decides names the type: 0 for none yet, 1 `*/*`, 2 `type/*`, 3
+    // `type/sub`; and its weight.
+    var nearest = 0
+    var weight = 0
+    for item in httpWeighed(reading, "accept") {
+        any = true
+        var range = item.value.asBytes()
+        var near = 0
+        if range == "*/*".asBytes() {
+            near = 1
+        } else if range.length() == slash + 2 && range[slash] == '/' && range[slash + 1] == '*' && httpSameName(range[..slash], want[..slash]) {
+            near = 2
+        } else if httpSameName(range, want) {
+            near = 3
+        }
+        if near > nearest {
+            nearest = near
+            weight = item.weight
+        }
+    }
+    return !any || weight > 0
+}

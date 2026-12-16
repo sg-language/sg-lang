@@ -195,6 +195,7 @@ HttpServerCounters	library type	Types of the library	a type of the library, in H
 HttpServerOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpserveroptions
 HttpServerRequest	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpserverrequest
 HttpServerResponse	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpserverresponse
+HttpWeighed	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpweighed
 IAsyncReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IAsyncWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IConnection	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#iconnection
@@ -296,6 +297,7 @@ TlsInfo	library type	Types of the library	a type of the library, in TLS		https:/
 TlsServerOptions	library type	Types of the library	a type of the library, in TLS		https://sg-lang.org/library/tls#the-servers-side
 TlsStream	library type	Types of the library	a type of the library, in TLS		https://sg-lang.org/library/tls#the-servers-side
 TlsVersion	library type	Types of the library	a type of the library, in TLS		https://sg-lang.org/library/tls
+TraceId	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#traceid
 TypeNames	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#typenames-and-namecase
 UdpOptions	library type	Types of the library	a type of the library, in Socket options		https://sg-lang.org/library/netoptions#udpoptions
 UdpSocket	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#udpsocket

@@ -435,6 +435,14 @@ struct Http2Shared {
     }
 
     // The stream of a pipe, -1 for none.
+    // A stream the program cut with `ctx.abort()`: reset with `INTERNAL_ERROR`, as Kestrel's `Abort`.
+    void resetKey(ref this, uint key) {
+        var at = this.findKey(key)
+        if at >= 0 {
+            this.resetAt(at, Http2Code.InternalError)
+        }
+    }
+
     nint findKey(read this, uint key) {
         for i in 0..this.streams.length() {
             if this.streams[i].key == key {

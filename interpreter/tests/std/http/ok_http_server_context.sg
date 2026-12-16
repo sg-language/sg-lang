@@ -1,0 +1,168 @@
+// What the framework adds to the context of a request (choices 3635 and 3648 to 3652): the host as
+// text, the scheme, the type and the length the head gives the body; `ctx.traceId`, the client's
+// `traceparent` when it is in the form of version `00`, else a new identifier, another for each
+// request; `accepts`, the range of `Accept` that names a type most nearly deciding, and `weighed`,
+// the items of a list in the order written with their weights in thousandths; and `ctx.abort()`,
+// which cuts the connection with no answer, or the answer begun, and is not counted as a client
+// that went.
+
+struct Site : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        if path == "/show" {
+            var type = ctx.request.contentType() ?? "none"
+            var length = ctx.request.contentLength()
+            var text = $"{ctx.request.scheme()} host `{ctx.request.host()}` type `{type}` length {(length is null ? "none" : $"{length}".toString())} body {ctx.request.hasBody()}".toString()
+            return await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+        }
+        if path == "/trace" {
+            return await ctx.response.respondAsync(200, "text/plain", $"{ctx.traceId}".toString().asBytes())
+        }
+        if path == "/accepts" {
+            var text = ""
+            for type in (List<string> { "application/json", "text/html", "text/plain", "image/png" }) {
+                text.write($"{type} {ctx.request.accepts(type)}; ")
+            }
+            return await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+        }
+        if path == "/weighed" {
+            var text = ""
+            for item in ctx.request.weighed("accept-language") {
+                text.write($"[{item.value} {item.weight}]")
+            }
+            return await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+        }
+        if path == "/abort" {
+            ctx.abort()
+            var after = await ctx.response.respondAsync(200, "text/plain", "never".asBytes())
+            Log.error($"after abort: aborted {ctx.aborted.isCancelled()}, answer {(after is Ok ? "sent" : "refused")}".toString())
+            return Ok()
+        }
+        if path == "/abort-late" {
+            try await ctx.response.beginAsync(200, "text/plain")
+            try await ctx.response.writeAsync("half".asBytes())
+            try await ctx.response.flushAsync()
+            ctx.abort()
+            return Ok()
+        }
+        if path == "/counts" {
+            return await ctx.response.respondAsync(200, "text/plain", $"aborted {ctx.server.abortedRequests()}".toString().asBytes())
+        }
+        return await ctx.response.respondAsync(404, "text/plain", "".asBytes())
+    }
+}
+
+// Sends `request` and reads until the server closes: the body of each answer, or the whole answer
+// with `whole`, its `date` line left out.
+async Result<string, IoError> ask(int port, read string request, bool whole = false) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync(request.asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = match await conn.readBytesAsync(ref buffer[..]) {
+            Ok(n) => n
+            Error(_) => 0
+        }
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[0..n])
+    }
+    var text = string.fromUtf8(all[..]) ?? "?"
+    if text.length() == 0 {
+        return Ok("(closed, nothing sent)")
+    }
+    var shown = List<string>()
+    for line in text.split("\r\n") {
+        if line.startsWith("date:") {
+            continue
+        }
+        if whole || !(line.startsWith("HTTP/") || isHeader(line) || line.length() == 0) {
+            shown.add(line.clone())
+        }
+    }
+    return Ok(string.join(" | ", shown))
+}
+
+// `name: value`, a name with no space.
+bool isHeader(read string line) {
+    var bytes = line.asBytes()
+    for i in 0..bytes.length() {
+        if bytes[i] == ':' {
+            return i > 0
+        }
+        if bytes[i] == ' ' {
+            return false
+        }
+    }
+    return false
+}
+
+const string Close = "connection: close\r\n\r\n"
+const string Id = "4bf92f3577b34da6a3ce929d0e0e4736"
+
+// Whether a request with `headers` keeps the trace of `Id`.
+async Result<string, IoError> traceOf(int port, read string headers) {
+    var got = try await ask(port, $"GET /trace HTTP/1.1\r\nhost: x\r\n{headers}{Close}".toString())
+    if got == Id {
+        return Ok("kept")
+    }
+    if got.length() == 32 && got != "00000000000000000000000000000000" {
+        return Ok("new")
+    }
+    return Ok($"wrong `{got}`".toString())
+}
+
+async Result<void, IoError> clients(int port, CancellationSource stop) {
+    print(try await ask(port, $"POST /show HTTP/1.1\r\nhost: shop.example:8080\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: 2\r\n{Close}{{}}".toString()))
+    print(try await ask(port, $"POST http://other.example/show HTTP/1.1\r\nhost: other.example\r\ntransfer-encoding: chunked\r\n{Close}0\r\n\r\n".toString()))
+    print(try await ask(port, $"GET /show HTTP/1.0\r\ncontent-length: 0\r\n{Close}".toString()))
+
+    print("traces:")
+    var parent = $"00-{Id}-00f067aa0ba902b7".toString()
+    print($"  sampled: {try await traceOf(port, $"traceparent: {parent}-01\r\n".toString())}".toString())
+    print($"  not sampled: {try await traceOf(port, $"traceparent: {parent}-00\r\n".toString())}".toString())
+    print($"  none: {try await traceOf(port, "")}".toString())
+    print($"  in capitals: {try await traceOf(port, $"traceparent: 00-{Id.toUpper()}-00f067aa0ba902b7-01\r\n".toString())}".toString())
+    print($"  version 01: {try await traceOf(port, $"traceparent: 01-{Id}-00f067aa0ba902b7-01\r\n".toString())}".toString())
+    print($"  more after it: {try await traceOf(port, $"traceparent: {parent}-01-more\r\n".toString())}".toString())
+    print($"  trace all zero: {try await traceOf(port, "traceparent: 00-00000000000000000000000000000000-00f067aa0ba902b7-01\r\n")}".toString())
+    print($"  parent all zero: {try await traceOf(port, $"traceparent: 00-{Id}-0000000000000000-01\r\n".toString())}".toString())
+    print($"  two of them: {try await traceOf(port, $"traceparent: {parent}-01\r\ntraceparent: {parent}-01\r\n".toString())}".toString())
+    var two = try await ask(port, $"GET /trace HTTP/1.1\r\nhost: x\r\n\r\nGET /trace HTTP/1.1\r\nhost: x\r\n{Close}".toString())
+    var ids = List<string>()
+    for id in two.split(" | ") {
+        ids.add(id.clone())
+    }
+    print($"  two requests of one connection: {ids.length()} identifiers, the same {ids[0] == ids[1]}".toString())
+
+    print("accepts:")
+    print($"  none: {try await ask(port, $"GET /accepts HTTP/1.1\r\nhost: x\r\n{Close}".toString())}".toString())
+    print($"  text/* but html: {try await ask(port, $"GET /accepts HTTP/1.1\r\nhost: x\r\naccept: text/*;q=0, text/html\r\n{Close}".toString())}".toString())
+    print($"  any but json: {try await ask(port, $"GET /accepts HTTP/1.1\r\nhost: x\r\naccept: */*;q=0.1\r\naccept: Application/JSON; q=0\r\n{Close}".toString())}".toString())
+    print($"  a weight that does not read: {try await ask(port, $"GET /accepts HTTP/1.1\r\nhost: x\r\naccept: application/json;q=2, image/*\r\n{Close}".toString())}".toString())
+    print("weighed:")
+    print($"  {try await ask(port, $"GET /weighed HTTP/1.1\r\nhost: x\r\naccept-language: tr-TR, tr;q=0.9 ,en;q=0.25\r\naccept-language: de;q=1.5, x-\"a,b\";q=0.001, , fr;Q=0\r\n{Close}".toString())}".toString())
+    print($"  none: `{try await ask(port, $"GET /weighed HTTP/1.1\r\nhost: x\r\n{Close}".toString())}`".toString())
+
+    print("abort:")
+    print($"  before an answer: {try await ask(port, "POST /abort HTTP/1.1\r\nhost: x\r\ncontent-length: 5\r\n\r\nhelloGET /counts HTTP/1.1\r\nhost: x\r\n\r\n", true)}".toString())
+    print($"  an answer begun: {try await ask(port, "GET /abort-late HTTP/1.1\r\nhost: x\r\n\r\n", true)}".toString())
+    print($"  counted: {try await ask(port, $"GET /counts HTTP/1.1\r\nhost: x\r\n{Close}".toString())}".toString())
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Site {}, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var port = server.ports()[0]
+    var stop = CancellationSource()
+    var token = stop.token()
+    var asking = clients(port, stop)
+    try await server.runAsync(token)
+    try await asking
+    print("stopped")
+    return Ok()
+}

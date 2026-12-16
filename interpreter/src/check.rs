@@ -1266,6 +1266,7 @@ fn std_makers(short: &str) -> &'static str {
         "HttpServer" => "`HttpServer(app, HttpServerOptions {})`, then `server.listen(\":8080\")` and `await server.runAsync(token)`",
         "HttpContext" | "HttpServerRequest" | "HttpServerResponse" | "HttpConnectionInfo" | "HttpServerCounters" => "nothing: the server gives a context to `handleAsync`, with its parts",
         "HttpBodyReader" => "`ctx.request.bodyReader()`, lent from the request",
+        "TraceId" => "nothing: the server gives each request one, `ctx.traceId`",
         "ConnectionContext" | "ConnectionNext" => "nothing: the server gives them to each link of a connection, an `IConnectionMiddleware` that `ListenOptions.use` adds",
         "HttpConnectionBodyReader" => "`conn.bodyReader()`, lent from the connection",
         "HttpForm" => "`ctx.request.form()`, once `await ctx.request.receiveFormAsync()` has read it",

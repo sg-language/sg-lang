@@ -17,6 +17,9 @@ The types are seen from every file of a program, with no `require` line and no `
   of `std.tls` (choices 3501 and 3502), the context of a request, the errors and panics of an application, the
   compression of an answer, and the stop.
 - `form.sg`: the forms and the parts of a request, their limits, and the name of a file made safe.
+- `context.sg`: what the framework adds to the context of a request (choices 3648 to 3652): `TraceId` and the
+  reading of `traceparent`, and the reader of the lists of RFC 9110 and their weights behind `accepts` and
+  `weighed`.
 - `client.sg`: the client's side of a connection.
 - `pool.sg`: `HttpClient`, its pool, Happy Eyeballs, the policy of addresses, the handlers, HTTPS, redirects and the opening of a compressed body.
 - `url.sg`: `Url`.
