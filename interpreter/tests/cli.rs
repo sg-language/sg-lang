@@ -4954,7 +4954,7 @@ fn a_package_is_not_named_as_a_type() {
 }
 
 /// A package and a folder of modules cannot have a name the language's own module keeps
-/// (choice 2636): what it writes its calls of the compiler with (`Entropy`, `System`, `Clock`) and
+/// (choice 2636): what it writes its calls of the compiler with (`Entropy`, `System`) and
 /// the names it declares that start with a capital (`LogFrom`, `UnicodeHiddenRanges`), so that
 /// none stands where the module writes it; a name in small letters it gives a function of its own
 /// (`digits`) is still a folder's.
@@ -4969,7 +4969,7 @@ fn a_package_is_not_named_as_the_language_keeps() {
     assert_eq!(run(&["add", "example.com/eve/Entropy"]).0, 0);
     assert_eq!(std::fs::read_to_string(program_dir.join("sg.project")).unwrap(), "require entropy example.com/eve/Entropy 1.0.0\n");
     assert_eq!(run(&["main.sg"]), (0, "4\n".into(), String::new()));
-    for name in ["Entropy", "System", "Clock", "LogFrom", "UnicodeHiddenRanges"] {
+    for name in ["Entropy", "System", "LogFrom", "UnicodeHiddenRanges"] {
         write(&program_dir, "sg.project", &format!("require {name} example.com/eve/Entropy 1.0.0\n"));
         let (code, _, err) = run(&["main.sg"]);
         let lower = name.to_ascii_lowercase();
@@ -6677,4 +6677,51 @@ fn the_c_of_std_is_not_taken_from_a_cache_others_can_write() {
     assert_eq!(ran(&built), (0, String::new(), String::new()));
     assert_eq!(ran(&Command::new(program(&dir, "agree")).current_dir(&dir).finished()), (0, AGREED.to_string(), String::new()));
     assert_eq!(objects_in(&cache), Vec::new());
+}
+
+/// The environment of a program of the framework (choice 3654): the variable `{name}__ENVIRONMENT`,
+/// `production` when it is not set or is empty, and any other name taken as it is; read the same
+/// interpreted and compiled. The start ends with an error, so nothing listens.
+#[test]
+fn an_app_reads_its_environment_from_its_variable() {
+    const PROGRAM: &str = r#"struct Shop {
+    int count
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    print($"{host.environment} {host.isDevelopment()} {host.isTest()} {host.isProduction()} {host.args.length()}".toString())
+    return Error(AppError.Text("not served"))
+}
+
+async Result<void, AppError> main(List<string> args) {
+    return await HttpApp.runAsync(start, "SHOP", args)
+}
+"#;
+    let dir = work("an_app_reads_its_environment_from_its_variable");
+    std::fs::write(dir.join("env.sg"), PROGRAM).unwrap();
+    let compiler = has_compiler();
+    if compiler {
+        let built = Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "env.sg", "-o", "env"]).current_dir(&dir).stdin(Stdio::null()).finished();
+        assert!(built.status.success(), "{}", text(&built.stderr));
+    }
+    for (value, shown) in [
+        (None, "production false false true 1\n"),
+        (Some(""), "production false false true 1\n"),
+        (Some("development"), "development true false false 1\n"),
+        (Some("test"), "test false true false 1\n"),
+        (Some("staging"), "staging false false false 1\n"),
+    ] {
+        let with = |command: &mut Command| -> (i32, String, String) {
+            command.arg("one").env_remove("SHOP__ENVIRONMENT");
+            if let Some(value) = value {
+                command.env("SHOP__ENVIRONMENT", value);
+            }
+            ran(&command.current_dir(&dir).stdin(Stdio::null()).finished())
+        };
+        let interpreted = with(Command::new(env!("CARGO_BIN_EXE_sg")).arg("env.sg"));
+        assert_eq!(interpreted, (1, shown.to_string(), "error: not served\n".to_string()), "{value:?}, interpreted");
+        if compiler {
+            assert_eq!(with(&mut Command::new(dir.join(if cfg!(windows) { "env.exe" } else { "env" }))), interpreted, "{value:?}, compiled");
+        }
+    }
 }

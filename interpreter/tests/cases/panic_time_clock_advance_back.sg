@@ -1,0 +1,5 @@
+// A clock does not go back (choice 3658).
+void main() {
+    var clock = Clock.manual(DateTime.fromUnixSeconds(0))
+    clock.advance(Duration.fromSeconds(-1))
+}

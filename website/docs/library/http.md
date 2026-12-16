@@ -1,12 +1,13 @@
 ---
 title: HTTP
-description: HttpServer, which serves an application of the program over HTTP/1.1, stops in order and answers an error or a panic itself, and reads forms and files sent as parts; HttpConnection, the server's side of HTTP/1.1 beneath it, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; HttpClient, the client shared by a program, over a pool of connections and a policy of the addresses it may reach, HTTPS through the TLS of std, and the forms and parts it sends; HttpClientConnection, the client's side of one connection; Url, HttpHeaders and HttpMethod, which both sides share.
+description: HttpApp, a program built by its own start from a host and run with the errors of its endpoint answered; HttpServer, which serves an application of the program over HTTP/1.1, stops in order and answers an error or a panic itself, and reads forms and files sent as parts; HttpConnection, the server's side of HTTP/1.1 beneath it, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; HttpClient, the client shared by a program, over a pool of connections and a policy of the addresses it may reach, HTTPS through the TLS of std, and the forms and parts it sends; HttpClientConnection, the client's side of one connection; Url, HttpHeaders and HttpMethod, which both sides share.
 sidebar_position: 20
 ---
 
 # HTTP
 
-`HttpServer` serves an application of the program, an [`IHttpApplication`](#ihttpapplication): it takes the
+A program is built by a function of its own from the host the framework gives it, and run by
+[`HttpApp.runAsync`](#httpapp), which answers the errors its endpoint gives back. Under it, `HttpServer` serves an application of the program, an [`IHttpApplication`](#ihttpapplication): it takes the
 connections of its listeners, reads each request, gives it to the application with its answer in an
 [`HttpContext`](#httpcontext), and stops in order ([below](#httpserver)). Beneath it,
 `HttpConnection` is the server's side of HTTP/1.1 (RFC 9112) on any [`IStream`](./files.md#the-contracts-of-a-stream), a `TcpStream`, a `UnixStream` or a stream of a program's own, written in SG in
@@ -106,6 +107,164 @@ HttpConnection<TcpStream> conn`, `read HttpRequest<TcpStream> req`. A read and a
 that type, with no table between: through a table they cost 1.5% of the processor's time for each answer
 ([measured](../benchmarks/library.md#http)). A stream chosen when the program runs, behind an `IStream*`,
 is served through a struct of the program's own that names `IStream` and passes each call to it.
+
+## `HttpApp`
+
+A program of HTTP is built by a function of its own, `start`, from the host the framework gives it, and run by
+`HttpApp.runAsync`, which names the host, calls `start` once, binds the listeners `start` asked for (or
+`localhost:8080`), writes in the log where each listens and in which environment, and serves until the program
+is stopped. `HttpApp` is the application [`HttpServer`](#httpserver) runs; it holds the state of the program, a
+struct of its own made in `start` and held `shared`, and the endpoint every request ends in. The pipeline,
+routing, the settings and the server in memory of a test come in the slices that follow.
+
+```sg
+struct Shop {
+    atomic long served
+}
+
+struct Hello : IEndpoint {
+    shared Shop shop
+
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        if ctx.request.path() != "/hello" {
+            return Error(HttpError.status(404))
+        }
+        var count = this.shop.served.fetchAdd(1) + 1
+        try await ctx.response.respondAsync(200, "text/plain", $"hello {count}\n".toString().asBytes())
+        return Ok()
+    }
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var shop = new shared Shop { served = atomic 0 }
+    var app = HttpApp(host, share shop)
+    app.server.stopOnSignals = false
+    app.listenUnix("hello.sock")
+    app.fallback(new Hello { shop = share shop })
+    return Ok(app)
+}
+
+// The connection, once the server listens.
+async Result<UnixStream, IoError> connect() {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync("hello.sock")
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// A client in the same program, so that the example ends: it asks twice, then stops the server.
+async Result<void, IoError> ask(CancellationSource stop) {
+    for path in (List<string> { "/hello", "/other" }) {
+        var conn = try await connect()
+        try await conn.writeBytesAsync($"GET {path} HTTP/1.1\r\nhost: here\r\nconnection: close\r\n\r\n".toString().asBytes())
+        var got = List<byte>()
+        var buffer = byte[4096](0)
+        while true {
+            var n = try await conn.readBytesAsync(ref buffer[..])
+            if n == 0 {
+                break
+            }
+            got.addAll(buffer[0..n])
+        }
+        var text = string.fromUtf8(got[..]) ?? ""
+        print($"{path}: {text.before("\r\n") ?? ""}, {text.after("\r\n\r\n") ?? ""}".toString().trim())
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, AppError> main(List<string> args) {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = ask(stop)
+    try await HttpApp.runAsync(start, "SHOP", args, token)
+    _ = await client
+    return Ok()
+}
+```
+
+It prints, with the log's line on the standard error:
+
+```text
+/hello: HTTP/1.1 200 OK, hello 1
+/other: HTTP/1.1 404 Not Found, Not Found
+```
+
+| Signature | What it does |
+|---|---|
+| `HttpApp<S> HttpApp(read AppHost host, shared S state)` | An application of `host` that holds `state`; the environment and the clock of the host are copied, so it keeps no borrow of it |
+| `async Result<void, AppError> HttpApp.runAsync(read Func<ref AppHost, async Result<HttpApp<S>, AppError>> start, read string name, List<string> args = List<string>(), read CancellationToken token = CancellationToken.None)` | Runs a program: the host named `name`, its environment the variable `{name}__ENVIRONMENT`, its command line `args`; `start` called once; its listeners bound; served until `token` is cancelled, or a signal comes when `server.stopOnSignals` is on. A name that is not one, an error of `start` and a listener that does not bind end the run before it serves. The type `S` is found from what `start` gives |
+| `void listen(ref this, read string address, ListenOptions options = ListenOptions {})` | Listens for TCP at `host:port` once the application runs, as [`HttpServer.listen`](#httpserver) does |
+| `void listenUnix(ref this, read string path, ListenOptions options = ListenOptions {})` | Listens at a path of the machine once the application runs |
+| `void fallback(ref this, IEndpoint* endpoint)` | The endpoint every request ends in; with none, every request is answered 404. Once routing comes, it answers what no route takes, as ASP.NET Core's `MapFallback` |
+| `async Result<void, IoError> handleAsync(read this, ref HttpContext ctx)` | Runs the endpoint and answers the error it gives back, as [`HttpError`](#httperror) says |
+
+| Field | What it is |
+|---|---|
+| `HttpServerOptions server` | The options of the server, set in `start`: [`HttpServerOptions`](#httpserveroptions) |
+| `string environment` | The environment of the host, read-only |
+| `Clock clock` | The [clock](./time.md#clock) of the host, read-only |
+
+## `AppHost`
+
+What the framework knows of a program before the program is built, given to `start`. A program does not make
+one. Its fields are read-only.
+
+| Field | What it is |
+|---|---|
+| `string name` | The name of the program's settings in the environment, `SHOP` for `SHOP__ENVIRONMENT`: capital letters and digits, a letter first, with one `_` between words |
+| `string environment` | The variable `{name}__ENVIRONMENT`, and `production` when it is not set or empty. `development` and `test` are the other two the framework knows; any other name is taken as it is |
+| `Clock clock` | The [clock](./time.md#clock) the framework and the program read: the system's |
+| `List<string> args` | The command line, as `main` was given it and passed to `runAsync` |
+
+| Signature | What it does |
+|---|---|
+| `bool isDevelopment(read this)`, `isTest(read this)`, `isProduction(read this)` | Whether the environment is `development`, `test` or `production`; a name written wrong is none of them |
+
+## `AppError`
+
+`public open union AppError { Io(IoError error), Json(JsonError error), Text(string text) }`: the error of a
+program's start, of a part of `std` the start met, which `try` turns into it, or a text of the program's. It is
+written as the error it holds, so `main` that ends with one says it. It is `open`: a `match` on it ends with `_`.
+
+## `IEndpoint`
+
+`public interface IEndpoint : ISendable { async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx)
+}`: what answers a request. It is shared by every connection's task, so it is lent `read`, and what it changes
+is `atomic` or `locked`; it reaches the state of the program through a `share` of it, given when it is made.
+
+## `HttpError`
+
+`public open union HttpError { Problem(Problem problem), Json(JsonError error), Io(IoError error) }`: the error
+of an endpoint. `try` turns a `JsonError` and an `IoError` into it. The application answers it as a line of text,
+until the framework writes the problems of RFC 9457:
+
+- a `Problem`, with its status and `title`, or `title: detail`;
+- a body that is not JSON or is cut short, 400; one whose values are not of the type, 422; one too long for its
+  reader, 413;
+- an `Io`, given to the server, which answers 500 and writes the error in its log, or nothing when the client has
+  gone.
+
+Once an answer has begun, the connection is cut. It is `open`: a `match` on it ends with `_`.
+
+| Signature | What it does |
+|---|---|
+| `HttpError HttpError.status(int status)` | An answer of `status` and its words, `HttpError.status(404)`; a panic for a status that is not from 400 to 599 |
+| `HttpError HttpError.problem(int status, read string title, read string detail)` | An answer of `status` with the program's words; never write back what the request sent |
+
+## `Problem`
+
+An answer a program chose for an error.
+
+| Field | What it is |
+|---|---|
+| `int status` | From 400 to 599 |
+| `string title` | The words of the status, `Not Found`, or the program's |
+| `string detail` | What more the client is told; nothing when empty |
 
 ## `HttpServer`
 
@@ -1752,7 +1911,7 @@ writes the token.
 
 ## How fast
 
-`HttpServer` is not measured yet. An HTTP server written on `HttpConnection`, with its limits on, answers within
+`HttpApp` and `HttpServer` are not measured yet. An HTTP server written on `HttpConnection`, with its limits on, answers within
 2.2% of one written by hand on `TcpStream` ([the tables](../benchmarks/library.md#http)). A server of files written on it answers files of
 1 MB and more at the rate of the same server in C, and files of 1 KB at 0.71 times it
 ([Servers](../benchmarks/server.md#files)).

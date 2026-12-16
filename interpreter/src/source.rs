@@ -23,7 +23,7 @@ pub const STD_MODULE: &str = "std";
 /// The files of the language's own module, each with the types it brings: a program that names
 /// one of them gets the file.
 static STD_FILES: &[(&str, &str, &[&str])] = &[
-    ("time.sg", include_str!("std/time.sg"), &["Duration", "Instant", "DateTime", "DateTimeOffset", "DayOfWeek", "DateError"]),
+    ("time.sg", include_str!("std/time.sg"), &["Duration", "Instant", "DateTime", "DateTimeOffset", "DayOfWeek", "DateError", "Clock"]),
     ("random.sg", include_str!("std/random.sg"), &["Random", "SecureRandom"]),
     ("atomic.sg", include_str!("std/atomic.sg"), &["MemoryOrder"]),
     ("log.sg", include_str!("std/log.sg"), &["Log", "LogLevel"]),
@@ -33,8 +33,8 @@ static STD_FILES: &[(&str, &str, &[&str])] = &[
 include!(concat!(env!("OUT_DIR"), "/std_names.rs"));
 
 /// The calls only the language's own module makes are written in front with these (`System.open`,
-/// `Clock.wall`, `Entropy.fill`).
-const COMPILER_NAMES: &[&str] = &["System", "Clock", "Entropy"];
+/// `System.wall`, `Entropy.fill`).
+const COMPILER_NAMES: &[&str] = &["System", "Entropy"];
 
 /// Whether `name` is kept for the language's own module, so that no package and no folder of a
 /// program is given it (choice 2636): what the compiler's own calls are written with, every
@@ -196,9 +196,11 @@ pub static STD_MODULES: &[StdModule] = &[
             ("http/http2stream.sg", include_str!("std/http/http2stream.sg"), HTTP2),
             ("http/http2.sg", include_str!("std/http/http2.sg"), HTTP_SERVER),
             ("http/http2client.sg", include_str!("std/http/http2client.sg"), HTTP_POOL),
+            ("http/app.sg", include_str!("std/http/app.sg"), HTTP_APP),
         ],
-        types: &["HttpConnection", "HttpRequest", "HttpConnectionBodyReader", "HttpOptions", "Http2Options", "HttpProtocols", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext", "TraceId", "HttpWeighed"],
+        types: &["HttpConnection", "HttpRequest", "HttpConnectionBodyReader", "HttpOptions", "Http2Options", "HttpProtocols", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext", "TraceId", "HttpWeighed", "HttpApp", "IEndpoint", "HttpError", "Problem"],
     },
+    StdModule { name: "app", module: "std.app", files: &[("app/app.sg", include_str!("std/app/app.sg"), APP)], types: APP },
     StdModule {
         name: "encoding",
         module: "std.encoding",
@@ -312,6 +314,8 @@ const HTTP_POOL: &[&str] = &["HttpClient", "HttpClientOptions", "AddressPolicy",
 /// The forms and the parts of a request (choices 3438 to 3443) come with it: its calls give them;
 /// and the frames of HTTP/2 and HPACK (choices 3509 and 3514), which it will speak.
 const HTTP_SERVER: &[&str] = &["HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext", "TraceId", "HttpWeighed"];
+/// The application of the framework (choices 3639 to 3645), over the server.
+const HTTP_APP: &[&str] = &["HttpApp", "IEndpoint", "HttpError", "Problem"];
 /// The frames of HTTP/2, HPACK and the streams, which the server and the client both speak.
 const HTTP2: &[&str] = &["HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent"];
 const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "EncodingError"];
@@ -319,6 +323,8 @@ const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue", "I
 /// What brings the file of the model that writes and reads a `SocketAddress`: a name no program
 /// writes, given when a program has both (`add_std`).
 const ADDRESS_TEXT: &str = "#SocketAddress";
+/// The host of a program (choices 3639 to 3645), which the framework of HTTP runs a program on.
+const APP: &[&str] = &["AppHost", "AppError"];
 const COMMAND_LINE: &[&str] = &["CommandLine", "CommandLineArguments", "CommandLineError"];
 const SQL: &[&str] = &["Sql", "DbValue", "DbError", "IDriver", "IConnection", "IRows"];
 

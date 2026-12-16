@@ -1,0 +1,78 @@
+// The HTTP server of the server lane in SG, on the framework (choices 3635 and 3639 to 3659): GET
+// /ping answered with "pong" over HTTP/1.1 with connections kept open, as `../c/http.c` describes
+// it, by an endpoint of an `HttpApp` that `start` builds from the host and `HttpApp.runAsync`
+// runs. The same server on `HttpServer` alone is `../sg/http.sg`; this one is kept beside it, and
+// is not measured until the framework's slices are built (choice 3622).
+//
+//     http PORT [--idle-limit MS] [--grace MS]
+//
+// `--idle-limit` is the connection's `idleTimeout` and `headTimeout`, and the grace of its rates: a
+// connection that goes that many milliseconds without a whole request, or with its answers not
+// taken in, is closed (the module's own limits without it). With `--grace`, the first SIGTERM or
+// Ctrl-C stops the server in its order, and everything has ended that many milliseconds after: the
+// server cuts what is left a second after `shutdownTimeout`, which is the grace less that second;
+// without it, a signal ends the program.
+
+struct Ping : IEndpoint {
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        var method = ctx.request.method()
+        if !(method is Get or Head) {
+            _ = ctx.response.headers.set("allow", "GET, HEAD")
+            try await ctx.response.respondAsync(405, "text/plain", "method not allowed".asBytes())
+            return Ok()
+        }
+        if ctx.request.target() == "/ping" {
+            try await ctx.response.respondAsync(200, "text/plain", "pong".asBytes())
+            return Ok()
+        }
+        try await ctx.response.respondAsync(404, "text/plain", "not found".asBytes())
+        return Ok()
+    }
+}
+
+// The program holds nothing of its own.
+struct Lane {}
+
+const string Usage = "usage: http PORT [--idle-limit MS] [--grace MS]"
+
+async Result<HttpApp<Lane>, AppError> start(ref AppHost host) {
+    var args = read host.args
+    if args.length() % 2 != 1 || int.parse(args[0]) is not Ok(port) {
+        return Error(AppError.Text(Usage))
+    }
+    var app = HttpApp(host, new shared Lane {})
+    app.server.stopOnSignals = false
+    for i in 0..args.length() / 2 {
+        var name = args[1 + 2 * i]
+        if int.parse(args[2 + 2 * i]) is not Ok(ms) || ms <= 0 {
+            return Error(AppError.Text(Usage))
+        }
+        if name == "--idle-limit" {
+            app.server.connection.idleTimeout = ms
+            app.server.connection.headTimeout = ms
+            // A body whose reads wait `ms` in all, by the same rate.
+            app.server.connection.minBodyRate = HttpAnyRate
+            app.server.connection.bodyRateGrace = ms
+            // A write the client does not take in within `ms`: at a rate no client of the stand
+            // falls under on one machine, which leaves only the grace.
+            app.server.connection.minAnswerRate = HttpAnyRate
+            app.server.connection.answerRateGrace = ms
+        } else if name == "--grace" {
+            app.server.stopOnSignals = true
+            app.server.shutdownTimeout = (ms - 1000).max(0)
+        } else {
+            return Error(AppError.Text(Usage))
+        }
+    }
+    app.listen($":{port}".toString())
+    app.fallback(new Ping {})
+    return Ok(app)
+}
+
+async Result<void, AppError> main(List<string> args) {
+    return await HttpApp.runAsync(start, "TRIALS", args)
+}
+
+// The rate `--idle-limit` asks an answer to be taken in at, a gigabyte a second: on one machine
+// any client that reads at all keeps it, so a write waits for `--idle-limit` at most.
+const int HttpAnyRate = 1073741824

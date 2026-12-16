@@ -1,0 +1,4 @@
+panic: Clock.advance: the system's clock is not moved; `Clock.manual(start)` is a clock a test moves
+  --> panic_time_clock_advance_system.sg:3:5
+ 3 |     Clock.system().advance(Duration.fromSeconds(1))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

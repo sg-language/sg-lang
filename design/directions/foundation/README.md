@@ -167,7 +167,9 @@ The last large work before the preview comes after them ([choices 3581 to
    ([3618 to 3634](../../decisions/2026-12-16.md#the-framework-gone-over)): brought to the server as built, nothing
    measured while it is built, and the rivals of every comparison taken from a source their own people wrote. The
    plan of the first slice and of the server's fourth decided ([3635 to 3647](../../decisions/2026-12-16.md#the-first-slices-of-the-framework-and-the-server));
-   the server's fourth slice built: the PROXY protocol, the links of a connection and the log of its bytes.
+   the server's fourth slice built: the PROXY protocol, the links of a connection and the log of its bytes. The
+   first slice built: the context's parts ([3648 to 3653](../../decisions/2026-12-16.md#the-context-of-a-request-built)),
+   then the host, the application and its endpoint ([3654 to 3659](../../decisions/2026-12-16.md#the-application-of-the-framework-built)).
 4. [Routing](http-routing.md), part 7, every slice.
 5. [The middleware](http-middleware.md), part 8, every slice.
 

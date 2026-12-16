@@ -1,0 +1,4 @@
+// The system's clock is not moved (choice 3658).
+void main() {
+    Clock.system().advance(Duration.fromSeconds(1))
+}

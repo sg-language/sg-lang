@@ -1,0 +1,8 @@
+name SHOP
+environment production: development false, test false, production true
+args 2: --port 80
+the system's clock: true
+the app's environment production, its clock the system's: true
+start: the database is not there
+io: true
+json: line 1, column 7: the text ends before the value

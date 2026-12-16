@@ -1,0 +1,46 @@
+// The host of a program (choices 3639 to 3645, 3654 to 3658): what `start` is given, its name, its
+// environment (`production` when `SHOP__ENVIRONMENT` is not set), its clock, the system's, and its
+// command line; and `AppError`, written as the error it holds, which a start that fails gives back
+// before anything listens, and `try` makes of an `IoError` and a `JsonError`.
+
+struct Shop {
+    int count
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    print($"name {host.name}".toString())
+    print($"environment {host.environment}: development {host.isDevelopment()}, test {host.isTest()}, production {host.isProduction()}".toString())
+    print($"args {host.args.length()}: {host.args[0]} {host.args[1]}".toString())
+    var before = DateTime.now()
+    var now = host.clock.utcNow()
+    print($"the system's clock: {now.compare(before) >= 0 && now.compare(DateTime.now()) <= 0}".toString())
+    var app = HttpApp(host, new shared Shop { count = 0 })
+    print($"the app's environment {app.environment}, its clock the system's: {app.clock.utcNow().compare(now) >= 0}".toString())
+    return Error(AppError.Text("the database is not there"))
+}
+
+async Result<HttpApp<Shop>, AppError> missing(ref AppHost host) {
+    var text = try await File.readTextAsync("no-such-file.txt")
+    _ = text
+    return Error(AppError.Text("read"))
+}
+
+Result<void, AppError> notJson() {
+    Result<JsonValue, JsonError> got = Error(JsonError { line = 1, column = 7, kind = JsonErrorKind.UnexpectedEnd })
+    var value = try got
+    _ = value
+    return Ok()
+}
+
+async Result<void, AppError> main(List<string> args) {
+    if (await HttpApp.runAsync(start, "SHOP", List<string> { "--port", "80" })) is Error(e) {
+        print($"start: {e}".toString())
+    }
+    if (await HttpApp.runAsync(missing, "SHOP")) is Error(e) {
+        print($"io: {e is Io(_)}".toString())
+    }
+    if notJson() is Error(e) {
+        print($"json: {e}".toString())
+    }
+    return Ok()
+}

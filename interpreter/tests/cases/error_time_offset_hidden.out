@@ -1,4 +1,4 @@
-error: there is no variable or type named `Clock`
+error: there is no variable or type named `System`
   --> error_time_offset_hidden.sg:2:11
- 2 |     print(Clock.offsetAt(0))
-   |           ^^^^^
+ 2 |     print(System.offsetAt(0))
+   |           ^^^^^^

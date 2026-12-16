@@ -1,4 +1,4 @@
-error: there is no variable or type named `Clock`
+error: there is no variable or type named `System`
   --> error_time_clock_hidden.sg:2:11
- 2 |     print(Clock.monotonic())
-   |           ^^^^^
+ 2 |     print(System.monotonic())
+   |           ^^^^^^

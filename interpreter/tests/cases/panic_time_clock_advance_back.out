@@ -1,0 +1,4 @@
+panic: Clock.advance: -1s is negative, and a clock does not go back
+  --> panic_time_clock_advance_back.sg:4:5
+ 4 |     clock.advance(Duration.fromSeconds(-1))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
