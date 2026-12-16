@@ -292,6 +292,8 @@ wait for part 11.
 
 ## The slices
 
+*Before the preview ([choices 3581 and 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice, after the inventory of ASP.NET Core, which may write this page again.*
+
 1. **The order and the front:** the places of the links and their check, `useDefaults`, forwarded headers, the
    host, the headers of security, the log of requests, health.
 2. **Files.**

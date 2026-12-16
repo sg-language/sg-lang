@@ -246,6 +246,8 @@ with a measurement of a chain through tables against one made by generics.
 
 ## The slices
 
+*Before the preview ([choice 3582](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice, before [routing](http-routing.md).*
+
 1. **The value and its `await`.** The type, the value of a named async function, the record, `await` through
    it on the stack of the task, interpreted and compiled; the errors of a call kept as a task, of a lambda, a
    method or a generic function given, each with its hint; an async function that awaits itself through a

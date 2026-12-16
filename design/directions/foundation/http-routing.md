@@ -330,6 +330,8 @@ itself for the links before it, and its links made from a route by its name.
 
 ## The slices
 
+*Before the preview ([choices 3581, 3582 and 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice, after the inventory of ASP.NET Core, which may write this page again, and after [the async function kept as a value](async-function-values.md).*
+
 1. **Templates and the tree:** templates checked, the tree, the most specific, ties refused at the start, 405,
    `HEAD`, `OPTIONS`, the slash, the fallback; endpoints that read from the context; the measurement on GitHub's
    routes.

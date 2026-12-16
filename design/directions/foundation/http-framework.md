@@ -737,6 +737,8 @@ body), JSON, the server, and the lent async function that `start` is given as.
 
 ## The slices
 
+*Before the preview ([choices 3581 and 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice, after the inventory of ASP.NET Core, which may write this page again. Its first slice comes with slice 4 of [the server](http-server.md), the middleware of a connection.*
+
 1. **The application and the context:** `AppHost` with its environment, `start` and `runAsync`, `HttpApp`, the
    parts of the context (the request, the answer, the connection), the body whole, as a stream and as JSON, the
    two tokens, the trace; until part 7 builds routing, an app ends its pipeline in one `IEndpoint` of its own.

@@ -417,7 +417,7 @@ generics as the language has them (an async method through a table, 2936 to 2942
 
 ## The slices
 
-*Before the preview ([choices 3304 and 3305](../../decisions/2026-12-11.md#what-is-built-before-the-preview)): slice 1. Slices 2 to 6 come after it.*
+*Before the preview ([choices 3304 and 3305](../../decisions/2026-12-11.md#what-is-built-before-the-preview)): slice 1, built, and ([choice 3583](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)) slice 4 without its counts, which come with [the metrics](observability.md); slices 2, 3 and 6 are the server's measurement before the preview; slice 5 comes after it.*
 
 1. **The server:** `HttpServer`, `IHttpApplication`, the server's part of `HttpContext` and the token of each
    request, TCP and Unix listeners, connections taken on every thread, the limits of proposals 9 and 10, the
