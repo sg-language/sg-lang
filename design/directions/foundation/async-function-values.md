@@ -2,7 +2,7 @@
 
 *Part 3 of [the foundation](README.md). Written on 7 December 2026, gone over and decided on 16 December 2026: the
 proposals numbered 1 to 9 here are [choices 3604 to 3612](../../decisions/2026-12-16.md#an-async-function-kept-as-a-value),
-in their order, and 3613 and 3614 say how it is measured and in what slices it is built. The first slice is
+in their order, and 3613 and 3614 say how it is measured and in what slices it is built. Both slices are
 built; the rules are [Async function value](../../rules/types.md#async-function-value).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
@@ -264,7 +264,7 @@ third point is a test.*
    itself through a value; the rules that follow calls. The page of `Func` on the site, and the page from Rust to
    SG, gain the value. *Built.*
 2. **The rest** (proposals 2, 6). A function that does not wait as a value, and a value lent on to
-   `read async Func` in compiled code.
+   `read async Func` in compiled code. *Built.*
 
 Each slice is tested interpreted and compiled, under the sanitizers; then routing is built on it, in the seventh
 part.

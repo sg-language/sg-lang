@@ -18457,7 +18457,13 @@ impl<'a> Checker<'a> {
                     .note("a function that may wait is awaited where it is called, through an `async Func<...>`")
                     .hint(format!("`async Func<{}>`, then `await f(...)`", written.join(", "))));
             }
-            let ty = Ty::Func(sig.params.clone().into(), Box::new(sig.ret.clone()), lent_async || sig.is_async);
+            // A function that does not wait goes into an `async Func<...>` too, awaited where it
+            // is called and ended by then (choice 3605).
+            let kept_async = |ty: &Ty| match ty.strip_borrow() {
+                Ty::Nullable(inner) => matches!(**inner, Ty::Func(_, _, true)),
+                ty => matches!(ty, Ty::Func(_, _, true)),
+            };
+            let ty = Ty::Func(sig.params.clone().into(), Box::new(sig.ret.clone()), lent_async || sig.is_async || expected.is_some_and(kept_async));
             expr.kind = ExprKind::FuncRef(name.clone());
             return Ok(ty);
         }
