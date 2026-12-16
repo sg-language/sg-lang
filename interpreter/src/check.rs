@@ -1563,15 +1563,15 @@ fn is_text_value(ty: &Ty) -> bool {
 }
 
 /// A built-in method that only gives a value: computing it and throwing the value away does
-/// nothing. The built-in methods that change their value and give one too (`removeLast`, the
-/// `add` and `remove` of a set, the `remove` and `getOrAdd` of a map, `next`) are left out:
-/// the change is what they are called for.
+/// nothing. The built-in methods that change their value and give one too (`removeLast`,
+/// `removeAt`, the `add` and `remove` of a set, the `remove` and `getOrAdd` of a map, `next`)
+/// are left out: the change is what they are called for.
 fn gives_only(name: &str, callee: &Callee) -> bool {
     match callee {
         Callee::Join | Callee::WithCapacity | Callee::ListRepeat | Callee::ListWithCapacity | Callee::FromBytes { .. } | Callee::FloatFromBits(_) | Callee::StructFromBytes(_) | Callee::FromValue(_) => true,
         Callee::Cancel(call) => *call != CancelCall::Cancel && *call != CancelCall::Check,
         Callee::Net(NetCall::Port | NetCall::Reader) => true,
-        Callee::Plain => !matches!(name, "removeLast" | "add" | "remove" | "getOrAdd" | "next" | "makeUnique"),
+        Callee::Plain => !matches!(name, "removeLast" | "removeAt" | "add" | "remove" | "getOrAdd" | "next" | "makeUnique"),
         Callee::Clone(_) => true,
         _ => false,
     }
@@ -1599,7 +1599,7 @@ const UNICODE_TESTS: &[&str] = &["isLetter", "isNumeric", "isAlphanumeric", "isU
 const TEXT_METHODS: &[&str] = &[
     "length", "clone", "asBytes", "write", "clear", "indexOf", "lastIndexOf", "contains", "startsWith", "endsWith", "trim", "trimStart", "trimEnd",
     "chars", "split", "splitWhitespace", "lines", "replaceAll", "repeat", "equalsIgnoreAsciiCase", "equals", "compare",
-    "toUpper", "toLower", "foldCase", "equalsIgnoreCase",
+    "toUpper", "toLower", "foldCase", "equalsIgnoreCase", "isEmpty", "stripPrefix", "stripSuffix", "before", "after",
 ];
 
 /// The methods of an integer, for a name that is not one of them (choice 2239); the conversions
@@ -1639,7 +1639,7 @@ fn item_func_name(name: &str) -> Option<&'static str> {
         "some" | "Any" | "exists" | "anyMatch" => Some("any"),
         "every" | "All" | "forall" | "allMatch" => Some("all"),
         "where" | "Where" | "filtered" | "FindAll" | "findAll" => Some("filter"),
-        "firstWhere" | "First" | "FirstOrDefault" | "Find" | "findFirst" | "first" => Some("find"),
+        "firstWhere" | "First" | "FirstOrDefault" | "Find" | "findFirst" => Some("find"),
         "FindIndex" | "indexWhere" | "position" | "indexOfFirst" | "findFirstIndex" => Some("findIndex"),
         "removeIf" | "removeWhere" | "RemoveAll" | "DeleteFunc" | "deleteFunc" => Some("removeAll"),
         "Select" | "ConvertAll" | "transform" => Some("map"),
@@ -1651,7 +1651,7 @@ fn item_func_name(name: &str) -> Option<&'static str> {
 /// the order of the items, and the one that copies over them.
 const ITEM_METHODS: &[&str] = &[
     "length", "get", "indexOf", "contains", "binarySearch", "lowerBound", "upperBound", "sort", "binarySearchBy", "lowerBoundBy", "upperBoundBy", "sortBy",
-    "sortByKey", "reverse", "copyFrom", "any", "all", "count", "find", "findIndex", "filter", "map",
+    "sortByKey", "reverse", "copyFrom", "any", "all", "count", "find", "findIndex", "filter", "map", "isEmpty", "first", "last",
 ];
 
 /// An order or a search by a key, as other languages write them: the largest key first is an
@@ -1713,6 +1713,13 @@ fn text_method_hint(diag: Diag, target: &Ty, name: &str) -> Diag {
         }
         "repeat" | "times" if !text => return diag.hint("a text of one character repeated: `c.toString().repeat(n)`, or `\"-\".repeat(n)` for a constant"),
         "len" | "count" | "size" if text => return diag.hint("`length()`: the number of bytes"),
+        "is_empty" | "isnullorempty" | "empty" if text => return named(diag, "isEmpty"),
+        "strip_prefix" | "removeprefix" | "trimprefix" | "cutprefix" if text => return named(diag, "stripPrefix"),
+        "strip_suffix" | "removesuffix" | "trimsuffix" | "cutsuffix" if text => return named(diag, "stripSuffix"),
+        "substringbefore" | "split_once" | "splitonce" | "cut" | "partition" if text => {
+            return diag.hint("`before(separator)` and `after(separator)`: the text before and after the first separator, `null` when there is none")
+        }
+        "substringafter" if text => return named(diag, "after"),
         "append" | "appendline" | "push" | "pushstr" | "push_str" | "add" | "concat" | "insert" if text => {
             return diag.hint("`write` adds at the end of the text: `text.write(...)`")
         }
@@ -12390,9 +12397,9 @@ impl<'a> Checker<'a> {
                         }
                         None => Vec::new(),
                     },
-                    // What `removeLast` takes out is no longer in the list: it borrows what the
-                    // list borrowed (1732), and the list is free to change.
-                    (None, Callee::Plain) if name == "removeLast" => self.lent_by(recv, true, mutable),
+                    // What `removeLast` and `removeAt` take out is no longer in the list: it
+                    // borrows what the list borrowed (1732), and the list is free to change.
+                    (None, Callee::Plain) if matches!(name.as_str(), "removeLast" | "removeAt") => self.lent_by(recv, true, mutable),
                     (None, Callee::Plain) => self.lent_by(recv, false, mutable),
                     (None, _) => Vec::new(),
                 };
@@ -26974,7 +26981,7 @@ impl<'a> Checker<'a> {
                     return Err(diag.hint(hint));
                 }
                 return Err(match name {
-                    "add" | "addAll" | "removeLast" | "clear" | "removeAll" => diag.note(format!("`{target}` has a fixed number of items; a `List<{item}>` grows and shrinks")),
+                    "add" | "addAll" | "removeLast" | "clear" | "removeAll" | "insert" | "removeAt" => diag.note(format!("`{target}` has a fixed number of items; a `List<{item}>` grows and shrinks")),
                     "copyFromSlice" | "copy_from_slice" => diag.hint("`copyFrom`"),
                     "reversed" => diag.hint(reversed_hint(&self.src[recv.span.start..recv.span.end])),
                     _ => match search_name(name).or_else(|| item_func_name(name).filter(|&found| found != "removeAll")).or_else(|| nearest(name, ITEM_METHODS.iter().copied())) {
@@ -27394,6 +27401,18 @@ impl<'a> Checker<'a> {
                 self.needle(&mut args[0], false, name)?;
                 Ok(Ty::Bool)
             }
+            (Ty::Str, "isEmpty") => {
+                arity(0)?;
+                Ok(Ty::Bool)
+            }
+            // A look at the text without what it starts (ends) with, and `null` when it does not
+            // (choice 3529); the text before (after) the first place where the separator lies,
+            // and `null` when it is nowhere (choice 3530).
+            (Ty::Str, "stripPrefix" | "stripSuffix" | "before" | "after") => {
+                arity(1)?;
+                self.needle(&mut args[0], false, name)?;
+                Ok(Ty::Read(Box::new(Ty::Nullable(Box::new(Ty::Str)))))
+            }
             // The text without the white space at its ends: a look at the same text.
             (Ty::Str, "trim" | "trimStart" | "trimEnd") => {
                 arity(0)?;
@@ -27692,7 +27711,7 @@ impl<'a> Checker<'a> {
             Ty::Slice(_) => "slice",
             _ => "set",
         };
-        let changing = matches!(name, "add" | "addAll" | "clear" | "removeLast" | "reverse" | "remove" | "getOrAdd" | "sort" | "sortBy" | "sortByKey" | "copyFrom" | "removeAll");
+        let changing = matches!(name, "add" | "addAll" | "clear" | "removeLast" | "reverse" | "remove" | "getOrAdd" | "sort" | "sortBy" | "sortByKey" | "copyFrom" | "removeAll" | "insert" | "removeAt");
         if changing && writable {
             self.not_locked(recv, Access::Write)?;
         }
@@ -27744,6 +27763,11 @@ impl<'a> Checker<'a> {
             (_, "length") => {
                 arity(0)?;
                 Ok(Ty::Int(IntTy::Nint))
+            }
+            // `length() == 0`, on a list, an array, a slice, a map and a set (choice 3528).
+            (_, "isEmpty") => {
+                arity(0)?;
+                Ok(Ty::Bool)
             }
             (_, "clear") => {
                 arity(0)?;
@@ -27807,6 +27831,32 @@ impl<'a> Checker<'a> {
                 arity(1)?;
                 self.wide_index(&mut args[0], "an index", FitPlace::Get)?;
                 Ok(lent_or_null(item.strip_borrow()))
+            }
+            // The first and the last item, lent as `get` lends one, or `null` when there is none
+            // (choice 3538).
+            (Ty::List(item), "first" | "last") => {
+                arity(0)?;
+                Ok(lent_or_null(item.strip_borrow()))
+            }
+            // An item put in at a place, those from it on moved one place up; a place past the
+            // length panics, the length itself puts it last (choice 3536).
+            (Ty::List(item), "insert") => {
+                arity(2)?;
+                changes()?;
+                self.arg(&mut args[0], &Ty::Int(IntTy::Nint))?;
+                self.arg(&mut args[1], item)?;
+                if self.holds(item) {
+                    self.stores(recv, &args[1], true)?;
+                }
+                Ok(Ty::Void)
+            }
+            // The item at a place taken out and given, those after it moved one place down; a
+            // place outside the list panics, as `xs[i]` does (choice 3537).
+            (Ty::List(item), "removeAt") => {
+                arity(1)?;
+                changes()?;
+                self.arg(&mut args[0], &Ty::Int(IntTy::Nint))?;
+                Ok((**item).clone())
             }
             (Ty::List(item), "removeLast") => {
                 arity(0)?;
@@ -28065,18 +28115,23 @@ impl<'a> Checker<'a> {
                 let known: &[&str] = match target {
                     Ty::List(_) => &[
                         "add", "addAll", "get", "length", "indexOf", "contains", "binarySearch", "lowerBound", "upperBound", "sort", "sortBy", "sortByKey", "binarySearchBy", "lowerBoundBy", "upperBoundBy", "removeLast", "reverse", "clear", "copyFrom",
-                        "any", "all", "count", "find", "findIndex", "filter", "removeAll", "map",
+                        "any", "all", "count", "find", "findIndex", "filter", "removeAll", "map", "isEmpty", "first", "last", "insert", "removeAt",
                     ],
-                    Ty::Map(..) => &["add", "get", "getOrAdd", "contains", "remove", "length", "clear"],
-                    _ => &["add", "contains", "remove", "length", "clear"],
+                    Ty::Map(..) => &["add", "get", "getOrAdd", "contains", "remove", "length", "clear", "isEmpty"],
+                    _ => &["add", "contains", "remove", "length", "clear", "isEmpty"],
                 };
                 // Names the same thing has in other languages.
                 let other_name = match (target, name) {
                     (Ty::List(_), "extend" | "extendFromSlice" | "addRange" | "pushAll" | "appendAll" | "concat") => Some("addAll"),
                     (Ty::List(_), "copyFromSlice" | "copy_from_slice") => Some("copyFrom"),
+                    (Ty::List(_), "Insert" | "splice") => Some("insert"),
+                    (Ty::List(_), "remove" | "RemoveAt" | "delete" | "swap_remove") => Some("removeAt"),
                     (_, "push" | "append" | "insert" | "put" | "set") => Some("add"),
                     (_, "count" | "size" | "len" | "Count") => Some("length"),
+                    (_, "is_empty" | "IsEmpty" | "empty") => Some("isEmpty"),
                     (Ty::List(_), "pop") => Some("removeLast"),
+                    (Ty::List(_), "front" | "firstOrNull") => Some("first"),
+                    (Ty::List(_), "back" | "peek" | "Last" | "LastOrDefault" | "lastOrNull") => Some("last"),
                     (_, "containsKey" | "has" | "includes") => Some("contains"),
                     (Ty::List(_), _) if search_name(name).is_some() => search_name(name),
                     (Ty::List(_), _) if item_func_name(name).is_some() => item_func_name(name),

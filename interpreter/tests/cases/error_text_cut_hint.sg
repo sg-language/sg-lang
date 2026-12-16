@@ -1,0 +1,4 @@
+void main() {
+    var line = "key=value"
+    print(line.cut('=') ?? "none")
+}

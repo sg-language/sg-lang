@@ -1,0 +1,5 @@
+error: `int[3]` has no method `insert`
+  `int[3]` has a fixed number of items; a `List<int>` grows and shrinks
+  --> error_array_insert.sg:3:8
+ 3 |     xs.insert(0, 1)
+   |        ^^^^^^

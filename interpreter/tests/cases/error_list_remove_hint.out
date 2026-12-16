@@ -1,0 +1,5 @@
+error: `List<int>` has no method `remove`
+  --> error_list_remove_hint.sg:3:12
+ 3 |     _ = xs.remove(0)
+   |            ^^^^^^
+  hint: `removeAt`

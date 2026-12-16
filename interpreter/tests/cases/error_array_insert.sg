@@ -1,0 +1,4 @@
+void main() {
+    int[3] xs = int[3](0)
+    xs.insert(0, 1)
+}

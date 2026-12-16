@@ -1,0 +1,6 @@
+void main() {
+    var line = "key=value"
+    var key = line.before('=')
+    line.clear()
+    print(key ?? "none")
+}

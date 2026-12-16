@@ -1,0 +1,6 @@
+void main() {
+    var xs = List<int> { 1, 2, 3 }
+    xs.insert(3, 4)
+    print($"{xs}")
+    xs.insert(5, 6)
+}

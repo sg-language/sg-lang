@@ -6467,6 +6467,13 @@ impl<'a> Emitter<'a> {
                 };
                 self.sigs.insert(helper.clone(), vec![Ty::Int(IntTy::Nint)]);
             }
+            // `get` of the first or the last place, as a list's.
+            "first" | "last" => {
+                let get = self.window_helper(slice, "get", span)?;
+                let at = if what == "first" { "0" } else { "v.len - 1" };
+                let _ = writeln!(self.glue, "static inline __typeof__({get}(({window}){{ 0 }}, 0)) {helper}({window} v) {{ return {get}(v, {at}); }}");
+                self.sigs.insert(helper.clone(), Vec::new());
+            }
             // The position of the first item that is equal, or -1.
             "index" => {
                 let (given, equal) = match &**item {
@@ -6891,6 +6898,33 @@ impl<'a> Emitter<'a> {
                     ),
                 };
                 self.sigs.insert(helper.clone(), if what == "get" { vec![nint] } else { Vec::new() });
+            }
+            // `get` of the first or the last place; an empty list has neither (`(uint64_t)-1`
+            // is past its length).
+            "first" | "last" => {
+                let get = self.list_helper(list, "get", span)?;
+                let at = if what == "first" { "0" } else { "v->len - 1" };
+                let _ = writeln!(self.glue, "static inline __typeof__({get}((const {list_c}*)0, 0)) {helper}(const {list_c}* v) {{ return {get}(v, {at}); }}");
+                self.sigs.insert(helper.clone(), Vec::new());
+            }
+            // An item put in at a place, at most the length, the items from it on moved one up.
+            "insert" => {
+                let _ = writeln!(
+                    self.glue,
+                    "static inline void {helper}(const char* loc, {list_c}* v, int64_t at, {held} item) {{ if ((uint64_t)at > (uint64_t)v->len) sg_index_fail(at, v->len, loc); \
+                     if (v->len == v->cap) v->ptr = sg_grow(v->ptr, &v->cap, sizeof({held}), _Alignof({held})); \
+                     memmove(v->ptr + at + 1, v->ptr + at, (size_t)(v->len - at) * sizeof({held})); v->ptr[at] = item; v->len++; }}"
+                );
+                self.sigs.insert(helper.clone(), vec![nint, (**item).clone()]);
+            }
+            // The item at a place that is there, taken out; those after it moved one down.
+            "removeAt" => {
+                let _ = writeln!(
+                    self.glue,
+                    "static inline {held} {helper}(const char* loc, {list_c}* v, int64_t at) {{ if ((uint64_t)at >= (uint64_t)v->len) sg_index_fail(at, v->len, loc); \
+                     {held} item = v->ptr[at]; memmove(v->ptr + at, v->ptr + at + 1, (size_t)(v->len - at - 1) * sizeof({held})); v->len--; return item; }}"
+                );
+                self.sigs.insert(helper.clone(), vec![nint]);
             }
             // The position of the first item that is equal, or -1.
             "index" => {
@@ -11963,7 +11997,7 @@ impl<'a> Emitter<'a> {
                     Callee::Method { this: This::Ref, .. } | Callee::Take | Callee::Replace => Effect::Changes,
                     // The built-in methods of numbers and text compute a value and nothing else.
                     // A list is only read by these.
-                    Callee::Plain if list_behind(&recv.ty).is_some() && matches!(name.as_str(), "length" | "get" | "indexOf" | "contains" | "binarySearch" | "lowerBound" | "upperBound") => Effect::Reads,
+                    Callee::Plain if list_behind(&recv.ty).is_some() && matches!(name.as_str(), "length" | "get" | "indexOf" | "contains" | "binarySearch" | "lowerBound" | "upperBound" | "isEmpty" | "first" | "last") => Effect::Reads,
                     // A search by a function calls it, which only reads what it is lent.
                     Callee::Plain if (list_behind(&recv.ty).is_some() || items_behind(&recv.ty).is_some()) && matches!(name.as_str(), "binarySearchBy" | "lowerBoundBy" | "upperBoundBy") => Effect::Acts,
                     // So do the methods given a function of an item (choice 3023), but the two
@@ -11975,7 +12009,7 @@ impl<'a> Emitter<'a> {
                     }
                     Callee::Plain if list_behind(&recv.ty).is_some() => Effect::Changes,
                     Callee::Plain if items_behind(&recv.ty).is_some() && matches!(name.as_str(), "sort" | "sortBy" | "sortByKey" | "reverse" | "copyFrom") => Effect::Changes,
-                    Callee::Plain if table_behind(&recv.ty).is_some() && matches!(name.as_str(), "length" | "get" | "contains") => Effect::Reads,
+                    Callee::Plain if table_behind(&recv.ty).is_some() && matches!(name.as_str(), "length" | "get" | "contains" | "isEmpty") => Effect::Reads,
                     Callee::Plain if matches!(recv.ty.strip_borrow(), Ty::Map(..) | Ty::Set(_) | Ty::Formatter) => Effect::Changes,
                     Callee::Plain if matches!(name.as_str(), "write" | "clear") && (is_text(&recv.ty) || is_text_behind_pointer(&recv.ty)) => Effect::Changes,
                     // These allocate, and `replaceAll` and `repeat` can stop the program.
@@ -17033,7 +17067,7 @@ impl<'a> Emitter<'a> {
                     // value are computed before the table is touched.
                     let mut parts = vec![receiver];
                     match (name.as_str(), &table) {
-                        ("length" | "clear", _) => {}
+                        ("length" | "clear" | "isEmpty", _) => {}
                         ("add", Ty::Map(key, value)) | ("getOrAdd", Ty::Map(key, value)) => {
                             let first = match name.as_str() {
                                 "add" => {
@@ -17059,6 +17093,7 @@ impl<'a> Emitter<'a> {
                     let address = values.remove(0);
                     let called = match (name.as_str(), is_map) {
                         ("length", _) => return Ok(format!("{address}->len")),
+                        ("isEmpty", _) => return Ok(format!("({address}->len == 0)")),
                         ("clear", _) => return Ok(format!("sg_clear_{base}({address})")),
                         ("contains", _) => format!("sg_contains_{base}({address}, {})", values[0]),
                         ("add", true) => {
@@ -17195,8 +17230,19 @@ impl<'a> Emitter<'a> {
                     self.ctype(list, expr.span)?;
                     let helper = match name.as_str() {
                         "length" => return Ok(format!("{}->len", self.list_address(recv)?)),
+                        "isEmpty" => return Ok(format!("({}->len == 0)", self.list_address(recv)?)),
                         "add" | "reverse" | "clear" => format!("sg_{name}_{base}"),
-                        "get" => self.list_helper(list, "get", expr.span)?,
+                        "get" | "first" | "last" => self.list_helper(list, name, expr.span)?,
+                        // These panic at a place outside the list, so they are told where they are.
+                        "insert" | "removeAt" => {
+                            let helper = self.list_helper(list, name, expr.span)?;
+                            let loc = self.loc(expr.span);
+                            let at = Part { ctype: "const char*".to_string(), value: loc, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: expr.span, owns: None };
+                            let before = self.mark();
+                            let address = self.list_address(recv)?;
+                            let receiver = self.part(recv, &Ty::Read(Box::new(list.clone())), address, before);
+                            return self.call_with(helper, vec![at, receiver], args, false, &expr.ty);
+                        }
                         "removeLast" => self.list_helper(list, "pop", expr.span)?,
                         "indexOf" | "contains" => self.list_helper(list, "index", expr.span)?,
                         "sort" => self.list_helper(list, "sort", expr.span)?,
@@ -17217,7 +17263,7 @@ impl<'a> Emitter<'a> {
                         // A look at an item that may not be there: it is kept beside the
                         // statement, and what is given is a pointer to it. The list still
                         // owns the item, so this copy of it is never dropped.
-                        "get" => {
+                        "get" | "first" | "last" => {
                             let Ty::List(item) = &list else { unreachable!("it is a list") };
                             let option = or_null(item);
                             if got_as_it_is(&option) {
@@ -17250,7 +17296,8 @@ impl<'a> Emitter<'a> {
                             return Ok(format!("((void)({seen}), (int64_t){length})"));
                         }
                         ("length", _) => return Ok(format!("{}.len", self.window(recv)?)),
-                        ("get", _) => self.window_helper(&slice, "get", expr.span)?,
+                        ("isEmpty", _) => return Ok(format!("({}.len == 0)", self.window(recv)?)),
+                        ("get" | "first" | "last", _) => self.window_helper(&slice, name, expr.span)?,
                         ("indexOf" | "contains", _) => self.window_helper(&slice, "index", expr.span)?,
                         ("sort" | "reverse", _) => self.window_helper(&slice, name, expr.span)?,
                         _ => return Err(not_yet(expr.span, &format!("the method `{name}`"))),
@@ -17266,8 +17313,8 @@ impl<'a> Emitter<'a> {
                     };
                     match name.as_str() {
                         // See `get` of a list.
-                        "get" if got_as_it_is(&or_null(item)) => Ok(called),
-                        "get" => {
+                        "get" | "first" | "last" if got_as_it_is(&or_null(item)) => Ok(called),
+                        "get" | "first" | "last" => {
                             let (ctype, temp) = (self.ctype(&or_null(item), expr.span)?, self.temp());
                             self.pre.push(format!("{ctype} {temp} = {called};"));
                             Ok(format!("(&{temp})"))
@@ -17812,6 +17859,23 @@ impl<'a> Emitter<'a> {
                         let text = self.receiver_first("sg_str", text, after);
                         let loc = self.loc(expr.span);
                         Ok(format!("({{ sg_str {temp}h = {text}; sg_repeat({temp}h, {times}, {loc}); }})"))
+                    }
+                    "isEmpty" => Ok(format!("({}.len == 0)", self.view(recv)?)),
+                    // A look at a part of the text, or none (`SG_NO_STR`).
+                    "stripPrefix" | "stripSuffix" | "before" | "after" => {
+                        let temp = self.temp();
+                        let text = self.view(recv)?;
+                        let after = self.pre.len();
+                        let (setup, needle) = self.needle(&args[0], &temp)?;
+                        let text = self.receiver_first("sg_str", text, after);
+                        let (h, at) = (format!("{temp}h"), format!("{temp}at"));
+                        let start = format!("sg_str {h} = {text}; {setup}");
+                        Ok(match name.as_str() {
+                            "stripPrefix" => format!("({{ {start} sg_starts({h}, {needle}) ? (sg_str){{ SG_PAST({h}.ptr, {needle}.len), {h}.len - {needle}.len }} : SG_NO_STR; }})"),
+                            "stripSuffix" => format!("({{ {start} sg_ends({h}, {needle}) ? (sg_str){{ {h}.ptr, {h}.len - {needle}.len }} : SG_NO_STR; }})"),
+                            "before" => format!("({{ {start} int64_t {at} = sg_find({h}, {needle}); {at} >= 0 ? (sg_str){{ {h}.ptr, {at} }} : SG_NO_STR; }})"),
+                            _ => format!("({{ {start} int64_t {at} = sg_find({h}, {needle}); {at} >= 0 ? (sg_str){{ SG_PAST({h}.ptr, {at} + {needle}.len), {h}.len - {at} - {needle}.len }} : SG_NO_STR; }})"),
+                        })
                     }
                     "trim" | "trimStart" | "trimEnd" => Ok(format!("sg_{}({})", if name == "trim" { "trim" } else if name == "trimStart" { "trim_start" } else { "trim_end" }, self.view(recv)?)),
                     // A new text in the other case, or folded (see `crate::unicode`).

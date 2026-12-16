@@ -16,8 +16,8 @@ compile error instead. `get` gives `null` where an index would panic.
 
 In the signatures, `read T` is how a method that only looks takes an item or a key: a text as a `read
 string`, a number or a `bool` by value. `read T?` is what such a method gives: an `int?` for numbers, a
-`read string?` for text. An item that can be `null` already is given as it is, by `get`, `find`, `removeLast`
-and a map's `get` and `remove`: an `int?` item as an `int?`, a raw pointer as itself. `null` is then an item that
+`read string?` for text. An item that can be `null` already is given as it is, by `get`, `first`, `last`, `find`,
+`removeLast` and a map's `get` and `remove`: an `int?` item as an `int?`, a raw pointer as itself. `null` is then an item that
 is `null` or no item, and `contains` or `length()` tells them apart.
 
 A collection is `IEquatable` when its items are (`==`), and printed when its items can be: `[1, 2, 3]`,
@@ -89,6 +89,10 @@ For the same reason a collection that a `for` goes over by borrowing cannot be c
 | `xs[i]`, `xs[i] = v`, `xs[i] += 1`, `ref xs[i]` | Reads, writes or lends one item; a panic outside the list |
 | `xs[^n]` | The item `n` from the end: `xs[^1]` is the last, `xs[^n]` is `xs[xs.length() - n]`; read, written and lent as `xs[i]` is |
 | `read T? get(read this, nint i)` | The item, or `null` outside the list |
+| `read T? first(read this)`, `read T? last(read this)` | The first or the last item, lent as `get` lends it, or `null` when the list is empty |
+| `bool isEmpty(read this)` | Whether the list has no items: `length() == 0` |
+| `void insert(ref this, nint i, T item)` | Puts the item in at place `i`, and those from `i` on one place further; `i` is from 0 to the length, which puts it last, and any other place is a panic |
+| `T removeAt(ref this, nint i)` | Takes the item at `i` out and gives it, and those after it come one place nearer; a place outside the list is a panic |
 | `T? removeLast(ref this)` | Takes the last item out, or gives `null` when the list is empty |
 | `void clear(ref this)` | Removes every item, and keeps the memory |
 | `void reverse(ref this)` | Puts the items in the other order |
@@ -125,6 +129,8 @@ void main() {
     xs[1] += 10
     print(xs.get(9) ?? -1)
     print(xs.removeLast() ?? -1)
+    xs.insert(0, 7)
+    print($"{xs.removeAt(1)} {xs.first() ?? -1} {xs.last() ?? -1} {xs.isEmpty()}")
     xs.sort()
     print(xs)
     xs.addAll(List<int> { 2, 2 })
@@ -149,8 +155,9 @@ It prints:
 [5, 3, 8, 1] 4 5
 -1
 1
-[5, 8, 13]
-[2, 2, 5, 8, 13]
+5 7 8 false
+[7, 8, 13]
+[2, 2, 7, 8, 13]
 4 false 3
 0 2
 [104, 105]
@@ -308,8 +315,8 @@ A `List<read T>` holds borrows and copies nothing. Each value it borrowed from i
 one, or letting it end, while the list is used later is a compile error. The borrows count until the list is
 cleared, and `clear()` reads none of them: a list made outside a loop is filled again in each round, with no
 memory taken for it, when it is cleared before it is used again, also after what it borrowed from has changed or
-ended. A list made inside the loop needs no `clear` at all. `get` and `removeLast` give a `read T?`, and what `removeLast` takes out
-borrows what the list borrowed, not the list. The searches take a borrow too: `numbers.indexOf(9)`.
+ended. A list made inside the loop needs no `clear` at all. `get`, `first`, `last` and `removeLast` give a `read T?`,
+`removeAt` a `read T`, and what `removeLast` and `removeAt` take out borrows what the list borrowed, not the list. The searches take a borrow too: `numbers.indexOf(9)`.
 
 ```sg
 struct Order {
@@ -405,7 +412,7 @@ An array has its length in its type and lies where it is kept: in a variable, or
 | `byte[16](255)` | One value in every item |
 | `byte[16]` | Every item at the zero value of its type: `0`, `false`, `null`, `""`, an empty collection, a struct of its defaults and zeros; a type with no zero value (an enum, a union, a `char`) needs the items written |
 | `xs[i]`, `xs[i] = v` | Reads or writes one item; `xs[^1]` is the last |
-| `length`, `get`, `indexOf`, `contains`, `binarySearch`, `lowerBound`, `upperBound`, `sort`, `sortBy`, `sortByKey`, `binarySearchBy`, `lowerBoundBy`, `upperBoundBy`, `reverse`, `copyFrom`, `any`, `all`, `count`, `find`, `findIndex`, `filter`, `map` | As on a `List`; `filter` and `map` give a `List` |
+| `length`, `isEmpty`, `get`, `first`, `last`, `indexOf`, `contains`, `binarySearch`, `lowerBound`, `upperBound`, `sort`, `sortBy`, `sortByKey`, `binarySearchBy`, `lowerBoundBy`, `upperBoundBy`, `reverse`, `copyFrom`, `any`, `all`, `count`, `find`, `findIndex`, `filter`, `map` | As on a `List`; `filter` and `map` give a `List` |
 | `int[2][3] { {1, 2, 3}, {4, 5, 6} }` | An array of arrays: two rows, each an `int[3]`, every row in braces |
 | `int[2][3](7)`, `int[2][3]` | 7 in every item of every row; zeros |
 | `m[i][j]`, `m[i]` | An item; a row, an `int[3]` |
@@ -454,7 +461,7 @@ one declared with it: a window taken from that window is not told apart from the
 
 | Signature | What it does |
 |---|---|
-| `s[i]`, `for x in s`, `length`, `get` | As on a list; a slice lends its items |
+| `s[i]`, `for x in s`, `length`, `isEmpty`, `get`, `first`, `last` | As on a list; a slice lends its items |
 | `indexOf`, `contains`, `binarySearch`, `lowerBound`, `upperBound`, `binarySearchBy`, `lowerBoundBy`, `upperBoundBy`, `findIndex` | As on a list, the places counted from the start of the slice |
 | `any`, `all`, `count`, `find`, `filter`, `map` | As on a list; `filter` and `map` give a `List` |
 | `sort`, `sortBy`, `sortByKey`, `reverse`, `copyFrom`, `s[i] = v` | Only through a `ref T[]`; `xs[2..5].sort()` sorts those items where they are, `buf[0..n].copyFrom(buf[k..k + n])` copies inside one list |
@@ -517,7 +524,7 @@ own.
 | `ref V getOrAdd(ref this, read K key, V initial)` | What is under the key, put in with `initial` first when it is missing |
 | `bool contains(read this, read K key)` | Whether the key is there |
 | `V? remove(ref this, read K key)` | Takes the entry out and gives its value, or `null` |
-| `nint length(read this)`, `void clear(ref this)` | The number of entries; removes them all |
+| `nint length(read this)`, `bool isEmpty(read this)`, `void clear(ref this)` | The number of entries; whether there are none; removes them all |
 | `HashMap<K, V> clone(read this)` | A copy that owns its entries: each key and value cloned |
 
 Neither a silent overwrite nor a key that appears by itself: `add` refuses a key that is there, and `map[key] =
@@ -568,7 +575,7 @@ An item is what a key of a `HashMap` can be.
 | `bool add(ref this, T item)` | Puts the item in: `true` if it was not there |
 | `bool remove(ref this, read T item)` | Takes it out: `true` if it was there |
 | `bool contains(read this, read T item)` | Whether it is there |
-| `nint length(read this)`, `void clear(ref this)` | The number of items; removes them all |
+| `nint length(read this)`, `bool isEmpty(read this)`, `void clear(ref this)` | The number of items; whether there are none; removes them all |
 | `HashSet<T> clone(read this)` | A copy that owns its items, each one cloned |
 
 Adding what is already in a set is ordinary use, so `add` does not panic: `if !seen.add(id) { continue }`.

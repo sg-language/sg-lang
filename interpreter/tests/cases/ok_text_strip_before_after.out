@@ -1,0 +1,14 @@
+path /index.html, query 
+path /search, query q=sg
+not a GET: POST /form HTTP/1.1
+report.tar
+no
+report
+tar.gz
+gz
+no
+[] [report.tar.gz]
+[] [report.tar.gz]
+[] [no] []
+Zürich Genève ürich→Genève Zürich→Gen
+<key> <value>

@@ -89,6 +89,7 @@ error whose hint is `.clone()`.
 | Signature | What it does |
 |---|---|
 | `nint length(read this)` | The length in bytes |
+| `bool isEmpty(read this)` | Whether the text has no bytes: `length() == 0` |
 | `text[i]` | The byte at `i`; a panic outside the text, with the index and the length |
 | `text[^n]` | The byte `n` from the end: `text[^1]` is the last |
 | `text[a..b]`, `text[..b]`, `text[a..]`, `text[..]` | A `read string` of those bytes; a panic when the range cuts a character in half. An end may count from the end: `text[1..^1]` leaves out the first and the last byte |
@@ -187,6 +188,8 @@ cannot be changed or moved.
 | Signature | What it gives |
 |---|---|
 | `read string trim(read this)`, `trimStart`, `trimEnd` | The text without the white space around it |
+| `read string? stripPrefix(read this, x)`, `stripSuffix` | The text without `x`, a `char` or a `read string`, at its start (its end), or `null` when it does not start (end) with `x` |
+| `read string? before(read this, x)`, `after` | The text before (after) the first `x`, a `char` or a `read string`, or `null` when there is none |
 | `split(read this, x)` | The parts between each `x`, a `char` or a `read string`; `split("")` is an error |
 | `splitWhitespace(read this)` | The words, apart at any Unicode white space |
 | `lines(read this)` | The lines, without `\n` or `\r\n` |
@@ -203,6 +206,9 @@ void main() {
     print(fields.next() ?? "")
     print(fields.next() ?? "")
     print(fields.next() ?? "none")
+    var header = "Content-Type: text/html"
+    print($"[{header.before(':') ?? ""}] [{(header.after(':') ?? "").trim()}]")
+    print("v1.2".stripPrefix('v') ?? "no version")
     for word in " to be  or\tnot ".splitWhitespace() {
         print(word)
     }
@@ -224,6 +230,8 @@ It prints:
 k
 v
 none
+[Content-Type] [text/html]
+1.2
 to
 be
 or

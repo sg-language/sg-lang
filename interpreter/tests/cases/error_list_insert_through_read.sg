@@ -1,0 +1,8 @@
+void put(read List<int> xs) {
+    xs.insert(0, 1)
+}
+
+void main() {
+    var xs = List<int>()
+    put(xs)
+}

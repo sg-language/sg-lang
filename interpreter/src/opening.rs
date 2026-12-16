@@ -125,7 +125,7 @@ fn key_of(expr: &Expr) -> Option<String> {
 
 /// The methods of the built-in types that change their receiver.
 pub(crate) fn changes(name: &str) -> bool {
-    matches!(name, "add" | "addAll" | "clear" | "removeLast" | "reverse" | "remove" | "getOrAdd" | "sort" | "sortBy" | "sortByKey" | "copyFrom" | "write" | "next" | "removeAll")
+    matches!(name, "add" | "addAll" | "clear" | "removeLast" | "reverse" | "remove" | "getOrAdd" | "sort" | "sortBy" | "sortByKey" | "copyFrom" | "write" | "next" | "removeAll" | "insert" | "removeAt")
 }
 
 /// Whether a pattern gives names.
@@ -623,7 +623,7 @@ impl Opener<'_> {
                 let lent = self.borrowed.len();
                 // What a collection keeps (`all.add(Word { text = a.name })`) outlives
                 // the line, and a borrow of a `shared checked` value ends with it.
-                let keeps = matches!(callee, Callee::Replace) || (matches!(callee, Callee::Plain) && matches!(name.as_str(), "add" | "getOrAdd"));
+                let keeps = matches!(callee, Callee::Replace) || (matches!(callee, Callee::Plain) && matches!(name.as_str(), "add" | "getOrAdd" | "insert"));
                 for arg in args {
                     let before = self.borrowed.len();
                     self.expr(arg, Use::Value)?;

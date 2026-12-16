@@ -1,0 +1,44 @@
+// `stripPrefix`, `stripSuffix`, `before` and `after`: a look at a part of the text, or `null`.
+// What is looked for is a text or a character; an empty one is found at the start. (The
+// compiled program runs under the sanitizers.)
+void parse(read string line) {
+    var rest = line.stripPrefix("GET ")
+    if rest is null {
+        print($"not a GET: {line}")
+        return
+    }
+    var path = rest.before(' ') ?? rest
+    var query = path.after('?') ?? ""
+    print($"path {path.before('?') ?? path}, query {query}")
+}
+
+void main() {
+    parse("GET /index.html HTTP/1.1")
+    parse("GET /search?q=sg HTTP/1.1")
+    parse("POST /form HTTP/1.1")
+
+    var name = "report.tar.gz"
+    print(name.stripSuffix(".gz") ?? "no")
+    print(name.stripSuffix(".zip") ?? "no")
+    print(name.before('.') ?? "no")
+    print(name.after('.') ?? "no")
+    print(name.after("tar.") ?? "no")
+    print(name.before("::") ?? "no")
+
+    // The whole text, and an empty one.
+    print($"[{name.stripPrefix(name) ?? "no"}] [{name.stripPrefix("") ?? "no"}]")
+    print($"[{name.before("") ?? "no"}] [{name.after("") ?? "no"}]")
+    print($"[{"".stripPrefix("") ?? "no"}] [{"".after('x') ?? "no"}] [{"".before("") ?? "no"}]")
+
+    // Characters of several bytes.
+    var city = "Zürich→Genève"
+    print($"{city.before('→') ?? "no"} {city.after('→') ?? "no"} {city.stripPrefix('Z') ?? "no"} {city.stripSuffix("ève") ?? "no"}")
+
+    // A part kept in a variable is a borrow of the text.
+    var line = "key = value"
+    var key = line.before('=')
+    var value = line.after('=')
+    if key is not null && value is not null {
+        print($"<{key.trim()}> <{value.trim()}>")
+    }
+}
