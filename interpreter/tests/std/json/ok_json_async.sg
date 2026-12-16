@@ -1,0 +1,35 @@
+// An async function reads a `JsonValue` and writes it as text: neither holds the thread. A value
+// written as text goes on with lists of its own where the stack runs low, and passes nothing on
+// to a stream there, so it calls no `writeBytes` that may hold the thread. Arrays 2,000 deep are
+// read and written back the same. `Json.encodeTo` passes the text on to a stream, and is still
+// refused in an async function: `error_json_encode_to_async`.
+
+async string shownAsync(string text) {
+    match Json.parse(text) {
+        Ok(value) => return $"{value} {Json.encode(value) ?? "?"}".toString()
+        Error(error) => return $"error: {error}".toString()
+    }
+}
+
+async bool deepAsync(nint depth) {
+    var text = string.withCapacity(depth * 4 + 2)
+    for _ in 0..depth {
+        text.write("[1,")
+    }
+    text.write("[]")
+    for _ in 0..depth {
+        text.write("]")
+    }
+    var options = JsonOptions { maxDepth = 3000 }
+    match Json.parse(text, options) {
+        Ok(value) => return (Json.encode(value, options) ?? "") == text
+        Error(_) => return false
+    }
+}
+
+async void main() {
+    print(await shownAsync("[1, {\"a\": [true, null, \"é\"]}, -2.5]"))
+    print(await shownAsync("{\"a\": 1, \"a\": 2}"))
+    print(await shownAsync("[1,"))
+    print(await deepAsync(2000))
+}

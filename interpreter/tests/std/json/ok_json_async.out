@@ -1,0 +1,4 @@
+[1,{"a":[true,null,"é"]},-2.5] [1,{"a":[true,null,"é"]},-2.5]
+error: $.a: is given twice (line 1, column 10)
+error: line 1, column 4: the text ends before the value
+true
