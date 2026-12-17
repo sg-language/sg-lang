@@ -117,7 +117,8 @@ void main() {
         if each.length() == 0 || each.contains("=") || Environment.get(each) is not Ok(_) {
             all = false
         }
-        if each.startsWith("SG_TEST_") {
+        // The three set here, and no other the test was started with (`SG_TEST_LIB_DIRS`).
+        if each == "SG_TEST_BYTES" || each == "SG_TEST_TEXT" || each == odd {
             ours.add(each.clone())
         }
     }
