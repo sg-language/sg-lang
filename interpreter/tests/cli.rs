@@ -6773,7 +6773,8 @@ async Result<void, AppError> main(List<string> args) {
 }
 
 /// The environment of a program of the framework (choice 3654): the variable `{name}__ENVIRONMENT`,
-/// `production` when it is not set or is empty, and any other name taken as it is; read the same
+/// `production` when it is not set or is empty, and any other name of letters, digits, `-` and `_`
+/// (choice 3697) taken as it is; read the same
 /// interpreted and compiled. The start ends with an error, so nothing listens.
 #[test]
 fn an_app_reads_its_environment_from_its_variable() {
@@ -6824,8 +6825,9 @@ async Result<void, AppError> main(List<string> args) {
 /// interpreted and compiled: a struct and a map are laid over member by member and a list as a
 /// whole; a file keeps the kinds of JSON, a variable and a word are read as the field's type; a
 /// variable that ends in `_FILE` names the file of its setting, unless a field has that name; the
-/// environment is named by a variable or a word, and chooses the second file; and every error is
-/// on a line of the standard error that says where the value came from, the program ending with 1.
+/// environment is named by a variable or a word, in letters, digits, `-` and `_` (choice 3697), and
+/// chooses the second file; and every error is on a line of the standard error that says where the
+/// value came from, the program ending with 1.
 #[test]
 fn an_app_reads_its_settings() {
     struct Case {
@@ -7067,6 +7069,33 @@ fn an_app_reads_its_settings() {
             code: 1,
             printed: "",
             told: "error: environment SHOP__MOTTO_FILE: its file is not a file\n",
+        },
+        Case {
+            name: "the name of an environment the command line gives is no path",
+            files: &[("settings.json", MAIN)],
+            variables: &[("SHOP__ENVIRONMENT", "development")],
+            words: &["--environment=../x"],
+            code: 1,
+            printed: "",
+            told: "error: command line --environment: the name of an environment is letters, digits, `-` and `_`: \"production\", \"staging-2\"\n",
+        },
+        Case {
+            name: "nor is the one its variable gives",
+            files: &[("settings.json", MAIN)],
+            variables: &[("SHOP__ENVIRONMENT", "a.b")],
+            words: &["word", "--", "--environment=staging"],
+            code: 1,
+            printed: "",
+            told: "error: environment SHOP__ENVIRONMENT: the name of an environment is letters, digits, `-` and `_`: \"production\", \"staging-2\"\n",
+        },
+        Case {
+            name: "a name of capitals, digits, `-` and `_`, over a variable that names none",
+            files: &[("settings.json", MAIN), ("settings.Staging-2_b.json", "{ \"pageSize\": 98 }")],
+            variables: &[("SHOP__ENVIRONMENT", "..\\x")],
+            words: &["--environment=Staging-2_b"],
+            code: 0,
+            printed: "environment Staging-2_b, 1 words\ndatabase postgres://db/shop *** hunter2 5432 20\npageSize 98 admins [\"ada\", \"bob\", \"cy\"] motto null level Loud timeout 30s http2Window false logFile \nlimits 2: freeTier 10 paid 100 extra -1\nstore none\nnames - - extra null size 0 0 mark - rate 0\n",
+            told: "",
         },
     ];
     let dir = work("an_app_reads_its_settings");

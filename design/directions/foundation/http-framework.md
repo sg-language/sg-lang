@@ -694,7 +694,9 @@ server, which `TestServer` does not.
     5](http-server.md#several-processes), which starts new workers once the server's slice 5 is built, after the
     preview (choice 3623). The environment is named by
     `SHOP__ENVIRONMENT`, or by `--environment=development` on the command line (choice 3686, built),
-    `production` by default; `development` and `test` are the other two the framework knows.
+    `production` by default; `development` and `test` are the other two the framework knows. Its name is
+    letters, digits, `-` and `_`, as it is a part of the name of a file, and any other is an error of the
+    start (choice 3697, built).
 
 28. **The server's own settings come from the same sources.** The section `server` (its addresses, its limits,
     its times to stop, its processes) is read into the options of [part 5](http-server.md#limits), so an operator
