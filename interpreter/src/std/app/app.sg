@@ -14,7 +14,18 @@
 //     }
 //
 // It is a module of its own and not a part of `std.http`, as .NET keeps its host apart from
-// ASP.NET Core: a program with no HTTP runs the same host.
+// ASP.NET Core: a program with no HTTP, a worker that reads a queue, runs the same host, with its
+// settings, its work in the background and its end, and no server (choice 3707):
+//
+//     async Result<void, AppError> start(ref AppHost host) {
+//         var settings = try await host.settingsAsync<MailerSettings>()
+//         host.addBackground("mailer", new Mailer { settings = settings })
+//         return Ok()
+//     }
+//
+//     async Result<void, AppError> main(List<string> args) {
+//         return await AppHost.runAsync(start, "MAILER", args)
+//     }
 
 // What the framework knows of a program before the program is built.
 public struct AppHost {
@@ -31,14 +42,66 @@ public struct AppHost {
     public readonly Clock clock
     // The command line, as `main` was given it (choice 3655).
     public readonly List<string> args
+    // What the program keeps of its own life (choice 3705): `host.lifetime.clone()` goes where it
+    // stops itself, or waits for its start.
+    public readonly AppLifetime lifetime
     // The sources of the settings, read once before `start` is called (choice 3698).
     SettingsDecoder settings
+    // The work in the background `start` added, until the host starts it.
+    List<AppWork> works
+    // The work the host started.
+    List<shared AppWorkState> running
 
-    // The host of the program `name` in `environment`, with the sources of its settings read: what
-    // the framework that runs the program makes.
-    async Result<AppHost, AppError> ofAsync(read string name, read string environment, List<string> args) {
+    // The host of the program `name` (choice 3654), with the sources of its settings read (choice
+    // 3698): what the framework that runs the program makes. The name is capital letters and
+    // digits, a letter first, with one `_` between words, since `__` parts the levels of a
+    // setting's name. The environment is the variable `{name}__ENVIRONMENT`, or the word
+    // `--environment=` of the command line, and is letters, digits, `-` and `_` (choice 3697). The
+    // program is told to stop when `token` is cancelled.
+    async Result<AppHost, AppError> namedAsync(read string name, List<string> args, read CancellationToken token) {
+        var good = !name.isEmpty() && !name.contains("__") && !name.endsWith("_")
+        var first = true
+        for c in name.chars() {
+            var letter = c >= 'A' && c <= 'Z'
+            if first && !letter || !(letter || c >= '0' && c <= '9' || c == '_') {
+                good = false
+            }
+            first = false
+        }
+        if !good {
+            return Error(AppError.Text($"the name of a program, \"{name}\", is capital letters and digits, a letter first, with one `_` between words: \"SHOP\", \"ORDER_SERVICE\"".toString()))
+        }
+        var environment = Environment.get($"{name}__ENVIRONMENT".toString()) ?? ""
+        var named = $"environment {name}__ENVIRONMENT".toString()
+        // `--environment=development` on the command line, before a lone `--`, is over the variable
+        // (choice 3686).
+        for word in read args {
+            if word == "--" {
+                break
+            }
+            if word.startsWith("--environment=") {
+                environment = word["--environment=".length()..].clone()
+                named = "command line --environment"
+            }
+        }
+        // The name is a part of the name of a file, `settings.{environment}.json`, so it is letters,
+        // digits, `-` and `_` (choice 3697): `../x` would read a file outside the working folder.
+        for c in environment.chars() {
+            if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+                return Error(AppError.Text($"{named}: the name of an environment is letters, digits, `-` and `_`: \"production\", \"staging-2\"".toString()))
+            }
+        }
+        if environment.isEmpty() {
+            environment = "production"
+        }
+        var life = new shared AppLife {
+            stop = CancellationSource.linked(token), started = CancellationSource(), ending = CancellationSource(), ended = CancellationSource(), left = atomic 0
+        }
         match await settingsSourcesAsync(name, environment, args) {
-            Ok(settings) => return Ok(AppHost { name = name.clone(), environment = environment.clone(), clock = Clock.system(), args = args, settings = settings })
+            Ok(settings) => return Ok(AppHost {
+                name = name.clone(), environment = environment, clock = Clock.system(), args = args, lifetime = AppLifetime { life = life }, settings = settings,
+                works = List<AppWork>(), running = List<shared AppWorkState>()
+            })
             Error(wrong) => return Error(AppError.Settings(wrong))
         }
     }
@@ -85,6 +148,312 @@ public struct AppHost {
             Ok(value) => return Ok(value)
             Error(e) => return Error(AppError.Settings(e))
         }
+    }
+
+    // Adds a work in the background (proposal 30 of part 6, choice 3710), which the host starts
+    // once `start` has given back and the listeners are bound, and tells to end after the server
+    // has stopped. `name` is what the log calls it: a name of its own, and not empty.
+    //
+    //     host.addBackground("mailer", new Mailer { settings = settings })
+    public void addBackground(ref this, read string name, IBackgroundService* work) {
+        if name.isEmpty() {
+            panic("`addBackground` is given the name the log calls the work: host.addBackground(\"mailer\", new Mailer { ... })")
+        }
+        this.works.add(AppWork { name = name.clone(), work = work })
+    }
+
+    // Whether `start` added work in the background.
+    bool hasWorks(read this) {
+        return !this.works.isEmpty()
+    }
+
+    // An error of the start for a name two works were given.
+    Result<void, AppError> checkWorks(read this) {
+        for i in 0..this.works.length() {
+            for j in 0..i {
+                if this.works[i].name == this.works[j].name {
+                    return Error(AppError.Text($"two works in the background are named \"{this.works[i].name}\": the log tells them by their names, so `addBackground` gives each a name of its own".toString()))
+                }
+            }
+        }
+        return Ok()
+    }
+
+    // Starts each work as a task of `group`, in the order they were added.
+    void startWorks(ref this, read TaskGroup group) {
+        var works = this.works.replace(List<AppWork>())
+        // Counted before the first runs, so that one that ends at once is not the last.
+        this.lifetime.life.left.store(works.length())
+        for one in works {
+            var state = new shared AppWorkState { name = one.name.clone(), ended = atomic 0 }
+            this.running.add(share state)
+            group.add(appRunWork(share this.lifetime.life, state, one.work))
+        }
+    }
+
+    // The program serves: what waits for its start goes on.
+    void serve(read this) {
+        this.lifetime.life.started.cancel()
+    }
+
+    // Waits until the program is told to stop: by a signal `signals` listens for, by `stop()`, by
+    // the token of `runAsync`, by a work in the background that failed. The listener goes as this
+    // returns, so that a second signal ends the program.
+    async void stoppedAsync(read this, SignalListener? signals) {
+        var token = this.lifetime.life.stop.token()
+        if signals is not null {
+            _ = await signals.nextAsync(token)
+        } else {
+            while !token.isCancelled() {
+                _ = await Task.delay(AppFarOff, token)
+            }
+        }
+        this.lifetime.life.stop.cancel()
+    }
+
+    // Ends the work in the background (proposal 31 of part 6, choice 3708): cancels its token and
+    // waits for each, `ms` at most and a second at least. A work that has not ended by then is
+    // named in the log and the program ends at once with 1, as a task is not stopped from outside.
+    async void endWorksAsync(read this, int ms) {
+        this.lifetime.life.ending.cancel()
+        if this.running.isEmpty() || this.lifetime.life.left.load() == 0 {
+            return
+        }
+        var time = ms
+        if time < AppLeastEndMs {
+            time = AppLeastEndMs
+        }
+        if await Task.delay(time, this.lifetime.life.ended.token()) is Error(_) {
+            return
+        }
+        var names = ""
+        for one in read this.running {
+            if one.ended.load() == 0 {
+                if !names.isEmpty() {
+                    names.write(", ")
+                }
+                names.write($"\"{one.name}\"")
+            }
+        }
+        if names.isEmpty() {
+            return
+        }
+        Log.error($"the work in the background did not end in {time} ms: {names}; the program ends".toString())
+        exit(1)
+    }
+
+    // What the program ends with: an error that names each work in the background that failed.
+    Result<void, AppError> outcome(read this) {
+        var names = ""
+        for one in read this.running {
+            if one.ended.load() == AppWorkFailed {
+                if !names.isEmpty() {
+                    names.write(", ")
+                }
+                names.write($"\"{one.name}\"")
+            }
+        }
+        if names.isEmpty() {
+            return Ok()
+        }
+        return Error(AppError.Text($"the program stopped: the work in the background failed: {names}".toString()))
+    }
+
+    // Runs a program with no server (choice 3707): names the host `name`, reads the time of its end
+    // from the section `server` of its settings (`shutdownTimeout`, choice 3708), calls `start`
+    // once, starts the work in the background `start` added, and runs until `token` is cancelled,
+    // the program is stopped by a signal, or `host.lifetime.stop()` is called; a program whose work
+    // has all ended runs on until then, as .NET's host does, so a work that is the whole of a
+    // program calls `stop()` as it ends. Then the token of each work is cancelled and each is
+    // waited for. An error before the work starts (a name that is not one, a setting, `start`'s)
+    // is given back, and so is a work that failed: `main` ends with 1.
+    public async Result<void, AppError> runAsync(read Func<ref AppHost, async Result<void, AppError>> start, read string name, List<string> args = List<string>(), read CancellationToken token = CancellationToken.None) {
+        var host = try await AppHost.namedAsync(name, args, token)
+        var settings = try await host.serverAsync<HostSettings>()
+        try await start(ref host)
+        try host.checkWorks()
+        // Listened for before the work starts, so that no signal comes in between.
+        SignalListener? signals = Signals.listen(List<Signal> { Signal.Interrupt, Signal.Terminate })
+        var group = TaskGroup()
+        host.startWorks(group)
+        host.serve()
+        Log.info($"started ({host.environment})".toString())
+        await host.stoppedAsync(signals)
+        await host.endWorksAsync(settings.milliseconds())
+        await group.whenAll()
+        return host.outcome()
+    }
+}
+
+// A work that runs beside the program (proposal 30 of part 6, choice 3639), from its start until
+// it ends or `stopping` is cancelled: a reader of a queue, a job on a timer, a cache kept warm.
+//
+//     struct Mailer : IBackgroundService {
+//         MailerSettings settings
+//
+//         public async Result<void, AppError> runAsync(read this, read CancellationToken stopping) {
+//             while !stopping.isCancelled() {
+//                 try await this.sendWhatWaitsAsync(stopping)
+//                 _ = await Task.delay(1000, stopping)
+//             }
+//             return Ok()
+//         }
+//     }
+//
+// It runs as a task of the host. One that gives back an error, or panics, is written in the log and
+// stops the program gracefully, which then ends with 1, as .NET stops its host: a worker that died
+// quietly beside a server that still answers is a fault found late. One that ends with `Ok` leaves
+// the program as it runs. When the program stops, the server stops first, and `stopping` is
+// cancelled after it: a request still served may have needed the work.
+public interface IBackgroundService : ISendable {
+    async Result<void, AppError> runAsync(read this, read CancellationToken stopping)
+}
+
+// What a program keeps of its own life (choices 3595 and 3705), as .NET's
+// `IHostApplicationLifetime`: `host.lifetime.clone()` goes where the program stops itself or waits
+// for its start, a field of its state, of a work in the background, of an endpoint. A clone is the
+// same life.
+public struct AppLifetime : IClonable {
+    shared AppLife life
+
+    // Begins the end of the program from inside, as a signal does: an endpoint of administration,
+    // a work that finds the program cannot go on, a work that is done and is the whole of the
+    // program. The code that called it goes on, and is stopped with the rest.
+    public void stop(read this) {
+        this.life.stop.cancel()
+    }
+
+    // Waits until the program serves (choice 3706): its listeners take connections, or, with no
+    // server, its work in the background has started. A work awaits it before it begins what needs
+    // the server, with its own `stopping`: `Error(Cancelled)` when `token` is cancelled first.
+    //
+    //     if await this.life.startedAsync(stopping) is Error(_) {
+    //         return Ok()
+    //     }
+    public async Result<void, Cancelled> startedAsync(read this, read CancellationToken token = CancellationToken.None) {
+        while !this.life.started.isCancelled() {
+            if token.isCancelled() {
+                return Error(Cancelled {})
+            }
+            _ = await appEither(this.life.started.token(), token)
+        }
+        return Ok()
+    }
+}
+
+// What the clones of a program's life share.
+struct AppLife {
+    // Cancelled when the program is told to stop: by `stop()`, by the token `runAsync` was given,
+    // by a signal, by a work in the background that failed.
+    CancellationSource stop
+    // Cancelled when the program serves.
+    CancellationSource started
+    // Cancelled when the work in the background is told to end: its `stopping`.
+    CancellationSource ending
+    // Cancelled when the last work in the background has ended.
+    CancellationSource ended
+    // The works that still run.
+    atomic long left
+}
+
+// A work in the background `start` added.
+struct AppWork {
+    string name
+    IBackgroundService* work
+}
+
+// A work the host started: 0 while it runs, `AppWorkEnded` or `AppWorkFailed` after.
+struct AppWorkState {
+    string name
+    atomic long ended
+}
+
+const long AppWorkEnded = 1
+const long AppWorkFailed = 2
+// A wait with no end of its own.
+const int AppFarOff = 2000000000
+// The least time the work in the background is given to end.
+const int AppLeastEndMs = 1000
+// The time a program with no server gives its work to end, when no setting says: the server's.
+const int AppEndMs = 25000
+// The longest time a setting holds: 24 days, which a count of milliseconds in an `int` holds.
+const long AppSettingSeconds = 2073600
+
+// A work counted as running until its task ends, also when a panic unwinds it.
+struct AppWorkGuard : IDisposable {
+    shared AppLife life
+    shared AppWorkState state
+    // Set once the work gave back: without it, the task unwinds a panic.
+    bool returned
+    bool failed
+
+    void dispose(ref this) {
+        if !this.returned {
+            Log.error($"the work in the background \"{this.state.name}\" panicked: the program stops".toString())
+            this.failed = true
+        }
+        if this.failed {
+            this.state.ended.store(AppWorkFailed)
+            this.life.stop.cancel()
+        } else {
+            this.state.ended.store(AppWorkEnded)
+        }
+        if this.life.left.fetchSub(1) == 1 {
+            this.life.ended.cancel()
+        }
+    }
+}
+
+// Runs one work in the background to its end.
+async void appRunWork(shared AppLife life, shared AppWorkState state, IBackgroundService* work) {
+    var guard = AppWorkGuard { life = share life, state = share state, returned = false, failed = false }
+    if await work.runAsync(life.ending.token()) is Error(e) {
+        Log.error($"the work in the background \"{state.name}\" ended with an error: {e}; the program stops".toString())
+        guard.failed = true
+    }
+    guard.returned = true
+}
+
+// Waits until one of the two tokens is cancelled.
+async Result<void, Cancelled> appEither(read CancellationToken one, read CancellationToken other) {
+    var waits = List<Task<Result<void, Cancelled>>>()
+    waits.add(appUntil(one.clone()))
+    waits.add(appUntil(other.clone()))
+    // The first that ends is cancelled, and `try` lets the other go.
+    try await Task.whenAny(ref waits)
+    _ = await Task.whenAll(waits)
+    return Ok()
+}
+
+// Waits until the token is cancelled: a task of its own holds its token.
+async Result<void, Cancelled> appUntil(CancellationToken token) {
+    return await Task.delay(AppFarOff, token)
+}
+
+// What a program with no server reads of the section `server` of its settings (choice 3708): the
+// time its work in the background is given to end, `SHOP__SERVER__SHUTDOWN_TIMEOUT=10s`.
+struct HostSettings : IDecodable, IValidatable {
+    Duration? shutdownTimeout = null
+
+    public void validate(read this, ref Checks check) {
+        var time = this.shutdownTimeout
+        if time is null {
+            return
+        }
+        if time.nanoseconds() < 0 {
+            check.fail("shutdownTimeout", "range", "must not be negative")
+        } else if time.nanoseconds() > AppSettingSeconds * 1000000000 {
+            check.fail("shutdownTimeout", "range", $"must be at most {AppSettingSeconds}s, 24 days".toString())
+        }
+    }
+
+    // The time in milliseconds, a part of one counted as one.
+    int milliseconds(read this) {
+        var time = this.shutdownTimeout
+        if time is null {
+            return AppEndMs
+        }
+        return (int)((time.nanoseconds() + 999999) / 1000000)
     }
 }
 

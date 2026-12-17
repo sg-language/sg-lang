@@ -292,11 +292,16 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     // that is not one, a setting of the server, `start`'s, links out of their order, a listener that
     // does not bind) is given back, and `main` ends with 1.
     public async Result<void, AppError> runAsync(read Func<ref AppHost, async Result<HttpApp<S>, AppError>> start, read string name, List<string> args = List<string>(), read CancellationToken token = CancellationToken.None) {
-        var host = try await httpHostOfAsync(name, args)
+        var host = try await AppHost.namedAsync(name, args, token)
         // The section `server` of the settings (choice 3690), read before `start` is called: `HttpApp(host,
         // state)` begins from it.
         _ = try await host.serverAsync<ServerSettings>()
         var app = try await start(ref host)
+        // The work in the background `start` added is started with the server's part of the start
+        // and the end (part 6, slice 5); until then it is refused, not left out without a word.
+        if host.hasWorks() {
+            return Error(AppError.Text("`host.addBackground` is not run by `HttpApp.runAsync` yet: a program with no server runs its work with `AppHost.runAsync`"))
+        }
         if app.misordered {
             return Error(AppError.Text("`useBeforeRouting` was called after `use`: a link before routing runs before every link of `use`, so `start` adds them in that order, `app.useBeforeRouting(...)` for each and then `app.use(...)` for each"))
         }
@@ -530,50 +535,6 @@ struct HttpNotFound : IEndpoint {
     public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
         return Error(HttpError.status(404))
     }
-}
-
-// The host `runAsync` names (choice 3654): a name of capital letters and digits, a letter first,
-// with one `_` between words, since `__` parts the levels of a setting's name. Its environment is
-// the variable `{name}__ENVIRONMENT`, or the word `--environment=` of the command line, and is
-// letters, digits, `-` and `_` (choice 3697). The sources of its settings are read here, once
-// (choice 3698).
-async Result<AppHost, AppError> httpHostOfAsync(read string name, List<string> args) {
-    var good = !name.isEmpty() && !name.contains("__") && !name.endsWith("_")
-    var first = true
-    for c in name.chars() {
-        var letter = c >= 'A' && c <= 'Z'
-        if first && !letter || !(letter || c >= '0' && c <= '9' || c == '_') {
-            good = false
-        }
-        first = false
-    }
-    if !good {
-        return Error(AppError.Text($"the name of a program, \"{name}\", is capital letters and digits, a letter first, with one `_` between words: \"SHOP\", \"ORDER_SERVICE\"".toString()))
-    }
-    var environment = Environment.get($"{name}__ENVIRONMENT".toString()) ?? ""
-    var named = $"environment {name}__ENVIRONMENT".toString()
-    // `--environment=development` on the command line, before a lone `--`, is over the variable
-    // (choice 3686).
-    for word in read args {
-        if word == "--" {
-            break
-        }
-        if word.startsWith("--environment=") {
-            environment = word["--environment=".length()..].clone()
-            named = "command line --environment"
-        }
-    }
-    // The name is a part of the name of a file, `settings.{environment}.json`, so it is letters,
-    // digits, `-` and `_` (choice 3697): `../x` would read a file outside the working folder.
-    for c in environment.chars() {
-        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
-            return Error(AppError.Text($"{named}: the name of an environment is letters, digits, `-` and `_`: \"production\", \"staging-2\"".toString()))
-        }
-    }
-    if environment.isEmpty() {
-        environment = "production"
-    }
-    return await AppHost.ofAsync(name, environment, args)
 }
 
 // The section `server` of a program's settings (choices 3690 and 3698 to 3702): what an operator

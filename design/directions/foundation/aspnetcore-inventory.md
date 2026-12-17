@@ -38,13 +38,14 @@ gone over when each part starts.*
 |---|---|---|
 | `WebApplication.CreateBuilder`, `builder.Build()`, `app.Run()` | **Otherwise:** a function that builds the app, given to `HttpApp.runAsync`, because three callers run it (one process, each worker, a test) | Part 6, proposal 1 |
 | `WebApplication.CreateSlimBuilder`, native AOT | **Otherwise:** a program is compiled; nothing is found at run time | - |
-| The generic host without HTTP (`Host.CreateApplicationBuilder`) | **Takes:** `AppHost.runAsync`, settings, work in the background and the end, no server | Part 6, proposal 31 |
-| `IHostedService`, `BackgroundService` | **Takes:** `IBackgroundService`; one that fails stops the program, as .NET 6 and later do | Part 6, proposal 30 |
+| The generic host without HTTP (`Host.CreateApplicationBuilder`) | **Takes:** `AppHost.runAsync`, settings, work in the background and the end, no server; it runs until it is stopped, also when its work has all ended, as .NET's does (choice 3707) | Part 6, proposal 31 |
+| `IHostedService`, `BackgroundService` | **Takes:** `IBackgroundService`, added under a name the log calls it (choice 3710); one that fails stops the program, as .NET 6 and later do, and the program ends with 1, as .NET 11 ends with a code that is not 0 | Part 6, proposal 30 |
 | `IHostedLifecycleService` (`StartingAsync`, `StartedAsync`, `StoppingAsync` ...) | **Leaves:** the order of the start and the end is the host's, and `start` runs before anything listens | Part 6, proposals 29 and 31 |
-| `IHostApplicationLifetime.ApplicationStarted` | **New:** a token a background work waits on until the server takes connections | [choice 3595](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
+| `IHostApplicationLifetime.ApplicationStarted` | **New:** `await life.startedAsync(stopping)` of `AppLifetime`, which a background work waits on until the server takes connections (choices 3705 and 3706) | [choice 3595](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
 | `IHostApplicationLifetime.ApplicationStopping` | **Takes:** `ctx.stopping`, and the token of each background work | Part 6, proposals 12 and 30 |
-| `IHostApplicationLifetime.StopApplication()` | **New:** the program stops itself, gracefully, from an endpoint or a background work | [choice 3595](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
-| `HostOptions.ShutdownTimeout` (30 s) | **Takes:** the times to stop of the server, in its settings | Part 5, proposal 20 |
+| `IHostApplicationLifetime.StopApplication()` | **New:** `life.stop()` of `AppLifetime`, a copy of `host.lifetime`: the program stops itself, gracefully, from an endpoint or a background work | [choice 3595](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
+| `HostOptions.ShutdownTimeout` (30 s) | **Takes:** the times to stop of the server, in its settings; `server.shutdownTimeout` holds the whole end, the work in the background given what the requests leave of it (choice 3708) | Part 5, proposal 20 |
+| The container disposes its singletons (`IAsyncDisposable`) as the host ends | **Leaves:** there is no container; the state is let go of by ownership and `dispose` runs, and an end that awaits is the tail of a work in the background (choice 3709) | Part 6, proposal 31 |
 | Environments: `Development`, `Staging`, `Production` | **Otherwise:** `development`, `test` and `production`, the default; a staging is production with other settings | Part 6, proposal 27 |
 | Content root and web root | **Otherwise:** the working folder; files are a route with a folder of their own | Part 6, proposal 23; part 8, proposal 7 |
 | Hosting startup assemblies, `IStartupFilter` | **Otherwise:** a package gives a function the program calls in `start`; nothing is added that the program does not call | [choice 3596](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |

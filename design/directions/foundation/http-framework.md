@@ -725,26 +725,45 @@ server, which `TestServer` does not.
     server takes connections; the log says where it listens and in which environment. An error anywhere before
     the server takes connections is written and ends the program with 1, and what `start` made is let go of.
 
-30. **Work in the background.** `host.addBackground(work)` adds a value of a type that names `IBackgroundService`:
+30. **Work in the background.** `host.addBackground("mailer", work)` adds a value of a type that names
+    `IBackgroundService`, under the name the log calls it (choice 3710: SG keeps no name of a type while a
+    program runs, and a log that cannot say which of three works failed is of little use); a name two works
+    share is an error of the start:
 
     ```sg
-    public interface IBackgroundService {
+    public interface IBackgroundService : ISendable {
         async Result<void, AppError> runAsync(read this, read CancellationToken stopping)
     }
     ```
 
     Each runs as a task of the host from the start until it ends or its token is cancelled. One that gives back an
     error, or panics, is written in the log and stops the program gracefully, which ends with 1, as ASP.NET Core
-    stops its host by default since .NET 6: a worker that died quietly beside a server that still answers is a
-    fault found late.
+    stops its host by default since .NET 6 (and ends with a code that is not 0 since .NET 11): a worker that died
+    quietly beside a server that still answers is a fault found late. One that ends with `Ok` leaves the program
+    as it runs.
 
 31. **The order of an end.** On `SIGTERM`, Ctrl-C or the token of `runAsync`: `ctx.stopping` is cancelled, the
     server stops as [part 5, proposal 20](http-server.md#stopping-gracefully) sets out (the time for requests, then
     their tokens), then the tokens of the work in the background are cancelled and each is awaited within the
-    time left, since a request still served may have needed it, and last the state of the program is let go of:
-    what it owns is closed (`closeAsync` of a source of connections), each error written. A program with no HTTP,
-    a worker that reads a queue, runs the same host, `AppHost.runAsync`, with its settings, its work in the
-    background and its end, and no server.
+    time left, since a request still served may have needed it, and last the state of the program is let go of.
+
+    *The time (choice 3708).* One time holds the whole end, `server.shutdownTimeout` (25 s), as .NET's
+    `HostOptions.ShutdownTimeout` does: the requests first, and the work in the background what is left of it,
+    a second at least. A work that has not ended by then is named in the log and the program ends with 1 at
+    once: a task is not stopped from outside, and a program that waits for one for ever is not restarted.
+
+    *The state (choice 3709).* It is let go of by ownership, with nothing new to name: when the server and the
+    work have ended, the last share of the state ends, its fields are dropped, the newest first, and `dispose`
+    runs. An end that awaits (a goodbye to a database) is the tail of a work in the background, which waits for
+    its token and then closes: the work ends after the server, so no request still needs what it closes. No
+    type of `std` asks for more today; the source of connections of [`sql.md`](sql.md) is looked at again when
+    it is built.
+
+    *With no server (choice 3707).* A program with no HTTP, a worker that reads a queue, runs the same host,
+    `AppHost.runAsync(start, "MAILER", args)`, with its settings, its work in the background and its end; its
+    `start` gives nothing back, and of the section `server` it reads `shutdownTimeout` alone. It runs until it
+    is stopped, also when all its work has ended, as .NET's host does: a work that is the whole of a program
+    calls `stop()` as it ends, as the worker of .NET's pages calls `StopApplication()`.
 
 37. **A clock.** *Choice 3593.* `host.clock` is the time the framework and its links read: limits on rate,
     sessions, the lives of cookies and tokens, the cache of answers, the time of a request, the health of a
@@ -755,11 +774,16 @@ server, which `TestServer` does not.
     and a clone is the same clock, so the clone the framework holds moves with the test's; `advance` is a panic
     for the system's clock and for a span that is negative (choice 3658).
 
-38. **The program stops itself, and work waits for the start.** *Choice 3595.* `host.stop()` begins the end of
-    proposal 31 from inside, from an endpoint of administration or a background work that finds the program cannot
-    go on (`IHostApplicationLifetime.StopApplication`); the code that called it goes on, and is stopped with the
-    rest. `host.started` is a token cancelled when the server takes connections, which a background work awaits
-    before it begins what needs the server (`ApplicationStarted`).
+38. **The program stops itself, and work waits for the start.** *Choices 3595, 3705 and 3706.* The host is lent to
+    `start` alone, so what a program keeps of its own life is a value it copies where it needs it,
+    `host.lifetime.clone()`, an `AppLifetime`, as a service of .NET is given `IHostApplicationLifetime`: a field
+    of a work in the background, of the state, of an endpoint. `life.stop()` begins the end of proposal 31 from
+    inside, from an endpoint of administration or a background work that finds the program cannot go on
+    (`StopApplication`); the code that called it goes on, and is stopped with the rest.
+    `await life.startedAsync(stopping)` waits until the server takes connections (`ApplicationStarted`), before
+    a work begins what needs the server: `Ok` then, and `Error(Cancelled)` when the token is cancelled first. It
+    is a call and not a token, since a work waits for the start or for its own end, whichever comes first, and
+    one token is one of the two.
 
 ## The server in memory
 
@@ -929,7 +953,11 @@ a bottleneck too large to pass.*
    reader, `host.settingsAsync<T>()` (choices 3692 to 3696), and the third, the server's own settings (choices 3698 to 3702), built the same day.* The
    sources, comments in the file, names in the environment, the command line, `Secret` and
    `_FILE`, the check at the start, the server's own settings.
-5. **Start and end:** work in the background, `host.started` and `host.stop()`, the order of an end, the state
+5. **Start and end:** *Decided on 17 December 2026 (choices 3705 to 3710), in two pull requests; the first,
+   the host's part, built the same day: `IBackgroundService`, `host.addBackground`, `AppLifetime` and the
+   program with no server, `AppHost.runAsync`. The second runs the work beside a server; until it,
+   `HttpApp.runAsync` refuses a `start` that added any.* Work in the background, `life.startedAsync` and
+   `life.stop()`, the order of an end, the state
    let go of. The start run in each worker of several processes comes with the server's slice 5, after the
    preview (choice 3623).
 6. **The server in memory:** `MemoryPipe`, `TestServer` and its client, a `test` that awaits, `TestContext`, and

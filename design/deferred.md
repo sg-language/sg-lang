@@ -46,6 +46,14 @@ write the call of a function given to the routes, and it comes when programs sho
 the first it takes, so no endpoint written for them changes. A container found while the program runs (ASP.NET
 Core's, actix-web's `Data<T>`) is not the way: a service missing would be found at the first request.
 
+*Deferred on 17 December 2026: an end of the state that awaits* ([choice
+3709](decisions/2026-12-17.md#the-start-and-the-end-of-a-program)). When a program ends, its state is let go of
+by ownership: its fields are dropped and `dispose` runs, which awaits nothing. .NET's container calls
+`DisposeAsync` of its singletons there. No type of `std` has an end that awaits today, and a program that has
+one writes it as the tail of a work in the background, which ends after the server. It is looked at again when
+the source of connections of [`sql.md`](directions/foundation/sql.md) is built, whose pool may want a goodbye to
+the database: an interface of such an end, called after the work in the background, is then the question.
+
 *Deferred on 8 December 2026: a pseudonym in the log* ([choice
 3144](decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)). A line writes the values it names,
 so a value that must not be written but must be told apart has no way into a line: the email of a login that failed,

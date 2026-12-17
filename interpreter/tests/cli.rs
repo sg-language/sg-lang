@@ -7355,3 +7355,211 @@ fn an_app_reads_the_settings_of_its_server() {
         }
     }
 }
+
+/// A program with no server (choices 3705 to 3710): `AppHost.runAsync` calls `start`, starts the work
+/// in the background `start` added and runs until it is told to stop, interpreted and compiled. A
+/// work waits for the start with `startedAsync`, which ends with its token while `start` still runs;
+/// `stop()` of the program's life and a signal end the program with 0, each work told to end by its
+/// token and the state let go of after the last; a work that ends with `Ok` leaves the program as it
+/// runs; one that gives an error, or panics, is written in the log, stops the program gracefully and
+/// ends it with 1; one that does not hear its token is named in the log when the time of the section
+/// `server` runs out, and the program ends with 1 at once; an error of `start`, a name two works
+/// share and a setting of `server` that is none of a program with no server end it before any work
+/// runs. A second signal ends a program that still waits for its work.
+#[test]
+fn an_app_with_no_server_runs_its_work() {
+    struct Case {
+        name: &'static str,
+        words: &'static [&'static str],
+        variables: &'static [(&'static str, &'static str)],
+        code: i32,
+        printed: &'static str,
+        told: &'static str,
+    }
+    const STARTED: &str = "INFO  started (production)\n";
+    const FAILED: &str = "error: the program stopped: the work in the background failed: \"odd\"\n";
+    let cases = [
+        Case {
+            name: "a work stops the program",
+            words: &["done"],
+            variables: &[],
+            code: 0,
+            printed: "start: done in production\nstart: not started yet\nsteady: started\nodd: done, stops the program\nsteady: ended\nthe ledger is let go with 2 entries\nmain: the host gave back\n",
+            told: STARTED,
+        },
+        Case {
+            name: "a signal stops the program",
+            words: &["signal"],
+            variables: &[],
+            code: 0,
+            printed: "start: signal in production\nstart: not started yet\nsteady: started\nodd: the signal comes\nsteady: ended\nthe ledger is let go with 3 entries\nmain: the host gave back\n",
+            told: STARTED,
+        },
+        Case {
+            name: "a work that ends leaves the program as it runs",
+            words: &["idle", "--environment=staging"],
+            variables: &[],
+            code: 0,
+            printed: "start: idle in staging\nstart: not started yet\nsteady: started\nodd: ended\nsteady: the program runs on\nsteady: ended\nthe ledger is let go with 2 entries\nmain: the host gave back\n",
+            told: "INFO  started (staging)\n",
+        },
+        Case {
+            name: "a work that gives an error stops the program",
+            words: &["error"],
+            variables: &[],
+            code: 1,
+            printed: "start: error in production\nstart: not started yet\nsteady: started\nsteady: ended\nthe ledger is let go with 2 entries\nmain: the host gave back\n",
+            told: "INFO  started (production)\nERROR the work in the background \"odd\" ended with an error: the queue is gone; the program stops\nerror: the program stopped: the work in the background failed: \"odd\"\n",
+        },
+        Case {
+            name: "a work that does not end in the time of the settings",
+            words: &["slow"],
+            variables: &[("WORKER__SERVER__SHUTDOWN_TIMEOUT", "1200ms")],
+            code: 1,
+            printed: "start: slow in production\nstart: not started yet\nsteady: started\nodd: slow\nsteady: ended\n",
+            told: "INFO  started (production)\nERROR the work in the background did not end in 1200 ms: \"odd\"; the program ends\n",
+        },
+        Case {
+            name: "a time of no length is a second",
+            words: &["slow", "--server.shutdownTimeout=0s"],
+            variables: &[],
+            code: 1,
+            printed: "start: slow in production\nstart: not started yet\nsteady: started\nodd: slow\nsteady: ended\n",
+            told: "INFO  started (production)\nERROR the work in the background did not end in 1000 ms: \"odd\"; the program ends\n",
+        },
+        Case {
+            name: "no work at all, and a stop before the start",
+            words: &["none"],
+            variables: &[],
+            code: 0,
+            printed: "start: none in production\nstart: not started yet\nthe ledger is let go with 0 entries\nmain: the host gave back\n",
+            told: STARTED,
+        },
+        Case {
+            name: "an error of the start",
+            words: &["refuse"],
+            variables: &[],
+            code: 1,
+            printed: "start: refuse in production\nmain: the host gave back\n",
+            told: "error: the start refused\n",
+        },
+        Case {
+            name: "a name two works share",
+            words: &["twice"],
+            variables: &[],
+            code: 1,
+            printed: "start: twice in production\nstart: not started yet\nthe ledger is let go with 0 entries\nmain: the host gave back\n",
+            told: "error: two works in the background are named \"steady\": the log tells them by their names, so `addBackground` gives each a name of its own\n",
+        },
+        Case {
+            name: "the settings of a server it has not",
+            words: &["done", "--server.urls=http://localhost:1", "--server.shutdownTimeout=5"],
+            variables: &[],
+            code: 1,
+            printed: "main: the host gave back\n",
+            told: "error: command line --server.shutdownTimeout: must be a time with its unit: \"25s\"\n    command line --server.urls: is no setting\n",
+        },
+        Case {
+            name: "a time out of its range",
+            words: &["done"],
+            variables: &[("WORKER__SERVER__SHUTDOWN_TIMEOUT", "2073601s")],
+            code: 1,
+            printed: "main: the host gave back\n",
+            told: "error: environment WORKER__SERVER__SHUTDOWN_TIMEOUT: must be at most 2073600s, 24 days\n",
+        },
+    ];
+    let dir = work("an_app_with_no_server_runs_its_work");
+    std::fs::write(dir.join("worker.sg"), include_str!("app/worker.sg")).unwrap();
+    let compiler = has_compiler();
+    if compiler {
+        let built = Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "worker.sg", "-o", "worker"]).current_dir(&dir).stdin(Stdio::null()).finished();
+        assert!(built.status.success(), "{}", text(&built.stderr));
+    }
+    let binary = dir.join(if cfg!(windows) { "worker.exe" } else { "worker" });
+    /// The lines of the log without their times.
+    fn logged(err: &str) -> String {
+        let mut all = String::new();
+        for line in err.lines() {
+            all.push_str(match line.split_once("Z ") {
+                Some((time, rest)) if time.starts_with("20") && time.contains('T') => rest,
+                _ => line,
+            });
+            all.push('\n');
+        }
+        all
+    }
+    let with = |command: &mut Command, words: &[&str], variables: &[(&str, &str)]| -> (i32, String, String) {
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("WORKER") {
+                command.env_remove(name);
+            }
+        }
+        command.args(words).envs(variables.iter().copied());
+        let (code, out, err) = ran(&command.current_dir(&dir).stdin(Stdio::null()).finished());
+        (code, out, logged(&err))
+    };
+    for case in &cases {
+        let interpreted = with(Command::new(env!("CARGO_BIN_EXE_sg")).arg(dir.join("worker.sg")), case.words, case.variables);
+        assert_eq!(interpreted, (case.code, case.printed.to_string(), case.told.to_string()), "{}, interpreted", case.name);
+        if compiler {
+            assert_eq!(with(&mut Command::new(&binary), case.words, case.variables), interpreted, "{}, compiled", case.name);
+        }
+    }
+    // A work that panics: the panic is told as any, then the log says which work it was, the rest
+    // is told to end, and the program ends with 1. A compiled program on Windows on Arm ends at the
+    // panic, as every program does there.
+    let panicked = |(code, out, err): (i32, String, String), how: &str| {
+        assert_eq!(code, 1, "{how}: {err}");
+        assert_eq!(out, "start: panic in production\nstart: not started yet\nsteady: started\nsteady: ended\nthe ledger is let go with 1 entries\nmain: the host gave back\n", "{how}: {err}");
+        let lines: Vec<&str> = err.lines().collect();
+        assert_eq!(lines[0], "INFO  started (production)", "{how}: {err}");
+        assert_eq!(lines[1], "panic: index 3 is out of range: the length is 0", "{how}: {err}");
+        assert!(err.contains("in the task `appRunWork` started here:"), "{how}: {err}");
+        assert!(err.ends_with(&format!("ERROR the work in the background \"odd\" panicked: the program stops\n{FAILED}")), "{how}: {err}");
+    };
+    panicked(with(Command::new(env!("CARGO_BIN_EXE_sg")).arg(dir.join("worker.sg")), &["panic"], &[]), "interpreted");
+    if compiler && !cfg!(all(windows, target_arch = "aarch64")) {
+        panicked(with(&mut Command::new(&binary), &["panic"], &[]), "compiled");
+    }
+    // A signal of the system, and a second one while the program still waits for a work that does
+    // not hear its token: the first ends `steady`, the second ends the program at once. The log is
+    // read, which is written at once; what is printed waits in its buffer, and is lost with the
+    // program.
+    #[cfg(unix)]
+    {
+        use std::io::{BufRead, BufReader};
+        use std::os::unix::process::ExitStatusExt;
+        let mut commands = vec![("interpreted", {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_sg"));
+            command.arg(dir.join("worker.sg"));
+            command
+        })];
+        if compiler {
+            commands.push(("compiled", Command::new(&binary)));
+        }
+        for (how, mut command) in commands {
+            let mut child = command.arg("deaf").current_dir(&dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+            let pid = child.id().to_string();
+            let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+            let mut until = |last: &str| {
+                let mut seen = String::new();
+                for line in lines.by_ref() {
+                    let line = line.unwrap();
+                    seen.push_str(&line);
+                    seen.push('\n');
+                    if line.ends_with(last) {
+                        break;
+                    }
+                }
+                logged(&seen)
+            };
+            assert_eq!(until("started (production)"), STARTED, "{how}");
+            assert!(Command::new("kill").args(["-TERM", &pid]).status().unwrap().success());
+            assert_eq!(until("steady has ended"), "INFO  steady has ended\n", "{how}");
+            assert!(Command::new("kill").args(["-TERM", &pid]).status().unwrap().success());
+            let ended = child.wait().unwrap();
+            assert_eq!(ended.signal(), Some(15), "{how}");
+            assert_eq!(until("no line more"), "", "{how}");
+        }
+    }
+}

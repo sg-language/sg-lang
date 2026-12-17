@@ -112,6 +112,7 @@ Aes256Gcm	library type	Types of the library	a type of the library, in Encryption
 AnswerHead	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#answerhead
 AppError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apperror
 AppHost	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apphost
+AppLifetime	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#applifetime
 AsyncCompressor	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#the-async-sides
 AsyncDecompressor	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#the-async-sides
 Atomic	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#atomic-t
@@ -206,6 +207,7 @@ IAnswerFilter	library type	Types of the library	a type of the library, in HTTP		
 IAnswerSink	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ianswersink
 IAsyncReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IAsyncWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
+IBackgroundService	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ibackgroundservice
 IConnection	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#iconnection
 IConnectionMiddleware	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iconnectionmiddleware
 IConnector	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#handlers-and-connectors

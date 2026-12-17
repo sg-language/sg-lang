@@ -436,7 +436,8 @@ What a filter writes to: the filters outside it, then the connection.
 ## `AppHost`
 
 What the framework knows of a program before the program is built, given to `start`. A program does not make
-one. Its fields are read-only.
+one. Its fields are read-only. `HttpApp.runAsync` makes it for a program of HTTP, and `AppHost.runAsync` for
+[a program with no server](#work-in-the-background).
 
 | Field | What it is |
 |---|---|
@@ -444,11 +445,138 @@ one. Its fields are read-only.
 | `string environment` | The word `--environment=development` of the command line, before a lone `--`, or the variable `{name}__ENVIRONMENT`, and `production` when neither is set or it is empty. `development` and `test` are the other two the framework knows; any other name of letters, digits, `-` and `_` is taken as it is |
 | `Clock clock` | The [clock](./time.md#clock) the framework and the program read: the system's |
 | `List<string> args` | The command line, as `main` was given it and passed to `runAsync` |
+| `AppLifetime lifetime` | The [life](#applifetime) of the program: `host.lifetime.clone()` goes where the program stops itself or waits for its start |
 
 | Signature | What it does |
 |---|---|
 | `bool isDevelopment(read this)`, `isTest(read this)`, `isProduction(read this)` | Whether the environment is `development`, `test` or `production`; a name written wrong is none of them |
 | `async Result<T, AppError> settingsAsync<T>(read this) where T : IDecodable, ISendable` | The [settings](#settings) of the program, read into a `T` from the files of the working folder, the environment and the command line; every error of theirs at once, as `AppError.Settings` |
+| `void addBackground(ref this, read string name, IBackgroundService* work)` | Adds [work in the background](#work-in-the-background), started once `start` has given back. `name` is what the log calls it: an empty one is a panic, and one given to two works is an error of the start |
+| `async Result<void, AppError> AppHost.runAsync(read Func<ref AppHost, async Result<void, AppError>> start, read string name, List<string> args = List<string>(), read CancellationToken token = CancellationToken.None)` | Runs [a program with no server](#work-in-the-background): names the host, calls `start` once, starts the work it added and runs until the program is stopped. An error before the work starts, and a work that failed, are given back, and `main` ends with 1 |
+
+## Work in the background
+
+A work in the background runs beside the program from its start until it ends or is told to: a reader of a
+queue, a job on a timer, a cache kept warm. It is a value of a type that names `IBackgroundService`, added in
+`start` under the name the log calls it. A program whose work is all it does has no server, and
+`AppHost.runAsync` runs it: the same host, with its settings, its environment and its end.
+
+```sg
+struct MailerSettings : IDecodable {
+    string queue = "letters"
+    int batch = 20
+}
+
+// Sends what waits in the queue, three times here, and then stops the program.
+struct Mailer : IBackgroundService {
+    MailerSettings settings
+    AppLifetime life
+
+    public async Result<void, AppError> runAsync(read this, read CancellationToken stopping) {
+        var rounds = 0
+        while !stopping.isCancelled() && rounds < 3 {
+            rounds += 1
+            print($"round {rounds}: up to {this.settings.batch} of the queue `{this.settings.queue}`".toString())
+            _ = await Task.delay(10, stopping)
+        }
+        this.life.stop()
+        return Ok()
+    }
+}
+
+async Result<void, AppError> start(ref AppHost host) {
+    var settings = try await host.settingsAsync<MailerSettings>()
+    host.addBackground("mailer", new Mailer { settings = settings, life = host.lifetime.clone() })
+    return Ok()
+}
+
+async Result<void, AppError> main(List<string> args) {
+    return await AppHost.runAsync(start, "MAILER", args)
+}
+```
+
+```text
+round 1: up to 20 of the queue `letters`
+round 2: up to 20 of the queue `letters`
+round 3: up to 20 of the queue `letters`
+```
+
+The settings are read as those of any program: `settings.json`, `MAILER__QUEUE=letters` in the environment,
+`--queue=letters` on the command line. The log says `started (production)` once the work runs.
+
+**The program runs until it is stopped:** by `SIGTERM` or Ctrl-C, by the token `runAsync` was given, or by
+`stop()` of its [life](#applifetime). A work that ends with `Ok` leaves the program as it runs, also when it was
+the last one: a work that is the whole of a program calls `this.life.stop()` as it ends, as the mailer above
+does after its third round.
+
+**A work that fails stops the program.** One that gives back an error, or panics, is written in the log with its
+name, the program stops as a signal stops it, and ends with 1:
+
+```text
+ERROR the work in the background "mailer" ended with an error: the queue is gone; the program stops
+error: the program stopped: the work in the background failed: "mailer"
+```
+
+**The end.** The token of each work is cancelled, and each is waited for. What the works hold is let go of as the
+last of them ends: a value shared between them, a `shared Ledger`, ends there, and its `dispose` runs. They are
+given the time `shutdownTimeout` of the section `server` of the settings, 25 s when nothing sets it and a second
+at least: `MAILER__SERVER__SHUTDOWN_TIMEOUT=10s`, `--server.shutdownTimeout=10s`, or
+`"server": { "shutdownTimeout": "10s" }` in `settings.json`; a program with no server has no other setting in that
+section. A work that has not ended by then is named in the log and the program ends with 1 at once, since a task
+is not stopped from outside; so a work passes `stopping` to every wait of its own. A second signal ends the
+program at once.
+
+```text
+ERROR the work in the background did not end in 10000 ms: "mailer"; the program ends
+```
+
+## `IBackgroundService`
+
+`public interface IBackgroundService : ISendable`: a [work in the background](#work-in-the-background).
+
+| Signature | What it does |
+|---|---|
+| `async Result<void, AppError> runAsync(read this, read CancellationToken stopping)` | The work, run as a task of the host. `stopping` is cancelled when the program ends. An error given back, and a panic, stop the program, which ends with 1; `Ok` leaves it as it runs |
+
+## `AppLifetime`
+
+What a program keeps of its own life: `host.lifetime.clone()`, put in a field of a work in the background or of
+the state. A clone is the same life.
+
+| Signature | What it does |
+|---|---|
+| `void stop(read this)` | Begins the end of the program from inside, as a signal does. The code that called it goes on, and is stopped with the rest |
+| `async Result<void, Cancelled> startedAsync(read this, read CancellationToken token = CancellationToken.None)` | Waits until the program serves: the work in the background has been started. `Error(Cancelled)` when `token` is cancelled first |
+
+A work that waits for the start gives its own `stopping`, and ends when the program stopped before it served:
+
+```sg
+struct Reindex : IBackgroundService {
+    AppLifetime life
+
+    public async Result<void, AppError> runAsync(read this, read CancellationToken stopping) {
+        if await this.life.startedAsync(stopping) is Error(_) {
+            return Ok()
+        }
+        print("the program serves: the index is built")
+        this.life.stop()
+        return Ok()
+    }
+}
+
+async Result<void, AppError> start(ref AppHost host) {
+    host.addBackground("reindex", new Reindex { life = host.lifetime.clone() })
+    return Ok()
+}
+
+async Result<void, AppError> main(List<string> args) {
+    return await AppHost.runAsync(start, "SEARCH", args)
+}
+```
+
+```text
+the program serves: the index is built
+```
 
 ## `AppError`
 
@@ -2510,4 +2638,5 @@ writes the token.
 
 For the client: tickets of TLS and a certificate of the client, trying again,
 and bodies in Brotli and zstd. For the server: `sendfile`, answers in Brotli and zstd, cookies, a form
-read into a struct, a router, and WebSocket.
+read into a struct, a router, and WebSocket. For the framework: [work in the background](#work-in-the-background)
+beside a server; `HttpApp.runAsync` gives an error of the start when `start` added any.
