@@ -1,0 +1,56 @@
+// What a method of the language lets go is disposed of before the method returns: the items of
+// a `clear`, the ones a `removeAll` takes out, the value `getOrAdd` was given for a key that is
+// there, the item a set has already, and the value an `Items` held under a key that is set
+// again. The rest of the line runs after it.
+struct Note : IDisposable, IEquatable, IHashable {
+    string name
+
+    public void dispose(ref this) {
+        print($"dispose {this.name}")
+    }
+}
+
+struct Notes {
+    List<Note> list
+    HashMap<string, Note> named
+    HashSet<Note> set
+    Items items
+}
+
+Note note(string name) {
+    return Note { name = name }
+}
+
+void main() {
+    var notes = Notes { list = List<Note>(), named = HashMap<string, Note>(), set = HashSet<Note>(), items = Items() }
+
+    notes.named.add("k", note("first"))
+    print(notes.named.getOrAdd("k", note("given")).name)
+    print(notes.named.getOrAdd("other", note("second")).name)
+    notes.named.clear()
+    print("the map is empty")
+
+    notes.list.add(note("a"))
+    notes.list.add(note("b"))
+    notes.list.add(note("c"))
+    notes.list.removeAll(each => each.name == "b")
+    print($"{notes.list.length()} left")
+    notes.list.clear()
+    print("the list is empty")
+
+    print(notes.set.add(note("x")))
+    print(notes.set.add(note("x")))
+    print(notes.set.remove(note("x")))
+    print(notes.set.add(note("y")))
+    notes.set.clear()
+    print("the set is empty")
+
+    notes.items.set("k", note("kept"))
+    notes.items.set("k", note("next"))
+    print("set again")
+    notes.items.set("k", 7)
+    print("a number now")
+    notes.items.set("n", note("last"))
+    notes.items.clear()
+    print("the items are empty")
+}

@@ -1,0 +1,23 @@
+// The value an `Items` held under a key is let go when the key is set again, while the items
+// are lent to `set` to change: a `dispose` that reads the `shared checked` value they are in
+// stops the program, in the interpreter as in compiled code.
+struct Request {
+    Items items
+    int served
+}
+
+struct Trace : IDisposable {
+    shared checked Request request
+
+    public void dispose(ref this) {
+        print($"served {this.request.served}")
+    }
+}
+
+void main() {
+    var request = new shared checked Request { items = Items(), served = 3 }
+    request.items.set("trace", Trace { request = share request })
+    print("setting again")
+    request.items.set("trace", 7)
+    print("not reached")
+}

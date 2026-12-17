@@ -54,7 +54,7 @@ int heavy(int n) {
     return n
 }
 
-// The same with a thread of `Task.run`.
+// The same with a thread of `Task.run`, which takes its time to start: the next task is far after.
 async void threads(int ms) {
     await Task.delay(ms)
     var task = Task.run(heavy, ms)
@@ -106,9 +106,9 @@ async void main() {
     group.add(reads("second", 200, 7))
     group.add(parent(300))
     group.add(threads(400))
-    group.add(leaves(500))
-    group.add(listed(600))
-    group.add(plain("last", 700))
+    group.add(leaves(900))
+    group.add(listed(1000))
+    group.add(plain("last", 1100))
     await group.whenAll()
     printError("the group went on")
 }

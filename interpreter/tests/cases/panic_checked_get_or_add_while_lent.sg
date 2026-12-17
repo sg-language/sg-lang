@@ -1,0 +1,23 @@
+// `getOrAdd` lets the value it was given go when the key is there, and what it gives borrows
+// from the map, which stays lent until the line ends: a `dispose` that reads the `shared
+// checked` value the map is in stops the program inside the call, before the line prints, in
+// the interpreter as in compiled code.
+struct Room {
+    HashMap<string, Guest> guests
+}
+
+struct Guest : IDisposable {
+    string name
+    shared checked Room room
+
+    public void dispose(ref this) {
+        print($"{this.name} leaves {this.room.guests.length()} behind")
+    }
+}
+
+void main() {
+    var room = new shared checked Room { guests = HashMap<string, Guest>() }
+    room.guests.add("door", Guest { name = "first", room = share room })
+    print(room.guests.getOrAdd("door", Guest { name = "second", room = share room }).name)
+    print("not reached")
+}

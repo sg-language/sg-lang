@@ -1,0 +1,23 @@
+// `clear` lets its items go while the list is lent to it to change: a `dispose` that reads the
+// `shared checked` value the list is in stops the program, in the interpreter as in compiled
+// code. The interpreter ran the `dispose` after the line, when nothing was lent any more.
+struct Room {
+    List<Guest> guests
+}
+
+struct Guest : IDisposable {
+    string name
+    shared checked Room room
+
+    public void dispose(ref this) {
+        print($"{this.name} leaves {this.room.guests.length()} behind")
+    }
+}
+
+void main() {
+    var room = new shared checked Room { guests = List<Guest>() }
+    room.guests.add(Guest { name = "first", room = share room })
+    print("clearing")
+    room.guests.clear()
+    print("not reached")
+}
