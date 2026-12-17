@@ -4,8 +4,8 @@
 ([choices 3618 to 3634](../../decisions/2026-12-16.md#the-framework-gone-over)), before any of it is built. Some
 proposals were decided before, on 8 December 2026, each marked where it stands: the state of a program and its items
 (proposals 3, 4 and 11, choice 3094), the problems that answer errors and the check of what was read (proposals 20
-and 21, choices 3092 and 3093), the names of settings in the environment (proposal 23, choice 3101), a `test` block
-that awaits (proposal 32, choice 3097), `HttpError` open (proposal 19, choice 3148) and a setting left unset
+and 21, choices 3092 and 3093), the names of settings in the environment (proposal 23, choice 3101), `HttpError`
+open (proposal 19, choice 3148) and a setting left unset
 (proposal 23, choice 3155). Forms and files (proposal 8) were built on 13 December 2026, before the rest ([choices
 3438 to 3443](../../decisions/2026-12-13.md#the-forms-and-the-parts)); what the framework adds to the server's
 context, `traceId`, `abort()` and the parts of the request of proposals 6 and 34, on 16 December 2026, before the
@@ -767,8 +767,9 @@ server, which `TestServer` does not.
 
 37. **A clock.** *Choice 3593.* `host.clock` is the time the framework and its links read: limits on rate,
     sessions, the lives of cookies and tokens, the cache of answers, the time of a request, the health of a
-    check. It is the system's in production, `Clock.system()`. A test gives `TestHost { clock = Clock.manual(start) }`
-    and moves it (`clock.advance(Duration.fromSeconds(14 * 86400))`), so a cookie that runs out in 14 days is
+    check. It is the system's in production, `Clock.system()`. A test of [the server in
+    memory](#the-server-in-memory) gives `TestHost { clock = Clock.manual(start) }` and moves it
+    (`clock.advance(Duration.fromSeconds(14 * 86400))`), so a cookie that runs out in 14 days is
     tested in a moment, as with .NET's `FakeTimeProvider`. A program reads it too, where its own rules follow
     time. `Clock` is one struct of `std.time`, not an interface (choice 3641): `utcNow()` and `instant()` read it,
     and a clone is the same clock, so the clone the framework holds moves with the test's; `advance` is a panic
@@ -787,20 +788,24 @@ server, which `TestServer` does not.
 
 ## The server in memory
 
+*After the preview, if it is asked for, and as a library: nothing is added to the language or to the compiler for a
+test ([choice 3711](../../decisions/2026-12-17.md#nothing-of-the-language-for-a-test)). What follows is the
+proposal it would be built from.*
+
 32. **A test runs the program's own start, against the real server, in memory.**
 
     ```sg
     test "an order is placed and read back" {
-        var server = try await TestServer.startAsync(start, "SHOP", TestHost {
+        var server = try TestServer.startAsync(start, "SHOP", TestHost {
             settings = "{ \"database\": { \"url\": \"memory:\" } }"
-        })
+        }).wait()
         var client = server.client()
-        var placed = try await client.postJsonAsync("/orders", NewOrder { customer = "Ada" })
+        var placed = try client.postJsonAsync("/orders", NewOrder { customer = "Ada" }).wait()
         assert(placed.status == 201)
-        var got = try await client.getAsync(placed.header("location") ?? "")
+        var got = try client.getAsync(placed.header("location") ?? "").wait()
         var order = try got.json<Order>()
         assert(order.customer == "Ada")
-        try await server.stopAsync()
+        try server.stopAsync().wait()
     }
     ```
 
@@ -813,9 +818,7 @@ server, which `TestServer` does not.
     server of its own and runs none of Kestrel's code. A client sends requests and reads answers (a status,
     headers, a body, JSON read into a type), and keeps cookies when asked; `server.connectAsync()` gives the
     client's end of a stream, for a test that writes bytes no client would. Tests run side by side, each with its
-    server. A `test` block gains `await` (decided before the part started, [choice
-    3097](../../decisions/2026-12-08.md#a-test-that-awaits); [what the language
-    gains](#what-the-language-gains)).
+    server. A test waits for its tasks with `.wait()`, as every test does: a `test` block does not await.
 
 33. **A test that wants services of its own builds the state itself.** There is no container to replace a service
     in; a program that wants a fake one in a test writes its start in two: one function makes the state, and one
@@ -830,22 +833,22 @@ server, which `TestServer` does not.
     Result<HttpApp<Shop>, AppError> build(read AppHost host, shared Shop shop) { ... }
     ```
 
-39. **An endpoint tested without a server.** *Choice 3601.* A `test` block, and nothing else, makes a context
+39. **An endpoint tested without a server.** *Choice 3601.* A test makes a context
     from a request written in memory, and calls an endpoint as a function; its answer is a value of its type,
     looked at with no HTTP between:
 
     ```sg
     test "a tenant is found" {
         var ctx = TestContext.get("/api/tenants/7")
-        var answer = try await getTenant(TenantKey { id = 7 }, tenants, ref ctx.context)
+        var answer = try getTenant(TenantKey { id = 7 }, tenants, ref ctx.context).wait()
         assert(answer.value.name == "north")
     }
     ```
 
     `TestContext.post(path, body)` gives a body, `withUser(user)` a user, `withClock(clock)` the clock; what the
-    endpoint wrote through `ctx.response` is read back from `ctx`. A context is a type no program builds
-    (proposal 5), so the maker is known to the compiler as one a `test` block alone may call. A handler of the
-    minimal APIs of ASP.NET Core is tested this way, a method that gives `TypedResults`.
+    endpoint wrote through `ctx.response` is read back from `ctx`. `TestContext` is a type of the library as any
+    other, of which the compiler knows nothing. A handler of the minimal APIs of ASP.NET Core is tested this way, a
+    method that gives `TypedResults`.
 
 ## What changes for a program today
 
@@ -854,8 +857,8 @@ server, which `TestServer` does not.
   measure the cost of each layer.
 - `HttpConnection` and `HttpServer` stay beneath it, for a program that wants them.
 - JSON gains the option of comments, off by default.
-- The site gains a page of the framework: the program, the context, middleware, errors, settings, start and end,
-  tests. The page of HTTP points to it, and so does the part of the page of tasks on writing a server.
+- The site gains a page of the framework: the program, the context, middleware, errors, settings, start and end.
+  The page of HTTP points to it, and so does the part of the page of tasks on writing a server.
 
 ## Not taken
 
@@ -881,6 +884,10 @@ server, which `TestServer` does not.
   it serves has two of them at once.
 - **A page of errors with the code and the stack anywhere but in development.**
 - **A test server that is not the server** (ASP.NET Core's `TestServer`): the real one, in memory.
+- **A `test` block that awaits, and a maker of a context that a `test` block alone calls** ([choice
+  3711](../../decisions/2026-12-17.md#nothing-of-the-language-for-a-test)): nothing is added to the language or to the
+  compiler for a test. A test waits for its tasks with `.wait()`, and what makes a context for a test is a function
+  of a library.
 - **A startup found by its name** (a `Startup` class with `ConfigureServices`): the start is a function given to
   `runAsync`.
 - **Models, views and controllers, and pages made from templates** ([the foundation](README.md#how-the-work-is-done)).
@@ -895,11 +902,6 @@ server, which `TestServer` does not.
   ([`async-function-values.md`, proposal 3](async-function-values.md#the-value)).
 - **`IValidatable`**, an interface of the language beside the two of `fields.md`, whose `validate` the `decode`
   that the compiler makes calls (proposal 21).
-- **A maker of a context that only a `test` block calls** (proposal 39): the compiler refuses it anywhere else.
-- **A `test` block that awaits,** as `main` does (choice 3097, decided before the part started): a test with an
-  `await` in it runs as an async function, and a test without one runs as it runs today; `.wait()` stays, for a
-  test that waits for a task it does not await. Today an `await` in a test is an error,
-  `` `await` is written in an async function ``, with the hint `` a test waits for the task: `twice(21).wait()` ``.
 - **Only if the measurement of proposal 17 asks for it:** a method with a type parameter in an interface of
   `std`, asked for only after `where`.
 
@@ -931,7 +933,7 @@ a bottleneck too large to pass.*
 
 ## The slices
 
-*Before the preview ([choices 3581 and 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice, as gone over on 16 December 2026 (choice 3633). Its first slice comes with slice 4 of [the server](http-server.md), the middleware of a connection and the PROXY protocol.*
+*Before the preview ([choices 3581 and 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice but the sixth, as gone over on 16 December 2026 (choice 3633). Its first slice comes with slice 4 of [the server](http-server.md), the middleware of a connection and the PROXY protocol.*
 
 1. **The application and the context:** *Built on 16 December 2026: the context's part first (choices 3635 and
    3648 to 3653), then the rest (choices 3654 to 3659).*
@@ -960,8 +962,9 @@ a bottleneck too large to pass.*
    `life.stop()`, the order of an end, the state
    let go of. The start run in each worker of several processes comes with the server's slice 5, after the
    preview (choice 3623).
-6. **The server in memory:** `MemoryPipe`, `TestServer` and its client, a `test` that awaits, `TestContext`, and
-   the clock a test moves.
+6. **The server in memory:** *After the preview, if it is asked for, as a library with nothing of the compiler
+   ([choice 3711](../../decisions/2026-12-17.md#nothing-of-the-language-for-a-test)).* `MemoryPipe`, `TestServer` and its
+   client, `TestContext`, and the clock a test moves.
 7. **The rest of the request and the answer:** the query, cookies, `deleteCookie` and the redirects, items with the
    record of a type.
 

@@ -115,7 +115,7 @@ A program of HTTP is built by a function of its own, `start`, from the host the 
 `start` once, binds the listeners `start` asked for (or those of the settings, or `localhost:8080`), writes in
 the log where each listens and in which environment, and serves until the program is stopped. `HttpApp` is the application [`HttpServer`](#httpserver) runs; it holds the state of the program, a
 struct of its own made in `start` and held `shared`, the [links](#the-pipeline) a request goes through, and the
-endpoint every request ends in. Routing and the server in memory of a test come in the slices that follow.
+endpoint every request ends in. Routing comes in the slices that follow.
 
 ```sg
 struct Shop {
