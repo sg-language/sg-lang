@@ -20,14 +20,18 @@ The types are seen from every file of a program, with no `require` line and no `
   `Clock` of `std.time`.
 - `settings.sg`: the reader of settings behind `host.settingsAsync<T>()` (choices 3679 to 3696) and
   `SettingsError`: the values of the two files, the environment and the command line, each with where it came
-  from, and the decoder the type is read from, which lays the sources over one another.
+  from, and the decoder the type is read from, which lays the sources over one another. The sources are read
+  once, where the host is made, and the host keeps them (choice 3698): the settings of the program are read
+  from all of them but the section `server`, and that section by the framework that runs the program, into a
+  type of its own (`ServerSettings` of `std.http`).
 - `secret.sg`: `Secret`, a text written as `***` wherever it is written and wiped where it ends (choice 3685), a
   file of its own so that a program that names none reads none of it.
 - `interpreter/tests/std/app/`: the host as `start` is given it, and `AppError`; the application that runs on the
   host is tested in `interpreter/tests/std/http/ok_http_app.sg`, and the variable of the environment, set, by
   `an_app_reads_its_environment_from_its_variable` in `interpreter/tests/cli.rs`. The settings need files, variables
   and words a program cannot give itself: `an_app_reads_its_settings` there runs `interpreter/tests/app/settings.sg`
-  in a folder for each case. `cargo test` in `interpreter/`
+  in a folder for each case, and `an_app_reads_the_settings_of_its_server` runs `interpreter/tests/app/server.sg` the
+  same way. `cargo test` in `interpreter/`
   runs each program interpreted and compiled, under the sanitizers.
 
 The decisions are in [the decisions of 16 December 2026](../../../../design/decisions/2026-12-16.md#the-application-of-the-framework-built),

@@ -64,6 +64,7 @@ gone over when each part starts.*
 | INI and XML files | **Leaves:** one format, JSON with comments | Part 6, proposal 24 |
 | Binding to a class (`Bind`, `Get<T>`) | **Takes:** `host.settingsAsync<T>()`, through the code made from fields | Part 6, proposal 23 |
 | `IOptions<T>`, named options | **Otherwise:** a struct, held in the state; a section is a field | Part 6, proposal 3 |
+| `ASPNETCORE_URLS`, the section `Kestrel` (`Limits`, `Endpoints`) | **Takes:** the section `server`, `SHOP__SERVER__URLS` and `SHOP__SERVER__LIMITS__MAX_BODY_BYTES`, with what `start` sets over it; a time with its unit, `25s`, where Kestrel reads `00:00:25`. **Otherwise:** an endpoint of HTTPS is asked for in `start`, as the settings hold no certificate | Part 6, proposal 28 |
 | `ValidateDataAnnotations`, `ValidateOnStart`, `IValidateOptions` | **Takes:** `IValidatable`, always at the start; a missing setting is an error, never a zero (choice 3155) | Part 6, proposals 21 and 25 |
 | `IOptionsSnapshot`, `IOptionsMonitor`, reload on change | **Leaves:** a program never holds two versions of its settings; a change is a restart or a reload of the workers | Part 6, proposal 27 |
 | An unknown key passed over | **Otherwise:** an error at the start, so a misspelt name fails at once | Part 6, proposal 23 |
