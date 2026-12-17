@@ -1,0 +1,31 @@
+// A redirect is said before the answer begins, and in its place (choice 3717): once the head has
+// gone the status cannot change, so a redirect after `beginAsync` is a panic that says the order,
+// which ends the task of the connection, and the program ends with 1.
+
+struct Sends : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        try await ctx.response.beginAsync(200, "text/plain")
+        _ = ctx.response.redirectAway("https://other.example/")
+        return await ctx.response.endAsync()
+    }
+}
+
+async Result<void, IoError> ask(int port, CancellationSource stop) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync("GET / HTTP/1.1\r\nhost: x\r\n\r\n".asBytes())
+    var buffer = byte[4096](0)
+    while await conn.readBytesAsync(ref buffer[..]) is Ok(n) && n > 0 {}
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Sends {}, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var asking = ask(server.ports()[0], stop)
+    try await server.runAsync(token)
+    try await asking
+    return Ok()
+}

@@ -9,12 +9,20 @@ public open enum HttpHeaderError : ICopyable, IEquatable, IFormattable {
     // The value holds a control other than a tab: CR, LF and NUL among them, which would end the
     // header and start another.
     InvalidValue
+    // A cookie whose name is not a token, or whose path or domain holds a `;` or a control (choice
+    // 3716).
+    InvalidCookie
+    // A redirect to what is not a path of this site, or, away from it, to what is not an address of
+    // `http` or `https` (choice 3717).
+    InvalidRedirect
 
     // What is wrong, in words: `the name of a header is not a token`.
     public void format(read this, ref Formatter f) {
         match this {
             InvalidName => f.write("the name of a header is not a token")
             InvalidValue => f.write("the value of a header holds a control character")
+            InvalidCookie => f.write("the name of a cookie is not a token, or its path or its domain holds a `;` or a control character")
+            InvalidRedirect => f.write("a redirect goes to a path of this site (`/orders`), or away to an address of `http` or `https`")
         }
     }
 }

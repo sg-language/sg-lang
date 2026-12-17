@@ -963,9 +963,10 @@ is `atomic` or `locked`; it reaches the state of the program through a `share` o
 
 ## `HttpError`
 
-`public open union HttpError { Problem(Problem problem), Json(JsonError error), Io(IoError error) }`: the error
-of an endpoint or a link. `try` turns a `JsonError` and an `IoError` into it. It is `open`: a `match` on it ends
-with `_`.
+`public open union HttpError { Problem(Problem problem), Json(JsonError error), Io(IoError error), Header(HttpHeaderError error) }`:
+the error of an endpoint or a link. `try` turns a `JsonError`, an `IoError` and an
+[`HttpHeaderError`](#httpheadererror) into it, so an endpoint writes `try ctx.response.headers.set(name, value)`.
+It is `open`: a `match` on it ends with `_`.
 
 The application answers it, when no answer has begun, as a problem of RFC 9457: `application/problem+json`, or
 one line of text, its `title` and its `detail`, to a client whose `Accept` takes neither
@@ -977,7 +978,8 @@ one line of text, its `title` and its `detail`, to a client whose `Accept` takes
 | A `Json` of a body that is not JSON, or is cut short | 400 |
 | A `Json` of a body longer than its reader takes, `TooLong` or `TooLarge` | 413 |
 | A `Json` of a body that is JSON whose values are not taken, a check of [`IValidatable`](./encoding.md#ivalidatable-and-checks) that failed among them | 422, of the type [`https://sg-lang.org/problems/invalid-request`](../problems/invalid-request.md), with `errors` |
-| An `Io`, a `Json` of writing, or any other | 500, its error written in the log with the trace; in the environment `development` its `detail` is the text of the error. Where the error was given back is not said: a `Result` does not carry it |
+| A `Header` of a redirect that was not taken, `InvalidRedirect` | 400: where a redirect leads is most often what a client asked for (`?next=`) |
+| An `Io`, a `Json` of writing, a `Header` of a header or a cookie that was not taken, or any other | 500, its error written in the log with the trace; in the environment `development` its `detail` is the text of the error. Where the error was given back is not said: a `Result` does not carry it |
 | An `Io` of a client that has gone, or of a connection a limit closed | Nothing: the server counts it |
 
 ```json
@@ -1183,7 +1185,8 @@ that returns `Ok` is answered nothing, the connection closes, and the request is
 limit that closes the connection (a body too slow or too large, an answer not taken in) cancels `ctx.aborted` too,
 and is not counted.
 
-An application that returns `Ok` with no answer is answered 200 with no body, unless a limit closed the connection (a body too slow, answered 408), and one that began an answer and did
+An application that returns `Ok` with no answer is answered 200 with no body, with the headers and the cookies it
+set, or the status of its [redirect](#redirects), unless a limit closed the connection (a body too slow, answered 408), and one that began an answer and did
 not end it has it ended. An error it gives back before an answer is begun is answered 500, with nothing of the error
 in the answer, and written in the [log](./log.md) at `Error`, with nothing of the request; once an answer is begun,
 the connection is cut where it stands, so that the client does not take half an answer for a whole one. A panic
@@ -1419,7 +1422,9 @@ As [`HttpRequest`](#httprequest): `method()`, `target()`, `minorVersion()`, `hea
 | `yield HttpWeighed weighed(read this, read string name)` | The items of the lists of every header named `name` (`accept-language`), in the order written, each with its [weight](#httpweighed); an item whose weight does not read is left out. Nothing is sorted or kept |
 | `int majorVersion(read this)` | 2 for a stream of [HTTP/2](#http2), 1 otherwise; `minorVersion()` is 0 over HTTP/2 |
 | `read string path(read this)` | The path, its escapes decoded but `%2F`, which stays, so that a decoded `/` never makes two segments of one; as written when it decodes to what is not UTF-8; `/` for a whole URL with no path, empty for `*` |
-| `string? query(read this, read string name)` | The value of the first `name=value` of the query with that name, both decoded, `+` a space; `null` when there is none |
+| `string? query(read this, read string name)` | The value of the first `name=value` of the query with that name, both decoded, `+` a space; `null` when there is none. A name is found whatever the case of its letters of ASCII, as ASP.NET Core finds it: `query("page")` reads `?Page=2` |
+| `yield string queryAll(read this, read string name)` | Every value of the query with that name, decoded, in the order written: `for tag in ctx.request.queryAll("tag")` gives `a`, then `b c`, of `?tag=a&page=2&tag=b%20c`. A pair with no `=` has an empty value |
+| `string? cookie(read this, read string name)` | The value of the [cookie](#cookies) with that name, its escapes decoded (`%41` an `A`; a `+` stays); `null` when there is none. A name is found whatever the case of its letters of ASCII, and of several of one name the last is taken, as ASP.NET Core reads them |
 | `HttpBodyReader bodyReader(ref this)` | The body as a stream, lent from the request, of any length up to its limit: the one way a body is read, as in Kestrel. A program that wants the whole body reads it into a list of its own |
 | `async Result<T, JsonError> readJsonAsync<T>(ref this, JsonOptions options = JsonOptions {}) where T : IDecodable, ISendable` | Reads the body as the JSON of one `T`, through `Json.decodeFromAsync` over `bodyReader()`, so that only the value is held, `options.maxBytes` (1 MiB unless said) bounding it. An error of the stream is `JsonErrorKind.Read`, and closes the connection as a read of `bodyReader()` does; a text that is not JSON, or not a `T`, is the error `Json.decodeBytes` gives, for the program to answer. The type the request says is not looked at |
 | `void setMaxBodyBytes(ref this, long? bytes)` | Sets the most bytes of this request's body in place of `maxBodyBytes`, as an endpoint that takes uploads does; `null` for no limit, the rate still held. A panic once the body is read |
@@ -1751,6 +1756,10 @@ A boundary has 1 to 70 of the characters RFC 2046 gives it, with no space at its
 | `async Result<void, IoError> respondAsync(ref this, int status, read string contentType, read byte[] body)` | Answers with a body of known length |
 | `beginAsync(ref this, int status, read string contentType, long? length = null)`, `writeAsync(ref this, read byte[] part)`, `endAsync(ref this)`, `flushAsync(ref this)` | An answer in parts, as `HttpConnection` writes one. Under the [filters](#ianswerfilter) of an application's links, each goes through them, and `respondAsync` is a begin, a part and an end |
 | `bool hasStarted(read this)` | Whether the answer has begun, so that its status and headers are set |
+| `Result<void, HttpHeaderError> appendCookie(ref this, read string name, read string value, read CookieOptions options = CookieOptions {})` | A [cookie](#cookies) of the answer, a `set-cookie` of its own, as [`CookieOptions`](#cookieoptions) say; the value is escaped, so any text is taken. `InvalidCookie`, and nothing set, when the name is not a token or the path or the domain holds a `;` or a control |
+| `Result<void, HttpHeaderError> deleteCookie(ref this, read string name, read CookieOptions options = CookieOptions {})` | Takes a cookie away from the client: it is sent empty with a time in the past, and the path and the domain of `options`, which are those it was set with; a `set-cookie` this answer already had for it is taken out |
+| `Result<void, HttpHeaderError> redirect(ref this, read string path, int status = 302)` | [Sends the client](#redirects) to a path of this site: `location` is set, and the answer goes when the application returns. `InvalidRedirect` for what is not one `/` that neither a `/` nor a `\` follows, or holds a control |
+| `Result<void, HttpHeaderError> redirectAway(ref this, read string url, int status = 302)` | Sends the client to another site: an address of `http` or `https` with its host, as [`Url.parse`](#url) reads it, else `InvalidRedirect` |
 | `void closeAfterAnswer(ref this)` | Closes the connection once the request is answered |
 | `HttpHeaders trailers` | The trailers of the answer, a public field, sent after its body when `supportsTrailers()` and dropped otherwise; `content-length`, `transfer-encoding` and `connection` are `InvalidInput` as the answer ends |
 | `bool supportsTrailers(read this)` | Whether `trailers` are sent: over [HTTP/2](#http2) always, over HTTP/1.1 when the request said `te: trailers` and the answer goes in chunks, begun without a length |
@@ -1759,6 +1768,86 @@ A boundary has 1 to 70 of the characters RFC 2046 gives it, with no space at its
 The calls take no token: the limits of the connection and the stop of the server hold them. Once the client has
 gone or a limit has closed the connection they write nothing and give `Cancelled`; a request the stop's time ran out
 for may still be answered in the second it is given.
+
+## Cookies
+
+A cookie is read from the request by its name and set on the answer with a name, a value and
+[`CookieOptions`](#cookieoptions), as in ASP.NET Core. The value is escaped as it is written and decoded as it is
+read, so it is any text: a token, a number, a name with a space or a `;`.
+
+```sg
+async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+    // cookie: theme=dark; session=abc123
+    var session = ctx.request.cookie("session") ?? return Error(HttpError.status(401))
+
+    // set-cookie: seen=a%20moment%20ago; Path=/; Max-Age=28800; Secure; HttpOnly; SameSite=Lax
+    try ctx.response.appendCookie("seen", "a moment ago", CookieOptions { maxAge = Duration.fromSeconds(28800) })
+
+    // set-cookie: basket=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure; HttpOnly; SameSite=Lax
+    try ctx.response.deleteCookie("basket")
+    return await ctx.response.respondAsync(200, "text/plain", session.asBytes())
+}
+```
+
+A cookie is safe unless its options say otherwise: kept from the scripts of the page, sent over HTTPS alone, and
+not sent with a request another site makes but when the user follows a link. A program that serves plain HTTP on
+its own machine sets `secure = false` there. A cookie is taken away with the path and the domain it was set
+with, or the browser keeps it. An endpoint that sets a cookie and returns with no answer of its own is answered
+200 with it.
+
+## `CookieOptions`
+
+How a [cookie](#cookies) is set, given to `appendCookie` and `deleteCookie`: `CookieOptions { maxAge = Duration.fromSeconds(28800) }`.
+
+| Field | What it is |
+|---|---|
+| `bool httpOnly = true` | Kept from the scripts of the page |
+| `bool secure = true` | Sent over HTTPS alone |
+| `SameSite sameSite = SameSite.Lax` | When a request from another site carries it, a [`SameSite`](#samesite) |
+| `string path = "/"` | The paths it is sent to, this one and those under it; empty writes none, and the browser takes the path of the request |
+| `string? domain = null` | The host it is sent to, and those under it; `null` for the host that set it alone |
+| `Duration? maxAge = null` | How long it lasts, in whole seconds; zero or less takes it away at once |
+| `DateTime? expires = null` | When it ends; `maxAge` wins where a browser is given both. With neither, the cookie lasts until the browser is closed |
+
+## `SameSite`
+
+When a browser sends a [cookie](#cookies) with a request another site makes: `Lax`, when the user follows a link
+there; `Strict`, never; `None`, always, which a browser takes only with `secure`, so without it a warning is
+written in the log. An enum.
+
+## Redirects
+
+`redirect` sends the client to a path of this site and `redirectAway` to another site, as ASP.NET Core's `Redirect`
+does after `IsLocalUrl`: the answer's `location` is set and its status kept, and the answer, with no body, goes
+when the application returns without one of its own.
+
+```sg
+async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+    // GET /login?next=/orders/7
+    var next = ctx.request.query("next") ?? "/"
+    try ctx.response.redirect(next)          // 302, location: /orders/7
+    return Ok()
+}
+```
+
+Where a client asks to be sent is not trusted: `//evil.example`, `/\evil.example`, `https://evil.example` and
+`orders` are `HttpHeaderError.InvalidRedirect`, and nothing is set. `try` gives the error back, and the
+application answers 400. A program that would rather send the client to its first page looks at the error:
+
+```sg
+if ctx.response.redirect(next) is Error(_) {
+    try ctx.response.redirect("/")
+}
+```
+
+The status is 302 unless said: 301 and 308 for a path that has moved for good, 303 to have the client ask with
+`GET` after a form, 307 and 308 to have it ask again with the same method. Another status is a panic, and so is a
+redirect once the answer has begun: it is said before `respondAsync` or `beginAsync`, and in their place.
+
+```sg
+try ctx.response.redirect("/orders/7", 303)
+try ctx.response.redirectAway("https://id.example/authorize?client=shop")
+```
 
 ## Compressed answers
 
@@ -2714,8 +2803,10 @@ and start another, so it is `InvalidValue` where it is added, not a header nobod
 
 ## `HttpHeaderError`
 
-`InvalidName`, a name that is not a token (empty, or with a space, `:`, a control or a byte beyond ASCII), or
-`InvalidValue`, a value with a control other than a tab; an `open enum`, printed in words.
+`InvalidName`, a name that is not a token (empty, or with a space, `:`, a control or a byte beyond ASCII);
+`InvalidValue`, a value with a control other than a tab; `InvalidCookie`, a [cookie](#cookies) whose name is not a
+token, or whose path or domain holds a `;` or a control; or `InvalidRedirect`, a [redirect](#redirects) to what is
+not a path of this site or, away from it, not an address of `http` or `https`. An `open enum`, printed in words.
 
 ## `HttpMethod`
 

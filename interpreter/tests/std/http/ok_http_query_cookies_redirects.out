@@ -1,0 +1,39 @@
+-- the query
+HTTP/1.1 200 OK | content-type: text/plain | connection: close | content-length: 78 |  | page 2, PAGE 2, a b 1, bare '', missing (none), tags [a][b c][][d+e f], none \n | 
+HTTP/1.1 200 OK | content-type: text/plain | connection: close | content-length: 67 |  | page 4, PAGE 4, a b %zz, bare '1', missing (none), tags [x], none \n | 
+HTTP/1.1 200 OK | content-type: text/plain | connection: close | content-length: 82 |  | page (none), PAGE (none), a b (none), bare '(none)', missing (none), tags , none \n | 
+-- the cookies of a request
+HTTP/1.1 200 OK | content-type: text/plain | connection: close | content-length: 95 |  | session abc123, SESSION abc123, theme dark, note 'a b;c+d', quoted "q1", empty '', flag (none)\n | 
+HTTP/1.1 200 OK | content-type: text/plain | connection: close | content-length: 101 |  | session third, SESSION third, theme light, note '(none)', quoted (none), empty '(none)', flag (none)\n | 
+HTTP/1.1 200 OK | content-type: text/plain | connection: close | content-length: 104 |  | session (none), SESSION (none), theme (none), note '(none)', quoted (none), empty '(none)', flag (none)\n | 
+-- the cookies of an answer
+/set: HTTP/1.1 200 OK | content-type: text/plain | set-cookie: session=abc123; Path=/; Secure; HttpOnly; SameSite=Lax | set-cookie: note=a%20b%3Bc%3D%C3%BC%2B%25; Path=/; Secure; HttpOnly; SameSite=Lax | set-cookie: basket=7; Path=/basket; Domain=shop.example; Max-Age=28800; Expires=Fri, 01 Jan 2027 00:00:00 GMT; Secure; HttpOnly; SameSite=Strict | set-cookie: plain=1; SameSite=Lax | connection: close | content-length: 4 |  | set\n | 
+/set-and-return: HTTP/1.1 200 OK | set-cookie: seen=yes; Path=/; Secure; HttpOnly; SameSite=Lax | x-shop: open | connection: close | content-length: 0 |  |  | 
+/not-taken: HTTP/1.1 200 OK | content-type: text/plain | connection: close | content-length: 525 |  | name: the name of a cookie is not a token, or its path or its domain holds a `;` or a control character\nempty: the name of a cookie is not a token, or its path or its domain holds a `;` or a control character\npath: the name of a cookie is not a token, or its path or its domain holds a `;` or a control character\ndomain: the name of a cookie is not a token, or its path or its domain holds a `;` or a control character\ndelete: the name of a cookie is not a token, or its path or its domain holds a `;` or a control character\n | 
+/not-taken-try: HTTP/1.1 500 Internal Server Error | content-type: text/plain; charset=utf-8 | connection: close | content-length: 22 |  | Internal Server Error\n | 
+/header-try: HTTP/1.1 500 Internal Server Error | content-type: text/plain; charset=utf-8 | connection: close | content-length: 22 |  | Internal Server Error\n | 
+/everywhere: HTTP/1.1 200 OK | set-cookie: wide=1; Path=/; HttpOnly; SameSite=None | set-cookie: wider=1; Path=/; Secure; HttpOnly; SameSite=None | connection: close | content-length: 0 |  |  | 
+/delete: HTTP/1.1 200 OK | set-cookie: SESSION=other; Path=/admin; Secure; HttpOnly; SameSite=Lax | set-cookie: basket=7; Path=/; Secure; HttpOnly; SameSite=Lax | set-cookie: session=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure; HttpOnly; SameSite=Lax | set-cookie: old=; Path=/basket; Domain=shop.example; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure; HttpOnly; SameSite=Lax | connection: close | content-length: 0 |  |  | 
+-- the redirects
+/login?next=/orders/7%3Fpage%3D2: HTTP/1.1 302 Found | location: /orders/7?page=2 | connection: close | content-length: 0 |  |  | 
+/login: HTTP/1.1 302 Found | location: / | connection: close | content-length: 0 |  |  | 
+/login?next=//evil.example: HTTP/1.1 400 Bad Request | content-type: text/plain; charset=utf-8 | connection: close | content-length: 65 |  | Bad Request: The redirect leads to an address that is not taken.\n | 
+/login?next=/%5Cevil.example: HTTP/1.1 400 Bad Request | content-type: text/plain; charset=utf-8 | connection: close | content-length: 65 |  | Bad Request: The redirect leads to an address that is not taken.\n | 
+/login?next=https://evil.example/: HTTP/1.1 400 Bad Request | content-type: text/plain; charset=utf-8 | connection: close | content-length: 65 |  | Bad Request: The redirect leads to an address that is not taken.\n | 
+/login?next=orders: HTTP/1.1 400 Bad Request | content-type: text/plain; charset=utf-8 | connection: close | content-length: 65 |  | Bad Request: The redirect leads to an address that is not taken.\n | 
+/login?next=/a%09/evil.example: HTTP/1.1 400 Bad Request | content-type: text/plain; charset=utf-8 | connection: close | content-length: 65 |  | Bad Request: The redirect leads to an address that is not taken.\n | 
+/login?next=: HTTP/1.1 400 Bad Request | content-type: text/plain; charset=utf-8 | connection: close | content-length: 65 |  | Bad Request: The redirect leads to an address that is not taken.\n | 
+/login-or-home?next=//evil.example: HTTP/1.1 302 Found | location: / | connection: close | content-length: 0 |  |  | 
+/login-or-home?next=/basket: HTTP/1.1 302 Found | location: /basket | connection: close | content-length: 0 |  |  | 
+/moved: HTTP/1.1 308 Permanent Redirect | location: /new | connection: close | content-length: 0 |  |  | 
+/away: HTTP/1.1 303 See Other | location: https://id.example/authorize?client=shop | connection: close | content-length: 0 |  |  | 
+/away?to=http://other.example: HTTP/1.1 303 See Other | location: http://other.example/ | connection: close | content-length: 0 |  |  | 
+/away?to=/orders: HTTP/1.1 400 Bad Request | content-type: text/plain; charset=utf-8 | connection: close | content-length: 65 |  | Bad Request: The redirect leads to an address that is not taken.\n | 
+/away?to=ftp://files.example/: HTTP/1.1 400 Bad Request | content-type: text/plain; charset=utf-8 | connection: close | content-length: 65 |  | Bad Request: The redirect leads to an address that is not taken.\n | 
+/away?to=javascript:alert(1): HTTP/1.1 400 Bad Request | content-type: text/plain; charset=utf-8 | connection: close | content-length: 65 |  | Bad Request: The redirect leads to an address that is not taken.\n | 
+/redirect-then-answer: HTTP/1.1 200 OK | content-type: text/plain | location: /elsewhere | connection: close | content-length: 5 |  | here\n | 
+stopped
+<time> INFO  listening on http+unix:rest.sock (production)
+<time> ERROR HttpApp: the request of trace 4bf92f3577b34da6a3ce929d0e0e4736 ended in an error before it was answered: the name of a cookie is not a token, or its path or its domain holds a `;` or a control character
+<time> ERROR HttpApp: the request of trace 4bf92f3577b34da6a3ce929d0e0e4736 ended in an error before it was answered: the value of a header holds a control character
+<time> WARN  HttpServer: the cookie `wide` is `SameSite.None` without `secure`, and a browser throws it away

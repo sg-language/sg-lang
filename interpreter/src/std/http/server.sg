@@ -598,6 +598,7 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         if ctx.response.trailers.count() > 0 {
             ctx.response.trailers = HttpHeaders()
         }
+        ctx.response.redirected = 0
         var offered = HttpPacking.Plain
         if core.options.compressAnswers {
             offered = httpOffered(ctx.request)
@@ -611,6 +612,12 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
             c.packingOwed = -1
         }
         var done = await core.app.handleAsync(ref ctx)
+        // An application that returned with no answer begun: its redirect, or the headers and the
+        // cookies it set, go with an answer of no body (choice 3717), as ASP.NET Core sends what
+        // was set when the request ends.
+        if done is Ok && (ctx.response.redirected != 0 || ctx.response.headers.count() > 0) && !ctx.response.hasStarted() {
+            done = await ctx.response.respondAsync(ctx.response.redirected != 0 ? ctx.response.redirected : 200, "", "".asBytes())
+        }
         var go = true
         ref ctx.response.cell as c {
             if done is Ok && c.writing.answer != HttpAnswerState.Answered && ctx.response.trailers.count() > 0 {
@@ -1009,7 +1016,8 @@ public struct HttpServerRequest {
     }
 
     // The value of the first `name=value` of the query whose name is `name`, both decoded (`+` a
-    // space); `null` when there is none.
+    // space); `null` when there is none. A name is found whatever the case of its letters of ASCII,
+    // as ASP.NET Core finds it (choice 3713).
     public string? query(read this, read string name) {
         var at = this.queryStart
         while at < this.queryEnd {
@@ -1021,8 +1029,7 @@ public struct HttpServerRequest {
             while equals < end && this.reading.block[equals] != '=' {
                 equals += 1
             }
-            var key = httpDecodeQuery(this.reading.block[at..equals])
-            if key == name {
+            if httpQueryNamed(this.reading.block[at..equals], name) {
                 if equals == end {
                     return ""
                 }
@@ -1031,6 +1038,22 @@ public struct HttpServerRequest {
             at = end + 1
         }
         return null
+    }
+
+    // Every value of the query whose name is `name`, decoded, in the order written (choice 3713):
+    // `a`, then `b c`, of `?tag=a&page=2&tag=b%20c`.
+    public yield string queryAll(read this, read string name) {
+        for value in httpQueryValues(this.reading, this.queryStart, this.queryEnd, name) {
+            yield value
+        }
+    }
+
+    // The value of the cookie named `name`, as ASP.NET Core reads it (choice 3714): its escapes
+    // decoded (`%41` an `A`; `+` stays), the name found whatever the case of its letters of ASCII,
+    // the last of that name when the request has several; `null` when there is none. A value in
+    // quotes keeps them.
+    public string? cookie(read this, read string name) {
+        return httpCookie(this.reading, name)
     }
 
     // The host the request is for, with its port when it has one, as written (`shop.example:8080`):
@@ -1361,6 +1384,9 @@ public struct HttpServerResponse {
     public HttpHeaders trailers
     // The filters links gave the answer (choice 3660), the outer first.
     List<IAnswerFilter*> filters
+    // The status `redirect` or `redirectAway` asked for, which the answer of no body is sent with
+    // when the application returns without one begun; 0 for none.
+    int redirected
 
     // Answers with a body of known length; `contentType` empty writes no `content-type`. An answer
     // with filters is begun with the length, written in one part and ended, so that a filter may
@@ -1530,6 +1556,69 @@ public struct HttpServerResponse {
             supported = c.writing.trailersSupported()
         }
         return supported
+    }
+
+    // A cookie of the answer, a `set-cookie` of its own (choices 3715 and 3716). `value` is escaped
+    // as ASP.NET Core escapes it, every byte but a letter, a digit, `-`, `.`, `_` and `~` written
+    // `%XX`, so any text is taken and `ctx.request.cookie(name)` reads it back. `InvalidCookie`,
+    // and nothing set, when `name` is not a token or the path or the domain of `options` holds a
+    // `;` or a control. `SameSite.None` without `secure`, which a browser throws away, is a warning
+    // in the log.
+    public Result<void, HttpHeaderError> appendCookie(ref this, read string name, read string value, read CookieOptions options = CookieOptions {}) {
+        var line = try httpSetCookie(name, value, options, false)
+        return this.headers.add("set-cookie", line)
+    }
+
+    // Takes a cookie away from the client (choice 3595), as ASP.NET Core's `Delete`: the cookie is
+    // sent empty with a time in the past, 1 January 1970, and the path, the domain and the rest
+    // of `options`, which are those it was set with, so that the browser finds the same cookie;
+    // a `set-cookie` this answer already had for it is taken out.
+    public Result<void, HttpHeaderError> deleteCookie(ref this, read string name, read CookieOptions options = CookieOptions {}) {
+        var line = try httpSetCookie(name, "", options, true)
+        httpForgetCookie(ref this.headers, name, options)
+        return this.headers.add("set-cookie", line)
+    }
+
+    // Sends the client to a path of this site (choice 3717), as ASP.NET Core's `Redirect` after
+    // `IsLocalUrl`: `location` is set and the status kept, and the answer, with no body, goes when
+    // the application returns without one begun. A path of the site is one `/` that neither a `/`
+    // nor a `\` follows, with no control: `//host`, `/\host` and `https://host` are
+    // `InvalidRedirect`, so that a client's `?next=` sends no one elsewhere. `status` is 301, 302,
+    // 303, 307 or 308, else a panic; a panic too once the answer has begun.
+    public Result<void, HttpHeaderError> redirect(ref this, read string path, int status = 302) {
+        this.redirecting("redirect", status)
+        if !httpSitePath(path) {
+            return Error(HttpHeaderError.InvalidRedirect)
+        }
+        try this.headers.set("location", path)
+        this.redirected = status
+        return Ok()
+    }
+
+    // Sends the client to another site (choice 3717): `url` is an address of `http` or `https`
+    // with its host, as `Url.parse` reads it and writes it, else `InvalidRedirect`. The rest as
+    // `redirect`.
+    public Result<void, HttpHeaderError> redirectAway(ref this, read string url, int status = 302) {
+        this.redirecting("redirectAway", status)
+        if Url.parse(url) is Ok(address) {
+            if address.isAbsolute() {
+                try this.headers.set("location", $"{address}".toString())
+                this.redirected = status
+                return Ok()
+            }
+        }
+        return Error(HttpHeaderError.InvalidRedirect)
+    }
+
+    // The mistakes of a program that redirects: a status that is not one of a redirect, and an
+    // answer begun already, whose status has gone.
+    void redirecting(read this, read string call, int status) {
+        if status != 301 && status != 302 && status != 303 && status != 307 && status != 308 {
+            panic($"HttpServerResponse.{call}: {status} is not the status of a redirect, which is 301, 302, 303, 307 or 308")
+        }
+        if this.hasStarted() {
+            panic($"HttpServerResponse.{call}: the answer has begun; a redirect is said before `respondAsync` or `beginAsync`, and in their place")
+        }
     }
 
     // Whether the answer has begun, so that its status and headers are set.
@@ -1938,6 +2027,12 @@ string? httpDecodePath(read byte[] path) {
 // A name or a value of a query decoded, `+` a space; as written when an escape is not two hex
 // digits or what it decodes to is not UTF-8.
 string httpDecodeQuery(read byte[] part) {
+    return httpDecoded(part, true)
+}
+
+// `part` with its escapes decoded, and `+` a space when `plus`: the query's way, and without it
+// the way of a cookie.
+string httpDecoded(read byte[] part, bool plus) {
     var out = List<byte>.withCapacity(part.length())
     var at = 0
     while at < part.length() {
@@ -1945,7 +2040,7 @@ string httpDecodeQuery(read byte[] part) {
         if c == '%' && at + 2 < part.length() && httpHexValue(part[at + 1]) >= 0 && httpHexValue(part[at + 2]) >= 0 {
             out.add((byte)(httpHexValue(part[at + 1]) * 16 + httpHexValue(part[at + 2])))
             at += 3
-        } else if c == '+' {
+        } else if c == '+' && plus {
             out.add(' ')
             at += 1
         } else {

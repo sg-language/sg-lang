@@ -1,0 +1,8 @@
+panic: HttpServerResponse.redirectAway: the answer has begun; a redirect is said before `respondAsync` or `beginAsync`, and in their place
+  --> http/panic_task_group_http_redirect_begun.sg:8:13
+ 8 |         _ = ctx.response.redirectAway("https://other.example/")
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `httpServeTaken<Sends>` started here:
+  --> <built-in>/std/http/server.sg:400:49
+ 400 |                         null => connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, at.setup.protocols, info, slot, aborted))
+     |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

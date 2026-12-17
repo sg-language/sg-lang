@@ -181,3 +181,295 @@ bool httpAccepts(read HttpReading reading, read string mediaType) {
     }
     return !any || weight > 0
 }
+
+// ---- the query and the cookies of a request (choices 3713 and 3714)
+
+// Whether the name of a pair of a query, as written, is `name` once decoded, the case of the
+// letters of ASCII ignored. A name with no escape, which most are, is compared where it lies.
+bool httpQueryNamed(read byte[] part, read string name) {
+    for c in part {
+        if c == '%' || c == '+' {
+            return httpSameName(httpDecodeQuery(part).asBytes(), name.asBytes())
+        }
+    }
+    return httpSameName(part, name.asBytes())
+}
+
+// The values of the pairs named `name` of the query that lies from `start` to `end` of the block,
+// decoded, in the order written; a pair with no `=` has an empty value.
+yield string httpQueryValues(read HttpReading reading, nint start, nint end, read string name) {
+    var at = start
+    while at < end {
+        var stop = at
+        while stop < end && reading.block[stop] != '&' {
+            stop += 1
+        }
+        var equals = at
+        while equals < stop && reading.block[equals] != '=' {
+            equals += 1
+        }
+        if httpQueryNamed(reading.block[at..equals], name) {
+            if equals == stop {
+                yield ""
+            } else {
+                yield httpDecodeQuery(reading.block[equals + 1..stop])
+            }
+        }
+        at = stop + 1
+    }
+}
+
+// The cookie `name` of a request, as ASP.NET Core reads it: every `cookie` header is read, which
+// HTTP/2 may send in several, each `name=value` between `;` with the spaces around it left out; a
+// name is found whatever the case of its letters of ASCII, the last of that name is taken, and its
+// value has its escapes decoded. What has no `=` is no cookie; the spaces around a `=` are left out.
+string? httpCookie(read HttpReading reading, read string name) {
+    var want = name.asBytes()
+    // The header the last one found is in, and where its value lies there.
+    nint found = -1
+    nint from = 0
+    nint to = 0
+    for i in 0..reading.headerCount() {
+        if !httpSameName(reading.headerName(i).asBytes(), "cookie".asBytes()) {
+            continue
+        }
+        var line = reading.headerValue(i)
+        nint at = 0
+        while at < line.length() {
+            var end = at
+            while end < line.length() && line[end] != ';' {
+                end += 1
+            }
+            var start = at
+            var stop = end
+            httpSpaceless(line, ref start, ref stop)
+            var equals = start
+            while equals < stop && line[equals] != '=' {
+                equals += 1
+            }
+            if equals < stop {
+                var nameEnd = equals
+                httpSpaceless(line, ref start, ref nameEnd)
+                var valueStart = equals + 1
+                httpSpaceless(line, ref valueStart, ref stop)
+                if httpSameName(line[start..nameEnd], want) {
+                    found = i
+                    from = valueStart
+                    to = stop
+                }
+            }
+            at = end + 1
+        }
+    }
+    if found < 0 {
+        return null
+    }
+    return httpDecoded(reading.headerValue(found)[from..to], false)
+}
+
+// ---- the cookies and the redirects of an answer (choices 3715 to 3717)
+
+// What a browser does with a cookie when a request comes from another site (RFC 6265bis): `Lax`
+// sends it when the user follows a link there, `Strict` never, `None` always, which a browser
+// takes only with `Secure`.
+public enum SameSite : ICopyable, IEquatable {
+    Lax
+    Strict
+    None
+}
+
+// How a cookie is set (choice 3715): ASP.NET Core's `CookieOptions`, safe unless a program says
+// otherwise (choice 3620), where its own are off but for the path. A cookie with neither `maxAge`
+// nor `expires` lasts until the browser is closed.
+public struct CookieOptions {
+    // Kept from the scripts of the page.
+    public bool httpOnly = true
+    // Sent over HTTPS alone.
+    public bool secure = true
+    public SameSite sameSite = SameSite.Lax
+    // The paths the cookie is sent to: this one and those under it. Empty writes none, and the
+    // browser takes the path of the request.
+    public string path = "/"
+    // The host the cookie is sent to, and those under it; `null`, or empty, for the host that set
+    // it alone.
+    public string? domain = null
+    // How long the cookie lasts, in whole seconds; zero or less takes it away at once.
+    public Duration? maxAge = null
+    // When the cookie ends; `maxAge` wins where a browser is given both.
+    public DateTime? expires = null
+}
+
+// The digits an escape of a cookie's value is written with.
+const string HttpCookieHex = "0123456789ABCDEF"
+
+// The value of a `set-cookie` (choices 3715 and 3716): the name, the value escaped, then what
+// `options` say; `gone` writes the time in the past that takes a cookie away, in place of the life
+// `options` give it.
+Result<string, HttpHeaderError> httpSetCookie(read string name, read string value, read CookieOptions options, bool gone) {
+    if !httpToken(name) || !httpCookiePart(options.path) {
+        return Error(HttpHeaderError.InvalidCookie)
+    }
+    var domain = read options.domain
+    if domain is not null {
+        if !httpCookiePart(domain) {
+            return Error(HttpHeaderError.InvalidCookie)
+        }
+    }
+    if options.sameSite == SameSite.None && !options.secure {
+        Log.warn($"HttpServer: the cookie `{name}` is `SameSite.None` without `secure`, and a browser throws it away".toString())
+    }
+    var line = List<byte>.withCapacity(name.length() + value.length() + 96)
+    line.addAll(name.asBytes())
+    line.add('=')
+    for b in value.asBytes() {
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '.' || b == '_' || b == '~' {
+            line.add(b)
+        } else {
+            line.add('%')
+            line.add(HttpCookieHex.asBytes()[b >> 4])
+            line.add(HttpCookieHex.asBytes()[b & 15])
+        }
+    }
+    if !options.path.isEmpty() {
+        line.addAll("; Path=".asBytes())
+        line.addAll(options.path.asBytes())
+    }
+    if domain is not null {
+        if !domain.isEmpty() {
+            line.addAll("; Domain=".asBytes())
+            line.addAll(domain.asBytes())
+        }
+    }
+    if gone {
+        line.addAll("; Expires=Thu, 01 Jan 1970 00:00:00 GMT".asBytes())
+    } else {
+        var maxAge = options.maxAge
+        if maxAge is not null {
+            line.addAll($"; Max-Age={maxAge.seconds()}".toString().asBytes())
+        }
+        var expires = options.expires
+        if expires is not null {
+            // `httpDate` writes over the 29 bytes of its list.
+            var date = List<byte>.repeat(0, 29)
+            httpDate(ref date, expires.unixSeconds())
+            line.addAll("; Expires=".asBytes())
+            line.addAll(date[..])
+        }
+    }
+    if options.secure {
+        line.addAll("; Secure".asBytes())
+    }
+    if options.httpOnly {
+        line.addAll("; HttpOnly".asBytes())
+    }
+    match options.sameSite {
+        Lax => line.addAll("; SameSite=Lax".asBytes())
+        Strict => line.addAll("; SameSite=Strict".asBytes())
+        None => line.addAll("; SameSite=None".asBytes())
+    }
+    return Ok(httpText(line[..]).clone())
+}
+
+// Whether the path or the domain of a cookie can be written: no `;`, which would start another
+// part of the cookie, and no control.
+bool httpCookiePart(read string text) {
+    for b in text.asBytes() {
+        if b == ';' || b < 0x20 || b == 0x7F {
+            return false
+        }
+    }
+    return true
+}
+
+// Takes out of `headers` every `set-cookie` of the cookie `name` with the path and the domain of
+// `options`, as ASP.NET Core's `Delete` does before it sends the cookie that takes it away; where
+// that looks for the three anywhere in the line, each is read here as the part of the line it is,
+// so that a cookie of another path or of another name in capitals stays.
+void httpForgetCookie(ref HttpHeaders headers, read string name, read CookieOptions options) {
+    var kept = List<string>()
+    var found = false
+    for i in 0..headers.count() {
+        if !httpSameName(headers.name(i).asBytes(), "set-cookie".asBytes()) {
+            continue
+        }
+        if httpCookieLineOf(headers.value(i).asBytes(), name, options) {
+            found = true
+        } else {
+            kept.add(headers.value(i).clone())
+        }
+    }
+    if !found {
+        return
+    }
+    _ = headers.remove("set-cookie")
+    for line in kept {
+        _ = headers.add("set-cookie", line)
+    }
+}
+
+// Whether the value of a `set-cookie` is of the cookie `name`, as written, with the `Path` of
+// `options`, as written, and its `Domain`, in any case; a path or a domain `options` leave out is
+// one the line does not have.
+bool httpCookieLineOf(read byte[] line, read string name, read CookieOptions options) {
+    var want = name.asBytes()
+    if line.length() <= want.length() || line[want.length()] != '=' || line[..want.length()] != want {
+        return false
+    }
+    var domain = ""
+    var given = read options.domain
+    if given is not null {
+        domain = given.clone()
+    }
+    var pathFound = false
+    var pathSame = false
+    var domainFound = false
+    var domainSame = false
+    nint at = 0
+    while at < line.length() && line[at] != ';' {
+        at += 1
+    }
+    while at < line.length() {
+        var end = at + 1
+        while end < line.length() && line[end] != ';' {
+            end += 1
+        }
+        var start = at + 1
+        var stop = end
+        httpSpaceless(line, ref start, ref stop)
+        if stop - start >= 5 && httpSameName(line[start..start + 5], "path=".asBytes()) {
+            pathFound = true
+            pathSame = line[start + 5..stop] == options.path.asBytes()
+        } else if stop - start >= 7 && httpSameName(line[start..start + 7], "domain=".asBytes()) {
+            domainFound = true
+            domainSame = httpSameName(line[start + 7..stop], domain.asBytes())
+        }
+        at = end
+    }
+    if options.path.isEmpty() ? pathFound : !pathSame {
+        return false
+    }
+    return domain.isEmpty() ? !domainFound : domainSame
+}
+
+// Whether `path` is a path of this site, as ASP.NET Core's `IsLocalUrl` has it without its `~/`:
+// one `/`, alone or with something other than a `/` or a `\` after it, and no control of ASCII
+// or of Latin-1 anywhere, which a browser would take out before it reads the address.
+bool httpSitePath(read string path) {
+    var bytes = path.asBytes()
+    if bytes.length() == 0 || bytes[0] != '/' {
+        return false
+    }
+    if bytes.length() > 1 && (bytes[1] == '/' || bytes[1] == '\\') {
+        return false
+    }
+    for i in 0..bytes.length() {
+        var b = bytes[i]
+        if b < 0x20 || b == 0x7F {
+            return false
+        }
+        if b == 0xC2 && i + 1 < bytes.length() && bytes[i + 1] >= 0x80 && bytes[i + 1] <= 0x9F {
+            return false
+        }
+    }
+    return true
+}
