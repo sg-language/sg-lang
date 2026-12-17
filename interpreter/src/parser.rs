@@ -1570,7 +1570,9 @@ impl<'a> Parser<'a> {
                 self.skip_newlines();
             }
         }
-        program.labeled |= self.labeled;
+        // An `Items` is written on the tree as the table it is, the way a distinct type is as its
+        // number: a file that names it has its types taken off too.
+        program.labeled |= self.labeled || self.toks.iter().any(|tok| matches!(&tok.tok, Tok::Ident(name) if name == "Items"));
         Ok(uses)
     }
 

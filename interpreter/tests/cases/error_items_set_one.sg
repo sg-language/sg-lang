@@ -1,0 +1,5 @@
+// `set` takes the key and the value.
+void main() {
+    var items = Items()
+    items.set("n")
+}

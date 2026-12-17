@@ -1,0 +1,5 @@
+error: expected `Tenant`, found `read Tenant`
+  --> error_items_lent_value.sg:7:25
+ 7 |     items.set("tenant", tenant)
+   |                         ^^^^^^
+  hint: `read Tenant` only borrows the value; `Tenant` needs to own it

@@ -652,7 +652,7 @@ pub enum Value {
     Task(Rc<RefCell<Task>>),
     /// `TaskGroup`: the tasks given to it that have not been let go of yet.
     Group(Rc<RefCell<Group>>),
-    /// What an `Items` keeps under a key (choices 3718 to 3722): the value, with what tells its
+    /// What an `Items` keeps under a key (choice 3724): the value, with what tells its
     /// type from every other. An `Items` is the map of these under its keys.
     Item(Rc<UnderKey>),
     /// An end of a channel: a `Channel<T>`, which receives, or a `Sender<T>`. A copy is the
@@ -9210,7 +9210,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         Ok(())
     }
 
-    /// The methods of an `Items` that name a type (choices 3718 to 3722), on the map it is:
+    /// The methods of an `Items` that name a type (choices 3719 to 3724), on the map it is:
     /// each value lies under its key with what tells its type (`of`), and is read back by a call
     /// that asks for that type.
     fn items(&mut self, call: ItemsCall, of: &str, recv: &'a Expr, args: &'a [Expr], frame: &mut Frame) -> Res<Value> {

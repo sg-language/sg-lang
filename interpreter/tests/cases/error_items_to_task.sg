@@ -1,0 +1,10 @@
+// An `Items` stays in its task: what it keeps is of any type, and some types do.
+void work(Items items) {
+    print(items.length())
+}
+
+void main() {
+    var items = Items()
+    var task = Task.run(work, items)
+    task.wait()
+}

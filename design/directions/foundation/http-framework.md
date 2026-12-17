@@ -334,9 +334,10 @@ server, which `TestServer` does not.
     `ctx.user` is a `User?`: an identifier, a name, the scheme that said so, and claims (roles among them), set by
     a link of authentication (part 8) and read by the links of authorization and by endpoints.
 
-11. **Items: values under the keys a program gives, for the rest of the request.** *Decided on 17 December 2026
-    ([choice 3718](../../decisions/2026-12-17.md#the-rest-of-the-request-and-the-answer)), in the place of one
-    value for each type (3094); not built yet.* A link sets one, and what runs after it reads it by its key, as
+11. **Items: values under the keys a program gives, for the rest of the request.** *Decided and built on 17
+    December 2026 ([choice 3718](../../decisions/2026-12-17.md#the-rest-of-the-request-and-the-answer),
+    [choices 3719 to 3725](../../decisions/2026-12-17.md#items)), in the place of one value for each type
+    (3094).* A link sets one, and what runs after it reads it by its key, as
     ASP.NET Core's `HttpContext.Items`, which lives for a request as this does; what lives for a session is the
     session's, a link of [part 8](http-middleware.md):
 
@@ -354,10 +355,11 @@ server, which `TestServer` does not.
     ```
 
     A key is a text, and two values of one type lie under two keys. `get<T>(key)` lends a `read T?`, `null` when
-    nothing lies under the key or what lies there is of another type; `getRef<T>(key)` a `ref T?`; `take<T>(key)`
-    moves it out; a `set` under a key that has a value lets the old one go; and what is left is let go of when the
-    request ends, `dispose` and all. The values lie in a room of the context that is used again for the next
-    request, so after a connection's first requests a value set costs a copy.
+    nothing lies under the key or what lies there is of another type; `take<T>(key)` moves it out; a `set` under
+    a key that has a value lets the old one go; and what is left is let go of when the request has been served,
+    `dispose` and all. What `get` lends is read: a value is changed by `take` and `set`, or kept as a `shared
+    checked` value (3723). Each value lies in a block of its own, so a value set costs one allocation; the table
+    of the keys is the context's, and is used again for the next request of the connection.
 
     `Items` is a collection of the language, as `List` and `Map` are, which a program or a package makes for a
     use of its own (`Items()`); the context has one. A value of any type is kept and told from one of another by a
@@ -917,7 +919,8 @@ proposal it would be built from.*
 
 ## What the language gains
 
-- **`Items`, a collection that keeps values of any type under keys** (proposal 11), which any program makes,
+- **`Items`, a collection that keeps values of any type under keys** (proposal 11; built, [choices 3719 to
+  3724](../../decisions/2026-12-17.md#items)), which any program makes,
   and under it **a record of a type**: the compiler writes, once for each type a program keeps in one, its size,
   its alignment and what lets a value of it go, and the address of the record tells two
   types apart. It is not reflection: nothing of the fields, the names or the methods of the type. It is, for a
@@ -991,8 +994,8 @@ a bottleneck too large to pass.*
 7. **The rest of the request and the answer:** *As ASP.NET Core has them (choice 3712), in two pull requests;
    the first, every value of the query, the cookies of a request and of an answer, `deleteCookie` and the
    redirects (choices 3713 to 3717), built on 17 December 2026; the second, items under the keys a program gives
-   (choice 3718), not yet.* The query, cookies, `deleteCookie` and the redirects, items with the
-   record of a type.
+   (choices 3718 to 3725), built on 17 December 2026.* The query, cookies, `deleteCookie` and the redirects, items
+   with the record of a type.
 
 Each slice is tested interpreted and compiled, under the sanitizers, and what reads input from outside (the query,
 cookies, settings) is fuzzed. None is measured while it is built (choice 3622).

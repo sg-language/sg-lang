@@ -1,0 +1,14 @@
+// A struct that holds an `Items` stays in its task with it.
+struct Context {
+    Items items
+}
+
+void work(Context ctx) {
+    print(ctx.items.length())
+}
+
+void main() {
+    var ctx = Context { }
+    var task = Task.run(work, ctx)
+    task.wait()
+}

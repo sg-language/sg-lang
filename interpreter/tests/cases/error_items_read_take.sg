@@ -1,0 +1,9 @@
+// `take` changes the items: not through a `read` borrow.
+int? pull(read Items items) {
+    return items.take<int>("n")
+}
+
+void main() {
+    var items = Items()
+    print(pull(items) ?? 0)
+}

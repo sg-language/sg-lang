@@ -1,0 +1,8 @@
+// A `locked` value is reached from several tasks, and an `Items` stays in one.
+struct Context {
+    Items items
+}
+
+void main() {
+    var ctx = new shared locked Context { }
+}

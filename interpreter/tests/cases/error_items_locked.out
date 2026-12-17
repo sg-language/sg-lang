@@ -1,0 +1,5 @@
+error: a `locked` value cannot hold a `Context`, which holds an `Items` (the field `items` of `Context`): an `Items` keeps values of any types, and what stays in its task may be among them
+  what goes to another task, comes back from one or is held by a `locked` value owns all it holds: no borrow, no `shared checked` value, no `Task`
+  --> error_items_locked.sg:7:33
+ 7 |     var ctx = new shared locked Context { }
+   |                                 ^^^^^^^^^^^

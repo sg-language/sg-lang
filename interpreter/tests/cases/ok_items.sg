@@ -1,0 +1,140 @@
+// `Items`: values of any types, each under the key a program gives. `set` keeps a value,
+// `get<T>` lends the one under a key and `take<T>` moves it out, each `null` when nothing is
+// there or what is there is of another type.
+struct Tenant {
+    long id
+    string name
+}
+
+struct Loud : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        print($"gone {this.name}")
+    }
+}
+
+void show(read Items items) {
+    var tenant = items.get<Tenant>("tenant")
+    if tenant is not null {
+        print($"tenant {tenant.id} {tenant.name}")
+    } else {
+        print("no tenant")
+    }
+}
+
+void fill(ref Items items, long id) {
+    items.set("tenant", Tenant { id = id, name = $"tenant {id}".toString() })
+}
+
+Items made() {
+    var items = Items()
+    items.set("loud", Loud { name = "made" })
+    return items
+}
+
+void main() {
+    var items = Items()
+    print(items.length())
+    print(items.isEmpty())
+    show(items)
+
+    // A value under a key, read back by the key and its type.
+    items.set("tenant", Tenant { id = 7, name = "north" })
+    items.set("count", 3)
+    show(items)
+    print(items.length())
+    print(items.isEmpty())
+    print(items.get<int>("count") ?? -1)
+
+    // Nothing under the key, and a value of another type under it: both are `null`.
+    print(items.get<int>("missing") ?? -1)
+    print(items.get<int>("tenant") ?? -1)
+    print(items.get<Tenant>("count") is null)
+    print(items.take<string>("count") is null)
+    print(items.length())
+
+    // The key is the text, wherever it comes from; keys differ by a letter and by case.
+    var key = "ten"
+    key.write("ant")
+    print(items.get<Tenant>(key)?.id ?? -1)
+    print(items.get<Tenant>($"{key}".toString())?.id ?? -1)
+    print(items.get<Tenant>("Tenant") is null)
+    print(items.get<Tenant>("tenant ") is null)
+    print(items.get<Tenant>("") is null)
+    items.set("", 1)
+    print(items.get<int>("") ?? -1)
+
+    // The same key again: the new value is there, of whatever type, and the old one is let go.
+    fill(ref items, 8)
+    show(items)
+    items.set("tenant", "not a tenant")
+    show(items)
+    print(items.get<string>("tenant") ?? "none")
+    print(items.length())
+
+    // What is moved out is no longer there.
+    items.set("words", List<string> { "a", "b" })
+    var words = items.take<List<string>>("words")
+    if words is not null {
+        words.add("c")
+        print(words)
+    }
+    print(items.take<List<string>>("words") is null)
+    print(items.length())
+
+    // A value is changed by moving it out and keeping it again.
+    fill(ref items, 9)
+    var tenant = items.take<Tenant>("tenant")
+    if tenant is not null {
+        tenant.name.write("!")
+        items.set("tenant", tenant)
+    }
+    show(items)
+
+    // A value that is disposed of: when another takes its place, once the other is there;
+    // when it is moved out and dropped; when the items are cleared, in the order they were
+    // kept; and when the items go, with what they still keep.
+    items.set("loud", Loud { name = "first" })
+    items.set("loud", Loud { name = "second" })
+    print("replaced")
+    _ = items.take<Loud>("loud")
+    print("taken")
+    items.set("b", Loud { name = "b" })
+    items.set("a", Loud { name = "a" })
+    items.set("c", Loud { name = "c" })
+    items.clear()
+    print("cleared")
+    print(items.length())
+    print(items.isEmpty())
+    show(items)
+
+    // Many keys: a look at a value stays good while others are read.
+    for i in 0..1000 {
+        items.set($"key {i}".toString(), i * 2)
+    }
+    print(items.length())
+    var early = items.get<int>("key 3")
+    var late = items.get<int>("key 997")
+    long sum = 0
+    for i in 0..1000 {
+        sum += items.get<int>($"key {i}".toString()) ?? 0
+    }
+    print(sum)
+    print((early ?? 0) + (late ?? 0))
+    for i in 0..1000 {
+        if i % 2 == 0 {
+            _ = items.take<int>($"key {i}".toString())
+        }
+    }
+    print(items.length())
+    print(items.get<int>("key 500") is null)
+    print(items.get<int>("key 501") ?? -1)
+
+    // Items a function gives, and items that are moved.
+    var other = made()
+    var moved = other
+    print(moved.get<Loud>("loud")?.name ?? "none")
+    items.set("last", Loud { name = "last" })
+    print("end")
+}

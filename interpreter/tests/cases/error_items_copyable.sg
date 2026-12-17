@@ -1,0 +1,9 @@
+// An `Items` is not copied, so it is not given where a copyable type is asked for.
+T twice<T>(T value) where T : ICopyable {
+    return value
+}
+
+void main() {
+    var items = Items()
+    var other = twice(items)
+}

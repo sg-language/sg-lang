@@ -1,0 +1,12 @@
+// A look at a part of a value lies in the items as the value does.
+struct Tenant {
+    string name
+}
+
+void main() {
+    var items = Items()
+    items.set("tenant", Tenant { name = "a" })
+    var name = items.get<Tenant>("tenant")?.name ?? "none"
+    items.set("tenant", Tenant { name = "b" })
+    print(name)
+}

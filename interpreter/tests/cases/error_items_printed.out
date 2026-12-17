@@ -1,0 +1,4 @@
+error: an `Items` value cannot be written as text
+  --> error_items_printed.sg:4:11
+ 4 |     print(items)
+   |           ^^^^^

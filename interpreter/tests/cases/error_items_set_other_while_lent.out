@@ -1,0 +1,9 @@
+error: `items` cannot be changed here: `tenant` borrows from it and is used again later
+  --> error_items_set_other_while_lent.sg:11:9
+ 11 |         items.set($"k{i}".toString(), i)
+    |         ^^^^^
+  `tenant` borrowed it here:
+  --> error_items_set_other_while_lent.sg:10:22
+ 10 |         var tenant = items.get<Tenant>("tenant")
+    |                      ^^^^^
+  hint: finish with `tenant` before this line: a borrow ends at its last use

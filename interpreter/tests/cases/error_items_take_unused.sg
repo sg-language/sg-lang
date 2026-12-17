@@ -1,0 +1,5 @@
+// What `take` gives is used, or dropped on purpose.
+void main() {
+    var items = Items()
+    items.take<int>("n")
+}

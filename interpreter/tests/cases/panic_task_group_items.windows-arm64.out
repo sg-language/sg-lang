@@ -1,0 +1,8 @@
+panic: broke with items, 2
+  --> panic_task_group_items.sg:30:5
+ 30 |     panic($"broke with items, {items.length()}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `kept` started here:
+  --> panic_task_group_items.sg:60:15
+ 60 |     group.add(kept(share count))
+    |               ^^^^^^^^^^^^^^^^^

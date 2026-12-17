@@ -329,6 +329,12 @@ HashSet	clone	method	HashSet<T> clone(read this)	A copy that owns its items, eac
 HashSet	unionWith	method	void unionWith(ref this, read HashSet<T> other)	Puts in a copy of each item of other that is not here	https://sg-lang.org/library/collections#hashsett
 HashSet	intersectWith	method	void intersectWith(ref this, read HashSet<T> other)	Keeps only the items other has	https://sg-lang.org/library/collections#hashsett
 HashSet	exceptWith	method	void exceptWith(ref this, read HashSet<T> other)	Takes out the items other has	https://sg-lang.org/library/collections#hashsett
+Items	set	method	void set<T>(ref this, read string key, T value)	Keeps the value under the key. What was under the key, of whatever type, is let go once the new value is there	https://sg-lang.org/library/collections#items
+Items	get	method	read T? get<T>(read this, read string key)	A look at the value under the key; null when nothing is there, and when what is there is of another type	https://sg-lang.org/library/collections#items
+Items	take	method	T? take<T>(ref this, read string key)	The same, moved out: the key is free afterwards	https://sg-lang.org/library/collections#items
+Items	length	method	nint length(read this), bool isEmpty(read this), void clear(ref this)	The number of values; whether there are none; lets them all go, in the order they were kept	https://sg-lang.org/library/collections#items
+Items	isEmpty	method	nint length(read this), bool isEmpty(read this), void clear(ref this)	The number of values; whether there are none; lets them all go, in the order they were kept	https://sg-lang.org/library/collections#items
+Items	clear	method	nint length(read this), bool isEmpty(read this), void clear(ref this)	The number of values; whether there are none; lets them all go, in the order they were kept	https://sg-lang.org/library/collections#items
 File	readText	static	Result<string, IoError> File.readText(read string path)	The text of the file, checked to be UTF-8	https://sg-lang.org/library/files#whole-files
 File	readBytes	static	Result<List<byte>, IoError> File.readBytes(read string path)	The bytes of the file	https://sg-lang.org/library/files#whole-files
 File	writeText	static	Result<void, IoError> File.writeText(read string path, read string text)	Makes the file, or empties it, and writes the text	https://sg-lang.org/library/files#whole-files

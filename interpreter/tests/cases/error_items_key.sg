@@ -1,0 +1,5 @@
+// The key of an `Items` is a text.
+void main() {
+    var items = Items()
+    items.set(3, 1)
+}

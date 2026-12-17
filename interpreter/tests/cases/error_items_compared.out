@@ -1,0 +1,4 @@
+error: operator `==` is not defined for `Items` and `Items`
+  --> error_items_compared.sg:5:11
+ 5 |     print(a == b)
+   |           ^^^^^^

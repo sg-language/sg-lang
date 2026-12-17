@@ -1,0 +1,9 @@
+error: `items` cannot be changed here: `name` borrows from it and is used again later
+  --> error_items_part_while_lent.sg:10:5
+ 10 |     items.set("tenant", Tenant { name = "b" })
+    |     ^^^^^
+  `name` borrowed it here:
+  --> error_items_part_while_lent.sg:9:16
+ 9 |     var name = items.get<Tenant>("tenant")?.name ?? "none"
+   |                ^^^^^
+  hint: finish with `name` before this line: a borrow ends at its last use

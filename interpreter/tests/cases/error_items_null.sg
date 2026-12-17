@@ -1,0 +1,5 @@
+// `null` alone has no type to be asked for by.
+void main() {
+    var items = Items()
+    items.set("n", null)
+}

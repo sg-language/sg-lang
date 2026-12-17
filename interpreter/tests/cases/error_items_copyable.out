@@ -1,0 +1,8 @@
+error: `twice` asks for an `ICopyable` type as `T`, and `Items` is not `ICopyable`
+  --> error_items_copyable.sg:8:23
+ 8 |     var other = twice(items)
+   |                       ^^^^^
+  asked for here:
+  --> error_items_copyable.sg:2:21
+ 2 | T twice<T>(T value) where T : ICopyable {
+   |                     ^^^^^^^^^^^^^^^^^^^

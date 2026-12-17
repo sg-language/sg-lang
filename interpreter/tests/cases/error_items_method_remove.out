@@ -1,0 +1,6 @@
+error: an `Items` has no method `remove`
+  its methods: `set`, `get`, `take`, `length`, `isEmpty`, `clear`
+  --> error_items_method_remove.sg:5:11
+ 5 |     items.remove("n")
+   |           ^^^^^^
+  hint: `take<T>(key)` moves out what is under a key: `_ = items.take<T>(key)` lets it go

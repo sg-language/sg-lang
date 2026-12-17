@@ -1,0 +1,6 @@
+// A window onto a list borrows the list: the items keep a list of their own.
+void main() {
+    var items = Items()
+    var list = List<int> { 1, 2, 3 }
+    items.set("view", list[0..2])
+}

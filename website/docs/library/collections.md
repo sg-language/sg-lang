@@ -1,14 +1,15 @@
 ---
 title: Collections
-description: Arrays, slices, List, HashMap and HashSet, with all their methods.
+description: Arrays, slices, List, HashMap, HashSet and Items, with all their methods.
 sidebar_position: 3
 ---
 
 # Collections
 
-Five kinds of collection are built into the language. An array `T[N]` has a fixed number of items, kept where
+Six kinds of collection are built into the language. An array `T[N]` has a fixed number of items, kept where
 the value is. A slice, `read T[]` or `ref T[]`, looks at items that something else owns. A `List<T>` grows on
-the heap. A `HashMap<K, V>` keeps a value under each key, and a `HashSet<T>` keeps each item once.
+the heap. A `HashMap<K, V>` keeps a value under each key, and a `HashSet<T>` keeps each item once. An
+[`Items`](#items) keeps values of any types, each under a key.
 
 Places and lengths are `nint`. An index outside the items panics with the index and the length
 (`index 3 is out of range: the length is 1`), and an index that is known when the program is compiled is a
@@ -650,3 +651,80 @@ It prints:
 2
 2
 ```
+
+## `Items`
+
+Values of any types, each under a key of text: what the parts of a program that do not know each other hand to
+one another. A value is read back by its key and its type.
+
+| Signature | What it does |
+|---|---|
+| `Items()` | An `Items` with nothing in it |
+| `void set<T>(ref this, read string key, T value)` | Keeps the value under the key. What was under the key, of whatever type, is let go once the new value is there |
+| `read T? get<T>(read this, read string key)` | A look at the value under the key; `null` when nothing is there, and when what is there is of another type |
+| `T? take<T>(ref this, read string key)` | The same, moved out: the key is free afterwards |
+| `nint length(read this)`, `bool isEmpty(read this)`, `void clear(ref this)` | The number of values; whether there are none; lets them all go, in the order they were kept |
+
+`set` takes the type from its value, `items.set("count", 3)`, and `get` and `take` are told theirs:
+`items.get<int>("count")`. The type is told exactly. An `int` is not read as a `long`, a `distinct` type is not
+read as the number it is, and a `Tenant?` is not a `Tenant`; the names of the items of a tuple are not looked
+at. `set<long>("count", 3)` keeps the value as the type written.
+
+```sg
+struct Tenant {
+    long id
+    string name
+}
+
+distinct UserId = long
+
+void main() {
+    var items = Items()
+    items.set("tenant", Tenant { id = 7, name = "north" })
+    items.set("user", (UserId)42)
+    items.set("count", 3)
+
+    var tenant = items.get<Tenant>("tenant")
+    if tenant is not null {
+        print($"{tenant.id} {tenant.name}")
+    }
+    print(items.get<int>("count") ?? -1)
+    print(items.get<long>("count") is null)
+    print(items.get<long>("user") is null)
+    print(items.get<Tenant>("missing") is null)
+
+    var taken = items.take<Tenant>("tenant")
+    print(taken?.name ?? "none")
+    print(items.length())
+}
+```
+
+It prints:
+
+```text
+7 north
+3
+true
+true
+true
+north
+2
+```
+
+What `get` lends is read, and the items are not changed while the look is used, as with a list. A value is
+changed by moving it out and keeping it again, or by keeping a `shared checked` value, which every owner
+changes:
+
+```sg
+var tenant = items.take<Tenant>("tenant")
+if tenant is not null {
+    tenant.name.write(" (closed)")
+    items.set("tenant", tenant)
+}
+```
+
+An `Items` owns what it keeps, so it keeps only what owns itself: a value that borrows (`read T`, a slice, a
+struct `<from source>`) is refused, and so is `$"..."` before `.toString()`. It has one owner: it is moved, not
+copied, and is not compared, printed or gone over with `for`. It stays in the task that made it, since what
+it keeps may be of a type that does; neither a `static` nor a `locked` value holds one. A field of the type
+that a literal leaves out starts with nothing in it.

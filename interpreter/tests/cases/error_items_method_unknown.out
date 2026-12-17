@@ -1,0 +1,6 @@
+error: an `Items` has no method `lenght`
+  its methods: `set`, `get`, `take`, `length`, `isEmpty`, `clear`
+  --> error_items_method_unknown.sg:4:17
+ 4 |     print(items.lenght())
+   |                 ^^^^^^
+  hint: `length`

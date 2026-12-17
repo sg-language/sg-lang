@@ -1,0 +1,5 @@
+error: `get` of an `Items` takes one type, 2 written
+  what lies under a key is one value, of one type
+  --> error_items_two_types.sg:4:28
+ 4 |     var n = items.get<int, long>("n")
+   |                            ^^^^

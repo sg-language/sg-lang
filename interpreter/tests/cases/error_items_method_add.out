@@ -1,0 +1,6 @@
+error: an `Items` has no method `add`
+  its methods: `set`, `get`, `take`, `length`, `isEmpty`, `clear`
+  --> error_items_method_add.sg:4:11
+ 4 |     items.add("n", 1)
+   |           ^^^
+  hint: `set(key, value)` keeps a value under a key, in the place of what was there

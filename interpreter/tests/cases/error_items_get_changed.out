@@ -1,0 +1,5 @@
+error: this field is reached through a `read` borrow and cannot be written
+  --> error_items_get_changed.sg:11:9
+ 11 |         tenant.name = "b"
+    |         ^^^^^^^^^^^
+  hint: take the value as `ref` instead of `read`

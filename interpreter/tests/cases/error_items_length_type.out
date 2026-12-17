@@ -1,0 +1,4 @@
+error: `length` has no type parameters of its own, so no types are written between `<` and `>`
+  --> error_items_length_type.sg:4:25
+ 4 |     var n = items.length<int>()
+   |                         ^^^^^

@@ -10,7 +10,7 @@ SG's library comes with the compiler, in two parts. A program names a type of ei
 before it: no `use` line, and nothing in `sg.project`.
 
 **Built into the language** are the types the compiler knows by themselves: the numbers, `bool`, `char` and
-`string`; `T?` and `Result<T, E>`; arrays, slices, `List<T>`, `HashMap<K, V>` and `HashSet<T>`; `File`,
+`string`; `T?` and `Result<T, E>`; arrays, slices, `List<T>`, `HashMap<K, V>`, `HashSet<T>` and `Items`; `File`,
 `StreamReader`, `StreamWriter` and the standard streams; `Task<R>`, `Channel<T>`, `shared locked T`, `atomic T`
 and cancellation; `Memory` and the types of C. Their methods are checked by the compiler itself, which is how
 it can say, for example, that `name.trim()` alone does nothing.
@@ -112,7 +112,7 @@ with neither is called on the type (`Duration.fromSeconds(1)`). A `Result<T, E>`
   writing values into it.
 - [Numbers](./numbers.md): the integer and fractional types, their constants, conversions, checked, wrapping
   and saturating arithmetic, bits, math, `parse` and bytes in either order.
-- [Collections](./collections.md): `T[N]`, slices, `List<T>`, `HashMap<K, V>` and `HashSet<T>`.
+- [Collections](./collections.md): `T[N]`, slices, `List<T>`, `HashMap<K, V>`, `HashSet<T>` and `Items`.
 - [Files and folders](./files.md): `File`, `StreamReader` and `StreamWriter`, `Stdin`, `Stdout` and `Stderr`,
   `Directory`, `DirectoryRoot` (a folder that paths from outside do not lead out of), `DirectoryWatcher` and
   `FileChange`, `Path`, `FileInfo`, `MappedFile` and `IoError`, links, permissions, the lock of a file, a file read

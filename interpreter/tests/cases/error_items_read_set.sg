@@ -1,0 +1,9 @@
+// `set` changes the items: not through a `read` borrow.
+void fill(read Items items) {
+    items.set("n", 1)
+}
+
+void main() {
+    var items = Items()
+    fill(items)
+}

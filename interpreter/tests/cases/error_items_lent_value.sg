@@ -1,0 +1,11 @@
+// A value that is only lent is not the caller's to give away: the items keep a copy, or the value moved in.
+struct Tenant {
+    string name
+}
+
+void keep(ref Items items, read Tenant tenant) {
+    items.set("tenant", tenant)
+}
+
+void main() {
+}

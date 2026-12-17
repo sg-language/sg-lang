@@ -1,0 +1,5 @@
+// An `Items` is not written as text.
+void main() {
+    var items = Items()
+    print(items)
+}

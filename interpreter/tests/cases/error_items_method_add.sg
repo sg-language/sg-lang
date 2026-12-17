@@ -1,0 +1,5 @@
+// An `Items` has `set`, which puts a value in the place of what was under the key; no `add`.
+void main() {
+    var items = Items()
+    items.add("n", 1)
+}

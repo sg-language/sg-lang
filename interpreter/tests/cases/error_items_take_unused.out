@@ -1,0 +1,5 @@
+error: the `int?` that `take` gives is not used
+  --> error_items_take_unused.sg:4:5
+ 4 |     items.take<int>("n")
+   |     ^^^^^^^^^^^^^^^^^^^^
+  hint: keep it: `var value = items.take<int>("n")`; to drop it on purpose, `_ = items.take<int>("n")`

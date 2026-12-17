@@ -1,0 +1,115 @@
+// An `Items` as a field starts with nothing in it; it is kept in a list, in a map and in
+// another `Items`, and one that may not be there is a `Items?`.
+struct Loud : IDisposable {
+    int id
+
+    void dispose(ref this) {
+        if this.id % 50000 == 0 {
+            print($"gone {this.id}")
+        }
+    }
+}
+
+struct Context {
+    string path
+    Items items
+}
+
+struct Node {
+    Loud mark
+    Items rest
+}
+
+void fill(ref Context ctx) {
+    ctx.items.set("path", ctx.path.clone())
+    ctx.items.set("depth", 1)
+}
+
+int depth(read Context ctx) {
+    return ctx.items.get<int>("depth") ?? 0
+}
+
+void main() {
+    // The field is not written: the items are there, with nothing in them.
+    var ctx = Context { path = "/home" }
+    print(ctx.items.length())
+    fill(ref ctx)
+    print(ctx.items.length())
+    print(depth(ctx))
+    print(ctx.items.get<string>("path") ?? "none")
+    var bare = Context { }
+    print(bare.items.isEmpty())
+    bare.items.set("n", 1)
+    print(bare.items.length())
+
+    // A field that is given items.
+    var given = Items()
+    given.set("depth", 5)
+    var other = Context { path = "/", items = given }
+    print(depth(other))
+    other.items = Items()
+    print(depth(other))
+
+    // In a list and in a map.
+    var all = List<Items>()
+    for i in 0..3 {
+        var one = Items()
+        one.set("i", i)
+        all.add(one)
+    }
+    var sum = 0
+    for one in read all {
+        sum += one.get<int>("i") ?? 0
+    }
+    print(sum)
+    all[1].set("i", 10)
+    print(all[1].get<int>("i") ?? -1)
+    var named = HashMap<string, Items>()
+    named.add("a", Items())
+    named["a"].set("x", "y")
+    print(named["a"].get<string>("x") ?? "none")
+
+    // One that may not be there.
+    Items? maybe = null
+    print(maybe is null)
+    maybe = Items()
+    if maybe is not null {
+        maybe.set("n", 1)
+        print(maybe.length())
+    }
+
+    // Items in items.
+    var inner = Items()
+    inner.set("n", 1)
+    var outer = Items()
+    outer.set("inner", inner)
+    var seen = outer.get<Items>("inner")
+    if seen is not null {
+        print(seen.length())
+        print(seen.get<int>("n") ?? -1)
+    }
+    var back = outer.take<Items>("inner")
+    if back is not null {
+        back.set("m", 2)
+        print(back.length())
+    }
+    print(outer.isEmpty())
+
+    // A chain far deeper than the stack of calls: it is let go without them, the last kept
+    // first.
+    var chain = Items()
+    for i in 0..200000 {
+        var next = Items()
+        next.set("mark", Loud { id = i })
+        next.set("rest", chain)
+        chain = next
+    }
+    print(chain.length())
+    var node = Node { mark = Loud { id = -1 } }
+    for i in 0..200000 {
+        var next = Node { mark = Loud { id = 1000000 + i } }
+        next.rest.set("node", node)
+        node = next
+    }
+    print("built")
+}

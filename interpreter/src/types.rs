@@ -693,7 +693,7 @@ pub enum Ty {
     /// `HashMap<K, V>`: built in.
     Map(Box<Ty>, Box<Ty>),
     /// `Items`: built in, values of any types under the keys a program gives (choices 3718 to
-    /// 3723). Only the checker sees it: what it writes on the tree for the interpreter and the
+    /// 3724). Only the checker sees it: what it writes on the tree for the interpreter and the
     /// C back end is the table it is, a `HashMap<string, Item>` (`erased`).
     Items,
     /// What an `Items` keeps under a key: a value on the heap, with what tells its type. No

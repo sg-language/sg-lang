@@ -1,0 +1,9 @@
+// An `Items` keeps no borrow, so none is asked of it.
+struct Tenant {
+    string name
+}
+
+void main() {
+    var items = Items()
+    var tenant = items.get<read Tenant>("tenant")
+}

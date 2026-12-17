@@ -1,0 +1,5 @@
+error: a value of `formatted text` is not kept in an `Items`: `$"..."` is not a `string` yet
+  --> error_items_formatted.sg:5:23
+ 5 |     items.set("text", $"tenant {name}")
+   |                       ^^^^^^^^^^^^^^^^
+  hint: `.toString()` makes the text it writes

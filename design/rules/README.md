@@ -19,12 +19,12 @@ top of the repository, checks them before a commit.
 | [Statements, variables and names](statements.md) | How a program is laid out: lines, blocks, loops, assignments, the order things run in, and values and names that are not used; the naming rule. | 35 |
 | [Numbers](numbers.md) | The integer and fractional types, overflow, conversions, bits and bytes, and the math methods. | 49 |
 | [Text and characters](text.md) | `string`, `char` and bytes, building and formatting text, and Unicode. | 45 |
-| [Collections](collections.md) | `List`, `HashMap`, `HashSet`, arrays, slices and ranges, and the checks on their indexes. | 67 |
+| [Collections](collections.md) | `List`, `HashMap`, `HashSet`, `Items`, arrays, slices and ranges, and the checks on their indexes. | 68 |
 | [Modules and packages](modules.md) | How a program is split into modules, what each one shows, and packages. | 15 |
 | [Tasks, locks and async](concurrency.md) | Tasks and the thread rule, `lock` and `locked`, async and cancellation, atomics. | 91 |
 | [Files, streams, the network and other programs](input-output.md) | Reading and writing files and the standard streams, the network, signals, folders, watching them and keeping paths inside them, and other programs. | 79 |
 | [C and the machine](c-and-the-machine.md) | Raw memory, calling C and being called from it, the layout of C, and programs without an operating system. | 39 |
-| [The standard library](library.md) | The language's own module, `std`: time, random numbers, checksums and hashes, and log; and the modules inside it that were packages. | 38 |
+| [The standard library](library.md) | The language's own module, `std`: time, random numbers, checksums and hashes, and log; and the modules inside it that were packages. | 39 |
 | [The compiler and its tools](tools.md) | The back end, the `sg` command, flags of C, debugging, tests, the editor, hardening, limits, the leak report, several mistakes told at once, a file that does not read, and a declaration that is wrong. | 19 |
 
 ## Every topic, A to Z
@@ -50,7 +50,7 @@ with the rows of [the directions](../directions/README.md) and of [what is defer
 
 **H** · [Hardening, as built](tools.md#hardening-as-built) · [`HashMap` and `HashSet` in compiled code](collections.md#hashmap-and-hashset-in-compiled-code) · [`HashMap.add` and `map[key] = value`](collections.md#hashmap-add-and-map-key-value) · [`HashMap.getOrAdd`](collections.md#hashmap-getoradd) · [`HashSet.add`](collections.md#hashset-add) · [Headers](../directions/calling-c.md#headers) · [Heap and missing values in compiled code](types.md#heap-and-missing-values-in-compiled-code) · [Hex and Base64, as built](../../interpreter/src/std/encoding/README.md#hex-and-base64-as-built) · [Hex and Base64 into a text or a list the program keeps](../../interpreter/src/std/encoding/README.md#hex-and-base64-into-a-text-or-a-list-the-program-keeps) · [How it is compiled](../directions/async.md#how-it-is-compiled) · [How long a borrow lasts](ownership.md#how-long-a-borrow-lasts) · [How long a `checked` borrow lasts](ownership.md#how-long-a-checked-borrow-lasts)
 
-**I** · [Identity and equality](types.md#identity-and-equality) · [Implicit conversion](numbers.md#implicit-conversion) · [Index](collections.md#index) · [Index sums in compiled code](collections.md#index-sums-in-compiled-code) · [Integer overflow](numbers.md#integer-overflow) · [Integers: the absolute value, `clamp`, saturating](numbers.md#integers-the-absolute-value-clamp-saturating) · [Interface](types.md#interface) · [Interfaces on an enum](types.md#interfaces-on-an-enum) · [Interior mutability](ownership.md#interior-mutability) · [`IoError`](input-output.md#ioerror) · [`is` and ownership](patterns.md#is-and-ownership)
+**I** · [Identity and equality](types.md#identity-and-equality) · [Implicit conversion](numbers.md#implicit-conversion) · [Index](collections.md#index) · [Index sums in compiled code](collections.md#index-sums-in-compiled-code) · [Integer overflow](numbers.md#integer-overflow) · [Integers: the absolute value, `clamp`, saturating](numbers.md#integers-the-absolute-value-clamp-saturating) · [Interface](types.md#interface) · [Interfaces on an enum](types.md#interfaces-on-an-enum) · [Interior mutability](ownership.md#interior-mutability) · [`IoError`](input-output.md#ioerror) · [`is` and ownership](patterns.md#is-and-ownership) · [`Items`](collections.md#items)
 
 **J** · [JSON, as built](../../interpreter/src/std/json/README.md#json-as-built)
 

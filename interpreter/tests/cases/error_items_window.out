@@ -1,0 +1,5 @@
+error: expected `int[]`, found `read int[]`
+  --> error_items_window.sg:5:23
+ 5 |     items.set("view", list[0..2])
+   |                       ^^^^^^^^^^
+  hint: `read int[]` only borrows the value; `int[]` needs to own it

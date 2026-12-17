@@ -1,0 +1,188 @@
+// The items of a request (choices 3718 to 3725), as ASP.NET Core's `HttpContext.Items`: a link of
+// the chain keeps a value under a key and what runs after it reads it by the key and its type. A
+// request finds no items of the one before it on its connection; what is left when a request has
+// been served is let go then, and so is what a request that fails kept.
+
+struct Shop {
+    atomic long open
+    atomic long served
+}
+
+struct Tenant {
+    long id
+    string name
+}
+
+// What counts how many of it are alive.
+struct Lease : IDisposable {
+    shared Shop shop
+    string of
+
+    void dispose(ref this) {
+        _ = this.shop.open.fetchSub(1)
+    }
+}
+
+Lease leaseOf(shared Shop shop, read string of) {
+    _ = shop.open.fetchAdd(1)
+    return Lease { shop = share shop, of = of.clone() }
+}
+
+// Keeps the tenant the header names, and a lease for the request.
+struct Tenants : IMiddleware {
+    shared Shop shop
+
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        var before = ctx.items.length()
+        var named = ctx.request.header("x-tenant")
+        if named is not null {
+            var name = (string.fromUtf8(named) ?? "?").clone()
+            ctx.items.set("tenant", Tenant { id = name.length(), name = name })
+        }
+        ctx.items.set("lease", leaseOf(share this.shop, ctx.request.path()))
+        ctx.items.set("before", before)
+        return await next.runAsync(ref ctx)
+    }
+}
+
+// Counts the requests it has seen on this one's way, in the items.
+struct Steps : IMiddleware {
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        var steps = ctx.items.take<int>("steps") ?? 0
+        ctx.items.set("steps", steps + 1)
+        var done = await next.runAsync(ref ctx)
+        // After the endpoint: what it kept is still there.
+        if ctx.items.get<string>("note") is not null {
+            ctx.items.set("steps", 100)
+        }
+        return done
+    }
+}
+
+struct Pages : IEndpoint {
+    shared Shop shop
+
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        _ = this.shop.served.fetchAdd(1)
+        var path = ctx.request.path().clone()
+        var tenant = "(none)"
+        var found = ctx.items.get<Tenant>("tenant")
+        if found is not null {
+            tenant = $"{found.name} {found.id}".toString()
+        }
+        var steps = ctx.items.get<int>("steps") ?? -1
+        var before = ctx.items.get<nint>("before") ?? -1
+        var lease = ctx.items.get<Lease>("lease")?.of ?? "(none)"
+        // A key of another type is not there for this one.
+        var wrong = ctx.items.get<string>("tenant") is null
+        var text = $"tenant {tenant}, steps {steps}, items before {before}, lease {lease}, wrong type is null {wrong}, kept {ctx.items.length()}, open {this.shop.open.load()}\n".toString()
+        if path == "/note" {
+            ctx.items.set("note", "seen")
+        }
+        if path == "/failing" {
+            ctx.items.set("extra", leaseOf(share this.shop, "extra"))
+            return Error(HttpError.status(409))
+        }
+        if path == "/a" || path == "/b" {
+            // Two requests at once: how many leases are open then depends on which came first.
+            text = $"tenant {tenant}, kept {ctx.items.length()}\n".toString()
+        }
+        if path == "/taken" {
+            // The endpoint takes the lease for itself: it is let go here, not with the items.
+            var mine = ctx.items.take<Lease>("lease")
+            text = $"took {mine?.of ?? "(none)"}, kept {ctx.items.length()}\n".toString()
+        }
+        try await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+        return Ok()
+    }
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var shop = new shared Shop { open = atomic 0, served = atomic 0 }
+    var app = HttpApp(host, share shop)
+    app.server.stopOnSignals = false
+    app.listenUnix("items.sock")
+    app.use(new Tenants { shop = share shop })
+    app.use(new Steps {})
+    app.fallback(new Pages { shop = share shop })
+    return Ok(app)
+}
+
+// The connection, once the server listens at `path`.
+async Result<UnixStream, IoError> connect(read string path) {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync(path)
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// The body of the next answer on `conn`, whose head says how long it is.
+async Result<string, IoError> answer(ref UnixStream conn) {
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var text = (string.fromUtf8(all[..]) ?? "").clone()
+        var head = text.indexOf("\r\n\r\n") ?? -1
+        if head >= 0 {
+            var length = 0
+            for line in text[..head].split("\r\n") {
+                if line.startsWith("content-length: ") {
+                    length = int.parse(line["content-length: ".length()..]) ?? 0
+                }
+            }
+            if all.length() >= head + 4 + length {
+                var status = text[9..12].clone()
+                return Ok($"{status} {text[head + 4..head + 4 + length].replaceAll("\n", "")}".toString())
+            }
+        }
+        var n = await conn.readBytesAsync(ref buffer) ?? 0
+        if n == 0 {
+            return Ok("(closed)")
+        }
+        all.addAll(buffer[..n])
+    }
+}
+
+async Result<string, IoError> ask(ref UnixStream conn, read string target, read string more = "") {
+    try await conn.writeBytesAsync($"GET {target} HTTP/1.1\r\nhost: x\r\naccept: text/plain\r\n{more}\r\n".toString().asBytes())
+    return await answer(ref conn)
+}
+
+async Result<void, IoError> asking(CancellationSource stop) {
+    print("-- requests of one connection: each finds no items of the one before")
+    var conn = try await connect("items.sock")
+    print(try await ask(ref conn, "/first", "x-tenant: north\r\n"))
+    print(try await ask(ref conn, "/second"))
+    print(try await ask(ref conn, "/third", "x-tenant: southwest\r\n"))
+    print(try await ask(ref conn, "/note"))
+    print(try await ask(ref conn, "/taken"))
+    print(try await ask(ref conn, "/after"))
+
+    print("-- a request that fails")
+    print(try await ask(ref conn, "/failing"))
+    print(try await ask(ref conn, "/after-failing"))
+
+    print("-- two connections at once: each request has its own")
+    var other = try await connect("items.sock")
+    try await conn.writeBytesAsync("GET /a HTTP/1.1\r\nhost: x\r\nx-tenant: a\r\n\r\n".asBytes())
+    try await other.writeBytesAsync("GET /b HTTP/1.1\r\nhost: x\r\nx-tenant: bb\r\n\r\n".asBytes())
+    print(try await answer(ref other))
+    print(try await answer(ref conn))
+    print(try await ask(ref conn, "/last"))
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, AppError> main(List<string> args) {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(stop)
+    try await HttpApp.runAsync(start, "SHOP", args, token)
+    _ = await client
+    print("stopped")
+    return Ok()
+}

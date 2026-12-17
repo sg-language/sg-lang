@@ -1,0 +1,6 @@
+// `take` of an `Items` is told the type it asks for; the type of the variable does not say it.
+void main() {
+    var items = Items()
+    items.set("n", 1)
+    int? n = items.take("n")
+}

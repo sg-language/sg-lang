@@ -1,0 +1,7 @@
+// A `for` does not go over an `Items`: each value is asked for by its key and its type.
+void main() {
+    var items = Items()
+    for item in items {
+        print(1)
+    }
+}

@@ -1,0 +1,14 @@
+// What is looked at is not moved out from under the look.
+struct Tenant {
+    string name
+}
+
+void main() {
+    var items = Items()
+    items.set("tenant", Tenant { name = "a" })
+    var tenant = items.get<Tenant>("tenant")
+    _ = items.take<Tenant>("tenant")
+    if tenant is not null {
+        print(tenant.name)
+    }
+}

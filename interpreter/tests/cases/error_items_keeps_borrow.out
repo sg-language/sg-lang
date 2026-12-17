@@ -1,0 +1,5 @@
+error: a value of `Word` is not kept in an `Items`: it borrows, and what is kept outlives what it borrows from
+  --> error_items_keeps_borrow.sg:9:23
+ 9 |     items.set("word", Word { text = text })
+   |                       ^^^^^^^^^^^^^^^^^^^^
+  hint: keep a value that owns what it holds: a copy (`.clone()`), or the value itself moved in

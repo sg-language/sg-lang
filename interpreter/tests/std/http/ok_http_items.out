@@ -1,0 +1,16 @@
+-- requests of one connection: each finds no items of the one before
+200 tenant north 5, steps 1, items before 0, lease /first, wrong type is null true, kept 4, open 1
+200 tenant (none), steps 1, items before 0, lease /second, wrong type is null true, kept 3, open 1
+200 tenant southwest 9, steps 1, items before 0, lease /third, wrong type is null true, kept 4, open 1
+200 tenant (none), steps 1, items before 0, lease /note, wrong type is null true, kept 3, open 1
+200 took /taken, kept 2
+200 tenant (none), steps 1, items before 0, lease /after, wrong type is null true, kept 3, open 1
+-- a request that fails
+409 Conflict
+200 tenant (none), steps 1, items before 0, lease /after-failing, wrong type is null true, kept 3, open 1
+-- two connections at once: each request has its own
+200 tenant bb 2, kept 4
+200 tenant a 1, kept 4
+200 tenant (none), steps 1, items before 0, lease /last, wrong type is null true, kept 3, open 1
+stopped
+<time> INFO  listening on http+unix:items.sock (production)

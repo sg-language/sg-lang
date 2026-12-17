@@ -18,6 +18,7 @@ fn values(owner: &str) -> &'static [&'static str] {
         "List" => &["ref List<int>", "ref List<byte>", "ref List<string>"],
         "HashMap" => &["ref HashMap<int, int>"],
         "HashSet" => &["ref HashSet<int>"],
+        "Items" => &["ref Items"],
         "T[N]" => &["ref int[4]"],
         "T[]" => &["ref int[]"],
         "StreamReader" => &["ref StreamReader"],

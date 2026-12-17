@@ -1,0 +1,6 @@
+// An `Items` has one owner and is not copied.
+void main() {
+    var items = Items()
+    items.set("n", 1)
+    var copy = items.clone()
+}

@@ -1,0 +1,6 @@
+// Every task reaches a static, and an `Items` stays in one task.
+static Items cache = Items()
+
+void main() {
+    print(cache.length())
+}

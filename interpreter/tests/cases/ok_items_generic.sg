@@ -1,0 +1,86 @@
+// A function with a type parameter keeps and asks for a value of the type each call gives it:
+// what is told apart is the type itself, not the name it has in the function.
+struct Tenant {
+    long id
+    string name
+}
+
+struct Box<T> {
+    T value
+}
+
+distinct UserId = long
+
+void put<T>(ref Items items, string key, T value) {
+    items.set(key, value)
+}
+
+bool has<T>(read Items items, string key) {
+    return items.get<T>(key) is not null
+}
+
+T? pull<T>(ref Items items, string key) {
+    return items.take<T>(key)
+}
+
+// A struct with a type parameter keeps its own values under its own keys.
+struct Store<T> {
+    Items items
+    int count
+
+    void add(ref this, T value) {
+        this.items.set($"{this.count}".toString(), value)
+        this.count += 1
+    }
+
+    bool holds(read this, int at) {
+        return this.items.get<T>($"{at}".toString()) is not null
+    }
+}
+
+void main() {
+    var items = Items()
+    put(ref items, "tenant", Tenant { id = 1, name = "a" })
+    put(ref items, "n", 5)
+    put<long>(ref items, "big", 5)
+    put(ref items, "user", (UserId)4)
+    put(ref items, "box", Box<int> { value = 3 })
+    print(has<Tenant>(items, "tenant"))
+    print(has<int>(items, "tenant"))
+    print(has<int>(items, "n"))
+    print(has<long>(items, "n"))
+    print(has<long>(items, "big"))
+    print(has<UserId>(items, "user"))
+    print(has<long>(items, "user"))
+    print(has<Box<int>>(items, "box"))
+    print(has<Box<long>>(items, "box"))
+
+    // Kept by a function with a type parameter, read without one, and the other way round.
+    print(items.get<int>("n") ?? 0)
+    items.set("direct", Box<string> { value = "text" })
+    print(has<Box<string>>(items, "direct"))
+    var box = items.get<Box<int>>("box")
+    if box is not null {
+        print(box.value)
+    }
+
+    var tenant = pull<Tenant>(ref items, "tenant")
+    if tenant is not null {
+        print(tenant.name)
+    }
+    print(pull<Tenant>(ref items, "tenant") is null)
+    print(pull<long>(ref items, "n") is null)
+    print(pull<int>(ref items, "n") ?? -1)
+    print(items.length())
+
+    var texts = Store<string> { }
+    texts.add("a")
+    texts.add("b")
+    var numbers = Store<int> { }
+    numbers.add(1)
+    print(texts.holds(1))
+    print(texts.holds(2))
+    print(numbers.holds(0))
+    print(texts.items.get<int>("0") is null)
+    print(texts.items.get<string>("0") ?? "none")
+}

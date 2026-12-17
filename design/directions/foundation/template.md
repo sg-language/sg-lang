@@ -62,9 +62,10 @@ written, and gives a text made while the program runs no way in.
   hundred-and-fourth slice and taken out in the hundred-and-forty-fifth ([deferred](../../deferred.md)). There are
   no macros, and no overloads: a type has one method of a name ([choice
   2908](../../decisions/2026-12-05.md#an-interface-of-the-programs-own)).
-- **A record of a type** that the compiler writes, and by which `std` tells two types apart, was decided for the
-  items of a request ([choice 3094](../../decisions/2026-12-08.md#the-state-of-a-program-and-commands-on-the-pool));
-  it is not built, and it is not reflection.
+- **A record of a type** that the compiler writes, and by which two types are told apart, was decided for the
+  items of a request ([choice 3094](../../decisions/2026-12-08.md#the-state-of-a-program-and-commands-on-the-pool))
+  and is built under `Items` ([choice 3724](../../decisions/2026-12-17.md#items)), which is the one way a program
+  reaches it; it is not reflection.
 
 ## How others do it
 

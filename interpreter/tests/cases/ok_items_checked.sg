@@ -1,0 +1,48 @@
+// An `Items` in a `shared checked` value: it is reached through any owner, and is lent to
+// change only once the key and the value are computed.
+struct Tenant {
+    long id
+    string name
+}
+
+struct Context {
+    string path
+    Items items
+}
+
+alias ContextRef = shared checked Context
+
+long count(read Context ctx) {
+    return (long)ctx.items.length()
+}
+
+void main() {
+    var a = new ContextRef { path = "/" }
+    var b = share a
+    a.items.set("tenant", Tenant { id = 1, name = "one" })
+    print(b.items.length())
+    print(b.items.get<Tenant>("tenant")?.name ?? "none")
+
+    // The value is computed from the items, which are then lent to change.
+    a.items.set("count", count(a))
+    a.items.set("more", (long)b.items.length() + 10)
+    print(b.items.get<long>("count") ?? -1)
+    print(b.items.get<long>("more") ?? -1)
+
+    // The key too.
+    a.items.set($"key {b.items.length()}".toString(), true)
+    print(a.items.get<bool>("key 3") ?? false)
+
+    // A look kept in a variable needs a block: the value is lent for all of it.
+    read b as ctx {
+        var tenant = ctx.items.get<Tenant>("tenant")
+        if tenant is not null {
+            print($"{tenant.id} {tenant.name} of {ctx.items.length()}")
+        }
+    }
+    var taken = b.items.take<Tenant>("tenant")
+    print(taken?.name ?? "none")
+    print(a.items.take<Tenant>("tenant") is null)
+    a.items.clear()
+    print(b.items.isEmpty())
+}

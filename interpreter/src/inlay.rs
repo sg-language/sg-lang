@@ -38,6 +38,7 @@ fn language_name(ty: &Ty) -> Option<&str> {
         Ty::CFunc(..) => "CFunc",
         Ty::Task(_) => "Task",
         Ty::Group => "TaskGroup",
+        Ty::Items => "Items",
         Ty::Channel(_) => "Channel",
         Ty::Sender(_) => "Sender",
         Ty::Source => "CancellationSource",

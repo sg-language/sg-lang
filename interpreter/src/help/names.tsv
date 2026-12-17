@@ -228,6 +228,7 @@ IReader	library type	Types of the library	a type of the library, in Files and fo
 IRows	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#irows
 ISeekableReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IStream	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
+Items	library type	Types of the library	a type of the library, in Collections		https://sg-lang.org/library/collections#items
 IValidatable	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#ivalidatable-and-checks
 IWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 Json	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-text-is-not-json
@@ -337,7 +338,7 @@ ZipReader	library type	Types of the library	a type of the library, in Zip archiv
 ZipWriter	library type	Types of the library	a type of the library, in Zip archives		https://sg-lang.org/library/zip#writing
 Zlib	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression
 Certificates	module	Modules of the library	Certificate, Roots and CertificateError, certificates of X.509 read from PEM and DER, and a chain of them checked against the roots a program trusts or Mozilla's		https://sg-lang.org/library/certificates
-Collections	module	Modules of the library	arrays, slices, List, HashMap and HashSet, with all their methods		https://sg-lang.org/library/collections
+Collections	module	Modules of the library	arrays, slices, List, HashMap, HashSet and Items, with all their methods		https://sg-lang.org/library/collections
 Compression	module	Modules of the library	Deflate, Zlib and Gzip, both ways, at once, as a stream, async, or a piece at a time; zlib's bytes at every level, and a limit on what is opened		https://sg-lang.org/library/compression
 CRC-32 and Adler-32	module	Modules of the library	Crc32, the checksum of gzip, PNG and ZIP, and Adler32, the checksum of zlib, at once or piece by piece		https://sg-lang.org/library/checksum
 Databases	module	Modules of the library	Sql, DbValue, DbError and the three interfaces of a database, IDriver, IConnection and IRows; code written against them runs on every driver, chosen by an address		https://sg-lang.org/library/sql

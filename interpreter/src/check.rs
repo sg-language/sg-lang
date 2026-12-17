@@ -12462,6 +12462,15 @@ impl<'a> Checker<'a> {
                 if matches!(callee, Callee::Take | Callee::Replace) {
                     return self.loans_of(recv, mutable);
                 }
+                // What `get` of an `Items` gives a look at lies in the items, which are lent as
+                // long as it is used. What `take` gives is no longer there, and what an `Items`
+                // keeps borrows nothing.
+                if let Callee::Items(call, ..) = callee {
+                    return match call {
+                        ItemsCall::Get => self.lent_by(recv, false, mutable),
+                        _ => Vec::new(),
+                    };
+                }
                 // `Memory.view(p, n)` looks through the variable that holds `p`, and
                 // `Memory.viewRef(p, n)` writes through it.
                 if let Callee::Memory(call @ (MemoryCall::View | MemoryCall::ViewRef)) = callee {
@@ -22752,7 +22761,7 @@ impl<'a> Checker<'a> {
                 *callee = Callee::Cancel(CancelCall::New);
                 Ok(Ty::Source)
             }
-            // `Items()`: values of any types under the keys a program gives, none yet (3718).
+            // `Items()`: values of any types under the keys a program gives, none yet (3719).
             "Items" if builtin => {
                 arity(0).map_err(|diag| diag.hint("an `Items` starts with nothing in it: `var items = Items()`, then `items.set(key, value)`"))?;
                 *callee = Callee::Items(ItemsCall::New, Ty::Void, String::new());
@@ -27976,10 +27985,11 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The methods of an `Items` (choices 3718 to 3722): `set(key, value)` keeps a value of any
+    /// The methods of an `Items` (choices 3719 to 3723): `set(key, value)` keeps a value of any
     /// type under a key, `get<T>(key)` lends what is under it and `take<T>(key)` moves it out,
     /// each `null` when nothing is there or what is there is of another type. `length`,
     /// `isEmpty` and `clear` are those of every collection.
+    #[allow(clippy::too_many_arguments)]
     fn items_method(&mut self, recv: &Expr, writable: bool, name: &str, name_span: Span, args: &mut [Expr], callee: &mut Callee, span: Span) -> Res<Ty> {
         let arity = |count: usize| takes(name, count, args.len(), span);
         let types = match &*callee {
@@ -27996,7 +28006,7 @@ impl<'a> Checker<'a> {
             }
         };
         match name {
-            "set" | "take" => {
+            "set" | "take" | "clear" => {
                 if writable {
                     self.not_locked(recv, Access::Write)?;
                 } else {
@@ -28007,8 +28017,7 @@ impl<'a> Checker<'a> {
                     return Err(self.read_only(recv, diag.hint("take the value as `ref` instead of `read`")));
                 }
             }
-            "get" => {}
-            "length" | "isEmpty" | "clear" => return self.collection_method(recv, &Ty::Items, &Ty::Items, writable, name, name_span, args, span),
+            "get" | "length" | "isEmpty" => {}
             _ => {
                 let diag = Diag::error(name_span, format!("an `Items` has no method `{name}`"));
                 let known = ["set", "get", "take", "length", "isEmpty", "clear"];
@@ -28025,6 +28034,9 @@ impl<'a> Checker<'a> {
                 };
                 return Err(diag.note("its methods: `set`, `get`, `take`, `length`, `isEmpty`, `clear`"));
             }
+        }
+        if matches!(name, "length" | "isEmpty" | "clear") {
+            return self.collection_method(recv, &Ty::Items, &Ty::Items, writable, name, name_span, args, span);
         }
         if name == "set" {
             arity(2)?;
