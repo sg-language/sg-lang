@@ -620,7 +620,9 @@ struct Versioned : IProblemShaper {
 
 A server is made of an application and its options, listens at one address or more, and runs until its token is
 cancelled or the program is told to stop by `SIGTERM` or Ctrl-C. Each connection is a task of its own, which keeps
-one context for all of its requests and runs on a thread with nothing to do, while the listener takes the next; the application is shared by them all and lent `read`, so what it changes as
+one context for all of its requests and runs on a thread with nothing to do, while the listener takes the next; after
+16 requests in a row it lets the other tasks of its thread go first, so a client that sends requests faster than it
+reads the answers holds no thread from the others. The application is shared by them all and lent `read`, so what it changes as
 it serves is `atomic` or `locked`.
 
 ```sg

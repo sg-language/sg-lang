@@ -1,0 +1,181 @@
+// A connection whose requests are always ready, and whose answers are always taken, never makes the
+// task of its connection wait: every 16 requests in a row it lets the other tasks of its thread go
+// first (choice 3691). One such connection on every thread, and one more, still leave a plain
+// connection served; without the turns the test would never end.
+
+struct Ping : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        return await ctx.response.respondAsync(200, "text/plain", "pong".asBytes())
+    }
+}
+
+const string Request = "GET /ping HTTP/1.1\r\nhost: x\r\n\r\n"
+
+// Requests without end until `stop` is cancelled; the answers are counted and let go of.
+struct Endless : IStream, IDisposable {
+    CancellationToken stop
+    nint at
+    long written
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        if this.stop.isCancelled() {
+            return Ok(0)
+        }
+        var request = Request.asBytes()
+        nint filled = 0
+        while filled < buffer.length() {
+            nint count = (buffer.length() - filled).min(request.length() - this.at)
+            buffer[filled..filled + count].copyFrom(request[this.at..this.at + count])
+            filled += count
+            this.at = (this.at + count) % request.length()
+        }
+        return Ok(filled)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        this.written += bytes.length()
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return this.writeBytes(bytes)
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            this.written += piece.length()
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return this.writePieces(pieces)
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    void dispose(ref this) {
+        if this.written == 0 {
+            print("a connection that was never answered")
+        }
+    }
+}
+
+// One request, closing; what the server wrote is shown when it lets go of the stream.
+struct Plain : IStream, IDisposable {
+    List<byte> input
+    nint at
+    List<byte> output
+    CancellationSource done
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = buffer.length().min(this.input.length() - this.at)
+        buffer[0..count].copyFrom(this.input[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        this.output.addAll(bytes)
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return this.writeBytes(bytes)
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            this.output.addAll(piece)
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return this.writePieces(pieces)
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    void dispose(ref this) {
+        var text = string.fromUtf8(this.output) ?? ""
+        var lines = List<string>()
+        for line in text.split("\r\n") {
+            if !line.startsWith("date:") {
+                lines.add(line.clone())
+            }
+        }
+        print(string.join(", ", lines))
+        this.done.cancel()
+    }
+}
+
+async void serve<S>(shared HttpServer<Ping> server, S stream) where S : IStream {
+    await server.serveConnectionAsync(stream)
+}
+
+async void main() {
+    var server = new shared HttpServer(Ping {}, HttpServerOptions { stopOnSignals = false })
+    var stop = CancellationSource()
+    var group = TaskGroup()
+    for _ in 0..Task.processorCount() + 1 {
+        group.add(serve(share server, Endless { stop = stop.token(), at = 0, written = 0 }))
+    }
+    var input = List<byte>()
+    input.addAll("GET /ping HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n".asBytes())
+    group.add(serve(share server, Plain { input = input, at = 0, output = List<byte>(), done = stop }))
+    await group.whenAll()
+    print("every connection ended")
+}
