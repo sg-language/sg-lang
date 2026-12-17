@@ -1,0 +1,6 @@
+room: 7, 2, true
+hall: 6, 1
+tree: 6, 1, 1
+desk: 60, 0, 2
+forest: true, 0
+shelf: false, 1
