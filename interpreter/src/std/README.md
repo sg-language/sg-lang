@@ -89,7 +89,9 @@ archive are one when they differ only in their normal form).
   had folders (`ok_files`, `ok_path`, `ok_process_run`, `ok_signals_next`, `ok_sha256`, `ok_crc32` and the
   others). `cargo test` in `interpreter/` runs every one interpreted and compiled, under the sanitizers
   (`golden` and `compiled` in `tests/golden.rs`); `sg tests/std/json/ok_json.sg` runs one, and
-  `UPDATE_GOLDEN=1 cargo test --release --test golden` writes the `.out` files again.
+  `UPDATE_GOLDEN=1 cargo test --release --test golden` writes the `.out` files again. A test that needs
+  megabytes only as filler keeps them as text, for the memory `golden` takes with a cell for each item
+  ([how it is tested](../../docs/testing.md)).
 - The larger suites lie there too: `json/json-suite`, `regex/regex-suite` (and its differential test
   `differ/`), `compression/zip-suite` and `unicode/normalization-suite`, run by `tests/cli.rs`.
 - `the_modules_of_std_are_as_the_compiler_says` (`tests/golden.rs`) holds `STD_MODULES` of `src/source.rs` to

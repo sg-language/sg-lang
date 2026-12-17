@@ -811,6 +811,113 @@ fn needs_nothing_of_128_bits() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// What the process holds of the machine's memory, in KB, as Linux says it under `name` in
+/// `/proc/self/status`: `VmRSS:` is what it holds now, `VmHWM:` the most it has held.
+#[cfg(target_os = "linux")]
+fn memory_kb(name: &str) -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    status.lines().find_map(|line| line.strip_prefix(name)).and_then(|rest| rest.trim().trim_end_matches("kB").trim().parse().ok()).unwrap_or(0)
+}
+
+/// A program that leaves the process holding this much more memory than before it has what it
+/// let go given back to the system (see `run_giving_back`).
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const GIVEN_BACK_KB: u64 = 64 << 10;
+
+/// Gives back to the system the memory the programs interpreted in this process have let go.
+/// glibc, the C library of most of Linux, keeps what a thread frees in the part of the heap the
+/// thread took it from (an arena, of which a machine of 8 threads has up to 64), and gives the
+/// system back only what lies at the end of a part. What a program that held 1 GB let go so
+/// stays with the process, while the programs after it take theirs from other parts.
+/// `malloc_trim` gives back every page no block lies in.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn give_back() {
+    extern "C" {
+        fn malloc_trim(pad: usize) -> i32;
+    }
+    // SAFETY: `malloc_trim` takes the lock of each arena, as `free` does, and changes no block
+    // that is in use.
+    unsafe { malloc_trim(0) };
+}
+
+/// Keeps glibc at the two sizes it starts with: from 128 KB on a block is taken from the system
+/// on its own, and goes back to it when freed, and the end of an arena keeps no more than
+/// 128 KB free. Left alone, glibc raises the first to the size of each larger block that is
+/// freed, up to 32 MB, and the second to twice that; `malloc_trim` leaves the end of an arena as
+/// it is, so each arena could then keep 64 MB that nothing gives back.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn keep_heap_sizes() {
+    extern "C" {
+        fn mallopt(parameter: i32, value: i32) -> i32;
+    }
+    const M_TRIM_THRESHOLD: i32 = -1;
+    const M_MMAP_THRESHOLD: i32 = -3;
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    // SAFETY: `mallopt` writes two numbers of the allocator under the lock of the first arena.
+    // The other threads read them as whole words, as they do when glibc itself raises them in
+    // `free`, without a lock.
+    ONCE.call_once(|| unsafe {
+        mallopt(M_TRIM_THRESHOLD, 128 << 10);
+        mallopt(M_MMAP_THRESHOLD, 128 << 10);
+    });
+}
+
+/// `run_file`, and after it the memory the program let go given back to the system when the
+/// process is left holding `GIVEN_BACK_KB` more than before (see `give_back`). The programs of
+/// `golden` run in this process, several at a time, and a few hold 1 GB or more: measured on
+/// Linux with 8 threads, the test held 5.0 GB at most without this and 1.8 GB with it, and took
+/// no longer (196 seconds, of which the 175 calls of `malloc_trim` took 2.3 together).
+fn run_giving_back(path: &Path) -> String {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        keep_heap_sizes();
+        let before = memory_kb("VmRSS:");
+        let text = run_file(path);
+        if memory_kb("VmRSS:") >= before + GIVEN_BACK_KB {
+            give_back();
+        }
+        text
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    run_file(path)
+}
+
+/// The file `GOLDEN_MEMORY` names, for `golden` to tell which of its programs hold much memory,
+/// as when the system ends the test for the memory it takes: the programs then run one at a
+/// time, and for each a line says how many MB more than before it the process held at most
+/// while it ran, with numbers kept as their bytes and with a cell for each item.
+/// `GOLDEN_MEMORY=/tmp/memory.tsv cargo test --release --test golden -- --exact golden` and
+/// `sort -n /tmp/memory.tsv` put the largest last. Told on Linux, which keeps the most a process
+/// has held and starts the count again when asked. A program the test starts as a process of
+/// its own (see `run_file`) holds its memory there, and its line says nothing of it.
+fn memory_file() -> Option<std::fs::File> {
+    let file = std::env::var_os("GOLDEN_MEMORY")?;
+    if !cfg!(target_os = "linux") {
+        panic!("GOLDEN_MEMORY: the memory of each program is told on Linux alone");
+    }
+    Some(std::fs::File::create(file).unwrap())
+}
+
+/// `work`, a program run alone, and in `told` the line of `memory_file` for it.
+#[cfg(target_os = "linux")]
+fn measured<R>(told: &mut std::fs::File, cells: bool, path: &Path, work: impl FnOnce() -> R) -> R {
+    use std::io::Write;
+    #[cfg(target_env = "gnu")]
+    give_back();
+    // `5` starts the count of the most the process has held again (proc(5), `clear_refs`).
+    std::fs::write("/proc/self/clear_refs", "5").unwrap();
+    let before = memory_kb("VmRSS:");
+    let done = work();
+    let most = memory_kb("VmHWM:").saturating_sub(before) >> 10;
+    writeln!(told, "{most}\t{}\t{}", if cells { "cells" } else { "bytes" }, path.display()).unwrap();
+    done
+}
+
+#[cfg(not(target_os = "linux"))]
+fn measured<R>(_: &mut std::fs::File, _: bool, _: &Path, work: impl FnOnce() -> R) -> R {
+    work()
+}
+
 #[test]
 fn golden() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -827,6 +934,7 @@ fn golden() {
     files.sort();
     files.extend(library_cases());
     assert!(!files.is_empty());
+    let mut memory = memory_file();
 
     // Each program runs with numbers, truths and characters kept as their bytes, and again
     // with a cell for each item: the two give the same answers (choice 2662). The second time,
@@ -839,8 +947,8 @@ fn golden() {
         CELLS_ALONE.store(cells, std::sync::atomic::Ordering::Relaxed);
         sg::interp::keep_items_as_bytes(!cells);
         sg::hardware_aes::use_hardware(!cells);
-        let failures: Vec<String> = in_parallel(&files, |path| {
-            let actual = run_file(path);
+        let check = |path: &PathBuf| {
+            let actual = run_giving_back(path);
             let golden = path.with_extension("out");
             if update {
                 write_golden(&golden, &actual);
@@ -848,10 +956,12 @@ fn golden() {
             }
             let expected = std::fs::read_to_string(golden_of(&golden)).unwrap_or_default();
             (actual != expected).then(|| format!("--- {}\nexpected:\n{expected}\nactual:\n{actual}", path.strip_prefix(root).unwrap_or(path).display()))
-        })
-        .into_iter()
-        .flatten()
-        .collect();
+        };
+        let checked = match &mut memory {
+            Some(told) => files.iter().map(|path| measured(told, cells, path.strip_prefix(root).unwrap_or(path), || check(path))).collect(),
+            None => in_parallel(&files, check),
+        };
+        let failures: Vec<String> = checked.into_iter().flatten().collect();
         sg::interp::keep_items_as_bytes(true);
         sg::hardware_aes::use_hardware(true);
         CELLS_ALONE.store(false, std::sync::atomic::Ordering::Relaxed);
