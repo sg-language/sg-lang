@@ -141,8 +141,10 @@ pub(crate) fn bounded<T: Send + 'static>(
 ) -> Result<T, Stopped> {
     let until = Instant::now() + limit.time;
     command.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Tied before it is started: a signal that ends `sg` in between ends it as well.
+    let tied = Tied::before();
     let child = command.spawn().map_err(|error| Stopped::Absent(not_started(error)))?;
-    let tied = Tied::of(&child);
+    tied.holds(&child);
     let mut running = Running { child, tied, ended: false };
     let unread = || Stopped::Refused("what git wrote could not be read".to_string());
     let (Some(mut out), Some(mut errors)) = (running.child.stdout.take(), running.child.stderr.take()) else { return Err(unread()) };

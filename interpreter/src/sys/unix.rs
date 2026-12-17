@@ -265,8 +265,11 @@ pub(crate) fn terminal_front(group: i64) -> std::io::Result<()> {
     }
 }
 
-/// The program tied to this one, 0 when there is none: the signal that ends `sg` ends it first.
+/// The program tied to this one, which the signal that ends `sg` ends first: its number, 0 when
+/// there is none, `STARTING` while it is being started and has no number yet, and
+/// `STARTING - signal` when that signal came meanwhile.
 static TIED: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+const STARTING: std::ffi::c_int = -1;
 
 /// The signals that end `sg` and can be caught: `SIGHUP`, `SIGINT` and `SIGTERM`.
 const ENDING: [std::ffi::c_int; 3] = [1, 2, 15];
@@ -279,9 +282,22 @@ extern "C" {
     fn geteuid() -> u32;
 }
 
-/// Ends the tied program, then this one by the same signal, as it ends with no handler.
+/// Ends the tied program, then this one by the same signal, as it ends with no handler. A
+/// program that is being started cannot be ended yet: the signal is kept for `Tied::holds`,
+/// which does both once the program has its number.
 extern "C" fn end_tied_and_self(number: std::ffi::c_int) {
-    let pid = TIED.load(std::sync::atomic::Ordering::SeqCst);
+    use std::sync::atomic::Ordering::SeqCst;
+    let mut pid = TIED.load(SeqCst);
+    while pid == STARTING {
+        match TIED.compare_exchange(STARTING, STARTING - number, SeqCst, SeqCst) {
+            Ok(_) => return,
+            Err(now) => pid = now,
+        }
+    }
+    // One signal is kept already, and ends `sg` as this one would.
+    if pid < STARTING {
+        return;
+    }
     // SAFETY: `kill`, `signal` and `raise` may be called in a handler. The number is that of a
     // program this one started and has not waited for, so it names no other.
     unsafe {
@@ -293,18 +309,23 @@ extern "C" fn end_tied_and_self(number: std::ffi::c_int) {
     }
 }
 
-/// A program `sg` started and waits for (git, as it fetches a package; choice 2648), which does
+/// A program `sg` starts and waits for (git, as it fetches a package; choice 2648), which does
 /// not go on when `sg` is ended by a signal: while it is tied, the signals that end `sg` end it
 /// first. It stays in the group of `sg`, so what it starts can still ask at the terminal, and
 /// Ctrl-C there reaches them all as it did; what it started ends once it is gone, their pipes
 /// to it closed. One program is tied at a time.
+///
+/// The tie is made before the program is started and told of it by `holds`, so that no signal
+/// finds a program that runs and is not yet tied: one that comes in between is kept, and ends
+/// both in `holds`.
 pub(crate) struct Tied {
     before: [usize; 3],
 }
 
 impl Tied {
-    pub(crate) fn of(child: &std::process::Child) -> Tied {
-        TIED.store(child.id() as std::ffi::c_int, std::sync::atomic::Ordering::SeqCst);
+    /// The tie of a program that is started next.
+    pub(crate) fn before() -> Tied {
+        TIED.store(STARTING, std::sync::atomic::Ordering::SeqCst);
         let mut before = [SIG_IGN; 3];
         for (at, number) in ENDING.into_iter().enumerate() {
             // SAFETY: the handler makes only calls a handler may make.
@@ -318,6 +339,14 @@ impl Tied {
         Tied { before }
     }
 
+    /// The program was started. A signal that came while it was ends it now, and `sg` after it.
+    pub(crate) fn holds(&self, child: &std::process::Child) {
+        let was = TIED.swap(child.id() as std::ffi::c_int, std::sync::atomic::Ordering::SeqCst);
+        if was < STARTING {
+            end_tied_and_self(STARTING - was);
+        }
+    }
+
     /// Ends the program, which has not been waited for.
     pub(crate) fn end(&self, child: &mut std::process::Child) {
         let _ = child.kill();
@@ -325,19 +354,29 @@ impl Tied {
 
     /// The program was waited for: its number is no longer its own.
     pub(crate) fn over(&self) {
-        TIED.store(0, std::sync::atomic::Ordering::SeqCst);
+        use std::sync::atomic::Ordering::SeqCst;
+        let pid = TIED.load(SeqCst);
+        // A signal kept for a program that is being started is left for `holds`.
+        if pid > 0 {
+            let _ = TIED.compare_exchange(pid, 0, SeqCst, SeqCst);
+        }
     }
 }
 
 impl Drop for Tied {
     fn drop(&mut self) {
-        self.over();
+        let was = TIED.swap(0, std::sync::atomic::Ordering::SeqCst);
         for (at, number) in ENDING.into_iter().enumerate() {
             // `SIG_ERR` is what a refused handler gives: nothing was changed then.
             if self.before[at] != SIG_IGN && self.before[at] != usize::MAX {
                 // SAFETY: what the signal did before.
                 unsafe { signal_does(number, self.before[at]) };
             }
+        }
+        // A signal kept for a program that was never started does what it did before.
+        if was < STARTING {
+            // SAFETY: a signal this program was sent, sent to itself again.
+            unsafe { raise_signal(STARTING - was) };
         }
     }
 }
@@ -1544,4 +1583,65 @@ pub(crate) fn interface_index(name: &str) -> u32 {
     let Ok(name) = std::ffi::CString::new(name) else { return 0 };
     // SAFETY: a text ended by a zero byte, which lives across the call.
     unsafe { if_nametoindex(name.as_ptr()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::{Command, Stdio};
+
+    /// Whether the program numbered `pid` is there.
+    fn lives(pid: &str) -> bool {
+        Command::new("kill").args(["-0", pid]).stderr(Stdio::null()).status().is_ok_and(|status| status.success())
+    }
+
+    /// A signal that comes while a program is being started, when it has no number to be ended
+    /// by, is kept: it ends the program once it is started and `sg` after it, and ends `sg`
+    /// alone when the program could not be started. The test runs itself as a program of its
+    /// own, which the signal ends.
+    #[test]
+    fn a_signal_that_comes_while_a_program_is_started_ends_both() {
+        const NAMED: &str = "SG_TEST_TIED";
+        if let Some(named) = std::env::var_os(NAMED) {
+            let tied = Tied::before();
+            // SAFETY: a signal to this thread, whose handler has returned when `raise` does.
+            unsafe { raise_signal(15) };
+            if !named.is_empty() {
+                let mut child = Command::new("sleep").arg("600").spawn().unwrap();
+                std::fs::write(&named, child.id().to_string()).unwrap();
+                tied.holds(&child);
+                // Reached only when the signal was lost.
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            drop(tied);
+            // Reached only when the signal was lost: the test sees a program that ended itself.
+            std::process::exit(0);
+        }
+        let dir = std::env::temp_dir().join(format!("sg-tied-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = format!("{}::a_signal_that_comes_while_a_program_is_started_ends_both", module_path!().split_once("::").unwrap().1);
+        let again = |named: &std::ffi::OsStr| {
+            let mut test = Command::new(std::env::current_exe().unwrap());
+            test.args([&name, "--exact", "--test-threads=1"]).env(NAMED, named).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            test.status().unwrap()
+        };
+        // The program is started after the signal: it is ended, then the one that started it.
+        let started = dir.join("started");
+        assert_eq!(again(started.as_os_str()).signal(), Some(15));
+        let pid = std::fs::read_to_string(&started).expect("the signal was not kept until the program was started");
+        let start = std::time::Instant::now();
+        while lives(&pid) {
+            if start.elapsed() > std::time::Duration::from_secs(10) {
+                let _ = Command::new("kill").args(["-9", &pid]).status();
+                panic!("the program went on after the signal ended the one that started it");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // No program is started: the signal ends the one that would have started it.
+        assert_eq!(again(std::ffi::OsStr::new("")).signal(), Some(15));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
