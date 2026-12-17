@@ -345,8 +345,8 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 
 | ASP.NET Core | SG | Where |
 |---|---|---|
-| `WebApplicationFactory`, `TestServer` | **Otherwise:** the program's own start against the real server, over a stream in memory | Part 6, proposal 32 |
-| A client that keeps cookies | **Takes** | Part 6, proposal 32 |
+| `WebApplicationFactory`, `TestServer` | **Otherwise:** the program's own start against the real server, over a stream in memory | Part 6, proposal 32, after the preview (3711) |
+| A client that keeps cookies | **Takes** | Part 6, proposal 32, after the preview (3711) |
 | A scheme of authentication only for tests | **Leaves:** a scheme turned on by the environment would let any user in if production were started as `test`; a test signs in as a client does, or makes a token with a key of its settings | - |
 | `FakeTimeProvider` | **New,** with the clock | [choice 3593](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
 
@@ -388,7 +388,7 @@ Each layer is open through an interface, as .NET opens it, so a package adds wha
 
 The inventory finds no reason against what was decided before the parts started, so each stands: the checks of
 what was read (3092), the answers as problems (3093), the state and items (3094), the shapes of an endpoint
-(3096), a `test` that awaits (3097), templates, the case of a path and the slash (3098 to 3100), the names in the
+(3096), templates, the case of a path and the slash (3098 to 3100), the names in the
 environment (3101), the description of a type (3102, 3103), authorization's fallback, compression over HTTPS and
 the order checked (3104 to 3106), the log's path (3145), `HttpError` open (3148) and a setting left unset (3155).
 [choice 3586](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) changes the list of places that the page of middleware proposes, not choice 3106,
@@ -434,7 +434,7 @@ tenants.addRoutes(ref app.routes.group("/api/tenants", share shop.tenants))
 | `operationId` | The endpoint's name (3598) |
 | `CreatedAtAction`, `Url.Action` | A link made from the function, checked by the compiler (3599) |
 | What the constructor is given | The state of the group, a `share` of a `shared` field of the program's state, `read Tenants state` (3600) |
-| A test that calls the action | `TestContext` in a `test` block, the endpoint called as a function, its answer a value of its type (3601) |
+| A test that calls the action | `TestContext`, a type of a library after the preview, the endpoint called as a function, its answer a value of its type (3601, 3711) |
 | Areas | A group inside a group |
 
 The site says this on a page of its own (3602).
@@ -462,7 +462,7 @@ ASP.NET Core's versions come from `Asp.Versioning`, a library of Microsoft's bes
 
 The inventory finds no reason against what was decided before the parts started, so each stands: the checks of
 what was read (3092), the answers as problems (3093), the state and items (3094), the shapes of an endpoint
-(3096), a `test` that awaits (3097), templates, the case of a path and the slash (3098 to 3100), the names in the
+(3096), templates, the case of a path and the slash (3098 to 3100), the names in the
 environment (3101), the description of a type (3102, 3103), authorization's fallback, compression over HTTPS and
 the order checked (3104 to 3106), the log's path (3145), `HttpError` open (3148) and a setting left unset (3155).
 Choice 3586 changes the list of places that the page of middleware proposed, not choice 3106, which checks
