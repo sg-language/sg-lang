@@ -25,7 +25,10 @@ The types are seen from every file of a program, with no `require` line and no `
   `HttpError`, `Problem` and `IProblemShaper`, answered as problems of RFC 9457 (choices 3670 to 3675), or a line of
   text to a client whose `Accept` takes no JSON. `ServerSettings`, the section `server` of a program's settings
   (choices 3690 and 3698 to 3702), is here too: `runAsync` reads it before `start`, and `HttpApp(host, state)`
-  begins `app.server` from it.
+  begins `app.server` from it. `runAsync` runs the work in the background `start` added to the host beside the
+  server (choices 3705 to 3710): started once the listeners are bound, told to end after the server has
+  stopped, in what the server left of `drainDelay` and `shutdownTimeout`; the host listens for the signals, and
+  the server stops by the host's token.
 - `client.sg`: the client's side of a connection.
 - `pool.sg`: `HttpClient`, its pool, Happy Eyeballs, the policy of addresses, the handlers, HTTPS, redirects and the opening of a compressed body.
 - `url.sg`: `Url`.

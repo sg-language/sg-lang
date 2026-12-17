@@ -20,7 +20,9 @@
 //     }
 //
 // `runAsync` names the host, reads the server's settings, calls `start` once, binds the listeners
-// (`start`'s, the settings', or `localhost:8080`), logs where it listens, and serves until stopped.
+// (`start`'s, the settings', or `localhost:8080`), logs where it listens, starts the work in the
+// background `start` added to the host, and serves until stopped; then the server stops, and the
+// work is told to end after it.
 // Until routing (part 7) an application ends in the one endpoint `fallback` gives it, and stays
 // the answer to what no route takes once routing comes, as ASP.NET Core's `MapFallback`.
 //
@@ -285,23 +287,23 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         }
     }
 
-    // Runs a program (choices 3624, 3654 to 3656): names the host `name` (its environment is the
-    // variable `{name}__ENVIRONMENT`), reads the section `server` of its settings, calls `start`
-    // once, binds the listeners, writes in the log where it listens, and serves until `token` is
-    // cancelled or the program is stopped by a signal. An error before the server serves (a name
-    // that is not one, a setting of the server, `start`'s, links out of their order, a listener that
-    // does not bind) is given back, and `main` ends with 1.
+    // Runs a program (choices 3624, 3654 to 3656, 3705 to 3710): names the host `name` (its
+    // environment is the variable `{name}__ENVIRONMENT`), reads the section `server` of its
+    // settings, calls `start` once, binds the listeners, writes in the log where it listens, starts
+    // the work in the background `start` added, and serves until `token` is cancelled, the program
+    // is stopped by a signal, `host.lifetime.stop()` is called, or a work in the background fails.
+    // Then the server stops; after it the token of each work is cancelled and each is waited for,
+    // in what the server left of `server.shutdownTimeout` and a second at least; and the state is
+    // let go of last. An error before the server serves (a name that is not one, a setting of the
+    // server, `start`'s, links out of their order, a name two works share, a listener that does not
+    // bind) is given back before any work runs, and so is a work that failed: `main` ends with 1.
     public async Result<void, AppError> runAsync(read Func<ref AppHost, async Result<HttpApp<S>, AppError>> start, read string name, List<string> args = List<string>(), read CancellationToken token = CancellationToken.None) {
         var host = try await AppHost.namedAsync(name, args, token)
         // The section `server` of the settings (choice 3690), read before `start` is called: `HttpApp(host,
         // state)` begins from it.
         _ = try await host.serverAsync<ServerSettings>()
         var app = try await start(ref host)
-        // The work in the background `start` added is started with the server's part of the start
-        // and the end (part 6, slice 5); until then it is refused, not left out without a word.
-        if host.hasWorks() {
-            return Error(AppError.Text("`host.addBackground` is not run by `HttpApp.runAsync` yet: a program with no server runs its work with `AppHost.runAsync`"))
-        }
+        try host.checkWorks()
         if app.misordered {
             return Error(AppError.Text("`useBeforeRouting` was called after `use`: a link before routing runs before every link of `use`, so `start` adds them in that order, `app.useBeforeRouting(...)` for each and then `app.use(...)` for each"))
         }
@@ -319,6 +321,10 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         }
         var environment = app.environment.clone()
         var options = app.server
+        // The host listens for the signals, and tells the server as it tells the work in the
+        // background and what waits on the program's life: the server stops by the host's token.
+        var onSignals = options.stopOnSignals
+        options.stopOnSignals = false
         var server = HttpServer(app, options)
         // Where each listener is, its port added once the system chose it for port 0.
         var where = List<string>()
@@ -353,9 +359,33 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         for at in where {
             Log.info($"listening on {at} ({environment})".toString())
         }
-        try await server.runAsync(token)
-        return Ok()
+        // Listened for before the work starts, so that no signal comes in between.
+        SignalListener? signals = null
+        if onSignals {
+            signals = Signals.listen(List<Signal> { Signal.Interrupt, Signal.Terminate })
+        }
+        var group = TaskGroup()
+        host.startWorks(group)
+        // The listeners are bound, so a connection made from here on waits for the server.
+        var serving = httpServing(HttpServer<HttpApp<S>> { core = share server.core }, host.stopping())
+        host.serve()
+        await host.stoppedAsync(signals)
+        var since = Instant.now()
+        // The server stops first: a request still served may need what a work holds.
+        var served = await serving
+        // One time holds the whole end (choice 3708): the work has what the server left of it.
+        await host.endWorksAsync((long)options.drainDelay + (long)options.shutdownTimeout - since.elapsed().milliseconds())
+        await group.whenAll()
+        try served
+        // `server` holds the application and its state, which go as this returns: after the work.
+        return host.outcome()
     }
+}
+
+// Serves until `token` is cancelled and the server has stopped: a task of its own, which holds its
+// share of the server and the token while the host waits to be told to stop.
+async Result<void, IoError> httpServing<A>(HttpServer<A> server, CancellationToken token) where A : IHttpApplication {
+    return await server.runAsync(token)
 }
 
 // The type of the problem of a request whose values are not taken (choice 3093): its page says what
@@ -565,8 +595,8 @@ struct ServerSettings : IDecodable, IValidatable {
         if wrong is not null {
             check.fail("urls", "urls", wrong)
         }
-        httpCheckTime(ref check, "shutdownTimeout", this.shutdownTimeout)
-        httpCheckTime(ref check, "drainDelay", this.drainDelay)
+        AppHost.checkTime(ref check, "shutdownTimeout", this.shutdownTimeout)
+        AppHost.checkTime(ref check, "drainDelay", this.drainDelay)
         if this.maxConnections is not null {
             httpCheckLeast(ref check, "maxConnections", this.maxConnections ?? 0, 1)
         }
@@ -577,10 +607,10 @@ struct ServerSettings : IDecodable, IValidatable {
         var options = HttpServerOptions {}
         this.limits.set(ref options.connection)
         if this.shutdownTimeout is not null {
-            options.shutdownTimeout = httpMilliseconds(this.shutdownTimeout)
+            options.shutdownTimeout = AppHost.millisecondsOf(this.shutdownTimeout)
         }
         if this.drainDelay is not null {
-            options.drainDelay = httpMilliseconds(this.drainDelay)
+            options.drainDelay = AppHost.millisecondsOf(this.drainDelay)
         }
         if this.maxConnections is not null {
             options.maxConnections = this.maxConnections
@@ -642,10 +672,10 @@ struct ServerLimits : IDecodable, IValidatable {
         if this.minAnswerRate is not null {
             httpCheckLeast(ref check, "minAnswerRate", this.minAnswerRate ?? 0, 0)
         }
-        httpCheckTime(ref check, "headTimeout", this.headTimeout)
-        httpCheckTime(ref check, "bodyRateGrace", this.bodyRateGrace)
-        httpCheckTime(ref check, "answerRateGrace", this.answerRateGrace)
-        httpCheckTime(ref check, "idleTimeout", this.idleTimeout)
+        AppHost.checkTime(ref check, "headTimeout", this.headTimeout)
+        AppHost.checkTime(ref check, "bodyRateGrace", this.bodyRateGrace)
+        AppHost.checkTime(ref check, "answerRateGrace", this.answerRateGrace)
+        AppHost.checkTime(ref check, "idleTimeout", this.idleTimeout)
     }
 
     void set(read this, ref HttpOptions options) {
@@ -656,16 +686,16 @@ struct ServerLimits : IDecodable, IValidatable {
         options.minBodyRate = this.minBodyRate ?? options.minBodyRate
         options.minAnswerRate = this.minAnswerRate ?? options.minAnswerRate
         if this.headTimeout is not null {
-            options.headTimeout = httpMilliseconds(this.headTimeout)
+            options.headTimeout = AppHost.millisecondsOf(this.headTimeout)
         }
         if this.bodyRateGrace is not null {
-            options.bodyRateGrace = httpMilliseconds(this.bodyRateGrace)
+            options.bodyRateGrace = AppHost.millisecondsOf(this.bodyRateGrace)
         }
         if this.answerRateGrace is not null {
-            options.answerRateGrace = httpMilliseconds(this.answerRateGrace)
+            options.answerRateGrace = AppHost.millisecondsOf(this.answerRateGrace)
         }
         if this.idleTimeout is not null {
-            options.idleTimeout = httpMilliseconds(this.idleTimeout)
+            options.idleTimeout = AppHost.millisecondsOf(this.idleTimeout)
         }
         options.http2.maxStreams = this.http2.maxStreams ?? options.http2.maxStreams
         options.http2.connectionWindow = this.http2.connectionWindow ?? options.http2.connectionWindow
@@ -701,9 +731,6 @@ struct ServerHttp2Limits : IDecodable, IValidatable {
     }
 }
 
-// The most seconds a time of the settings is: 24 days, whose milliseconds an `int` holds.
-const long HttpSettingSeconds = 2073600
-
 void httpCheckLeast(ref Checks check, read string name, long value, long least) {
     if value < least {
         if least == 0 {
@@ -712,26 +739,6 @@ void httpCheckLeast(ref Checks check, read string name, long value, long least) 
             check.fail(name, "range", $"must be at least {least}".toString())
         }
     }
-}
-
-void httpCheckTime(ref Checks check, read string name, Duration? time) {
-    if time is null {
-        return
-    }
-    if time.nanoseconds() < 0 {
-        check.fail(name, "range", "must not be negative")
-    } else if time.nanoseconds() > HttpSettingSeconds * 1000000000 {
-        check.fail(name, "range", $"must be at most {HttpSettingSeconds}s, 24 days".toString())
-    }
-}
-
-// The milliseconds of a time `httpCheckTime` has taken, a part of one counted as a whole one: 0
-// is no limit in an option, and a time that is not 0 is none.
-int httpMilliseconds(Duration? time) {
-    if time is null {
-        return 0
-    }
-    return (int)((time.nanoseconds() + 999999) / 1000000)
 }
 
 // What is wrong with the text of `server.urls`, `null` when nothing is (choice 3701). It says what

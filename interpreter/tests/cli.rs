@@ -7563,3 +7563,151 @@ fn an_app_with_no_server_runs_its_work() {
         }
     }
 }
+
+/// Work in the background beside a server (part 6, slice 5, choices 3705 to 3710): `HttpApp.runAsync`
+/// starts the work `start` added once the listeners are bound, interpreted and compiled. The host
+/// listens for the signals: one stops the server, then tells each work to end, and the program ends
+/// with 0, its state let go of last. One time holds the whole end: a work that does not hear its
+/// token is named in the log when what the server left of `server.shutdownTimeout` runs out, a
+/// second at least, and the program ends with 1 at once; the time `start` sets is over the
+/// settings'. A program whose `start` asks for no stop on a signal is ended by one as any program.
+#[test]
+fn an_app_runs_its_work_beside_its_server() {
+    struct Case {
+        name: &'static str,
+        words: &'static [&'static str],
+        variables: &'static [(&'static str, &'static str)],
+        code: i32,
+        printed: &'static str,
+        /// The milliseconds the log says the work was waited for, the least and the most.
+        waited: Option<(u32, u32)>,
+    }
+    const LISTENING: &str = "INFO  listening on http://localhost:N (production)\n";
+    const SLOW: &str = "start: slow\nsteady: started\nodd: slow\nsteady: ended\n";
+    let cases = [
+        Case {
+            name: "a signal stops the server, then the work",
+            words: &["signal"],
+            variables: &[],
+            code: 0,
+            printed: "start: signal\nsteady: started\nodd: the signal comes\nsteady: ended\nthe ledger is let go with 2 entries\nmain: the host gave back\n",
+            waited: None,
+        },
+        Case {
+            name: "a work that does not end in what the server left of the time",
+            words: &["slow"],
+            variables: &[("SERVING__SERVER__SHUTDOWN_TIMEOUT", "1500ms")],
+            code: 1,
+            printed: SLOW,
+            waited: Some((1001, 1500)),
+        },
+        Case {
+            name: "the time the server took is taken off, and a second is left at least",
+            words: &["slow", "--server.drainDelay=400ms", "--server.shutdownTimeout=1s"],
+            variables: &[],
+            code: 1,
+            printed: SLOW,
+            waited: Some((1000, 1000)),
+        },
+        Case { name: "a time of no length is a second", words: &["slow", "--server.shutdownTimeout=0s"], variables: &[], code: 1, printed: SLOW, waited: Some((1000, 1000)) },
+        Case {
+            name: "the time `start` sets is over the settings'",
+            words: &["own-time"],
+            variables: &[("SERVING__SERVER__SHUTDOWN_TIMEOUT", "40s")],
+            code: 1,
+            printed: "start: own-time\nsteady: started\nodd: slow\nsteady: ended\n",
+            waited: Some((1000, 1000)),
+        },
+    ];
+    let dir = work("an_app_runs_its_work_beside_its_server");
+    std::fs::write(dir.join("serving.sg"), include_str!("app/serving.sg")).unwrap();
+    let compiler = has_compiler();
+    if compiler {
+        let built = Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "serving.sg", "-o", "serving"]).current_dir(&dir).stdin(Stdio::null()).finished();
+        assert!(built.status.success(), "{}", text(&built.stderr));
+    }
+    let binary = dir.join(if cfg!(windows) { "serving.exe" } else { "serving" });
+    /// The lines of the log without their times, with `N` for the port the system chose, and the
+    /// milliseconds a work was waited for taken out of its line.
+    fn logged(err: &str) -> (String, Option<u32>) {
+        let mut all = String::new();
+        let mut waited = None;
+        for line in err.lines() {
+            let line = match line.split_once("Z ") {
+                Some((time, rest)) if time.starts_with("20") && time.contains('T') => rest,
+                _ => line,
+            };
+            const DID_NOT_END: &str = "did not end in ";
+            match (line.rfind(':'), line.rfind(" ("), line.find(DID_NOT_END)) {
+                (Some(colon), Some(end), _) if line.contains("listening on") && colon < end => {
+                    all.push_str(&line[..colon + 1]);
+                    all.push('N');
+                    all.push_str(&line[end..]);
+                }
+                (_, _, Some(at)) => {
+                    let (number, rest) = line[at + DID_NOT_END.len()..].split_once(' ').unwrap();
+                    waited = Some(number.parse().unwrap());
+                    all.push_str(&line[..at + DID_NOT_END.len()]);
+                    all.push_str("T ");
+                    all.push_str(rest);
+                }
+                _ => all.push_str(line),
+            }
+            all.push('\n');
+        }
+        (all, waited)
+    }
+    let prepared = |command: &mut Command, words: &[&str], variables: &[(&str, &str)]| {
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("SERVING") {
+                command.env_remove(name);
+            }
+        }
+        command.args(words).envs(variables.iter().copied()).current_dir(&dir).stdin(Stdio::null());
+    };
+    for case in &cases {
+        let mut commands = vec![("interpreted", {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_sg"));
+            command.arg(dir.join("serving.sg"));
+            command
+        })];
+        if compiler {
+            commands.push(("compiled", Command::new(&binary)));
+        }
+        for (how, mut command) in commands {
+            prepared(&mut command, case.words, case.variables);
+            let (code, out, err) = ran(&command.finished());
+            let (told, waited) = logged(&err);
+            let mut expected = LISTENING.to_string();
+            if case.waited.is_some() {
+                expected.push_str("ERROR the work in the background did not end in T ms: \"odd\"; the program ends\n");
+            }
+            assert_eq!((code, out.as_str(), told.as_str()), (case.code, case.printed, expected.as_str()), "{}, {how}", case.name);
+            match (case.waited, waited) {
+                (Some((least, most)), Some(waited)) => assert!(least <= waited && waited <= most, "{}, {how}: waited {waited} ms", case.name),
+                (None, None) => {}
+                other => panic!("{}, {how}: {other:?}", case.name),
+            }
+        }
+    }
+    // A program whose `start` asks for no stop on a signal: the host listens for none, and the
+    // signal ends the program as it ends any, with nothing let go of.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        let mut commands = vec![("interpreted", {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_sg"));
+            command.arg(dir.join("serving.sg"));
+            command
+        })];
+        if compiler {
+            commands.push(("compiled", Command::new(&binary)));
+        }
+        for (how, mut command) in commands {
+            prepared(&mut command, &["unheard"], &[]);
+            let ended = command.finished();
+            assert_eq!(ended.status.signal(), Some(15), "{how}: {}", text(&ended.stderr));
+            assert_eq!(logged(&text(&ended.stderr)).0, LISTENING, "{how}");
+        }
+    }
+}

@@ -953,10 +953,10 @@ a bottleneck too large to pass.*
    reader, `host.settingsAsync<T>()` (choices 3692 to 3696), and the third, the server's own settings (choices 3698 to 3702), built the same day.* The
    sources, comments in the file, names in the environment, the command line, `Secret` and
    `_FILE`, the check at the start, the server's own settings.
-5. **Start and end:** *Decided on 17 December 2026 (choices 3705 to 3710), in two pull requests; the first,
-   the host's part, built the same day: `IBackgroundService`, `host.addBackground`, `AppLifetime` and the
-   program with no server, `AppHost.runAsync`. The second runs the work beside a server; until it,
-   `HttpApp.runAsync` refuses a `start` that added any.* Work in the background, `life.startedAsync` and
+5. **Start and end:** *Decided on 17 December 2026 (choices 3705 to 3710), and built the same day in two pull
+   requests: the first, the host's part, `IBackgroundService`, `host.addBackground`, `AppLifetime` and the
+   program with no server, `AppHost.runAsync`; the second, the server's part, `HttpApp.runAsync` running the
+   work beside the server.* Work in the background, `life.startedAsync` and
    `life.stop()`, the order of an end, the state
    let go of. The start run in each worker of several processes comes with the server's slice 5, after the
    preview (choice 3623).

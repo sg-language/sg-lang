@@ -162,11 +162,6 @@ public struct AppHost {
         this.works.add(AppWork { name = name.clone(), work = work })
     }
 
-    // Whether `start` added work in the background.
-    bool hasWorks(read this) {
-        return !this.works.isEmpty()
-    }
-
     // An error of the start for a name two works were given.
     Result<void, AppError> checkWorks(read this) {
         for i in 0..this.works.length() {
@@ -196,6 +191,12 @@ public struct AppHost {
         this.lifetime.life.started.cancel()
     }
 
+    // The token cancelled when the program is told to stop, which the server of a program stops
+    // by: the host listens for the signals, and tells the server as it tells the rest.
+    CancellationToken stopping(read this) {
+        return this.lifetime.life.stop.token()
+    }
+
     // Waits until the program is told to stop: by a signal `signals` listens for, by `stop()`, by
     // the token of `runAsync`, by a work in the background that failed. The listener goes as this
     // returns, so that a second signal ends the program.
@@ -214,14 +215,16 @@ public struct AppHost {
     // Ends the work in the background (proposal 31 of part 6, choice 3708): cancels its token and
     // waits for each, `ms` at most and a second at least. A work that has not ended by then is
     // named in the log and the program ends at once with 1, as a task is not stopped from outside.
-    async void endWorksAsync(read this, int ms) {
+    async void endWorksAsync(read this, long ms) {
         this.lifetime.life.ending.cancel()
         if this.running.isEmpty() || this.lifetime.life.left.load() == 0 {
             return
         }
-        var time = ms
-        if time < AppLeastEndMs {
-            time = AppLeastEndMs
+        var time = AppLeastEndMs
+        if ms > AppFarOff {
+            time = AppFarOff
+        } else if ms > AppLeastEndMs {
+            time = (int)ms
         }
         if await Task.delay(time, this.lifetime.life.ended.token()) is Error(_) {
             return
@@ -257,6 +260,28 @@ public struct AppHost {
             return Ok()
         }
         return Error(AppError.Text($"the program stopped: the work in the background failed: {names}".toString()))
+    }
+
+    // The check of a time of the section `server`, the host's own and those the server reads: it is
+    // not negative, and 24 days at most.
+    void checkTime(ref Checks check, read string name, Duration? time) {
+        if time is null {
+            return
+        }
+        if time.nanoseconds() < 0 {
+            check.fail(name, "range", "must not be negative")
+        } else if time.nanoseconds() > AppSettingSeconds * 1000000000 {
+            check.fail(name, "range", $"must be at most {AppSettingSeconds}s, 24 days".toString())
+        }
+    }
+
+    // The milliseconds of a time `checkTime` has taken, a part of one counted as a whole one: 0
+    // is no limit in an option, and a time that is not 0 is none.
+    int millisecondsOf(Duration? time) {
+        if time is null {
+            return 0
+        }
+        return (int)((time.nanoseconds() + 999999) / 1000000)
     }
 
     // Runs a program with no server (choice 3707): names the host `name`, reads the time of its end
@@ -436,24 +461,15 @@ struct HostSettings : IDecodable, IValidatable {
     Duration? shutdownTimeout = null
 
     public void validate(read this, ref Checks check) {
-        var time = this.shutdownTimeout
-        if time is null {
-            return
-        }
-        if time.nanoseconds() < 0 {
-            check.fail("shutdownTimeout", "range", "must not be negative")
-        } else if time.nanoseconds() > AppSettingSeconds * 1000000000 {
-            check.fail("shutdownTimeout", "range", $"must be at most {AppSettingSeconds}s, 24 days".toString())
-        }
+        AppHost.checkTime(ref check, "shutdownTimeout", this.shutdownTimeout)
     }
 
-    // The time in milliseconds, a part of one counted as one.
+    // The time in milliseconds, the server's when no setting says.
     int milliseconds(read this) {
-        var time = this.shutdownTimeout
-        if time is null {
+        if this.shutdownTimeout is null {
             return AppEndMs
         }
-        return (int)((time.nanoseconds() + 999999) / 1000000)
+        return AppHost.millisecondsOf(this.shutdownTimeout)
     }
 }
 

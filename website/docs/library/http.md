@@ -198,7 +198,7 @@ It prints, with the log's line on the standard error:
 | Signature | What it does |
 |---|---|
 | `HttpApp<S> HttpApp(read AppHost host, shared S state)` | An application of `host` that holds `state`; the environment and the clock of the host are copied, so it keeps no borrow of it |
-| `async Result<void, AppError> HttpApp.runAsync(read Func<ref AppHost, async Result<HttpApp<S>, AppError>> start, read string name, List<string> args = List<string>(), read CancellationToken token = CancellationToken.None)` | Runs a program: the host named `name`, its environment the variable `{name}__ENVIRONMENT`, its command line `args`; `start` called once; its listeners bound; served until `token` is cancelled, or a signal comes when `server.stopOnSignals` is on. A name that is not one, a name of an environment that is not letters, digits, `-` and `_`, an error of `start`, links added out of their [order](#the-order-of-the-links) and a listener that does not bind end the run before it serves. The type `S` is found from what `start` gives |
+| `async Result<void, AppError> HttpApp.runAsync(read Func<ref AppHost, async Result<HttpApp<S>, AppError>> start, read string name, List<string> args = List<string>(), read CancellationToken token = CancellationToken.None)` | Runs a program: the host named `name`, its environment the variable `{name}__ENVIRONMENT`, its command line `args`; `start` called once; its listeners bound; the [work in the background](#beside-a-server) `start` added started; served until `token` is cancelled, a signal comes when `server.stopOnSignals` is on, `stop()` of the program's [life](#applifetime) is called, or a work fails. Then the server stops, and the work is told to end after it. A name that is not one, a name of an environment that is not letters, digits, `-` and `_`, an error of `start`, links added out of their [order](#the-order-of-the-links), a name two works share and a listener that does not bind end the run before it serves and before any work runs; a work that failed is the error of the run. The type `S` is found from what `start` gives |
 | `void listen(ref this, read string address, ListenOptions options = ListenOptions {})` | Listens for TCP at `host:port` once the application runs, as [`HttpServer.listen`](#httpserver) does |
 | `void listenUnix(ref this, read string path, ListenOptions options = ListenOptions {})` | Listens at a path of the machine once the application runs |
 | `void use(ref this, IMiddleware* link)` | Adds a [link](#the-pipeline) after those added before it |
@@ -451,15 +451,16 @@ one. Its fields are read-only. `HttpApp.runAsync` makes it for a program of HTTP
 |---|---|
 | `bool isDevelopment(read this)`, `isTest(read this)`, `isProduction(read this)` | Whether the environment is `development`, `test` or `production`; a name written wrong is none of them |
 | `async Result<T, AppError> settingsAsync<T>(read this) where T : IDecodable, ISendable` | The [settings](#settings) of the program, read into a `T` from the files of the working folder, the environment and the command line; every error of theirs at once, as `AppError.Settings` |
-| `void addBackground(ref this, read string name, IBackgroundService* work)` | Adds [work in the background](#work-in-the-background), started once `start` has given back. `name` is what the log calls it: an empty one is a panic, and one given to two works is an error of the start |
+| `void addBackground(ref this, read string name, IBackgroundService* work)` | Adds [work in the background](#work-in-the-background), started once `start` has given back and the listeners of a server are bound. `name` is what the log calls it: an empty one is a panic, and one given to two works is an error of the start |
 | `async Result<void, AppError> AppHost.runAsync(read Func<ref AppHost, async Result<void, AppError>> start, read string name, List<string> args = List<string>(), read CancellationToken token = CancellationToken.None)` | Runs [a program with no server](#work-in-the-background): names the host, calls `start` once, starts the work it added and runs until the program is stopped. An error before the work starts, and a work that failed, are given back, and `main` ends with 1 |
 
 ## Work in the background
 
 A work in the background runs beside the program from its start until it ends or is told to: a reader of a
 queue, a job on a timer, a cache kept warm. It is a value of a type that names `IBackgroundService`, added in
-`start` under the name the log calls it. A program whose work is all it does has no server, and
-`AppHost.runAsync` runs it: the same host, with its settings, its environment and its end.
+`start` under the name the log calls it. `HttpApp.runAsync` runs it [beside the server](#beside-a-server). A
+program whose work is all it does has no server, and `AppHost.runAsync` runs it: the same host, with its
+settings, its environment and its end.
 
 ```sg
 struct MailerSettings : IDecodable {
@@ -530,6 +531,101 @@ program at once.
 ERROR the work in the background did not end in 10000 ms: "mailer"; the program ends
 ```
 
+### Beside a server
+
+`HttpApp.runAsync` starts the work `start` added once the listeners are bound, and tells it to end after the
+server has stopped:
+
+```sg
+struct Shop {
+    // What the work `rates` keeps up to date, and the endpoint reads.
+    atomic long rate
+}
+
+struct Price : IEndpoint {
+    shared Shop shop
+
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        try await ctx.response.respondAsync(200, "text/plain", $"the rate is {this.shop.rate.load()}\n".toString().asBytes())
+        return Ok()
+    }
+}
+
+// Keeps the rate up to date until the program ends.
+struct Rates : IBackgroundService {
+    shared Shop shop
+
+    public async Result<void, AppError> runAsync(read this, read CancellationToken stopping) {
+        while !stopping.isCancelled() {
+            // Here it would ask for the rate of the hour, and store it.
+            _ = await Task.delay(3600000, stopping)
+        }
+        print("rates: the server has stopped, and the work ends")
+        return Ok()
+    }
+}
+
+// A client in the same program, so that the example ends: it waits until the server takes
+// connections, asks once, and stops the program.
+struct Probe : IBackgroundService {
+    AppLifetime life
+
+    public async Result<void, AppError> runAsync(read this, read CancellationToken stopping) {
+        if await this.life.startedAsync(stopping) is Error(_) {
+            return Ok()
+        }
+        var conn = try await UnixStream.connectAsync("rates.sock")
+        try await conn.writeBytesAsync("GET /price HTTP/1.1\r\nhost: here\r\nconnection: close\r\n\r\n".asBytes())
+        var got = List<byte>()
+        var buffer = byte[4096](0)
+        while true {
+            var n = try await conn.readBytesAsync(ref buffer[..])
+            if n == 0 {
+                break
+            }
+            got.addAll(buffer[0..n])
+        }
+        var answer = string.fromUtf8(got[..]) ?? "?"
+        print($"probe: {answer[(answer.indexOf("\r\n\r\n") ?? 0) + 4..].trim()}".toString())
+        this.life.stop()
+        return Ok()
+    }
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var shop = new shared Shop { rate = atomic 40 }
+    var app = HttpApp(host, share shop)
+    app.listenUnix("rates.sock")
+    app.fallback(new Price { shop = share shop })
+    host.addBackground("rates", new Rates { shop = share shop })
+    host.addBackground("probe", new Probe { life = host.lifetime.clone() })
+    return Ok(app)
+}
+
+async Result<void, AppError> main(List<string> args) {
+    return await HttpApp.runAsync(start, "SHOP", args)
+}
+```
+
+```text
+probe: the rate is 40
+rates: the server has stopped, and the work ends
+```
+
+**The start.** `start` is called, the listeners are bound, the log says where they listen, the work starts, and
+the program serves: a work that awaited `startedAsync`, as the probe above, connects at once. An error before
+that, a listener that does not bind among them, ends the run with no work started.
+
+**The end.** A signal, the token of `runAsync`, `stop()` and a work that failed stop the server first, as
+[`HttpServer`](#httpserver) stops: it serves on for `drainDelay`, closes its listeners, and gives the requests
+being served `shutdownTimeout`. Then the token of each work is cancelled, since a request still served may have
+needed what a work holds, and each is waited for. Last the state of the program is let go of.
+
+**One time holds the whole end.** The work is given what the server left of `drainDelay` and `shutdownTimeout`
+together, and a second at least; a work that has not ended by then is named in the log, and the program ends
+with 1 at once, as above. The host listens for `SIGTERM` and Ctrl-C when `app.server.stopOnSignals` is on, as it
+is unless `start` sets it off, and a second signal ends the program at once.
+
 ## `IBackgroundService`
 
 `public interface IBackgroundService : ISendable`: a [work in the background](#work-in-the-background).
@@ -546,7 +642,7 @@ the state. A clone is the same life.
 | Signature | What it does |
 |---|---|
 | `void stop(read this)` | Begins the end of the program from inside, as a signal does. The code that called it goes on, and is stopped with the rest |
-| `async Result<void, Cancelled> startedAsync(read this, read CancellationToken token = CancellationToken.None)` | Waits until the program serves: the work in the background has been started. `Error(Cancelled)` when `token` is cancelled first |
+| `async Result<void, Cancelled> startedAsync(read this, read CancellationToken token = CancellationToken.None)` | Waits until the program serves: the listeners of a server are bound and the work in the background has been started. `Error(Cancelled)` when `token` is cancelled first |
 
 A work that waits for the start gives its own `stopping`, and ends when the program stopped before it served:
 
@@ -698,7 +794,7 @@ from it: what `start` sets is over the settings field by field, and `start` read
 |---|---|
 | `urls` | The addresses the server listens at, `http://host:port` with `;` between two: `http://*:8080;http://localhost:9090` |
 | `limits` | The limits of a connection, `app.server.connection`: every field of [`HttpOptions`](#httpoptions) under its name, `limits.maxBodyBytes`, and those of HTTP/2 under `limits.http2`, `limits.http2.maxStreams` |
-| `shutdownTimeout` | The time the requests being served are given to end, `app.server.shutdownTimeout` |
+| `shutdownTimeout` | The time the requests being served are given to end, `app.server.shutdownTimeout`, and the [work in the background](#beside-a-server) what they left of it |
 | `drainDelay` | The time the server goes on serving after it is told to stop, `app.server.drainDelay` |
 | `maxConnections` | The most connections open at once, `app.server.maxConnections` |
 
@@ -2638,5 +2734,4 @@ writes the token.
 
 For the client: tickets of TLS and a certificate of the client, trying again,
 and bodies in Brotli and zstd. For the server: `sendfile`, answers in Brotli and zstd, cookies, a form
-read into a struct, a router, and WebSocket. For the framework: [work in the background](#work-in-the-background)
-beside a server; `HttpApp.runAsync` gives an error of the start when `start` added any.
+read into a struct, a router, and WebSocket.
