@@ -14,6 +14,16 @@ the system chooses (`127.0.0.1:0`), so two programs never meet. On a machine of 
 little under two minutes, where one program at a time took thirteen; the longest test is `compiled`, and most
 of its time is the C compiler.
 
+The `golden` test interprets its programs inside its own process, each of them twice: with numbers, truths and
+characters kept as their bytes, and with a cell for each item (`SG_ITEMS=cells`). A list or an array of bytes
+takes about 100 bytes for each item the second time, sixteen million of them 1.7 GB, so a program that needs
+megabytes only to fill an answer or a file keeps them as text (`"x".repeat(count)`, read with `asBytes()`),
+which takes the same both ways. On Linux the test gives the memory a program let go back to the system when
+the program has ended, which glibc does not do on its own; it holds 1.8 GB at most on a machine of 8 threads.
+`GOLDEN_MEMORY=/tmp/memory.tsv cargo test --release --test golden -- --exact golden` runs the programs one at a
+time and writes, for each and for both ways, how many MB the process held at most while it ran (on Linux):
+`sort -n` puts the largest last.
+
 Programs with modules are in `tests/modules/`: the folders there (`stock`, `billing`, `shop/parts`, `leaky`,
 `links`, `aliasleak`, `clib`, `timing`) are modules, and each `.sg` file next to them is a program of one file that uses them. A folder with a `main.sg`
 (`tests/modules/rootdir`, `examples/shop`, `examples/zlib`) is a program run as a folder; its output is in `main.out` and what

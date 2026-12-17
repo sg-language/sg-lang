@@ -19,8 +19,8 @@ struct Limited : IHttpApplication {
             return Ok()
         }
         if path == "/large" {
-            var body = List<byte>.repeat('x', LargeBytes)
-            var sent = await ctx.response.respondAsync(200, "text/plain", body[..])
+            var body = "x".repeat(LargeBytes)
+            var sent = await ctx.response.respondAsync(200, "text/plain", body.asBytes())
             _ = await this.told.sendAsync("the large answer ended")
             return sent
         }
