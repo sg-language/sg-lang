@@ -3330,6 +3330,21 @@ fn strip(mut value: Value) -> Value {
     value
 }
 
+/// Whether the value, behind any borrows, is `null`.
+fn holds_null(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Borrow(target) => holds_null(&target.borrow()),
+        _ => false,
+    }
+}
+
+/// Whether the expression names a place that holds its value (as `place` finds one), rather
+/// than making a value no name holds.
+fn names_a_place(expr: &Expr) -> bool {
+    expr.in_raw_memory() || matches!(expr.kind, ExprKind::Var(_) | ExprKind::Const(_) | ExprKind::Static(_) | ExprKind::Open { .. } | ExprKind::Field { .. } | ExprKind::Index { .. } | ExprKind::Load(_) | ExprKind::Borrow { .. })
+}
+
 /// The values with no name made since `mark` let go, newest first (choice 2351).
 fn end_temps(frame: &mut Frame, mark: usize) {
     while frame.temps.len() > mark {
@@ -7355,8 +7370,14 @@ impl<'a, 'e> Interp<'a, 'e> {
                 Spot::Item(items, at) => Ok(Value::Borrow(cell(items.get(at).expect("an item in range")))),
             },
             ExprKind::Borrow { expr: inner, .. } => Ok(Value::Borrow(behind_borrows(self.place(inner, frame)?))),
+            // What a call or a literal made only to be tested lives until its statement ends
+            // (choice 2348), as in compiled code, not until the test is done.
             ExprKind::IsNull { expr: inner, negated, .. } => {
-                let is_null = matches!(strip(self.expr(inner, frame)?), Value::Null);
+                let value = self.expr(inner, frame)?;
+                let is_null = holds_null(&value);
+                if !is_null && !matches!(value, Value::Borrow(_)) && !names_a_place(inner) {
+                    frame.temps.push(cell(value));
+                }
                 Ok(Value::Bool(is_null != *negated))
             }
             ExprKind::Coalesce { on_result: false, .. } => self.coalesce_value(expr, frame),

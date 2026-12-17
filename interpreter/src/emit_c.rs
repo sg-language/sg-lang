@@ -9564,7 +9564,7 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(out, "{pad}}}");
             }
             StmtKind::Let { ty, name, init, .. } => {
-                let init = bare(init);
+                let (init, from) = self.within(init);
                 let ty = match ty {
                     Some(written) => self.written(written)?,
                     None => init.ty.clone(),
@@ -9587,10 +9587,11 @@ impl<'a> Emitter<'a> {
                     return Ok(());
                 }
                 let value = self.head_value(init, &ty)?;
+                let ended = self.ended_since(from);
                 self.flush_pre(&pad, out);
                 let cname = self.declare(name, ty.clone());
                 let attr = self.cleanup(&cname, &ty);
-                let _ = writeln!(out, "{pad}{ctype} {cname}{attr} = {value};");
+                let _ = writeln!(out, "{pad}{ctype} {cname}{attr} = {value};{ended}");
                 self.flush_post(&pad, out);
             }
             StmtKind::Assign { target, op, value, through } => {
@@ -10067,8 +10068,8 @@ impl<'a> Emitter<'a> {
             }
             StmtKind::Break(label) | StmtKind::Continue(label) => self.jump(matches!(stmt.kind, StmtKind::Break(_)), label.as_ref().map(|label| label.name.as_str()), &pad, out),
             StmtKind::Yield(value) => self.yield_stmt(value, &pad, out)?,
-            StmtKind::Discard(value) => self.unused(bare(value), &pad, out)?,
-            StmtKind::Expr(expr) => self.expr_stmt(bare(expr), depth, out)?,
+            StmtKind::Discard(value) => self.unused(value, &pad, out)?,
+            StmtKind::Expr(expr) => self.expr_stmt(expr, depth, out)?,
         }
         Ok(())
     }
@@ -10955,8 +10956,9 @@ impl<'a> Emitter<'a> {
     }
 
     /// An expression that stands as a statement.
-    fn expr_stmt(&mut self, expr: &'a Expr, depth: usize, out: &mut String) -> Res<()> {
+    fn expr_stmt(&mut self, whole: &'a Expr, depth: usize, out: &mut String) -> Res<()> {
         let pad = "    ".repeat(depth);
+        let expr = bare(whole);
         match &expr.kind {
             ExprKind::Call { name, args, callee: Callee::Plain, .. } if name == "print" => self.print(&args[0], &pad, out)?,
             ExprKind::Call { name, args, callee: Callee::Plain, .. } if name == "printError" => self.print_error(&args[0], &pad, out)?,
@@ -10977,7 +10979,7 @@ impl<'a> Emitter<'a> {
             }
             ExprKind::Match { .. } => self.match_stmt(expr, &Dest::Unused, depth, out)?,
             ExprKind::Select { .. } => self.select_stmt(expr, &Dest::Unused, depth, out)?,
-            _ => self.unused(expr, &pad, out)?,
+            _ => self.unused(whole, &pad, out)?,
         }
         Ok(())
     }
@@ -12628,19 +12630,42 @@ impl<'a> Emitter<'a> {
     }
 
     /// An expression whose value is not kept: it is computed, and dropped if it owns something.
+    /// What a call whose result borrows nothing was lent (`Within`) is let go when the call
+    /// returns: before the value it gave is dropped, and before the values with no name of the
+    /// line end, whose `dispose` may read it.
     fn unused(&mut self, expr: &'a Expr, pad: &str, out: &mut String) -> Res<()> {
+        let (expr, from) = self.within(expr);
         let value = self.head_value(expr, &expr.ty)?;
+        let ended = self.ended_since(from);
         self.flush_pre(pad, out);
         if self.droppable(&expr.ty) {
             let (ctype, temp) = (self.ctype(&expr.ty, expr.span)?, self.temp());
-            let _ = writeln!(out, "{pad}{{ {ctype} {temp} = {value}; {} }}", self.drop_of(&expr.ty, &temp));
+            let _ = writeln!(out, "{pad}{{ {ctype} {temp} = {value};{ended} {} }}", self.drop_of(&expr.ty, &temp));
         } else if expr.ty == Ty::Void || expr.ty == Ty::Never {
-            let _ = writeln!(out, "{pad}{value};");
+            let _ = writeln!(out, "{pad}{value};{ended}");
         } else {
-            let _ = writeln!(out, "{pad}(void)({value});");
+            let _ = writeln!(out, "{pad}(void)({value});{ended}");
         }
         self.flush_post(pad, out);
         Ok(())
+    }
+
+    /// The expression a statement computes without its `Within`, and where the borrows it
+    /// records start: `ended_since` lets them go where the statement has computed it.
+    fn within(&self, expr: &'a Expr) -> (&'a Expr, Option<usize>) {
+        match &expr.kind {
+            ExprKind::Within(inner) => (bare(inner), Some(self.guards.len())),
+            _ => (expr, None),
+        }
+    }
+
+    /// The lines that let go of the borrows recorded since `from`, with a space before them;
+    /// nothing when there is no `from` or no such borrow.
+    fn ended_since(&mut self, from: Option<usize>) -> String {
+        match from.map(|from| self.end_guards(from)) {
+            Some(ended) if !ended.is_empty() => format!(" {ended}"),
+            _ => String::new(),
+        }
     }
 
     /// What `printf` is told and what it is given, for `print`, `panic` and `.toString()`: a
@@ -18926,8 +18951,8 @@ fn fractional(op: BinOp, ty: FloatTy, left: &str, right: &str) -> String {
 
 /// A C expression that first runs the declarations `names` (the earlier parts, kept in
 /// variables) and then gives `value`.
-/// An expression without the `Within` the checker put around it: where a statement ends with
-/// the expression, what it lent is let go with the statement anyway.
+/// An expression without the `Within` the checker put around it, where what it lent is let go
+/// by other means: with the statement, or by `within` and `ended_since`.
 fn bare(expr: &Expr) -> &Expr {
     match &expr.kind {
         ExprKind::Within(inner) => bare(inner),
