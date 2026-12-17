@@ -1,0 +1,10 @@
+setting again
+panic: this `Request` is being changed, so it cannot be read here
+  a `shared checked` value is lent to one that changes it or to any number that read it, not both at once
+  --> panic_checked_items_set_while_lent.sg:13:25
+ 13 |         print($"served {this.request.served}")
+    |                         ^^^^^^^^^^^^
+  it is being changed from here:
+  --> panic_checked_items_set_while_lent.sg:21:5
+ 21 |     request.items.set("trace", 7)
+    |     ^^^^^^^

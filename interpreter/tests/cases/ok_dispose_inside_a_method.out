@@ -1,0 +1,26 @@
+dispose given
+first
+second
+dispose first
+dispose second
+the map is empty
+dispose b
+2 left
+dispose a
+dispose c
+the list is empty
+true
+dispose x
+false
+dispose x
+true
+dispose x
+true
+dispose y
+the set is empty
+dispose kept
+set again
+dispose next
+a number now
+dispose last
+the items are empty

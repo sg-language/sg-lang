@@ -45,7 +45,7 @@ panic: leaving a task behind
     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `leaves` started here:
   --> panic_task_group_alone.sg:109:15
- 109 |     group.add(leaves(500))
+ 109 |     group.add(leaves(900))
      |               ^^^^^^^^^^^
 the sleeper was let go
 dispose sleeper

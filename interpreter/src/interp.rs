@@ -1831,6 +1831,11 @@ thread_local! {
     static PENDING: RefCell<Vec<(Rc<str>, Vec<Cell>)>> = const { RefCell::new(Vec::new()) };
 }
 
+/// How many values wait for their `dispose`.
+fn waiting() -> usize {
+    PENDING.with(|pending| pending.borrow().len())
+}
+
 /// What a `shared` value points to.
 #[derive(Debug)]
 pub struct Held {
@@ -4002,7 +4007,7 @@ pub fn run_program<'a>(prog: &'a Program, sources: &'a crate::source::Sources, o
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
         // A fault of the interpreter itself still ends the tasks that wait, so that the scope
         // does not wait for their threads forever; then it goes on as the fault it is.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_main(&mut interp)));
@@ -4072,7 +4077,7 @@ pub fn run_tests<'a>(prog: &'a Program, sources: &'a crate::source::Sources, out
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: true, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: true, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_each_test(&mut interp, prog, sources)));
         interp.end_fibers();
         result.unwrap_or_else(|crash| std::panic::resume_unwind(crash))
@@ -4246,6 +4251,10 @@ struct Interp<'a, 'e> {
     /// The borrows of `shared checked` values in progress, the latest last. Each part of the
     /// program that lends one drops what it added when it ends.
     guards: Vec<Guard>,
+    /// How many values waited for their `dispose` when the method of the language running
+    /// began its own work, its receiver and arguments computed: what it lets go after that
+    /// is disposed of before it returns (see `method_let_go`).
+    let_go_from: Option<usize>,
     aliases: HashMap<&'a str, &'a TypeExpr>,
     /// The tasks this fiber started that it has not waited for yet.
     started: Vec<Rc<RefCell<Task>>>,
@@ -4489,7 +4498,7 @@ fn run_consts(prog: &Program, src: &str, given: &BTreeMap<String, (Ty, ConstVal)
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
         let mut found = BTreeMap::new();
         for decl in decls {
             let name = decl.local.clone().unwrap_or_else(|| short_name(&decl.name).to_string());
@@ -6245,6 +6254,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             me: id,
             in_test: self.in_test,
             guards: Vec::new(),
+            let_go_from: None,
             aliases: self.aliases.clone(),
             started: Vec::new(),
             plain: self.plain,
@@ -6539,6 +6549,33 @@ impl<'a, 'e> Interp<'a, 'e> {
                 self.disposals()?;
             }
         }
+    }
+
+    /// Runs `dispose` on what a method of the language let go in its own work, when `waited`
+    /// values waited already: the items of a `clear`, the value another takes the place of,
+    /// the one `getOrAdd` was given for a key that is there. They end before the call returns,
+    /// as in compiled code, and so while what the call was lent is still lent: a `dispose`
+    /// that reads a `shared checked` value the call is changing stops the program. Those that
+    /// waited before go on waiting.
+    fn method_let_go(&mut self, waited: usize) -> Res<()> {
+        let earlier = PENDING.with(|pending| {
+            let mut pending = pending.borrow_mut();
+            // A function the method ran (the test of a `removeAll`) may have left fewer.
+            let waited = waited.min(pending.len());
+            if pending.len() == waited {
+                return None;
+            }
+            let let_go = pending.split_off(waited);
+            Some(std::mem::replace(&mut *pending, let_go))
+        });
+        let Some(mut earlier) = earlier else { return Ok(()) };
+        let done = self.disposals();
+        PENDING.with(|pending| {
+            let mut pending = pending.borrow_mut();
+            earlier.append(&mut pending);
+            *pending = earlier;
+        });
+        done
     }
 
     fn stmt_in(&mut self, stmt: &'a Stmt, frame: &mut Frame) -> Res<Flow> {
@@ -7228,7 +7265,16 @@ impl<'a, 'e> Interp<'a, 'e> {
             }
             ExprKind::Char(value) => Ok(Value::Char(*value)),
             ExprKind::Call { .. } => self.call_value(expr, frame),
-            ExprKind::Method { .. } => self.method_value(expr, frame),
+            // What a method of the language lets go in its own work is disposed of before it
+            // returns; a method called while another runs counts for itself.
+            ExprKind::Method { .. } => {
+                let outer = self.let_go_from.take();
+                let value = self.method_value(expr, frame);
+                match std::mem::replace(&mut self.let_go_from, outer) {
+                    Some(waited) if value.is_ok() => self.method_let_go(waited).and(value),
+                    _ => value,
+                }
+            }
             _ => self.expr_rare(expr, frame),
         }
     }
@@ -8831,6 +8877,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                     values.push(strip(self.expr(arg, frame)?));
                 }
                 self.change_reserved(mark..lent)?;
+                self.let_go_from = Some(waiting());
                 // The methods given a function of an item (choices 3023, 3037).
                 if !matches!(name.as_str(), "sortBy" | "sortByKey" | "binarySearchBy" | "lowerBoundBy" | "upperBoundBy") && crate::lent::item_func(expr).is_some() {
                     let (Ty::Func(params, _, _), Some(item)) = (args[0].ty.strip_borrow(), items_in(&recv_expr.ty)) else {
@@ -9228,6 +9275,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             _ => None,
         };
         self.change_reserved(mark..lent)?;
+        self.let_go_from = Some(waiting());
         let under = key_of(&key);
         // What is under the key, when it is of the type asked for.
         let found = || {
