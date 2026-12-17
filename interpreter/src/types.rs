@@ -692,6 +692,14 @@ pub enum Ty {
     List(Box<Ty>),
     /// `HashMap<K, V>`: built in.
     Map(Box<Ty>, Box<Ty>),
+    /// `Items`: built in, values of any types under the keys a program gives (choices 3718 to
+    /// 3723). Only the checker sees it: what it writes on the tree for the interpreter and the
+    /// C back end is the table it is, a `HashMap<string, Item>` (`erased`).
+    Items,
+    /// What an `Items` keeps under a key: a value on the heap, with what tells its type. No
+    /// program writes it, and the checker meets it nowhere: it is the value of the table an
+    /// `Items` is for what runs a program.
+    Item,
     /// `Func<A, B, R>`: the address of a named function that takes `A` and `B` and returns `R`,
     /// or a lambda lent to a call. `true` for `Func<A, B, async R>`, one that may wait, called with
     /// `await` (choices 3039-3042, 3604, 3616).
@@ -801,14 +809,14 @@ impl Ty {
     /// checker sees.
     pub fn has_distinct(&self) -> bool {
         match self {
-            Ty::Distinct(..) => true,
+            Ty::Distinct(..) | Ty::Items => true,
             Ty::Tuple(items, labels) => !labels.is_empty() || items.iter().any(Ty::has_distinct),
             Ty::Ptr(inner) | Ty::Nullable(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Array(inner, _) | Ty::Vector(inner, _) | Ty::Slice(inner) | Ty::Shared(inner, _) | Ty::Weak(inner, _) | Ty::Locked(inner) | Ty::Task(inner) | Ty::Channel(inner) | Ty::Sender(inner) | Ty::Atomic(inner) | Ty::Raw(inner) | Ty::Read(inner) | Ty::Ref(inner) => {
                 inner.has_distinct()
             }
             Ty::Result(a, b) | Ty::Map(a, b) | Ty::Entry(a, b) => a.has_distinct() || b.has_distinct(),
             Ty::Func(params, ret, _) | Ty::CFunc(params, ret) => params.iter().any(Ty::has_distinct) || ret.has_distinct(),
-            Ty::Int(_) | Ty::Float(_) | Ty::Param(..) | Ty::Bool | Ty::Char | Ty::Str | Ty::Fmt | Ty::Void | Ty::Never | Ty::Null | Ty::Struct(_) | Ty::Enum(_) | Ty::Interface(_) | Ty::Formatter | Ty::TemplateText | Ty::Place | Ty::TextIter(_) | Ty::Reader(_) | Ty::Writer | Ty::Group | Ty::Source | Ty::Token | Ty::Listener(_) | Ty::Socket(_) | Ty::CString => false,
+            Ty::Int(_) | Ty::Float(_) | Ty::Param(..) | Ty::Bool | Ty::Char | Ty::Str | Ty::Fmt | Ty::Void | Ty::Never | Ty::Null | Ty::Struct(_) | Ty::Enum(_) | Ty::Interface(_) | Ty::Formatter | Ty::TemplateText | Ty::Place | Ty::TextIter(_) | Ty::Reader(_) | Ty::Writer | Ty::Group | Ty::Source | Ty::Token | Ty::Listener(_) | Ty::Socket(_) | Ty::CString | Ty::Item => false,
         }
     }
 
@@ -875,8 +883,9 @@ impl Ty {
         }
     }
 
-    /// The type with every distinct type in it as its base: what the interpreter and the C back
-    /// end are given, which run a distinct type as the number it is.
+    /// The type with every distinct type in it as its base, and every `Items` as the table it
+    /// is: what the interpreter and the C back end are given, which run a distinct type as the
+    /// number it is and an `Items` as a `HashMap<string, Item>`.
     pub fn erased(&self) -> Ty {
         if !self.has_distinct() {
             return self.clone();
@@ -884,6 +893,7 @@ impl Ty {
         let on = |inner: &Ty| Box::new(inner.erased());
         match self {
             Ty::Distinct(_, num) => num.ty(),
+            Ty::Items => Ty::Map(Box::new(Ty::Str), Box::new(Ty::Item)),
             Ty::Ptr(inner) => Ty::Ptr(on(inner)),
             Ty::Nullable(inner) => Ty::Nullable(on(inner)),
             Ty::List(inner) => Ty::List(on(inner)),
@@ -987,6 +997,7 @@ impl Ty {
             "CancellationSource" => Some(Ty::Source),
             "CancellationToken" => Some(Ty::Token),
             "TaskGroup" => Some(Ty::Group),
+            "Items" => Some(Ty::Items),
             "TcpListener" => Some(Ty::Listener(Net::Tcp)),
             "TcpStream" => Some(Ty::Socket(Net::Tcp)),
             "UnixListener" => Some(Ty::Listener(Net::Unix)),
@@ -1009,7 +1020,7 @@ impl Ty {
             Ty::Struct(name) | Ty::Enum(name) => declared.contains(name),
             // A type parameter is copied only where its `where` says so (choice 2821).
             Ty::Param(_, bounds) => bounds.has("ICopyable"),
-            Ty::Str | Ty::Interface(_) | Ty::Ptr(_) | Ty::Shared(..) | Ty::Weak(..) | Ty::Formatter | Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Entry(..) | Ty::Slice(_) | Ty::TextIter(_) | Ty::Reader(_) | Ty::Writer | Ty::Locked(_) | Ty::Atomic(_) | Ty::Task(_) | Ty::Group | Ty::Channel(_) | Ty::Sender(_) | Ty::Source | Ty::Token | Ty::Listener(_) | Ty::Socket(_) | Ty::CString => false,
+            Ty::Str | Ty::Interface(_) | Ty::Ptr(_) | Ty::Shared(..) | Ty::Weak(..) | Ty::Formatter | Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Items | Ty::Item | Ty::Entry(..) | Ty::Slice(_) | Ty::TextIter(_) | Ty::Reader(_) | Ty::Writer | Ty::Locked(_) | Ty::Atomic(_) | Ty::Task(_) | Ty::Group | Ty::Channel(_) | Ty::Sender(_) | Ty::Source | Ty::Token | Ty::Listener(_) | Ty::Socket(_) | Ty::CString => false,
         }
     }
 
@@ -1186,6 +1197,8 @@ impl fmt::Display for Ty {
             Ty::Atomic(inner) => write!(f, "atomic {inner}"),
             Ty::Task(result) => write!(f, "Task<{result}>"),
             Ty::Group => f.write_str("TaskGroup"),
+            Ty::Items => f.write_str("Items"),
+            Ty::Item => f.write_str("what an `Items` keeps"),
             Ty::Channel(item) => write!(f, "Channel<{item}>"),
             Ty::Sender(item) => write!(f, "Sender<{item}>"),
             Ty::Source => f.write_str("CancellationSource"),
