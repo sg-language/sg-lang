@@ -1,0 +1,4 @@
+panic: JsonOptions.comments and trailingCommas are for a text or bytes held whole, not for a stream: read it into a list first
+  --> json/panic_json_values_trailing.sg:5:9
+ 5 |     _ = JsonValues<long>.create(JsonOptions { trailingCommas = true })
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -200,7 +200,12 @@ pub static STD_MODULES: &[StdModule] = &[
         ],
         types: &["HttpConnection", "HttpRequest", "HttpConnectionBodyReader", "HttpOptions", "Http2Options", "HttpProtocols", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext", "TraceId", "HttpWeighed", "AnswerHead", "IAnswerSink", "IAnswerFilter", "HttpApp", "IEndpoint", "HttpError", "Problem", "IProblemShaper", "IMiddleware", "Next"],
     },
-    StdModule { name: "app", module: "std.app", files: &[("app/app.sg", include_str!("std/app/app.sg"), APP)], types: APP },
+    StdModule {
+        name: "app",
+        module: "std.app",
+        files: &[("app/app.sg", include_str!("std/app/app.sg"), APP), ("app/secret.sg", include_str!("std/app/secret.sg"), &["Secret"])],
+        types: &["AppHost", "AppError", "Secret"],
+    },
     StdModule {
         name: "encoding",
         module: "std.encoding",

@@ -1,0 +1,5 @@
+[1,2]
+panic: JsonOptions.comments and trailingCommas are for a text or bytes held whole, not for a stream: read it into a list first
+  --> json/panic_json_options_stream.sg:18:11
+ 18 |     match Json.decodeFrom<long>(ref nothing, JsonOptions { comments = true }) {
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

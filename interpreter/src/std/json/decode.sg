@@ -940,7 +940,7 @@ struct JsonDecoder<from source> : IDecoder {
         var text = this.text
         bool trusted = this.trusted
         // As deep as the arrays and objects around this one leave.
-        var reader = JsonReader { kinds = 0, levels = 1, deep = List<byte>(), expect = JsonReadObjectFirst, at = this.reader.at, limit = this.reader.limit - (int)(this.reader.levels - 1), single = true }
+        var reader = JsonReader { kinds = 0, levels = 1, deep = List<byte>(), expect = JsonReadObjectFirst, at = this.reader.at, limit = this.reader.limit - (int)(this.reader.levels - 1), single = true, comments = this.reader.comments, trailing = this.reader.trailing }
         if array {
             reader.kinds = 1
             reader.expect = JsonReadArrayFirst
@@ -986,7 +986,7 @@ struct JsonDecoder<from source> : IDecoder {
                         return Error(code)
                     }
                     wrong = wrong ?? code
-                    match jsonPassValue(bytes, reader.at, reader.limit - (int)reader.levels, trusted) {
+                    match jsonPassValue(bytes, reader.at, reader.limit - (int)reader.levels, trusted, reader.comments, reader.trailing) {
                         Ok(past) => {
                             reader.at = past
                             reader.expect = JsonReadObjectNext
@@ -1172,16 +1172,19 @@ struct JsonDecoder<from source> : IDecoder {
         if this.kept.length() == 0 {
             return null
         }
-        var errors = jsonPlaced(bytes, this.kept, this.reader.limit)
+        var errors = jsonPlaced(bytes, this.kept, this.reader.limit, this.reader.comments, this.reader.trailing)
         long line = errors[0].line
         long column = errors[0].column
         return JsonError { line = line, column = column, kind = JsonErrorKind.InvalidValue(errors) }
     }
 
-    // Whether anything but spaces follows where the reading is.
+    // Whether anything but spaces, and comments when they are read, follows where the reading is.
     bool followed(read this) {
         nint position = this.reader.at
-        jsonSkipSpaces(this.bytes, ref position)
+        var s = jsonNoScan()
+        if !jsonPastSpaces(this.bytes, ref position, this.reader.comments, ref s) {
+            return true
+        }
         return position < this.ends
     }
 
@@ -1203,7 +1206,11 @@ struct JsonDecoder<from source> : IDecoder {
             }
         }
         nint position = this.reader.at
-        jsonSkipSpaces(this.bytes, ref position)
+        var s = jsonNoScan()
+        if !jsonPastSpaces(this.bytes, ref position, this.reader.comments, ref s) {
+            _ = this.stopAt(s.faultAt, jsonSameKind(s.fault))
+            return
+        }
         if position < this.ends {
             if this.apart {
                 _ = this.stopAt(position, jsonStray(this.bytes, position))
@@ -1227,8 +1234,8 @@ JsonValue jsonWordOf(JsonFound found) {
 // has; each name and string of bytes is checked to be UTF-8. Where the value ends, or the
 // mistake of the text. It is given no reader and no scan of `tree`, which keeps both in
 // registers.
-Result<nint, JsonFault> jsonPassValue(read byte[] bytes, nint at, int limit, bool trusted) {
-    var reader = JsonReader { kinds = 0, levels = 0, deep = List<byte>(), expect = JsonReadTop, at = at, limit = limit, single = true }
+Result<nint, JsonFault> jsonPassValue(read byte[] bytes, nint at, int limit, bool trusted, bool comments, bool trailing) {
+    var reader = JsonReader { kinds = 0, levels = 0, deep = List<byte>(), expect = JsonReadTop, at = at, limit = limit, single = true, comments = comments, trailing = trailing }
     var s = jsonNoScan()
     while true {
         var found = reader.step<JsonFields>(bytes, false, ref s)
@@ -1417,7 +1424,7 @@ struct JsonStep {
 // the reader had just gone past when it was kept, so its path is what was open then, and its
 // place where that token starts. The walk is made only when a value had an error, and takes no
 // longer than the reading did.
-List<JsonValueError> jsonPlaced(read byte[] bytes, read List<JsonKept> kept, int limit) {
+List<JsonValueError> jsonPlaced(read byte[] bytes, read List<JsonKept> kept, int limit, bool comments, bool trailing) {
     // An error found while looking ahead for the variant of a union is before those of the
     // members gone back to.
     var order = List<nint>.withCapacity(kept.length())
@@ -1426,7 +1433,7 @@ List<JsonValueError> jsonPlaced(read byte[] bytes, read List<JsonKept> kept, int
     }
     order.sortBy((a, b) => kept[a].at == kept[b].at ? a.compare(b) : kept[a].at.compare(kept[b].at))
     var placed = List<JsonValueError>.withCapacity(kept.length())
-    var reader = JsonReader { kinds = 0, levels = 0, deep = List<byte>(), expect = JsonReadTop, at = 0, limit = limit, single = true }
+    var reader = JsonReader { kinds = 0, levels = 0, deep = List<byte>(), expect = JsonReadTop, at = 0, limit = limit, single = true, comments = comments, trailing = trailing }
     var s = jsonNoScan()
     var open = List<JsonStep>()
     nint next = 0

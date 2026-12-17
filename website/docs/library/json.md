@@ -36,7 +36,7 @@ no `long` holds reads the [tokens](#tokens-one-after-another), which keep them.
 | Signature | What it does |
 |---|---|
 | `Result<JsonValue, JsonError> Json.parse(read string text, JsonOptions options = JsonOptions {})` | The value the text holds, spaces allowed around it, nested to 128 levels unless `options` says more |
-| `JsonOptions { maxDepth = 128, indent = null, escapeHtml = true, names = NameCase.AsWritten, writeNulls = true, sortKeys = false, refuseUnknown = false, maxErrors = 100 }` | How deep arrays and objects may be nested, in writing and in reading; the spaces of each level (`null`: one line); whether `<`, `>`, `&`, U+2028 and U+2029 are written as `\u` escapes; three [options of writing](#the-options-of-writing): the case of the names of a type, which reading follows too, whether a field that holds `null` is written, and whether the keys of a map are put in order; and two [options of reading](#the-options-of-reading) a type: whether a member the type does not have is an error, and how many errors of one value are kept. A `maxDepth` or a `maxErrors` below 1, or a negative `indent`, is a panic |
+| `JsonOptions { maxDepth = 128, indent = null, escapeHtml = true, names = NameCase.AsWritten, writeNulls = true, sortKeys = false, refuseUnknown = false, maxErrors = 100, comments = false, trailingCommas = false }` | How deep arrays and objects may be nested, in writing and in reading; the spaces of each level (`null`: one line); whether `<`, `>`, `&`, U+2028 and U+2029 are written as `\u` escapes; three [options of writing](#the-options-of-writing): the case of the names of a type, which reading follows too, whether a field that holds `null` is written, and whether the keys of a map are put in order; two [options of reading](#the-options-of-reading) a type: whether a member the type does not have is an error, and how many errors of one value are kept; and [comments and a comma at the end](#comments-and-a-comma-at-the-end), which a text read whole may have. A `maxDepth` or a `maxErrors` below 1, or a negative `indent`, is a panic |
 | `read JsonValue? v.get(read string name)` | The member of an object, `null` when there is none or `v` is not an object |
 | `read JsonValue? v.at(nint index)` | The item of an array, `null` when there is none or `v` is not an array |
 | `read string? v.asString()` | The text of a string, `null` for anything else |
@@ -332,9 +332,46 @@ A type that is read as something else than its fields writes [its own
 | `maxDepth` | 128 | As for `Json.parse`: how deep arrays and objects may be nested, also inside a member that is passed over |
 | `maxMemory` | `null` | How many bytes the value read may count, see [the memory of a reading](#the-memory-of-a-reading). `null` for 32 times the bytes of the text, and no less than 1 MiB |
 | `maxBytes` | 1048576 | How many bytes one value read [from a stream](#from-a-stream) may have. A text or bytes in memory have no such limit. Below 0 is a panic |
+| `comments` | `false` | Comments are spaces: `//` to the end of its line and `/*` to `*/`. See [comments and a comma at the end](#comments-and-a-comma-at-the-end) |
+| `trailingCommas` | `false` | A `,` may follow the last item of an array and the last member of an object |
 
 `Json.parse(text, options)` is `Json.decode<JsonValue>(text, options)`: the options and the errors of the two are
 the same.
+
+### Comments and a comma at the end
+
+JSON is read as RFC 8259 writes it, with no comments and no comma after the last item: a body of a request is
+read so. A file a person writes, as the settings of a program, may have both, as .NET's `appsettings.json` has:
+`comments` reads `//` to the end of its line and `/*` to `*/` as spaces, and `trailingCommas` takes a `,` after the
+last item of an array or the last member of an object. Each is on its own. They are read by every reading of a
+text or bytes held whole, `Json.parse`, `Json.decode`, `Json.decodeBytes`, `Json.inPlace` and `JsonReader`; a
+reading from a stream finds where a value ends before it reads it, and is a panic when it is given either. An
+error is placed in the text with its comments, and a `/*` that is never closed is `UnexpectedEnd`.
+
+```sg
+struct Database : IDecodable {
+    string host
+    List<int> ports
+}
+
+void main() {
+    string text = "{\n  // where the database is\n  \"host\": \"db.local\",\n  \"ports\": [5432, 5433,], /* two */\n}"
+    var loose = JsonOptions { comments = true, trailingCommas = true }
+    match Json.decode<Database>(text, loose) {
+        Ok(db) => print($"{db.host} {db.ports}")
+        Error(e) => print(e)
+    }
+    match Json.decode<Database>(text) {
+        Ok(db) => print($"{db.host} {db.ports}")
+        Error(e) => print(e)
+    }
+}
+```
+
+```text
+db.local [5432, 5433]
+line 2, column 3: unexpected character '/'
+```
 
 ### When the value is not of the type
 
@@ -556,7 +593,7 @@ with spaces, line ends or nothing between them (JSON Lines, what `jq` writes), o
 
 | Signature | What it does |
 |---|---|
-| `Result<T, JsonError> Json.decodeFrom<T>(ref IReader reader, JsonOptions options = JsonOptions {}) where T : IDecodable` | The one value of the stream, read as `Json.decodeBytes` reads it from the same bytes, with the same errors. Only spaces may come around the value, so the stream is read to its end. The value has no more than `maxBytes` bytes |
+| `Result<T, JsonError> Json.decodeFrom<T>(ref IReader reader, JsonOptions options = JsonOptions {}) where T : IDecodable` | The one value of the stream, read as `Json.decodeBytes` reads it from the same bytes, with the same errors. Only spaces may come around the value, so the stream is read to its end. The value has no more than `maxBytes` bytes. `comments` and `trailingCommas` are a panic here, as with `JsonValues<T>` |
 | `async Result<T, JsonError> Json.decodeFromAsync<T>(ref IAsyncReader reader, JsonOptions options = JsonOptions {}, read CancellationToken token = CancellationToken.None) where T : IDecodable, ISendable` | The same, awaited: the thread is not held while the bytes come |
 | `JsonValues<T> JsonValues<T>.create(JsonOptions options = JsonOptions {}) where T : IDecodable` | The values of a stream, before any of it is read. It keeps the bytes read and not yet given, and lets go of those given |
 | `Result<T?, JsonError> values.next(ref IReader reader)` | The next value of the stream, read from `reader` as far as the value needs; `null` once the stream has ended |

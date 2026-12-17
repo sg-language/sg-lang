@@ -8,3 +8,5 @@ SG_TEST_TEXT = café
 SG_TEST_BYTES as the system has it: true
 it starts with c and ends with fé: true
 the variable whose name is not text: x
+names: PATH among them true, each reads true, ours 3
+true true true

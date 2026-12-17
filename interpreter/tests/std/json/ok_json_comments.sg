@@ -1,0 +1,110 @@
+// `JsonOptions.comments` and `trailingCommas` (choice 3688): comments are spaces, `//` to the end of
+// its line and `/*` to `*/`, and a `,` may end an array or an object; each on its own, off by
+// default, in every reading of a text or bytes held whole: `Json.parse`, `Json.decode`,
+// `Json.decodeBytes`, `Json.inPlace`, `JsonReader`. Errors are placed in the text with its comments.
+
+struct Db : IDecodable {
+    int port
+    List<string> hosts
+    JsonValue? extra
+}
+
+struct Name<from input> : IDecodable {
+    read string first
+}
+
+void parse(read string text, JsonOptions options) {
+    match Json.parse(text, options) {
+        Ok(v) => print($"ok {v}")
+        Error(e) => print($"error {e}")
+    }
+}
+
+void db(read string text, JsonOptions options) {
+    match Json.decode<Db>(text, options) {
+        Ok(d) => print($"db {d.port} {d.hosts} {d.extra ?? JsonValue.Null}")
+        Error(e) => print($"error {e}")
+    }
+    match Json.decodeBytes<Db>(text.asBytes(), options) {
+        Ok(d) => print($"bytes {d.port} {d.hosts} {d.extra ?? JsonValue.Null}")
+        Error(e) => print($"error {e}")
+    }
+}
+
+// The tokens of `text` given one byte more at a time, with `more`, then whole.
+void tokens(read string text, JsonOptions options) {
+    var bytes = text.asBytes()
+    var reader = JsonReader.create(options)
+    var seen = string.withCapacity(64)
+    nint have = 0
+    while true {
+        bool more = have < bytes.length()
+        match reader.next(bytes[0..have], more) {
+            Ok(token) => {
+                if token == JsonToken.End {
+                    if !more {
+                        break
+                    }
+                    have += 1
+                    continue
+                }
+                seen.write($"{token} ")
+            }
+            Error(e) => {
+                if more && e.kind == JsonErrorKind.UnexpectedEnd {
+                    have += 1
+                    continue
+                }
+                seen.write($"error {e}")
+                break
+            }
+        }
+    }
+    print(seen)
+}
+
+void main() {
+    var loose = JsonOptions { comments = true, trailingCommas = true }
+    string text = "// settings\r\n{\n  /* the port */ \"port\": 5432, // a comment, with \"quotes\" and [brackets]\n  \"hosts\": [\"a\" /**/, \"b\" /* * / ** */,],\n  \"extra\": {\"x\": [1, {\"y\": 2,},],},\n}\n// the end, with no line break"
+    print("-- both on")
+    parse(text, loose)
+    db(text, loose)
+    print("-- off: RFC 8259")
+    parse(text, JsonOptions {})
+    parse("[1,]", JsonOptions {})
+    print("-- each on its own")
+    parse("[1, 2,]", JsonOptions { trailingCommas = true })
+    parse("[1, /* c */ 2]", JsonOptions { trailingCommas = true })
+    parse("[1 // c\n, 2]", JsonOptions { comments = true })
+    parse("[1, 2,]", JsonOptions { comments = true })
+    print("-- what stays an error")
+    parse("[1,,]", loose)
+    parse("[,]", loose)
+    parse("{,}", loose)
+    parse("{\"a\": 1,,}", loose)
+    parse("[1 / 2]", loose)
+    parse("[1] /", loose)
+    parse("{\"a\": 1 /* never closed", loose)
+    parse("/* only a comment */", loose)
+    parse("[1, /* */ ]", JsonOptions { comments = true })
+    print("-- errors placed with the comments counted")
+    db("{\n  // a line\n  /* two\n     lines */ \"port\": \"x\",\n  \"hosts\": [1,],\n}", loose)
+    db("{\"port\": 1, \"hosts\": [], \"port\": 2 /* twice */,}", loose)
+    db("{\"port\": 1, \"hosts\": [], \"other\": {\"a\": [1, /* c */ 2,],},}", JsonOptions { comments = true, trailingCommas = true, refuseUnknown = true })
+    db("{\"port\": 1, \"hosts\": []} /* trailing", loose)
+    db("{\"port\": 1, \"hosts\": []} // fine\n", loose)
+    db("{\"port\": 1, \"hosts\": []} x", loose)
+    print("-- in place")
+    var body = List<byte>()
+    body.addAll("/* who */ {\"first\": \"A\\u0064a\", // the name\n}".asBytes())
+    var reader = Json.inPlace(ref body, loose)
+    match Name.decode(ref reader) {
+        Ok(name) => print($"in place {name.first}")
+        Error(code) => print($"error {reader.error(code)}")
+    }
+    print("-- tokens, a byte more at a time")
+    tokens("1 /* a */ 2 // b\n[3, /* c */ ] {\"k\": true,}// d", loose)
+    tokens("12/**/34", loose)
+    tokens("[1 /* never", loose)
+    tokens("1 / 2", loose)
+}

@@ -1,0 +1,22 @@
+// `comments` and `trailingCommas` are for a text or bytes held whole (choice 3688): a stream is read
+// by finding where each value ends before it is read, so it is a panic, said where the options are
+// given, to `Json.decodeFrom` and to `JsonValues<T>.create`.
+
+struct Nothing : IReader {
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        return Ok(0)
+    }
+}
+
+void main() {
+    var nothing = Nothing {}
+    // A text in memory reads them.
+    match Json.parse("[1, /* two */ 2,]", JsonOptions { comments = true, trailingCommas = true }) {
+        Ok(value) => print(value)
+        Error(e) => print(e)
+    }
+    match Json.decodeFrom<long>(ref nothing, JsonOptions { comments = true }) {
+        Ok(value) => print(value)
+        Error(e) => print(e)
+    }
+}
