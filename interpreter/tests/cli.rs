@@ -6818,3 +6818,292 @@ async Result<void, AppError> main(List<string> args) {
         }
     }
 }
+
+/// The settings of a program (choices 3679 to 3696), read by `host.settingsAsync<T>()` from the two
+/// files of the working folder, the environment and the command line, each over the one before,
+/// interpreted and compiled: a struct and a map are laid over member by member and a list as a
+/// whole; a file keeps the kinds of JSON, a variable and a word are read as the field's type; a
+/// variable that ends in `_FILE` names the file of its setting, unless a field has that name; the
+/// environment is named by a variable or a word, and chooses the second file; and every error is
+/// on a line of the standard error that says where the value came from, the program ending with 1.
+#[test]
+fn an_app_reads_its_settings() {
+    struct Case {
+        name: &'static str,
+        files: &'static [(&'static str, &'static str)],
+        variables: &'static [(&'static str, &'static str)],
+        words: &'static [&'static str],
+        code: i32,
+        printed: &'static str,
+        told: &'static str,
+    }
+    /// A file of more than 1 MiB, and one that is not text: made when the case is run.
+    const BIG: &str = "@big";
+    const NOT_TEXT: &str = "@bytes";
+    const MAIN: &str = r#"{
+    // where the shop keeps its orders
+    "database": {
+        "url": "postgres://db/shop",
+        "password": "hunter2",
+        "maxConnections": 20, /* at most */
+    },
+    "pageSize": 50,
+    "admins": ["ada", "bob", "cy"],
+    "limits": { "freeTier": 10, "paid": 100 },
+    "level": "Loud",
+    "timeout": "30s",
+    "server": { "urls": "http://localhost:1" },
+}
+"#;
+    const SMALL: &str = r#"{ "database": { "url": "u", "password": "p" } }
+"#;
+    const KINDS: &str = r#"{
+    "database": { "url": "u", "password": "p" },
+    "store": { "type": "Disk", "path": "/data", "megabytes": 5 },
+    "mirrors": [ { "host": "a" }, { "host": "b", "port": 81 } ],
+    "names": { "1": "one" },
+    "extra": { "a": [1, 2.5, "x", null, true] },
+    "size": [3, 4],
+    "mark": "é",
+    "rate": 1.5
+}
+"#;
+    const WRONG: &str = r#"{
+    "database": { "url": 5, "port": "5432", "maxConnections": 0, "extra": { "a": 1 } },
+    "pageSize": 1.5,
+    "pageSize": 3,
+    "admins": "ada",
+    "limits": [1],
+    "databse": {},
+    "level": null
+}
+"#;
+    let cases = [
+        Case {
+            name: "one file, with comments, a comma after the last item and the section of the server",
+            files: &[("settings.json", MAIN)],
+            variables: &[],
+            words: &[],
+            code: 0,
+            printed: "environment production, 0 words\ndatabase postgres://db/shop *** hunter2 5432 20\npageSize 50 admins [\"ada\", \"bob\", \"cy\"] motto null level Loud timeout 30s http2Window false logFile \nlimits 2: freeTier 10 paid 100 extra -1\nstore none\nnames - - extra null size 0 0 mark - rate 0\n",
+            told: "",
+        },
+        Case {
+            name: "the file of the environment the command line names, over the first",
+            files: &[("settings.json", MAIN), ("settings.staging.json", "{ \"database\": { \"port\": 6000 }, \"admins\": [\"zed\"], \"limits\": { \"paid\": 200 }, \"motto\": \"hi\" }"), ("settings.production.json", "{ \"pageSize\": 99 }"), ("settings.development.json", "{ \"pageSize\": 98 }")],
+            variables: &[("SHOP__ENVIRONMENT", "development")],
+            words: &["--environment=staging"],
+            code: 0,
+            printed: "environment staging, 1 words\ndatabase postgres://db/shop *** hunter2 6000 20\npageSize 50 admins [\"zed\"] motto hi level Loud timeout 30s http2Window false logFile \nlimits 2: freeTier 10 paid 200 extra -1\nstore none\nnames - - extra null size 0 0 mark - rate 0\n",
+            told: "",
+        },
+        Case {
+            name: "the file of the environment its variable names",
+            files: &[("settings.json", MAIN), ("settings.development.json", "{ \"pageSize\": 98 }")],
+            variables: &[("SHOP__ENVIRONMENT", "development")],
+            words: &[],
+            code: 0,
+            printed: "environment development, 0 words\ndatabase postgres://db/shop *** hunter2 5432 20\npageSize 98 admins [\"ada\", \"bob\", \"cy\"] motto null level Loud timeout 30s http2Window false logFile \nlimits 2: freeTier 10 paid 100 extra -1\nstore none\nnames - - extra null size 0 0 mark - rate 0\n",
+            told: "",
+        },
+        Case {
+            name: "the environment over the files, and the command line over it",
+            files: &[("settings.json", MAIN), ("settings.production.json", "{ \"database\": { \"port\": 6000 }, \"admins\": [\"zed\"], \"limits\": { \"paid\": 200 }, \"motto\": \"hi\" }"), ("secret.txt", "from-file\r\n")],
+            variables: &[("SHOP__DATABASE__MAX_CONNECTIONS", "40"), ("SHOP__ADMINS__0", "x"), ("SHOP__ADMINS__1", "y"), ("SHOP__LIMITS__FREE_TIER", "11"), ("SHOP__DATABASE__PASSWORD_FILE", "secret.txt"), ("SHOP__SERVER__URLS", "x"), ("SHOP__HTTP2_WINDOW", "true"), ("SHOP__LOG_FILE", "/var/log/shop"), ("SHOP__MOTTO", ""), ("SHOPPING__PAGE_SIZE", "1"), ("SHOP_PAGE_SIZE", "2")],
+            words: &["--pageSize=7", "--limits.extra=3", "--server.urls=y", "word", "--", "--pageSize=9"],
+            code: 0,
+            printed: "environment production, 6 words\ndatabase postgres://db/shop *** from-file 6000 40\npageSize 7 admins [\"x\", \"y\"] motto null level Loud timeout 30s http2Window true logFile /var/log/shop\nlimits 3: freeTier 11 paid 200 extra 3\nstore none\nnames - - extra null size 0 0 mark - rate 0\n",
+            told: "",
+        },
+        Case {
+            name: "every kind of value from a file",
+            files: &[("settings.json", KINDS)],
+            variables: &[],
+            words: &[],
+            code: 0,
+            printed: "environment production, 0 words\ndatabase u *** p 5432 10\npageSize 20 admins [] motto null level Quiet timeout 5s http2Window false logFile \nlimits 0: freeTier -1 paid -1 extra -1\nstore disk /data 5\nmirror a:80\nmirror b:81\nnames one - extra {\"a\":[1,2.5,\"x\",null,true]} size 3 4 mark é rate 1.5\n",
+            told: "",
+        },
+        Case {
+            name: "every kind of value from the environment and the command line",
+            files: &[("settings.json", KINDS), ("limit.txt", "12\n")],
+            variables: &[("SHOP__STORE__MEGABYTES", "9"), ("SHOP__MIRRORS__0__HOST", "m"), ("SHOP__MIRRORS__1__HOST", "n"), ("SHOP__MIRRORS__1__PORT", "82"), ("SHOP__NAMES__2", "two"), ("SHOP__EXTRA__B", "c"), ("SHOP__SIZE__0", "7"), ("SHOP__SIZE__1", "8"), ("SHOP__MARK", "z"), ("SHOP__RATE", "2.5e1"), ("SHOP__LIMITS__SECRET_FILE", "limit.txt")],
+            words: &["--store.path=/other", "--names.1=uno"],
+            code: 0,
+            printed: "environment production, 2 words\ndatabase u *** p 5432 10\npageSize 20 admins [] motto null level Quiet timeout 5s http2Window false logFile \nlimits 1: freeTier -1 paid -1 extra -1\nstore disk /other 9\nmirror m:80\nmirror n:82\nnames uno two extra {\"a\":[1,2.5,\"x\",null,true],\"b\":\"c\"} size 7 8 mark z rate 25\n",
+            told: "",
+        },
+        Case {
+            name: "a variant named again takes the place of the whole value",
+            files: &[("settings.json", KINDS)],
+            variables: &[("SHOP__STORE__TYPE", "Memory")],
+            words: &[],
+            code: 0,
+            printed: "environment production, 0 words\ndatabase u *** p 5432 10\npageSize 20 admins [] motto null level Quiet timeout 5s http2Window false logFile \nlimits 0: freeTier -1 paid -1 extra -1\nstore memory\nmirror a:80\nmirror b:81\nnames one - extra {\"a\":[1,2.5,\"x\",null,true]} size 3 4 mark é rate 1.5\n",
+            told: "",
+        },
+        Case {
+            name: "what a variant named again does not carry is no setting",
+            files: &[("settings.json", KINDS)],
+            variables: &[("SHOP__STORE__TYPE", "Memory"), ("SHOP__STORE__PATH", "/x")],
+            words: &["--store.megabytes=1"],
+            code: 1,
+            printed: "",
+            told: "error: environment SHOP__STORE__PATH: is no setting\n    command line --store.megabytes: is no setting\n",
+        },
+        Case {
+            name: "nothing is set",
+            files: &[],
+            variables: &[],
+            words: &[],
+            code: 1,
+            printed: "",
+            told: "error: $.database: is missing\n",
+        },
+        Case {
+            name: "errors of the environment and the command line",
+            files: &[("settings.json", MAIN)],
+            variables: &[("SHOP__DATABSE__PORT", "1"), ("SHOP__DATABASE__PORT", "abc"), ("SHOP__ADMINS__0", "x"), ("SHOP__ADMINS__2", "z"), ("SHOP__DATABASE__PASSWORD_FILE", "nope.txt"), ("SHOP__DATABASE__PASSWORD", "x"), ("SHOP__LEVEL", "Medium"), ("SHOP__HTTP2_WINDOW", "yes"), ("SHOP__PAGE_SIZE", "")],
+            words: &["--pagesize=7", "--timeout=soon", "--limits.a=x", "--limits.a=y", "--=x"],
+            code: 1,
+            printed: "",
+            told: "error: command line --limits.a: is given twice\n    environment SHOP__DATABASE__PASSWORD_FILE: SHOP__DATABASE__PASSWORD is set too\n    environment SHOP__DATABASE__PORT: must be a whole number\n    environment SHOP__PAGE_SIZE: must be a whole number\n    environment SHOP__ADMINS__2: the item 1 is not set\n    command line --limits.a: must be a whole number\n    environment SHOP__LEVEL: is not a variant of its type\n    command line --timeout: is not a text its type reads\n    environment SHOP__HTTP2_WINDOW: must be true or false\n    environment SHOP__DATABSE__PORT: is no setting\n    command line --pagesize: is no setting\n    command line --: is no setting\n",
+        },
+        Case {
+            name: "texts where other kinds are read",
+            files: &[("settings.json", SMALL)],
+            variables: &[("SHOP__DATABASE", "x"), ("SHOP__LEVEL__X", "1"), ("SHOP__ADMINS", "x"), ("SHOP__ADMINS__0", "y"), ("SHOP__STORE__TYPE", "Tape"), ("SHOP__SIZE__0", "1"), ("SHOP__MARK", "ab"), ("SHOP__NAMES__X", "y"), ("SHOP__RATE", "fast"), ("SHOP__MIRRORS__0__PORT", "1"), ("SHOP__", "1"), ("SHOP__A____B", "1"), ("SHOP__PAGE_SIZE", "99999999999"), ("SHOP__LOG_FILE__X", "1")],
+            words: &[],
+            code: 1,
+            printed: "",
+            told: "error: environment SHOP__DATABASE: must be an object\n    environment SHOP__ADMINS: must be an array\n    environment SHOP__MARK: must be one character\n    $.mirrors[0].host: is missing\n    environment SHOP__NAMES__X: must be a whole number\n    environment SHOP__PAGE_SIZE: must be from -2147483648 to 2147483647\n    environment SHOP__RATE: must be a number\n    environment SHOP__SIZE__0: is of another length than its type\n    environment SHOP__STORE__TYPE: is not a variant of its type\n    environment SHOP__: is no setting\n    environment SHOP__A____B: is no setting\n    environment SHOP__LEVEL__X: is no setting\n    environment SHOP__LOG_FILE__X: is no setting\n",
+        },
+        Case {
+            name: "errors of a file",
+            files: &[("settings.json", WRONG)],
+            variables: &[],
+            words: &[],
+            code: 1,
+            printed: "",
+            told: "error: settings.json: $.pageSize: is given twice (line 4, column 17)\n    settings.json: $.database.url: must be a string (line 2, column 26)\n    settings.json: $.database.port: must be a whole number (line 2, column 37)\n    $.database.password: is missing\n    settings.json: $.pageSize: must be a whole number (line 3, column 17)\n    settings.json: $.admins: must be an array (line 5, column 15)\n    settings.json: $.limits: must be an object (line 6, column 15)\n    settings.json: $.level: must not be null (line 8, column 14)\n    settings.json: $.database.extra: is no setting (line 2, column 75)\n    settings.json: $.databse: is no setting (line 7, column 16)\n",
+        },
+        Case {
+            name: "checks of the environment",
+            files: &[("settings.json", SMALL)],
+            variables: &[("SHOP__DATABASE__MAX_CONNECTIONS", "500")],
+            words: &[],
+            code: 1,
+            printed: "",
+            told: "error: environment SHOP__DATABASE__MAX_CONNECTIONS: must be from 1 to 100\n",
+        },
+        Case {
+            name: "checks, a variant not named and a length of a file",
+            files: &[("settings.json", "{ \"database\": { \"url\": \"u\", \"password\": \"p\", \"maxConnections\": 0 }, \"store\": {}, \"size\": [1, 2, 3] }")],
+            variables: &[],
+            words: &[],
+            code: 1,
+            printed: "",
+            told: "error: settings.json: $.database.maxConnections: must be from 1 to 100 (line 1, column 64)\n    $.store.type: is missing\n    settings.json: $.size: is of another length than its type (line 1, column 90)\n",
+        },
+        Case {
+            name: "a file that is not JSON",
+            files: &[("settings.json", SMALL), ("settings.production.json", "{ \"pageSize\": 3 // no end\n")],
+            variables: &[("SHOP__NO_SETTING", "1")],
+            words: &[],
+            code: 1,
+            printed: "",
+            told: "error: settings.production.json: line 2, column 1: the text ends before the value\n",
+        },
+        Case {
+            name: "a file that is not an object",
+            files: &[("settings.json", "[1]")],
+            variables: &[],
+            words: &[],
+            code: 1,
+            printed: "",
+            told: "error: settings.json: $: must be an object (line 1, column 1)\n",
+        },
+        Case {
+            name: "text after the object of a file",
+            files: &[("settings.json", "{ \"pageSize\": 3 } 4")],
+            variables: &[],
+            words: &[],
+            code: 1,
+            printed: "",
+            told: "error: settings.json: line 1, column 19: text after the value\n",
+        },
+        Case {
+            name: "a file of more than 1 MiB",
+            files: &[("settings.json", BIG)],
+            variables: &[],
+            words: &[],
+            code: 1,
+            printed: "",
+            told: "error: settings.json: holds more than 1 MiB\n",
+        },
+        Case {
+            name: "files of variables that are not there, too large and not text",
+            files: &[("settings.json", SMALL), ("large.txt", BIG), ("bytes.txt", NOT_TEXT)],
+            variables: &[("SHOP__DATABASE__PASSWORD_FILE", "nope.txt"), ("SHOP__MOTTO_FILE", "large.txt"), ("SHOP__DATABASE__URL_FILE", "bytes.txt"), ("SHOP__NOTHING_FILE", "nope.txt")],
+            words: &[],
+            code: 1,
+            printed: "",
+            told: "error: environment SHOP__DATABASE__URL_FILE: its file is not text\n    environment SHOP__DATABASE__PASSWORD_FILE: its file cannot be read: not found\n    environment SHOP__MOTTO_FILE: its file holds more than 1 MiB\n    environment SHOP__NOTHING_FILE: is no setting\n",
+        },
+        Case {
+            name: "a character that is not of JSON is not told",
+            files: &[("settings.json", "{ \"database\": { \"url\": \"u\", \"password\": hunter2 } }")],
+            variables: &[],
+            words: &[],
+            code: 1,
+            printed: "",
+            told: "error: settings.json: line 1, column 41: unexpected character\n",
+        },
+        Case {
+            name: "a folder is no file of a variable",
+            files: &[("settings.json", SMALL)],
+            variables: &[("SHOP__MOTTO_FILE", ".")],
+            words: &[],
+            code: 1,
+            printed: "",
+            told: "error: environment SHOP__MOTTO_FILE: its file is not a file\n",
+        },
+    ];
+    let dir = work("an_app_reads_its_settings");
+    std::fs::write(dir.join("settings.sg"), include_str!("app/settings.sg")).unwrap();
+    let compiler = has_compiler();
+    if compiler {
+        let built = Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "settings.sg", "-o", "shop"]).current_dir(&dir).stdin(Stdio::null()).finished();
+        assert!(built.status.success(), "{}", text(&built.stderr));
+    }
+    for (number, case) in cases.iter().enumerate() {
+        let folder = dir.join(format!("case{number}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        for (name, holds) in case.files {
+            let bytes = match *holds {
+                BIG => {
+                    let mut bytes = vec![b' '; 1024 * 1024];
+                    bytes.extend_from_slice(b"{}");
+                    bytes
+                }
+                NOT_TEXT => b"caf\xe9".to_vec(),
+                holds => holds.as_bytes().to_vec(),
+            };
+            std::fs::write(folder.join(name), bytes).unwrap();
+        }
+        let with = |command: &mut Command| -> (i32, String, String) {
+            for (name, _) in std::env::vars_os() {
+                if name.to_string_lossy().starts_with("SHOP") {
+                    command.env_remove(name);
+                }
+            }
+            command.args(case.words).envs(case.variables.iter().copied());
+            ran(&command.current_dir(&folder).stdin(Stdio::null()).finished())
+        };
+        let interpreted = with(Command::new(env!("CARGO_BIN_EXE_sg")).arg(dir.join("settings.sg")));
+        assert_eq!(interpreted, (case.code, case.printed.to_string(), case.told.to_string()), "{}, interpreted", case.name);
+        if compiler {
+            assert_eq!(with(&mut Command::new(dir.join(if cfg!(windows) { "shop.exe" } else { "shop" }))), interpreted, "{}, compiled", case.name);
+        }
+    }
+}

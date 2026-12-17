@@ -28,10 +28,13 @@ function pages(folder) {
 // A program that does not end within two minutes fails, so that one that serves for ever (a server
 // with no stop) does not hold the whole check.
 const most = 120000;
+// What a run may write: the C of a program of HTTP (`emit-c`, for a block marked `panic`) is
+// several megabytes, past the megabyte Node keeps by default.
+const room = 64 * 1024 * 1024;
 
 function run(args) {
   try {
-    return { code: 0, text: execFileSync(sg, args, { cwd: work, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: most, killSignal: 'SIGKILL' }) };
+    return { code: 0, text: execFileSync(sg, args, { cwd: work, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: most, maxBuffer: room, killSignal: 'SIGKILL' }) };
   } catch (error) {
     if (error.code === 'ETIMEDOUT' || error.signal === 'SIGKILL') {
       return { code: 1, text: `did not end within ${most / 1000} s: mark it \`sg nocheck\` or give it an end\n` };

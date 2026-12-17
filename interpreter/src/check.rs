@@ -1229,6 +1229,7 @@ fn std_makers(short: &str) -> &'static str {
         "AppHost" => "nothing: `HttpApp.runAsync(start, name, args)` gives the host to `start`",
         "Checks" => "nothing: the `decode` the compiler writes gives one to `validate`",
         "Secret" => "`Secret(text)`, or read from a text, as the settings of a program read one",
+        "SettingsError" => "nothing: `host.settingsAsync<T>()` gives one, in an `AppError.Settings`",
         "Random" => "`Random.fromSeed(seed)` gives the same numbers for the same seed, `Random.fromSystem()` different ones on every run",
         "SecureRandom" => "nothing is made: the functions are called on the type, `SecureRandom.fill(ref bytes)`, `SecureRandom.hexString(32)`",
         "Directory" => "nothing is made: the functions are called on the type, `Directory.list(path)`, `Directory.create(path)`",

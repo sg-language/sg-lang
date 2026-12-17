@@ -281,6 +281,7 @@ Secret	library type	Types of the library	a type of the library, in HTTP		https:/
 SecureRandom	library type	Types of the library	a type of the library, in Random numbers		https://sg-lang.org/library/random#securerandom
 SeekFrom	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#one-file-read-and-written
 Sender	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#channelt-and-sendert
+SettingsError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#settingserror
 Sha256	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash
 Sha384	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash
 Sha512	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash

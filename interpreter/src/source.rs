@@ -203,8 +203,8 @@ pub static STD_MODULES: &[StdModule] = &[
     StdModule {
         name: "app",
         module: "std.app",
-        files: &[("app/app.sg", include_str!("std/app/app.sg"), APP), ("app/secret.sg", include_str!("std/app/secret.sg"), &["Secret"])],
-        types: &["AppHost", "AppError", "Secret"],
+        files: &[("app/app.sg", include_str!("std/app/app.sg"), APP), ("app/secret.sg", include_str!("std/app/secret.sg"), &["Secret"]), ("app/settings.sg", include_str!("std/app/settings.sg"), APP)],
+        types: &["AppHost", "AppError", "Secret", "SettingsError"],
     },
     StdModule {
         name: "encoding",
@@ -330,7 +330,7 @@ const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue", "I
 /// writes, given when a program has both (`add_std`).
 const ADDRESS_TEXT: &str = "#SocketAddress";
 /// The host of a program (choices 3639 to 3645), which the framework of HTTP runs a program on.
-const APP: &[&str] = &["AppHost", "AppError"];
+const APP: &[&str] = &["AppHost", "AppError", "SettingsError"];
 const COMMAND_LINE: &[&str] = &["CommandLine", "CommandLineArguments", "CommandLineError"];
 const SQL: &[&str] = &["Sql", "DbValue", "DbError", "IDriver", "IConnection", "IRows"];
 
