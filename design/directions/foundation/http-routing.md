@@ -8,7 +8,7 @@ the template, the case of a path and the slash at its end (proposals 1 to 3, cho
 an endpoint (proposal 9, choice 3096), a description of the API as the last slice (proposal 15, choices 3102 and
 3103), and what a query and a link may leave out (proposals 7 and 14, choice 3155). It sets out how a request finds
 its endpoint, what an endpoint asks for and gives, and the links made from a route, inside [the
-framework](http-framework.md) of part 6; middleware ready to use is part 8. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 16 to 22 on 16 December 2026 and changed 13 to 15 (choices 3587, 3592, 3594, 3596 and 3598 to 3603, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)).*
+framework](http-framework.md) of part 6; middleware ready to use is part 8. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 16 to 22 on 16 December 2026 and changed 13 to 15 (choices 3587, 3592, 3594, 3596 and 3598 to 3603, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The first slice decided proposals 4 to 6 and how a route is added until the second (choices 3726 to 3729, [the record](../../decisions/2026-12-18.md#templates-and-the-tree)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [Templates](#templates) · [Finding the endpoint](#finding-the-endpoint) ·
@@ -104,7 +104,30 @@ itself for the links before it, and its links made from a route, here from the e
 
 ## Finding the endpoint
 
-4. **The most specific route wins, and two that tie are an error at the start.** At each segment, from the
+Until the shapes of [proposal 9](#what-an-endpoint-asks-for) come, a route is added with an endpoint of part 6,
+and an endpoint reads the values of its route from the request ([choice
+3726](../../decisions/2026-12-18.md#templates-and-the-tree)), as ASP.NET Core's `MapMethods` and
+`RouteValues` do:
+
+```sg
+app.routes.add("GET", "/orders/{id}", new GetOrder {})
+
+struct GetOrder : IEndpoint {
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        var id = ctx.request.routeValue("id") ?? return Error(HttpError.status(404))
+        ...
+    }
+}
+```
+
+`routeValue` gives the value decoded, `%2F` a `/`, its name found whatever the case of its letters of ASCII, and
+`null` when the route has none of that name. A template that does not read and two routes that tie are errors of
+the start, every one named by `HttpApp.runAsync` before it listens; the shapes of the second slice keep a
+function in an endpoint and give it to `add`.
+
+4. **The most specific route wins, and two that tie are an error at the start.** *Decided on 17 December 2026 and built on 18
+   December ([choice 3727](../../decisions/2026-12-18.md#templates-and-the-tree)): the method is looked at
+   before the most specific, as ASP.NET Core and Go look at it.* At each segment, from the
    left, a word beats `{name}`, which beats `{*name}`. `/orders/new` and `/orders/{id}` both stand, and
    `/orders/new` goes to the first. Two routes of one method that some path matches and neither is more specific
    than the other (`/{a}/edit` and `/orders/{id}`, both matched by `/orders/edit`) are an error when the program
@@ -112,13 +135,20 @@ itself for the links before it, and its links made from a route, here from the e
    a request comes, and answers it 500. Two routes whose words differ only in the case of a letter, `/Orders` and
    `/orders`, tie the same way ([proposal 2](#templates)).
 
-5. **The method after the path.** A path that matches a route of another method only is answered 405, with
+5. **The method after the path.** *Decided on 17 December 2026 and built on 18 December ([choice
+   3728](../../decisions/2026-12-18.md#templates-and-the-tree)): these answers, the 308 of the slash and the 400 of
+   `.` and `..` are given where the endpoint would run, after the links of `use`; `allow` names `HEAD` with `GET`
+   and `OPTIONS` too; `{*name}` takes no path that ends before it, so `/files` is sent to `/files/`.* A path that
+   matches a route of another method only is answered 405, with
    `allow` naming the methods it has. `HEAD` goes to the route of `GET` when it has none of its own, and the
    server sends the head alone. `OPTIONS` with no route of its own is answered 204 with `allow`, unless the link
    of CORS (part 8) has answered it. What matches nothing goes to the fallback when the program has one
-   (`routes.fallback(f)`, for a page that a script in the browser routes itself), else 404.
+   (`app.fallback(endpoint)` of part 6, for a page that a script in the browser routes itself), else 404.
 
-6. **Matched without allocating, in time that follows the path.** When the program starts, the routes are made into
+6. **Matched without allocating, in time that follows the path.** *Decided on 17 December 2026 and built on 18 December
+   ([choice 3729](../../decisions/2026-12-18.md#templates-and-the-tree)): the tree is made as the routes are
+   added, a value is decoded when `routeValue` reads it, and the measurement on GitHub's routes waits for the
+   measurements before the preview.* When the program starts, the routes are made into
    a tree of segments laid out in arrays, its words in small letters, a word matched by its length and its bytes, as
    the names of a type are found ([`fields.md`](fields.md#reading)), each letter of ASCII of the path made small as
    it is compared ([proposal 2](#templates)); a request walks it once, and its values are places in the path, lent,
@@ -493,7 +523,8 @@ itself for the links before it, and its links made from a route, here from the e
 
 *Before the preview ([choices 3581, 3582 and 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice, after the inventory of ASP.NET Core, which may write this page again, and after [the async function kept as a value](async-function-values.md).*
 
-1. **Templates and the tree:** templates checked, the tree, the most specific, ties refused at the start, 405,
+1. **Templates and the tree:** *Built on 18 December 2026 (choices 3726 to 3729); the measurement on GitHub's
+   routes waits for the measurements before the preview.* Templates checked, the tree, the most specific, ties refused at the start, 405,
    `HEAD`, `OPTIONS`, the slash, the fallback; endpoints that read from the context; the measurement on GitHub's
    routes.
 2. **What an endpoint asks for and gives:** the shapes, the format of a route and a query, the body by its type,

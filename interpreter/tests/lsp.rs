@@ -2616,12 +2616,12 @@ fn checks_the_sources_of_the_language_own_module_as_the_module() {
     let server = text_of("http/server.sg");
     client.open(&uri_of("http/server.sg"), &server);
     assert!(client.diagnostics(&uri_of("http/server.sg")).is_empty());
-    let edit = client.rename(&uri_of("http/server.sg"), &server, "pathStart", 0, "pathFrom").unwrap_or_else(|why| panic!("{why}"));
+    let edit = client.rename(&uri_of("http/server.sg"), &server, "formRead", 0, "formTaken").unwrap_or_else(|why| panic!("{why}"));
     // Made in memory: the sources of the repository are not written.
     let Json::Obj(changes) = edit.get("changes").clone() else { panic!("no changes: {edit:?}") };
     assert_eq!(changes.iter().map(|(uri, _)| uri.clone()).collect::<Vec<_>>(), vec![uri_of("http/server.sg")]);
     let renamed = apply_all(&server, changes[0].1.as_array());
-    assert!(renamed.contains("nint pathFrom") && !renamed.contains("pathStart"), "{renamed}");
+    assert!(renamed.contains("bool formTaken") && !renamed.contains("formRead"), "{renamed}");
     assert_eq!(client.finish(), 0);
 
     let other = folder("std_elsewhere").join("std");

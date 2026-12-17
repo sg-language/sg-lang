@@ -17,7 +17,7 @@ set -uo pipefail
 total=${1:?the seconds for all the targets}
 shift
 of_run=(parse check examine regex inflate zip lsp project fmt)
-of_compiled=(json encoding unicode commandline http http2 http2client httpclient form proxy url crypto tls tlsclient tlsserver compression)
+of_compiled=(json encoding unicode commandline http http2 http2client httpclient form proxy url routing crypto tls tlsclient tlsserver compression)
 named=$#
 if [ $# -gt 0 ]; then targets=("$@"); else targets=("${of_run[@]}" "${of_compiled[@]}"); fi
 cd "$(dirname "$0")/.."

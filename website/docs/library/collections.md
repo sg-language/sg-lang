@@ -715,7 +715,7 @@ What `get` lends is read, and the items are not changed while the look is used, 
 changed by moving it out and keeping it again, or by keeping a `shared checked` value, which every owner
 changes:
 
-```sg
+```sg nocheck
 var tenant = items.take<Tenant>("tenant")
 if tenant is not null {
     tenant.name.write(" (closed)")

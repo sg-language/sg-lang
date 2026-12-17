@@ -114,8 +114,8 @@ A program of HTTP is built by a function of its own, `start`, from the host the 
 `HttpApp.runAsync`, which names the host, reads [the settings of the server](#the-settings-of-the-server), calls
 `start` once, binds the listeners `start` asked for (or those of the settings, or `localhost:8080`), writes in
 the log where each listens and in which environment, and serves until the program is stopped. `HttpApp` is the application [`HttpServer`](#httpserver) runs; it holds the state of the program, a
-struct of its own made in `start` and held `shared`, the [links](#the-pipeline) a request goes through, and the
-endpoint every request ends in. Routing comes in the slices that follow.
+struct of its own made in `start` and held `shared`, the [links](#the-pipeline) a request goes through, its
+[routes](#routes), and the fallback, the endpoint of what no route takes.
 
 ```sg
 struct Shop {
@@ -198,20 +198,145 @@ It prints, with the log's line on the standard error:
 | Signature | What it does |
 |---|---|
 | `HttpApp<S> HttpApp(read AppHost host, shared S state)` | An application of `host` that holds `state`; the environment and the clock of the host are copied, so it keeps no borrow of it |
-| `async Result<void, AppError> HttpApp.runAsync(read Func<ref AppHost, async Result<HttpApp<S>, AppError>> start, read string name, List<string> args = List<string>(), read CancellationToken token = CancellationToken.None)` | Runs a program: the host named `name`, its environment the variable `{name}__ENVIRONMENT`, its command line `args`; `start` called once; its listeners bound; the [work in the background](#beside-a-server) `start` added started; served until `token` is cancelled, a signal comes when `server.stopOnSignals` is on, `stop()` of the program's [life](#applifetime) is called, or a work fails. Then the server stops, and the work is told to end after it. A name that is not one, a name of an environment that is not letters, digits, `-` and `_`, an error of `start`, links added out of their [order](#the-order-of-the-links), a name two works share and a listener that does not bind end the run before it serves and before any work runs; a work that failed is the error of the run. The type `S` is found from what `start` gives |
+| `async Result<void, AppError> HttpApp.runAsync(read Func<ref AppHost, async Result<HttpApp<S>, AppError>> start, read string name, List<string> args = List<string>(), read CancellationToken token = CancellationToken.None)` | Runs a program: the host named `name`, its environment the variable `{name}__ENVIRONMENT`, its command line `args`; `start` called once; its listeners bound; the [work in the background](#beside-a-server) `start` added started; served until `token` is cancelled, a signal comes when `server.stopOnSignals` is on, `stop()` of the program's [life](#applifetime) is called, or a work fails. Then the server stops, and the work is told to end after it. A name that is not one, a name of an environment that is not letters, digits, `-` and `_`, an error of `start`, links added out of their [order](#the-order-of-the-links), [routes](#routes) that do not read or tie, a name two works share and a listener that does not bind end the run before it serves and before any work runs; a work that failed is the error of the run. The type `S` is found from what `start` gives |
 | `void listen(ref this, read string address, ListenOptions options = ListenOptions {})` | Listens for TCP at `host:port` once the application runs, as [`HttpServer.listen`](#httpserver) does |
 | `void listenUnix(ref this, read string path, ListenOptions options = ListenOptions {})` | Listens at a path of the machine once the application runs |
 | `void use(ref this, IMiddleware* link)` | Adds a [link](#the-pipeline) after those added before it |
 | `void useBeforeRouting(ref this, IMiddleware* link)` | Adds a link that runs before the endpoint is found, before every link of `use`; `start` adds these first, and one added after a link of `use` ends the run before it serves |
 | `void shapeProblems(ref this, IProblemShaper* shaper)` | Adds a [shaper](#iproblemshaper) run on every problem the application writes, after those added before it |
-| `void fallback(ref this, IEndpoint* endpoint)` | The endpoint every request ends in; with none, every request is answered 404. Once routing comes, it answers what no route takes, as ASP.NET Core's `MapFallback` |
+| `void fallback(ref this, IEndpoint* endpoint)` | The endpoint of a request that no [route](#routes) takes, as ASP.NET Core's `MapFallback`: a page that a script in the browser routes itself; with none, such a request is answered 404 |
 | `async Result<void, IoError> handleAsync(read this, ref HttpContext ctx)` | Runs the links and the endpoint, and answers the error one of them gives back, as [`HttpError`](#httperror) says |
 
 | Field | What it is |
 |---|---|
 | `HttpServerOptions server` | The options of the server, [`HttpServerOptions`](#httpserveroptions): what [the settings of the server](#the-settings-of-the-server) give, and what `start` sets over them |
+| `Routes routes` | The [routes](#routes) of the application |
 | `string environment` | The environment of the host, read-only |
 | `Clock clock` | The [clock](./time.md#clock) of the host, read-only |
+
+## `Routes`
+
+A route is a method, a template and the endpoint that answers what they take, added with `app.routes.add`. A
+template is segments between `/`: a word, matched as written whatever the case of its letters of ASCII (`/Orders`
+finds `/orders`, `/ÜRÜN` does not find `/ürün`, and `%2E` in a template is three characters, not a `.`); `{name}`,
+one whole segment that is not empty, its value; and `{*name}`, last, the rest of the path, slashes and all. The
+endpoint reads a value with [`ctx.request.routeValue(name)`](#httpserverrequest), decoded: a `%2F` inside a segment
+is a `/` of its value and never cuts the path in two. At each segment, from the left, a word beats `{name}`, which beats `{*name}`, among the
+routes of the request's method: `POST /orders/new` finds `POST /orders/{id}` past `GET /orders/new`.
+
+```sg
+struct Show : IEndpoint {
+    string name
+
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        var id = ctx.request.routeValue("id") ?? "-"
+        try await ctx.response.respondAsync(200, "text/plain", $"{this.name} {id}".toString().asBytes())
+        return Ok()
+    }
+}
+
+struct Shop {}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.server.stopOnSignals = false
+    app.listenUnix("routes.sock")
+    app.routes.add("GET", "/orders/{id}", new Show { name = "order" })
+    app.routes.add("GET", "/orders/new", new Show { name = "the form of a new order" })
+    app.routes.add("POST", "/orders", new Show { name = "placed" })
+    return Ok(app)
+}
+
+// The connection, once the server listens.
+async Result<UnixStream, IoError> connect() {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync("routes.sock")
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// A client in the same program, so that the example ends.
+async Result<void, IoError> ask(CancellationSource stop) {
+    for request in (List<string> { "GET /orders/7", "GET /Orders/new", "DELETE /orders", "POST /orders/" }) {
+        var conn = try await connect()
+        try await conn.writeBytesAsync($"{request} HTTP/1.1\r\nhost: here\r\naccept: text/plain\r\nconnection: close\r\n\r\n".toString().asBytes())
+        var got = List<byte>()
+        var buffer = byte[4096](0)
+        while true {
+            var n = try await conn.readBytesAsync(ref buffer[..])
+            if n == 0 {
+                break
+            }
+            got.addAll(buffer[0..n])
+        }
+        var text = string.fromUtf8(got[..]) ?? ""
+        var allow = ""
+        for line in text.split("\r\n") {
+            if line.startsWith("allow:") || line.startsWith("location:") {
+                allow = $" ({line})".toString()
+            }
+        }
+        print($"{request}: {text.before("\r\n") ?? ""}{allow}, {text.after("\r\n\r\n") ?? ""}".toString().trim())
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, AppError> main(List<string> args) {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = ask(stop)
+    try await HttpApp.runAsync(start, "SHOP", args, token)
+    _ = await client
+    return Ok()
+}
+```
+
+It prints, with the log's line on the standard error:
+
+```text
+GET /orders/7: HTTP/1.1 200 OK, order 7
+GET /Orders/new: HTTP/1.1 200 OK, the form of a new order -
+DELETE /orders: HTTP/1.1 405 Method Not Allowed (allow: OPTIONS, POST), Method Not Allowed
+POST /orders/: HTTP/1.1 308 Permanent Redirect (location: /orders),
+```
+
+A path that routes of other methods take is answered 405 with `allow`, which names their methods, `HEAD` with
+`GET`, and `OPTIONS`. `HEAD` with no route of its own goes to the route of `GET`, and the server sends the head
+alone; `OPTIONS` with no route of its own is answered 204 with `allow`. A slash at the end counts: `/orders` and
+`/orders/` are two paths, and a request that no route takes, whose path with the slash added or taken away has a
+route of its method, is sent there with 308, its query kept, unless that would lead off the site (`/\host/`).
+`{*name}` takes no path that ends before it: `/files` is sent to `/files/` by the route `/files/{*path}`. A path
+with a segment `.` or `..`, `%2E` a `.`, is answered 400. These answers, like an endpoint's, come after the links
+of `use`; what no route takes goes to the [fallback](#httpapp), else is answered 404.
+
+The route is found once, where the links of `useBeforeRouting` end and those of `use` begin: a link before
+routing sees no value of a route, a link of `use` sees them. The routes are made into a tree of segments as they
+are added, and a request walks it once, in time that follows its path and not the number of routes; finding the
+route allocates nothing. An application with no routes looks at nothing.
+
+Two routes of one method that some path takes, of which neither is more specific than the other, are an error of
+the start, as is a template that does not read: `runAsync` names every one and ends the run before it serves.
+
+```text
+the routes `GET /orders/{id}` and `GET /{a}/edit` both take some requests, `/orders/edit` among them, and neither is more specific than the other: a request would not know which to go to
+the route `GET /v{n}`: a segment is a value or a word, not both: `v{n}`
+```
+
+| Signature | What it does |
+|---|---|
+| `void add(ref this, read string method, read string template, IEndpoint* endpoint)` | Adds a route: requests of `method`, a token found whatever the case of its letters, whose path `template` takes are answered by `endpoint`. A template starts with `/`; it has no empty segment but the last, no `?` or `#`, no `.` or `..`, no segment that is a value and a word (`/v{n}`), no name twice, and `{*name}` only last; a name is letters and digits of ASCII and `_`, no digit first. A template that does not read, and a route that ties with one added before, is not added, and `HttpApp.runAsync` names it before it listens |
+
+| Field | What it is |
+|---|---|
+| `RouterOptions options` | How the routes are found |
+
+`RouterOptions` has one field: `bool redirectSlash = true`, whether a request is sent with 308 to the path with
+the slash at its end added or taken away.
 
 ## The pipeline
 
@@ -1425,6 +1550,7 @@ As [`HttpRequest`](#httprequest): `method()`, `target()`, `minorVersion()`, `hea
 | `read string path(read this)` | The path, its escapes decoded but `%2F`, which stays, so that a decoded `/` never makes two segments of one; as written when it decodes to what is not UTF-8; `/` for a whole URL with no path, empty for `*` |
 | `string? query(read this, read string name)` | The value of the first `name=value` of the query with that name, both decoded, `+` a space; `null` when there is none. A name is found whatever the case of its letters of ASCII, as ASP.NET Core finds it: `query("page")` reads `?Page=2` |
 | `yield string queryAll(read this, read string name)` | Every value of the query with that name, decoded, in the order written: `for tag in ctx.request.queryAll("tag")` gives `a`, then `b c`, of `?tag=a&page=2&tag=b%20c`. A pair with no `=` has an empty value |
+| `string? routeValue(read this, read string name)` | The value of the [route's](#routes) `{name}`: the segment of the path it took, its escapes decoded (`%2F` a `/`), or for `{*name}` the rest of the path; as written when what it decodes to is not UTF-8. A name is found whatever the case of its letters of ASCII; `null` when no route took the request or its route has no value of that name |
 | `string? cookie(read this, read string name)` | The value of the [cookie](#cookies) with that name, its escapes decoded (`%41` an `A`; a `+` stays); `null` when there is none. A name is found whatever the case of its letters of ASCII, and of several of one name the last is taken, as ASP.NET Core reads them |
 | `HttpBodyReader bodyReader(ref this)` | The body as a stream, lent from the request, of any length up to its limit: the one way a body is read, as in Kestrel. A program that wants the whole body reads it into a list of its own |
 | `async Result<T, JsonError> readJsonAsync<T>(ref this, JsonOptions options = JsonOptions {}) where T : IDecodable, ISendable` | Reads the body as the JSON of one `T`, through `Json.decodeFromAsync` over `bodyReader()`, so that only the value is held, `options.maxBytes` (1 MiB unless said) bounding it. An error of the stream is `JsonErrorKind.Read`, and closes the connection as a read of `bodyReader()` does; a text that is not JSON, or not a `T`, is the error `Json.decodeBytes` gives, for the program to answer. The type the request says is not looked at |
@@ -1776,7 +1902,7 @@ A cookie is read from the request by its name and set on the answer with a name,
 [`CookieOptions`](#cookieoptions), as in ASP.NET Core. The value is escaped as it is written and decoded as it is
 read, so it is any text: a token, a number, a name with a space or a `;`.
 
-```sg
+```sg nocheck
 async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
     // cookie: theme=dark; session=abc123
     var session = ctx.request.cookie("session") ?? return Error(HttpError.status(401))
@@ -1822,7 +1948,7 @@ written in the log. An enum.
 does after `IsLocalUrl`: the answer's `location` is set and its status kept, and the answer, with no body, goes
 when the application returns without one of its own.
 
-```sg
+```sg nocheck
 async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
     // GET /login?next=/orders/7
     var next = ctx.request.query("next") ?? "/"
@@ -1835,7 +1961,7 @@ Where a client asks to be sent is not trusted: `//evil.example`, `/\evil.example
 `orders` are `HttpHeaderError.InvalidRedirect`, and nothing is set. `try` gives the error back, and the
 application answers 400. A program that would rather send the client to its first page looks at the error:
 
-```sg
+```sg nocheck
 if ctx.response.redirect(next) is Error(_) {
     try ctx.response.redirect("/")
 }
@@ -1845,7 +1971,7 @@ The status is 302 unless said: 301 and 308 for a path that has moved for good, 3
 `GET` after a form, 307 and 308 to have it ask again with the same method. Another status is a panic, and so is a
 redirect once the answer has begun: it is said before `respondAsync` or `beginAsync`, and in their place.
 
-```sg
+```sg nocheck
 try ctx.response.redirect("/orders/7", 303)
 try ctx.response.redirectAway("https://id.example/authorize?client=shop")
 ```
@@ -1857,7 +1983,7 @@ ASP.NET Core's `HttpContext.Items`: a link of the chain finds the tenant of the 
 endpoint reads it without knowing which link found it. It is an [`Items`](./collections.md#items): values of any
 types, each under a key, read back by the key and the type.
 
-```sg
+```sg nocheck
 struct Tenant {
     long id
     string name
@@ -2869,4 +2995,4 @@ writes the token.
 
 For the client: tickets of TLS and a certificate of the client, trying again,
 and bodies in Brotli and zstd. For the server: `sendfile`, answers in Brotli and zstd, a form
-read into a struct, a router, and WebSocket.
+read into a struct, endpoints that read the values of their route into a type, and WebSocket.

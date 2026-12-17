@@ -1,0 +1,632 @@
+// Routing (part 7; choices 3098 to 3100, 3726 to 3729): the routes of an application, each a
+// method, a template and the endpoint that answers what they take, made into a tree of segments as
+// they are added, and the request's endpoint found once, where the pipeline turns from the links
+// of `useBeforeRouting` to those of `use`, as ASP.NET Core's `UseRouting`:
+//
+//     app.routes.add("GET", "/orders/{id}", new GetOrder {})
+//     app.routes.add("GET", "/orders/new", new NewOrderForm {})
+//     app.routes.add("GET", "/files/{*path}", new SendFile {})
+//
+// and in the endpoint, `ctx.request.routeValue("id")` is the value of `{id}`. A template is
+// segments between `/`: a word matched as written, the case of the letters of ASCII ignored;
+// `{name}`, one whole segment that is not empty; and `{*name}`, last, the rest of the path,
+// slashes and all. At each segment, from the left, a word beats `{name}`, which beats `{*name}`;
+// two routes of one method that a path could find and of which neither is more specific are an
+// error of the start, as a template that does not read is, which `HttpApp.runAsync` gives back
+// before it listens.
+//
+// What the request then gets, once the links of `use` have run: the endpoint of its route; else
+// 405 with `allow` when the path has routes of other methods only, `HEAD` going to the route of
+// `GET` when it has none of its own and `OPTIONS` answered 204 with `allow`; else 308 to the path
+// with the slash at its end added or taken away when that has a route of the method; else the
+// fallback, 404 with none. A path with a segment `.` or `..` is answered 400 before any route is
+// looked at.
+
+// How the routes are found (choice 3100).
+public struct RouterOptions {
+    // A request that no route takes, whose path with the slash at its end added or taken away has a
+    // route of its method, is sent there with 308, its query kept.
+    public bool redirectSlash = true
+}
+
+// The routes of an application, `app.routes` (choice 3726).
+public struct Routes {
+    public RouterOptions options = RouterOptions {}
+    List<HttpRoute> list = List<HttpRoute>()
+    // The tree of segments; the root first.
+    List<HttpRouteNode> nodes = List<HttpRouteNode>()
+    // The templates that do not read and the ties, which the start gives back.
+    List<string> mistakes = List<string>()
+
+    // Adds a route (choice 3726): requests of `method` whose path `template` takes are answered by
+    // `endpoint`. A method is found whatever the case of its letters, as ASP.NET Core finds it. A
+    // template that does not read, and a route that ties with one added before, is an error of the
+    // start: the route is not added, and `HttpApp.runAsync` names it before it listens.
+    public void add(ref this, read string method, read string template, IEndpoint* endpoint) {
+        var named = httpRouteMethod(method)
+        var route = HttpRoute { method = named, template = template.clone(), endpoint = endpoint, parts = List<HttpRoutePart>(), names = List<string>() }
+        if !httpToken(method) {
+            this.mistakes.add($"the route `{method} {template}`: `{method}` is not a method, which is a token: `GET`, `PROPFIND`".toString())
+            return
+        }
+        var wrong = httpRouteParse(template, ref route.parts, ref route.names)
+        if wrong is not null {
+            this.mistakes.add($"the route `{route.method} {template}`: {wrong}".toString())
+            return
+        }
+        for other in read this.list {
+            if other.method == route.method && httpRoutesTie(other.parts, route.parts) {
+                if httpRouteWithin(other.parts, route.parts) {
+                    this.mistakes.add($"the routes `{other.method} {other.template}` and `{route.method} {template}` take the same requests: a request would not know which to go to".toString())
+                } else {
+                    this.mistakes.add($"the routes `{other.method} {other.template}` and `{route.method} {template}` both take some requests, `{httpRouteShared(other.parts, route.parts)}` among them, and neither is more specific than the other: a request would not know which to go to".toString())
+                }
+                return
+            }
+        }
+        if this.nodes.isEmpty() {
+            this.nodes.add(httpRouteNode(List<byte>()))
+        }
+        nint node = 0
+        var index = this.list.length()
+        for part in read route.parts {
+            if part.kind == HttpRouteRest {
+                this.nodes[node].rests.add(index)
+                node = -1
+                break
+            }
+            if part.kind == HttpRouteValue {
+                var value = this.nodes[node].value
+                if value < 0 {
+                    value = this.nodes.length()
+                    this.nodes.add(httpRouteNode(List<byte>()))
+                    this.nodes[node].value = value
+                }
+                node = value
+                continue
+            }
+            nint child = -1
+            for word in read this.nodes[node].words {
+                if this.nodes[word].word[..] == part.word.asBytes() {
+                    child = word
+                    break
+                }
+            }
+            if child < 0 {
+                child = this.nodes.length()
+                var bytes = List<byte>()
+                bytes.addAll(part.word.asBytes())
+                this.nodes.add(httpRouteNode(bytes))
+                this.nodes[node].words.add(child)
+            }
+            node = child
+        }
+        if node >= 0 {
+            this.nodes[node].ends.add(index)
+        }
+        this.list.add(route)
+    }
+
+    // Finds the route of the request, as the pipeline reaches the links of `use`: what `answerAsync`
+    // does with it is kept in the request. With no routes, nothing.
+    void route(read this, ref HttpServerRequest request) {
+        request.routed = HttpNotRouted
+        request.routeMarks.clear()
+        request.routeBytes.clear()
+        if this.list.isEmpty() {
+            return
+        }
+        var block = read request.reading.block
+        var path = block[request.pathStart..request.pathEnd]
+        nint first = 0
+        if path.length() > 0 {
+            if path[0] != '/' {
+                return
+            }
+            first = 1
+        } else if request.reading.target() == "*" {
+            return
+        }
+        if httpRouteDots(path, first) {
+            request.routed = HttpRoutedDots
+            return
+        }
+        var method = block[request.reading.start..request.reading.marks[0]]
+        var found = this.find(path, 0, first, method, ref request.routeMarks)
+        if found < 0 && httpSameName(method, "head".asBytes()) {
+            found = this.find(path, 0, first, "GET".asBytes(), ref request.routeMarks)
+        }
+        if found >= 0 {
+            request.routed = found
+            for at in 0..request.routeMarks.length() {
+                request.routeMarks[at] += request.pathStart
+            }
+            for name in read this.list[found].names {
+                request.routeBytes.addAll(name.asBytes())
+                request.routeBytes.add('/')
+            }
+            return
+        }
+        if this.takes(path, 0, first) {
+            request.routed = httpSameName(method, "options".asBytes()) ? HttpRoutedOptions : HttpRoutedMethod
+            return
+        }
+        if this.options.redirectSlash && path.length() > 1 {
+            var other = httpRouteOtherSlash(path)
+            var marks = List<nint>()
+            var target = this.find(other[..], 0, 1, method, ref marks)
+            if target < 0 && httpSameName(method, "head".asBytes()) {
+                target = this.find(other[..], 0, 1, "GET".asBytes(), ref marks)
+            }
+            if target >= 0 {
+                request.routed = HttpRoutedSlash
+            }
+        }
+    }
+
+    // Answers the request as `route` found it, once the links of `use` have run: by the endpoint of
+    // its route, or as the comment of this file says, else by `fallback`.
+    async Result<void, HttpError> answerAsync(read this, ref HttpContext ctx, read IEndpoint fallback) {
+        var routed = ctx.request.routed
+        if routed >= 0 {
+            return await this.list[routed].endpoint.handleAsync(ref ctx)
+        }
+        if routed == HttpRoutedDots {
+            return Error(HttpError.problem(400, httpReason(400), "A segment of the path is `.` or `..`."))
+        }
+        if routed == HttpRoutedMethod || routed == HttpRoutedOptions {
+            match ctx.response.headers.set("allow", this.allow(ctx.request)) {
+                Ok => {}
+                Error(e) => return Error(HttpError.Header(e))
+            }
+            if routed == HttpRoutedMethod {
+                return Error(HttpError.status(405))
+            }
+            match await ctx.response.respondAsync(204, "", List<byte>()) {
+                Ok => return Ok()
+                Error(e) => return Error(HttpError.Io(e))
+            }
+        }
+        if routed == HttpRoutedSlash {
+            var block = read ctx.request.reading.block
+            var target = httpRouteOtherSlash(block[ctx.request.pathStart..ctx.request.pathEnd])
+            if ctx.request.queryStart > ctx.request.pathEnd {
+                target.add('?')
+                target.addAll(block[ctx.request.queryStart..ctx.request.queryEnd])
+            }
+            // A path the redirect would take off the site, `//host/`, is taken by no route.
+            if ctx.response.redirect(httpText(target[..]), 308) is Ok {
+                return Ok()
+            }
+        }
+        return await fallback.handleAsync(ref ctx)
+    }
+
+    // The route of `method` that the path finds from the segment that starts at `at`, below `node`:
+    // the most specific, so a word first, then `{name}`, then `{*name}`, going back when one finds
+    // none further on. The places of its values are added to `marks`, two for each, from where the
+    // path starts. -1 for none.
+    nint find(read this, read byte[] path, nint node, nint at, read byte[] method, ref List<nint> marks) {
+        var end = at
+        while end < path.length() && path[end] != '/' {
+            end += 1
+        }
+        var last = end == path.length()
+        var here = read this.nodes[node]
+        for child in read here.words {
+            if httpRouteWord(path[at..end], this.nodes[child].word) {
+                var found = last ? this.ending(this.nodes[child].ends, method) : this.find(path, child, end + 1, method, ref marks)
+                if found >= 0 {
+                    return found
+                }
+                // The words of a node are not the same in any case.
+                break
+            }
+        }
+        if here.value >= 0 && end > at {
+            marks.add(at)
+            marks.add(end)
+            var found = last ? this.ending(this.nodes[here.value].ends, method) : this.find(path, here.value, end + 1, method, ref marks)
+            if found >= 0 {
+                return found
+            }
+            _ = marks.removeLast()
+            _ = marks.removeLast()
+        }
+        var rest = this.ending(here.rests, method)
+        if rest >= 0 {
+            marks.add(at)
+            marks.add(path.length())
+        }
+        return rest
+    }
+
+    // The route of `method` among `routes`, -1 for none.
+    nint ending(read this, read List<nint> routes, read byte[] method) {
+        for route in read routes {
+            if httpSameName(method, this.list[route].method.asBytes()) {
+                return route
+            }
+        }
+        return -1
+    }
+
+    // Whether a route of any method takes the path from the segment that starts at `at`.
+    bool takes(read this, read byte[] path, nint node, nint at) {
+        var end = at
+        while end < path.length() && path[end] != '/' {
+            end += 1
+        }
+        var last = end == path.length()
+        var here = read this.nodes[node]
+        for child in read here.words {
+            if httpRouteWord(path[at..end], this.nodes[child].word) {
+                if last ? !this.nodes[child].ends.isEmpty() : this.takes(path, child, end + 1) {
+                    return true
+                }
+                break
+            }
+        }
+        if here.value >= 0 && end > at {
+            if last ? !this.nodes[here.value].ends.isEmpty() : this.takes(path, here.value, end + 1) {
+                return true
+            }
+        }
+        return !here.rests.isEmpty()
+    }
+
+    // The methods of every route that takes the path from the segment that starts at `at`, added
+    // to `methods` once each.
+    void methods(read this, read byte[] path, nint node, nint at, ref List<string> methods) {
+        var end = at
+        while end < path.length() && path[end] != '/' {
+            end += 1
+        }
+        var last = end == path.length()
+        var here = read this.nodes[node]
+        for child in read here.words {
+            if httpRouteWord(path[at..end], this.nodes[child].word) {
+                if last {
+                    this.methodsOf(this.nodes[child].ends, ref methods)
+                } else {
+                    this.methods(path, child, end + 1, ref methods)
+                }
+                break
+            }
+        }
+        if here.value >= 0 && end > at {
+            if last {
+                this.methodsOf(this.nodes[here.value].ends, ref methods)
+            } else {
+                this.methods(path, here.value, end + 1, ref methods)
+            }
+        }
+        this.methodsOf(here.rests, ref methods)
+    }
+
+    void methodsOf(read this, read List<nint> routes, ref List<string> methods) {
+        for route in read routes {
+            var method = read this.list[route].method
+            if !methods.contains(method) {
+                methods.add(method.clone())
+            }
+        }
+    }
+
+    // What `allow` says of the request's path (choice 3728): the methods of its routes, `HEAD` with
+    // `GET`, and `OPTIONS`, in the order of their letters.
+    string allow(read this, read HttpServerRequest request) {
+        var path = request.reading.block[request.pathStart..request.pathEnd]
+        var methods = List<string>()
+        this.methods(path, 0, path.length() > 0 ? 1 : 0, ref methods)
+        if methods.contains("GET") && !methods.contains("HEAD") {
+            methods.add("HEAD")
+        }
+        if !methods.contains("OPTIONS") {
+            methods.add("OPTIONS")
+        }
+        methods.sort()
+        var text = List<byte>()
+        for method in read methods {
+            if !text.isEmpty() {
+                text.addAll(", ".asBytes())
+            }
+            text.addAll(method.asBytes())
+        }
+        return httpText(text[..]).clone()
+    }
+}
+
+// A route as `add` keeps it.
+struct HttpRoute {
+    // In capitals: `GET`.
+    string method
+    string template
+    IEndpoint* endpoint
+    List<HttpRoutePart> parts
+    // The names of its values, in the order of the template.
+    List<string> names
+}
+
+// A segment of a template.
+struct HttpRoutePart {
+    // `HttpRouteWord`, `HttpRouteValue` for `{name}`, or `HttpRouteRest` for `{*name}`.
+    int kind
+    // A word, in small letters.
+    string word
+}
+
+const int HttpRouteWord = 0
+const int HttpRouteValue = 1
+const int HttpRouteRest = 2
+
+// A node of the tree: what the segments before it led to.
+struct HttpRouteNode {
+    // The word it is reached by, in small letters; empty for the root and for a value.
+    List<byte> word
+    // The nodes a word leads to from here, none two with the same word.
+    List<nint> words
+    // The node `{name}` leads to, -1 for none.
+    nint value
+    // The routes whose templates end here.
+    List<nint> ends
+    // The routes whose `{*name}` takes the rest of the path from here.
+    List<nint> rests
+}
+
+HttpRouteNode httpRouteNode(List<byte> word) {
+    return HttpRouteNode { word = word, words = List<nint>(), value = -1, ends = List<nint>(), rests = List<nint>() }
+}
+
+// A method in capitals, as `add` keeps it.
+string httpRouteMethod(read string method) {
+    var bytes = List<byte>()
+    for c in method.asBytes() {
+        var large = c
+        if large >= 'a' && large <= 'z' {
+            large -= 32
+        }
+        bytes.add(large)
+    }
+    return httpText(bytes[..]).clone()
+}
+
+// Reads `template` into its segments and the names of its values; what is wrong with it, or
+// `null` (choice 3098).
+string? httpRouteParse(read string template, ref List<HttpRoutePart> parts, ref List<string> names) {
+    var bytes = template.asBytes()
+    if bytes.length() == 0 || bytes[0] != '/' {
+        return "a template starts with `/`"
+    }
+    nint at = 1
+    while true {
+        var end = at
+        while end < bytes.length() && bytes[end] != '/' {
+            end += 1
+        }
+        var segment = bytes[at..end]
+        var last = end == bytes.length()
+        if segment.length() == 0 && !last {
+            return "a segment is empty, which only the last may be: `//`"
+        }
+        nint open = -1
+        nint close = -1
+        nint braces = 0
+        for i in 0..segment.length() {
+            var c = segment[i]
+            if c == '?' || c == '#' {
+                return "a path has no `?` or `#`: the query is not a part of a template"
+            }
+            if c == '{' || c == '}' {
+                braces += 1
+                if c == '{' && open < 0 {
+                    open = i
+                }
+                if c == '}' {
+                    close = i
+                }
+            }
+        }
+        if braces == 0 {
+            // A word is matched as written, so `%2E` in a template is those three characters.
+            if segment == ".".asBytes() || segment == "..".asBytes() {
+                return "`.` and `..` are not segments of a template: a request with one is answered 400"
+            }
+            var word = List<byte>()
+            for c in segment {
+                var small = c
+                if small >= 'A' && small <= 'Z' {
+                    small += 32
+                }
+                word.add(small)
+            }
+            parts.add(HttpRoutePart { kind = HttpRouteWord, word = httpText(word[..]).clone() })
+        } else {
+            if braces != 2 || open < 0 || close < open {
+                return "a `{` and a `}` go in pairs, around the name of a value: `{id}`"
+            }
+            if open != 0 || close != segment.length() - 1 {
+                return $"a segment is a value or a word, not both: `{httpText(segment)}`".toString()
+            }
+            var rest = segment.length() > 2 && segment[1] == '*'
+            nint from = rest ? 2 : 1
+            var name = segment[from..segment.length() - 1]
+            if name.length() == 0 {
+                return "a value has a name: `{id}`, `{*path}`"
+            }
+            if !httpRouteName(name) {
+                return $"`{httpText(name)}` is not a name: a name has letters, digits and `_`, and starts with no digit".toString()
+            }
+            var text = httpText(name)
+            for other in read names {
+                if httpSameName(other.asBytes(), name) {
+                    return $"`{text}` names two values".toString()
+                }
+            }
+            if rest && !last {
+                return $"`{{*{text}}}` takes the rest of the path, so it is the last segment".toString()
+            }
+            names.add(text.clone())
+            parts.add(HttpRoutePart { kind = rest ? HttpRouteRest : HttpRouteValue, word = "" })
+        }
+        if last {
+            return null
+        }
+        at = end + 1
+    }
+}
+
+// Whether `name` is a name of the language's form: letters and digits of ASCII and `_`, no digit
+// first; slice 2 reads the values of a route into the fields of a struct.
+bool httpRouteName(read byte[] name) {
+    for i in 0..name.length() {
+        var c = name[i]
+        var letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+        if !letter && (i == 0 || c < '0' || c > '9') {
+            return false
+        }
+    }
+    return true
+}
+
+// Whether a segment of the path from `at` on is `.` or `..`, once its escapes are decoded (choice
+// 3099): `%2E` is a `.`.
+bool httpRouteDots(read byte[] path, nint at) {
+    var start = at
+    while start <= path.length() {
+        var end = start
+        while end < path.length() && path[end] != '/' {
+            end += 1
+        }
+        nint dots = 0
+        var i = start
+        while i < end {
+            if path[i] == '.' {
+                i += 1
+            } else if path[i] == '%' && i + 2 < end && path[i + 1] == '2' && (path[i + 2] == 'e' || path[i + 2] == 'E') {
+                i += 3
+            } else {
+                dots = 3
+                break
+            }
+            dots += 1
+        }
+        if dots == 1 || dots == 2 {
+            return true
+        }
+        start = end + 1
+    }
+    return false
+}
+
+// Whether a segment of the path, as sent, is `word` once its escapes are decoded and its letters of
+// ASCII made small (choice 3099). A `%2F` decodes to a `/`, which no word has.
+bool httpRouteWord(read byte[] segment, read List<byte> word) {
+    nint at = 0
+    nint i = 0
+    while at < segment.length() {
+        var c = segment[at]
+        if c == '%' && at + 2 < segment.length() && httpHexValue(segment[at + 1]) >= 0 && httpHexValue(segment[at + 2]) >= 0 {
+            c = (byte)(httpHexValue(segment[at + 1]) * 16 + httpHexValue(segment[at + 2]))
+            at += 3
+        } else {
+            at += 1
+        }
+        if c >= 'A' && c <= 'Z' {
+            c += 32
+        }
+        if i >= word.length() || word[i] != c {
+            return false
+        }
+        i += 1
+    }
+    return i == word.length()
+}
+
+// The path with the slash at its end taken away, or one added.
+List<byte> httpRouteOtherSlash(read byte[] path) {
+    var other = List<byte>()
+    if path[path.length() - 1] == '/' {
+        other.addAll(path[..path.length() - 1])
+    } else {
+        other.addAll(path)
+        other.add('/')
+    }
+    return other
+}
+
+// Whether two routes of one method tie (choice 3727): a path that both take, and neither takes
+// all that the other does; or both take the same paths.
+bool httpRoutesTie(read List<HttpRoutePart> a, read List<HttpRoutePart> b) {
+    if !httpRoutesMeet(a, b) {
+        return false
+    }
+    return httpRouteWithin(a, b) == httpRouteWithin(b, a)
+}
+
+// Whether a path is taken by both.
+bool httpRoutesMeet(read List<HttpRoutePart> a, read List<HttpRoutePart> b) {
+    var i = 0
+    while i < a.length() && i < b.length() {
+        var x = read a[i]
+        var y = read b[i]
+        if x.kind == HttpRouteRest || y.kind == HttpRouteRest {
+            return true
+        }
+        if x.kind == HttpRouteWord && y.kind == HttpRouteWord {
+            if x.word != y.word {
+                return false
+            }
+        } else if x.kind == HttpRouteWord && x.word.isEmpty() || y.kind == HttpRouteWord && y.word.isEmpty() {
+            // `{name}` takes no empty segment.
+            return false
+        }
+        i += 1
+    }
+    return a.length() == b.length()
+}
+
+// Whether every path `a` takes, `b` takes.
+bool httpRouteWithin(read List<HttpRoutePart> a, read List<HttpRoutePart> b) {
+    var i = 0
+    while i < b.length() {
+        var y = read b[i]
+        if y.kind == HttpRouteRest {
+            return i < a.length()
+        }
+        if i >= a.length() {
+            return false
+        }
+        var x = read a[i]
+        if x.kind == HttpRouteRest {
+            return false
+        }
+        if y.kind == HttpRouteWord {
+            if x.kind != HttpRouteWord || x.word != y.word {
+                return false
+            }
+        } else if x.kind == HttpRouteWord && x.word.isEmpty() {
+            return false
+        }
+        i += 1
+    }
+    return a.length() == b.length()
+}
+
+// A path both take, for the error of a tie: the word where either has one, `x` for a value.
+string httpRouteShared(read List<HttpRoutePart> a, read List<HttpRoutePart> b) {
+    var path = List<byte>()
+    var i = 0
+    while i < a.length() || i < b.length() {
+        path.add('/')
+        if i < a.length() && a[i].kind == HttpRouteWord {
+            path.addAll(a[i].word.asBytes())
+        } else if i < b.length() && b[i].kind == HttpRouteWord {
+            path.addAll(b[i].word.asBytes())
+        } else {
+            path.add('x')
+        }
+        i += 1
+    }
+    return httpText(path[..]).clone()
+}
