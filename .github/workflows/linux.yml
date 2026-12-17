@@ -71,9 +71,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.test == 'true'
     runs-on: ubuntu-latest
-    # The whole run takes 45 to 60 minutes, the golden tests 32 to 42 of them; 60 cancelled
-    # runs that had failed nothing.
-    timeout-minutes: 90
+    # The whole run takes 60 to 90 minutes, the golden tests 40 to 62 of them, as the machine
+    # GitHub gives is slower or faster; 60 and then 90 cancelled runs that had failed nothing.
+    # 120, as on Windows, until the run is split or made shorter.
+    timeout-minutes: 120
     defaults:
       run:
         working-directory: interpreter
