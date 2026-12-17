@@ -23,11 +23,13 @@
 // (`start`'s, the settings', or `localhost:8080`), logs where it listens, starts the work in the
 // background `start` added to the host, and serves until stopped; then the server stops, and the
 // work is told to end after it.
-// Until routing (part 7) an application ends in the one endpoint `fallback` gives it, and stays
-// the answer to what no route takes once routing comes, as ASP.NET Core's `MapFallback`.
+// An application answers a request by the endpoint of its route (part 7, `routing.sg`), added with
+// `app.routes.add("GET", "/orders/{id}", new GetOrder {})`; what no route takes goes to the
+// endpoint `fallback` gives it, as ASP.NET Core's `MapFallback`, else is answered 404.
 //
 // Before the endpoint a request goes through the links of the pipeline (choices 3660 to 3664), in
-// the order `start` added them: those of `useBeforeRouting` first, then those of `use`. A link is
+// the order `start` added them: those of `useBeforeRouting` first, then its route is found, then
+// those of `use` run, and the endpoint of the route after them (choice 3726). A link is
 // given the context and the rest of the pipeline, and awaits the rest when it wants to:
 //
 //     struct Timing : IMiddleware {
@@ -63,14 +65,20 @@ public struct Next<from chain> {
     read List<IMiddleware*> links
     nint at
     read IEndpoint endpoint
+    read Routes routes
+    // The first link of `use`, before which the route is found.
+    nint routing
 
     // Runs the next link, or the endpoint after the last.
     public async Result<void, HttpError> runAsync(read this, ref HttpContext ctx) {
+        if this.at == this.routing {
+            this.routes.route(ref ctx.request)
+        }
         var link = this.links.get(this.at)
         if link is null {
-            return await this.endpoint.handleAsync(ref ctx)
+            return await this.routes.answerAsync(ref ctx, this.endpoint)
         }
-        var next = Next { links = this.links, at = this.at + 1, endpoint = this.endpoint }
+        var next = Next { links = this.links, at = this.at + 1, endpoint = this.endpoint, routes = this.routes, routing = this.routing }
         return await link.invokeAsync(ref ctx, next)
     }
 
@@ -210,6 +218,8 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     // The options of the server: what the section `server` of the settings gives (choices 3690 and
     // 3698), and what `start` sets over it, field by field (choice 3656).
     public HttpServerOptions server = HttpServerOptions {}
+    // The routes, each a method, a template and its endpoint (choice 3726).
+    public Routes routes = Routes {}
     List<HttpAppListen> listens
     // The addresses of the settings' `server.urls`, listened at when `start` asks for no listener.
     List<string> urls
@@ -271,7 +281,8 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         this.shapers.add(shaper)
     }
 
-    // The endpoint every request ends in (choice 3645); with none, every request is answered 404.
+    // The endpoint a request ends in when no route takes it (choices 3645 and 3726), as ASP.NET
+    // Core's `MapFallback`: a page that a script in the browser routes itself; with none, 404.
     public void fallback(ref this, IEndpoint* endpoint) {
         this.endpoint = endpoint
     }
@@ -283,7 +294,7 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     // error of a client that has gone, or of a connection a limit closed, is given to the server,
     // which answers nothing. Once an answer has begun, the connection is cut.
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
-        var next = Next { links = this.links, at = 0, endpoint = this.endpoint }
+        var next = Next { links = this.links, at = 0, endpoint = this.endpoint, routes = this.routes, routing = this.beforeRouting }
         match await next.runAsync(ref ctx) {
             Ok => return Ok()
             Error(error) => return await httpAnswerError(ref ctx, error, this.environment, this.shapers)
@@ -298,8 +309,8 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     // Then the server stops; after it the token of each work is cancelled and each is waited for,
     // in what the server left of `server.shutdownTimeout` and a second at least; and the state is
     // let go of last. An error before the server serves (a name that is not one, a setting of the
-    // server, `start`'s, links out of their order, a name two works share, a listener that does not
-    // bind) is given back before any work runs, and so is a work that failed: `main` ends with 1.
+    // server, `start`'s, links out of their order, routes that do not read or tie, a name two works
+    // share, a listener that does not bind) is given back before any work runs, and so is a work that failed: `main` ends with 1.
     public async Result<void, AppError> runAsync(read Func<ref AppHost, async Result<HttpApp<S>, AppError>> start, read string name, List<string> args = List<string>(), read CancellationToken token = CancellationToken.None) {
         var host = try await AppHost.namedAsync(name, args, token)
         // The section `server` of the settings (choice 3690), read before `start` is called: `HttpApp(host,
@@ -309,6 +320,16 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         try host.checkWorks()
         if app.misordered {
             return Error(AppError.Text("`useBeforeRouting` was called after `use`: a link before routing runs before every link of `use`, so `start` adds them in that order, `app.useBeforeRouting(...)` for each and then `app.use(...)` for each"))
+        }
+        if !app.routes.mistakes.isEmpty() {
+            var text = List<byte>()
+            for mistake in app.routes.mistakes {
+                if !text.isEmpty() {
+                    text.addAll("\n".asBytes())
+                }
+                text.addAll(mistake.asBytes())
+            }
+            return Error(AppError.Text(httpText(text[..]).clone()))
         }
         var listens = app.listens
         app.listens = List<HttpAppListen>()

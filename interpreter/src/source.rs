@@ -197,8 +197,9 @@ pub static STD_MODULES: &[StdModule] = &[
             ("http/http2.sg", include_str!("std/http/http2.sg"), HTTP_SERVER),
             ("http/http2client.sg", include_str!("std/http/http2client.sg"), HTTP_POOL),
             ("http/app.sg", include_str!("std/http/app.sg"), HTTP_APP),
+            ("http/routing.sg", include_str!("std/http/routing.sg"), HTTP_APP),
         ],
-        types: &["HttpConnection", "HttpRequest", "HttpConnectionBodyReader", "HttpOptions", "Http2Options", "HttpProtocols", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext", "TraceId", "CookieOptions", "SameSite", "HttpWeighed", "AnswerHead", "IAnswerSink", "IAnswerFilter", "HttpApp", "IEndpoint", "HttpError", "Problem", "IProblemShaper", "IMiddleware", "Next"],
+        types: &["HttpConnection", "HttpRequest", "HttpConnectionBodyReader", "HttpOptions", "Http2Options", "HttpProtocols", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext", "TraceId", "CookieOptions", "SameSite", "HttpWeighed", "AnswerHead", "IAnswerSink", "IAnswerFilter", "HttpApp", "IEndpoint", "HttpError", "Problem", "IProblemShaper", "IMiddleware", "Next", "Routes", "RouterOptions"],
     },
     StdModule {
         name: "app",
@@ -321,7 +322,8 @@ const HTTP_POOL: &[&str] = &["HttpClient", "HttpClientOptions", "AddressPolicy",
 const HTTP_SERVER: &[&str] = &["HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext", "TraceId", "CookieOptions", "SameSite", "HttpWeighed", "AnswerHead", "IAnswerSink", "IAnswerFilter"];
 /// The application of the framework (choices 3639 to 3645), over the server, and its pipeline
 /// (choices 3660 to 3664).
-const HTTP_APP: &[&str] = &["HttpApp", "IEndpoint", "HttpError", "Problem", "IProblemShaper", "IMiddleware", "Next"];
+/// Its routes (choices 3726 to 3729) are in `routing.sg`, read with it.
+const HTTP_APP: &[&str] = &["HttpApp", "IEndpoint", "HttpError", "Problem", "IProblemShaper", "IMiddleware", "Next", "Routes", "RouterOptions"];
 /// The frames of HTTP/2, HPACK and the streams, which the server and the client both speak.
 const HTTP2: &[&str] = &["HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent"];
 const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "EncodingError"];

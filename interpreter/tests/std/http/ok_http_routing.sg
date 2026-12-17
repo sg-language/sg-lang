@@ -1,0 +1,263 @@
+// Routing (part 7, choices 3098 to 3100 and 3726 to 3729): a route is a method, a template and an
+// endpoint, added with `app.routes.add`. A word is matched with the case of the letters of ASCII
+// ignored, and its escapes decoded; a value is given as it was sent, decoded, `%2F` a `/` that never
+// cut the path; `{name}` takes no empty segment, `{*name}` the rest of the path, slashes and all. A
+// word beats a value, which beats the rest, and the method comes before: `POST /orders/new` finds
+// `POST /orders/{id}` past `GET /orders/new`. A path with routes of other methods only is answered
+// 405 with `allow`; `HEAD` goes to the route of `GET` and is sent its head alone; `OPTIONS` with no
+// route of its own is answered 204 with `allow`. A path whose slash at the end, added or taken away,
+// finds a route of the method is sent there with 308, the query kept, unless the redirect would
+// leave the site or `RouterOptions.redirectSlash` is off. A segment `.` or `..` is answered 400; a
+// word of a template is matched as written, `%2e` in it three characters.
+// The route is found between the links of `useBeforeRouting` and those of `use`. Over HTTP/2 the
+// same. Templates that do not read and two routes that tie end the run before it listens.
+
+// An endpoint that writes its name and the values of its route it has.
+struct Show : IEndpoint {
+    string name
+
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        var text = this.name.clone()
+        for name in (List<string> { "id", "PATH", "page", "name" }) {
+            var value = ctx.request.routeValue(name)
+            if value is not null {
+                text = $"{text} {name}={value}".toString()
+            }
+        }
+        try await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+        return Ok()
+    }
+}
+
+// What no route takes.
+struct Fallback : IEndpoint {
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        try await ctx.response.respondAsync(200, "text/plain", $"fallback {ctx.request.path()}".toString().asBytes())
+        return Ok()
+    }
+}
+
+// A link before routing, which sees no value of a route: the route is not found yet.
+struct Before : IMiddleware {
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        if ctx.request.routeValue("id") is not null {
+            _ = ctx.response.headers.add("x-wrong", "a value before routing")
+        }
+        return await next.runAsync(ref ctx)
+    }
+}
+
+// A link of `use`, which sees the values of the route found.
+struct After : IMiddleware {
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        var id = ctx.request.routeValue("id")
+        if id is not null {
+            _ = ctx.response.headers.add("x-id", id)
+        }
+        return await next.runAsync(ref ctx)
+    }
+}
+
+struct State {}
+
+async Result<HttpApp<State>, AppError> start(ref AppHost host) {
+    var app = HttpApp(host, new shared State {})
+    app.server.stopOnSignals = false
+    app.listenUnix("routing.sock")
+    app.listenUnix("routing2.sock", ListenOptions { protocols = HttpProtocols.Http2 })
+    app.useBeforeRouting(new Before {})
+    app.use(new After {})
+    app.routes.add("GET", "/", new Show { name = "root" })
+    app.routes.add("GET", "/orders/{id}", new Show { name = "order" })
+    app.routes.add("GET", "/orders/new", new Show { name = "new" })
+    app.routes.add("post", "/orders/{id}", new Show { name = "place" })
+    app.routes.add("GET", "/files/{*path}", new Show { name = "files" })
+    app.routes.add("GET", "/docs/{page}", new Show { name = "docs" })
+    app.routes.add("GET", "/café", new Show { name = "café" })
+    app.routes.add("PROPFIND", "/dav", new Show { name = "dav" })
+    app.routes.add("OPTIONS", "/dav", new Show { name = "dav options" })
+    app.routes.add("GET", "/users/{id}/repos/{*path}", new Show { name = "repos" })
+    app.routes.add("GET", "/pct/%2e%2E", new Show { name = "the word as written" })
+    app.fallback(new Fallback {})
+    return Ok(app)
+}
+
+// An application with no fallback whose slash at the end is redirected, `sections` (where the
+// redirect of `/\evil` would leave the site), or not.
+async Result<HttpApp<State>, AppError> sections(ref AppHost host) {
+    var app = HttpApp(host, new shared State {})
+    app.server.stopOnSignals = false
+    app.listenUnix("sections.sock")
+    app.routes.add("GET", "/{name}/", new Show { name = "section" })
+    return Ok(app)
+}
+
+async Result<HttpApp<State>, AppError> plain(ref AppHost host) {
+    var app = HttpApp(host, new shared State {})
+    app.server.stopOnSignals = false
+    app.listenUnix("plain.sock")
+    app.routes.options.redirectSlash = false
+    app.routes.add("GET", "/{name}/", new Show { name = "section" })
+    return Ok(app)
+}
+
+// Templates that do not read, and routes that tie.
+async Result<HttpApp<State>, AppError> mistaken(ref AppHost host) {
+    var app = HttpApp(host, new shared State {})
+    app.routes.add("GET", "/orders/{id}", new Show { name = "order" })
+    app.routes.add("POST", "/orders/{id}", new Show { name = "place" })
+    app.routes.add("GET", "/{a}/edit", new Show { name = "edit" })
+    app.routes.add("GET", "/Files/{key}", new Show { name = "file" })
+    app.routes.add("GET", "/files/{name}", new Show { name = "file" })
+    app.routes.add("GET", "/{*all}", new Show { name = "all" })
+    app.routes.add("GET", "/v/{x}/{*rest}", new Show { name = "rest" })
+    app.routes.add("GET", "/v/{*rest}", new Show { name = "rest" })
+    app.routes.add("GET", "/w/a/{*rest}", new Show { name = "rest" })
+    app.routes.add("GET", "/w/{x}/b", new Show { name = "w" })
+    app.routes.add("GET", "orders", new Show { name = "x" })
+    app.routes.add("GET", "/a//b", new Show { name = "x" })
+    app.routes.add("GET", "/a/{x}/{X}", new Show { name = "x" })
+    app.routes.add("GET", "/a/{*x}/b", new Show { name = "x" })
+    app.routes.add("GET", "/v{n}", new Show { name = "x" })
+    app.routes.add("GET", "/v/{n", new Show { name = "x" })
+    app.routes.add("GET", "/v/n}", new Show { name = "x" })
+    app.routes.add("GET", "/v/{}", new Show { name = "x" })
+    app.routes.add("GET", "/v/{1a}", new Show { name = "x" })
+    app.routes.add("GET", "/v/../x", new Show { name = "x" })
+    app.routes.add("GET", "/v?x=1", new Show { name = "x" })
+    app.routes.add("GE T", "/w", new Show { name = "x" })
+    return Ok(app)
+}
+
+// The connection, once the server listens at `path`.
+async Result<UnixStream, IoError> connect(read string path) {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync(path)
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// What a request is answered, written on one line: its head and its body.
+async Result<string, IoError> ask(read string socket, read string method, read string target) {
+    var conn = try await connect(socket)
+    try await conn.writeBytesAsync($"{method} {target} HTTP/1.1\r\nhost: x\r\naccept: text/plain\r\nconnection: close\r\n\r\n".toString().asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var n = await conn.readBytesAsync(ref buffer) ?? 0
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    var text = (string.fromUtf8(all[..]) ?? "?").clone()
+    if text.isEmpty() {
+        return Ok("(closed, nothing sent)")
+    }
+    var shown = ""
+    for line in text.split("\r\n") {
+        if !line.startsWith("date:") && !line.isEmpty() {
+            shown = $"{shown}{line.replaceAll("\n", "\\n")} | ".toString()
+        }
+    }
+    return Ok(shown)
+}
+
+async Result<void, IoError> asking(CancellationSource stop) {
+    var requests = List<string> {
+        "GET /", "GET /orders/7", "GET /Orders/AbC", "GET /orders/new", "GET /ORDERS/NEW", "POST /orders/new",
+        "DELETE /orders/9", "OPTIONS /orders/9", "OPTIONS /dav", "OPTIONS /nowhere", "HEAD /orders/5",
+        "HEAD /nowhere", "GET /orders/%41b", "GET /orders%2F7", "GET /files/a/b%2Fc", "GET /files/",
+        "GET /files", "GET /files?x=1", "GET /docs/intro/", "GET /docs/intro/?q=a%20b", "GET /docs/intro",
+        "POST /docs/intro/", "GET /orders/", "GET /a/./b", "GET /a/%2e%2E/b",
+        "GET /a/.../b", "GET /caf%C3%A9", "GET /CAF%C3%A9", "GET /caf%C3%89", "PROPFIND /dav", "propfind /dav",
+        "GET /users/7/repos/a/b", "GET /users/7/repos/", "GET /users//repos/a", "GET /missing",
+        "GET http://x/orders/8?y=2", "GET /pct/%252e%252E", "GET /pct/%2e%2E"
+    }
+    for request in requests {
+        var space = request.indexOf(" ") ?? 0
+        var method = request[..space]
+        var target = request[space + 1..]
+        print($"{request}: {try await ask("routing.sock", method, target)}".toString())
+    }
+    if await overHttp2() is Error(e) {
+        print($"HTTP/2: {e}".toString())
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> askingOthers(string socket, CancellationSource stop) {
+    for target in (List<string> { "/about/", "/about", "/about?x=1", "/\\evil", "/%5Cevil" }) {
+        print($"{socket} GET {target}: {try await ask(socket, "GET", target)}".toString())
+    }
+    stop.cancel()
+    return Ok()
+}
+
+// What connects the client of HTTP/2 to the socket of its listener.
+struct ToSocket : IConnector {
+    public async Result<IStream*, IoError> connectAsync(read this, SocketAddress to, read Url origin, read CancellationToken token) {
+        return Ok(new (try await connect("routing2.sock")))
+    }
+}
+
+// The same application over HTTP/2 by prior knowledge.
+async Result<void, HttpClientError> overHttp2() {
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2, connector = new ToSocket {} })
+    var asked = List<HttpMethod> { HttpMethod.Get, HttpMethod.Get, HttpMethod.Delete, HttpMethod.Options }
+    var paths = List<string> { "/Orders/AbC", "/files/a/b%2Fc", "/orders/9", "/orders/9" }
+    for i in 0..asked.length() {
+        var url = Url.parse($"http://127.0.0.1{paths[i]}".toString()) ?? panic("an address")
+        var request = HttpRequestMessage(asked[i].clone(), url)
+        _ = request.headers.add("accept", "text/plain")
+        var answer = try await api.sendAsync(request, CancellationToken.None)
+        var status = answer.status()
+        var allow = ""
+        var headers = answer.headers()
+        for h in 0..headers.count() {
+            if headers.name(h) == "allow" || headers.name(h) == "x-id" {
+                allow = $"{allow}, {headers.name(h)}: {headers.value(h)}".toString()
+            }
+        }
+        var body = try await answer.readAllTextAsync(CancellationToken.None)
+        print($"HTTP/2 {asked[i]} {paths[i]}: {status}{allow}, {body.replaceAll("\n", "\\n")}".toString())
+    }
+    return Ok()
+}
+
+// The error a run ended with.
+string outcome(Result<void, AppError> ran) {
+    if ran is Error(e) {
+        return $"{e}".toString()
+    }
+    return "ran"
+}
+
+async Result<void, AppError> main() {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(stop)
+    try await HttpApp.runAsync(start, "ROUTING", List<string>(), token)
+    _ = await client
+    print("stopped")
+
+    for socket in (List<string> { "sections.sock", "plain.sock" }) {
+        var stopOther = CancellationSource()
+        var tokenOther = stopOther.token()
+        var other = askingOthers(socket.clone(), stopOther)
+        if socket == "plain.sock" {
+            try await HttpApp.runAsync(plain, "ROUTING", List<string>(), tokenOther)
+        } else {
+            try await HttpApp.runAsync(sections, "ROUTING", List<string>(), tokenOther)
+        }
+        _ = await other
+    }
+
+    print($"mistaken: {outcome(await HttpApp.runAsync(mistaken, "ROUTING"))}".toString())
+    return Ok()
+}

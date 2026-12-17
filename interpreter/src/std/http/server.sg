@@ -1000,6 +1000,12 @@ public struct HttpServerRequest {
     List<byte> formBytes
     List<nint> formMarks
     bool formRead
+    // What routing found (choice 3726): the index of the route, or `HttpNotRouted` and the others
+    // below; the names of the route's values, each followed by `/`, and where each value lies in the
+    // block, two marks for each.
+    nint routed = HttpNotRouted
+    List<byte> routeBytes = List<byte>()
+    List<nint> routeMarks = List<nint>()
 
     // The method: `Get`, `Post`, or `Other` with the token as written (choice 3408).
     public HttpMethod method(read this) {
@@ -1046,6 +1052,27 @@ public struct HttpServerRequest {
                 return httpDecodeQuery(this.reading.block[equals + 1..end])
             }
             at = end + 1
+        }
+        return null
+    }
+
+    // The value of the route's `{name}` (choice 3726): the segment of the path it took, its escapes
+    // decoded (`%2F` a `/`), or for `{*name}` the rest of the path; as written when what it decodes
+    // to is not UTF-8. A name is found whatever the case of its letters of ASCII, as ASP.NET Core
+    // finds it; `null` when no route took the request or its route has no value of that name.
+    public string? routeValue(read this, read string name) {
+        nint at = 0
+        nint pair = 0
+        while at < this.routeBytes.length() {
+            var end = at
+            while this.routeBytes[end] != '/' {
+                end += 1
+            }
+            if httpSameName(this.routeBytes[at..end], name.asBytes()) {
+                return httpDecoded(this.reading.block[this.routeMarks[pair]..this.routeMarks[pair + 1]], false)
+            }
+            at = end + 1
+            pair += 2
         }
         return null
     }
@@ -1320,6 +1347,9 @@ public struct HttpServerRequest {
     // Where the path and the query lie, found as the head is read.
     void found(ref this) {
         this.decoded = null
+        this.routed = HttpNotRouted
+        this.routeBytes.clear()
+        this.routeMarks.clear()
         this.formRead = false
         this.formMarks.clear()
         this.formBytes.clear()
@@ -1368,6 +1398,15 @@ public struct HttpServerRequest {
         }
     }
 }
+
+// What routing found of a request, when it is no route (choices 3726 and 3728): not looked for,
+// or nothing found; a path with a segment `.` or `..`; a path with routes of other methods only;
+// `OPTIONS` to a path with routes; a path whose slash at the end, added or taken away, finds one.
+const nint HttpNotRouted = -1
+const nint HttpRoutedDots = -2
+const nint HttpRoutedMethod = -3
+const nint HttpRoutedOptions = -4
+const nint HttpRoutedSlash = -5
 
 // The body of a request as a stream: what `ctx.request.bodyReader()` gives, lent from the request,
 // so that the answer is written while it is read and `ctx.aborted` given to its reads.

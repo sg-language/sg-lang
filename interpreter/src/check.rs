@@ -1270,6 +1270,7 @@ fn std_makers(short: &str) -> &'static str {
         "HttpAnswer" => "`client.sendAsync(request, token)`; or `HttpAnswer(status, headers, body)`, an answer in memory",
         "NextHandler" => "nothing: the client gives one to each handler",
         "HttpServer" => "`HttpServer(app, HttpServerOptions {})`, then `server.listen(\":8080\")` and `await server.runAsync(token)`",
+        "Routes" => "nothing: an application has its routes, `app.routes.add(\"GET\", \"/orders/{id}\", new GetOrder {})`",
         "HttpContext" | "HttpServerRequest" | "HttpServerResponse" | "HttpConnectionInfo" | "HttpServerCounters" => "nothing: the server gives a context to `handleAsync`, with its parts",
         "HttpBodyReader" => "`ctx.request.bodyReader()`, lent from the request",
         "TraceId" => "nothing: the server gives each request one, `ctx.traceId`",
