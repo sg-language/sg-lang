@@ -651,7 +651,7 @@ server, which `TestServer` does not.
     service named `kafka`.
 
 24. **A file of settings may hold comments,** and a comma after the last item, as .NET's do. JSON gains the
-    option (`JsonOptions.comments`), off by default, and the reader of settings alone turns it on: a body of a
+    options (`JsonOptions.comments` and `trailingCommas`, choice 3688, built), off by default, and the reader of settings alone turns it on: a body of a
     request is read as RFC 8259 writes it ([`json.md`](json.md#not-taken)).
 
 25. **An error of a setting says where it came from, and never its value:**
@@ -894,7 +894,9 @@ a bottleneck too large to pass.*
    9457, the shaper and development's 500, on 17 December (choice 3677).* `HttpError`, `AppError`, problems of RFC
    9457, the shaper of problems, development's answer, and `IValidatable` with the reading of
    [`fields.md`](fields.md#the-slices).
-4. **Settings:** the sources, comments in the file, names in the environment, the command line, `Secret` and
+4. **Settings:** *Decided on 17 December 2026 (choices 3678 to 3690), in three pull requests; the first, the
+   options `comments` and `trailingCommas` of JSON, `Environment.names()` and `Secret`, built the same day.* The
+   sources, comments in the file, names in the environment, the command line, `Secret` and
    `_FILE`, the check at the start, the server's own settings.
 5. **Start and end:** work in the background, `host.started` and `host.stop()`, the order of an end, the state
    let go of. The start run in each worker of several processes comes with the server's slice 5, after the

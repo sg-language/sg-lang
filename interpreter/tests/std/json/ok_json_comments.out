@@ -1,0 +1,42 @@
+-- both on
+ok {"port":5432,"hosts":["a","b"],"extra":{"x":[1,{"y":2}]}}
+db 5432 ["a", "b"] {"x":[1,{"y":2}]}
+bytes 5432 ["a", "b"] {"x":[1,{"y":2}]}
+-- off: RFC 8259
+error line 1, column 1: unexpected character '/'
+error line 1, column 4: unexpected character ']'
+-- each on its own
+ok [1,2]
+error line 1, column 5: unexpected character '/'
+ok [1,2]
+error line 1, column 7: unexpected character ']'
+-- what stays an error
+error line 1, column 4: unexpected character ','
+error line 1, column 2: unexpected character ','
+error line 1, column 2: unexpected character ','
+error line 1, column 9: unexpected character ','
+error line 1, column 4: unexpected character '/'
+error line 1, column 5: unexpected character '/'
+error line 1, column 24: the text ends before the value
+error line 1, column 21: the text ends before the value
+error line 1, column 11: unexpected character ']'
+-- errors placed with the comments counted
+error $.port: must be a whole number (line 4, column 23), and 1 more
+error $.port: must be a whole number (line 4, column 23), and 1 more
+error $.port: is given twice (line 1, column 26)
+error $.port: is given twice (line 1, column 26)
+error $.other: is not a member of its type (line 1, column 26)
+error $.other: is not a member of its type (line 1, column 26)
+error line 1, column 37: the text ends before the value
+error line 1, column 37: the text ends before the value
+db 1 [] null
+bytes 1 [] null
+error line 1, column 26: text after the value
+error line 1, column 26: text after the value
+-- in place
+in place Ada
+-- tokens, a byte more at a time
+Number("1") Number("2") BeginArray Number("3") EndArray BeginObject Name("k") True EndObject 
+Number("12") Number("34") 
+BeginArray Number("1") error line 1, column 12: the text ends before the value
+Number("1") error line 1, column 3: unexpected character '/'

@@ -19,4 +19,21 @@ public struct Environment {
         }
         return Ok(System.nameText(bytes))
     }
+
+    // The names of the variables, in the order the system keeps them (choice 3678): what reads
+    // every variable under a name of its own, as the settings of a program read `SHOP__...`.
+    // Windows hides a variable for the folder of each drive, `=C:`, and it is not among them.
+    public List<string> names() {
+        var bytes = List<byte>()
+        System.variableNames(ref bytes)
+        var names = List<string>()
+        nint from = 0
+        for at in 0..bytes.length() {
+            if bytes[at] == 0 {
+                names.add(System.nameText(bytes[from..at]))
+                from = at + 1
+            }
+        }
+        return names
+    }
 }

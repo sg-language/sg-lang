@@ -684,7 +684,7 @@ public struct JsonValues<T> where T : IDecodable {
     JsonOptions options
 
     public JsonValues<T> create(JsonOptions options = JsonOptions {}) {
-        options.check()
+        options.checkStream()
         return JsonValues<T> { gather = JsonGather.create(options), options = options }
     }
 

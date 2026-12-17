@@ -7,7 +7,7 @@ its arithmetic checked, Zig with `ReleaseFast` and `ReleaseSafe`. The machine, t
 are in [How it is measured](method.md), and so are the rules of fairness (1554). `python3 trials/measure.py std/json`
 measures one module again.
 
-Not measured yet: `address`, `aes`, `alert`, `app`, `atomic`, `certificate`, `client`, `connection`, `content`, `context`, `crypto`, `decode`, `der`, `files`, `form`, `frames`, `headers`, `hmac`, `hpack`, `http2`, `http2client`, `http2stream`, `inplace`, `keys`, `model`, `mozilla`, `options`, `p256`, `p384`, `pem`, `pool`, `process`, `records`, `regex`, `roots`, `rsa`, `server`, `signals`, `signature`, `stream`, `system`, `terminal`, `url`, `x25519`.
+Not measured yet: `address`, `aes`, `alert`, `app`, `atomic`, `certificate`, `client`, `connection`, `content`, `context`, `crypto`, `decode`, `der`, `files`, `form`, `frames`, `headers`, `hmac`, `hpack`, `http2`, `http2client`, `http2stream`, `inplace`, `keys`, `model`, `mozilla`, `options`, `p256`, `p384`, `pem`, `pool`, `process`, `records`, `regex`, `roots`, `rsa`, `secret`, `server`, `signals`, `signature`, `stream`, `system`, `terminal`, `url`, `x25519`.
 
 <!-- site: leave out -->
 

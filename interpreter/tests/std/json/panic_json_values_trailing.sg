@@ -1,0 +1,7 @@
+// `trailingCommas` is for a text or bytes held whole (choice 3688): `JsonValues<T>` reads a stream,
+// and is a panic when it is given it.
+
+void main() {
+    _ = JsonValues<long>.create(JsonOptions { trailingCommas = true })
+    print("never")
+}

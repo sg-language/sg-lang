@@ -10899,6 +10899,19 @@ impl<'a, 'e> Interp<'a, 'e> {
         if call == SystemCall::ColourTerminal {
             return Ok(Value::Bool(self.io.world.borrow().err_colour));
         }
+        if call == SystemCall::VariableNames {
+            let Value::List(into) = &values[0] else { unreachable!("the checker makes it a list") };
+            for (name, _) in std::env::vars_os() {
+                let bytes = name.as_encoded_bytes();
+                // Windows keeps a variable for the folder of each drive, `=C:`, which it hides.
+                if bytes.is_empty() || bytes[0] == b'=' {
+                    continue;
+                }
+                into.add_bytes(bytes);
+                into.add_bytes(&[0]);
+            }
+            return Ok(Value::Void);
+        }
         if call == SystemCall::LogToStandardError {
             *self.io.log_file.borrow_mut() = None;
             return Ok(Value::Void);
@@ -11311,6 +11324,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::RootClose
             | SystemCall::OpenTemp
             | SystemCall::ColourTerminal
+            | SystemCall::VariableNames
             | SystemCall::LogToStandardError
             | SystemCall::LogWrite
             | SystemCall::StackLow

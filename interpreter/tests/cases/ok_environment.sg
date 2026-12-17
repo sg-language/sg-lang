@@ -1,4 +1,5 @@
-// The variables of the environment, read with `Environment.get`. The test sets one through C, as no
+// The variables of the environment, read with `Environment.get` and named with `Environment.names`
+// (choice 3678). The test sets one through C, as no
 // SG program can: with bytes of UTF-8 on Linux and macOS, with units of UTF-16 on Windows, where a
 // lone surrogate is what is not text. What is not text comes as a name of the system does (choice
 // 1950): each byte a character from U+10FF80, which `Path.systemBytes` gives back as the byte; on
@@ -108,6 +109,21 @@ void main() {
     name.add(0x58)
     var odd = Path.fromSystemBytes(name)
     print($"the variable whose name is not text: {Environment.get(odd) ?? "not found"}")
+    // Every name is given once, without its value, and each reads.
+    var names = Environment.names()
+    var ours = List<string>()
+    bool all = true
+    for each in read names {
+        if each.length() == 0 || each.contains("=") || Environment.get(each) is not Ok(_) {
+            all = false
+        }
+        if each.startsWith("SG_TEST_") {
+            ours.add(each.clone())
+        }
+    }
+    ours.sort()
+    print($"names: PATH among them {names.contains("PATH") || names.contains("Path")}, each reads {all}, ours {ours.length()}")
+    print($"{ours[0] == "SG_TEST_BYTES"} {ours[1] == "SG_TEST_TEXT"} {ours[2] == odd}")
 }
 
 // The bytes as lower-case hex digits (`Hex` writes them too; written here, the test reads no file

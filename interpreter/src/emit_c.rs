@@ -13555,6 +13555,14 @@ impl<'a> Emitter<'a> {
                 self.made.insert("timing".to_string());
                 ("sg_system_timing_end", vec![Ty::Bool], "sg_dit_end(a0);".to_string())
             }
+            SystemCall::VariableNames => (
+                "sg_system_variable_names",
+                vec![bytes()],
+                "int64_t n = 0; char* names = sg_env_names(&n); \
+                 if (n > 0) { if (a0->len + n > a0->cap) a0->ptr = sg_reserve(a0->ptr, &a0->cap, a0->len + n, 1, 1); memcpy(a0->ptr + a0->len, names, (size_t)n); a0->len += n; } \
+                 (free)(names);"
+                    .to_string(),
+            ),
             SystemCall::Variable => (
                 "sg_system_variable",
                 vec![text(), bytes()],

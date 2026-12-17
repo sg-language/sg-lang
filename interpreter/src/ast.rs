@@ -1431,6 +1431,10 @@ pub enum SystemCall {
     TempFolder,
     /// `System.variable(name, ref bytes)`: a variable of the environment, `false` when it is not set.
     Variable,
+    /// `System.variableNames(ref bytes)`: the names of the variables of the environment, each
+    /// followed by a zero byte, in the order the system keeps them; a name Windows hides, of a drive
+    /// (`=C:`), left out.
+    VariableNames,
     /// `System.colourTerminal()`: the standard error is a terminal that shows colours (on Windows,
     /// a console that takes the escape sequences, turned on if it was not), for `Log` (choice 1455).
     ColourTerminal,
@@ -1745,7 +1749,7 @@ impl SystemCall {
     /// How many of the arguments are paths.
     pub fn paths(self) -> usize {
         match self {
-            SystemCall::Current | SystemCall::TempFolder | SystemCall::Unmap | SystemCall::LogToStandardError | SystemCall::LogWrite => 0,
+            SystemCall::Current | SystemCall::TempFolder | SystemCall::Unmap | SystemCall::LogToStandardError | SystemCall::LogWrite | SystemCall::VariableNames => 0,
             SystemCall::Move | SystemCall::Replace | SystemCall::Copy | SystemCall::CreateLink | SystemCall::CreateHardLink => 2,
             _ => 1,
         }

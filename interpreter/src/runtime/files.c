@@ -597,6 +597,34 @@ static const char* sg_env_variable(sg_str name, int64_t* len) {
     (free)(value);
     return held;
 }
+/* The names of the variables of the environment, each followed by a zero byte, in a block of
+   `*len` bytes the caller frees; a name of the folder of a drive (`=C:`), which Windows hides,
+   is left out. */
+static char* sg_env_names(int64_t* len) {
+    wchar_t* block = GetEnvironmentStringsW();
+    *len = 0;
+    if (!block) return NULL;
+    int64_t room = 0;
+    char* names = NULL;
+    for (wchar_t* entry = block; *entry; entry += wcslen(entry) + 1) {
+        if (entry[0] == L'=') continue;
+        wchar_t* end = wcschr(entry, L'=');
+        int64_t units = end ? (int64_t)(end - entry) : (int64_t)wcslen(entry);
+        int64_t n;
+        char* name = sg_from_wide(entry, units, &n);
+        if (*len + n + 1 > room) {
+            room = (*len + n + 1) * 2;
+            names = (realloc)(names, (size_t)room);
+            if (!names) abort();
+        }
+        memcpy(names + *len, name, (size_t)n);
+        names[*len + n] = 0;
+        *len += n + 1;
+        (free)(name);
+    }
+    FreeEnvironmentStringsW(block);
+    return names;
+}
 #else
 #include <dirent.h>
 #include <stdio.h>
@@ -1029,5 +1057,25 @@ static const char* sg_env_variable(sg_str name, int64_t* len) {
     free(key);
     if (value) *len = (int64_t)strlen(value);
     return value;
+}
+extern char** environ;
+/* The names of the variables of the environment, each followed by a zero byte, in a block of
+   `*len` bytes the caller frees. */
+static char* sg_env_names(int64_t* len) {
+    int64_t room = 0;
+    for (char** entry = environ; *entry; entry++) room += (int64_t)strlen(*entry) + 1;
+    *len = 0;
+    if (room == 0) return NULL;
+    char* names = (malloc)((size_t)room);
+    if (!names) abort();
+    for (char** entry = environ; *entry; entry++) {
+        const char* end = strchr(*entry, '=');
+        size_t n = end ? (size_t)(end - *entry) : strlen(*entry);
+        if (n == 0) continue;
+        memcpy(names + *len, *entry, n);
+        names[*len + (int64_t)n] = 0;
+        *len += (int64_t)n + 1;
+    }
+    return names;
 }
 #endif

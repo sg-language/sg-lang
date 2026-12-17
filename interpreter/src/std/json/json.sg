@@ -738,6 +738,13 @@ public struct JsonOptions : ICopyable {
     // around a value and between values are not counted (choice 3293), and a text or bytes in
     // memory have no such limit. 1 MiB unless said; at least 0.
     public long maxBytes = JsonStreamBytes
+    // In reading a text or bytes held whole: comments are spaces, `//` to the end of its line and
+    // `/*` to `*/`, as a file of settings may have them (choice 3688). Off, a body of a request is
+    // read as RFC 8259 writes it. A stream is not read with it: a panic.
+    public bool comments = false
+    // In reading a text or bytes held whole: a `,` may follow the last item of an array and the
+    // last member of an object, `[1, 2,]` (choice 3688). A stream is not read with it: a panic.
+    public bool trailingCommas = false
 
     void check(read this) {
         if this.maxDepth < 1 {
@@ -756,6 +763,14 @@ public struct JsonOptions : ICopyable {
         int spaces = this.indent ?? 0
         if spaces < 0 {
             panic($"JSON cannot be indented by {spaces} spaces")
+        }
+    }
+
+    // The options of a reading from a stream, which finds where a value ends before it reads it.
+    void checkStream(read this) {
+        this.check()
+        if this.comments || this.trailingCommas {
+            panic("JsonOptions.comments and trailingCommas are for a text or bytes held whole, not for a stream: read it into a list first")
         }
     }
 }
@@ -785,7 +800,7 @@ public struct Json {
             text = text,
             bytes = text.asBytes(),
             trusted = true,
-            reader = JsonReader { kinds = 0, levels = 0, deep = List<byte>(), expect = JsonReadTop, at = 0, limit = options.maxDepth, single = true },
+            reader = JsonReader { kinds = 0, levels = 0, deep = List<byte>(), expect = JsonReadTop, at = 0, limit = options.maxDepth, single = true, comments = options.comments, trailing = options.trailingCommas },
             s = jsonNoScan(),
             have = false,
             held = JsonFound.End,
@@ -857,7 +872,7 @@ public struct Json {
     // around it not counted: a longer one is `TooLong`, told when that many have come. An error
     // of the stream is `Read`.
     public Result<T, JsonError> decodeFrom<T>(ref IReader reader, JsonOptions options = JsonOptions {}) where T : IDecodable {
-        options.check()
+        options.checkStream()
         var gather = JsonGather.one(options)
         int found = gather.step()
         while found == JsonGatherMore {
@@ -879,7 +894,7 @@ public struct Json {
     // The same, without holding the thread while the bytes come. What comes back from a task
     // owns all it holds, so the type is `ISendable` too.
     public async Result<T, JsonError> decodeFromAsync<T>(ref IAsyncReader reader, JsonOptions options = JsonOptions {}, read CancellationToken token = CancellationToken.None) where T : IDecodable, ISendable {
-        options.check()
+        options.checkStream()
         var gather = JsonGather.one(options)
         int found = gather.step()
         while found == JsonGatherMore {
@@ -950,7 +965,7 @@ JsonDecoder jsonDecoderOf(read byte[] bytes, JsonOptions options, int limit, nin
         text = "",
         bytes = bytes,
         trusted = false,
-        reader = JsonReader { kinds = 0, levels = 0, deep = List<byte>(), expect = JsonReadTop, at = 0, limit = limit, single = true },
+        reader = JsonReader { kinds = 0, levels = 0, deep = List<byte>(), expect = JsonReadTop, at = 0, limit = limit, single = true, comments = options.comments, trailing = options.trailingCommas },
         s = jsonNoScan(),
         have = false,
         held = JsonFound.End,
@@ -1153,6 +1168,61 @@ void jsonSkipSpaces(read byte[] bytes, ref nint position) {
         }
         position += 1
     }
+}
+
+// Spaces and comments, `//` to the end of its line and `/*` to `*/` (choice 3688). `false`, with the
+// fault in `s`, for a `/` that begins no comment, a `/*` never closed, and, with `more`, a comment
+// that reaches the end of the bytes, which may go on.
+bool jsonSkipLoose(read byte[] bytes, ref nint position, bool more, ref JsonScan s) {
+    nint length = bytes.length()
+    while position < length {
+        byte c = bytes[position]
+        if c == ' ' || c == '\n' || c == '\r' || c == '\t' {
+            position += 1
+            continue
+        }
+        if c != '/' {
+            return true
+        }
+        if position + 1 >= length {
+            if more {
+                return s.fail(length, JsonErrorKind.UnexpectedEnd)
+            }
+            return s.fail(position, jsonStray(bytes, position))
+        }
+        byte next = bytes[position + 1]
+        nint at = position + 2
+        if next == '/' {
+            while at < length && bytes[at] != '\n' {
+                at += 1
+            }
+            if at >= length && more {
+                return s.fail(length, JsonErrorKind.UnexpectedEnd)
+            }
+            position = at
+        } else if next == '*' {
+            while at + 1 < length && (bytes[at] != '*' || bytes[at + 1] != '/') {
+                at += 1
+            }
+            if at + 1 >= length {
+                return s.fail(length, JsonErrorKind.UnexpectedEnd)
+            }
+            position = at + 2
+        } else {
+            return s.fail(position, jsonStray(bytes, position))
+        }
+    }
+    return true
+}
+
+// Where the spaces from `position` end, and with `comments` the comments among them; the fault of
+// a comment in `s`, as `jsonSkipLoose` gives it.
+bool jsonPastSpaces(read byte[] bytes, ref nint position, bool comments, ref JsonScan s) {
+    if comments {
+        return jsonSkipLoose(bytes, ref position, false, ref s)
+    }
+    jsonSkipSpaces(bytes, ref position)
+    return true
 }
 
 // An array or an object open around the one being read, and, when it is an object, the name of
@@ -3519,7 +3589,8 @@ struct JsonScan {
 // keeps where it is and the arrays and objects open, not the bytes, so they may grow between two
 // calls: with `more`, a token that reaches the end of the bytes is `UnexpectedEnd` and the reader
 // is left as it was, to be called again once they hold more. The text is read as RFC 8259 writes
-// it, nested to the `maxDepth` of the options (128 unless said).
+// it, nested to the `maxDepth` of the options (128 unless said), with comments and a `,` at the end
+// of an array or an object when they say so.
 public struct JsonReader {
     // Whether each of the arrays and objects open is an array, the innermost in the lowest bit,
     // for the 64 outermost; those opened inside them are on `deep`, a `[` or a `{` each.
@@ -3531,10 +3602,14 @@ public struct JsonReader {
     int limit
     // One value is read, and what follows it is not looked at (`Json.parse`).
     bool single
+    // Comments are spaces, and a `,` may end an array or an object (`JsonOptions.comments` and
+    // `trailingCommas`).
+    bool comments
+    bool trailing
 
     public JsonReader create(JsonOptions options = JsonOptions {}) {
         options.check()
-        return JsonReader { kinds = 0, levels = 0, deep = List<byte>(), expect = JsonReadTop, at = 0, limit = options.maxDepth, single = false }
+        return JsonReader { kinds = 0, levels = 0, deep = List<byte>(), expect = JsonReadTop, at = 0, limit = options.maxDepth, single = false, comments = options.comments, trailing = options.trailingCommas }
     }
 
     // The byte of the text the next token is looked for from.
@@ -3610,7 +3685,11 @@ public struct JsonReader {
         nint position = this.at
         nint length = bytes.length()
         int expect = this.expect
-        if position < length && bytes[position] <= ' ' {
+        if this.comments {
+            if !jsonSkipLoose(bytes, ref position, more, ref s) {
+                return JsonFound.Fault
+            }
+        } else if position < length && bytes[position] <= ' ' {
             jsonSkipSpaces(bytes, ref position)
         }
         // After a value: its `,`, or the end of its array or object.
@@ -3622,8 +3701,15 @@ public struct JsonReader {
             bool array = expect == JsonReadArrayNext
             if c == ',' {
                 position += 1
-                if position < length && bytes[position] <= ' ' {
+                if this.comments {
+                    if !jsonSkipLoose(bytes, ref position, more, ref s) {
+                        return JsonFound.Fault
+                    }
+                } else if position < length && bytes[position] <= ' ' {
                     jsonSkipSpaces(bytes, ref position)
+                }
+                if this.trailing && position < length && ((array && bytes[position] == ']') || (!array && bytes[position] == '}')) {
+                    return this.ended(position, array)
                 }
                 if array {
                     expect = JsonReadArrayValue
@@ -3662,7 +3748,11 @@ public struct JsonReader {
                 this.expect = then
                 return JsonFound.String
             }
-            if position < length && bytes[position] <= ' ' {
+            if this.comments {
+                if !jsonSkipLoose(bytes, ref position, more, ref s) {
+                    return JsonFound.Fault
+                }
+            } else if position < length && bytes[position] <= ' ' {
                 jsonSkipSpaces(bytes, ref position)
             }
             if position >= length {
@@ -3735,7 +3825,7 @@ public struct JsonReader {
         }
         // At the top, a value follows a space or starts another: `12` is one number, `1,2` and
         // `truefalse` are errors.
-        if expect == JsonReadTop && !this.single && position < length && !jsonEndsWord(bytes[position]) {
+        if expect == JsonReadTop && !this.single && position < length && !jsonEndsWord(bytes[position]) && !(this.comments && bytes[position] == '/') {
             return s.stopped(position, jsonStray(bytes, position))
         }
         this.at = position

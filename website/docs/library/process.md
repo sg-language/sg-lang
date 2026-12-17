@@ -380,6 +380,7 @@ one file calls each system's own, as the function `shell` above does with `cmd` 
 | Signature | What it does |
 |---|---|
 | `Result<string, VariableError> Environment.get(read string name)` | The text of the variable |
+| `List<string> Environment.names()` | The names of the variables, in the order the system keeps them. On Windows the variables of the folder of each drive, `=C:`, which Windows hides, are not among them |
 
 `VariableError` is `Missing`. A name or a value that is not UTF-8 is a name of the system, written as
 [Names that are not text](./files.md#names-that-are-not-text) says; so is a word of the command line. The
@@ -418,6 +419,8 @@ void main() {
         Error(cause) => print(cause)
     }
     print(Environment.get("SG_NO_SUCH_VARIABLE") ?? "/")
+    var names = Environment.names()
+    print(names.contains("PATH") || names.contains("Path"))
 
     var signals = Signals.listen(List<Signal> { Signal.User1, Signal.Interrupt })
     Signals.raise(Signal.User1)
@@ -434,6 +437,7 @@ It prints:
 true
 Missing
 /
+true
 User1
 Interrupt
 ```
