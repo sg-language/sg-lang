@@ -374,7 +374,7 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         // The server stops first: a request still served may need what a work holds.
         var served = await serving
         // One time holds the whole end (choice 3708): the work has what the server left of it.
-        await host.endWorksAsync((long)options.drainDelay + (long)options.shutdownTimeout - since.elapsed().milliseconds())
+        await host.endWorksAsync((long)options.drainDelay + options.shutdownTimeout - since.elapsed().milliseconds())
         await group.whenAll()
         try served
         // `server` holds the application and its state, which go as this returns: after the work.
