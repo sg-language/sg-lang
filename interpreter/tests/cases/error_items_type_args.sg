@@ -1,0 +1,4 @@
+// `Items` is written without types: it keeps values of any.
+void main() {
+    var items = Items<int>()
+}

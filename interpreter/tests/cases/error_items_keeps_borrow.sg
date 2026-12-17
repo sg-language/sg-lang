@@ -1,0 +1,10 @@
+// What an `Items` keeps outlives the call that set it: a value that borrows is not kept.
+struct Word<from source> {
+    read string text
+}
+
+void main() {
+    var items = Items()
+    var text = "north"
+    items.set("word", Word { text = text })
+}

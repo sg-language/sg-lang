@@ -1,0 +1,6 @@
+error: an `Items` has no method `clone`
+  an `Items` has one owner: what it keeps is of any type, and not every type is copied
+  its methods: `set`, `get`, `take`, `length`, `isEmpty`, `clear`
+  --> error_items_method_clone.sg:5:22
+ 5 |     var copy = items.clone()
+   |                      ^^^^^

@@ -1,0 +1,9 @@
+// `clear` changes the items: not through a `read` borrow.
+void empty(read Items items) {
+    items.clear()
+}
+
+void main() {
+    var items = Items()
+    empty(items)
+}

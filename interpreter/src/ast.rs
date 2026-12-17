@@ -6,8 +6,10 @@ use crate::types::{FloatTy, IntTy, Ty};
 
 #[derive(Default)]
 pub struct Program {
-    /// Whether a tuple type with names of its items is written anywhere (choice 2755): the
-    /// checker takes the names off the types it wrote on the tree, as it does a distinct type.
+    /// Whether a tuple type with names of its items is written anywhere (choice 2755), or the
+    /// name `Items`: the checker takes the names off the types it wrote on the tree, and writes
+    /// an `Items` as the table it is, as it does a distinct type. Without this and without a
+    /// distinct type, the tree is left as it was checked.
     pub labeled: bool,
     /// The types of the items of every tuple type of the program, without names, each once,
     /// a tuple inside another before it. Filled in by the checker; the C back end makes a
@@ -976,6 +978,11 @@ pub enum Callee {
     /// `TaskGroup()`, `TaskGroup(limit)` and the methods of a group of tasks. With `true`, a
     /// token was given last (`whenRoom`, `whenAll`).
     Group(GroupCall, bool),
+    /// `Items()` and the methods of an `Items` that name the type of what is kept (choices
+    /// 3718 to 3724): the type, and what tells it from every other type. The type is given to
+    /// what runs the program as every type is, a distinct type as its base; the text is not,
+    /// so that a `UserId` is not read back as the `long` it is.
+    Items(ItemsCall, Ty, String),
     /// `Memory.free(p)`, `Memory.copy(source, target, count)`.
     Memory(MemoryCall),
     /// `TcpListener.bind(address)`, `listener.accept()`, `TcpStream.connect(address)`,
@@ -1258,6 +1265,22 @@ pub enum CancelCall {
     Check,
     /// `token.clone()`: one more token of the same source.
     Clone,
+}
+
+/// What is done with an `Items`: values of any types, each under the key a program gives and
+/// read back by the key and its type (choices 3718 to 3724). `length`, `isEmpty` and `clear`
+/// are those of every collection.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ItemsCall {
+    /// `Items()`: none kept.
+    New,
+    /// `items.set(key, value)`: the value is kept under the key, and what was there is let go.
+    Set,
+    /// `items.get<T>(key)`: what is under the key, lent, or `null` when nothing is there or
+    /// what is there is of another type.
+    Get,
+    /// `items.take<T>(key)`: the same, moved out.
+    Take,
 }
 
 /// What is done with a `TaskGroup`: tasks that give nothing, each let go of as soon as it ends,

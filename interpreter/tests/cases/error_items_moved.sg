@@ -1,0 +1,6 @@
+// An `Items` has one owner: a second name moves it.
+void main() {
+    var items = Items()
+    var other = items
+    print(items.length())
+}

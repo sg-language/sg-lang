@@ -1,0 +1,6 @@
+error: an `Items` has no method `getRef`
+  what an `Items` lends is read: a value is changed by `take<T>(key)`, the change, and `set(key, value)`
+  its methods: `set`, `get`, `take`, `length`, `isEmpty`, `clear`
+  --> error_items_method_get_ref.sg:5:19
+ 5 |     var n = items.getRef<int>("n")
+   |                   ^^^^^^

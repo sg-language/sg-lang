@@ -1,0 +1,5 @@
+error: `Items` cannot be the key of a `HashMap`: it is not `IEquatable` and `IHashable`
+  integers, `bool`, `char`, `string` and the types written with `: IEquatable, IHashable` are
+  --> error_items_map_key.sg:3:23
+ 3 |     var map = HashMap<Items, int>()
+   |                       ^^^^^

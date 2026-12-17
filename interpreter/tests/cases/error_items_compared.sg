@@ -1,0 +1,6 @@
+// Two `Items` are not compared: what they keep is of any type.
+void main() {
+    var a = Items()
+    var b = Items()
+    print(a == b)
+}

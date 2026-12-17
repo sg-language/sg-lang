@@ -1,0 +1,14 @@
+// The items are not cleared while a look at one of their values is used.
+struct Tenant {
+    string name
+}
+
+void main() {
+    var items = Items()
+    items.set("tenant", Tenant { name = "a" })
+    var tenant = items.get<Tenant>("tenant")
+    items.clear()
+    if tenant is not null {
+        print(tenant.name)
+    }
+}

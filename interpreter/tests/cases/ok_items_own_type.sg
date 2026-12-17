@@ -1,0 +1,17 @@
+// `Items` is a type of the language that a program may name a type of its own after: then the
+// name is the program's.
+struct Items : IFormattable {
+    int count
+    List<string> names
+}
+
+int total(read Items items) {
+    return items.count + (int)items.names.length()
+}
+
+void main() {
+    var items = Items { count = 3, names = List<string> { "a" } }
+    items.names.add("b")
+    print(total(items))
+    print(items)
+}

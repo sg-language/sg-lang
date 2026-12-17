@@ -1,0 +1,9 @@
+error: `items` cannot be changed here: `tenant` borrows from it and is used again later
+  --> error_items_clear_while_lent.sg:10:5
+ 10 |     items.clear()
+    |     ^^^^^
+  `tenant` borrowed it here:
+  --> error_items_clear_while_lent.sg:9:18
+ 9 |     var tenant = items.get<Tenant>("tenant")
+   |                  ^^^^^
+  hint: finish with `tenant` before this line: a borrow ends at its last use

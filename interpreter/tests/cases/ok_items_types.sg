@@ -1,0 +1,154 @@
+// An `Items` keeps a value of any type that owns what it holds, and gives it back to a call
+// that asks for that type and no other.
+interface IShape {
+    double area(read this)
+}
+
+struct Square : IShape {
+    double side
+
+    double area(read this) {
+        return this.side * this.side
+    }
+}
+
+struct Tenant {
+    long id
+    string name
+}
+
+union Answer {
+    Text(string text)
+    Count(int count)
+    Nothing
+}
+
+enum Level : IEquatable {
+    Low
+    High
+}
+
+distinct UserId = long
+distinct OrderId = long
+
+int twice(int n) {
+    return n * 2
+}
+
+void main() {
+    var items = Items()
+
+    // Text, a list, a map, a set: each owns its memory, and the items own each.
+    items.set("text", "north")
+    items.set("list", List<string> { "a", "b", "c" })
+    var ages = HashMap<string, int>()
+    ages.add("ada", 36)
+    items.set("map", ages)
+    var seen = HashSet<int>()
+    _ = seen.add(4)
+    items.set("set", seen)
+    print(items.get<string>("text") ?? "none")
+    print(items.get<List<string>>("list")?.length() ?? -1)
+    var map = items.get<HashMap<string, int>>("map")
+    if map is not null {
+        print(map["ada"])
+    }
+    print(items.get<HashSet<int>>("set")?.contains(4) ?? false)
+
+    // Numbers: each type is its own, and none is read as another.
+    items.set("int", 7)
+    items.set<long>("long", 7)
+    items.set("double", 2.5)
+    items.set("byte", (byte)9)
+    items.set("bool", true)
+    items.set("char", 'x')
+    print(items.get<int>("int") ?? -1)
+    print(items.get<long>("int") ?? -1)
+    print(items.get<long>("long") ?? -1)
+    print(items.get<int>("long") ?? -1)
+    print(items.get<double>("double") ?? -1.0)
+    print(items.get<float>("double") is null)
+    print(items.get<byte>("byte") ?? 0)
+    print(items.get<bool>("bool") ?? false)
+    print(items.get<char>("char") ?? '?')
+
+    // A distinct type is told from the number it is, and from another distinct type.
+    items.set("user", (UserId)11)
+    print((long)(items.get<UserId>("user") ?? (UserId)0))
+    print(items.get<long>("user") is null)
+    print(items.get<OrderId>("user") is null)
+
+    // A tuple is told by the types of its items; their names are not looked at.
+    items.set("pair", (3, "three"))
+    var pair = items.get<(int count, string word)>("pair")
+    if pair is not null {
+        print($"{pair.count} {pair.word}")
+    }
+    print(items.get<(long, string)>("pair") is null)
+
+    // A union, an enum, an array.
+    items.set("answer", Answer.Text("yes"))
+    items.set("nothing", Answer.Nothing)
+    items.set("level", Level.High)
+    items.set("array", int[3] { 1, 2, 3 })
+    var answer = items.get<Answer>("answer")
+    if answer is not null {
+        match answer {
+            Text(text) => print(text)
+            Count(count) => print(count)
+            Nothing => print("nothing")
+        }
+    }
+    print(items.get<Level>("level") == Level.High)
+    var array = items.get<int[3]>("array")
+    if array is not null {
+        print(array[2])
+    }
+    print(items.get<int[4]>("array") is null)
+
+    // A value that may be `null` is kept as it is: a look at it is a look at the value in it.
+    Tenant? nobody = null
+    Tenant? somebody = Tenant { id = 5, name = "five" }
+    items.set("nobody", nobody)
+    items.set("somebody", somebody)
+    print(items.get<Tenant?>("nobody") is null)
+    print(items.get<Tenant?>("somebody")?.name ?? "none")
+    print(items.get<Tenant>("somebody") is null)
+
+    // A value on the heap, a shared one, a value of an interface, a function.
+    items.set("boxed", new Tenant { id = 6, name = "six" })
+    items.set("shared", new shared Tenant { id = 7, name = "seven" })
+    IShape* shape = new Square { side = 3.0 }
+    items.set("shape", shape)
+    Func<int, int> doubles = twice
+    items.set("func", doubles)
+    print(items.get<Tenant*>("boxed")?.name ?? "none")
+    print(items.get<shared Tenant>("shared")?.name ?? "none")
+    print(items.get<IShape*>("shape")?.area() ?? -1.0)
+    print(items.get<Square*>("shape") is null)
+    var func = items.get<Func<int, int>>("func")
+    if func is not null {
+        print(func(21))
+    }
+
+    // Each is moved out as the type it was kept as.
+    var text = items.take<string>("text")
+    print(text ?? "gone")
+    print(items.take<string>("text") ?? "gone")
+    var boxed = items.take<Tenant*>("boxed")
+    if boxed is not null {
+        print(boxed.id)
+    }
+    var owner = items.take<shared Tenant>("shared")
+    if owner is not null {
+        print(owner.id)
+    }
+    var taken = items.take<IShape*>("shape")
+    if taken is not null {
+        print(taken.area())
+    }
+    var maybe = items.take<Tenant?>("somebody")
+    print(maybe?.id ?? -1)
+    print(items.take<Tenant?>("nobody") is null)
+    print(items.length())
+}

@@ -1,0 +1,5 @@
+error: `work` takes an `Items` here, which cannot go to another task: an `Items` keeps values of any types, and what stays in its task may be among them
+  what goes to another task, comes back from one or is held by a `locked` value owns all it holds: no borrow, no `shared checked` value, no `Task`
+  --> error_items_to_task.sg:8:31
+ 8 |     var task = Task.run(work, items)
+   |                               ^^^^^

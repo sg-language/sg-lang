@@ -1,0 +1,6 @@
+error: `take` of an `Items` reads a value of one type, and none is written
+  an `Items` keeps values of any types: what is under a key is given when it is of the type asked for, and `null` is given otherwise
+  --> error_items_take_no_type.sg:5:20
+ 5 |     int? n = items.take("n")
+   |                    ^^^^
+  hint: write the type between `<` and `>`: `items.take<Tenant>(key)`

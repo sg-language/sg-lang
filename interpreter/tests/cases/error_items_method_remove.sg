@@ -1,0 +1,6 @@
+// What is under a key is moved out by `take<T>`; there is no `remove`.
+void main() {
+    var items = Items()
+    items.set("n", 1)
+    items.remove("n")
+}

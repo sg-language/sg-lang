@@ -1,0 +1,5 @@
+error: a static cannot hold an `Items`: an `Items` keeps values of any types, and what stays in its task may be among them
+  every task reaches a static, so what it holds owns all it holds: no borrow, no `shared checked` value, no `Task`
+  --> error_items_static.sg:2:8
+ 2 | static Items cache = Items()
+   |        ^^^^^

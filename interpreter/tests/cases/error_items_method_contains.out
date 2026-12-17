@@ -1,0 +1,6 @@
+error: an `Items` has no method `contains`
+  its methods: `set`, `get`, `take`, `length`, `isEmpty`, `clear`
+  --> error_items_method_contains.sg:5:17
+ 5 |     print(items.contains("n"))
+   |                 ^^^^^^^^
+  hint: `get<T>(key) is not null` says whether a `T` is under the key

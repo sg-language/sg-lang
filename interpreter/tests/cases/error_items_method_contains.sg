@@ -1,0 +1,6 @@
+// Whether a value is under a key is asked with its type; there is no `contains`.
+void main() {
+    var items = Items()
+    items.set("n", 1)
+    print(items.contains("n"))
+}

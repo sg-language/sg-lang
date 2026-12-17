@@ -1,0 +1,9 @@
+error: `items` cannot be moved here: `tenant` borrows from it and is used again later
+  --> error_items_moved_while_lent.sg:10:17
+ 10 |     var moved = items
+    |                 ^^^^^
+  `tenant` borrowed it here:
+  --> error_items_moved_while_lent.sg:9:18
+ 9 |     var tenant = items.get<Tenant>("tenant")
+   |                  ^^^^^
+  hint: finish with `tenant` before this line: a borrow ends at its last use

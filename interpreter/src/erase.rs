@@ -243,7 +243,7 @@ fn stmt(stmt: &mut Stmt) {
 
 fn callee(callee: &mut Callee) {
     match callee {
-        Callee::Clone(of) => ty(of),
+        Callee::Clone(of) | Callee::Items(_, of, _) => ty(of),
         Callee::Variadic(types) | Callee::CValue(types) | Callee::CFieldValue(_, types) => types.iter_mut().for_each(ty),
         _ => {}
     }
@@ -459,7 +459,7 @@ pub(crate) fn left(prog: &Program) -> Option<Span> {
     let mut each = |expr: &Expr| {
         let kept = match &expr.kind {
             ExprKind::Cast { ty, .. } | ExprKind::Widen(ty, _) | ExprKind::Constant { ty, .. } | ExprKind::SizeOf { of: ty, .. } => ty.has_distinct(),
-            ExprKind::Call { callee: Callee::Clone(ty), .. } | ExprKind::Method { callee: Callee::Clone(ty), .. } => ty.has_distinct(),
+            ExprKind::Call { callee: Callee::Clone(ty) | Callee::Items(_, ty, _), .. } | ExprKind::Method { callee: Callee::Clone(ty) | Callee::Items(_, ty, _), .. } => ty.has_distinct(),
             _ => false,
         };
         if found.is_none() && (kept || expr.ty.has_distinct()) {

@@ -1,0 +1,66 @@
+// A task of a group that panics lets go of the items in its frame, and of what it moved out of
+// them: each `Slot` is disposed of once, and the bytes beside it freed once.
+
+struct Count {
+    atomic long open
+}
+
+struct Slot : IDisposable {
+    shared Count count
+    List<byte> bytes
+
+    void dispose(ref this) {
+        _ = this.count.open.fetchSub(1)
+    }
+}
+
+Slot slotOf(shared Count count) {
+    _ = count.open.fetchAdd(1)
+    return Slot { count = share count, bytes = List<byte>.repeat(1, 100) }
+}
+
+// The times are far apart, so that the panics come in the same order on a busy machine.
+async void kept(shared Count count) {
+    var items = Items()
+    items.set("a", slotOf(share count))
+    items.set("b", slotOf(share count))
+    // The one that was under the key is let go here.
+    items.set("a", slotOf(share count))
+    await Task.delay(1)
+    panic($"broke with items, {items.length()}")
+}
+
+async void taken(shared Count count) {
+    await Task.delay(200)
+    var items = Items()
+    items.set("a", slotOf(share count))
+    items.set("b", new Slot { count = share count, bytes = List<byte>.repeat(2, 50) })
+    _ = count.open.fetchAdd(1)
+    var slot = items.take<Slot>("a")
+    var boxed = items.take<Slot*>("b")
+    await Task.delay(1)
+    panic($"broke after a take, {slot is not null} {boxed is not null} {items.length()}")
+}
+
+async void lent(shared Count count) {
+    await Task.delay(400)
+    var items = Items()
+    items.set("a", slotOf(share count))
+    var inner = Items()
+    inner.set("deep", slotOf(share count))
+    items.set("inner", inner)
+    var slot = items.get<Slot>("a")
+    await Task.delay(1)
+    panic($"broke with a look, {slot is not null} {items.get<Items>("inner")?.length() ?? -1}")
+}
+
+async Result<void, IoError> main() {
+    var count = new shared Count { open = atomic 0 }
+    var group = TaskGroup()
+    group.add(kept(share count))
+    group.add(taken(share count))
+    group.add(lent(share count))
+    _ = await group.whenAll(CancellationToken.None)
+    print($"left open: {count.open.load()}")
+    return Ok()
+}

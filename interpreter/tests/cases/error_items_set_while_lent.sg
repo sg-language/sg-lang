@@ -1,0 +1,14 @@
+// A look at a value lies in the items: they are not changed while it is used.
+struct Tenant {
+    string name
+}
+
+void main() {
+    var items = Items()
+    items.set("tenant", Tenant { name = "a" })
+    var tenant = items.get<Tenant>("tenant")
+    items.set("tenant", Tenant { name = "b" })
+    if tenant is not null {
+        print(tenant.name)
+    }
+}

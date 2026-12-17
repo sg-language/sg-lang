@@ -1,0 +1,5 @@
+error: a value of `null` is not kept in an `Items`: it is not a value
+  `set` is given the value to keep, or the type of one that was kept
+  --> error_items_null.sg:4:20
+ 4 |     items.set("n", null)
+   |                    ^^^^

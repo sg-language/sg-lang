@@ -1,0 +1,5 @@
+error: a value of `read Tenant` is not kept in an `Items`: it borrows, and what is kept outlives what it borrows from
+  --> error_items_asks_borrow.sg:8:28
+ 8 |     var tenant = items.get<read Tenant>("tenant")
+   |                            ^^^^^^^^^^^
+  hint: keep a value that owns what it holds: a copy (`.clone()`), or the value itself moved in

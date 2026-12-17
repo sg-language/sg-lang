@@ -1402,6 +1402,7 @@ and writes the answer at once; a program does not make one, the server gives it.
 | `CancellationToken aborted` | Cancelled when the request is not to be served any longer: its client went, a limit closed the connection, or the server stopped and its time ran out |
 | `CancellationToken stopping` | Cancelled when the server begins to stop: an answer that goes on for as long as its client stays ends then |
 | `TraceId traceId` | The [trace](#traceid) of the request: the client's `traceparent` when it is in the form of version `00`, else a new one |
+| `Items items` | [What the request carries](#the-items-of-a-request) from one part of the program to another, each value under a key: empty when the request comes, let go when it has been served |
 
 | Signature | What it does |
 |---|---|
@@ -1848,6 +1849,48 @@ redirect once the answer has begun: it is said before `respondAsync` or `beginAs
 try ctx.response.redirect("/orders/7", 303)
 try ctx.response.redirectAway("https://id.example/authorize?client=shop")
 ```
+
+## The items of a request
+
+`ctx.items` is where one part of a program leaves a value for the parts that serve the same request after it, as
+ASP.NET Core's `HttpContext.Items`: a link of the chain finds the tenant of the request and keeps it, and the
+endpoint reads it without knowing which link found it. It is an [`Items`](./collections.md#items): values of any
+types, each under a key, read back by the key and the type.
+
+```sg
+struct Tenant {
+    long id
+    string name
+}
+
+struct Tenants : IMiddleware {
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        var named = ctx.request.query("tenant")
+        if named is not null {
+            ctx.items.set("tenant", Tenant { id = named.length(), name = named })
+        }
+        return await next.runAsync(ref ctx)
+    }
+}
+
+struct Orders : IEndpoint {
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        var tenant = ctx.items.get<Tenant>("tenant")
+        if tenant is null {
+            return Error(HttpError.status(400))
+        }
+        var text = $"orders of {tenant.name}\n".toString()
+        try await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+        return Ok()
+    }
+}
+```
+
+The items are the request's. A request finds them empty, on a connection that served others before it too,
+and what is left in them when the request has been served is let go then, in the order it was kept, after
+the answer has gone; so is what a request that failed kept. `get` gives `null` for a key nothing was kept
+under and for a value of another type, so two parts that pick the same key by chance do not read each other's
+value as their own; a key with the name of its part in front, `"tenants.current"`, keeps them apart.
 
 ## Compressed answers
 
@@ -2825,5 +2868,5 @@ writes the token.
 ## Not here yet
 
 For the client: tickets of TLS and a certificate of the client, trying again,
-and bodies in Brotli and zstd. For the server: `sendfile`, answers in Brotli and zstd, cookies, a form
+and bodies in Brotli and zstd. For the server: `sendfile`, answers in Brotli and zstd, a form
 read into a struct, a router, and WebSocket.

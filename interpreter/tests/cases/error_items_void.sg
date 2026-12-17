@@ -1,0 +1,5 @@
+// `void` is no type of a value an `Items` keeps.
+void main() {
+    var items = Items()
+    var n = items.take<void>("n")
+}

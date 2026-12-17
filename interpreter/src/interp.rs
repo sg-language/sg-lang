@@ -652,6 +652,9 @@ pub enum Value {
     Task(Rc<RefCell<Task>>),
     /// `TaskGroup`: the tasks given to it that have not been let go of yet.
     Group(Rc<RefCell<Group>>),
+    /// What an `Items` keeps under a key (choice 3724): the value, with what tells its
+    /// type from every other. An `Items` is the map of these under its keys.
+    Item(Rc<UnderKey>),
     /// An end of a channel: a `Channel<T>`, which receives, or a `Sender<T>`. A copy is the
     /// same end; `.clone()` makes another.
     Chan(Rc<ChanEnd>),
@@ -2316,6 +2319,14 @@ fn find_bytes(text: &[u8], part: &[u8], last: bool) -> Option<usize> {
 
 type Entries = Table<(Value, Cell)>;
 
+/// A value an `Items` keeps: `of` is what the checker wrote for its type, the same text for the
+/// same type and no other.
+#[derive(Debug)]
+pub struct UnderKey {
+    of: Rc<str>,
+    value: Cell,
+}
+
 /// The hash table behind `HashMap` and `HashSet`, built the way compiled code builds it, so
 /// that a program prints the same in both: the entries lie one after the other in the order
 /// they were added, and an entry that is removed is replaced by the last one. The language
@@ -3897,6 +3908,11 @@ fn let_go(value: Value) {
                     left.extend(items.into_inner().held.into_iter().rev());
                 }
             }
+            Value::Item(kept) => {
+                if let Ok(kept) = Rc::try_unwrap(kept) {
+                    keep_parts(&mut left, vec![kept.value]);
+                }
+            }
             Value::Shared(held) => {
                 if Rc::strong_count(&held) == 1 {
                     // `Held` leaves `LIVE` as it is let go; its value is then this cell's alone.
@@ -3944,7 +3960,7 @@ fn goes_unseen(value: &Value) -> bool {
 
 /// Whether a value holds others that `let_go` takes apart.
 fn takes_apart(value: &Value) -> bool {
-    matches!(value, Value::Ptr(_) | Value::Enum(..) | Value::Array(_) | Value::Slice(_) | Value::List(_) | Value::Struct(..) | Value::Shared(_) | Value::Map(_) | Value::Set(_))
+    matches!(value, Value::Ptr(_) | Value::Enum(..) | Value::Array(_) | Value::Slice(_) | Value::List(_) | Value::Struct(..) | Value::Shared(_) | Value::Map(_) | Value::Set(_) | Value::Item(_))
 }
 
 impl Frame {
@@ -8240,6 +8256,8 @@ impl<'a, 'e> Interp<'a, 'e> {
         let ExprKind::Call { name, args, callee, .. } = &expr.kind else { unreachable!() };
         match callee {
             Callee::Cancel(CancelCall::New) => Ok(Value::Source(Rc::new(RefCell::new(Cancel::default())))),
+            // `Items()`: the map it is, with nothing under a key yet.
+            Callee::Items(..) => Ok(Value::Map(Rc::new(RefCell::new(Table::new())))),
             Callee::Group(GroupCall::New(limited), _) => {
                 let limit = match limited {
                     true => {
@@ -8524,6 +8542,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             Callee::Net(call) => self.net(*call, recv, args, None, expr.span, frame),
             Callee::Chan(call, told) => self.chan(*call, *told, recv, args, expr.span, frame),
             Callee::Group(call, told) => self.group(*call, *told, recv, args, expr.span, frame),
+            Callee::Items(call, _, of) => self.items(*call, of, recv, args, frame),
             // Awaited where it is written: in the interpreter a fiber waits the same way
             // whether its task is async or not.
             Callee::ChanAsync(call, told) => {
@@ -9189,6 +9208,58 @@ impl<'a, 'e> Interp<'a, 'e> {
         }
         self.guards.push(Guard { held, write, reserved: how == Opening::Reserve, span: holder.span, what });
         Ok(())
+    }
+
+    /// The methods of an `Items` that name a type (choices 3719 to 3724), on the map it is:
+    /// each value lies under its key with what tells its type (`of`), and is read back by a call
+    /// that asks for that type.
+    fn items(&mut self, call: ItemsCall, of: &str, recv: &'a Expr, args: &'a [Expr], frame: &mut Frame) -> Res<Value> {
+        let mark = self.guards.len();
+        let table = owned(self.expr(recv, frame)?);
+        // One with no name lives until its statement ends, as a collection does (choice 2348).
+        if !recv.is_place() {
+            frame.temps.push(cell(table.clone()));
+        }
+        let lent = self.guards.len();
+        let Value::Map(entries) = table else { unreachable!("the checker calls these on an `Items`") };
+        let key = strip(self.expr(&args[0], frame)?);
+        let given = match call {
+            ItemsCall::Set => Some(strip(self.expr(&args[1], frame)?)),
+            _ => None,
+        };
+        self.change_reserved(mark..lent)?;
+        let under = key_of(&key);
+        // What is under the key, when it is of the type asked for.
+        let found = || {
+            let held = entries.borrow().get(&under).map(|(_, held)| held.clone())?;
+            let held = held.borrow();
+            match &*held {
+                Value::Item(kept) if &*kept.of == of => Some(kept.value.clone()),
+                _ => None,
+            }
+        };
+        match call {
+            ItemsCall::Set => {
+                let kept = Value::Item(Rc::new(UnderKey { of: of.into(), value: cell(given.expect("read above")) }));
+                // The value lies under the key before what was there is let go: a `dispose` of
+                // the old one that reads the items finds the new one.
+                let old = entries.borrow_mut().insert(under, (key, cell(kept)));
+                if let Some((_, old)) = old {
+                    let_go_cell(old);
+                }
+                Ok(Value::Void)
+            }
+            ItemsCall::Get => Ok(found().map_or(Value::Null, Value::Borrow)),
+            ItemsCall::Take => match found() {
+                Some(value) => {
+                    entries.borrow_mut().remove(&under);
+                    let taken = value.borrow().clone();
+                    Ok(taken)
+                }
+                None => Ok(Value::Null),
+            },
+            ItemsCall::New => unreachable!("`Items()` is a call, not a method"),
+        }
     }
 
     /// The receiver of a method that changes it was lent to read while the arguments were

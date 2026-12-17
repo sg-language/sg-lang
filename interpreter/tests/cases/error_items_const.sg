@@ -1,0 +1,5 @@
+// A const is known when the program is compiled; an `Items` is made when it runs.
+const Items Empty = Items()
+
+void main() {
+}

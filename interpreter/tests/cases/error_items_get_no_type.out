@@ -1,0 +1,6 @@
+error: `get` of an `Items` reads a value of one type, and none is written
+  an `Items` keeps values of any types: what is under a key is given when it is of the type asked for, and `null` is given otherwise
+  --> error_items_get_no_type.sg:5:19
+ 5 |     var n = items.get("n")
+   |                   ^^^
+  hint: write the type between `<` and `>`: `items.get<Tenant>(key)`

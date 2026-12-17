@@ -1,0 +1,9 @@
+error: this returns a borrow of `items`, and `items` is gone when the function returns
+  --> error_items_lent_returned.sg:9:12
+ 9 |     return items.get<Tenant>("tenant")
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  it is borrowed here:
+  --> error_items_lent_returned.sg:9:12
+ 9 |     return items.get<Tenant>("tenant")
+   |            ^^^^^
+  hint: return the value itself instead of a borrow of it

@@ -1,0 +1,14 @@
+// Another key or not, the items are lent as a whole while a look at one value is used.
+struct Tenant {
+    string name
+}
+
+void main() {
+    var items = Items()
+    items.set("tenant", Tenant { name = "a" })
+    for i in 0..2 {
+        var tenant = items.get<Tenant>("tenant")
+        items.set($"k{i}".toString(), i)
+        print(tenant?.name ?? "none")
+    }
+}

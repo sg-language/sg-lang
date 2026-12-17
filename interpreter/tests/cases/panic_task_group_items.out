@@ -1,0 +1,25 @@
+left open: 0
+panic: broke with items, 2
+  --> panic_task_group_items.sg:30:5
+ 30 |     panic($"broke with items, {items.length()}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `kept` started here:
+  --> panic_task_group_items.sg:60:15
+ 60 |     group.add(kept(share count))
+    |               ^^^^^^^^^^^^^^^^^
+panic: broke after a take, true true 0
+  --> panic_task_group_items.sg:42:5
+ 42 |     panic($"broke after a take, {slot is not null} {boxed is not null} {items.length()}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `taken` started here:
+  --> panic_task_group_items.sg:61:15
+ 61 |     group.add(taken(share count))
+    |               ^^^^^^^^^^^^^^^^^^
+panic: broke with a look, true 1
+  --> panic_task_group_items.sg:54:5
+ 54 |     panic($"broke with a look, {slot is not null} {items.get<Items>("inner")?.length() ?? -1}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `lent` started here:
+  --> panic_task_group_items.sg:62:15
+ 62 |     group.add(lent(share count))
+    |               ^^^^^^^^^^^^^^^^^

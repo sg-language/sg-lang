@@ -1,0 +1,6 @@
+// `$"..."` is not a text yet: the items keep the `string` it writes.
+void main() {
+    var items = Items()
+    var name = "north"
+    items.set("text", $"tenant {name}")
+}

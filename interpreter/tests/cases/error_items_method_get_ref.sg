@@ -1,0 +1,6 @@
+// What an `Items` lends is read: there is no `getRef`.
+void main() {
+    var items = Items()
+    items.set("n", 1)
+    var n = items.getRef<int>("n")
+}

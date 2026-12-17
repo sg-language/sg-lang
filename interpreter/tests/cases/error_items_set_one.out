@@ -1,0 +1,4 @@
+error: `set` takes 2 arguments, 1 given
+  --> error_items_set_one.sg:4:5
+ 4 |     items.set("n")
+   |     ^^^^^^^^^^^^^^

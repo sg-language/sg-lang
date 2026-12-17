@@ -1,0 +1,5 @@
+error: `clear` changes the items, but they are reached through a `read` borrow
+  --> error_items_read_clear.sg:3:5
+ 3 |     items.clear()
+   |     ^^^^^
+  hint: take the value as `ref` instead of `read`

@@ -1,0 +1,73 @@
+// An `Items` in the frame of an async function and lent to one: what it keeps is there after
+// each wait, and is let go where the items are.
+struct Tenant {
+    long id
+    string name
+}
+
+struct Loud : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        print($"gone {this.name}")
+    }
+}
+
+struct Context {
+    string path
+    Items items
+}
+
+// Items of the frame, changed between waits.
+async long local() {
+    var items = Items()
+    items.set<long>("n", 1)
+    await Task.delay(1)
+    items.set("tenant", Tenant { id = 2, name = "two" })
+    items.set("loud", Loud { name = "local" })
+    await Task.delay(1)
+    var n = items.get<long>("n") ?? 0
+    var id = items.get<Tenant>("tenant")?.id ?? 0
+    await Task.delay(1)
+    print(items.length())
+    return n + id
+}
+
+// Items lent to change, across waits.
+async void fill(ref Context ctx, string name) {
+    await Task.delay(1)
+    ctx.items.set("tenant", Tenant { id = 3, name = name.clone() })
+    await Task.delay(1)
+    ctx.items.set("loud", Loud { name = name })
+}
+
+// A look at a value, kept across a wait.
+async long across(read Items items) {
+    var tenant = items.get<Tenant>("tenant")
+    await Task.delay(1)
+    return tenant?.id ?? -1
+}
+
+// What is moved out belongs to the frame.
+async string taken(ref Items items) {
+    var tenant = items.take<Tenant>("tenant")
+    await Task.delay(1)
+    if tenant is null {
+        return "none"
+    }
+    return tenant.name
+}
+
+async void main() {
+    print(await local())
+    var ctx = Context { path = "/" }
+    await fill(ref ctx, "first")
+    print(ctx.items.length())
+    print(await across(ctx.items))
+    // The same key again: the one that was there is let go as the new one comes.
+    await fill(ref ctx, "second")
+    print(await taken(ref ctx.items))
+    print(await taken(ref ctx.items))
+    print(ctx.items.length())
+    print("end")
+}

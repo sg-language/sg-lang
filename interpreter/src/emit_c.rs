@@ -815,6 +815,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         implementors: &prog.implementors,
         dyns: Vec::new(),
         tables: Vec::new(),
+        kept_types: Vec::new(),
         kept_records: Vec::new(),
     };
     // Every struct and enum is named first, so that a type can point at itself or at a later
@@ -2542,6 +2543,8 @@ fn mangle(ty: &Ty) -> Option<String> {
         Ty::Source => "source".to_string(),
         Ty::Token => "token".to_string(),
         Ty::Group => "tgroup".to_string(),
+        // What an `Items` keeps under a key: the two words that own a value of any type.
+        Ty::Item => "item".to_string(),
         Ty::Listener(Net::Tcp) => "listener".to_string(),
         Ty::Listener(Net::Unix) => "unix_listener".to_string(),
         // A connection of either kind is the same socket of the system.
@@ -3272,6 +3275,10 @@ struct Emitter<'a> {
     /// The tables the code names, each a type and an interface it has, in the order they were
     /// first named: written with the table types.
     tables: Vec<(Ty, String)>,
+    /// The types whose values the code keeps in an `Items` or asks one for, in the order they
+    /// were first met, each with what the checker wrote to tell it from every other: the table
+    /// of each is written with those of the interfaces (`item_table`).
+    kept_types: Vec<(String, Ty, Span)>,
     /// The functions the code takes as async function values, async or not (choice 3605), with the
     /// type each is taken as: each has a record (choice 3606), written once every body is (`records_written`).
     kept_records: Vec<(String, Ty, Span)>,
@@ -3946,6 +3953,11 @@ impl<'a> Emitter<'a> {
                 self.made.insert("ffi".to_string());
                 "sg_cstring".to_string()
             }
+            // What an `Items` keeps under a key: where the value lies and the table of its type.
+            Ty::Item => {
+                self.need(ty, span)?;
+                "sg_item".to_string()
+            }
             // A `Formatter` is the text being written.
             Ty::Str | Ty::Formatter => "sg_string".to_string(),
             // The address of a record in the read-only data (choice 3398).
@@ -4161,6 +4173,27 @@ impl<'a> Emitter<'a> {
         Ok(Some((link.name.clone(), rest)))
     }
 
+    /// Writes what moves and drops two words that own a value of a type known only where the
+    /// program runs, an `IShape*` or what an `Items` keeps: `fat` is their C type, and their
+    /// table says how the value is dropped and how its block is aligned. The drop runs the drop
+    /// of the type behind them, found in the table, and frees the block.
+    fn owned_words(&mut self, name: &str, fat: &str) {
+        let free = "if (v->table->align > 16) sg_aligned_free(v->at); else free(v->at);";
+        let _ = writeln!(self.glue_protos, "static inline {fat} sg_move_{name}({fat}* v);\nstatic inline void sg_drop_{name}({fat}* v);");
+        self.deep_protos(name, fat, false, "static");
+        let _ = writeln!(self.glue, "static inline {fat} sg_move_{name}({fat}* v) {{ {fat} out = *v; v->at = NULL; return out; }}");
+        let _ = writeln!(
+            self.glue,
+            "static void sg_dropd_{name}({fat}* v, int d) {{\n    if (__builtin_expect(d >= SG_DEEP, 0)) {{ sg_deep_run(sg_step_{name}, v, 0); return; }}\n    if (v->at) {{ v->table->drop(v->at, d + 1); {free} }}\n}}"
+        );
+        let _ = writeln!(self.glue, "static inline void sg_drop_{name}({fat}* v) {{ sg_dropd_{name}(v, 0); }}");
+        let _ = writeln!(self.glue, "static sg_deep_next sg_freed_{name}(sg_deep* s, void* p, int64_t i) {{ (void)s; (void)i; {fat}* v = p; {free} return SG_DEEP_DONE; }}");
+        let _ = writeln!(
+            self.glue,
+            "static sg_deep_next sg_step_{name}(sg_deep* s, void* p, int64_t i) {{ (void)i; {fat}* v = p; if (!v->at) return SG_DEEP_DONE; sg_deep_push(s, sg_freed_{name}, v, 0); return (sg_deep_next){{ v->table->step, v->at }}; }}"
+        );
+    }
+
     /// Writes, once, what a `T*` or a `T?` needs: its C type and the helpers that drop it,
     /// move it and, for a `T*`, allocate it.
     fn need(&mut self, ty: &Ty, span: Span) -> Res<()> {
@@ -4192,20 +4225,18 @@ impl<'a> Emitter<'a> {
                 }
                 self.need(inner, span)?;
                 let fat = format!("sg_{}", mangle(inner).expect("an interface has a C name"));
-                let free = "if (v->table->align > 16) sg_aligned_free(v->at); else free(v->at);";
-                let _ = writeln!(self.glue_protos, "static inline {fat} sg_move_{name}({fat}* v);\nstatic inline void sg_drop_{name}({fat}* v);");
-                self.deep_protos(&name, &fat, false, "static");
-                let _ = writeln!(self.glue, "static inline {fat} sg_move_{name}({fat}* v) {{ {fat} out = *v; v->at = NULL; return out; }}");
-                let _ = writeln!(
-                    self.glue,
-                    "static void sg_dropd_{name}({fat}* v, int d) {{\n    if (__builtin_expect(d >= SG_DEEP, 0)) {{ sg_deep_run(sg_step_{name}, v, 0); return; }}\n    if (v->at) {{ v->table->drop(v->at, d + 1); {free} }}\n}}"
-                );
-                let _ = writeln!(self.glue, "static inline void sg_drop_{name}({fat}* v) {{ sg_dropd_{name}(v, 0); }}");
-                let _ = writeln!(self.glue, "static sg_deep_next sg_freed_{name}(sg_deep* s, void* p, int64_t i) {{ (void)s; (void)i; {fat}* v = p; {free} return SG_DEEP_DONE; }}");
-                let _ = writeln!(
-                    self.glue,
-                    "static sg_deep_next sg_step_{name}(sg_deep* s, void* p, int64_t i) {{ (void)i; {fat}* v = p; if (!v->at) return SG_DEEP_DONE; sg_deep_push(s, sg_freed_{name}, v, 0); return (sg_deep_next){{ v->table->step, v->at }}; }}"
-                );
+                self.owned_words(&name, &fat);
+            }
+            // What an `Items` keeps under a key: the two words of an `IShape*`, which own a value
+            // on the heap, with a table that holds only how the value is dropped. The address of
+            // the table is what tells the type of the value from every other (`item_table`).
+            Ty::Item => {
+                if !self.made.insert(name.clone()) {
+                    return Ok(());
+                }
+                let _ = writeln!(self.types, "typedef struct sg_T_item sg_T_item;\ntypedef struct {{ void* at; const sg_T_item* table; }} sg_item;");
+                let _ = writeln!(self.late_types, "struct sg_T_item {{ size_t size; size_t align; void (*drop)(void*, int); sg_deep_next (*step)(sg_deep*, void*, int64_t); const char* name; }};");
+                self.owned_words(&name, "sg_item");
             }
             Ty::Ptr(inner) => {
                 if !self.made.insert(name.clone()) {
@@ -5055,6 +5086,8 @@ impl<'a> Emitter<'a> {
                 }
             }
             (Some(base @ (Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Void | Ty::Str | Ty::Formatter | Ty::TemplateText | Ty::Place | Ty::Reader(_) | Ty::Writer | Ty::Source | Ty::Token | Ty::Group | Ty::Listener(_) | Ty::Socket(_) | Ty::CString)), []) => base,
+            // An `Items` is the table it is, values of any types under the keys of a program.
+            (Some(Ty::Items), []) => Ty::Map(Box::new(Ty::Str), Box::new(Ty::Item)),
             (None, []) => match self.full(&ty.name, ty.span) {
                 // An alias is the type it names; the checker has seen that it ends.
                 Some(full) if self.aliases.contains_key(full.as_str()) => self.written(&self.aliases[full.as_str()].ty)?,
@@ -5151,7 +5184,7 @@ impl<'a> Emitter<'a> {
     fn droppable(&self, ty: &Ty) -> bool {
         match ty {
             Ty::Str | Ty::Ptr(_) | Ty::Shared(..) | Ty::Weak(..) | Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Reader(_) | Ty::Writer | Ty::Task(_) | Ty::Source | Ty::Token | Ty::Listener(_) | Ty::Socket(_) | Ty::CString => true,
-            Ty::Channel(_) | Ty::Sender(_) | Ty::Group => true,
+            Ty::Channel(_) | Ty::Sender(_) | Ty::Group | Ty::Item => true,
             Ty::Entry(key, value) => self.droppable(key) || self.droppable(value),
             Ty::Nullable(inner) | Ty::Array(inner, _) => self.droppable(inner),
             Ty::Result(ok, error) => self.droppable(ok) || self.droppable(error),
@@ -5176,12 +5209,15 @@ impl<'a> Emitter<'a> {
     /// dropped as before. What a `Task`, a channel or a `weak` value holds is not looked through.
     fn deep(&self, ty: &Ty) -> bool {
         let ty = unpointed(ty);
-        // The type behind an `IShape*` is not known where it is dropped.
-        if matches!(ty, Ty::Ptr(inner) if matches!(**inner, Ty::Interface(_))) {
+        // The type behind an `IShape*` is not known where it is dropped, nor is the type of
+        // what an `Items` keeps.
+        if matches!(ty, Ty::Ptr(inner) if matches!(**inner, Ty::Interface(_))) || *ty == Ty::Item {
             return true;
         }
         let Some(name) = mangle(ty) else { return false };
-        self.once("deep", &name, || self.droppable(ty) && self.reaches(ty, &name))
+        // What an `Items` keeps may be of any type, this one too: a type that owns an `Items`
+        // counts how deep its drop is.
+        self.once("deep", &name, || self.droppable(ty) && (self.reaches(ty, &name) || self.reaches(ty, "item")))
     }
 
     /// Whether a value of the type `from` owns, at some depth, a value of the type named `name`.
@@ -5384,22 +5420,7 @@ impl<'a> Emitter<'a> {
             let span = decl.name_span;
             let (of, to) = (mangle(&ty).expect("it has a C name"), mangle(&Ty::Interface(interface.clone())).expect("an interface has a C name"));
             let target = self.ctype(&ty, span)?;
-            // What drops a value of the type where it lies: once for the type.
-            if self.made.insert(format!("sg_td_{of}")) {
-                let (deep, drops) = (self.deep(&ty), self.droppable(&ty));
-                let drop = match (deep, drops) {
-                    (true, _) => format!("sg_dropd_{of}(({target}*)p, d);"),
-                    (false, true) => format!("(void)d; sg_drop_{of}(({target}*)p);"),
-                    (false, false) => "(void)p; (void)d;".to_string(),
-                };
-                let step = match (deep, drops) {
-                    (true, _) => format!("return sg_step_{of}(s, p, i);"),
-                    (false, true) => format!("(void)s; (void)i; sg_drop_{of}(({target}*)p); return SG_DEEP_DONE;"),
-                    (false, false) => "(void)s; (void)p; (void)i; return SG_DEEP_DONE;".to_string(),
-                };
-                let _ = writeln!(self.glue_protos, "static void sg_td_{of}(void* p, int d);\nstatic sg_deep_next sg_ts_{of}(sg_deep* s, void* p, int64_t i);");
-                let _ = writeln!(self.glue, "static void sg_td_{of}(void* p, int d) {{ {drop} }}\nstatic sg_deep_next sg_ts_{of}(sg_deep* s, void* p, int64_t i) {{ {step} }}");
-            }
+            self.dropper(&ty, &of, &target);
             let mut entries = String::new();
             for (of_interface, place) in &decl.table {
                 let method: &'a Func = &self.interfaces[of_interface.as_str()].methods[*place];
@@ -5488,7 +5509,80 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(self.glue_protos, "static const sg_T_{to} sg_tab_{of}_{to};");
             let _ = writeln!(self.glue, "static const sg_T_{to} sg_tab_{of}_{to} = {{ sizeof({target}), _Alignof({target}), sg_td_{of}, sg_ts_{of}, {shown}{entries}{under} }};");
         }
+        // The table of each type kept in an `Items`: how a value of it is dropped. Its last
+        // word is what the checker wrote of the type, so no two tables hold the same bytes and
+        // none is folded into another: their addresses tell the types apart.
+        let mut at = 0;
+        while at < self.kept_types.len() {
+            let (told, ty, span) = self.kept_types[at].clone();
+            let of = mangle(&ty).ok_or_else(|| not_yet(span, &format!("a `{ty}` kept in an `Items`")))?;
+            let target = self.ctype(&ty, span)?;
+            self.dropper(&ty, &of, &target);
+            let _ = writeln!(self.glue, "static const sg_T_item sg_tab_item_{at} = {{ sizeof({target}), _Alignof({target}), sg_td_{of}, sg_ts_{of}, {} }};", c_string(&told));
+            at += 1;
+        }
         Ok(())
+    }
+
+    /// Writes, once for a type, what drops a value of it where it lies, for a table that is
+    /// asked to without knowing the type: `sg_td_...` in a drop that counts how deep it is,
+    /// `sg_ts_...` as a step of the list that drops a deep value. `of`: the name of the type in
+    /// the names of its helpers; `target`: its C type.
+    fn dropper(&mut self, ty: &Ty, of: &str, target: &str) {
+        if !self.made.insert(format!("sg_td_{of}")) {
+            return;
+        }
+        let (deep, drops) = (self.deep(ty), self.droppable(ty));
+        let drop = match (deep, drops) {
+            (true, _) => format!("sg_dropd_{of}(({target}*)p, d);"),
+            (false, true) => format!("(void)d; sg_drop_{of}(({target}*)p);"),
+            (false, false) => "(void)p; (void)d;".to_string(),
+        };
+        let step = match (deep, drops) {
+            (true, _) => format!("return sg_step_{of}(s, p, i);"),
+            (false, true) => format!("(void)s; (void)i; sg_drop_{of}(({target}*)p); return SG_DEEP_DONE;"),
+            (false, false) => "(void)s; (void)p; (void)i; return SG_DEEP_DONE;".to_string(),
+        };
+        let _ = writeln!(self.glue_protos, "static void sg_td_{of}(void* p, int d);\nstatic sg_deep_next sg_ts_{of}(sg_deep* s, void* p, int64_t i);");
+        let _ = writeln!(self.glue, "static void sg_td_{of}(void* p, int d) {{ {drop} }}\nstatic sg_deep_next sg_ts_{of}(sg_deep* s, void* p, int64_t i) {{ {step} }}");
+    }
+
+    /// The table of a type whose values an `Items` keeps, by its number (`sg_tab_item_<n>`): one
+    /// static block for each type the code keeps or asks for, written once every body is
+    /// (`interfaces_written`). `told` is what the checker wrote of the type, the same for the
+    /// same type and for no other: a distinct type has a table of its own, apart from that of
+    /// the number it is.
+    fn item_table(&mut self, kept: &Ty, told: &str, span: Span) -> Res<usize> {
+        if let Some(at) = self.kept_types.iter().position(|(known, ..)| known == told) {
+            return Ok(at);
+        }
+        self.need(&Ty::Item, span)?;
+        self.ctype(kept, span)?;
+        let at = self.kept_types.len();
+        self.kept_types.push((told.to_string(), kept.clone(), span));
+        let _ = writeln!(self.glue_protos, "static const sg_T_item sg_tab_item_{at};");
+        Ok(at)
+    }
+
+    /// Writes, once for a type, what `items.set(key, value)` calls: the value goes into a
+    /// block of its own, which lies under the key with the table of its type. What was under
+    /// the key is let go once the new value is there, so that a `dispose` that reads the items
+    /// finds the new one.
+    fn items_set(&mut self, table: &Ty, kept: &Ty, told: &str, span: Span) -> Res<String> {
+        let name = mangle(table).ok_or_else(|| not_yet(span, &format!("the type `{table}`")))?;
+        let at = self.item_table(kept, told, span)?;
+        let helper = format!("sg_items_set_{at}");
+        let value_c = self.ctype(kept, span)?;
+        if !self.made.insert(helper.clone()) {
+            return Ok(helper);
+        }
+        let _ = writeln!(
+            self.glue,
+            "static void {helper}(sg_{name}* m, sg_str key, {value_c} value) {{\n    {value_c}* held = sg_alloc(sizeof({value_c}), _Alignof({value_c}));\n    if (!held) abort();\n    *held = value;\n    \
+             sg_item kept = {{ held, &sg_tab_item_{at} }};\n    int64_t entry = sg_find_{name}(m, key);\n    if (entry < 0) {{ sg_put_{name}(m, sg_clone(key), kept); return; }}\n    \
+             sg_item old = m->entries[entry].m_value;\n    m->entries[entry].m_value = kept;\n    sg_drop_item(&old);\n}}"
+        );
+        Ok(helper)
     }
 
     /// The C types a method of an interface gives and takes after `this`, as the interface
@@ -6876,8 +6970,6 @@ impl<'a> Emitter<'a> {
         Ok(self.part(arg, &ty, value, before))
     }
 
-    /// Writes, once, the helpers of a table that give a `V?` (`get` and `remove` of a map) and
-    /// the one that needs a copy of the key (`getOrAdd`).
     /// The operations of sets, each changing the first (choice 3577):
     /// `static void sg_<what>_<set>(sg_<set>* a, const sg_<set>* b)`. `unionWith` puts in a copy
     /// of each item of `b` that `a` does not have; `intersectWith` goes over `a` from its last
@@ -6909,14 +7001,41 @@ impl<'a> Emitter<'a> {
         Ok(helper)
     }
 
+    /// Writes, once, the helpers of a table that give a `V?` (`get` and `remove` of a map) and
+    /// the one that needs a copy of the key (`getOrAdd`).
     fn table_helper(&mut self, table: &Ty, what: &str, span: Span) -> Res<String> {
+        self.entry_helper(table, what, None, span)
+    }
+
+    /// The same for an `Items` (`kept`: the type asked for and what the checker wrote of it):
+    /// `get<T>` and `take<T>` give what a map of `T` gives, the value lying in a block of its
+    /// own under the key, and nothing when what is there is of another type, which the table
+    /// beside the block tells. `take` frees the block once the value is out of it.
+    fn entry_helper(&mut self, table: &Ty, what: &str, kept: Option<(&Ty, &str)>, span: Span) -> Res<String> {
         let Ty::Map(key, value) = table else { return Err(not_yet(span, &format!("`{what}` on a `{table}`"))) };
         let name = mangle(table).ok_or_else(|| not_yet(span, &format!("the type `{table}`")))?;
-        let helper = format!("sg_{what}_{name}");
+        let asked = match kept {
+            Some((kept, told)) => Some((Box::new(kept.clone()), self.item_table(kept, told, span)?)),
+            None => None,
+        };
+        let (value, helper) = match &asked {
+            Some((kept, at)) => (kept, format!("sg_items_{what}_{at}")),
+            None => (value, format!("sg_{what}_{name}")),
+        };
         let (key_c, value_c) = (self.ctype(key, span)?, self.ctype(value, span)?);
         if !self.made.insert(helper.clone()) {
             return Ok(helper);
         }
+        // Where the value lies, when nothing is given, and what frees the room of a value
+        // that was moved out.
+        let (place, missing, freed) = match &asked {
+            Some((_, at)) => (
+                format!("(*({value_c}*)m->entries[entry].m_value.at)"),
+                format!("entry < 0 || m->entries[entry].m_value.table != &sg_tab_item_{at}"),
+                format!("sg_free_as(m->entries[entry].m_value.at, {value_c}); "),
+            ),
+            None => ("m->entries[entry].m_value".to_string(), "entry < 0".to_string(), String::new()),
+        };
         let given = match &**key {
             Ty::Int(_) | Ty::Bool | Ty::Char => key_c.clone(),
             Ty::Str => "sg_str".to_string(),
@@ -6962,16 +7081,16 @@ impl<'a> Emitter<'a> {
             let drop_key = if self.droppable(key) { self.drop_of(key, "gone") } else { String::new() };
             let _ = match what {
                 "get" => {
-                    let at = if lent { self.lend("&m->entries[entry].m_value", value, span)? } else { "m->entries[entry].m_value".to_string() };
+                    let at = if lent { self.lend(&format!("&{place}"), value, span)? } else { place.clone() };
                     writeln!(
                         self.glue,
-                        "static inline {gives} {helper}(const sg_{name}* m, {given} key) {{ int64_t entry = sg_find_{name}(m, key); if (entry < 0) return {none}; return {at}; }}"
+                        "static inline {gives} {helper}(const sg_{name}* m, {given} key) {{ int64_t entry = sg_find_{name}(m, key); if ({missing}) return {none}; return {at}; }}"
                     )
                 }
                 _ => writeln!(
                     self.glue,
-                    "static inline {gives} {helper}(sg_{name}* m, {given} key) {{ int64_t entry = sg_find_{name}(m, key); if (entry < 0) return {none}; \
-                     {gives} out = m->entries[entry].m_value; {key_c} gone = m->entries[entry].m_key; sg_take_{name}(m, entry); {drop_key} (void)gone; return out; }}"
+                    "static inline {gives} {helper}(sg_{name}* m, {given} key) {{ int64_t entry = sg_find_{name}(m, key); if ({missing}) return {none}; \
+                     {gives} out = {place}; {key_c} gone = m->entries[entry].m_key; {freed}sg_take_{name}(m, entry); {drop_key} (void)gone; return out; }}"
                 ),
             };
             return Ok(helper);
@@ -6982,8 +7101,8 @@ impl<'a> Emitter<'a> {
         }
         let option_c = self.ctype(&option, span)?;
         let (some, none) = match is_option(&option) {
-            true => (format!("({option_c}){{ true, m->entries[entry].m_value }}"), format!("({option_c}){{ false }}")),
-            false => ("m->entries[entry].m_value".to_string(), "NULL".to_string()),
+            true => (format!("({option_c}){{ true, {place} }}"), format!("({option_c}){{ false }}")),
+            false => (place.clone(), "NULL".to_string()),
         };
         // The key is freed once the entry is out: taking it out reads the key.
         let drop_key = if self.droppable(key) { self.drop_of(key, "gone") } else { String::new() };
@@ -6992,21 +7111,21 @@ impl<'a> Emitter<'a> {
             // A look at the value where it is: a pointer to it, or none.
             "get" if is_option(&option) => {
                 let lent_c = self.ctype(&Ty::Read(Box::new(option.clone())), span)?;
-                let at = if **value == Ty::Str { "sg_view(&m->entries[entry].m_value)" } else { "&m->entries[entry].m_value" };
+                let at = if **value == Ty::Str { format!("sg_view(&{place})") } else { format!("&{place}") };
                 writeln!(
                     self.glue,
-                    "static inline {lent_c} {helper}(const sg_{name}* m, {given} key) {{ int64_t entry = sg_find_{name}(m, key); if (entry < 0) return {}; return {at}; }}",
+                    "static inline {lent_c} {helper}(const sg_{name}* m, {given} key) {{ int64_t entry = sg_find_{name}(m, key); if ({missing}) return {}; return {at}; }}",
                     self.lent_none(&option)
                 )
             }
             "get" => writeln!(
                 self.glue,
-                "static inline {option_c} {helper}(const sg_{name}* m, {given} key) {{ int64_t entry = sg_find_{name}(m, key); if (entry < 0) return {none}; return {some}; }}"
+                "static inline {option_c} {helper}(const sg_{name}* m, {given} key) {{ int64_t entry = sg_find_{name}(m, key); if ({missing}) return {none}; return {some}; }}"
             ),
             _ => writeln!(
                 self.glue,
-                "static inline {option_c} {helper}(sg_{name}* m, {given} key) {{ int64_t entry = sg_find_{name}(m, key); if (entry < 0) return {none}; \
-                 {option_c} out = {some}; {key_c} gone = m->entries[entry].m_key; sg_take_{name}(m, entry); {drop_key} (void)gone; return out; }}"
+                "static inline {option_c} {helper}(sg_{name}* m, {given} key) {{ int64_t entry = sg_find_{name}(m, key); if ({missing}) return {none}; \
+                 {option_c} out = {some}; {key_c} gone = m->entries[entry].m_key; {freed}sg_take_{name}(m, entry); {drop_key} (void)gone; return out; }}"
             ),
         };
         Ok(helper)
@@ -12258,6 +12377,9 @@ impl<'a> Emitter<'a> {
             ExprKind::Method { recv, name, args, callee, .. } => {
                 let own = match callee {
                     Callee::Method { this: This::Ref, .. } | Callee::Take | Callee::Replace => Effect::Changes,
+                    // What an `Items` lends is read where it lies; `set` and `take` change it.
+                    Callee::Items(ItemsCall::Get, ..) => Effect::Reads,
+                    Callee::Items(..) => Effect::Changes,
                     // The built-in methods of numbers and text compute a value and nothing else.
                     // A list is only read by these.
                     Callee::Plain if list_behind(&recv.ty).is_some() && matches!(name.as_str(), "length" | "get" | "indexOf" | "contains" | "binarySearch" | "lowerBound" | "upperBound" | "isEmpty" | "first" | "last") => Effect::Reads,
@@ -17126,6 +17248,8 @@ impl<'a> Emitter<'a> {
                     self.made.insert("tasks".to_string());
                     Ok("sg_cancel_new()".to_string())
                 }
+                // `Items()`: the table it is, with nothing under a key.
+                Callee::Items(..) => Ok(format!("({}){{ 0 }}", self.ctype(&expr.ty, expr.span)?)),
                 Callee::Group(GroupCall::New(limited), _) => {
                     self.made.insert("tasks".to_string());
                     let limit = match limited {
@@ -17403,6 +17527,49 @@ impl<'a> Emitter<'a> {
                         self.sigs.insert("sg_join_list".to_string(), vec![text, Ty::Read(Box::new(Ty::List(Box::new(Ty::Str))))]);
                     }
                     self.call("sg_join_list".to_string(), None, args, false, &expr.ty)
+                }
+                // The methods of an `Items` that name a type: the items, the key and, for
+                // `set`, the value, in order, then the helper of the type (`items_set`,
+                // `entry_helper`).
+                Callee::Items(call, kept, told) => {
+                    let Some((table, _)) = table_behind(&recv.ty) else { return Err(not_yet(expr.span, &format!("`{name}` on a `{}`", recv.ty))) };
+                    self.ctype(table, expr.span)?;
+                    let before = self.mark();
+                    let address = self.list_address(recv)?;
+                    let receiver = self.part(recv, &Ty::Read(Box::new(table.clone())), address, before);
+                    // Items in a `shared checked` value that the method changes: lent to read
+                    // while the key and the value are computed, then to change (`reserved`).
+                    let reserved = self.reserving.take();
+                    let mut parts = vec![receiver, self.key_part(table, &args[0])?];
+                    if *call == ItemsCall::Set {
+                        let before = self.mark();
+                        let written = self.value_as(&args[1], kept)?;
+                        parts.push(self.part(&args[1], kept, written, before));
+                    }
+                    let (values, names) = self.in_order(parts)?;
+                    match call {
+                        // A look at a value that may not be there; see `get` of a map.
+                        ItemsCall::Get => {
+                            let helper = self.entry_helper(table, "get", Some((kept, told)), expr.span)?;
+                            let called = sequence(&names, format!("{helper}({})", values.join(", ")));
+                            let option = or_null(kept);
+                            if got_as_it_is(&option) {
+                                return Ok(called);
+                            }
+                            let (ctype, temp) = (self.ctype(&option, expr.span)?, self.temp());
+                            self.pre.push(format!("{ctype} {temp} = {called};"));
+                            Ok(format!("(&{temp})"))
+                        }
+                        ItemsCall::Set => {
+                            let helper = self.items_set(table, kept, told, expr.span)?;
+                            Ok(sequence(&names, self.reserved(reserved, &helper, values)))
+                        }
+                        ItemsCall::Take => {
+                            let helper = self.entry_helper(table, "take", Some((kept, told)), expr.span)?;
+                            Ok(sequence(&names, self.reserved(reserved, &helper, values)))
+                        }
+                        ItemsCall::New => unreachable!("`Items()` is a call, not a method"),
+                    }
                 }
                 Callee::Plain if table_behind(&recv.ty).is_some() => {
                     let (table, _) = table_behind(&recv.ty).expect("just tested");

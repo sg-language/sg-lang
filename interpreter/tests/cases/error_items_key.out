@@ -1,0 +1,4 @@
+error: expected `read string`, found `int`
+  --> error_items_key.sg:4:15
+ 4 |     items.set(3, 1)
+   |               ^

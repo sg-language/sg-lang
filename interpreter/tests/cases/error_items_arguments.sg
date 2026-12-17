@@ -1,0 +1,4 @@
+// `Items()` takes nothing: an `Items` starts with nothing in it.
+void main() {
+    var items = Items(3)
+}

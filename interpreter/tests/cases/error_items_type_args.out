@@ -1,0 +1,5 @@
+error: `Items` is not a type written with types between `<` and `>`
+  those of the language are `Result<T, E>`, `List<T>`, `HashMap<K, V>`, `HashSet<T>`, `Func<A, R>`, `Task<R>`, `Channel<T>` and `Sender<T>`; a struct of the program is, when it has type parameters: `struct Stack<T>`
+  --> error_items_type_args.sg:3:17
+ 3 |     var items = Items<int>()
+   |                 ^^^^^^^^^^

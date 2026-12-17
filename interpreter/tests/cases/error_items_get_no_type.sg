@@ -1,0 +1,6 @@
+// `get` of an `Items` is told the type it asks for: nothing else says what is under the key.
+void main() {
+    var items = Items()
+    items.set("n", 1)
+    var n = items.get("n")
+}

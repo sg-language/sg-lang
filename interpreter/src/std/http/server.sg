@@ -625,6 +625,10 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
             }
             go = await c.ended(done)
         }
+        // What the request kept is the request's: the next one of the connection finds none of it.
+        if !ctx.items.isEmpty() {
+            ctx.items.clear()
+        }
         if gone.isCancelled() {
             httpCountAborted(share core, ref ctx)
         }
@@ -933,6 +937,12 @@ public struct HttpContext {
     // The trace of the request, W3C's: the client's `traceparent` when it reads, else a new one
     // (choices 3643 and 3650).
     public TraceId traceId
+    // What the parts of a program that serve one request hand to each other, each under a key
+    // (choices 3718 and 3725), as ASP.NET Core's `HttpContext.Items`: a link of the chain keeps a
+    // value, `ctx.items.set("tenant", tenant)`, and what runs after it reads it by the key and its
+    // type, `ctx.items.get<Tenant>("tenant")`. Empty when a request comes; what is left when the
+    // request has been served is let go then, in the order it was kept.
+    public Items items
 
     // Cuts the connection on purpose, for a client that sends what the program will not read on
     // (choice 3595): `aborted` is cancelled, nothing more is read or sent, and the request is not

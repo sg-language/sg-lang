@@ -1,0 +1,13 @@
+// A look at a value does not outlive the items it lies in.
+struct Tenant {
+    string name
+}
+
+read Tenant? lost() {
+    var items = Items()
+    items.set("tenant", Tenant { name = "a" })
+    return items.get<Tenant>("tenant")
+}
+
+void main() {
+}

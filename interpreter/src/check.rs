@@ -1332,6 +1332,8 @@ fn closed_in(ty: &Ty, names: &Names) -> Option<String> {
         | Ty::Reader(_)
         | Ty::Writer
         | Ty::Group
+        | Ty::Items
+        | Ty::Item
         | Ty::Source
         | Ty::Token
         | Ty::Listener(_)
@@ -1372,6 +1374,7 @@ pub fn language_type(ty: &Ty) -> Option<String> {
         Ty::Writer => "StreamWriter",
         Ty::Task(_) => "Task",
         Ty::Group => "TaskGroup",
+        Ty::Items => "Items",
         Ty::Channel(_) => "Channel",
         Ty::Sender(_) => "Sender",
         Ty::Atomic(_) => "atomic",
@@ -1597,7 +1600,7 @@ fn gives_only(name: &str, callee: &Callee) -> bool {
         Callee::Cancel(call) => *call != CancelCall::Cancel && *call != CancelCall::Check,
         Callee::Net(NetCall::Port | NetCall::Reader) => true,
         Callee::Plain => !matches!(name, "removeLast" | "removeAt" | "add" | "remove" | "getOrAdd" | "next" | "makeUnique"),
-        Callee::Clone(_) => true,
+        Callee::Clone(_) | Callee::Items(ItemsCall::New | ItemsCall::Get, ..) => true,
         _ => false,
     }
 }
@@ -6971,7 +6974,7 @@ impl Zeros<'_> {
         let none = |what: Option<String>| Some(NoZero { ty: ty.clone(), what, through: Vec::new() });
         let named = |what: &str| none(Some(what.to_string()));
         match ty {
-            Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Nullable(_) | Ty::Raw(_) | Ty::CFunc(..) | Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Vector(..) => None,
+            Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Nullable(_) | Ty::Raw(_) | Ty::CFunc(..) | Ty::List(_) | Ty::Map(..) | Ty::Set(_) | Ty::Items | Ty::Vector(..) => None,
             // What it holds starts at its zero (3166); every item of an array does (3167), and
             // every item of a tuple.
             Ty::Atomic(inner) | Ty::Array(inner, _) => self.no_zero(inner, seen),
@@ -7020,7 +7023,7 @@ impl Zeros<'_> {
             Ty::Param(..) => named("a type parameter"),
             Ty::Interface(_) | Ty::Func(..) | Ty::Ptr(_) | Ty::Shared(..) | Ty::Weak(..) | Ty::Locked(_) | Ty::Task(_) | Ty::Group | Ty::Channel(_) | Ty::Sender(_) | Ty::Source | Ty::Token => none(None),
             Ty::Listener(_) | Ty::Socket(_) | Ty::Reader(_) | Ty::Writer | Ty::CString | Ty::Char | Ty::Read(_) | Ty::Ref(_) | Ty::Slice(_) | Ty::TextIter(_) => none(None),
-            Ty::Fmt | Ty::Void | Ty::Never | Ty::Null | Ty::Entry(..) | Ty::Formatter | Ty::TemplateText | Ty::Place => none(None),
+            Ty::Fmt | Ty::Void | Ty::Never | Ty::Null | Ty::Entry(..) | Ty::Formatter | Ty::TemplateText | Ty::Place | Ty::Item => none(None),
         }
     }
 }
@@ -8045,7 +8048,7 @@ fn stays(ty: &Ty, structs: &Structs, enums: &Enums, names: &Names, seen: &mut Ve
 fn stays_in(ty: &Ty, structs: &Structs, enums: &Enums, names: &Names, seen: &mut Vec<(String, bool)>, promised: bool) -> Option<(Ty, String)> {
     let stays = |ty: &Ty, seen: &mut Vec<(String, bool)>| stays_in(ty, structs, enums, names, seen, promised);
     match ty {
-        Ty::Read(_) | Ty::Ref(_) | Ty::Slice(_) | Ty::TextIter(_) | Ty::Reader(true) | Ty::Entry(..) | Ty::Formatter | Ty::Task(_) | Ty::Group => Some((ty.clone(), String::new())),
+        Ty::Read(_) | Ty::Ref(_) | Ty::Slice(_) | Ty::TextIter(_) | Ty::Reader(true) | Ty::Entry(..) | Ty::Formatter | Ty::Task(_) | Ty::Group | Ty::Items => Some((ty.clone(), String::new())),
         // What a type parameter is, each call says: it goes to another task where its `where`
         // asks for `ISendable` (choice 2816).
         Ty::Param(_, bounds) if bounds.has("ISendable") => None,
@@ -8112,6 +8115,7 @@ fn why_it_stays(part: &Ty, names: &Names) -> String {
         Ty::Weak(..) => format!("a `{part}` is checked within one task; a look at one that several tasks change is `weak locked`"),
         Ty::Task(_) => "a task is waited for by the task that started it, and by no other".to_string(),
         Ty::Group => "a group of tasks is waited for by the task that made it, and by no other".to_string(),
+        Ty::Items => "an `Items` keeps values of any types, and what stays in its task may be among them".to_string(),
         Ty::Raw(_) => "the checker does not follow a raw pointer, and two tasks could reach what it points at at once; a struct that keeps what it reaches safe for several tasks says so with `: unsafe ISendable`".to_string(),
         Ty::Reader(true) => "this `StreamReader` reads a connection it borrows, and the task could outlive the connection".to_string(),
         Ty::Param(..) => format!("what `{part}` is, each call says, and its `where` does not ask that it may go to another task: `where {part} : ISendable`"),
@@ -10684,6 +10688,13 @@ fn nullable_of(ty: Ty) -> Ty {
     }
 }
 
+/// What tells the type of a value an `Items` keeps from every other type (choice 3721): the
+/// type as the checker has it, a distinct type by its name, without the names of the items of
+/// a tuple, which two types that hold the same values differ by.
+fn items_type(kept: &Ty) -> String {
+    format!("{:?}", kept.unlabeled())
+}
+
 /// What a method gives as a look at an item that may not be there, `get` and `find`: a `read
 /// T?`; of an item that can be `null` already, a look at the value in it, `read T?` for a
 /// `T?`, and a raw pointer or a `CFunc` itself, copied as it is (choice 3179).
@@ -11825,6 +11836,7 @@ impl<'a> Checker<'a> {
                 self.methods_of(owner).get(name).and_then(|sig| sig.this)
             }
             Ty::List(_) | Ty::Map(..) | Ty::Set(_) => Some(if crate::opening::changes(name) { This::Ref } else { This::Read }),
+            Ty::Items => Some(if matches!(name, "set" | "take" | "clear") { This::Ref } else { This::Read }),
             _ => None,
         }
     }
@@ -12449,6 +12461,15 @@ impl<'a> Checker<'a> {
                 // `slot.take()` and `slot.replace(v)` give what was in the place.
                 if matches!(callee, Callee::Take | Callee::Replace) {
                     return self.loans_of(recv, mutable);
+                }
+                // What `get` of an `Items` gives a look at lies in the items, which are lent as
+                // long as it is used. What `take` gives is no longer there, and what an `Items`
+                // keeps borrows nothing.
+                if let Callee::Items(call, ..) = callee {
+                    return match call {
+                        ItemsCall::Get => self.lent_by(recv, false, mutable),
+                        _ => Vec::new(),
+                    };
                 }
                 // `Memory.view(p, n)` looks through the variable that holds `p`, and
                 // `Memory.viewRef(p, n)` writes through it.
@@ -22740,6 +22761,12 @@ impl<'a> Checker<'a> {
                 *callee = Callee::Cancel(CancelCall::New);
                 Ok(Ty::Source)
             }
+            // `Items()`: values of any types under the keys a program gives, none yet (3719).
+            "Items" if builtin => {
+                arity(0).map_err(|diag| diag.hint("an `Items` starts with nothing in it: `var items = Items()`, then `items.set(key, value)`"))?;
+                *callee = Callee::Items(ItemsCall::New, Ty::Void, String::new());
+                Ok(Ty::Items)
+            }
             // `TaskGroup()`, `TaskGroup(limit)`: a group of tasks that lets go of each as it
             // ends (1716); `whenRoom` waits while `limit` of them run (1719).
             "TaskGroup" if builtin => {
@@ -27120,6 +27147,8 @@ impl<'a> Checker<'a> {
             }
         }
         match name {
+            // `items.take<T>(key)` is the `take` of an `Items`, with its key (choice 3719).
+            "take" if matches!(peel(&recv_ty), Ty::Items) => {}
             "take" => return self.take(recv, &recv_ty, writable, is_place, args, callee, span),
             "replace" => return self.replace(recv, &recv_ty, writable, is_place, args, callee, span),
             _ => {}
@@ -27143,6 +27172,9 @@ impl<'a> Checker<'a> {
                 return Err(Diag::error(recv.span, "this list of tasks has no name, so its tasks could not be waited for after this call")
                     .hint("keep it in a variable: `var tasks = ...`"));
             }
+        }
+        if matches!(target, Ty::Items) {
+            return self.items_method(recv, writable, name, name_span, args, callee, span);
         }
         if matches!(target, Ty::List(_) | Ty::Map(..) | Ty::Set(_)) {
             return self.collection_method(recv, target, target, writable, name, name_span, args, span);
@@ -27953,6 +27985,108 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The methods of an `Items` (choices 3719 to 3723): `set(key, value)` keeps a value of any
+    /// type under a key, `get<T>(key)` lends what is under it and `take<T>(key)` moves it out,
+    /// each `null` when nothing is there or what is there is of another type. `length`,
+    /// `isEmpty` and `clear` are those of every collection.
+    #[allow(clippy::too_many_arguments)]
+    fn items_method(&mut self, recv: &Expr, writable: bool, name: &str, name_span: Span, args: &mut [Expr], callee: &mut Callee, span: Span) -> Res<Ty> {
+        let arity = |count: usize| takes(name, count, args.len(), span);
+        let types = match &*callee {
+            Callee::Typed(types) => types.clone(),
+            _ => Vec::new(),
+        };
+        // The type written between `<` and `>`: the one a `get` or a `take` asks for, and the one
+        // a `set` keeps its value as when it is written.
+        let written = match types.as_slice() {
+            [] => None,
+            [one] => Some(resolve_type(one, self.names, false)?),
+            [_, second, ..] => {
+                return Err(Diag::error(second.span, format!("`{name}` of an `Items` takes one type, {} written", types.len())).note("what lies under a key is one value, of one type"));
+            }
+        };
+        match name {
+            "set" | "take" | "clear" => {
+                if writable {
+                    self.not_locked(recv, Access::Write)?;
+                } else {
+                    if let Some(diag) = self.readonly(recv) {
+                        return Err(diag.note(format!("`{name}` changes the items")));
+                    }
+                    let diag = Diag::error(recv.span, format!("`{name}` changes the items, but they are reached through a `read` borrow"));
+                    return Err(self.read_only(recv, diag.hint("take the value as `ref` instead of `read`")));
+                }
+            }
+            "get" | "length" | "isEmpty" => {}
+            _ => {
+                let diag = Diag::error(name_span, format!("an `Items` has no method `{name}`"));
+                let known = ["set", "get", "take", "length", "isEmpty", "clear"];
+                let diag = match name {
+                    "add" | "put" | "insert" | "Add" | "TryAdd" => diag.hint("`set(key, value)` keeps a value under a key, in the place of what was there"),
+                    "remove" | "Remove" | "delete" | "pop" => diag.hint("`take<T>(key)` moves out what is under a key: `_ = items.take<T>(key)` lets it go"),
+                    "contains" | "containsKey" | "ContainsKey" | "has" => diag.hint("`get<T>(key) is not null` says whether a `T` is under the key"),
+                    "getRef" | "getOrAdd" => diag.note("what an `Items` lends is read: a value is changed by `take<T>(key)`, the change, and `set(key, value)`"),
+                    "clone" => diag.note("an `Items` has one owner: what it keeps is of any type, and not every type is copied"),
+                    _ => match nearest(name, known.iter().copied()) {
+                        Some(close) => diag.meant(close),
+                        None => diag,
+                    },
+                };
+                return Err(diag.note("its methods: `set`, `get`, `take`, `length`, `isEmpty`, `clear`"));
+            }
+        }
+        if matches!(name, "length" | "isEmpty" | "clear") {
+            return self.collection_method(recv, &Ty::Items, &Ty::Items, writable, name, name_span, args, span);
+        }
+        if name == "set" {
+            arity(2)?;
+            self.arg(&mut args[0], &self.table_key_param(&Ty::Str))?;
+            let kept = match written {
+                Some(kept) => {
+                    self.arg(&mut args[1], &kept)?;
+                    kept
+                }
+                None => {
+                    let found = self.arg_found(&mut args[1], &Ty::Void, None)?;
+                    let kept = found.strip_borrow().clone();
+                    self.arg_fits(&mut args[1], found, &kept)?;
+                    kept
+                }
+            };
+            self.kept_in_items(&kept, args[1].span, name)?;
+            *callee = Callee::Items(ItemsCall::Set, kept.clone(), items_type(&kept));
+            return Ok(Ty::Void);
+        }
+        arity(1)?;
+        let Some(kept) = written else {
+            let text = &self.src[recv.span.start..recv.span.end];
+            return Err(Diag::error(name_span, format!("`{name}` of an `Items` reads a value of one type, and none is written"))
+                .note("an `Items` keeps values of any types: what is under a key is given when it is of the type asked for, and `null` is given otherwise")
+                .hint(format!("write the type between `<` and `>`: `{text}.{name}<Tenant>(key)`")));
+        };
+        self.kept_in_items(&kept, types[0].span, name)?;
+        self.arg(&mut args[0], &self.table_key_param(&Ty::Str))?;
+        let call = if name == "get" { ItemsCall::Get } else { ItemsCall::Take };
+        *callee = Callee::Items(call, kept.clone(), items_type(&kept));
+        Ok(match (name, kept.is_null_already()) {
+            ("get", _) => lent_or_null(&kept),
+            (_, true) => kept,
+            (_, false) => Ty::Nullable(Box::new(kept)),
+        })
+    }
+
+    /// Whether a value of the type `kept` is one an `Items` keeps: one that owns what it
+    /// holds, since what is kept outlives the call that set it.
+    fn kept_in_items(&self, kept: &Ty, at: Span, name: &str) -> Res<()> {
+        let refused = |what: &str| Diag::error(at, format!("a value of `{kept}` is not kept in an `Items`: {what}"));
+        match kept {
+            Ty::Void | Ty::Never | Ty::Null => Err(refused("it is not a value").note(format!("`{name}` is given the value to keep, or the type of one that was kept"))),
+            Ty::Fmt => Err(refused("`$\"...\"` is not a `string` yet").hint("`.toString()` makes the text it writes")),
+            _ if kept.is_borrow() || self.holds(kept) => Err(refused("it borrows, and what is kept outlives what it borrows from").hint("keep a value that owns what it holds: a copy (`.clone()`), or the value itself moved in")),
+            _ => Ok(()),
+        }
+    }
+
     /// A method of the built-in `List<T>` or `HashMap<K, V>`.
     #[allow(clippy::too_many_arguments)]
     fn collection_method(
@@ -27970,6 +28104,7 @@ impl<'a> Checker<'a> {
         let what = match shown {
             Ty::List(_) => "list",
             Ty::Map(..) => "map",
+            Ty::Items => "items",
             Ty::Array(..) => "array",
             Ty::Slice(_) => "slice",
             _ => "set",
@@ -29743,7 +29878,7 @@ fn counted_size(ty: &Ty, structs: &Structs, enums: &Enums) -> (usize, usize) {
         Ty::Float(FloatTy::Double) => (8, 8),
         Ty::Bool => (1, 1),
         Ty::Str | Ty::List(_) => (24, 8),
-        Ty::Map(..) | Ty::Set(_) => (56, 8),
+        Ty::Map(..) | Ty::Set(_) | Ty::Items => (56, 8),
         Ty::Interface(_) | Ty::Slice(_) => (16, 8),
         // A `T*?` is the pointer, which is null when it holds nothing; any other `T?` says
         // whether it holds a value before the value.

@@ -1,0 +1,5 @@
+// One value lies under a key: `get` asks for one type.
+void main() {
+    var items = Items()
+    var n = items.get<int, long>("n")
+}

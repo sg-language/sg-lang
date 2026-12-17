@@ -1,0 +1,5 @@
+error: `Items` takes 0 arguments, 1 given
+  --> error_items_arguments.sg:3:17
+ 3 |     var items = Items(3)
+   |                 ^^^^^^^^
+  hint: an `Items` starts with nothing in it: `var items = Items()`, then `items.set(key, value)`

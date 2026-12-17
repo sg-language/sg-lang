@@ -1,0 +1,4 @@
+// An `Items` is not compared, so it is not the key of a map.
+void main() {
+    var map = HashMap<Items, int>()
+}

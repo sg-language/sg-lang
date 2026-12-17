@@ -1,0 +1,5 @@
+// `length` asks for no type.
+void main() {
+    var items = Items()
+    var n = items.length<int>()
+}

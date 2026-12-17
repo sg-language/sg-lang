@@ -1,0 +1,4 @@
+error: expected `long`, found `string`
+  --> error_items_set_type.sg:4:26
+ 4 |     items.set<long>("n", "text")
+   |                          ^^^^^^

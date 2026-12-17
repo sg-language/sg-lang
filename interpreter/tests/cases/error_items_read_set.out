@@ -1,0 +1,5 @@
+error: `set` changes the items, but they are reached through a `read` borrow
+  --> error_items_read_set.sg:3:5
+ 3 |     items.set("n", 1)
+   |     ^^^^^
+  hint: take the value as `ref` instead of `read`

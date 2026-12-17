@@ -613,6 +613,10 @@ impl Opener<'_> {
                     Callee::Net(NetCall::Accept | NetCall::Port | NetCall::Send | NetCall::SendPieces | NetCall::Reader) | Callee::NetAsync(NetCall::Accept | NetCall::Send | NetCall::SendPieces) => (Use::Lend, true),
                     // A channel keeps its items safe for several tasks: its ends are only read.
                     Callee::Chan(..) | Callee::ChanAsync(..) => (Use::Lend, true),
+                    // An `Items`: `get` reads it; `set` and `take` change it once the key and
+                    // the value are computed.
+                    Callee::Items(ItemsCall::Get, ..) => (Use::Lend, true),
+                    Callee::Items(..) => (Use::Reserve, true),
                     _ => (Use::Value, false),
                 };
                 let first = self.borrowed.len();

@@ -1,0 +1,5 @@
+// The type written on `set` is the type the value is kept as.
+void main() {
+    var items = Items()
+    items.set<long>("n", "text")
+}
