@@ -23,7 +23,11 @@ The types are seen from every file of a program, with no `require` line and no `
   in the background: `IBackgroundService`, `host.addBackground(name, work)`, `AppLifetime` (`stop()`,
   `startedAsync`) and `AppHost.runAsync`, the program with no server. The steps of a run are methods of the host
   that are not public, which a module of `std` that runs a program on the host calls in this order:
-  `checkWorks`, `startWorks(group)`, `serve`, `stoppedAsync(signals)`, `endWorksAsync(ms)`, `outcome`. Each work
+  `checkWorks`, `startWorks(group)`, `serve`, `stoppedAsync(signals)`, `endWorksAsync(ms)`, `outcome`.
+  `HttpApp.runAsync` calls the same steps around its server: it binds the listeners before `startWorks`, gives
+  the server the token of `stopping()`, and waits for the server between `stoppedAsync` and `endWorksAsync`,
+  which it gives what the server left of the time. `checkTime` and `millisecondsOf` are the check and the
+  count of a time of the section `server`, for the host's own setting and the server's. Each work
   is a task of a `TaskGroup` the runner holds, under a guard whose `dispose` counts it ended, so a panic that
   unwinds the task is seen: it is written in the log and stops the program, as an error given back does. The
   wait of `startedAsync` for the start or its token is two tasks that each hold one token, the first to end
