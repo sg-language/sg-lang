@@ -9,7 +9,11 @@
    127.0.0.1 the system has just given. The stand starts it, waits for it to listen, warms it up,
    counts its open descriptors (the base), and runs the scenario --rounds times. After each round
    the server must still run, answer a plain client within --sanity milliseconds, and be back to
-   the base of descriptors within five seconds. The first round warms the server up: with --rounds
+   the base of descriptors within five seconds. A plain client not answered in time tells when it
+   connected and when its first byte came, and what was seen meanwhile: the processor the server
+   had and, on Linux, how long it waited for one, its state, threads and descriptors (one more
+   than the clients it holds once it took the plain client), the stand's own processor and turns,
+   and the machine's load. The first round warms the server up: with --rounds
    3 or more, the memory the server holds idle after the last round must be within 10% and 2 MB of
    what it held after the second (choices 1762, 1763: what a C library keeps after the first rounds
    is let be, memory that stays behind after each round, as 100 bytes a connection do, is not; the
@@ -169,6 +173,17 @@ static void usage(const char* why) {
 static int failures;
 static void report(const char* fmt, ...) {
     failures++;
+    if (failures > 20) return;
+    va_list ap;
+    va_start(ap, fmt);
+    fprintf(stderr, "stand: %s: ", phase);
+    vfprintf(stderr, fmt, ap);
+    fputc('\n', stderr);
+    va_end(ap);
+}
+
+/* A line told beside a failure, not counted as one. */
+static void tell(const char* fmt, ...) {
     if (failures > 20) return;
     va_list ap;
     va_start(ap, fmt);
@@ -359,6 +374,33 @@ static int64_t cpu_ns(void) {
     if (!p || sscanf(p + 2, "%*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %lu %lu", &user, &sys) != 2) return -1;
     return (int64_t)(user + sys) * (1000000000 / sysconf(_SC_CLK_TCK));
 }
+
+/* The time the threads of a process waited for a processor while they could run (-1: unknown). */
+static int64_t waited_ns_of(int pid) {
+    char path[64];
+    snprintf(path, sizeof path, "/proc/%d/schedstat", pid);
+    FILE* f = fopen(path, "r");
+    if (!f) return -1;
+    unsigned long long ran = 0, waited = 0;
+    int got = fscanf(f, "%llu %llu", &ran, &waited);
+    fclose(f);
+    return got == 2 ? (int64_t)waited : -1;
+}
+
+/* The state of the server (R runs, S sleeps, ...) and its threads. */
+static void state_of_server(char* state, int* threads) {
+    char path[64], text[1024];
+    *state = '?';
+    *threads = -1;
+    snprintf(path, sizeof path, "/proc/%d/stat", (int)server);
+    FILE* f = fopen(path, "r");
+    if (!f) return;
+    size_t n = fread(text, 1, sizeof text - 1, f);
+    fclose(f);
+    text[n] = 0;
+    char* p = strrchr(text, ')');
+    if (p) sscanf(p + 2, "%c %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %*s %d", state, threads);
+}
 #else
 static int count_fds(void) {
     int size = proc_pidinfo(server, PROC_PIDLISTFDS, 0, NULL, 0);
@@ -387,7 +429,22 @@ static int64_t cpu_ns(void) {
     if (tb.denom == 0) mach_timebase_info(&tb);
     return (int64_t)((ri.ri_user_time + ri.ri_system_time) * tb.numer / tb.denom);
 }
+static int64_t waited_ns_of(int pid) {
+    (void)pid;
+    return -1;
+}
+static void state_of_server(char* state, int* threads) {
+    *state = '?';
+    *threads = -1;
+}
 #endif
+
+/* The processor the stand itself has used. */
+static int64_t own_cpu_ns(void) {
+    struct rusage u;
+    getrusage(RUSAGE_SELF, &u);
+    return ((int64_t)u.ru_utime.tv_sec + u.ru_stime.tv_sec) * 1000000000 + ((int64_t)u.ru_utime.tv_usec + u.ru_stime.tv_usec) * 1000;
+}
 
 /* ---- connections */
 
@@ -404,6 +461,9 @@ typedef struct conn {
     uint8_t* out;
     size_t out_len, out_pos, send_most;
     int64_t gap_most, send_at, deadline;
+    /* When it was opened, when its connect finished and when the first byte of an answer came (0:
+       not yet), told when it is not answered in time. */
+    int64_t opened, connected, first_byte;
     size_t reset_out, reset_in; /* SIZE_MAX: none */
     int rcvbuf, retries;
     uint8_t* expect; /* RESP: the bytes of every answer, in order */
@@ -657,6 +717,7 @@ static bool take_http(conn* c, const uint8_t* p, size_t n) {
 
 static void take(conn* c, const uint8_t* p, size_t n) {
     size_t before = c->got;
+    if (before == 0 && n > 0 && c->first_byte == 0) c->first_byte = now_ns();
     c->got += n;
     if (!c->any) {
         if (kind == RESP) {
@@ -741,6 +802,7 @@ static void do_recv(conn* c) {
 
 static void on_connected(conn* c) {
     c->connecting = false;
+    c->connected = now_ns();
     if (c->reset_out == 0) {
         finish(c, true, true);
         return;
@@ -872,7 +934,8 @@ static void start_conn(int g) {
     c->rng = (seed * 2654435761u) ^ ((uint32_t)c->index * 40503u + 1) ^ ((uint32_t)(round_no + 1) << 24) ^ ((uint32_t)g << 20);
     next_rand(&c->rng);
     c->reset_out = c->reset_in = SIZE_MAX;
-    c->deadline = now_ns() + conn_ms * MS;
+    c->deadline = c->opened = now_ns();
+    c->deadline += conn_ms * MS;
     gr->make(c);
     if (c->hold) c->deadline = 0;
     open_conn(c);
@@ -886,6 +949,25 @@ static void fill_groups(void) {
 }
 
 static int64_t last_sweep, last_guard;
+/* The longest a turn of the stand's loop took past its wait, and the most a wait ran past what was
+   asked: a stand that was not given the processor tells it here. */
+static int64_t turn_most_ns, late_most_ns;
+
+/* When a connection that is not answered in time connected and had its first byte. */
+static const char* marks_of(const conn* c, char* to, size_t n) {
+    int64_t now = now_ns();
+    char a[64], b[64];
+    if (c->connecting || c->connected == 0)
+        snprintf(a, sizeof a, "not connected after %lld ms", (long long)((now - c->opened) / MS));
+    else
+        snprintf(a, sizeof a, "connected after %lld ms", (long long)((c->connected - c->opened) / MS));
+    if (c->first_byte)
+        snprintf(b, sizeof b, "the first byte after %lld ms", (long long)((c->first_byte - c->opened) / MS));
+    else
+        snprintf(b, sizeof b, "no byte in %lld ms", (long long)((now - c->opened) / MS));
+    snprintf(to, n, "%s, %s", a, b);
+    return to;
+}
 
 /* Handles what comes for up to `ns`, the timers that fall due, and the connections past their
    deadline, then starts the connections the groups still have to start. */
@@ -897,6 +979,7 @@ static void pump(int64_t ns) {
         if (t < wait) wait = t < 0 ? 0 : t;
     }
     if (wait > 50 * MS) wait = 50 * MS;
+    int64_t asked = now;
 #ifdef __linux__
     struct epoll_event evs[512];
     int n = epoll_wait(pollfd, evs, 512, (int)((wait + MS - 1) / MS));
@@ -920,6 +1003,8 @@ static void pump(int64_t ns) {
     }
 #endif
     now = now_ns();
+    if (now - asked - wait > late_most_ns) late_most_ns = now - asked - wait;
+    int64_t woke = now;
     while (heap_n > 0 && heap[0].at <= now) {
         timer t = heap_pop();
         conn* c = &slots[t.slot];
@@ -947,15 +1032,18 @@ static void pump(int64_t ns) {
         for (int i = 0; i < nslots; i++) {
             conn* c = &slots[i];
             if (!c->used || c->deadline == 0 || now < c->deadline) continue;
+            char marks[160];
             if (c->any)
                 fail(c, "neither answered nor closed %d ms after its request", deadline_ms);
             else if (kind == RESP)
-                fail(c, "not answered in time: %zu of %zu bytes sent, %zu of %zu bytes of answers", c->out_pos, c->out_len, c->got, c->expect_len);
+                fail(c, "not answered in time: %zu of %zu bytes sent, %zu of %zu bytes of answers; %s", c->out_pos, c->out_len, c->got, c->expect_len, marks_of(c, marks, sizeof marks));
             else
-                fail(c, "not answered in time: %zu of %zu bytes sent, %d answers still to come", c->out_pos, c->out_len, c->http_left);
+                fail(c, "not answered in time: %zu of %zu bytes sent, %d answers still to come; %s", c->out_pos, c->out_len, c->http_left, marks_of(c, marks, sizeof marks));
         }
     }
     fill_groups();
+    int64_t turn = now_ns() - woke;
+    if (turn > turn_most_ns) turn_most_ns = turn;
 }
 
 static void begin(int g, int n, int once, void (*make)(conn*)) {
@@ -1308,10 +1396,36 @@ static void make_fuzz(conn* c) {
 
 /* ---- the checks of every round */
 
+static int base_fds = -1;
+
+/* A plain client, answered within --sanity milliseconds. When it is not, what was seen meanwhile
+   is told: how much of the processor the server had and how long it waited for one (Linux), its
+   state, threads and descriptors (one more than the clients it holds when it took the plain
+   client's), the stand's own processor and turns, and the machine's load. */
 static bool sane(void) {
     const char* was = phase;
     phase = "a plain client";
+    int64_t start = now_ns(), cpu = cpu_ns(), waited = waited_ns_of((int)server), own = own_cpu_ns(), own_waited = waited_ns_of((int)getpid());
+    turn_most_ns = late_most_ns = 0;
     bool ok = run(G_SANITY, 1, 1, make_sanity, sanity_ms + 1000);
+    if (!ok && server_runs()) {
+        int64_t took = now_ns() - start, cpu_after = cpu_ns(), waited_after = waited_ns_of((int)server);
+        int64_t own_waited_after = waited_ns_of((int)getpid());
+        char state;
+        int threads;
+        state_of_server(&state, &threads);
+        double load[3] = {-1, -1, -1};
+        getloadavg(load, 3);
+        char server_waited[48] = "unknown", stand_waited[48] = "unknown";
+        if (waited >= 0 && waited_after >= 0) snprintf(server_waited, sizeof server_waited, "%lld ms", (long long)((waited_after - waited) / MS));
+        if (own_waited >= 0 && own_waited_after >= 0) snprintf(stand_waited, sizeof stand_waited, "%lld ms", (long long)((own_waited_after - own_waited) / MS));
+        char how[64] = "";
+        if (state != '?') snprintf(how, sizeof how, ", is in state %c with %d threads", state, threads);
+        tell("seen in the %lld ms: the server had %lld ms of the processor and waited %s for one%s, holds %d descriptors (%d at the base); the stand had %lld ms and waited %s, its longest turn %lld ms, its wait late by %lld ms at most; %ld processors, load %.2f %.2f %.2f",
+             (long long)(took / MS), (long long)((cpu_after - cpu) / MS), server_waited, how, count_fds(), base_fds,
+             (long long)((own_cpu_ns() - own) / MS), stand_waited, (long long)(turn_most_ns / MS), (long long)(late_most_ns / MS),
+             sysconf(_SC_NPROCESSORS_ONLN), load[0], load[1], load[2]);
+    }
     phase = was;
     return ok;
 }
@@ -1334,7 +1448,6 @@ static int fds_back(int base) {
 /* ---- the scenarios */
 
 static int64_t measured_cpu_ms = -1, growth_kb = -1, term_ms = -1;
-static int base_fds;
 
 /* SET stand:big, the value of 1 MB the RESP scenarios read, and stand:value, of --value bytes. */
 static void make_set_big(conn* c) {
