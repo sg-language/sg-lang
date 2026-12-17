@@ -738,6 +738,8 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         in_test: false,
         test_at: Span::new(0, 0),
         late_types: String::new(),
+        laid_out: HashSet::new(),
+        waiting_types: Vec::new(),
         unchecked: Vec::new(),
         break_to: None,
         guards: Vec::new(),
@@ -834,6 +836,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     for decl in &prog.enums {
         emitter.enum_decl(decl, &mut done)?;
     }
+    debug_assert!(emitter.waiting_types.is_empty(), "every struct and enum is written, and what waited for them");
 
     // What a call through an interface takes: the parameters the interface declares. An
     // interface that is asked of type parameters only may name types no value has (`Self`).
@@ -2922,11 +2925,16 @@ fn lent_option(ty: &Ty) -> Option<&Ty> {
     }
 }
 
-/// The structs and enums a field of this type needs to be defined first.
+/// The structs and enums a value of this type holds where it is, which C needs whole before
+/// it: through a `T?`, an array, a `Result` and what is held as it is (`Locked`, `Atomic`).
+/// Not through what points (a pointer, `shared`, `weak`, a list, a table): every struct, enum,
+/// `T?`, array and `Result` is named in C before any is written (`lay_out`), and a pointer
+/// needs no more, so two types may point at each other through them.
 fn held_types<'t>(ty: &'t Ty, found: &mut Vec<&'t str>) {
     match ty {
         Ty::Struct(name) | Ty::Enum(name) => found.push(name),
-        Ty::Nullable(inner) | Ty::Ptr(inner) | Ty::Shared(inner, _) | Ty::Weak(inner, _) | Ty::Array(inner, _) => held_types(inner, found),
+        Ty::Nullable(inner) if is_option(ty) => held_types(inner, found),
+        Ty::Array(inner, _) | Ty::Vector(inner, _) | Ty::Locked(inner) | Ty::Atomic(inner) => held_types(inner, found),
         Ty::Result(ok, error) => {
             held_types(ok, found);
             held_types(error, found);
@@ -3401,6 +3409,12 @@ struct Emitter<'a> {
     test_at: Span,
     /// What the entries of the hash tables are made of: written after every struct is whole.
     late_types: String,
+    /// The structs and enums of the program whose C is written, which a type that holds one
+    /// where it is waits for (`lay_out`).
+    laid_out: HashSet<String>,
+    /// The C of a `T?`, an array or a `Result` that holds a struct or an enum not yet written,
+    /// and the names of those: written as soon as the last of them is.
+    waiting_types: Vec<(Vec<String>, String)>,
     /// The copy of a loop that runs without the overflow test of its sums is being written:
     /// the statements that add to them, written without the test.
     unchecked: Vec<&'a Stmt>,
@@ -4196,6 +4210,40 @@ impl<'a> Emitter<'a> {
 
     /// Writes, once, what a `T*` or a `T?` needs: its C type and the helpers that drop it,
     /// move it and, for a `T*`, allocate it.
+    /// A `T?`, an array or a `Result`, a struct of C named `name` with the members `members`,
+    /// which holds values of the types `held` where it is. Its name is written at once, so that
+    /// what points at it may be written before it; the struct itself is written once every
+    /// struct and enum it holds is (`laid_out`), which may be later: a struct that the `T?`
+    /// holds may be being written, as when a field of it points back at a struct that holds
+    /// the `T?`.
+    fn lay_out(&mut self, name: &str, held: &[&Ty], members: String) {
+        let _ = writeln!(self.types, "typedef struct {name} {name};");
+        let mut found = Vec::new();
+        for ty in held {
+            held_types(ty, &mut found);
+        }
+        let waits: Vec<String> = found.into_iter().filter(|held| !self.laid_out.contains(*held)).map(str::to_string).collect();
+        let text = format!("struct {name} {{ {members} }};");
+        match waits.is_empty() {
+            true => {
+                let _ = writeln!(self.types, "{text}");
+            }
+            false => self.waiting_types.push((waits, text)),
+        }
+    }
+
+    /// The struct or enum `name` is written: so is, in the order they were asked for, what
+    /// waited for it alone.
+    fn written_type(&mut self, name: &str) {
+        self.laid_out.insert(name.to_string());
+        let laid_out = &self.laid_out;
+        let (ready, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting_types).into_iter().partition(|(waits, _)| waits.iter().all(|held| laid_out.contains(held)));
+        for (_, text) in ready {
+            let _ = writeln!(self.types, "{text}");
+        }
+        self.waiting_types = waiting;
+    }
+
     fn need(&mut self, ty: &Ty, span: Span) -> Res<()> {
         let Some(name) = mangle(ty) else { return Ok(()) };
         match ty {
@@ -4374,7 +4422,7 @@ impl<'a> Emitter<'a> {
                     return Ok(());
                 }
                 let value = self.ctype(inner, span)?;
-                let _ = writeln!(self.types, "typedef struct {{ bool has; {value} value; }} sg_{name};");
+                self.lay_out(&format!("sg_{name}"), &[inner], format!("bool has; {value} value;"));
                 // Taking the value out leaves `null`.
                 let _ = writeln!(self.glue_protos, "static inline sg_{name} sg_move_{name}(sg_{name}* v);");
                 let _ = writeln!(self.glue, "static inline sg_{name} sg_move_{name}(sg_{name}* v) {{ sg_{name} out = *v; v->has = false; return out; }}");
@@ -4733,7 +4781,7 @@ impl<'a> Emitter<'a> {
                 }
                 let held = self.ctype(item, span)?;
                 let array = format!("sg_{name}");
-                let _ = writeln!(self.types, "typedef struct {{ {held} items[{length}]; }} {array};");
+                self.lay_out(&array, &[item], format!("{held} items[{length}];"));
                 // An item, as the place it is in. The index is checked in every build; where
                 // it is a constant, the C compiler sees that the check never fails.
                 let _ = writeln!(
@@ -4821,7 +4869,7 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 let tag = if self.debug { "sg_result_tag" } else { "uint8_t" };
-                let _ = writeln!(self.types, "typedef struct {{ {tag} tag; union {{ {members}}} u; }} sg_{name};");
+                self.lay_out(&format!("sg_{name}"), &[ok, error], format!("{tag} tag; union {{ {members}}} u;"));
                 if self.deep(ty) {
                     self.deep_protos(&name, &format!("sg_{name}"), false, "SG_DEEP_PART");
                     let _ = writeln!(self.glue, "SG_DEEP_PART void sg_dropd_{name}(sg_{name}* v, int d) {{ {} }}", deep_drops.join(" else "));
@@ -7853,6 +7901,7 @@ impl<'a> Emitter<'a> {
         done.push(&decl.name);
         // A type of C is only pointed at: its struct stays incomplete.
         if decl.opaque {
+            self.written_type(&decl.name);
             return Ok(());
         }
         let name = &cname(&decl.name);
@@ -7936,6 +7985,7 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.types, "{kind}{aligned} S_{name} {{\n{fields}}};");
             }
         }
+        self.written_type(&decl.name);
         // What frees the struct, and what takes it out of a place and leaves that place empty.
         let ty = Ty::Struct(decl.name.clone());
         if self.deep(&ty) {
@@ -8064,6 +8114,7 @@ impl<'a> Emitter<'a> {
                  static inline sg_str sg_io_path_of(const struct sg_io_path* p) {{ return p ? (sg_str){{ p->bytes, p->first }} : SG_NO_STR; }}"
             );
         }
+        self.written_type(&decl.name);
         // What frees the values of the variant it is, and what takes the enum out of a place:
         // the place is left with a tag that is no variant.
         if !io && self.deep(&Ty::Enum(decl.name.clone())) {

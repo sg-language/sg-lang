@@ -1,0 +1,128 @@
+// A type may hold a `T?`, an array or a `Result` of a type written after it, in a field or
+// through a list, a table or a `Func`, and two types may point at each other through those:
+// a `shared`, a `weak` or a list on one side, a `T?` on the other. A type may hold a list of
+// its own `T?` (a tree). The compiler lays out each type after what it holds where it is.
+
+// A room holds its guest where it is; the guest points back at the room.
+struct Room {
+    Guest? one
+    List<Guest?> all
+    Guest?[2] pair
+}
+
+struct Guest {
+    shared checked Room room
+    Extra? more
+}
+
+struct Extra {
+    int n
+}
+
+// The same, the type that points back written first.
+struct Seat {
+    weak checked Hall hall
+    Hall? spare
+}
+
+struct Hall {
+    List<Seat?> seats
+    int n
+}
+
+// A tree: the kids of a node are nodes, or none.
+struct Node {
+    int n
+    List<Node?> kids
+    HashMap<string, Node?> named
+    List<Result<Node, string>> tried
+}
+
+// Through a table and a function, the type written after.
+struct Desk {
+    HashMap<string, Lamp?> lamps
+    Func<Lamp?, int> brightness
+}
+
+struct Lamp {
+    int watts
+}
+
+// A union that holds itself through a list, held by a struct written after it.
+union Tree {
+    Leaf(int n)
+    Branch(List<Tree?> kids)
+}
+
+struct Forest {
+    Tree? top
+    List<Tree?> all
+}
+
+// A generic struct that holds a `T?` of a type that points back at what holds it.
+struct Box<T> {
+    T? held
+    List<T?> more
+}
+
+struct Shelf {
+    Box<Book> box
+}
+
+struct Book {
+    shared checked Shelf shelf
+}
+
+int watts(Lamp? lamp) {
+    return lamp?.watts ?? 0
+}
+
+int total(read Node node) {
+    var sum = node.n
+    for kid in read node.kids {
+        if kid is not null {
+            sum += total(kid)
+        }
+    }
+    return sum
+}
+
+void main() {
+    var room = new shared checked Room {}
+    room.one = Guest { room = share room, more = Extra { n = 7 } }
+    room.all.add(Guest { room = share room })
+    room.all.add(null)
+    print($"room: {room.one?.more?.n ?? 0}, {room.all.length()}, {room.pair[0] is null}")
+    // A guest owns a share of the room: taking the guests out lets the room go.
+    room.one = null
+    room.all.clear()
+
+    var hall = new shared checked Hall { n = 5 }
+    hall.seats.add(Seat { hall = weak hall, spare = Hall { n = 6 } })
+    print($"hall: {hall.seats[0]?.spare?.n ?? 0}, {hall.seats.length()}")
+
+    var root = Node { n = 1 }
+    root.kids.add(Node { n = 2 })
+    root.kids.add(null)
+    root.kids.add(Node { n = 3 })
+    root.named.add("first", Node { n = 4 })
+    root.tried.add(Error("none"))
+    print($"tree: {total(root)}, {root.named.length()}, {root.tried.length()}")
+
+    var desk = Desk { brightness = watts }
+    desk.lamps.add("left", Lamp { watts = 40 })
+    desk.lamps.add("right", null)
+    print($"desk: {desk.brightness(Lamp { watts = 60 })}, {desk.brightness(null)}, {desk.lamps.length()}")
+
+    List<Tree?> kids = List<Tree?>()
+    kids.add(Tree.Leaf(3))
+    kids.add(null)
+    var forest = Forest { top = Tree.Branch(kids) }
+    print($"forest: {forest.top is not null}, {forest.all.length()}")
+
+    var shelf = new shared checked Shelf {}
+    shelf.box.held = Book { shelf = share shelf }
+    shelf.box.more.add(null)
+    print($"shelf: {shelf.box.held is null}, {shelf.box.more.length()}")
+    shelf.box.held = null
+}
