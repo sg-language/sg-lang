@@ -516,7 +516,8 @@ struct HttpNotFound : IEndpoint {
 }
 
 // The host `runAsync` names (choice 3654): a name of capital letters and digits, a letter first,
-// with one `_` between words, since `__` parts the levels of a setting's name.
+// with one `_` between words, since `__` parts the levels of a setting's name. Its environment is
+// the variable `{name}__ENVIRONMENT`, or the word `--environment=` of the command line.
 Result<AppHost, AppError> httpHostOf(read string name, List<string> args) {
     var good = !name.isEmpty() && !name.contains("__") && !name.endsWith("_")
     var first = true
@@ -531,6 +532,16 @@ Result<AppHost, AppError> httpHostOf(read string name, List<string> args) {
         return Error(AppError.Text($"the name of a program, \"{name}\", is capital letters and digits, a letter first, with one `_` between words: \"SHOP\", \"ORDER_SERVICE\"".toString()))
     }
     var environment = Environment.get($"{name}__ENVIRONMENT".toString()) ?? ""
+    // `--environment=development` on the command line, before a lone `--`, is over the variable
+    // (choice 3686).
+    for word in read args {
+        if word == "--" {
+            break
+        }
+        if word.startsWith("--environment=") {
+            environment = word["--environment=".length()..].clone()
+        }
+    }
     if environment.isEmpty() {
         environment = "production"
     }

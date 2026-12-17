@@ -62,7 +62,7 @@ gone over when each part starts.*
 | User secrets (`secrets.json` in the profile, in development) | **Leaves:** the file is plain text outside the folder, as Microsoft says of it; the environment and `_FILE` do the same, and a `settings.development.json` that holds no secret stays in the repository | - |
 | Azure Key Vault, AWS and other stores | **Otherwise:** a store a package reads in `start`; `std` reads files, the environment and the command line | - |
 | INI and XML files | **Leaves:** one format, JSON with comments | Part 6, proposal 24 |
-| Binding to a class (`Bind`, `Get<T>`) | **Takes:** `host.settings<T>()`, through the code made from fields | Part 6, proposal 23 |
+| Binding to a class (`Bind`, `Get<T>`) | **Takes:** `host.settingsAsync<T>()`, through the code made from fields | Part 6, proposal 23 |
 | `IOptions<T>`, named options | **Otherwise:** a struct, held in the state; a section is a field | Part 6, proposal 3 |
 | `ValidateDataAnnotations`, `ValidateOnStart`, `IValidateOptions` | **Takes:** `IValidatable`, always at the start; a missing setting is an error, never a zero (choice 3155) | Part 6, proposals 21 and 25 |
 | `IOptionsSnapshot`, `IOptionsMonitor`, reload on change | **Leaves:** a program never holds two versions of its settings; a change is a restart or a reload of the workers | Part 6, proposal 27 |

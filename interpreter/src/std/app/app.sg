@@ -21,8 +21,9 @@ public struct AppHost {
     // The name of the program's settings in the environment, the first level of their names:
     // `SHOP` for `SHOP__ENVIRONMENT`. Capital letters, digits and `_`, a letter first.
     public readonly string name
-    // The environment the program runs in (choice 3642): the variable `{name}__ENVIRONMENT`, and
-    // `production` when it is not set or empty. `development` and `test` are the other two the
+    // The environment the program runs in (choice 3642): the word `--environment=` of the command
+    // line, or the variable `{name}__ENVIRONMENT` (choice 3686), and `production` when neither is
+    // set or it is empty. `development` and `test` are the other two the
     // framework knows; any other name, `staging`, is taken, and is none of the three.
     public readonly string environment
     // The time the framework and the program read (choice 3641): the system's, or a test's.
@@ -44,6 +45,20 @@ public struct AppHost {
     public bool isProduction(read this) {
         return this.environment == "production"
     }
+
+    // The settings of the program, read into a `T` (choices 3679 to 3696): from `settings.json`
+    // and `settings.{environment}.json` in the working folder, the variables of the environment
+    // under the name of the program, `SHOP__DATABASE__MAX_CONNECTIONS`, and the words
+    // `--database.maxConnections=40` of the command line, each over the one before. A field with
+    // no default that no source sets, a value its field does not read, a check of `validate` that
+    // fails and a name that is no setting are errors, all of them given at once:
+    // `try await host.settingsAsync<ShopSettings>()` in `start` ends the program before it listens.
+    public async Result<T, AppError> settingsAsync<T>(read this) where T : IDecodable, ISendable {
+        match await settingsReadAsync<T>(this.name, this.environment, this.args) {
+            Ok(value) => return Ok(value)
+            Error(e) => return Error(AppError.Settings(e))
+        }
+    }
 }
 
 // The error of a program's start: of a part of `std` the start met, which `try` turns into it, or
@@ -52,12 +67,15 @@ public struct AppHost {
 public open union AppError : IFormattable {
     Io(IoError error)
     Json(JsonError error)
+    // What is wrong with the settings, every error on a line of its own (choice 3689).
+    Settings(SettingsError error)
     Text(string text)
 
     public void format(read this, ref Formatter f) {
         match read this {
             Io(e) => f.write($"{e}")
             Json(e) => f.write($"{e}")
+            Settings(e) => f.write($"{e}")
             Text(text) => f.write(text)
         }
     }

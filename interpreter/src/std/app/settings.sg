@@ -1,0 +1,1571 @@
+// The settings of a program (choices 3679 to 3684, 3686, 3687, 3689, 3692 to 3696): one struct of
+// the program's, read at its start from four sources, each over the one before:
+//
+// 1. `settings.json` in the working folder;
+// 2. `settings.{environment}.json` beside it, `settings.production.json`;
+// 3. the environment, every variable under the program's name: `SHOP__DATABASE__MAX_CONNECTIONS`
+//    is `database.maxConnections`, and `SHOP__ADMINS__0` the first item of `admins`;
+// 4. the command line, every word `--path=value` before a lone `--`: `--database.maxConnections=40`.
+//
+//     struct DatabaseSettings : IDecodable {
+//         string url
+//         Secret password
+//         int maxConnections = 10
+//     }
+//
+//     struct ShopSettings : IDecodable {
+//         DatabaseSettings database
+//         int pageSize = 20
+//         List<string> admins = List<string>()
+//     }
+//
+//     async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+//         var settings = try await host.settingsAsync<ShopSettings>()
+//
+// A struct and a map are laid over one another member by member; a list a source gives takes the
+// place of the whole list of the sources before it. A file may hold comments and a comma after the
+// last item, and its values keep their kinds: `"port": "5432"` is not a number. A variable and a
+// word of the command line hold a text, read as the field's type: `true` or `false`, a number as
+// SG reads one, and an empty text `null` for a `T?`. A variable whose name ends in `_FILE` names a
+// file whose text is the setting, as Docker and Kubernetes hand secrets over; a field whose own
+// name ends so, `logFile`, is set by its variable, `SHOP__LOG_FILE`, as any other is.
+//
+// Every error is found before the program listens, each on a line that says where the value came
+// from and never what it is:
+//
+//     settings.json: $.database.port: must be a whole number (line 4, column 17)
+//     environment SHOP__DATABSE__URL: is no setting
+//     command line --pageSize: must be a whole number
+//     $.database.url: is missing
+
+// The sources, the one that is laid over the others last.
+const int SettingsMain = 0
+const int SettingsOfEnvironment = 1
+const int SettingsVariables = 2
+const int SettingsArguments = 3
+const int SettingsSources = 4
+
+// How many bytes a file of settings, or one a variable names, may hold.
+const long SettingsFileLimit = 1048576
+
+// What a value of a source is. A file gives the kinds of JSON; the environment and the command
+// line give texts, and the levels of their names.
+const int SettingsObject = 0
+const int SettingsArray = 1
+const int SettingsString = 2
+const int SettingsNumber = 3
+const int SettingsTrue = 4
+const int SettingsFalse = 5
+const int SettingsNull = 6
+const int SettingsText = 7
+const int SettingsLevel = 8
+
+// What a value was read for, which its error says.
+const int SettingsWantNothing = 0
+const int SettingsWantBool = 1
+const int SettingsWantWhole = 2
+const int SettingsWantSbyte = 3
+const int SettingsWantByte = 4
+const int SettingsWantShort = 5
+const int SettingsWantUshort = 6
+const int SettingsWantInt = 7
+const int SettingsWantUint = 8
+const int SettingsWantLong = 9
+const int SettingsWantUlong = 10
+const int SettingsWantNumber = 11
+const int SettingsWantChar = 12
+const int SettingsWantText = 13
+const int SettingsWantBytes = 14
+const int SettingsWantArray = 15
+const int SettingsWantObject = 16
+
+// The file a variable names: not asked for, asked for, read, or not to be read.
+const int SettingsFileNone = 0
+const int SettingsFileAsked = 1
+const int SettingsFileRead = 2
+const int SettingsFileFailed = 3
+
+// What is being read: the members of a struct, the entries of a map, the items of a list.
+const int SettingsInStruct = 0
+const int SettingsInMap = 1
+const int SettingsInList = 2
+
+// What is wrong with the settings of a program (choice 3689): every error, in the order they were
+// found, each a line that says where the value came from and what it must be, and never the value.
+// Written as its lines, one after another.
+public struct SettingsError : IFormattable {
+    public readonly List<string> lines
+
+    public void format(read this, ref Formatter f) {
+        bool first = true
+        for line in read this.lines {
+            if !first {
+                f.write("\n")
+            }
+            first = false
+            f.write(line)
+        }
+    }
+}
+
+// A value of a source, with where it came from. The values of every source lie in one list, each
+// with its place there; the place 0 is no value.
+struct SettingsNode {
+    int kind
+    int source
+    // The name of a member of an object, or of a level of a name; empty for an item of an array.
+    string name
+    // A string, a number as it is written, or the text of a variable or of a word.
+    string text
+    // The variable, or the word of the command line up to its `=`; empty for a value of a file.
+    string origin
+    long line
+    long column
+    nint parent
+    // Which of the values of `parent` it is.
+    nint index
+    nint first
+    nint last
+    nint next
+    nint count
+    // A type read it, or a source over it took its place.
+    bool read
+    // What `read` was before the type was read.
+    bool kept
+    // Of a variable that names a file: whether its file is asked for, has given its text, which
+    // took the place of the variable's own, or could not be read, `text` saying why.
+    int file
+}
+
+// A struct, a map or a list being read: the value of each source that gives it, and how far the
+// reading has come.
+struct SettingsOpen {
+    int kind
+    nint[4] at
+    string path
+    // Of a struct and a map: the source whose members are being gone through, and the next of them.
+    int source
+    nint child
+    bool started
+    // Of a list: its items in their order, and the next of them.
+    List<nint> items
+    nint index
+    // Of a struct: the member after the one found last.
+    nint hint
+}
+
+// The message of an error of a value: what the value must be.
+string settingsTell(DecodeError code, int wanted) {
+    match code {
+        Missing => return "is missing"
+        Null => return "must not be null"
+        WrongKind => {
+            if wanted == SettingsWantBool {
+                return "must be true or false"
+            } else if wanted >= SettingsWantWhole && wanted <= SettingsWantUlong {
+                return "must be a whole number"
+            } else if wanted == SettingsWantNumber {
+                return "must be a number"
+            } else if wanted == SettingsWantChar {
+                return "must be a string of one character"
+            } else if wanted == SettingsWantText {
+                return "must be a string"
+            } else if wanted == SettingsWantBytes {
+                return "must be a string of Base64"
+            } else if wanted == SettingsWantArray {
+                return "must be an array"
+            } else if wanted == SettingsWantObject {
+                return "must be an object"
+            }
+            return "is of another kind than its type"
+        }
+        OutOfRange => {
+            if wanted == SettingsWantWhole {
+                return "must be a whole number"
+            } else if wanted == SettingsWantSbyte {
+                return "must be from -128 to 127"
+            } else if wanted == SettingsWantByte {
+                return "must be from 0 to 255"
+            } else if wanted == SettingsWantShort {
+                return "must be from -32768 to 32767"
+            } else if wanted == SettingsWantUshort {
+                return "must be from 0 to 65535"
+            } else if wanted == SettingsWantInt {
+                return "must be from -2147483648 to 2147483647"
+            } else if wanted == SettingsWantUint {
+                return "must be from 0 to 4294967295"
+            } else if wanted == SettingsWantLong {
+                return "must be from -9223372036854775808 to 9223372036854775807"
+            } else if wanted == SettingsWantUlong {
+                return "must be from 0 to 18446744073709551615"
+            }
+            return "is out of the range of its type"
+        }
+        WrongLength => {
+            if wanted == SettingsWantChar {
+                return "must be one character"
+            }
+            return "is of another length than its type"
+        }
+        Twice => return "is given twice"
+        UnknownMember => return "is no setting"
+        UnknownVariant => return "is not a variant of its type"
+        InvalidText => {
+            if wanted == SettingsWantBytes {
+                return "must be Base64 with its padding"
+            }
+            return "is not a text its type reads"
+        }
+        Failed => return "fails a check of its type"
+        _ => return $"{code}".toString()
+    }
+}
+
+// Where the next value of a file starts, from where the reader stood: past the spaces, the `,`
+// and the `:` between two values, and the comments, which the reader has read as such.
+nint settingsValueAt(read byte[] bytes, nint from) {
+    nint at = from
+    nint end = bytes.length()
+    while at < end {
+        byte b = bytes[at]
+        if b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == ',' || b == ':' {
+            at += 1
+        } else if b == '/' && at + 1 < end && bytes[at + 1] == '/' {
+            while at < end && bytes[at] != '\n' {
+                at += 1
+            }
+        } else if b == '/' && at + 1 < end && bytes[at + 1] == '*' {
+            at += 2
+            while at + 1 < end && !(bytes[at] == '*' && bytes[at + 1] == '/') {
+                at += 1
+            }
+            at += 2
+        } else {
+            return at
+        }
+    }
+    return end
+}
+
+// The key of a map a level of a name of the environment writes (choice 3694): its words in small
+// letters, each after the first with a capital, so `FREE_TIER` is `freeTier`.
+string settingsKeyOf(read string level) {
+    var key = string.withCapacity(level.length())
+    bool capital = false
+    for c in level.chars() {
+        if c == '_' {
+            capital = true
+        } else if capital {
+            key.write(c.toUpper())
+            capital = false
+        } else {
+            key.write(c.toLower())
+        }
+    }
+    return key
+}
+
+// Whether a level of a name is the number of an item of a list: digits, with no zero before them.
+nint? settingsItemOf(read string level) {
+    if level.isEmpty() || level.length() > 9 || (level.length() > 1 && level[0] == '0') {
+        return null
+    }
+    nint number = 0
+    for c in level.chars() {
+        if c < '0' || c > '9' {
+            return null
+        }
+        number = number * 10 + ((int)c - (int)'0')
+    }
+    return number
+}
+
+// The text of an error of a file without the path it begins with: the path a variable names is
+// its value, which no error writes.
+string settingsWhy(read IoError error, read string path) {
+    var told = $"{error}".toString()
+    var before = $"{path}: ".toString()
+    if told.startsWith(before) {
+        return told[before.length()..].clone()
+    }
+    return told
+}
+
+// The bytes of a file of settings, or of one a variable names: `null` when it is not there, and
+// why when it is no file, cannot be read or holds more than 1 MiB.
+async Result<List<byte>?, string> settingsBytesAsync(read string path) {
+    match await File.infoAsync(path) {
+        Ok(info) => {
+            // A folder, a pipe or a device has no end known before it is read.
+            if info.kind != FileKind.File {
+                return Error("is not a file")
+            }
+            if info.size > SettingsFileLimit {
+                return Error("holds more than 1 MiB")
+            }
+        }
+        Error(e) => {
+            if e == IoError.NotFound {
+                return Ok(null)
+            }
+            return Error($"cannot be read: {settingsWhy(e, path)}".toString())
+        }
+    }
+    match await File.readBytesAsync(path) {
+        Ok(bytes) => {
+            if bytes.length() > SettingsFileLimit {
+                return Error("holds more than 1 MiB")
+            }
+            return Ok(bytes)
+        }
+        Error(e) => return Error($"cannot be read: {settingsWhy(e, path)}".toString())
+    }
+}
+
+// The reader of settings: the values of every source, and the `IDecoder` the type is read from.
+// A value asked for is that of the last source that gives it; a struct and a map are read from
+// every source that gives them, member by member. What no type read is an error, found once the
+// reading has ended (`finish`).
+struct SettingsDecoder : IDecoder {
+    List<SettingsNode> nodes
+    // The value of each source that holds all of its values, 0 when it gives none.
+    nint[4] roots
+    // The names of the two files.
+    string main
+    string ofEnvironment
+    List<string> lines
+    // A file could not be read: nothing is read from the sources.
+    bool stopped
+    // The variables whose files a reading of the type asked for, which are read before the type
+    // is read again.
+    List<nint> asked
+    List<SettingsOpen> open
+    // The value asked for next: that of each source, and its path.
+    bool have
+    nint[4] now
+    string path
+    // The key of an entry of a map comes before its value.
+    bool key
+    string keyText
+    // The value read last, which an error a type finds itself is of.
+    nint last
+    // The list that ended last with no value read since, which an error of its length is of.
+    nint endedList
+    // The struct that ended last, which a member left out and a check are of.
+    nint[4] ended
+    string endedPath
+
+    public bool readable(read this) {
+        return true
+    }
+
+    public Result<void, DecodeError> reserve(ref this, nint bytes) {
+        return Ok()
+    }
+
+    // ---- the sources
+
+    // A new value of `source` among those of `parent`.
+    nint add(ref this, nint parent, int kind, int source, read string name, read string text) {
+        nint at = this.nodes.length()
+        nint index = this.nodes[parent].count
+        this.nodes.add(SettingsNode { kind = kind, source = source, name = name.clone(), text = text.clone(), origin = "", line = 0, column = 0, parent = parent, index = index, first = 0, last = 0, next = 0, count = 0, read = false, kept = false, file = SettingsFileNone })
+        if parent != 0 {
+            nint last = this.nodes[parent].last
+            if last == 0 {
+                this.nodes[parent].first = at
+            } else {
+                this.nodes[last].next = at
+            }
+            this.nodes[parent].last = at
+            this.nodes[parent].count = index + 1
+        }
+        return at
+    }
+
+    // The value named `name` among those of `parent`, or 0.
+    nint child(read this, nint parent, read string name) {
+        nint at = this.nodes[parent].first
+        while at != 0 {
+            if this.nodes[at].name == name {
+                return at
+            }
+            at = this.nodes[at].next
+        }
+        return 0
+    }
+
+    // The same, when no type has read it.
+    nint unread(read this, nint parent, read string name) {
+        if parent == 0 {
+            return 0
+        }
+        nint at = this.child(parent, name)
+        if at != 0 && this.nodes[at].read {
+            return 0
+        }
+        return at
+    }
+
+    // A value and all it holds are read, or laid over by a source after theirs.
+    void pass(ref this, nint node) {
+        if node == 0 {
+            return
+        }
+        this.nodes[node].read = true
+        nint at = this.nodes[node].first
+        while at != 0 {
+            this.pass(at)
+            at = this.nodes[at].next
+        }
+    }
+
+    // A file of settings, as the source `source`: one object, with comments and a comma after the
+    // last item taken (choice 3688). One that is not JSON stops the reading (choice 3687).
+    void file(ref this, read string path, int source, read List<byte> bytes) {
+        var reader = JsonReader(JsonOptions { comments = true, trailingCommas = true })
+        var open = List<nint>()
+        var twice = List<nint>()
+        var member = ""
+        // The line and the column of the byte `counted`, which only goes forward.
+        long line = 1
+        long column = 1
+        nint counted = 0
+        while true {
+            nint before = reader.position()
+            int kind = -1
+            var text = ""
+            bool close = false
+            bool end = false
+            match reader.next(bytes[..]) {
+                Ok(token) => {
+                    match token {
+                        BeginObject => kind = SettingsObject
+                        BeginArray => kind = SettingsArray
+                        EndObject => close = true
+                        EndArray => close = true
+                        Name(written) => member = written.toString()
+                        String(written) => {
+                            kind = SettingsString
+                            text = written.toString()
+                        }
+                        Number(written) => {
+                            kind = SettingsNumber
+                            text = written.clone()
+                        }
+                        True => kind = SettingsTrue
+                        False => kind = SettingsFalse
+                        Null => kind = SettingsNull
+                        End => end = true
+                    }
+                }
+                Error(e) => {
+                    // The character a text stops being JSON at may be of a value, and is not told.
+                    if e.kind is UnexpectedCharacter(_) {
+                        this.lines.add($"{path}: line {e.line}, column {e.column}: unexpected character".toString())
+                    } else {
+                        this.lines.add($"{path}: {e}".toString())
+                    }
+                    this.stopped = true
+                    return
+                }
+            }
+            if end {
+                break
+            }
+            if close {
+                _ = open.removeLast()
+                continue
+            }
+            if kind < 0 {
+                continue
+            }
+            nint start = settingsValueAt(bytes[..], before)
+            for i in counted..start {
+                if bytes[i] == '\n' {
+                    line += 1
+                    column = 1
+                } else if bytes[i] & 0xC0 != 0x80 {
+                    column += 1
+                }
+            }
+            counted = start
+            nint parent = open.last() ?? 0
+            if parent == 0 && this.roots[source] != 0 {
+                // A value after the one object.
+                this.lines.add($"{path}: {JsonError { line = line, column = column, kind = JsonErrorKind.TrailingText }}".toString())
+                this.stopped = true
+                return
+            }
+            if parent == 0 && kind != SettingsObject {
+                this.lines.add($"{path}: $: must be an object (line {line}, column {column})".toString())
+                this.stopped = true
+                return
+            }
+            bool again = false
+            if parent != 0 && this.nodes[parent].kind == SettingsObject {
+                again = this.child(parent, member) != 0
+            } else {
+                member = ""
+            }
+            nint node = this.add(parent, kind, source, member, text)
+            this.nodes[node].line = line
+            this.nodes[node].column = column
+            if parent == 0 {
+                this.roots[source] = node
+            }
+            if again {
+                twice.add(node)
+            }
+            if kind == SettingsObject || kind == SettingsArray {
+                open.add(node)
+            }
+        }
+        for node in twice {
+            this.fault(node, "is given twice")
+            this.pass(node)
+        }
+    }
+
+    // The value at the end of the levels of a name, each made when it is not there.
+    nint level(ref this, nint root, int source, read string name, read string between) {
+        nint at = root
+        for part in name.split(between) {
+            nint next = this.child(at, part)
+            if next == 0 {
+                next = this.add(at, SettingsLevel, source, part, "")
+            }
+            at = next
+        }
+        return at
+    }
+
+    // The environment (choice 3101): every variable under the name of the program, `SHOP__`, in
+    // the order of their names. `SHOP__ENVIRONMENT` names the environment, and is no setting.
+    void variables(ref this, read string program) {
+        nint root = this.add(0, SettingsLevel, SettingsVariables, "", "")
+        this.roots[SettingsVariables] = root
+        var under = $"{program}__".toString()
+        var names = Environment.names()
+        names.sort()
+        for variable in read names {
+            if !variable.startsWith(under) {
+                continue
+            }
+            var rest = variable[under.length()..]
+            if rest == "ENVIRONMENT" {
+                continue
+            }
+            nint at = this.level(root, SettingsVariables, rest, "__")
+            this.nodes[at].kind = SettingsText
+            this.nodes[at].text = Environment.get(variable) ?? ""
+            this.nodes[at].origin = variable.clone()
+        }
+    }
+
+    // The command line (choice 3682): every word `--path=value` before a lone `--`. A word with no
+    // `=` is the program's own, and `--environment=` names the environment.
+    void arguments(ref this, read List<string> args) {
+        nint root = this.add(0, SettingsLevel, SettingsArguments, "", "")
+        this.roots[SettingsArguments] = root
+        for word in read args {
+            if word == "--" {
+                break
+            }
+            nint? equals = word.indexOf('=')
+            if !word.startsWith("--") || equals is null {
+                continue
+            }
+            var path = word[2..equals]
+            if path == "environment" {
+                continue
+            }
+            nint at = this.level(root, SettingsArguments, path, ".")
+            if this.nodes[at].kind == SettingsText {
+                this.lines.add($"command line --{path}: is given twice".toString())
+                continue
+            }
+            this.nodes[at].kind = SettingsText
+            this.nodes[at].text = word[equals + 1..].clone()
+            this.nodes[at].origin = word[..equals].clone()
+        }
+    }
+
+    // The file a variable names gives its setting (choice 3684): whether it gave its text, which
+    // took the place of the variable's own. Its file is not read here: the first reading of the
+    // type asks for it, and the type is read again once the files asked for are read
+    // (`settingsReadAsync`). A file that could not be read is an error of the variable.
+    bool fromFile(ref this, nint node) {
+        if this.nodes[node].kind != SettingsText {
+            return false
+        }
+        int state = this.nodes[node].file
+        if state == SettingsFileNone {
+            this.nodes[node].file = SettingsFileAsked
+            this.asked.add(node)
+        }
+        if state != SettingsFileFailed {
+            return true
+        }
+        this.fault(node, $"its file {this.nodes[node].text}".toString())
+        this.pass(node)
+        return false
+    }
+
+    // The text of the file the variable `node` names, without one line break at its end, or why
+    // there is none.
+    void filed(ref this, nint node, read Result<List<byte>?, string> held) {
+        this.nodes[node].file = SettingsFileFailed
+        match held {
+            Ok(bytes) => {
+                if bytes is null {
+                    this.nodes[node].text = "cannot be read: not found"
+                    return
+                }
+                nint end = bytes.length()
+                if end > 0 && bytes[end - 1] == '\n' {
+                    end -= 1
+                    if end > 0 && bytes[end - 1] == '\r' {
+                        end -= 1
+                    }
+                }
+                match string.fromUtf8(bytes[..end]) {
+                    Ok(text) => {
+                        this.nodes[node].text = text.clone()
+                        this.nodes[node].file = SettingsFileRead
+                    }
+                    Error(_) => this.nodes[node].text = "is not text"
+                }
+            }
+            Error(why) => this.nodes[node].text = why.clone()
+        }
+    }
+
+    // What the sources hold is as it was before the type was read: what was read, the errors of
+    // the reading and the value asked for.
+    void again(ref this, nint lines) {
+        for at in 0..this.nodes.length() {
+            this.nodes[at].read = this.nodes[at].kept
+        }
+        while this.lines.length() > lines {
+            _ = this.lines.removeLast()
+        }
+        this.open.clear()
+        this.key = false
+        this.last = 0
+        this.endedList = 0
+        this.path = "$"
+        for source in 0..SettingsSources {
+            this.now[source] = this.roots[source]
+        }
+        this.have = true
+    }
+
+    // ---- the errors
+
+    // The path of a value of a file: `$.database.hosts[2]`.
+    string pathOf(read this, nint node) {
+        var up = List<nint>()
+        nint at = node
+        while this.nodes[at].parent != 0 {
+            up.add(at)
+            at = this.nodes[at].parent
+        }
+        var path = "$"
+        nint i = up.length()
+        while i > 0 {
+            i -= 1
+            at = up[i]
+            if this.nodes[this.nodes[at].parent].kind == SettingsArray {
+                path.write($"[{this.nodes[at].index}]")
+            } else {
+                path.write($".{this.nodes[at].name}")
+            }
+        }
+        return path
+    }
+
+    // Keeps an error of the value `node`, or of the path being read when no source gave a value:
+    // its line says where the value came from and `message`, and not the value.
+    void fault(ref this, nint node, read string message) {
+        if node == 0 {
+            this.lines.add($"{this.path}: {message}".toString())
+            return
+        }
+        int source = this.nodes[node].source
+        if source == SettingsVariables {
+            this.lines.add($"environment {this.nodes[node].origin}: {message}".toString())
+        } else if source == SettingsArguments {
+            this.lines.add($"command line {this.nodes[node].origin}: {message}".toString())
+        } else {
+            var file = source == SettingsMain ? this.main.clone() : this.ofEnvironment.clone()
+            this.lines.add($"{file}: {this.pathOf(node)}: {message} (line {this.nodes[node].line}, column {this.nodes[node].column})".toString())
+        }
+    }
+
+    // An error of the value read last: a level of a name that holds no text of its own keeps no
+    // line, and what is under it is left, to be told as no setting.
+    DecodeError wrong(ref this, nint node, DecodeError code, int wanted) {
+        if node != 0 && this.nodes[node].kind == SettingsLevel {
+            return code
+        }
+        this.fault(node, settingsTell(code, wanted))
+        this.pass(node)
+        return code
+    }
+
+    // An error a type found itself is of the value read last; one of a length (a tuple, a `T[N]`)
+    // is of the list being read, or of the one that has just ended.
+    public DecodeError fail(ref this, DecodeError code) {
+        if code == DecodeError.WrongLength {
+            nint list = this.endedList
+            if !this.open.isEmpty() && this.open[this.open.length() - 1].kind == SettingsInList {
+                var at = this.open[this.open.length() - 1].at
+                list = 0
+                for source in 0..SettingsSources {
+                    if at[source] != 0 {
+                        list = at[source]
+                    }
+                }
+            }
+            if list != 0 {
+                if this.nodes[list].kind == SettingsLevel {
+                    _ = this.told(list, settingsTell(code, SettingsWantNothing), true)
+                    return code
+                }
+                this.fault(list, settingsTell(code, SettingsWantNothing))
+                return code
+            }
+        }
+        return this.wrong(this.last, code, SettingsWantNothing)
+    }
+
+    public DecodeError missing(ref this, read TypeNames names, nint index) {
+        this.lines.add($"{this.endedPath}.{names.name(index, NameCase.AsWritten)}: is missing".toString())
+        return DecodeError.Missing
+    }
+
+    // A check is of the value its field was read from, that of the last source that gave it, or
+    // of the field alone when it holds what the type writes for it.
+    public DecodeError check(ref this, read TypeNames names, nint index, read string code, read string message) {
+        nint from = 0
+        for source in 0..SettingsSources {
+            nint held = this.ended[source]
+            if held == 0 {
+                continue
+            }
+            nint at = this.child(held, names.name(index, source == SettingsVariables ? NameCase.UpperSnake : NameCase.AsWritten))
+            if at == 0 && source == SettingsVariables {
+                at = this.child(held, $"{names.name(index, NameCase.UpperSnake)}_FILE".toString())
+            }
+            if at != 0 && (this.nodes[at].kind != SettingsLevel) {
+                from = at
+            }
+        }
+        if from == 0 {
+            this.lines.add($"{this.endedPath}.{names.name(index, NameCase.AsWritten)}: {message}".toString())
+        } else {
+            this.fault(from, message)
+        }
+        return DecodeError.Failed
+    }
+
+    // What no type read is no setting (choice 3681): a value of a file with all it holds, each
+    // variable, and each word of the command line.
+    void unknown(ref this, nint node) {
+        if node == 0 {
+            return
+        }
+        if !this.nodes[node].read && this.nodes[node].parent != 0 {
+            int source = this.nodes[node].source
+            if source == SettingsMain || source == SettingsOfEnvironment {
+                this.fault(node, "is no setting")
+                return
+            }
+            if this.nodes[node].kind == SettingsText {
+                this.fault(node, "is no setting")
+            }
+        }
+        nint at = this.nodes[node].first
+        while at != 0 {
+            this.unknown(at)
+            at = this.nodes[at].next
+        }
+    }
+
+    // ---- the value asked for
+
+    // The value asked for is passed over when no call read it.
+    void drop(ref this) {
+        this.key = false
+        if this.have {
+            for source in 0..SettingsSources {
+                this.pass(this.now[source])
+            }
+            this.have = false
+        }
+    }
+
+    // The value of the last source that gives the one asked for, 0 when none does; those of the
+    // sources before it are laid over.
+    nint take(ref this) {
+        nint found = 0
+        if this.have {
+            for source in 0..SettingsSources {
+                nint at = this.now[source]
+                if at != 0 {
+                    this.pass(found)
+                    found = at
+                }
+            }
+        }
+        this.have = false
+        this.last = found
+        this.endedList = 0
+        return found
+    }
+
+    // The same, not taken.
+    nint ahead(read this) {
+        nint found = 0
+        if this.have {
+            for source in 0..SettingsSources {
+                if this.now[source] != 0 {
+                    found = this.now[source]
+                }
+            }
+        }
+        return found
+    }
+
+    // A value that is one text, one number, `true`, `false` or `null`, for a call that reads
+    // `wanted`: its place, read. The key of an entry is the text of its name. An object, an array
+    // and a level of a name are of another kind.
+    Result<nint, DecodeError> one(ref this, int wanted) {
+        nint node = this.take()
+        if node == 0 {
+            this.fault(0, settingsTell(DecodeError.Missing, wanted))
+            return Error(DecodeError.Missing)
+        }
+        int kind = this.nodes[node].kind
+        if kind == SettingsObject || kind == SettingsArray || kind == SettingsLevel {
+            return Error(this.wrong(node, DecodeError.WrongKind, wanted))
+        }
+        if kind == SettingsNull {
+            return Error(this.wrong(node, DecodeError.Null, wanted))
+        }
+        this.nodes[node].read = true
+        return Ok(node)
+    }
+
+    // The text a call reads: the key of an entry, or a string of a file, a variable, a word.
+    Result<string, DecodeError> text(ref this, int wanted) {
+        if this.key {
+            this.key = false
+            return Ok(this.keyText.clone())
+        }
+        nint node = try this.one(wanted)
+        int kind = this.nodes[node].kind
+        if kind != SettingsString && kind != SettingsText {
+            return Error(this.wrong(node, DecodeError.WrongKind, wanted))
+        }
+        return Ok(this.nodes[node].text.clone())
+    }
+
+    // The text of a number a call reads: a number of a file, or a text of a variable, a word or
+    // a key.
+    Result<string, DecodeError> number(ref this, int wanted) {
+        if this.key {
+            this.key = false
+            return Ok(this.keyText.clone())
+        }
+        nint node = try this.one(wanted)
+        int kind = this.nodes[node].kind
+        if kind != SettingsNumber && kind != SettingsText {
+            return Error(this.wrong(node, DecodeError.WrongKind, wanted))
+        }
+        return Ok(this.nodes[node].text.clone())
+    }
+
+    // Whether a text is a whole number as it is written, whatever its size.
+    bool whole(read this, read string text) {
+        nint digits = 0
+        for i in 0..text.length() {
+            if text[i] >= '0' && text[i] <= '9' {
+                digits += 1
+            } else if !(i == 0 && (text[i] == '-' || text[i] == '+')) {
+                return false
+            }
+        }
+        return digits > 0
+    }
+
+    Result<long, DecodeError> signed(ref this, long least, long most, int wanted) {
+        var text = try this.number(wanted)
+        match long.parse(text) {
+            Ok(value) => {
+                if value < least || value > most {
+                    return Error(this.wrong(this.last, DecodeError.OutOfRange, wanted))
+                }
+                return Ok(value)
+            }
+            Error(_) => {}
+        }
+        if this.whole(text) {
+            return Error(this.wrong(this.last, DecodeError.OutOfRange, wanted))
+        }
+        if double.parse(text) is Ok(_) {
+            return Error(this.wrong(this.last, DecodeError.OutOfRange, SettingsWantWhole))
+        }
+        return Error(this.wrong(this.last, DecodeError.WrongKind, wanted))
+    }
+
+    public Result<ValueKind, DecodeError> nextKind(ref this) {
+        if this.key {
+            return Ok(ValueKind.Text)
+        }
+        nint node = this.ahead()
+        if node == 0 {
+            return Ok(ValueKind.Null)
+        }
+        int kind = this.nodes[node].kind
+        if kind == SettingsObject || kind == SettingsLevel {
+            return Ok(ValueKind.Map)
+        } else if kind == SettingsArray {
+            return Ok(ValueKind.List)
+        } else if kind == SettingsTrue || kind == SettingsFalse {
+            return Ok(ValueKind.Bool)
+        } else if kind == SettingsNull {
+            return Ok(ValueKind.Null)
+        } else if kind == SettingsNumber {
+            if this.whole(this.nodes[node].text) {
+                return Ok(ValueKind.Integer)
+            }
+            return Ok(ValueKind.Number)
+        }
+        return Ok(ValueKind.Text)
+    }
+
+    // A `T?` holds nothing when the last source that gives it says `null`, or an empty text in
+    // the environment or on the command line (choice 3683).
+    public Result<bool, DecodeError> readNull(ref this) {
+        if this.key {
+            return Ok(false)
+        }
+        nint node = this.ahead()
+        if node == 0 {
+            return Ok(false)
+        }
+        int kind = this.nodes[node].kind
+        if kind == SettingsNull || (kind == SettingsText && this.nodes[node].text.isEmpty() && this.nodes[node].first == 0) {
+            _ = this.take()
+            this.nodes[node].read = true
+            return Ok(true)
+        }
+        return Ok(false)
+    }
+
+    // `true` or `false`, and no other way to write them (choice 3683).
+    public Result<bool, DecodeError> readBool(ref this) {
+        if this.key {
+            this.key = false
+            if this.keyText == "true" || this.keyText == "false" {
+                return Ok(this.keyText == "true")
+            }
+            return Error(this.wrong(this.last, DecodeError.WrongKind, SettingsWantBool))
+        }
+        nint node = try this.one(SettingsWantBool)
+        int kind = this.nodes[node].kind
+        if kind == SettingsTrue || (kind == SettingsText && this.nodes[node].text == "true") {
+            return Ok(true)
+        }
+        if kind == SettingsFalse || (kind == SettingsText && this.nodes[node].text == "false") {
+            return Ok(false)
+        }
+        return Error(this.wrong(node, DecodeError.WrongKind, SettingsWantBool))
+    }
+
+    public Result<sbyte, DecodeError> readSbyte(ref this) {
+        long value = try this.signed(-128, 127, SettingsWantSbyte)
+        return Ok((sbyte)value)
+    }
+
+    public Result<byte, DecodeError> readByte(ref this) {
+        long value = try this.signed(0, 255, SettingsWantByte)
+        return Ok((byte)value)
+    }
+
+    public Result<short, DecodeError> readShort(ref this) {
+        long value = try this.signed(-32768, 32767, SettingsWantShort)
+        return Ok((short)value)
+    }
+
+    public Result<ushort, DecodeError> readUshort(ref this) {
+        long value = try this.signed(0, 65535, SettingsWantUshort)
+        return Ok((ushort)value)
+    }
+
+    public Result<int, DecodeError> readInt(ref this) {
+        long value = try this.signed(-2147483648, 2147483647, SettingsWantInt)
+        return Ok((int)value)
+    }
+
+    public Result<uint, DecodeError> readUint(ref this) {
+        long value = try this.signed(0, 4294967295, SettingsWantUint)
+        return Ok((uint)value)
+    }
+
+    public Result<long, DecodeError> readLong(ref this) {
+        return this.signed(long.MinValue, long.MaxValue, SettingsWantLong)
+    }
+
+    public Result<ulong, DecodeError> readUlong(ref this) {
+        var text = try this.number(SettingsWantUlong)
+        match ulong.parse(text) {
+            Ok(value) => return Ok(value)
+            Error(_) => {}
+        }
+        if this.whole(text) {
+            return Error(this.wrong(this.last, DecodeError.OutOfRange, SettingsWantUlong))
+        }
+        if double.parse(text) is Ok(_) {
+            return Error(this.wrong(this.last, DecodeError.OutOfRange, SettingsWantWhole))
+        }
+        return Error(this.wrong(this.last, DecodeError.WrongKind, SettingsWantUlong))
+    }
+
+    public Result<float, DecodeError> readFloat(ref this) {
+        var text = try this.number(SettingsWantNumber)
+        match float.parse(text) {
+            Ok(value) => return Ok(value)
+            Error(_) => return Error(this.wrong(this.last, DecodeError.WrongKind, SettingsWantNumber))
+        }
+    }
+
+    public Result<double, DecodeError> readDouble(ref this) {
+        var text = try this.number(SettingsWantNumber)
+        match double.parse(text) {
+            Ok(value) => return Ok(value)
+            Error(_) => return Error(this.wrong(this.last, DecodeError.WrongKind, SettingsWantNumber))
+        }
+    }
+
+    public Result<char, DecodeError> readChar(ref this) {
+        var text = try this.text(SettingsWantChar)
+        for c in text.chars() {
+            if c.utf8Length() == text.length() {
+                return Ok(c)
+            }
+            break
+        }
+        return Error(this.wrong(this.last, DecodeError.WrongLength, SettingsWantChar))
+    }
+
+    public Result<string, DecodeError> readString(ref this) {
+        return this.text(SettingsWantText)
+    }
+
+    // Bytes are a text of Base64 with its padding, as JSON writes them.
+    public Result<List<byte>, DecodeError> readBytes(ref this) {
+        var text = try this.text(SettingsWantBytes)
+        match Base64.decode(text) {
+            Ok(bytes) => return Ok(bytes)
+            Error(_) => return Error(this.wrong(this.last, DecodeError.InvalidText, SettingsWantBytes))
+        }
+    }
+
+    // A moment is its text, which the next call reads.
+    public Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind) {
+        return Ok(null)
+    }
+
+    // A variant of an enum is its name, as the type writes it.
+    public Result<nint, DecodeError> readVariant(ref this, read TypeNames names) {
+        var text = try this.text(SettingsWantText)
+        nint? index = names.find(text, NameCase.AsWritten, 0)
+        if index is null {
+            return Error(this.wrong(this.last, DecodeError.UnknownVariant, SettingsWantNothing))
+        }
+        return Ok(index)
+    }
+
+    // ---- what holds values
+
+    // An error of every source that gives the value asked for, which is not read.
+    DecodeError refuse(ref this, DecodeError code, int wanted) {
+        nint node = this.take()
+        return this.wrong(node, code, wanted)
+    }
+
+    // A struct or a map begins: every source that gives it gives an object, or the levels of a
+    // name (choice 3680). A `null` under a source that gives one is laid over.
+    Result<void, DecodeError> begin(ref this, int kind) {
+        if this.key {
+            this.key = false
+            return Error(this.wrong(this.last, DecodeError.WrongKind, SettingsWantObject))
+        }
+        nint top = this.ahead()
+        if top == 0 {
+            this.have = false
+            this.fault(0, settingsTell(DecodeError.Missing, SettingsWantObject))
+            return Error(DecodeError.Missing)
+        }
+        var at = nint[4]
+        DecodeError? code = null
+        for source in 0..SettingsSources {
+            nint node = this.now[source]
+            if node == 0 {
+                continue
+            }
+            int held = this.nodes[node].kind
+            if held == SettingsObject || held == SettingsLevel {
+                at[source] = node
+            } else if held == SettingsNull && node != top {
+                this.nodes[node].read = true
+            } else {
+                code = this.wrong(node, held == SettingsNull ? DecodeError.Null : DecodeError.WrongKind, SettingsWantObject)
+            }
+        }
+        this.have = false
+        this.last = top
+        if code is not null {
+            for source in 0..SettingsSources {
+                this.pass(this.now[source])
+            }
+            return Error(code)
+        }
+        for source in 0..SettingsSources {
+            if at[source] != 0 {
+                this.nodes[at[source]].read = true
+            }
+        }
+        this.open.add(SettingsOpen { kind = kind, at = at, path = this.path.clone(), source = 0, child = 0, started = false, items = List<nint>(), index = 0, hint = 0 })
+        return Ok()
+    }
+
+    public Result<void, DecodeError> beginStruct(ref this, read TypeNames names) {
+        return this.begin(SettingsInStruct)
+    }
+
+    public Result<nint, DecodeError> beginMap(ref this) {
+        try this.begin(SettingsInMap)
+        return Ok(0)
+    }
+
+    // The next value of the struct or the map open that no type has read, 0 when none is left:
+    // those of the first source, then those of each source after it.
+    nint following(ref this) {
+        nint depth = this.open.length() - 1
+        while this.open[depth].source < SettingsSources {
+            int source = this.open[depth].source
+            nint held = this.open[depth].at[source]
+            nint at = 0
+            if held != 0 {
+                at = this.open[depth].started ? this.open[depth].child : this.nodes[held].first
+            }
+            if at == 0 {
+                this.open[depth].source = source + 1
+                this.open[depth].started = false
+                continue
+            }
+            this.open[depth].started = true
+            this.open[depth].child = this.nodes[at].next
+            if !this.nodes[at].read {
+                return at
+            }
+        }
+        return 0
+    }
+
+    // The value the source `source` gives the member `index` of the struct open, 0 when it gives
+    // none. In the environment, the variable of its name, or the one that names a file, `_FILE`
+    // after it (choice 3684): both is an error, and a field whose own name ends so is itself.
+    nint member(ref this, int source, read TypeNames names, nint index) {
+        nint held = this.open[this.open.length() - 1].at[source]
+        if held == 0 {
+            return 0
+        }
+        if source != SettingsVariables {
+            return this.unread(held, names.name(index, NameCase.AsWritten))
+        }
+        var name = names.name(index, NameCase.UpperSnake)
+        nint direct = this.unread(held, name)
+        var named = $"{name}_FILE".toString()
+        nint file = 0
+        if names.find(named, NameCase.UpperSnake, 0) is null {
+            file = this.unread(held, named)
+        }
+        if file == 0 {
+            return direct
+        }
+        if direct != 0 && this.nodes[direct].kind == SettingsText {
+            this.fault(file, $"{this.nodes[direct].origin} is set too".toString())
+            this.pass(file)
+            return direct
+        }
+        if this.fromFile(file) {
+            return file
+        }
+        return direct
+    }
+
+    // The member of the struct that comes next (choice 3694): a name of a file and of the command
+    // line is the field's as it is written, and one of the environment the field's in capitals,
+    // `MAX_CONNECTIONS` for `maxConnections`. A name that is no field is left, to be told as no
+    // setting.
+    public Result<nint?, DecodeError> nextField(ref this, read TypeNames names) {
+        this.drop()
+        if this.open.isEmpty() {
+            return Error(DecodeError.InvalidInput)
+        }
+        nint depth = this.open.length() - 1
+        while true {
+            nint at = this.following()
+            if at == 0 {
+                break
+            }
+            int source = this.nodes[at].source
+            nint hint = this.open[depth].hint
+            nint? index = null
+            if source == SettingsVariables {
+                index = names.find(this.nodes[at].name, NameCase.UpperSnake, hint)
+                if index is null && this.nodes[at].name.endsWith("_FILE") {
+                    var name = this.nodes[at].name.clone()
+                    index = names.find(name[..name.length() - 5], NameCase.UpperSnake, hint)
+                }
+            } else {
+                index = names.find(this.nodes[at].name, NameCase.AsWritten, hint)
+            }
+            if index is null {
+                continue
+            }
+            bool any = false
+            for from in 0..SettingsSources {
+                this.now[from] = from < source ? 0 : this.member(from, names, index)
+                any = any || this.now[from] != 0
+            }
+            if !any {
+                continue
+            }
+            this.have = true
+            this.path = $"{this.open[depth].path}.{names.name(index, NameCase.AsWritten)}".toString()
+            this.open[depth].hint = index + 1
+            return Ok(index)
+        }
+        var ended = this.open.removeLast()
+        if ended is not null {
+            this.ended = ended.at
+            this.endedPath = ended.path.clone()
+        }
+        return Ok(null)
+    }
+
+    // The key a value of a map is read under: its name, and in the environment its words in small
+    // letters with a capital between them, without the `_FILE` of a variable that names a file.
+    string keyOf(read this, nint node) {
+        if this.nodes[node].source != SettingsVariables {
+            return this.nodes[node].name.clone()
+        }
+        var name = this.nodes[node].name.clone()
+        if name.endsWith("_FILE") {
+            return settingsKeyOf(name[..name.length() - 5])
+        }
+        return settingsKeyOf(name)
+    }
+
+    // The value the source `source` gives the key `key` of the map open, 0 when it gives none.
+    nint entry(ref this, int source, read string key) {
+        nint held = this.open[this.open.length() - 1].at[source]
+        if held == 0 {
+            return 0
+        }
+        if source != SettingsVariables {
+            return this.unread(held, key)
+        }
+        nint direct = 0
+        nint file = 0
+        nint at = this.nodes[held].first
+        while at != 0 {
+            if !this.nodes[at].read && this.keyOf(at) == key {
+                if this.nodes[at].name.endsWith("_FILE") {
+                    file = at
+                } else {
+                    direct = at
+                }
+            }
+            at = this.nodes[at].next
+        }
+        if file == 0 {
+            return direct
+        }
+        if direct != 0 && this.nodes[direct].kind == SettingsText {
+            this.fault(file, $"{this.nodes[direct].origin} is set too".toString())
+            this.pass(file)
+            return direct
+        }
+        if this.fromFile(file) {
+            return file
+        }
+        return direct
+    }
+
+    // The entry of the map that comes next: its key, then its value, laid over from every source
+    // that gives the key.
+    public Result<bool, DecodeError> nextEntry(ref this) {
+        this.drop()
+        if this.open.isEmpty() {
+            return Error(DecodeError.InvalidInput)
+        }
+        nint depth = this.open.length() - 1
+        while true {
+            nint at = this.following()
+            if at == 0 {
+                break
+            }
+            int source = this.nodes[at].source
+            var key = this.keyOf(at)
+            bool any = false
+            for from in 0..SettingsSources {
+                this.now[from] = from < source ? 0 : this.entry(from, key)
+                any = any || this.now[from] != 0
+            }
+            if !any {
+                continue
+            }
+            this.have = true
+            this.key = true
+            this.last = this.ahead()
+            this.path = $"{this.open[depth].path}.{key}".toString()
+            this.keyText = key
+            return Ok(true)
+        }
+        _ = this.open.removeLast()
+        return Ok(false)
+    }
+
+    // A list is that of the last source that gives it, whole (choice 3680): the array of a file,
+    // or the levels of a name numbered from 0 with none left out.
+    public Result<nint, DecodeError> beginList(ref this) {
+        if this.key {
+            this.key = false
+            return Error(this.wrong(this.last, DecodeError.WrongKind, SettingsWantArray))
+        }
+        nint node = this.take()
+        if node == 0 {
+            this.fault(0, settingsTell(DecodeError.Missing, SettingsWantArray))
+            return Error(DecodeError.Missing)
+        }
+        int kind = this.nodes[node].kind
+        var items = List<nint>()
+        if kind == SettingsArray {
+            nint at = this.nodes[node].first
+            while at != 0 {
+                items.add(at)
+                at = this.nodes[at].next
+            }
+        } else if kind == SettingsLevel {
+            // Each item by its number; a name that is no number is left, as no setting.
+            while true {
+                nint at = this.child(node, $"{items.length()}".toString())
+                if at == 0 {
+                    break
+                }
+                items.add(at)
+            }
+            nint at = this.nodes[node].first
+            while at != 0 {
+                nint? number = settingsItemOf(this.nodes[at].name)
+                if number is not null && number >= items.length() {
+                    _ = this.told(at, $"the item {items.length()} is not set".toString(), false)
+                }
+                at = this.nodes[at].next
+            }
+        } else {
+            return Error(this.wrong(node, kind == SettingsNull ? DecodeError.Null : DecodeError.WrongKind, SettingsWantArray))
+        }
+        this.nodes[node].read = true
+        nint count = items.length()
+        var at = nint[4]
+        at[this.nodes[node].source] = node
+        this.open.add(SettingsOpen { kind = SettingsInList, at = at, path = this.path.clone(), source = 0, child = 0, started = false, items = items, index = 0, hint = 0 })
+        return Ok(count)
+    }
+
+    // An error of every variable or word under a level of a name, each told once.
+    // With `first`, only the first of them is told.
+    bool told(ref this, nint node, read string message, bool first) {
+        if this.nodes[node].kind == SettingsText {
+            this.fault(node, message)
+            if first {
+                return true
+            }
+        }
+        this.nodes[node].read = true
+        nint at = this.nodes[node].first
+        while at != 0 {
+            if this.told(at, message, first) && first {
+                return true
+            }
+            at = this.nodes[at].next
+        }
+        return false
+    }
+
+    public Result<bool, DecodeError> nextItem(ref this) {
+        this.drop()
+        if this.open.isEmpty() {
+            return Error(DecodeError.InvalidInput)
+        }
+        nint depth = this.open.length() - 1
+        nint index = this.open[depth].index
+        if index == this.open[depth].items.length() {
+            var ended = this.open.removeLast()
+            if ended is not null {
+                for source in 0..SettingsSources {
+                    if ended.at[source] != 0 {
+                        this.endedList = ended.at[source]
+                    }
+                }
+            }
+            return Ok(false)
+        }
+        nint node = this.open[depth].items[index]
+        this.open[depth].index = index + 1
+        for source in 0..SettingsSources {
+            this.now[source] = 0
+        }
+        this.now[this.nodes[node].source] = node
+        this.have = true
+        this.path = $"{this.open[depth].path}[{index}]".toString()
+        return Ok(true)
+    }
+
+    // A variant of a union is an object with a member `type` that names it, as JSON writes one,
+    // `TYPE` in the environment, and what the variant carries beside it. The last source that
+    // names the variant takes the place of the whole value of the sources before it; those after
+    // it are laid over what it carries, member by member.
+    public Result<nint, DecodeError> beginVariant(ref this, read TypeNames names) {
+        try this.begin(SettingsInStruct)
+        nint depth = this.open.length() - 1
+        nint tag = 0
+        for source in 0..SettingsSources {
+            nint held = this.open[depth].at[source]
+            if held != 0 {
+                nint at = this.unread(held, source == SettingsVariables ? "TYPE" : "type")
+                if at != 0 {
+                    // What the sources before it gave was of the variant they named.
+                    for before in 0..source {
+                        this.pass(this.open[depth].at[before])
+                        this.open[depth].at[before] = 0
+                    }
+                    tag = at
+                }
+            }
+        }
+        DecodeError code = DecodeError.Missing
+        if tag == 0 {
+            this.lines.add($"{this.open[depth].path}.type: is missing".toString())
+        } else {
+            int kind = this.nodes[tag].kind
+            if kind == SettingsString || kind == SettingsText {
+                this.nodes[tag].read = true
+                nint? index = names.find(this.nodes[tag].text, NameCase.AsWritten, 0)
+                if index is not null {
+                    return Ok(index)
+                }
+                code = this.wrong(tag, DecodeError.UnknownVariant, SettingsWantNothing)
+            } else {
+                code = this.wrong(tag, kind == SettingsNull ? DecodeError.Null : DecodeError.WrongKind, SettingsWantText)
+            }
+        }
+        // The object is not read: what it holds is passed over.
+        var left = this.open.removeLast()
+        if left is not null {
+            for source in 0..SettingsSources {
+                this.pass(left.at[source])
+            }
+        }
+        return Error(code)
+    }
+
+    public Result<void, DecodeError> skipValue(ref this) {
+        this.drop()
+        return Ok()
+    }
+}
+
+// Reads the settings of the program `program` into a `T`, in the environment `environment`, with
+// the command line `args`: `host.settingsAsync<T>()`. The type is read once from what the sources
+// hold; when that asked for files variables name, they are read, and the type is read again.
+async Result<T, SettingsError> settingsReadAsync<T>(read string program, read string environment, read List<string> args) where T : IDecodable, ISendable {
+    var first = List<SettingsNode>()
+    // The place 0 is no value.
+    first.add(SettingsNode { kind = SettingsNull, source = 0, name = "", text = "", origin = "", line = 0, column = 0, parent = 0, index = 0, first = 0, last = 0, next = 0, count = 0, read = true, kept = true, file = SettingsFileNone })
+    var ofEnvironment = $"settings.{environment}.json".toString()
+    var from = SettingsDecoder {
+        nodes = first, roots = nint[4], main = "settings.json", ofEnvironment = ofEnvironment.clone(), lines = List<string>(), stopped = false, asked = List<nint>(), open = List<SettingsOpen>(),
+        have = false, now = nint[4], path = "$", key = false, keyText = "", last = 0, endedList = 0, ended = nint[4], endedPath = "$"
+    }
+    for source in 0..2 {
+        var path = source == SettingsMain ? "settings.json" : ofEnvironment.clone()
+        match await settingsBytesAsync(path) {
+            Ok(bytes) => {
+                if bytes is not null {
+                    from.file(path, source, bytes)
+                }
+            }
+            Error(why) => {
+                from.lines.add($"{path}: {why}".toString())
+                from.stopped = true
+            }
+        }
+    }
+    if from.stopped {
+        return Error(SettingsError { lines = from.lines })
+    }
+    from.variables(program)
+    from.arguments(args)
+    // The section `server` is the framework's (choice 3681).
+    for source in 0..SettingsSources {
+        nint root = from.roots[source]
+        if root != 0 {
+            from.pass(from.child(root, source == SettingsVariables ? "SERVER" : "server"))
+        }
+    }
+    for at in 0..from.nodes.length() {
+        from.nodes[at].kept = from.nodes[at].read
+    }
+    nint before = from.lines.length()
+    from.again(before)
+    var value = settingsDecoded<T>(ref from)
+    if !from.asked.isEmpty() {
+        for i in 0..from.asked.length() {
+            nint node = from.asked[i]
+            var path = from.nodes[node].text.clone()
+            var held = await settingsBytesAsync(path)
+            from.filed(node, held)
+        }
+        from.again(before)
+        value = settingsDecoded<T>(ref from)
+    }
+    for source in 0..SettingsSources {
+        from.unknown(from.roots[source])
+    }
+    if !from.lines.isEmpty() || value is null {
+        return Error(SettingsError { lines = from.lines })
+    }
+    return Ok(value)
+}
+
+// The type read from the sources as they are, `null` when an error was kept.
+T? settingsDecoded<T>(ref SettingsDecoder from) where T : IDecodable {
+    match T.decode(ref from) {
+        Ok(given) => return given
+        Error(code) => {
+            if from.lines.isEmpty() {
+                from.lines.add($"$: {settingsTell(code, SettingsWantNothing)}".toString())
+            }
+            return null
+        }
+    }
+}

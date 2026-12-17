@@ -99,7 +99,7 @@ server, which `TestServer` does not.
    }
 
    async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
-       var settings = try host.settings<ShopSettings>()
+       var settings = try await host.settingsAsync<ShopSettings>()
        var db = try await DbSource.openAsync(drivers, settings.database.url, PoolOptions {})
        var shop = new shared Shop { settings = settings, db = db }
        var app = HttpApp(host, share shop)
@@ -628,7 +628,7 @@ server, which `TestServer` does not.
 23. **One struct, from several sources, each over the one before.** *The names in the environment were decided
     before the part started ([choice
     3101](../../decisions/2026-12-08.md#settings-in-the-environment)).*
-    `host.settings<T>()` reads the program's settings into `T`, any type that names `IDecodable`, through
+    `host.settingsAsync<T>()` reads the program's settings into `T`, any type that names `IDecodable`, through
     [`fields.md`](fields.md#what-uses-it), from:
     1. `settings.json` in the working folder, and `settings.{environment}.json` over it, as ASP.NET Core reads
        `appsettings.json`;
@@ -650,6 +650,14 @@ server, which `TestServer` does not.
     Confluent's images of Kafka, which read every variable that begins with `KAFKA_` as a setting, beside a
     service named `kafka`.
 
+    *Built on 17 December 2026 ([choices 3679 to 3683, 3692 to
+    3696](../../decisions/2026-12-17.md#the-settings-of-a-program)):* `try await host.settingsAsync<T>()`, awaited
+    since it reads files. A struct and a map are laid over one another member by member, and a list a source
+    gives takes the place of the whole list; a name of the environment is matched from the name of the field
+    (`maxConnections` is `MAX_CONNECTIONS`), and a key of a map is read back the other way (`FREE_TIER` is
+    `freeTier`); every word `--path=value` before a lone `--` is a setting. What a test gives comes with
+    [the server in memory](#the-server-in-memory).
+
 24. **A file of settings may hold comments,** and a comma after the last item, as .NET's do. JSON gains the
     options (`JsonOptions.comments` and `trailingCommas`, choice 3688, built), off by default, and the reader of settings alone turns it on: a body of a
     request is read as RFC 8259 writes it ([`json.md`](json.md#not-taken)).
@@ -657,18 +665,26 @@ server, which `TestServer` does not.
 25. **An error of a setting says where it came from, and never its value:**
 
     ```text
-    settings.json: $.database.port: must be a number (line 4, column 13)
-    environment SHOP__DATABASE__PORT: must be a number
-    settings.production.json: $.pageSize: must be from 1 to 500
+    settings.json: $.database.port: must be a whole number (line 4, column 17)
+    environment SHOP__DATABASE__PORT: must be a whole number
+    command line --pageSize: must be a whole number
+    settings.production.json: $.pageSize: must be from 1 to 500 (line 2, column 17)
+    environment SHOP__DATABSE__URL: is no setting
+    $.database.url: is missing
     ```
 
-    The settings are read and checked (proposal 21) before `start` is called; every error is written, and the
-    program ends with 1 before it listens, so a deployment with a wrong setting fails at once and not at its
-    first request.
+    The settings are read and checked (proposal 21) where `start` asks for them, before anything listens; every
+    error is written, and the program ends with 1, so a deployment with a wrong setting fails at once and not at
+    its first request. *Built on 17 December 2026 ([choices 3689 and
+    3693](../../decisions/2026-12-17.md#the-settings-of-a-program)):* `SettingsError` holds the lines, in
+    `AppError.Settings`; a value of a file is told with its path, its line and its column, a variable and a word
+    of the command line by their names, and a field no source sets by its path alone.
 
 26. **Secrets.** A setting is read from a file when its variable ends in `_FILE`:
     `SHOP__DATABASE__PASSWORD_FILE=/run/secrets/db` sets `database.password` to the text of that file, without its
-    last line break, as the images of PostgreSQL read theirs, and as Docker and Kubernetes hand secrets over. A
+    last line break, as the images of PostgreSQL read theirs, and as Docker and Kubernetes hand secrets over; a
+    field whose own name ends so, `logFile`, is set by its variable, `SHOP__LOG_FILE`, as any other is (choice
+    3696, built). A
     field of the type `Secret` holds its text and writes `***` wherever it is written, `$"{settings}"`, the log,
     JSON; `reveal()` lends the text to the call that needs it, and its bytes are written over when it ends. A
     program that logs its settings at the start writes no password.
@@ -677,7 +693,8 @@ server, which `TestServer` does not.
     holds two versions of them at once. A change is taken by a restart, or by [the reload of part
     5](http-server.md#several-processes), which starts new workers once the server's slice 5 is built, after the
     preview (choice 3623). The environment is named by
-    `SHOP__ENVIRONMENT`, `production` by default; `development` and `test` are the other two the framework knows.
+    `SHOP__ENVIRONMENT`, or by `--environment=development` on the command line (choice 3686, built),
+    `production` by default; `development` and `test` are the other two the framework knows.
 
 28. **The server's own settings come from the same sources.** The section `server` (its addresses, its limits,
     its times to stop, its processes) is read into the options of [part 5](http-server.md#limits), so an operator
@@ -690,8 +707,8 @@ server, which `TestServer` does not.
 
 ## Start and end
 
-29. **The order of a start.** The settings of the server are read, the log is set, the settings of the program are
-    read and checked, `start` is called, the listeners are bound, the work in the background starts, and the
+29. **The order of a start.** The settings of the server are read, the log is set, `start` is called, which
+    reads and checks the settings of the program (`host.settingsAsync<T>()`), the listeners are bound, the work in the background starts, and the
     server takes connections; the log says where it listens and in which environment. An error anywhere before
     the server takes connections is written and ends the program with 1, and what `start` made is let go of.
 
@@ -769,7 +786,7 @@ server, which `TestServer` does not.
 
     ```sg
     async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
-        var settings = try host.settings<ShopSettings>()
+        var settings = try await host.settingsAsync<ShopSettings>()
         return build(host, new shared Shop { settings = settings, db = try await DbSource.openAsync(...) })
     }
 
@@ -895,7 +912,9 @@ a bottleneck too large to pass.*
    9457, the shaper of problems, development's answer, and `IValidatable` with the reading of
    [`fields.md`](fields.md#the-slices).
 4. **Settings:** *Decided on 17 December 2026 (choices 3678 to 3690), in three pull requests; the first, the
-   options `comments` and `trailingCommas` of JSON, `Environment.names()` and `Secret`, built the same day.* The
+   options `comments` and `trailingCommas` of JSON, `Environment.names()` and `Secret`, and the second, the
+   reader, `host.settingsAsync<T>()` (choices 3692 to 3696), built the same day; the server's own settings
+   follow.* The
    sources, comments in the file, names in the environment, the command line, `Secret` and
    `_FILE`, the check at the start, the server's own settings.
 5. **Start and end:** work in the background, `host.started` and `host.stop()`, the order of an end, the state

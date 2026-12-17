@@ -442,19 +442,174 @@ one. Its fields are read-only.
 | Field | What it is |
 |---|---|
 | `string name` | The name of the program's settings in the environment, `SHOP` for `SHOP__ENVIRONMENT`: capital letters and digits, a letter first, with one `_` between words |
-| `string environment` | The variable `{name}__ENVIRONMENT`, and `production` when it is not set or empty. `development` and `test` are the other two the framework knows; any other name is taken as it is |
+| `string environment` | The word `--environment=development` of the command line, before a lone `--`, or the variable `{name}__ENVIRONMENT`, and `production` when neither is set or it is empty. `development` and `test` are the other two the framework knows; any other name is taken as it is |
 | `Clock clock` | The [clock](./time.md#clock) the framework and the program read: the system's |
 | `List<string> args` | The command line, as `main` was given it and passed to `runAsync` |
 
 | Signature | What it does |
 |---|---|
 | `bool isDevelopment(read this)`, `isTest(read this)`, `isProduction(read this)` | Whether the environment is `development`, `test` or `production`; a name written wrong is none of them |
+| `async Result<T, AppError> settingsAsync<T>(read this) where T : IDecodable, ISendable` | The [settings](#settings) of the program, read into a `T` from the files of the working folder, the environment and the command line; every error of theirs at once, as `AppError.Settings` |
 
 ## `AppError`
 
-`public open union AppError { Io(IoError error), Json(JsonError error), Text(string text) }`: the error of a
-program's start, of a part of `std` the start met, which `try` turns into it, or a text of the program's. It is
-written as the error it holds, so `main` that ends with one says it. It is `open`: a `match` on it ends with `_`.
+`public open union AppError { Io(IoError error), Json(JsonError error), Settings(SettingsError error), Text(string text) }`:
+the error of a program's start, of a part of `std` the start met, which `try` turns into it, what is wrong with
+its [settings](#settings), or a text of the program's. It is written as the error it holds, so `main` that ends
+with one says it. It is `open`: a `match` on it ends with `_`.
+
+## Settings
+
+`host.settingsAsync<T>()` reads the settings of a program into one struct of its own, any type that names
+`IDecodable`, from four sources, each over the one before:
+
+1. `settings.json` in the working folder;
+2. `settings.{environment}.json` beside it, `settings.production.json` when nothing names the environment;
+3. the environment: every variable under the name of the program, `SHOP__`;
+4. the command line: every word `--path=value` before a lone `--`.
+
+| The setting | In a file | In the environment | On the command line |
+|---|---|---|---|
+| A field of a struct inside another, `database.maxConnections` | `{ "database": { "maxConnections": 40 } }` | `SHOP__DATABASE__MAX_CONNECTIONS=40` | `--database.maxConnections=40` |
+| An item of a list, `admins` | `{ "admins": ["ada", "bob"] }` | `SHOP__ADMINS__0=ada`, `SHOP__ADMINS__1=bob` | `--admins.0=ada`, `--admins.1=bob` |
+| A key of a map, `limits` | `{ "limits": { "freeTier": 10 } }` | `SHOP__LIMITS__FREE_TIER=10` | `--limits.freeTier=10` |
+
+**The names.** A file and the command line write the name of a field as the struct writes it, with `.` between
+levels on the command line. The environment writes it in capitals, with `_` between its words and `__` after
+the name of the program and between levels: `maxConnections` is `MAX_CONNECTIONS`, `http2Window` is
+`HTTP2_WINDOW`. A key of a map is read back the other way, `FREE_TIER` as `freeTier`; a key that is not written
+so is given in a file or on the command line. A word with no `=`, and every word after `--`, is the program's
+own; `host.args` holds them all.
+
+**One source over another.** A struct and a map are laid over one another member by member: a file gives
+`database.url` and a variable `database.maxConnections`. A list a source gives takes the place of the whole
+list of the sources before it, so `"admins": ["ada", "bob", "cy"]` in a file and `SHOP__ADMINS__0=zed` give
+`["zed"]`; the items of the environment and the command line are numbered from 0 with none left out. A union
+is an object with a member `type` that names its variant, as [JSON writes one](./json.md), and the last source
+that names the variant takes the place of the whole value.
+
+**What a value may be.** A value of a file keeps its kind of JSON, so `"port": "5432"` is not a number; a file
+may hold comments (`//` and `/* */`) and a comma after the last item. A variable and a word of the command line
+hold a text, read as the type of the field: a `bool` is `true` or `false`, a number is written as SG reads one,
+an enum is the name of its variant, and a type with a text of its own reads it (`30s` for a `Duration`). An
+empty text is `null` for a `T?`, `""` for a `string`, and an error for any other type.
+
+**What must be set.** A field that is a `T?` or has a default may be left out of every source. Any other is an
+error when no source sets it. A struct that names [`IValidatable`](./encoding.md#ivalidatable-and-checks) is checked once it is read.
+A name that is no setting is an error in every source, in a file as in the environment and on the command line,
+so `SHOP__DATABSE__URL` stops the program at its start. The section `server` and the name `ENVIRONMENT` are the
+framework's.
+
+**Secrets.** A variable whose name ends in `_FILE` names a file, and the setting is the text of that file
+without one line break at its end: `SHOP__DATABASE__PASSWORD_FILE=/run/secrets/db` sets `database.password`, as
+Docker and Kubernetes hand secrets over. The setting given both ways is an error, as is a file that is not
+there, is not text or holds more than 1 MiB. A field whose own name ends so, `logFile`, is set by its variable,
+`SHOP__LOG_FILE`, as any other field is. A field of the type [`Secret`](#secret) is written as `***` wherever the
+settings are written.
+
+**The files.** Each of the two may be missing. Each holds one object, and one of more than 1 MiB is an error.
+The environment chooses the second: `SHOP__ENVIRONMENT=development`, or `--environment=development`, reads
+`settings.development.json`. A file does not name the environment.
+
+```sg
+struct DatabaseSettings : IDecodable, IValidatable {
+    string url
+    Secret password
+    int maxConnections = 10
+
+    public void validate(read this, ref Checks check) {
+        check.range("maxConnections", this.maxConnections, 1, 100)
+    }
+}
+
+struct ShopSettings : IDecodable {
+    DatabaseSettings database
+    int pageSize = 20
+    List<string> admins = List<string>()
+    Duration? timeout = null
+}
+
+struct Shop {
+    int pageSize
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var settings = try await host.settingsAsync<ShopSettings>()
+    print($"{settings.database.url} {settings.database.password} {settings.database.maxConnections}")
+    print($"{settings.pageSize} {settings.admins} {settings.timeout ?? Duration.fromSeconds(5)}")
+    var app = HttpApp(host, new shared Shop { pageSize = settings.pageSize })
+    app.listenUnix("shop.sock")
+    return Ok(app)
+}
+
+// The words a shell would give the program, and a token cancelled already, so that the example ends.
+async Result<void, AppError> main() {
+    var words = List<string> { "--database.url=postgres://db/shop", "--database.password=hunter2", "--admins.0=ada", "--admins.1=bob", "--timeout=30s" }
+    var stop = CancellationSource()
+    stop.cancel()
+    return await HttpApp.runAsync(start, "SHOP", words, stop.token())
+}
+```
+
+```text
+postgres://db/shop *** 10
+20 ["ada", "bob"] 30s
+```
+
+## `SettingsError`
+
+What is wrong with the settings of a program: every error, in the order they were found, each a line that says
+where the value came from and what it must be, and never the value. A value of a file is named by its file, its
+path, its line and its column; a variable and a word of the command line by their names; and a field no source
+sets by its path alone. It is written as its lines, one after another, so a `main` that ends with it writes
+them on the standard error and the program ends with 1 before it listens.
+
+| Field | What it is |
+|---|---|
+| `List<string> lines` | The errors, each on a line of its own; read-only |
+
+```sg panic
+struct DatabaseSettings : IDecodable {
+    string url
+    Secret password
+}
+
+struct ShopSettings : IDecodable {
+    DatabaseSettings database
+    int pageSize = 20
+    List<string> admins = List<string>()
+}
+
+struct Shop {
+    int pageSize
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var settings = try await host.settingsAsync<ShopSettings>()
+    return Ok(HttpApp(host, new shared Shop { pageSize = settings.pageSize }))
+}
+
+async Result<void, AppError> main() {
+    var words = List<string> { "--database.url=postgres://db/shop", "--pageSize=many", "--admins.0=ada", "--admins.2=cy", "--pagesize=50" }
+    return await HttpApp.runAsync(start, "SHOP", words)
+}
+```
+
+```text
+error: $.database.password: is missing
+    command line --pageSize: must be a whole number
+    command line --admins.2: the item 1 is not set
+    command line --pagesize: is no setting
+```
+
+The same errors of a file and of the environment:
+
+```text
+settings.json: $.pageSize: must be a whole number (line 4, column 17)
+environment SHOP__PAGE_SIZE: must be a whole number
+environment SHOP__DATABASE__PASSWORD_FILE: its file cannot be read: not found
+environment SHOP__DATABSE__URL: is no setting
+```
 
 ## `Secret`
 
