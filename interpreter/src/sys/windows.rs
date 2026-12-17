@@ -411,30 +411,40 @@ struct JobLimits {
     peak_job_memory: usize,
 }
 
-/// A program `sg` started and waits for (git, as it fetches a package; choice 2648), which does
+/// A program `sg` starts and waits for (git, as it fetches a package; choice 2648), which does
 /// not go on when `sg` ends: it is put in a job of its own that is closed with `sg`, however
 /// `sg` ends, and what it started is in the job with it (the `git.exe` on the path is often a
 /// program that starts the real one). A system that gives no job has the program ended alone.
+/// The program is put in the job once it runs: an `sg` ended between the two leaves it.
 pub(crate) struct Tied {
     job: Handle,
 }
 
 impl Tied {
-    pub(crate) fn of(child: &std::process::Child) -> Tied {
-        use std::os::windows::io::AsRawHandle;
+    /// The tie of a program that is started next: its job, empty until `holds`.
+    pub(crate) fn before() -> Tied {
         const EXTENDED_LIMITS: i32 = 9;
         const KILL_ON_JOB_CLOSE: u32 = 0x2000;
         // SAFETY: a job with no name; the limits are a structure of the size given, zero but
-        // for the flags; the handle of the child is open while the child is.
+        // for the flags.
         unsafe {
             let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
             if !job.is_null() {
                 let mut limits: JobLimits = std::mem::zeroed();
                 limits.flags = KILL_ON_JOB_CLOSE;
                 SetInformationJobObject(job, EXTENDED_LIMITS, (&limits as *const JobLimits).cast(), std::mem::size_of::<JobLimits>() as u32);
-                AssignProcessToJobObject(job, child.as_raw_handle().cast());
             }
             Tied { job }
+        }
+    }
+
+    /// The program was started: it is put in the job.
+    pub(crate) fn holds(&self, child: &std::process::Child) {
+        use std::os::windows::io::AsRawHandle;
+        if !self.job.is_null() {
+            // SAFETY: the job is open until this is dropped, and the handle of the child while
+            // the child is.
+            unsafe { AssignProcessToJobObject(self.job, child.as_raw_handle().cast()) };
         }
     }
 
