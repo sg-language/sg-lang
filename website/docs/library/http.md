@@ -511,7 +511,8 @@ the last one: a work that is the whole of a program calls `this.life.stop()` as 
 does after its third round.
 
 **A work that fails stops the program.** One that gives back an error, or panics, is written in the log with its
-name, the program stops as a signal stops it, and ends with 1:
+name, the program stops as a signal stops it, and ends with 1 (on Windows on Arm a panic ends the program at
+once, as [every panic does there](./tasks.md#taskgroup)):
 
 ```text
 ERROR the work in the background "mailer" ended with an error: the queue is gone; the program stops

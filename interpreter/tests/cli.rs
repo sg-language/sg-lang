@@ -7506,8 +7506,8 @@ fn an_app_with_no_server_runs_its_work() {
         }
     }
     // A work that panics: the panic is told as any, then the log says which work it was, the rest
-    // is told to end, and the program ends with 1. A compiled program on Windows on Arm ends at the
-    // panic, as every program does there.
+    // is told to end, and the program ends with 1. On Windows on Arm a panic under a group ends the
+    // program, interpreted or compiled (choice 2631): it ends at the panic, with 1.
     let panicked = |(code, out, err): (i32, String, String), how: &str| {
         assert_eq!(code, 1, "{how}: {err}");
         assert_eq!(out, "start: panic in production\nstart: not started yet\nsteady: started\nsteady: ended\nthe ledger is let go with 1 entries\nmain: the host gave back\n", "{how}: {err}");
@@ -7517,9 +7517,18 @@ fn an_app_with_no_server_runs_its_work() {
         assert!(err.contains("in the task `appRunWork` started here:"), "{how}: {err}");
         assert!(err.ends_with(&format!("ERROR the work in the background \"odd\" panicked: the program stops\n{FAILED}")), "{how}: {err}");
     };
-    panicked(with(Command::new(env!("CARGO_BIN_EXE_sg")).arg(dir.join("worker.sg")), &["panic"], &[]), "interpreted");
-    if compiler && !cfg!(all(windows, target_arch = "aarch64")) {
-        panicked(with(&mut Command::new(&binary), &["panic"], &[]), "compiled");
+    let interpreted = with(Command::new(env!("CARGO_BIN_EXE_sg")).arg(dir.join("worker.sg")), &["panic"], &[]);
+    if cfg!(all(windows, target_arch = "aarch64")) {
+        let (code, out, err) = interpreted;
+        assert_eq!(code, 1, "{err}");
+        assert_eq!(out, "start: panic in production\nstart: not started yet\nsteady: started\n", "{err}");
+        assert!(err.starts_with("INFO  started (production)\npanic: index 3 is out of range: the length is 0\n"), "{err}");
+        assert!(!err.contains("the program stops"), "{err}");
+    } else {
+        panicked(interpreted, "interpreted");
+        if compiler {
+            panicked(with(&mut Command::new(&binary), &["panic"], &[]), "compiled");
+        }
     }
     // A signal of the system, and a second one while the program still waits for a work that does
     // not hear its token: the first ends `steady`, the second ends the program at once. The log is
