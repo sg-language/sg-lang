@@ -62,7 +62,8 @@ at least as fast as the fastest rival, written on the same protocol layer that S
   client waits until its own time runs out.
 - A body larger than the block of the connection cannot be read as a stream, and a file is sent by reading it
   into the program (no `sendfile`). The connections of one listener are taken by one task, on the loop of one
-  thread, which hands each to a thread with nothing to do and takes the next at once (choice 3465).
+  thread, which hands each to a thread with nothing to do and takes the next at once (choice 3465). A connection
+  lets the others of its thread go first after 16 requests in a row (choice 3691).
 - Under it, each thread of the pool waits on a loop of the network of its own (choices 1708 to 1714), and a panic
   in a task of a `TaskGroup` ends that task alone (choices 2619 to 2634). The process still ends on a panic
   outside a group, inside a `lock` block, on memory or a stack that ran out, and on every panic on Windows on Arm.

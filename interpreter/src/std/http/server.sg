@@ -543,6 +543,10 @@ async void httpSecure<A, S>(shared HttpServerCore<A> core, S stream, shared TlsS
 // The time a handshake of TLS may take, as Kestrel's.
 const int HttpHandshakeMilliseconds = 10000
 
+// The requests of a connection served in a row before its task lets the others of its thread go
+// first.
+const nint HttpRequestsPerTurn = 16
+
 // Serves the requests of one connection, one context for them all. `aborted` is cancelled when
 // the client goes (the loop of the network tells of a listener's connection, choice 3433), when a
 // limit or a read or write that fails closes the connection, and when the stop's time runs out
@@ -571,6 +575,7 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         connection = info, server = HttpServerCounters { counts = share core.counts }, aborted = given, stopping = core.stopping.token(),
         traceId = TraceId { high = 0, low = 0 }
     }
+    nint served = 0
     while true {
         Result<bool, IoError> head = Ok(false)
         ref ctx.request.cell as c {
@@ -618,6 +623,14 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         }
         if !go || overHttp2 {
             break
+        }
+        // A client that sends its requests faster than it reads the answers never makes the loop
+        // wait while the buffers of the system take them: every so many requests the task goes to
+        // the back of its thread's queue, so that the other connections there are served too, as
+        // Go's scheduler takes a goroutine off its thread after 10 ms.
+        served += 1
+        if served % HttpRequestsPerTurn == 0 {
+            await System.yieldAsync()
         }
     }
     ref ctx.request.cell as c {
