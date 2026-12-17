@@ -282,8 +282,9 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     // Runs a program (choices 3624, 3654 to 3656): names the host `name` (its environment is the
     // variable `{name}__ENVIRONMENT`), calls `start` once, binds the listeners it asked for, writes
     // in the log where it listens, and serves until `token` is cancelled or the program is stopped
-    // by a signal. An error before the server serves (a name that is not one, `start`'s, links
-    // added out of their order, a listener that does not bind) is given back, and `main` ends with 1.
+    // by a signal. An error before the server serves (a name that is not one, of the program or of
+    // its environment, `start`'s, links added out of their order, a listener that does not bind) is
+    // given back, and `main` ends with 1.
     public async Result<void, AppError> runAsync(read Func<ref AppHost, async Result<HttpApp<S>, AppError>> start, read string name, List<string> args = List<string>(), read CancellationToken token = CancellationToken.None) {
         var host = try httpHostOf(name, args)
         var app = try await start(ref host)
@@ -517,7 +518,8 @@ struct HttpNotFound : IEndpoint {
 
 // The host `runAsync` names (choice 3654): a name of capital letters and digits, a letter first,
 // with one `_` between words, since `__` parts the levels of a setting's name. Its environment is
-// the variable `{name}__ENVIRONMENT`, or the word `--environment=` of the command line.
+// the variable `{name}__ENVIRONMENT`, or the word `--environment=` of the command line, and is
+// letters, digits, `-` and `_` (choice 3697).
 Result<AppHost, AppError> httpHostOf(read string name, List<string> args) {
     var good = !name.isEmpty() && !name.contains("__") && !name.endsWith("_")
     var first = true
@@ -532,6 +534,7 @@ Result<AppHost, AppError> httpHostOf(read string name, List<string> args) {
         return Error(AppError.Text($"the name of a program, \"{name}\", is capital letters and digits, a letter first, with one `_` between words: \"SHOP\", \"ORDER_SERVICE\"".toString()))
     }
     var environment = Environment.get($"{name}__ENVIRONMENT".toString()) ?? ""
+    var named = $"environment {name}__ENVIRONMENT".toString()
     // `--environment=development` on the command line, before a lone `--`, is over the variable
     // (choice 3686).
     for word in read args {
@@ -540,6 +543,14 @@ Result<AppHost, AppError> httpHostOf(read string name, List<string> args) {
         }
         if word.startsWith("--environment=") {
             environment = word["--environment=".length()..].clone()
+            named = "command line --environment"
+        }
+    }
+    // The name is a part of the name of a file, `settings.{environment}.json`, so it is letters,
+    // digits, `-` and `_` (choice 3697): `../x` would read a file outside the working folder.
+    for c in environment.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+            return Error(AppError.Text($"{named}: the name of an environment is letters, digits, `-` and `_`: \"production\", \"staging-2\"".toString()))
         }
     }
     if environment.isEmpty() {

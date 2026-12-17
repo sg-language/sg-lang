@@ -23,8 +23,9 @@ public struct AppHost {
     public readonly string name
     // The environment the program runs in (choice 3642): the word `--environment=` of the command
     // line, or the variable `{name}__ENVIRONMENT` (choice 3686), and `production` when neither is
-    // set or it is empty. `development` and `test` are the other two the
-    // framework knows; any other name, `staging`, is taken, and is none of the three.
+    // set or it is empty. `development` and `test` are the other two the framework knows; any other
+    // name, `staging`, is taken, and is none of the three. It is letters, digits, `-` and `_`
+    // (choice 3697), as it is a part of the name of a file.
     public readonly string environment
     // The time the framework and the program read (choice 3641): the system's, or a test's.
     public readonly Clock clock

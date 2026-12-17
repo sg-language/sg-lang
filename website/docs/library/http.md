@@ -199,7 +199,7 @@ It prints, with the log's line on the standard error:
 | Signature | What it does |
 |---|---|
 | `HttpApp<S> HttpApp(read AppHost host, shared S state)` | An application of `host` that holds `state`; the environment and the clock of the host are copied, so it keeps no borrow of it |
-| `async Result<void, AppError> HttpApp.runAsync(read Func<ref AppHost, async Result<HttpApp<S>, AppError>> start, read string name, List<string> args = List<string>(), read CancellationToken token = CancellationToken.None)` | Runs a program: the host named `name`, its environment the variable `{name}__ENVIRONMENT`, its command line `args`; `start` called once; its listeners bound; served until `token` is cancelled, or a signal comes when `server.stopOnSignals` is on. A name that is not one, an error of `start`, links added out of their [order](#the-order-of-the-links) and a listener that does not bind end the run before it serves. The type `S` is found from what `start` gives |
+| `async Result<void, AppError> HttpApp.runAsync(read Func<ref AppHost, async Result<HttpApp<S>, AppError>> start, read string name, List<string> args = List<string>(), read CancellationToken token = CancellationToken.None)` | Runs a program: the host named `name`, its environment the variable `{name}__ENVIRONMENT`, its command line `args`; `start` called once; its listeners bound; served until `token` is cancelled, or a signal comes when `server.stopOnSignals` is on. A name that is not one, a name of an environment that is not letters, digits, `-` and `_`, an error of `start`, links added out of their [order](#the-order-of-the-links) and a listener that does not bind end the run before it serves. The type `S` is found from what `start` gives |
 | `void listen(ref this, read string address, ListenOptions options = ListenOptions {})` | Listens for TCP at `host:port` once the application runs, as [`HttpServer.listen`](#httpserver) does |
 | `void listenUnix(ref this, read string path, ListenOptions options = ListenOptions {})` | Listens at a path of the machine once the application runs |
 | `void use(ref this, IMiddleware* link)` | Adds a [link](#the-pipeline) after those added before it |
@@ -442,7 +442,7 @@ one. Its fields are read-only.
 | Field | What it is |
 |---|---|
 | `string name` | The name of the program's settings in the environment, `SHOP` for `SHOP__ENVIRONMENT`: capital letters and digits, a letter first, with one `_` between words |
-| `string environment` | The word `--environment=development` of the command line, before a lone `--`, or the variable `{name}__ENVIRONMENT`, and `production` when neither is set or it is empty. `development` and `test` are the other two the framework knows; any other name is taken as it is |
+| `string environment` | The word `--environment=development` of the command line, before a lone `--`, or the variable `{name}__ENVIRONMENT`, and `production` when neither is set or it is empty. `development` and `test` are the other two the framework knows; any other name of letters, digits, `-` and `_` is taken as it is |
 | `Clock clock` | The [clock](./time.md#clock) the framework and the program read: the system's |
 | `List<string> args` | The command line, as `main` was given it and passed to `runAsync` |
 
@@ -509,7 +509,9 @@ settings are written.
 
 **The files.** Each of the two may be missing. Each holds one object, and one of more than 1 MiB is an error.
 The environment chooses the second: `SHOP__ENVIRONMENT=development`, or `--environment=development`, reads
-`settings.development.json`. A file does not name the environment.
+`settings.development.json`. A file does not name the environment. Its name is letters, digits, `-` and `_`:
+any other, `../x`, ends the program at its start with
+`command line --environment: the name of an environment is letters, digits, `-` and `_`: "production", "staging-2"`.
 
 ```sg
 struct DatabaseSettings : IDecodable, IValidatable {

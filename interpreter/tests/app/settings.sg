@@ -71,7 +71,14 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
 
 async Result<void, AppError> main(List<string> args) {
     match await HttpApp.runAsync(start, "SHOP", args) {
-        Error(Text(_)) => return Ok()
+        // `start` ends with the text "read" once it printed the settings; any other text is an
+        // error of the start itself, as a name of an environment that is none.
+        Error(Text(text)) => {
+            if text == "read" {
+                return Ok()
+            }
+            return Error(AppError.Text(text))
+        }
         Error(e) => return Error(e)
         Ok => return Ok()
     }
