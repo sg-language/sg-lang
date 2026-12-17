@@ -1127,13 +1127,19 @@ struct JsonDecoder<from source> : IDecoder {
         return this.keep(DecodeError.Missing, JsonWantNothing, false, names.name(index, this.case).clone())
     }
 
-    public DecodeError check(ref this, read TypeNames names, nint index, read string code, read string message) {
+    // A struct inside another value is given to what holds it (choice 3703): the call that
+    // started the reading gives what was kept, and a reading in place gives it with the end of
+    // the value. The struct that is the whole text is not given.
+    public DecodeError? check(ref this, read TypeNames names, nint index, read string code, read string message) {
         if this.kept.length() >= this.most {
             return DecodeError.TooManyErrors
         }
         this.kept.add(JsonKept { code = DecodeError.Failed, wanted = JsonWantNothing, at = this.reader.at, holder = false, name = names.name(index, this.case).clone(), check = code.clone(), message = message.clone() })
         if this.kept.length() >= this.most {
             return DecodeError.TooManyErrors
+        }
+        if this.reader.levels > 0 {
+            return null
         }
         return DecodeError.Failed
     }

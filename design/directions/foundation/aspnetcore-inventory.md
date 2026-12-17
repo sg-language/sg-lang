@@ -65,7 +65,7 @@ gone over when each part starts.*
 | Binding to a class (`Bind`, `Get<T>`) | **Takes:** `host.settingsAsync<T>()`, through the code made from fields | Part 6, proposal 23 |
 | `IOptions<T>`, named options | **Otherwise:** a struct, held in the state; a section is a field | Part 6, proposal 3 |
 | `ASPNETCORE_URLS`, the section `Kestrel` (`Limits`, `Endpoints`) | **Takes:** the section `server`, `SHOP__SERVER__URLS` and `SHOP__SERVER__LIMITS__MAX_BODY_BYTES`, with what `start` sets over it; a time with its unit, `25s`, where Kestrel reads `00:00:25`. **Otherwise:** an endpoint of HTTPS is asked for in `start`, as the settings hold no certificate | Part 6, proposal 28 |
-| `ValidateDataAnnotations`, `ValidateOnStart`, `IValidateOptions` | **Takes:** `IValidatable`, always at the start; a missing setting is an error, never a zero (choice 3155) | Part 6, proposals 21 and 25 |
+| `ValidateDataAnnotations`, `ValidateOnStart`, `IValidateOptions` | **Takes:** `IValidatable`, always at the start; a missing setting is an error, never a zero (choice 3155); every level of the settings is checked at one start (choice 3703) | Part 6, proposals 21 and 25 |
 | `IOptionsSnapshot`, `IOptionsMonitor`, reload on change | **Leaves:** a program never holds two versions of its settings; a change is a restart or a reload of the workers | Part 6, proposal 27 |
 | An unknown key passed over | **Otherwise:** an error at the start, so a misspelt name fails at once | Part 6, proposal 23 |
 
@@ -177,7 +177,7 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 | `[FromServices]`, `[FromKeyedServices]` | **Otherwise:** `read S state` | Part 7, proposal 9 |
 | `HttpContext`, `CancellationToken`, `ClaimsPrincipal`, `Stream`, `PipeReader`, `IFormFile` as parameters | **Otherwise:** all from the context, the last parameter of every shape | Part 7, proposal 9 |
 | `TryParse`, `BindAsync` (a type that reads itself) | **Otherwise:** a type of the program reads itself through the code made from fields, or writes its `decode` | [`fields.md`](fields.md) |
-| Validation (.NET 10 `AddValidation`, data annotations, `IValidatableObject`) | **Takes:** `IValidatable`, called by the `decode` the compiler makes (choice 3092); built, with `Checks.fail`, `length` and `range` (choices 3665 to 3669) | Part 6, proposal 21 |
+| Validation (.NET 10 `AddValidation`, data annotations, `IValidatableObject`) | **Takes:** `IValidatable`, called by the `decode` the compiler makes (choice 3092); built, with `Checks.fail`, `length` and `range` (choices 3665 to 3669); a struct inside another is checked with what holds it, as the visitor of MVC goes down a model, and one answer lists every check that fails (choice 3703) | Part 6, proposal 21 |
 | A 400 with `ValidationProblemDetails` | **Otherwise:** a problem of RFC 9457 with `errors` as its example writes them; a body that reads but fails is 422 (choice 3093); built, each error with its pointer, code and message (choices 3670 to 3675) | Part 6, proposal 20 |
 | JSON read with the case of names ignored (the defaults of the web) | **Otherwise:** names are read as written; `NameCase` names another case | [`json.md`](json.md) |
 

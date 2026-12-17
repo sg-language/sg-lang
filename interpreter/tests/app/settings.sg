@@ -35,6 +35,8 @@ struct ShopSettings : IDecodable {
     string? motto = null
     Level level = Level.Quiet
     Duration? timeout = null
+    // A text of another type, read after a time: its error is not that of a time.
+    DateTime? since = null
     bool http2Window = false
     string logFile = ""
     Store? store = null

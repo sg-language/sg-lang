@@ -2,7 +2,9 @@
 // `validate` once every field has read, and each check that fails is an error of the reading, kept
 // in the decoder at the field it names, with the code of the check and its message, gathered with
 // the others up to the decoder's limit. A struct with a field that did not read is not checked; a
-// JSON Pointer places each error in the names the client sent.
+// JSON Pointer places each error in the names the client sent. A value inside a struct that fails a
+// check of its own is a value all the same (choice 3703): the struct that holds it is checked too,
+// at every depth, so one reading tells every check that fails.
 
 struct Line : IDecodable, IValidatable {
     string sku
@@ -36,6 +38,56 @@ struct SignUp : IDecodable, IValidatable {
     }
 }
 
+// A struct in a struct in a struct, each with checks of its own, the one inside held as it is, as
+// a `?`, in a list and in a map.
+struct Inner : IDecodable, IValidatable {
+    int depth
+
+    public void validate(read this, ref Checks check) {
+        check.range("depth", this.depth, 1, 9)
+    }
+}
+
+struct Middle : IDecodable, IValidatable {
+    Inner inner
+    Inner? spare
+    HashMap<string, Inner> named = HashMap<string, Inner>()
+    int width
+
+    public void validate(read this, ref Checks check) {
+        check.range("width", this.width, 1, 9)
+        // A check of a value inside, which may have failed a check of its own.
+        if this.inner.depth > this.width {
+            check.fail("inner", "deeper", "is deeper than it is wide")
+        }
+    }
+}
+
+struct Outer : IDecodable, IValidatable {
+    Middle middle
+    List<Middle> more = List<Middle>()
+    string name
+
+    public void validate(read this, ref Checks check) {
+        check.length("name", this.name, 1, 3)
+    }
+}
+
+// A struct with no check of its own around one that has.
+struct Plain : IDecodable {
+    Inner inner
+    int n
+}
+
+// A struct read by hand around one the compiler reads.
+struct Wrapped : IDecodable {
+    Inner inner
+
+    public Result<Wrapped, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        return Ok(Wrapped { inner = try Inner.decode(ref from) })
+    }
+}
+
 // Every check, many times: the errors stop at the decoder's limit.
 struct Many : IDecodable, IValidatable {
     int n
@@ -54,6 +106,73 @@ struct Login<from input> : IDecodable, IValidatable {
     public void validate(read this, ref Checks check) {
         check.length("user", this.user, 3, 8)
     }
+}
+
+// One that borrows around another, each with a check.
+struct Session<from input> : IDecodable, IValidatable {
+    Login login
+    int minutes
+
+    public void validate(read this, ref Checks check) {
+        check.range("minutes", this.minutes, 1, 60)
+    }
+}
+
+// The same two with texts of their own, read from bytes whole.
+struct Account : IDecodable, IValidatable {
+    string user
+
+    public void validate(read this, ref Checks check) {
+        check.length("user", this.user, 3, 8)
+    }
+}
+
+struct Visit : IDecodable, IValidatable {
+    Account login
+    int minutes
+
+    public void validate(read this, ref Checks check) {
+        check.range("minutes", this.minutes, 1, 60)
+    }
+}
+
+// What a reading in place gives of `text`, and that `Json.decodeBytes` gives the same of the same
+// bytes.
+void inPlace(read string text, JsonOptions options) {
+    var bytes = List<byte>()
+    for b in text.asBytes() {
+        bytes.add(b)
+    }
+    string whole = match Json.decodeBytes<Visit>(bytes, options) {
+        Ok(_) => "read"
+        Error(e) => listed(e)
+    }
+    var place = Json.inPlace(ref bytes, options)
+    string here = match Session.decode(ref place) {
+        Ok(_) => "read"
+        Error(code) => listed(place.error(code))
+    }
+    print($"  {here}")
+    if here != whole {
+        print($"  but the bytes read whole give: {whole}")
+    }
+}
+
+// Every error of `e` on one line.
+string listed(read JsonError e) {
+    var text = string.withCapacity(200)
+    match read e.kind {
+        InvalidValue(errors) => {
+            for x in errors {
+                if !text.isEmpty() {
+                    text.write(", ")
+                }
+                text.write($"{x.pointer} {x.code}")
+            }
+        }
+        _ => text.write($"{e}")
+    }
+    return text
 }
 
 // A `decode` written by hand calls no `validate`.
@@ -97,8 +216,27 @@ void main() {
     show<SignUp>("{\"full-name\": \"\", \"age\": 30, \"email\": \"a@b\"}")
     print("a field that did not read: the struct is not checked, its items are:")
     show<SignUp>("{\"full-name\": \"Annabelle\", \"age\": \"x\", \"email\": \"ab\", \"lines\": [{\"sku\": \"ab\", \"count\": 0}, {\"sku\": \"abc\", \"count\": 5}, {\"sku\": \"abcd\", \"count\": 100}]}")
-    print("an item that fails leaves the struct that holds it unchecked:")
+    print("an item that fails a check: the struct that holds it is checked too:")
     show<SignUp>("{\"full-name\": \"Annabelle\", \"age\": 30, \"email\": \"a@b\", \"lines\": [{\"sku\": \"ab\", \"count\": 1}]}")
+    print("three structs inside one another, a check of each:")
+    show<Outer>("{\"middle\": {\"inner\": {\"depth\": 0}, \"width\": 10}, \"name\": \"long\"}")
+    print("the same inside a `?`, a map and a list, and a check of a value that failed its own:")
+    show<Outer>("{\"middle\": {\"inner\": {\"depth\": 12}, \"spare\": {\"depth\": 0}, \"named\": {\"a\": {\"depth\": 1}, \"b\": {\"depth\": 0}}, \"width\": 5}, \"more\": [{\"inner\": {\"depth\": 1}, \"width\": 0}], \"name\": \"ok\"}")
+    print("only the struct deepest inside fails: no value is given:")
+    show<Outer>("{\"middle\": {\"inner\": {\"depth\": 0}, \"width\": 5}, \"name\": \"ok\"}")
+    print("a field of the struct in the middle did not read: neither it nor the one around it is checked:")
+    show<Outer>("{\"middle\": {\"inner\": {\"depth\": 0}, \"width\": \"x\"}, \"name\": \"long\"}")
+    print("a struct with no check around one that fails:")
+    show<Plain>("{\"inner\": {\"depth\": 0}, \"n\": 1}")
+    show<List<Plain>>("[{\"inner\": {\"depth\": 0}, \"n\": 1}, {\"inner\": {\"depth\": 1}, \"n\": 1}]")
+    print("a struct read by hand around one that fails:")
+    show<Wrapped>("{\"depth\": 0}")
+    show<List<Wrapped>>("[{\"depth\": 0}, {\"depth\": 10}]")
+    print("the errors of every depth stop at the decoder's limit:")
+    match Json.decode<Outer>("{\"middle\": {\"inner\": {\"depth\": 0}, \"width\": 10}, \"name\": \"long\"}", JsonOptions { maxErrors = 2 }) {
+        Ok(_) => print("  read")
+        Error(e) => print($"  {listed(e)}")
+    }
     print("the names of a pointer:")
     // A key of a map is a name of the input: `~`, `/`, `%`, a space and a letter not of ASCII are
     // escaped, and a name longer than 64 bytes is cut.
@@ -143,6 +281,16 @@ void main() {
         Ok(login) => print($"  {login.user}")
         Error(code) => print($"  {place.error(code)}")
     }
+    print("in place, a struct around another, a check of each:")
+    inPlace("{\"login\": {\"user\": \"ab\"}, \"minutes\": 0}", JsonOptions {})
+    inPlace("{\"login\": {\"user\": \"ab\"}, \"minutes\": 5}", JsonOptions {})
+    inPlace("{\"login\": {\"user\": \"abc\"}, \"minutes\": 0}", JsonOptions {})
+    inPlace("{\"login\": {\"user\": \"abc\"}, \"minutes\": 5}", JsonOptions {})
+    print("in place, a member no type has is refused and the checks are made:")
+    inPlace("{\"login\": {\"user\": \"ab\", \"x\": 1}, \"minutes\": 0, \"y\": 2}", JsonOptions { refuseUnknown = true })
+    inPlace("{\"login\": {\"user\": \"abc\"}, \"minutes\": 0, \"y\": 2}", JsonOptions { refuseUnknown = true })
+    print("in place, a member left out: the struct is not checked:")
+    inPlace("{\"login\": {\"user\": \"ab\"}}", JsonOptions {})
     print("a stream of values, each checked:")
     var given = List<byte>()
     for b in "[{\"sku\": \"abc\", \"count\": 1}, {\"sku\": \"abc\", \"count\": 0}]".asBytes() {

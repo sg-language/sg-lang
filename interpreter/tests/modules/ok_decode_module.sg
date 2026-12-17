@@ -209,7 +209,7 @@ struct Words : IDecoder {
         return DecodeError.Missing
     }
 
-    public DecodeError check(ref this, read TypeNames names, nint index, read string code, read string message) {
+    public DecodeError? check(ref this, read TypeNames names, nint index, read string code, read string message) {
         this.errors.add($"Failed {names.typeName()}.{names.name(index, NameCase.AsWritten)} {code}: {message}".toString())
         return DecodeError.Failed
     }

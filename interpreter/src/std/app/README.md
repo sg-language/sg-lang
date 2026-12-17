@@ -23,7 +23,9 @@ The types are seen from every file of a program, with no `require` line and no `
   from, and the decoder the type is read from, which lays the sources over one another. The sources are read
   once, where the host is made, and the host keeps them (choice 3698): the settings of the program are read
   from all of them but the section `server`, and that section by the framework that runs the program, into a
-  type of its own (`ServerSettings` of `std.http`).
+  type of its own (`ServerSettings` of `std.http`). A check that fails is kept as a line and its struct given
+  all the same, so every level is checked at one start (choice 3703), and a text read as a `Duration` that is
+  none is told as a time written with no unit (choice 3704).
 - `secret.sg`: `Secret`, a text written as `***` wherever it is written and wiped where it ends (choice 3685), a
   file of its own so that a program that names none reads none of it.
 - `interpreter/tests/std/app/`: the host as `start` is given it, and `AppError`; the application that runs on the

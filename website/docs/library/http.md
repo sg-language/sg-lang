@@ -494,7 +494,9 @@ an enum is the name of its variant, and a type with a text of its own reads it (
 empty text is `null` for a `T?`, `""` for a `string`, and an error for any other type.
 
 **What must be set.** A field that is a `T?` or has a default may be left out of every source. Any other is an
-error when no source sets it. A struct that names [`IValidatable`](./encoding.md#ivalidatable-and-checks) is checked once it is read.
+error when no source sets it. A struct that names [`IValidatable`](./encoding.md#ivalidatable-and-checks) is checked once it is read, and
+so is each struct inside it: one start tells every check that fails, whatever its depth. A time is a `Duration`,
+written with its unit, `"30s"`: a number alone is told as `must be a time with its unit: "25s"`.
 A name that is no setting is an error in every source, in a file as in the environment and on the command line,
 so `SHOP__DATABSE__URL` stops the program at its start. The section `server` and the name `ENVIRONMENT` are the
 framework's: the section holds [the settings of the server](#the-settings-of-the-server).
@@ -576,7 +578,7 @@ A setting no source gives, or one that is `null`, leaves the option as [`HttpSer
 writes it. `stopOnSignals` and `compressAnswers` are set by the program alone.
 
 **Times.** A time is written with its unit, as a `Duration` is: `"25s"`, `"500ms"`,
-`SHOP__SERVER__SHUTDOWN_TIMEOUT=25s`. A number with no unit is an error. The options hold a time in
+`SHOP__SERVER__SHUTDOWN_TIMEOUT=25s`. A number with no unit is an error, `must be a time with its unit: "25s"`. The options hold a time in
 milliseconds: a part of a millisecond counts as a whole one, and a time is `2073600s` (24 days) at most.
 
 **The addresses.** The host of an address is a name, an address of IPv4, one of IPv6 between `[` and `]`, or
@@ -590,14 +592,19 @@ program before `start` runs, each on a line that says where the value came from,
 [`SettingsError`](#settingserror) writes them:
 
 ```text
-error: settings.json: $.server.shutdownTimeout: must be a string (line 4, column 28)
-    environment SHOP__SERVER__LIMITS__HEAD_TIMEOUT: is not a text its type reads
+error: settings.json: $.server.shutdownTimeout: must be a time with its unit: "25s" (line 4, column 28)
+    environment SHOP__SERVER__LIMITS__HEAD_TIMEOUT: must be a time with its unit: "25s"
     settings.json: $.server.compressAnswers: is no setting (line 5, column 28)
 ```
 
+A limit out of its range is told with every other of the section, of the server, of a connection and of
+HTTP/2, at one start:
+
 ```text
-error: environment SHOP__SERVER__LIMITS__MAX_HEADERS: must be at least 1
+error: environment SHOP__SERVER__LIMITS__HTTP2__MAX_STREAMS: must be at least 1
+    environment SHOP__SERVER__LIMITS__MAX_HEADERS: must be at least 1
     command line --server.limits.idleTimeout: must be at most 2073600s, 24 days
+    command line --server.maxConnections: must be at least 1
 ```
 
 ```sg
