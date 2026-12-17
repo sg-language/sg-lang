@@ -1,0 +1,46 @@
+arguments:
+  two false false
+  t2 ends
+  t1 ends
+  two true true
+  t3 ends
+a variable:
+  t4 ends
+  gone false
+print:
+false
+  p1 ends
+&& and ||:
+  a2 ends
+  two false true
+  a1 ends
+  o1 ends
+  two false true
+  o2 ends
+  b2 ends
+  b1 ends
+  both false
+beside others:
+  q1 ends
+  two true true
+  q2 ends
+  two true true
+  c1 ends
+  two true false
+  m2 ends
+  m1 ends
+  w1 ends
+  two true false
+  w2 ends
+await:
+  x1 ends
+  seen true
+if and while:
+  i1 ends
+  in
+  r0 ends
+  round 0
+  r1 ends
+  round 1
+  r2 ends
+end

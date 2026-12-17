@@ -1,0 +1,68 @@
+// A value with no name made only to be tested with `is null` ends with its statement, in the
+// interpreter as compiled (choice 2348): after the call it is an argument of, newest first, and
+// across an `await`. The test of an `if` or a `while` and the right side of `&&` and `||` end
+// theirs sooner (2349), as `match` keeps its subject to its end.
+struct Thing : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        print($"  {this.name} ends")
+    }
+}
+
+Thing? make(read string name) {
+    return Thing { name = name.clone() }
+}
+
+Thing makeOne(read string name) {
+    return Thing { name = name.clone() }
+}
+
+void two(bool first, bool second) {
+    print($"  two {first} {second}")
+}
+
+string nameOf(read Thing? thing) {
+    return thing?.name.clone() ?? "none"
+}
+
+async bool later(bool given) {
+    return given
+}
+
+async void main() {
+    print("arguments:")
+    two(make("t1") is null, make("t2") is null)
+    two(make("t3") is not null, true)
+    print("a variable:")
+    bool gone = make("t4") is null
+    print($"  gone {gone}")
+    print("print:")
+    print(make("p1") is null)
+    print("&& and ||:")
+    two(make("a1") is not null && make("a2") is null, true)
+    two(false || make("o1") is null, make("o2") is not null)
+    bool both = make("b1") is null || make("b2") is null
+    print($"  both {both}")
+    print("beside others:")
+    two(make("q1")?.name.length() == 2, nameOf(make("q2")) == "q2")
+    two((make("c1") ?? makeOne("c2")).name == "c1", true)
+    two(makeOne("m1").name == "m1", make("m2") is null)
+    two(match make("w1") {
+        null => false
+        _ => true
+    }, make("w2") is null)
+    print("await:")
+    bool seen = await later(make("x1") is not null)
+    print($"  seen {seen}")
+    print("if and while:")
+    if make("i1") is not null {
+        print("  in")
+    }
+    var round = 0
+    while make($"r{round}".toString()) is not null && round < 2 {
+        print($"  round {round}")
+        round += 1
+    }
+    print("end")
+}

@@ -1,0 +1,44 @@
+// A `shared checked` place lent to a call whose result borrows nothing is lent until the call
+// returns, in the interpreter as compiled: on a line that is the call, on one that throws its
+// value away with `_ =`, and on one that gives a variable its value. What the call gives and
+// the values with no name of the line end after it, and their `dispose` reads the place.
+struct Context {
+    List<Watcher> watchers
+    HashMap<string, Watcher> named
+    Items items
+}
+
+struct Watcher : IDisposable {
+    string name
+    shared checked Context ctx
+
+    void dispose(ref this) {
+        print($"{this.name} ends, {this.ctx.watchers.length()} watchers")
+    }
+}
+
+void look(ref List<Watcher> list, read Watcher seen) {
+    print($"look {seen.name}, {list.length()}")
+}
+
+nint count(ref List<Watcher> list, read Watcher seen) {
+    print($"count {seen.name}")
+    return list.length()
+}
+
+void main() {
+    var ctx = new shared checked Context { watchers = List<Watcher>(), named = HashMap<string, Watcher>(), items = Items() }
+    ctx.watchers.add(Watcher { name = "first", ctx = share ctx })
+    ctx.named.add("k", Watcher { name = "named", ctx = share ctx })
+    _ = ctx.named.remove("k")
+    ctx.items.set("k", Watcher { name = "kept", ctx = share ctx })
+    _ = ctx.items.take<Watcher>("k")
+    look(ref ctx.watchers, Watcher { name = "seen", ctx = share ctx })
+    var n = count(ref ctx.watchers, Watcher { name = "counted", ctx = share ctx })
+    print($"counted {n}")
+    nint m = count(ref ctx.watchers, Watcher { name = "again", ctx = share ctx }) + 1
+    print($"again {m}")
+    ctx.named.add("k", Watcher { name = "inside", ctx = share ctx })
+    print(ctx.named.remove("k") is null)
+    _ = ctx.watchers.removeLast()
+}
