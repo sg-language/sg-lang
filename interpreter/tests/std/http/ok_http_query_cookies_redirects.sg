@@ -1,0 +1,218 @@
+// The rest of the request and the answer (choices 3712 to 3717), as ASP.NET Core has them: the
+// query by a name in any case, its first value and every one; the cookies of a request, decoded,
+// the last of a name; the cookies of an answer, the value escaped, safe unless the options say
+// otherwise, a cookie taken away; and the redirects, to a path of the site or away, sent when the
+// endpoint returns. An endpoint that sets a header or a cookie and returns is answered 200 with
+// them. What a client asks to be sent to (`?next=`) is 400 when it leaves the site; a cookie the
+// answer does not take is the program's mistake, 500.
+
+struct Shop {
+    atomic long served
+}
+
+// The values of the query named `name`, each in brackets.
+string all(read HttpContext ctx, read string name) {
+    var shown = ""
+    for value in ctx.request.queryAll(name) {
+        shown = $"{shown}[{value}]".toString()
+    }
+    return shown
+}
+
+// What `appendCookie` says of a cookie.
+string said(Result<void, HttpHeaderError> done) {
+    if done is Error(e) {
+        return $"{e}".toString()
+    }
+    return "set"
+}
+
+struct Pages : IEndpoint {
+    shared Shop shop
+
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        _ = this.shop.served.fetchAdd(1)
+        var path = ctx.request.path().clone()
+        if path == "/query" {
+            var page = ctx.request.query("page") ?? "(none)"
+            var capital = ctx.request.query("PAGE") ?? "(none)"
+            var spaced = ctx.request.query("a b") ?? "(none)"
+            var bare = ctx.request.query("bare") ?? "(none)"
+            var missing = ctx.request.query("missing") ?? "(none)"
+            var text = $"page {page}, PAGE {capital}, a b {spaced}, bare '{bare}', missing {missing}, tags {all(ctx, "tag")}, none {all(ctx, "missing")}\n".toString()
+            try await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+            return Ok()
+        }
+        if path == "/cookie" {
+            var session = ctx.request.cookie("session") ?? "(none)"
+            var capital = ctx.request.cookie("SESSION") ?? "(none)"
+            var theme = ctx.request.cookie("theme") ?? "(none)"
+            var note = ctx.request.cookie("note") ?? "(none)"
+            var quoted = ctx.request.cookie("quoted") ?? "(none)"
+            var empty = ctx.request.cookie("empty") ?? "(none)"
+            var flag = ctx.request.cookie("flag") ?? "(none)"
+            var text = $"session {session}, SESSION {capital}, theme {theme}, note '{note}', quoted {quoted}, empty '{empty}', flag {flag}\n".toString()
+            try await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+            return Ok()
+        }
+        if path == "/set" {
+            try ctx.response.appendCookie("session", "abc123")
+            try ctx.response.appendCookie("note", "a b;c=ü+%")
+            try ctx.response.appendCookie("basket", "7", CookieOptions { maxAge = Duration.fromSeconds(28800), expires = DateTime.fromUnixSeconds(1798761600), domain = "shop.example", path = "/basket", sameSite = SameSite.Strict })
+            try ctx.response.appendCookie("plain", "1", CookieOptions { httpOnly = false, secure = false, path = "", domain = "" })
+            try await ctx.response.respondAsync(200, "text/plain", "set\n".asBytes())
+            return Ok()
+        }
+        if path == "/set-and-return" {
+            // No answer of its own: the cookie and the header go with a 200 of no body.
+            try ctx.response.appendCookie("seen", "yes")
+            try ctx.response.headers.set("x-shop", "open")
+            return Ok()
+        }
+        if path == "/not-taken" {
+            var name = said(ctx.response.appendCookie("a b", "1"))
+            var none = said(ctx.response.appendCookie("", "1"))
+            var where = said(ctx.response.appendCookie("a", "1", CookieOptions { path = "/x;Secure" }))
+            var host = said(ctx.response.appendCookie("a", "1", CookieOptions { domain = "x\r\nset-cookie: b=2" }))
+            var gone = said(ctx.response.deleteCookie("a=b"))
+            var text = $"name: {name}\nempty: {none}\npath: {where}\ndomain: {host}\ndelete: {gone}\n".toString()
+            try await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+            return Ok()
+        }
+        if path == "/not-taken-try" {
+            try ctx.response.appendCookie("a b", "1")
+            return Ok()
+        }
+        if path == "/header-try" {
+            try ctx.response.headers.set("x-shop", "open\r\nx-other: 1")
+            return Ok()
+        }
+        if path == "/everywhere" {
+            // `SameSite.None` without `secure`: a warning in the log, as ASP.NET Core gives one.
+            try ctx.response.appendCookie("wide", "1", CookieOptions { sameSite = SameSite.None, secure = false })
+            try ctx.response.appendCookie("wider", "1", CookieOptions { sameSite = SameSite.None })
+            return Ok()
+        }
+        if path == "/delete" {
+            try ctx.response.appendCookie("session", "abc123")
+            try ctx.response.appendCookie("SESSION", "other", CookieOptions { path = "/admin" })
+            try ctx.response.appendCookie("basket", "7")
+            // The first is taken out; the second, another cookie to a browser, its name in
+            // capitals and its path another, stays; then the cookie that takes the first away.
+            try ctx.response.deleteCookie("session")
+            try ctx.response.deleteCookie("old", CookieOptions { domain = "shop.example", path = "/basket", maxAge = Duration.fromSeconds(60) })
+            return Ok()
+        }
+        if path == "/login" {
+            var next = ctx.request.query("next") ?? "/"
+            try ctx.response.redirect(next)
+            return Ok()
+        }
+        if path == "/login-or-home" {
+            // A program that falls back: the error is a value.
+            var next = ctx.request.query("next") ?? "/"
+            if ctx.response.redirect(next) is Error(_) {
+                try ctx.response.redirect("/")
+            }
+            return Ok()
+        }
+        if path == "/moved" {
+            try ctx.response.redirect("/new", 308)
+            return Ok()
+        }
+        if path == "/away" {
+            var to = ctx.request.query("to") ?? "https://id.example/authorize?client=shop"
+            try ctx.response.redirectAway(to, 303)
+            return Ok()
+        }
+        if path == "/redirect-then-answer" {
+            // An answer of the endpoint's own after it: its status goes, `location` with it.
+            try ctx.response.redirect("/elsewhere")
+            try await ctx.response.respondAsync(200, "text/plain", "here\n".asBytes())
+            return Ok()
+        }
+        return Error(HttpError.status(404))
+    }
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var shop = new shared Shop { served = atomic 0 }
+    var app = HttpApp(host, share shop)
+    app.server.stopOnSignals = false
+    app.listenUnix("rest.sock")
+    app.fallback(new Pages { shop = share shop })
+    return Ok(app)
+}
+
+// The connection, once the server listens at `path`.
+async Result<UnixStream, IoError> connect(read string path) {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync(path)
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// What a request for `target` with the lines `more` in its head is answered, on one line: its head
+// and its body.
+async Result<string, IoError> ask(read string target, read string more = "") {
+    var conn = try await connect("rest.sock")
+    try await conn.writeBytesAsync($"GET {target} HTTP/1.1\r\nhost: x\r\nconnection: close\r\naccept: text/plain\r\ntraceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\r\n{more}\r\n".toString().asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var n = await conn.readBytesAsync(ref buffer) ?? 0
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    var text = (string.fromUtf8(all[..]) ?? "?").clone()
+    if text.isEmpty() {
+        return Ok("(closed, nothing sent)")
+    }
+    var shown = ""
+    for line in text.split("\r\n") {
+        if !line.startsWith("date:") {
+            shown = $"{shown}{line.replaceAll("\n", "\\n")} | ".toString()
+        }
+    }
+    return Ok(shown)
+}
+
+async Result<void, IoError> asking(CancellationSource stop) {
+    print("-- the query")
+    print(try await ask("/query?page=2&tag=a&Tag=b%20c&a+b=1&bare&tag=&page=3&tag=d%2Be+f"))
+    print(try await ask("/query?Page=4&%74ag=x&a%20b=%zz&bare=1"))
+    print(try await ask("/query"))
+
+    print("-- the cookies of a request")
+    print(try await ask("/cookie", "cookie: theme=dark; session=abc123; note=a%20b%3Bc+d; quoted=\"q1\"; empty=; flag\r\n"))
+    print(try await ask("/cookie", "cookie: session=first; Session=second\r\ncookie:   theme = light ;session=third\r\n"))
+    print(try await ask("/cookie"))
+
+    print("-- the cookies of an answer")
+    for target in (List<string> { "/set", "/set-and-return", "/not-taken", "/not-taken-try", "/header-try", "/everywhere", "/delete" }) {
+        print($"{target}: {try await ask(target)}".toString())
+    }
+
+    print("-- the redirects")
+    for target in (List<string> { "/login?next=/orders/7%3Fpage%3D2", "/login", "/login?next=//evil.example", "/login?next=/%5Cevil.example", "/login?next=https://evil.example/", "/login?next=orders", "/login?next=/a%09/evil.example", "/login?next=", "/login-or-home?next=//evil.example", "/login-or-home?next=/basket", "/moved", "/away", "/away?to=http://other.example", "/away?to=/orders", "/away?to=ftp://files.example/", "/away?to=javascript:alert(1)", "/redirect-then-answer" }) {
+        print($"{target}: {try await ask(target)}".toString())
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, AppError> main(List<string> args) {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(stop)
+    try await HttpApp.runAsync(start, "SHOP", args, token)
+    _ = await client
+    print("stopped")
+    return Ok()
+}

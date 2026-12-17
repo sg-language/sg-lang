@@ -187,7 +187,7 @@ server, which `TestServer` does not.
    | `connection` | The connection: its number, the listener's name, the addresses of both ends, TLS (proposal 10) |
    | `server` | What the server counts, as built |
    | `user` | Who asks, once a link of authentication has said so; `null` before and without one (proposal 10) |
-   | `items` | Values of the program's own types, set by a link for the rest of the request (proposal 11) |
+   | `items` | Values of the program's own types under the keys it gives, set by a link for the rest of the request (proposal 11) |
 
    ```sg
    async Result<void, HttpError> echo(ref HttpContext ctx) {
@@ -228,24 +228,25 @@ server, which `TestServer` does not.
    one interface, and a request that fits the block calls no table on its way.
 
 6. **The request,** read where it lies, each part found when it is first asked for. *Built on 16 December 2026
-   but `pathBase`, `query`'s second form and `cookie` ([choices 3648 and 3649](../../decisions/2026-12-16.md#the-context-of-a-request-built)):
-   `pathBase` comes with the link that takes the path off in front (part 8), with nothing to fill it before;
-   the query and cookies are slice 7.*
+   but `pathBase` ([choices 3648 and 3649](../../decisions/2026-12-16.md#the-context-of-a-request-built)), which
+   comes with the link that takes the path off in front (part 8), with nothing to fill it before; every value of
+   the query and the cookies on 17 December 2026, as ASP.NET Core reads them ([choices 3713 and
+   3714](../../decisions/2026-12-17.md#the-rest-of-the-request-and-the-answer)).*
 
    | Signature | What it does |
    |---|---|
    | `read string method(read this)` | As `HttpRequest` gives it today |
    | `read string path(read this)` | The path, `%` escapes decoded but `%2F`, which stays, as ASP.NET Core keeps it, so that a decoded `/` never makes two segments of one; lent from the block, or from the context's own room when it had escapes |
    | `read string pathBase(read this)` | The part of the path a link took off in front (a program served under `/shop`); with the link of part 8 |
-   | `read string? query(read this, read string name)`, `queryAll(...)` | A value of the query, decoded; the first, or every one |
+   | `string? query(read this, read string name)`, `yield string queryAll(read this, read string name)` | A value of the query, decoded, `+` a space; the first, or every one in the order written. A name is found whatever the case of its letters of ASCII |
    | `read byte[]? header(read this, read string name)`, `headerCount`, `headerName`, `headerValue` | As today; the headers asked for most are found as the head is read ([part 5, proposal 19](http-server.md#what-the-application-is-given)) |
-   | `read string? cookie(read this, read string name)` | A cookie of the request, the `cookie` header read when one is first asked for |
+   | `string? cookie(read this, read string name)` | A cookie of the request, every `cookie` header read when one is asked for: its escapes decoded, the name found whatever the case of its letters of ASCII, the last of that name |
    | `read string scheme(read this)`, `read string host(read this)` | `http` or `https`, and the host, as the connection says or as a link of forwarded headers (part 8) has set them from a proxy the program trusts; the host that of the target when it is a whole URL, of `:authority` over HTTP/2, else of `Host`, empty for HTTP/1.0 without one |
    | `read string? contentType(read this)`, `long? contentLength(read this)`, `bool hasBody(read this)` | What the head says of the body |
 
    What is lent from the request lasts until its body is read, which may move the block, as a view of
    `HttpConnection` lasts today; the compiler says where. What is needed after is copied first, or the body read
-   first.
+   first. A value of the query and a cookie are decoded, so each is a text of its own, which lasts.
 
 7. **The body, as a stream or as a type,** as the server built it, and never whole (choices
    [3460](../../decisions/2026-12-14.md#the-body-as-a-stream-alone), 3618 and 3619):
@@ -297,16 +298,32 @@ server, which `TestServer` does not.
    | Signature | What it does |
    |---|---|
    | `HttpHeaders headers` | The headers, a field, as built: `ctx.response.headers.set(name, value)` and `add`, each checked (choice 3620) |
-   | `Result<void, HttpError> appendCookie(ref this, read string name, read string value, CookieOptions options = CookieOptions {})` | A cookie; its name and value checked (no `;`, no control byte) |
+   | `Result<void, HttpHeaderError> appendCookie(ref this, read string name, read string value, read CookieOptions options = CookieOptions {})` | A cookie, a `set-cookie` of its own. The value is escaped, every byte but a letter, a digit, `-`, `.`, `_` and `~` written `%XX`, so any text is taken and `cookie(name)` reads it back; `InvalidCookie` when the name is not a token, or the path or the domain holds a `;` or a control |
    | `async Result<void, HttpError> respondAsync(ref this, int status, read string contentType, read byte[] body)` | An answer whole, as today |
    | `async Result<void, HttpError> writeJsonAsync<T>(ref this, read T value, int status = 200) where T : IEncodable` | An answer of JSON, written into the buffer of the connection as it goes ([`json.md`, proposal 7](json.md#writing-from-a-type)) |
    | `beginAsync`, `writeAsync`, `flushAsync`, `endAsync` | An answer in parts, as today; `flushAsync` sends what is written now, for a stream of events |
-   | `Result<void, HttpError> redirect(ref this, read string path, int status = 302)` | To a path of this site: one `/` that another `/` or a `\` does not follow; `//host`, `/\host` and `https://...` are errors, so that a client's `?next=` sends no one elsewhere |
-   | `Result<void, HttpError> redirectAway(ref this, read string url, int status = 302)` | To another site; only `http` and `https` |
+   | `Result<void, HttpHeaderError> redirect(ref this, read string path, int status = 302)` | To a path of this site: one `/` that another `/` or a `\` does not follow, with no control; `//host`, `/\host` and `https://...` are `InvalidRedirect`, so that a client's `?next=` sends no one elsewhere |
+   | `Result<void, HttpHeaderError> redirectAway(ref this, read string url, int status = 302)` | To another site; only an address of `http` or `https`, as `Url.parse` reads it |
    | `bool hasStarted(read this)` | Whether the head of the answer has gone |
 
-   `CookieOptions` are safe by default: `HttpOnly`, `Secure`, `SameSite=Lax`, the path `/`; a program turns each
-   off by name, where ASP.NET Core's are off but for the path. A header set once the head has gone is not sent; a
+   *The cookies and the redirects built on 17 December 2026, as ASP.NET Core has them ([choices 3715 to
+   3717](../../decisions/2026-12-17.md#the-rest-of-the-request-and-the-answer)).*
+   `CookieOptions` are ASP.NET Core's, safe by default: `httpOnly`, `secure`, `sameSite = SameSite.Lax`, the
+   path `/`; a program turns each off by name, where ASP.NET Core's are off but for the path. A `domain`, a
+   `maxAge` and an `expires` are given when a cookie has them; with neither of the last two it lasts until the
+   browser is closed. `SameSite.None` without `secure`, which a browser throws away, is a warning in the log.
+
+   A redirect sets `location` and keeps its status, 301, 302, 303, 307 or 308, as ASP.NET Core's `Redirect` sets
+   them, and the answer, with no body, goes when the endpoint returns without one of its own; so do the headers
+   and the cookies of an endpoint that set them and returned, with 200. A status that is not one of a redirect,
+   and a redirect once the answer has begun, are panics that say what is asked.
+
+   `try` in an endpoint turns an `HttpHeaderError` into `HttpError.Header`: a header or a cookie that was not
+   taken is a mistake of the program, answered 500 and written in the log; a redirect that was not, most often
+   what a client asked for in a `?next=`, is answered 400. A program that would rather send the client to its
+   first page looks at the error, a value, and redirects again.
+
+   A header set once the head has gone is not sent; a
    link that adds one after `next` asks `hasStarted` first, or uses the filter of [proposal 18](#the-pipeline).
    A file sent by the system, `sendFileAsync` ([part 5, proposal 18](http-server.md#what-the-application-is-given)),
    comes with the server's slice 6, among the measurements, and not in the slices of this part (choice 3623).
@@ -317,10 +334,11 @@ server, which `TestServer` does not.
     `ctx.user` is a `User?`: an identifier, a name, the scheme that said so, and claims (roles among them), set by
     a link of authentication (part 8) and read by the links of authorization and by endpoints.
 
-11. **Items: a value of each type, for the rest of the request.** *Decided ([choice
-    3094](../../decisions/2026-12-08.md#the-state-of-a-program-and-commands-on-the-pool)).* A link sets one, and
-    what runs after it reads it by its type; ASP.NET Core's `Features`, axum's `Extensions`, Go's values of a
-    context:
+11. **Items: values under the keys a program gives, for the rest of the request.** *Decided on 17 December 2026
+    ([choice 3718](../../decisions/2026-12-17.md#the-rest-of-the-request-and-the-answer)), in the place of one
+    value for each type (3094); not built yet.* A link sets one, and what runs after it reads it by its key, as
+    ASP.NET Core's `HttpContext.Items`, which lives for a request as this does; what lives for a session is the
+    session's, a link of [part 8](http-middleware.md):
 
     ```sg
     struct Tenant {
@@ -329,21 +347,23 @@ server, which `TestServer` does not.
     }
 
     // in a link, before next:
-    ctx.items.set(Tenant { id = 7, name = "north" })
+    ctx.items.set("tenant", Tenant { id = 7, name = "north" })
 
     // in an endpoint:
-    var tenant = ctx.items.get<Tenant>() ?? return Error(HttpError.status(404))
+    var tenant = ctx.items.get<Tenant>("tenant") ?? return Error(HttpError.status(404))
     ```
 
-    `get<T>` lends a `read T?`, `getRef<T>` a `ref T?`, `take<T>` moves it out, and what is left is let go of
-    when the request ends, `dispose` and all. One value of each type: a link that needs two of one type gives
-    each a type of its own. The values lie in a room of the context that is used again for the next request, so
-    after a connection's first requests a value set costs a copy. The type is told by a record the compiler writes
-    for each type a program keeps there, the one thing [the language gains](#what-the-language-gains) for it, and
-    for the filters of an endpoint (choices 3587 and 3626): the name of a generic function is no `Func` value, so
-    a function of `std` cannot let a value of any type go without it.
-    Items are for what a program and its packages add; what `std` sets has a part of its own (`user`) or a
-    field (`traceId`).
+    A key is a text, and two values of one type lie under two keys. `get<T>(key)` lends a `read T?`, `null` when
+    nothing lies under the key or what lies there is of another type; `getRef<T>(key)` a `ref T?`; `take<T>(key)`
+    moves it out; a `set` under a key that has a value lets the old one go; and what is left is let go of when the
+    request ends, `dispose` and all. The values lie in a room of the context that is used again for the next
+    request, so after a connection's first requests a value set costs a copy.
+
+    `Items` is a collection of the language, as `List` and `Map` are, which a program or a package makes for a
+    use of its own (`Items()`); the context has one. A value of any type is kept and told from one of another by a
+    record the compiler writes for each type a program keeps in one, [what the language gains](#what-the-language-gains)
+    for it. Items are for what a program and its packages add; what `std` sets has a part of its own (`user`) or
+    a field (`traceId`).
 
 12. **Two tokens.** `ctx.aborted` is cancelled when the client goes
     ([part 5, proposal 16](http-server.md#what-the-application-is-given)); `ctx.stopping` when the server
@@ -367,8 +387,9 @@ server, which `TestServer` does not.
     `ctx.abort()` cuts the connection on purpose, for a client that sends what the program will not read on:
     over HTTP/1.1 the connection closes, with no answer or the answer begun cut, once the application returns;
     over HTTP/2 its stream alone is reset at once, with `INTERNAL_ERROR`, as Kestrel's `Abort`;
-    `ctx.response.deleteCookie(name, options)` sends the cookie with the path and the domain it was set with and
-    a time in the past; and a reader of the lists of RFC 9110 and their weights reads `Accept`,
+    `ctx.response.deleteCookie(name, options)` sends the cookie empty with the path and the domain it was set
+    with and a time in the past, 1 January 1970, and takes out a `set-cookie` the answer already had for it, as
+    ASP.NET Core's `Delete` (built on 17 December 2026, choice 3716); and a reader of the lists of RFC 9110 and their weights reads `Accept`,
     `Accept-Encoding`, `Accept-Language` and `If-None-Match` where they lie
     (`ctx.request.accepts("application/json")`, `ctx.request.weighed("accept-encoding")`), which the answers of
     errors (proposal 20), files and compression read already, as ASP.NET Core's typed headers. `accepts` takes
@@ -871,8 +892,9 @@ proposal it would be built from.*
   `where S : IHasUser`: every link and every endpoint would be generic, and interfaces would need type
   parameters, which the language does not have. A link holds what it needs, and items carry what it finds for
   the rest.
-- **Items keyed by a text or by any value** (ASP.NET Core's `Items`): one key for each type, so what is read is
-  of the type that was set.
+- **Items with one value for each type** (axum's `Extensions`, ASP.NET Core's `Features`): a program gives the
+  key, as ASP.NET Core's `Items`, so that two values of one type are kept, and reads back what it set under it
+  (choice 3718).
 - **A context reached from anywhere** (`IHttpContextAccessor`, kept in an `AsyncLocal`): the context is given,
   so a function that uses it says so in its signature.
 - **Callbacks kept until the answer starts or ends** (`OnStarting`, `OnCompleted`): a link lends a filter for the
@@ -895,8 +917,9 @@ proposal it would be built from.*
 
 ## What the language gains
 
-- **A record of a type, for `std`**: the compiler writes, once for each type a program keeps in items
-  (proposal 11), its size, its alignment and what lets a value of it go, and the address of the record tells two
+- **`Items`, a collection that keeps values of any type under keys** (proposal 11), which any program makes,
+  and under it **a record of a type**: the compiler writes, once for each type a program keeps in one, its size,
+  its alignment and what lets a value of it go, and the address of the record tells two
   types apart. It is not reflection: nothing of the fields, the names or the methods of the type. It is, for a
   type, what the record of an async function kept as a value is for a function
   ([`async-function-values.md`, proposal 3](async-function-values.md#the-value)).
@@ -965,7 +988,10 @@ a bottleneck too large to pass.*
 6. **The server in memory:** *After the preview, if it is asked for, as a library with nothing of the compiler
    ([choice 3711](../../decisions/2026-12-17.md#nothing-of-the-language-for-a-test)).* `MemoryPipe`, `TestServer` and its
    client, `TestContext`, and the clock a test moves.
-7. **The rest of the request and the answer:** the query, cookies, `deleteCookie` and the redirects, items with the
+7. **The rest of the request and the answer:** *As ASP.NET Core has them (choice 3712), in two pull requests;
+   the first, every value of the query, the cookies of a request and of an answer, `deleteCookie` and the
+   redirects (choices 3713 to 3717), built on 17 December 2026; the second, items under the keys a program gives
+   (choice 3718), not yet.* The query, cookies, `deleteCookie` and the redirects, items with the
    record of a type.
 
 Each slice is tested interpreted and compiled, under the sanitizers, and what reads input from outside (the query,

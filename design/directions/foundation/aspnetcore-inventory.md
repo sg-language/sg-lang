@@ -134,7 +134,7 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 |---|---|---|
 | `HttpContext` with `Request`, `Response`, `Connection`, `User`, `Items` | **Takes,** its parts lent apart | Part 6, proposal 5 |
 | `Features` (by type) | **Otherwise:** what `std` adds has a part or a field; what a program adds is an item, by its type | Part 6, proposal 11 |
-| `Items` (by any key) | **Otherwise:** one value for each type | Part 6, proposal 11 |
+| `Items` (by any key) | **Takes:** values of any type under the keys a program gives, read back by the key and the type | Part 6, proposal 11 |
 | `RequestAborted`, `TraceIdentifier` | **Takes:** `ctx.aborted`, `ctx.traceId` (W3C) | Part 6, proposals 12 and 13 |
 | `HttpContext.Abort()` | **New:** a link or an endpoint that cuts the connection on purpose (a client that sends garbage on a stream) | [choice 3595](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
 | `IHttpContextAccessor` | **Leaves:** a function that uses the context says so in its signature | Part 6, "Not taken" |

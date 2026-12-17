@@ -1,0 +1,8 @@
+panic: HttpServerResponse.redirect: 200 is not the status of a redirect, which is 301, 302, 303, 307 or 308
+  --> http/panic_task_group_http_redirect_status.sg:7:13
+ 7 |         _ = ctx.response.redirect("/orders", 200)
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `httpServeTaken<Sends>` started here:
+  --> <built-in>/std/http/server.sg:400:49
+ 400 |                         null => connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, at.setup.protocols, info, slot, aborted))
+     |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

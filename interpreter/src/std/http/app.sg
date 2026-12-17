@@ -161,13 +161,15 @@ public interface IProblemShaper : ISendable {
 }
 
 // The error of an endpoint (choice 3640): an answer the program chose, a body that did not read,
-// or the connection, a file, a limit. `try` turns a `JsonError` and an `IoError` into it. The union
+// or the connection, a file, a limit, or a header, a cookie or a redirect the answer did not take
+// (choice 3716). `try` turns a `JsonError`, an `IoError` and an `HttpHeaderError` into it. The union
 // is open: a variant comes with each part that gives one (a form, a query, a database), so a
 // `match` on it outside `std` ends with `_`.
 public open union HttpError : IFormattable {
     Problem(Problem problem)
     Json(JsonError error)
     Io(IoError error)
+    Header(HttpHeaderError error)
 
     // An answer of `status` and nothing more: `HttpError.status(404)`. A panic for a status that
     // is not one of an error, from 400 to 599.
@@ -192,6 +194,7 @@ public open union HttpError : IFormattable {
             }
             Json(e) => f.write($"{e}")
             Io(e) => f.write($"{e}")
+            Header(e) => f.write($"{e}")
         }
     }
 }
@@ -423,6 +426,14 @@ async Result<void, IoError> httpAnswerError(ref HttpContext ctx, HttpError error
         Problem(p) => {
             problem = p.clone()
             failed = false
+        }
+        Header(e) => {
+            // Where a redirect leads is most often what a client asked for (`?next=`); a header
+            // or a cookie not taken is a mistake of the program, a 500 (choice 3717).
+            if e == HttpHeaderError.InvalidRedirect {
+                problem = Problem.create(400, httpReason(400), "The redirect leads to an address that is not taken.")
+                failed = false
+            }
         }
         Json(e) => {
             match read e.kind {

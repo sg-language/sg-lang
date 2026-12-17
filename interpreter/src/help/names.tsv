@@ -137,6 +137,7 @@ CompressError	library type	Types of the library	a type of the library, in Compre
 Compressor	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#streams
 ConnectionContext	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#connectioncontext
 ConnectionNext	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#connectionnext
+CookieOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#cookieoptions
 Crc32	library type	Types of the library	a type of the library, in CRC-32 and Adler-32		https://sg-lang.org/library/checksum
 CryptoError	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
 CString	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#cstring
@@ -279,6 +280,7 @@ RegexErrorKind	library type	Types of the library	a type of the library, in Regul
 RegexMatch	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#matches-and-groups
 Result	library type	Types of the library	a type of the library, in What every type has		https://sg-lang.org/library/types#resultt-e
 Roots	library type	Types of the library	a type of the library, in Certificates		https://sg-lang.org/library/certificates
+SameSite	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#samesite
 Secret	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#secret
 SecureRandom	library type	Types of the library	a type of the library, in Random numbers		https://sg-lang.org/library/random#securerandom
 SeekFrom	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#one-file-read-and-written

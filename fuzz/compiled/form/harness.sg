@@ -1,7 +1,9 @@
 // The forms and the parts of `std.http`'s `HttpServer` fuzzed compiled (choices 3438 to 3443),
 // through a stream in memory that `serveConnectionAsync` serves: the input after its first byte is
 // the requests of a client, and each is read as a form of `application/x-www-form-urlencoded` when
-// its path is `/form`, or as `multipart/form-data` otherwise, until the input ends. A request ends
+// its path is `/form`, or as `multipart/form-data` otherwise, until the input ends; the query and
+// the cookies of every request are read (choices 3713 and 3714), and a request for `/rest` sets
+// cookies and redirects with what its query says (choices 3715 to 3717). A request ends
 // read or refused, never with a panic, and what is read holds to the limits: no more values or
 // parts, and no longer names and values, than they let through; every name of a file made safe is
 // a name of one file of 255 bytes at most, with no `/`, `\` or `:`, that `Path.joinInside` takes on
@@ -114,6 +116,101 @@ void lookAtContext(read HttpContext ctx) {
             }
         }
     }
+    lookAtQuery(ctx)
+    for name in (List<string> { "session", "a", "" }) {
+        var cookie = ctx.request.cookie(name)
+        if cookie is not null {
+            // A value decoded is no longer than the headers it was read from.
+            nint most = 0
+            for i in 0..ctx.request.headerCount() {
+                most += ctx.request.headerValue(i).length()
+            }
+            if cookie.length() > most {
+                panic($"a cookie `{name}` longer than the headers")
+            }
+        }
+    }
+}
+
+// The query of any target (choices 3713): the first value of a name is the first of all its
+// values, and the name the query starts with, when it has no escape, is found.
+void lookAtQuery(read HttpContext ctx) {
+    for name in (List<string> { "next", "a", "tag", "a b", "" }) {
+        var first = ctx.request.query(name)
+        var found = first is not null
+        var one = first ?? ""
+        var count = 0
+        for value in ctx.request.queryAll(name) {
+            if count == 0 && (!found || one != value) {
+                panic($"the first value of `{name}` is not the first of all")
+            }
+            count += 1
+        }
+        if (count == 0) == found {
+            panic($"`{name}` has {count} values and a first that says otherwise")
+        }
+    }
+    var target = ctx.request.target().asBytes()
+    nint mark = 0
+    while mark < target.length() && target[mark] != '?' {
+        mark += 1
+    }
+    if mark >= target.length() {
+        return
+    }
+    var end = mark + 1
+    while end < target.length() && target[end] != '&' && target[end] != '=' && target[end] != '%' && target[end] != '+' && target[end] != '#' {
+        end += 1
+    }
+    if end < target.length() && (target[end] == '%' || target[end] == '+' || target[end] == '#') {
+        return
+    }
+    // A query with nothing in it has no pair, and so no name.
+    if end == mark + 1 && end == target.length() {
+        return
+    }
+    if string.fromUtf8(target[mark + 1..end]) is Ok(name) {
+        if ctx.request.query(name) is null && ctx.request.path() != "" {
+            panic($"the name `{name}` the query starts with is not found")
+        }
+    }
+}
+
+// The cookies and the redirects of an answer (choices 3715 to 3717), given what the client sent:
+// a cookie taken has a line with no `;` beyond its own and no control, and a redirect taken leads
+// to a path of the site, one `/` that neither a `/` nor a `\` follows.
+void lookAtAnswer(ref HttpContext ctx) {
+    var name = ctx.request.query("a") ?? "a"
+    var value = ctx.request.query("tag") ?? "t"
+    if ctx.response.appendCookie(name, value, CookieOptions { path = value.clone() }) is Ok {
+        var line = ctx.response.headers.get("set-cookie") ?? ""
+        for b in line.asBytes() {
+            if b < 0x20 || b == 0x7F {
+                panic("a cookie with a control")
+            }
+        }
+        if !line.startsWith($"{name}=".toString()) {
+            panic("a cookie that does not start with its name")
+        }
+    }
+    _ = ctx.response.deleteCookie(name, CookieOptions { domain = value.clone() })
+    var next = ctx.request.query("next") ?? "/"
+    if ctx.response.redirect(next) is Ok {
+        var location = (ctx.response.headers.get("location") ?? "").asBytes()
+        if location.length() == 0 || location[0] != '/' || (location.length() > 1 && (location[1] == '/' || location[1] == '\\')) {
+            panic("a redirect that leaves the site")
+        }
+        for b in location {
+            if b < 0x20 || b == 0x7F {
+                panic("a redirect with a control")
+            }
+        }
+    } else if ctx.response.redirectAway(next, 303) is Ok {
+        var location = ctx.response.headers.get("location") ?? ""
+        if !location.startsWith("http://") && !location.startsWith("https://") {
+            panic("a redirect away to what is not `http` or `https`")
+        }
+    }
 }
 
 struct Forms : IHttpApplication {
@@ -128,6 +225,10 @@ struct Forms : IHttpApplication {
             if await ctx.response.respondAsync(200, "text/plain", "x".asBytes()) is Ok {
                 panic("an answer after `abort()`")
             }
+            return Ok()
+        }
+        if ctx.request.path() == "/rest" {
+            lookAtAnswer(ref ctx)
             return Ok()
         }
         ctx.request.setMaxBodyBytes(this.body)
