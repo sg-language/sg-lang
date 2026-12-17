@@ -597,8 +597,11 @@ server, which `TestServer` does not.
     3665 to 3669 and 3676](../../decisions/2026-12-16.md#the-errors-of-the-framework)):* `Checks` has `fail`, `length`,
     which counts characters, and `range`; a failure is `DecodeError.Failed`, given to the decoder by
     `IDecoder.check`, and in JSON placed by a pointer beside its path. A name in `validate` that is no field the
-    struct reads is an error of the compiler, one made while the program runs a panic; a struct that holds a value
-    whose check failed is not checked, as one of its fields did not read.
+    struct reads is an error of the compiler, one made while the program runs a panic. *On 17 December 2026
+    ([choice 3703](../../decisions/2026-12-17.md#the-checks-of-every-value-of-one-reading)):* a value inside a
+    struct that read and fails a check of its own is a value all the same, so the struct that holds it is checked
+    too, at every depth: one request, and one start of a program, is told every check that fails. The
+    `validate` of a struct is still called only when each of its own fields has read.
 
 22. **In development, the error is shown.** When the environment ([proposal 27](#settings)) is `development`, the
     answer of a 500 says the error and where it was given back, as ASP.NET Core shows its page of exceptions

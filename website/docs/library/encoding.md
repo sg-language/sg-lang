@@ -417,7 +417,7 @@ What each type asks the decoder for:
 | A `flags enum` | A list of the flags it holds, each by `readVariant`; a flag given twice, or one inside another given, is `Twice` |
 | A union | `beginVariant`, then the fields the variant carries as a struct's, by `nextField` with `names.carried(index)` |
 | `DateTime`, `DateTimeOffset` | `readSpecial` with a [`SpecialKind`](#specialvalue-and-specialkind), or `readString` when the format holds it as text |
-| `Duration` | In a format people read, its text as `format` writes it, by [`Duration.parse`](time.md); in another, its nanoseconds by `readLong` |
+| `Duration` | `readSpecial` with [`SpecialKind.Duration`](#specialvalue-and-specialkind) first, which a format with times of its own answers; then, in a format people read, its text as `format` writes it, by [`Duration.parse`](time.md); in another, its nanoseconds by `readLong` |
 | `SocketAddress` | Its text, by `SocketAddress.parse`, in every format |
 
 A text that is not of its type is `InvalidText`. An array of a length, `T[N]`, is read only as a field of a struct or
@@ -472,10 +472,13 @@ This prints `$.age: must be from 13 to 120 (line 1, column 41), and 1 more`.
 A check that fails is an error of the reading, `Failed`, kept by the decoder at the field it names, in the name the
 format reads (`as "name"`), with the check's code and message, and gathered with the other errors up to the
 format's limit: [JSON](json.md) lists `$.age: must be from 13 to 120` beside `$.lines[2].price: must be a number`. A
-field that did not read leaves no value to check, so `validate` is not called then, and neither is the `validate` of
-a struct that holds a value that failed its own: the input is told first of the values that did not read, then,
-once they read, of those that fail a check. A rule over two fields is written in the same method. A value a program
-builds is not checked, and a `decode` written by hand calls no `validate`.
+field that did not read leaves no value to check, so `validate` is not called then. A value inside the struct that
+read and fails a check of its own is a value all the same: the struct that holds it is checked too, at every depth
+and through a `?`, a list, a set and a map, so one reading tells every check that fails,
+`$.lines[0].sku: must be 3 characters long` beside `$.age: must be from 13 to 120`. A `validate` therefore holds
+for whatever the values inside are: it is called with one that failed its own check. A rule over two fields is
+written in the same method. A value a program builds is not checked, and a `decode` written by hand calls no
+`validate`.
 
 A field a check names as a text in `validate` is checked by the compiler: a name the struct does not have, or a field
 with `skip`, which no format reads, is an error, and the editor takes such a name for a use of its field: renaming the field renames it, and it goes to the field. A name made while the program runs that is no field is a panic. A
@@ -599,7 +602,7 @@ the reading, never a value read wrong.
 | | `Result<void, DecodeError> reserve(ref this, nint bytes)` | Asks for room in what the reading may hold: `bytes` more, for an item of a list, an entry of a map or what a box owns, said before it is kept. `TooLarge` when the limit of the format has less left; a format with no limit gives `Ok()`. The texts and the bytes a decoder gives it counts itself. The `decode` the compiler writes, and a list, a set, a map or a box read inside one written by hand, ask it |
 | | `DecodeError fail(ref this, DecodeError code)` | Keeps an error a `decode` found itself, at the value being read, and gives the code to give back: `TooManyErrors` once the format's limit of errors is reached |
 | | `DecodeError missing(ref this, read TypeNames names, nint index)` | Keeps the error of the member `index` of `names` that the input left out, and gives the code to give back, as `fail` does |
-| | `DecodeError check(ref this, read TypeNames names, nint index, read string code, read string message)` | Keeps the error of a check of [`IValidatable`](#ivalidatable-and-checks) that the member `index` of `names` fails, with the check's code and message, `"length"` and `"must be from 1 to 100 characters long"`, and gives `Failed`, or `TooManyErrors` as `fail` does. It is called once the struct has read, so the error is placed at its end, as one of a member left out is |
+| | `DecodeError? check(ref this, read TypeNames names, nint index, read string code, read string message)` | Keeps the error of a check of [`IValidatable`](#ivalidatable-and-checks) that the member `index` of `names` fails, with the check's code and message, `"length"` and `"must be from 1 to 100 characters long"`, and gives `Failed`, or `TooManyErrors` as `fail` does. It is called once the struct has read, so the error is placed at its end, as one of a member left out is. A decoder may give `null` in place of `Failed`: the struct is then given to what holds it, which is read and checked too, so that one reading tells the checks of every value. The error is kept all the same, so a decoder gives `null` only when the call that ends its reading gives what it kept, and never for the struct that is the whole input when a program calls its `decode` itself: JSON gives `null` for a struct inside another value |
 
 ## `ILendingDecoder`
 
@@ -706,6 +709,7 @@ gives the value, or `null` when it holds the kind as text, which the type then r
 |---|---|
 | `DateTime(DateTime value)` | A moment in UTC |
 | `DateTimeOffset(DateTimeOffset value)` | A moment with the offset of its place |
+| `Duration(Duration value)` | A time, for a format with times of its own, which gives one read. No format of `std` has: a `Duration` is written as its text or its nanoseconds, and read, the decoder is asked with `SpecialKind.Duration` first, so a format people read knows that the text it gives next is a time, and tells an error of it as one |
 
 ## How fast
 

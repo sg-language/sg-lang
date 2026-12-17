@@ -82,6 +82,8 @@ const int SettingsWantText = 13
 const int SettingsWantBytes = 14
 const int SettingsWantArray = 15
 const int SettingsWantObject = 16
+// A time: a text with its unit (choice 3704).
+const int SettingsWantTime = 17
 
 // The file a variable names: not asked for, asked for, read, or not to be read.
 const int SettingsFileNone = 0
@@ -160,6 +162,9 @@ struct SettingsOpen : IClonable {
     nint hint
 }
 
+// What a time must be (choice 3704): a number alone, `30`, says no unit, and is none.
+const string SettingsTime = "must be a time with its unit: \"25s\""
+
 // The message of an error of a value: what the value must be.
 string settingsTell(DecodeError code, int wanted) {
     match code {
@@ -176,6 +181,8 @@ string settingsTell(DecodeError code, int wanted) {
                 return "must be a string of one character"
             } else if wanted == SettingsWantText {
                 return "must be a string"
+            } else if wanted == SettingsWantTime {
+                return SettingsTime
             } else if wanted == SettingsWantBytes {
                 return "must be a string of Base64"
             } else if wanted == SettingsWantArray {
@@ -219,6 +226,8 @@ string settingsTell(DecodeError code, int wanted) {
         InvalidText => {
             if wanted == SettingsWantBytes {
                 return "must be Base64 with its padding"
+            } else if wanted == SettingsWantTime {
+                return SettingsTime
             }
             return "is not a text its type reads"
         }
@@ -366,6 +375,10 @@ struct SettingsDecoder : IDecoder, IClonable {
     string keyText
     // The value read last, which an error a type finds itself is of.
     nint last
+    // A time was asked for (choice 3704): the text read next is one, and `timeAt` is that text once
+    // it is read, so that an error of it says how a time is written.
+    bool time
+    nint timeAt
     // The list that ended last with no value read since, which an error of its length is of.
     nint endedList
     // The struct that ended last, which a member left out and a check are of.
@@ -811,6 +824,9 @@ struct SettingsDecoder : IDecoder, IClonable {
                 return code
             }
         }
+        if code == DecodeError.InvalidText && this.timeAt != 0 && this.timeAt == this.last {
+            return this.wrong(this.last, code, SettingsWantTime)
+        }
         return this.wrong(this.last, code, SettingsWantNothing)
     }
 
@@ -820,8 +836,10 @@ struct SettingsDecoder : IDecoder, IClonable {
     }
 
     // A check is of the value its field was read from, that of the last source that gave it, or
-    // of the field alone when it holds what the type writes for it.
-    public DecodeError check(ref this, read TypeNames names, nint index, read string code, read string message) {
+    // of the field alone when it holds what the type writes for it. The struct is given to what
+    // holds it, or to the call that reads the settings, which gives the lines kept in its place
+    // (choice 3703): one start tells the checks of every level.
+    public DecodeError? check(ref this, read TypeNames names, nint index, read string code, read string message) {
         nint from = 0
         for source in 0..SettingsSources {
             nint held = this.ended[source]
@@ -841,7 +859,7 @@ struct SettingsDecoder : IDecoder, IClonable {
         } else {
             this.fault(from, message)
         }
-        return DecodeError.Failed
+        return null
     }
 
     // What no type read is no setting (choice 3681): a value of a file with all it holds, each
@@ -1136,7 +1154,16 @@ struct SettingsDecoder : IDecoder, IClonable {
     }
 
     public Result<string, DecodeError> readString(ref this) {
-        return this.text(SettingsWantText)
+        if !this.time {
+            this.timeAt = 0
+            return this.text(SettingsWantText)
+        }
+        this.time = false
+        // A key is no value of a source, and its error is told as any text's.
+        bool key = this.key
+        var text = try this.text(SettingsWantTime)
+        this.timeAt = key ? 0 : this.last
+        return Ok(text)
     }
 
     // Bytes are a text of Base64 with its padding, as JSON writes them.
@@ -1148,8 +1175,10 @@ struct SettingsDecoder : IDecoder, IClonable {
         }
     }
 
-    // A moment is its text, which the next call reads.
+    // A moment is its text, which the next call reads, and a time is too (choice 3704): its error
+    // says how a time is written.
     public Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind) {
+        this.time = kind == SpecialKind.Duration
         return Ok(null)
     }
 
@@ -1578,7 +1607,7 @@ async Result<SettingsDecoder, SettingsError> settingsSourcesAsync(read string pr
     var ofEnvironment = $"settings.{environment}.json".toString()
     var from = SettingsDecoder {
         nodes = first, roots = nint[4], tops = nint[4], top = "$", early = List<string>(), earlyOf = List<nint>(), main = "settings.json", ofEnvironment = ofEnvironment.clone(), lines = List<string>(), stopped = false, asked = List<nint>(), open = List<SettingsOpen>(),
-        have = false, now = nint[4], path = "$", key = false, keyText = "", last = 0, endedList = 0, ended = nint[4], endedPath = "$"
+        have = false, now = nint[4], path = "$", key = false, keyText = "", last = 0, time = false, timeAt = 0, endedList = 0, ended = nint[4], endedPath = "$"
     }
     for source in 0..2 {
         var path = source == SettingsMain ? "settings.json" : ofEnvironment.clone()

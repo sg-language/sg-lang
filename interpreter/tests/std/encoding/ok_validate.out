@@ -19,9 +19,43 @@ a field that did not read: the struct is not checked, its items are:
     #/lines/0/sku Failed "length" must be 3 characters long
     #/lines/2/count Failed "range" must be from 1 to 99
     #/lines/2/sku Failed "length" must be 3 characters long
-an item that fails leaves the struct that holds it unchecked:
-  $.lines[0].sku: must be 3 characters long (line 1, column 89)
+an item that fails a check: the struct that holds it is checked too:
+  $.lines[0].sku: must be 3 characters long (line 1, column 89), and 1 more
     #/lines/0/sku Failed "length" must be 3 characters long
+    #/full-name Failed "length" must be from 1 to 5 characters long
+three structs inside one another, a check of each:
+  $.middle.inner.depth: must be from 1 to 9 (line 1, column 33), and 2 more
+    #/middle/inner/depth Failed "range" must be from 1 to 9
+    #/middle/width Failed "range" must be from 1 to 9
+    #/name Failed "length" must be from 1 to 3 characters long
+the same inside a `?`, a map and a list, and a check of a value that failed its own:
+  $.middle.inner.depth: must be from 1 to 9 (line 1, column 34), and 5 more
+    #/middle/inner/depth Failed "range" must be from 1 to 9
+    #/middle/spare/depth Failed "range" must be from 1 to 9
+    #/middle/named/b/depth Failed "range" must be from 1 to 9
+    #/middle/inner Failed "deeper" is deeper than it is wide
+    #/more/0/width Failed "range" must be from 1 to 9
+    #/more/0/inner Failed "deeper" is deeper than it is wide
+only the struct deepest inside fails: no value is given:
+  $.middle.inner.depth: must be from 1 to 9 (line 1, column 33)
+    #/middle/inner/depth Failed "range" must be from 1 to 9
+a field of the struct in the middle did not read: neither it nor the one around it is checked:
+  $.middle.inner.depth: must be from 1 to 9 (line 1, column 33), and 1 more
+    #/middle/inner/depth Failed "range" must be from 1 to 9
+    #/middle/width WrongKind "" must be a whole number
+a struct with no check around one that fails:
+  $.inner.depth: must be from 1 to 9 (line 1, column 22)
+    #/inner/depth Failed "range" must be from 1 to 9
+  $[0].inner.depth: must be from 1 to 9 (line 1, column 23)
+    #/0/inner/depth Failed "range" must be from 1 to 9
+a struct read by hand around one that fails:
+  $.depth: must be from 1 to 9 (line 1, column 12)
+    #/depth Failed "range" must be from 1 to 9
+  $[0].depth: must be from 1 to 9 (line 1, column 13), and 1 more
+    #/0/depth Failed "range" must be from 1 to 9
+    #/1/depth Failed "range" must be from 1 to 9
+the errors of every depth stop at the decoder's limit:
+  #/middle/inner/depth Failed, #/middle/width Failed
 the names of a pointer:
   $["a~b/c d%é"].count: must be from 1 to 99 (line 1, column 40)
     #/a~0b~1c%20d%25%C3%A9/count Failed "range" must be from 1 to 99
@@ -34,6 +68,16 @@ as many errors as the decoder keeps:
   31 errors, the last $[1].n: must be from 1 to 2 (line 1, column 18)
 a type that borrows from its input:
   $.user: must be from 3 to 8 characters long (line 1, column 14)
+in place, a struct around another, a check of each:
+  #/login/user Failed, #/minutes Failed
+  #/login/user Failed
+  #/minutes Failed
+  read
+in place, a member no type has is refused and the checks are made:
+  #/login/x UnknownMember, #/login/user Failed, #/y UnknownMember, #/minutes Failed
+  #/y UnknownMember, #/minutes Failed
+in place, a member left out: the struct is not checked:
+  #/login/user Failed, #/minutes Missing
 a stream of values, each checked:
   abc 1
   #/1/count $[1].count: must be from 1 to 99 (line 1, column 55)

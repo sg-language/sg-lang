@@ -141,8 +141,8 @@ async Result<string, IoError> ask(read string socket, read string method, read s
 
 async Result<void, IoError> asking(CancellationSource stop) {
     // A body whose values are not taken: a price that is no number, which leaves the order
-    // unchecked; a check of an item that fails, which does too; and a check of the order, placed
-    // at the field in the name the client sent.
+    // unchecked; a check of an item that fails, told with the check of the order that holds it
+    // (choice 3703); and a check of the order, placed at the field in the name the client sent.
     print($"values: {try await ask("problems.sock", "POST", "/orders?token=secret", "", "{\"e-mail\":\"nobody\",\"lines\":[{\"sku\":\"abc\",\"price\":1},{\"sku\":\"ab\",\"price\":\"two\"}]}")}".toString())
     print($"checks: {try await ask("problems.sock", "POST", "/orders", "", "{\"e-mail\":\"nobody\",\"lines\":[{\"sku\":\"ab\",\"price\":2}]}")}".toString())
     print($"order: {try await ask("problems.sock", "POST", "/orders", "", "{\"e-mail\":\"nobody\",\"lines\":[{\"sku\":\"abc\",\"price\":2}]}")}".toString())

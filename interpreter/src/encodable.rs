@@ -43,6 +43,7 @@ const LENDS: (&str, &str) = ("std.ILendingDecoder", "source");
 /// The names of the locals of a `decode` the compiler makes: none a program writes, since each
 /// starts with `(`, so they hide no name of the program (`Checker::not_hiding`).
 const KEPT: &str = "(kept)";
+const ENDED: &str = "(ended)";
 const INDEX: &str = "(index)";
 const VARIANT: &str = "(variant)";
 const VALUE: &str = "(value)";
@@ -549,7 +550,12 @@ impl Made {
     /// `try std.encoding.keep(ref (kept), code)`: the first error of the value is kept, and one
     /// that stops the reading is given back.
     fn keep(&self, code: Expr) -> Stmt {
-        let keep = self.expr(ExprKind::Call { name: "std.encoding.keep".to_string(), name_span: self.span, args: vec![self.lend(true, self.var(KEPT)), code], callee: Callee::Plain });
+        self.keep_in(KEPT, code)
+    }
+
+    /// `try std.encoding.keep(ref (ended), code)`: the same into the local `kept`.
+    fn keep_in(&self, kept: &str, code: Expr) -> Stmt {
+        let keep = self.expr(ExprKind::Call { name: "std.encoding.keep".to_string(), name_span: self.span, args: vec![self.lend(true, self.var(kept)), code], callee: Callee::Plain });
         self.stmt(StmtKind::Expr(self.attempt(keep)))
     }
 }
@@ -641,9 +647,10 @@ impl Reader<'_> {
         let at = self.at;
         let table = self.table.clone();
         let mut body = vec![at.stmt(StmtKind::Expr(at.attempt(at.from("beginStruct", vec![at.names(&table)]))))];
-        let (read, values) = self.read_fields(fields, &|at: &Made| at.names(&table));
+        let (read, values) = self.read_fields(fields, &|at: &Made| at.names(&table), of.validates);
         body.extend(read);
         let read_names: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
+        let fields_empty = fields.is_empty();
         let fields = fields.iter().zip(values).map(|(field, value)| FieldInit { name: field.name.clone(), span: at.span, value, index: 0 }).collect();
         let types = of.types.iter().map(|ty| (self.write)(ty)).collect();
         let made = at.expr(ExprKind::StructLit { name: of.name.to_string(), name_span: at.span, types, fields });
@@ -655,6 +662,9 @@ impl Reader<'_> {
         // `(checked).validate(ref (checks))`, `try std.encoding.checksFound<D>(ref from, read Order#names,
         // "id\nlines\n", read (checks))` and `return Ok((checked))`: the value its `validate`
         // checked (choice 3668), with the names of the fields that are read, which a check names.
+        // A check that fails is kept in the decoder, which says whether the value is given all the
+        // same, to what holds it (choice 3703). An error of the call that ended the members is
+        // given once the checks are made: every field had read.
         let names: String = read_names.iter().map(|name| format!("{name}\n")).collect();
         body.push(at.stmt(StmtKind::Let { ty: None, name: CHECKED.to_string(), name_span: at.span, init: made, unpack: None }));
         let start = at.expr(ExprKind::Call { name: "std.encoding.checksOf".to_string(), name_span: at.span, args: Vec::new(), callee: Callee::Plain });
@@ -663,6 +673,9 @@ impl Reader<'_> {
         let args = vec![at.lend(true, at.var(FROM)), at.names(&table), at.text(&names), at.lend(false, at.var(CHECKS))];
         let given = at.expr(ExprKind::Call { name: "std.encoding.checksFound".to_string(), name_span: at.span, args, callee: Callee::Typed(vec![self.decoder.clone()]) });
         body.push(at.stmt(StmtKind::Expr(at.attempt(given))));
+        if !fields_empty {
+            body.push(at.when(at.is_null(ENDED, true), vec![at.give(at.result("Error", at.var(ENDED)))]));
+        }
         body.push(at.give(at.result("Ok", at.var(CHECKED))));
         body
     }
@@ -676,7 +689,7 @@ impl Reader<'_> {
         let mut arms = Vec::new();
         for (place, (variant, fields)) in variants.iter().enumerate() {
             let carried = |at: &Made| at.call(at.var(&table), "carried", vec![at.int(place)]);
-            let (mut body, values) = self.read_fields(fields, &carried);
+            let (mut body, values) = self.read_fields(fields, &carried, false);
             let union = self.union_named(of);
             let made = match fields.is_empty() {
                 true => at.field(union, variant),
@@ -742,7 +755,12 @@ impl Reader<'_> {
     /// each member into the local of its field until the decoder gives `null`; then the errors of
     /// the fields left out, and the defaults of those that have one. Gives the statements, and
     /// the value of each field as its struct or its variant is given it.
-    fn read_fields(&mut self, fields: &[ReadField], table: &dyn Fn(&Made) -> Expr) -> (Block, Vec<Expr>) {
+    ///
+    /// `checked` says the struct has a `validate`, which is called when every field has read: the
+    /// error of the call that ends the members, which a decoder that reads one value gives with
+    /// the end of the value (choice 3302), is then kept apart, in `(ended)`, and is no error of
+    /// a field.
+    fn read_fields(&mut self, fields: &[ReadField], table: &dyn Fn(&Made) -> Expr, checked: bool) -> (Block, Vec<Expr>) {
         let at = self.at;
         let mut body = Vec::new();
         for (index, field) in fields.iter().enumerate() {
@@ -767,7 +785,10 @@ impl Reader<'_> {
         }
         if !fields.is_empty() {
             let kept = (self.write)(&Ty::Nullable(Box::new(Ty::Enum(DECODE_ERROR.to_string()))));
-            body.push(at.declare(kept, KEPT, at.null()));
+            body.push(at.declare(kept.clone(), KEPT, at.null()));
+            if checked {
+                body.push(at.declare(kept, ENDED, at.null()));
+            }
         }
         // `nint? (index) = try from.nextField(Order#names)`, until it is `null`.
         let index_ty = (self.write)(&Ty::Nullable(Box::new(Ty::Int(IntTy::Nint))));
@@ -777,7 +798,8 @@ impl Reader<'_> {
             // An error that does not stop the reading ends the members: it is kept, and the
             // members left out are told as after any end (choice 3302).
             let given = at.stmt(StmtKind::Assign { target: at.var(INDEX), op: None, value: at.var(VALUE), through: false });
-            let arms = vec![at.result_arm("Ok", VALUE, vec![given]), at.result_arm("Error", CODE, vec![at.keep(at.var(CODE)), at.stmt(StmtKind::Break(None))])];
+            let ended = if checked { ENDED } else { KEPT };
+            let arms = vec![at.result_arm("Ok", VALUE, vec![given]), at.result_arm("Error", CODE, vec![at.keep_in(ended, at.var(CODE)), at.stmt(StmtKind::Break(None))])];
             vec![at.declare(index_ty, INDEX, at.null()), at.stmt(StmtKind::Expr(at.matching(at.from("nextField", vec![table(&at)]), arms)))]
         };
         each.push(at.when(at.is_null(INDEX, false), vec![at.stmt(StmtKind::Break(None))]));

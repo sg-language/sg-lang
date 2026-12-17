@@ -258,7 +258,7 @@ public struct JsonInPlace<from source> : ILendingDecoder {
         return this.decoder.missing(names, index)
     }
 
-    public DecodeError check(ref this, read TypeNames names, nint index, read string code, read string message) {
+    public DecodeError? check(ref this, read TypeNames names, nint index, read string code, read string message) {
         return this.decoder.check(names, index, code, message)
     }
 

@@ -155,7 +155,13 @@ public interface IDecoder {
     // 3668), with the code of the check and its message, `"length"` and `"must be from 1 to 100
     // characters long"`, and gives the code to give back, `Failed`, as `fail` does. It is called once
     // the struct has read, so the error is placed at its end, as one of a member left out is.
-    DecodeError check(ref this, read TypeNames names, nint index, read string code, read string message)
+    //
+    // A decoder may give `null` in place of `Failed` (choice 3703): the struct is then given to what
+    // holds it, which is read and checked too, so that one reading tells the checks of every value.
+    // The error is kept all the same, and the value of the whole input is not to be given: a decoder
+    // gives `null` only when the call that ends its reading gives what it kept, and never for the
+    // struct that is the whole input when a program calls its `decode` itself.
+    DecodeError? check(ref this, read TypeNames names, nint index, read string code, read string message)
 }
 
 // A decoder that lends from its input (choices 3214, 3221): a text or bytes the input holds,
@@ -173,8 +179,10 @@ public interface ILendingDecoder<from source> : IDecoder {
 // calls `validate` once every field has read, so every way a value comes in, a body, a form, the
 // settings, a row, is checked the same way, and what fails is an error of the reading, with a place,
 // a code and a message, gathered with the others. A field that did not read leaves no value to
-// check, so `validate` is not called then. A value a program builds is not checked; a `decode`
-// written by hand calls no `validate`.
+// check, so `validate` is not called then. A value inside the struct that read and fails a check of
+// its own is a value all the same (choice 3703): the struct is checked with it, so that one reading
+// tells the checks of every value, and a `validate` holds for whatever the values inside are. A
+// value a program builds is not checked; a `decode` written by hand calls no `validate`.
 //
 //     struct SignUp : IDecodable, IValidatable {
 //         string name
@@ -258,19 +266,23 @@ Checks checksOf() {
 
 // What those checks found, each error kept in the decoder at the field it names: the member of
 // `names` whose name in `fields`, the names of the struct as it writes them one to a line, it is.
-// `Failed` when a check failed, or the code that stops the reading, `TooManyErrors`.
+// `Ok` when none failed, and when the decoder goes on with the struct (choice 3703); otherwise the
+// code the decoder gives back, `Failed`, or the one that stops the reading, `TooManyErrors`.
 Result<void, DecodeError> checksFound<D>(ref D from, read TypeNames names, read string fields, read Checks checks) where D : IDecoder {
     if !checks.failed() {
         return Ok()
     }
-    var given = DecodeError.Failed
+    DecodeError? given = null
     for failure in read checks.failures {
         given = from.check(names, checkedField(names, fields, failure.name), failure.code, failure.message)
-        if given.stops() {
+        if given is not null && given.stops() {
             return Error(given)
         }
     }
-    return Error(given)
+    if given is not null {
+        return Error(given)
+    }
+    return Ok()
 }
 
 // The place among `names` of the field `name`, one of the lines of `fields`.
@@ -354,6 +366,9 @@ public open enum ValueKind : ICopyable, IEquatable, IHashable, IFormattable {
 public open enum SpecialKind : ICopyable, IEquatable, IHashable, IFormattable {
     DateTime
     DateTimeOffset
+    // A time (choice 3704): a format that has none of its own gives `null`, and knows by the call
+    // that the text it gives next is one, which it tells an error of as that of a time.
+    Duration
 }
 
 // The case a format writes the names of a type in, for a whole value. A name given with `as` keeps
@@ -914,7 +929,7 @@ Result<DateTime, DecodeError> decodeDateTime<D>(ref D from) where D : IDecoder {
     }
     return match special {
         DateTime(moment) => Ok(moment)
-        DateTimeOffset(_) => Error(from.fail(DecodeError.WrongKind))
+        _ => Error(from.fail(DecodeError.WrongKind))
     }
 }
 
@@ -930,12 +945,22 @@ Result<DateTimeOffset, DecodeError> decodeDateTimeOffset<D>(ref D from) where D 
     }
     return match special {
         DateTimeOffset(moment) => Ok(moment)
-        DateTime(_) => Error(from.fail(DecodeError.WrongKind))
+        _ => Error(from.fail(DecodeError.WrongKind))
     }
 }
 
 // A `Duration`, as `encodeDuration` writes it: a text `Duration.parse` reads, or the nanoseconds.
+// The decoder is asked for a time of its own first (choice 3704): no format of `std` has one, and
+// one that people read knows by the call that the text it gives next is a time, so that its error
+// says how a time is written.
 Result<Duration, DecodeError> decodeDuration<D>(ref D from) where D : IDecoder {
+    SpecialValue? special = try from.readSpecial(SpecialKind.Duration)
+    if special is not null {
+        return match special {
+            Duration(span) => Ok(span)
+            _ => Error(from.fail(DecodeError.WrongKind))
+        }
+    }
     if !from.readable() {
         long count = try from.readLong()
         return Ok(Duration.fromNanoseconds(count))
@@ -1081,12 +1106,15 @@ Result<(T1, T2, T3, T4, T5, T6, T7, T8), DecodeError> decodeTuple8<T1, T2, T3, T
 public open union SpecialValue : ICopyable, IEquatable, IFormattable {
     DateTime(DateTime value)
     DateTimeOffset(DateTimeOffset value)
+    // A time, which a format with times of its own gives a `Duration` read from it (choice 3704).
+    Duration(Duration value)
 
     // The text of the value: what a format writes for a kind it does not know.
     public void format(read this, ref Formatter f) {
         match this {
             DateTime(value) => f.write(value)
             DateTimeOffset(value) => f.write(value)
+            Duration(value) => f.write(value)
         }
     }
 }
