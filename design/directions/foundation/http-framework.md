@@ -699,13 +699,21 @@ server, which `TestServer` does not.
     start (choice 3697, built).
 
 28. **The server's own settings come from the same sources.** The section `server` (its addresses, its limits,
-    its times to stop, its processes) is read into the options of [part 5](http-server.md#limits), so an operator
-    changes a limit with a variable, `SHOP__SERVER__LIMITS__MAX_BODY_BYTES`, without a new build. A program that
-    sets one in `start` wins over all of them: it sets `app.server`, the options of `HttpServer`, and asks for its
-    listeners with `app.listen(address, options)` and `app.listenUnix(path, options)`, bound when the application
-    runs (choice 3656). With none, the server listens on `localhost:8080`; in a container it is given
-    `SHOP__SERVER__URLS`. The log says where each listener is and in which environment, and one that does not
-    bind ends the run with an error.
+    its times to stop) is read into the options of [part 5](http-server.md#limits) before `start` is called, so
+    an operator changes a limit with a variable, `SHOP__SERVER__LIMITS__MAX_BODY_BYTES`, without a new build
+    (choice 3690, built): `urls`, the addresses, `http://host:port` with `;` between two and `*` for every
+    address (choice 3701); `limits`, every field of `HttpOptions` and, under `http2`, of `Http2Options`;
+    `shutdownTimeout` and `drainDelay`; and `maxConnections` (choice 3699). A time is written with its unit,
+    `25s`, as a `Duration` of the program's own settings is (choice 3700). `HttpApp(host, state)` begins
+    `app.server` from the section, so a program that sets one in `start` wins over all of them, field by field,
+    and reads what an operator set (choice 3698): it sets `app.server`, the options of `HttpServer`, and asks
+    for its listeners with `app.listen(address, options)` and `app.listenUnix(path, options)`, bound when the
+    application runs (choice 3656); `urls` is then not used, which the log says in a warning (choice 3702). With
+    none, the server listens on `localhost:8080`; in a container it is given `SHOP__SERVER__URLS`. A certificate
+    is not read from the settings, so an address of `https://` is an error of the start; the processes of the
+    server come with its slice 5 (choice 3623). The host keeps the sources of the settings, read once, and the
+    section and the program's own settings are read from them (choice 3698). The log says where each listener
+    is and in which environment, and one that does not bind ends the run with an error.
 
 ## Start and end
 
@@ -915,8 +923,7 @@ a bottleneck too large to pass.*
    [`fields.md`](fields.md#the-slices).
 4. **Settings:** *Decided on 17 December 2026 (choices 3678 to 3690), in three pull requests; the first, the
    options `comments` and `trailingCommas` of JSON, `Environment.names()` and `Secret`, and the second, the
-   reader, `host.settingsAsync<T>()` (choices 3692 to 3696), built the same day; the server's own settings
-   follow.* The
+   reader, `host.settingsAsync<T>()` (choices 3692 to 3696), and the third, the server's own settings (choices 3698 to 3702), built the same day.* The
    sources, comments in the file, names in the environment, the command line, `Secret` and
    `_FILE`, the check at the start, the server's own settings.
 5. **Start and end:** work in the background, `host.started` and `host.stop()`, the order of an end, the state

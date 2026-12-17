@@ -19,8 +19,8 @@
 //         return await HttpApp.runAsync(start, "HELLO", args)
 //     }
 //
-// `runAsync` names the host, calls `start` once, binds the listeners `start` asked for (or
-// `localhost:8080`), writes in the log where it listens, and serves until the program is stopped.
+// `runAsync` names the host, reads the server's settings, calls `start` once, binds the listeners
+// (`start`'s, the settings', or `localhost:8080`), logs where it listens, and serves until stopped.
 // Until routing (part 7) an application ends in the one endpoint `fallback` gives it, and stays
 // the answer to what no route takes once routing comes, as ASP.NET Core's `MapFallback`.
 //
@@ -202,9 +202,12 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     public readonly string environment
     // The clock of the host (choice 3641).
     public readonly Clock clock
-    // The options of the server; `start` sets them (choice 3656).
+    // The options of the server: what the section `server` of the settings gives (choices 3690 and
+    // 3698), and what `start` sets over it, field by field (choice 3656).
     public HttpServerOptions server = HttpServerOptions {}
     List<HttpAppListen> listens
+    // The addresses of the settings' `server.urls`, listened at when `start` asks for no listener.
+    List<string> urls
     IEndpoint* endpoint
     // The links of the pipeline, those before routing first.
     List<IMiddleware*> links
@@ -218,15 +221,18 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     // An application of `host` that holds `state`. What it needs of the host, the environment and
     // the clock, is copied, so it keeps no borrow of it.
     public HttpApp<S> create(read AppHost host, shared S state) {
+        // `runAsync` has read and checked the section before `start` was called.
+        var settings = host.server<ServerSettings>() ?? ServerSettings {}
         return HttpApp<S> {
-            state = state, environment = host.environment.clone(), clock = host.clock.clone(), listens = List<HttpAppListen>(), endpoint = new HttpNotFound {},
+            state = state, environment = host.environment.clone(), clock = host.clock.clone(), server = settings.options(), listens = List<HttpAppListen>(), urls = settings.addresses(), endpoint = new HttpNotFound {},
             links = List<IMiddleware*>(), beforeRouting = 0, misordered = false, shapers = List<IProblemShaper*>()
         }
     }
 
     // Listens for TCP at `host:port` once the application runs, as `HttpServer.listen` does
     // (":8080" for every address, port 0 for one the system chooses). With none, the application
-    // listens at `localhost:8080`.
+    // listens at the addresses of the settings' `server.urls`, and at `localhost:8080` when they
+    // name none; with one, `server.urls` is not used, and the log says so (choice 3702).
     public void listen(ref this, read string address, ListenOptions options = ListenOptions {}) {
         this.listens.add(HttpAppListen { address = address.clone(), unix = false, options = options })
     }
@@ -280,19 +286,29 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     }
 
     // Runs a program (choices 3624, 3654 to 3656): names the host `name` (its environment is the
-    // variable `{name}__ENVIRONMENT`), calls `start` once, binds the listeners it asked for, writes
-    // in the log where it listens, and serves until `token` is cancelled or the program is stopped
-    // by a signal. An error before the server serves (a name that is not one, of the program or of
-    // its environment, `start`'s, links added out of their order, a listener that does not bind) is
-    // given back, and `main` ends with 1.
+    // variable `{name}__ENVIRONMENT`), reads the section `server` of its settings, calls `start`
+    // once, binds the listeners, writes in the log where it listens, and serves until `token` is
+    // cancelled or the program is stopped by a signal. An error before the server serves (a name
+    // that is not one, a setting of the server, `start`'s, links out of their order, a listener that
+    // does not bind) is given back, and `main` ends with 1.
     public async Result<void, AppError> runAsync(read Func<ref AppHost, async Result<HttpApp<S>, AppError>> start, read string name, List<string> args = List<string>(), read CancellationToken token = CancellationToken.None) {
-        var host = try httpHostOf(name, args)
+        var host = try await httpHostOfAsync(name, args)
+        // The section `server` of the settings (choice 3690), read before `start` is called: `HttpApp(host,
+        // state)` begins from it.
+        _ = try await host.serverAsync<ServerSettings>()
         var app = try await start(ref host)
         if app.misordered {
             return Error(AppError.Text("`useBeforeRouting` was called after `use`: a link before routing runs before every link of `use`, so `start` adds them in that order, `app.useBeforeRouting(...)` for each and then `app.use(...)` for each"))
         }
         var listens = app.listens
         app.listens = List<HttpAppListen>()
+        if listens.isEmpty() {
+            for address in read app.urls {
+                listens.add(HttpAppListen { address = address.clone(), unix = false, options = ListenOptions {} })
+            }
+        } else if !app.urls.isEmpty() {
+            Log.warn("the setting `server.urls` is not used: `start` asked for its listeners itself, with `app.listen`")
+        }
         if listens.isEmpty() {
             listens.add(HttpAppListen { address = "localhost:8080", unix = false, options = ListenOptions {} })
         }
@@ -519,8 +535,9 @@ struct HttpNotFound : IEndpoint {
 // The host `runAsync` names (choice 3654): a name of capital letters and digits, a letter first,
 // with one `_` between words, since `__` parts the levels of a setting's name. Its environment is
 // the variable `{name}__ENVIRONMENT`, or the word `--environment=` of the command line, and is
-// letters, digits, `-` and `_` (choice 3697).
-Result<AppHost, AppError> httpHostOf(read string name, List<string> args) {
+// letters, digits, `-` and `_` (choice 3697). The sources of its settings are read here, once
+// (choice 3698).
+async Result<AppHost, AppError> httpHostOfAsync(read string name, List<string> args) {
     var good = !name.isEmpty() && !name.contains("__") && !name.endsWith("_")
     var first = true
     for c in name.chars() {
@@ -556,7 +573,268 @@ Result<AppHost, AppError> httpHostOf(read string name, List<string> args) {
     if environment.isEmpty() {
         environment = "production"
     }
-    return Ok(AppHost { name = name.clone(), environment = environment, clock = Clock.system(), args = args })
+    return await AppHost.ofAsync(name, environment, args)
+}
+
+// The section `server` of a program's settings (choices 3690 and 3698 to 3702): what an operator
+// sets of the server without a new build, from the sources the program's own settings come from.
+//
+//     "server": {
+//         "urls": "http://*:8080;http://localhost:9090",
+//         "limits": { "maxBodyBytes": 1000000, "http2": { "maxStreams": 50 } },
+//         "shutdownTimeout": "25s"
+//     }
+//
+// `SHOP__SERVER__LIMITS__MAX_BODY_BYTES=1000000` in the environment, and
+// `--server.limits.maxBodyBytes=1000000` on the command line. A field no source sets is `null`,
+// and leaves the option as `HttpServerOptions` writes it. A time is written with its unit, `"25s"`,
+// `"500ms"`, as a `Duration` is read; the options hold it in milliseconds.
+struct ServerSettings : IDecodable, IValidatable {
+    // The addresses the server listens at, `http://host:port` with `;` between two (choice 3701):
+    // the host is a name, an address, `[::1]`, or `*` for every address.
+    string urls = ""
+    // `HttpServerOptions.connection`.
+    ServerLimits limits = ServerLimits {}
+    Duration? shutdownTimeout = null
+    Duration? drainDelay = null
+    long? maxConnections = null
+
+    public void validate(read this, ref Checks check) {
+        var wrong = httpUrlsWrong(this.urls)
+        if wrong is not null {
+            check.fail("urls", "urls", wrong)
+        }
+        httpCheckTime(ref check, "shutdownTimeout", this.shutdownTimeout)
+        httpCheckTime(ref check, "drainDelay", this.drainDelay)
+        if this.maxConnections is not null {
+            httpCheckLeast(ref check, "maxConnections", this.maxConnections ?? 0, 1)
+        }
+    }
+
+    // The options of a server these settings give.
+    HttpServerOptions options(read this) {
+        var options = HttpServerOptions {}
+        this.limits.set(ref options.connection)
+        if this.shutdownTimeout is not null {
+            options.shutdownTimeout = httpMilliseconds(this.shutdownTimeout)
+        }
+        if this.drainDelay is not null {
+            options.drainDelay = httpMilliseconds(this.drainDelay)
+        }
+        if this.maxConnections is not null {
+            options.maxConnections = this.maxConnections
+        }
+        return options
+    }
+
+    // The addresses of `urls`, each as `HttpServer.listen` reads one.
+    List<string> addresses(read this) {
+        var addresses = List<string>()
+        for url in this.urls.split(";") {
+            var one = url.trim()
+            if one.isEmpty() || !one.startsWith("http://") {
+                continue
+            }
+            var address = one["http://".length()..]
+            if address.startsWith("*:") {
+                addresses.add(address[1..].clone())
+            } else {
+                addresses.add(address.clone())
+            }
+        }
+        return addresses
+    }
+}
+
+// The limits of a connection in the settings, `server.limits`: the fields of `HttpOptions`, under
+// their names.
+struct ServerLimits : IDecodable, IValidatable {
+    int? maxHeadBytes = null
+    int? maxRequestLineBytes = null
+    int? maxHeaders = null
+    long? maxBodyBytes = null
+    Duration? headTimeout = null
+    int? minBodyRate = null
+    Duration? bodyRateGrace = null
+    int? minAnswerRate = null
+    Duration? answerRateGrace = null
+    Duration? idleTimeout = null
+    ServerHttp2Limits http2 = ServerHttp2Limits {}
+
+    // What `HttpOptions` holds its fields to, told as an error of the start and not a panic.
+    public void validate(read this, ref Checks check) {
+        if this.maxHeadBytes is not null {
+            httpCheckLeast(ref check, "maxHeadBytes", this.maxHeadBytes ?? 0, 64)
+        }
+        if this.maxRequestLineBytes is not null {
+            httpCheckLeast(ref check, "maxRequestLineBytes", this.maxRequestLineBytes ?? 0, 16)
+        }
+        if this.maxHeaders is not null {
+            httpCheckLeast(ref check, "maxHeaders", this.maxHeaders ?? 0, 1)
+        }
+        if this.maxBodyBytes is not null {
+            httpCheckLeast(ref check, "maxBodyBytes", this.maxBodyBytes ?? 0, 0)
+        }
+        if this.minBodyRate is not null {
+            httpCheckLeast(ref check, "minBodyRate", this.minBodyRate ?? 0, 0)
+        }
+        if this.minAnswerRate is not null {
+            httpCheckLeast(ref check, "minAnswerRate", this.minAnswerRate ?? 0, 0)
+        }
+        httpCheckTime(ref check, "headTimeout", this.headTimeout)
+        httpCheckTime(ref check, "bodyRateGrace", this.bodyRateGrace)
+        httpCheckTime(ref check, "answerRateGrace", this.answerRateGrace)
+        httpCheckTime(ref check, "idleTimeout", this.idleTimeout)
+    }
+
+    void set(read this, ref HttpOptions options) {
+        options.maxHeadBytes = this.maxHeadBytes ?? options.maxHeadBytes
+        options.maxRequestLineBytes = this.maxRequestLineBytes ?? options.maxRequestLineBytes
+        options.maxHeaders = this.maxHeaders ?? options.maxHeaders
+        options.maxBodyBytes = this.maxBodyBytes ?? options.maxBodyBytes
+        options.minBodyRate = this.minBodyRate ?? options.minBodyRate
+        options.minAnswerRate = this.minAnswerRate ?? options.minAnswerRate
+        if this.headTimeout is not null {
+            options.headTimeout = httpMilliseconds(this.headTimeout)
+        }
+        if this.bodyRateGrace is not null {
+            options.bodyRateGrace = httpMilliseconds(this.bodyRateGrace)
+        }
+        if this.answerRateGrace is not null {
+            options.answerRateGrace = httpMilliseconds(this.answerRateGrace)
+        }
+        if this.idleTimeout is not null {
+            options.idleTimeout = httpMilliseconds(this.idleTimeout)
+        }
+        options.http2.maxStreams = this.http2.maxStreams ?? options.http2.maxStreams
+        options.http2.connectionWindow = this.http2.connectionWindow ?? options.http2.connectionWindow
+        options.http2.streamWindow = this.http2.streamWindow ?? options.http2.streamWindow
+        options.http2.maxFrameBytes = this.http2.maxFrameBytes ?? options.http2.maxFrameBytes
+    }
+}
+
+// The limits of a connection of HTTP/2 in the settings, `server.limits.http2`: the fields of
+// `Http2Options`.
+struct ServerHttp2Limits : IDecodable, IValidatable {
+    int? maxStreams = null
+    int? connectionWindow = null
+    int? streamWindow = null
+    int? maxFrameBytes = null
+
+    public void validate(read this, ref Checks check) {
+        if this.maxStreams is not null {
+            httpCheckLeast(ref check, "maxStreams", this.maxStreams ?? 0, 1)
+        }
+        if this.connectionWindow is not null {
+            httpCheckLeast(ref check, "connectionWindow", this.connectionWindow ?? 0, 65535)
+        }
+        if this.streamWindow is not null {
+            httpCheckLeast(ref check, "streamWindow", this.streamWindow ?? 0, 1)
+        }
+        if this.maxFrameBytes is not null {
+            int bytes = this.maxFrameBytes ?? 0
+            if bytes < 16384 || bytes > 16777215 {
+                check.fail("maxFrameBytes", "range", "must be from 16384 to 16777215")
+            }
+        }
+    }
+}
+
+// The most seconds a time of the settings is: 24 days, whose milliseconds an `int` holds.
+const long HttpSettingSeconds = 2073600
+
+void httpCheckLeast(ref Checks check, read string name, long value, long least) {
+    if value < least {
+        if least == 0 {
+            check.fail(name, "range", "must not be negative")
+        } else {
+            check.fail(name, "range", $"must be at least {least}".toString())
+        }
+    }
+}
+
+void httpCheckTime(ref Checks check, read string name, Duration? time) {
+    if time is null {
+        return
+    }
+    if time.nanoseconds() < 0 {
+        check.fail(name, "range", "must not be negative")
+    } else if time.nanoseconds() > HttpSettingSeconds * 1000000000 {
+        check.fail(name, "range", $"must be at most {HttpSettingSeconds}s, 24 days".toString())
+    }
+}
+
+// The milliseconds of a time `httpCheckTime` has taken, a part of one counted as a whole one: 0
+// is no limit in an option, and a time that is not 0 is none.
+int httpMilliseconds(Duration? time) {
+    if time is null {
+        return 0
+    }
+    return (int)((time.nanoseconds() + 999999) / 1000000)
+}
+
+// What is wrong with the text of `server.urls`, `null` when nothing is (choice 3701). It says what
+// an address is, and never the text.
+string? httpUrlsWrong(read string urls) {
+    for url in urls.split(";") {
+        var one = url.trim()
+        if one.isEmpty() {
+            continue
+        }
+        if one.startsWith("https://") {
+            return "holds an address of `https://`: the settings hold no certificate, so `start` asks for that listener, `app.listen(address, options)` with the options of TLS"
+        }
+        var good = one.startsWith("http://")
+        if good {
+            var address = one["http://".length()..]
+            nint colon = address.lastIndexOf(":") ?? -1
+            good = colon > 0 && httpUrlHost(address[..colon]) && httpUrlPort(address[colon + 1..])
+        }
+        if !good {
+            return "is addresses of `http://host:port`, with `;` between two and no path: \"http://*:8080;http://localhost:9090\""
+        }
+    }
+    return null
+}
+
+// Whether `host` is the host of an address of `server.urls`: `*`, an address of IPv6 in `[` and
+// `]`, or a name or an address of IPv4.
+bool httpUrlHost(read string host) {
+    if host == "*" {
+        return true
+    }
+    if host.startsWith("[") {
+        if !host.endsWith("]") || host.length() < 4 {
+            return false
+        }
+        for c in host[1..host.length() - 1].chars() {
+            if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F' || c == ':' || c == '.') {
+                return false
+            }
+        }
+        return true
+    }
+    for c in host.chars() {
+        if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.') {
+            return false
+        }
+    }
+    return !host.isEmpty()
+}
+
+// Whether `port` is a port: digits, 65535 at most.
+bool httpUrlPort(read string port) {
+    if port.isEmpty() || port.length() > 5 {
+        return false
+    }
+    nint number = 0
+    for c in port.chars() {
+        if c < '0' || c > '9' {
+            return false
+        }
+        number = number * 10 + ((nint) c - (nint) '0')
+    }
+    return number <= 65535
 }
 
 // The host an address names, `*` for every address (":8080").

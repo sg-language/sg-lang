@@ -1,5 +1,5 @@
-// The settings of a program (choices 3679 to 3684, 3686, 3687, 3689, 3692 to 3696): one struct of
-// the program's, read at its start from four sources, each over the one before:
+// The settings of a program (choices 3679 to 3684, 3686, 3687, 3689, 3692 to 3696, 3698): one
+// struct of the program's, read at its start from four sources, each over the one before:
 //
 // 1. `settings.json` in the working folder;
 // 2. `settings.{environment}.json` beside it, `settings.production.json`;
@@ -29,6 +29,10 @@
 // SG reads one, and an empty text `null` for a `T?`. A variable whose name ends in `_FILE` names a
 // file whose text is the setting, as Docker and Kubernetes hand secrets over; a field whose own
 // name ends so, `logFile`, is set by its variable, `SHOP__LOG_FILE`, as any other is.
+//
+// The sources are read once, where the host is made, and the host keeps them: the section `server`
+// is the framework's, read from them into a type of its own before `start` is called, and no part
+// of the program's struct.
 //
 // Every error is found before the program listens, each on a line that says where the value came
 // from and never what it is:
@@ -110,7 +114,7 @@ public struct SettingsError : IFormattable {
 
 // A value of a source, with where it came from. The values of every source lie in one list, each
 // with its place there; the place 0 is no value.
-struct SettingsNode {
+struct SettingsNode : IClonable {
     int kind
     int source
     // The name of a member of an object, or of a level of a name; empty for an item of an array.
@@ -132,6 +136,8 @@ struct SettingsNode {
     bool read
     // What `read` was before the type was read.
     bool kept
+    // What `read` was once the sources were read, before any type was.
+    bool built
     // Of a variable that names a file: whether its file is asked for, has given its text, which
     // took the place of the variable's own, or could not be read, `text` saying why.
     int file
@@ -139,7 +145,7 @@ struct SettingsNode {
 
 // A struct, a map or a list being read: the value of each source that gives it, and how far the
 // reading has come.
-struct SettingsOpen {
+struct SettingsOpen : IClonable {
     int kind
     nint[4] at
     string path
@@ -326,10 +332,21 @@ async Result<List<byte>?, string> settingsBytesAsync(read string path) {
 // A value asked for is that of the last source that gives it; a struct and a map are read from
 // every source that gives them, member by member. What no type read is an error, found once the
 // reading has ended (`finish`).
-struct SettingsDecoder : IDecoder {
+//
+// The host of a program keeps one with its sources read (choice 3698), and each reading is of a
+// copy of it or of itself: the settings of the program, which are all a source holds but its
+// section `server`, and that section, which the framework reads.
+struct SettingsDecoder : IDecoder, IClonable {
     List<SettingsNode> nodes
     // The value of each source that holds all of its values, 0 when it gives none.
     nint[4] roots
+    // Where the type is read from in each source, and its path: all a source holds, `$`, or its
+    // section `server`.
+    nint[4] tops
+    string top
+    // The errors found as the sources were read, and the value each is of.
+    List<string> early
+    List<nint> earlyOf
     // The names of the two files.
     string main
     string ofEnvironment
@@ -369,7 +386,7 @@ struct SettingsDecoder : IDecoder {
     nint add(ref this, nint parent, int kind, int source, read string name, read string text) {
         nint at = this.nodes.length()
         nint index = this.nodes[parent].count
-        this.nodes.add(SettingsNode { kind = kind, source = source, name = name.clone(), text = text.clone(), origin = "", line = 0, column = 0, parent = parent, index = index, first = 0, last = 0, next = 0, count = 0, read = false, kept = false, file = SettingsFileNone })
+        this.nodes.add(SettingsNode { kind = kind, source = source, name = name.clone(), text = text.clone(), origin = "", line = 0, column = 0, parent = parent, index = index, first = 0, last = 0, next = 0, count = 0, read = false, kept = false, built = false, file = SettingsFileNone })
         if parent != 0 {
             nint last = this.nodes[parent].last
             if last == 0 {
@@ -523,6 +540,7 @@ struct SettingsDecoder : IDecoder {
         }
         for node in twice {
             this.fault(node, "is given twice")
+            this.earlyOf.add(node)
             this.pass(node)
         }
     }
@@ -583,6 +601,7 @@ struct SettingsDecoder : IDecoder {
             nint at = this.level(root, SettingsArguments, path, ".")
             if this.nodes[at].kind == SettingsText {
                 this.lines.add($"command line --{path}: is given twice".toString())
+                this.earlyOf.add(at)
                 continue
             }
             this.nodes[at].kind = SettingsText
@@ -654,11 +673,66 @@ struct SettingsDecoder : IDecoder {
         this.key = false
         this.last = 0
         this.endedList = 0
-        this.path = "$"
+        this.path = this.top.clone()
         for source in 0..SettingsSources {
-            this.now[source] = this.roots[source]
+            this.now[source] = this.tops[source]
         }
         this.have = true
+    }
+
+    // Whether the value `node` is in the section `server` of its source.
+    bool ofServer(read this, nint node) {
+        nint at = node
+        while at != 0 {
+            nint parent = this.nodes[at].parent
+            if parent != 0 && this.nodes[parent].parent == 0 {
+                return this.nodes[at].name == (this.nodes[at].source == SettingsVariables ? "SERVER" : "server")
+            }
+            at = parent
+        }
+        return false
+    }
+
+    // A reading begins (choice 3698): of the section `server`, which is the framework's (choice
+    // 3681), or of all the rest, which is the program's. The sources are as they were read, with
+    // the errors found then that are of the part read; how many those are.
+    nint part(ref this, bool server) {
+        for at in 0..this.nodes.length() {
+            this.nodes[at].read = this.nodes[at].built
+        }
+        this.lines.clear()
+        for i in 0..this.early.length() {
+            if this.ofServer(this.earlyOf[i]) == server {
+                this.lines.add(this.early[i].clone())
+            }
+        }
+        for source in 0..SettingsSources {
+            nint root = this.roots[source]
+            nint section = 0
+            if root != 0 {
+                section = this.child(root, source == SettingsVariables ? "SERVER" : "server")
+            }
+            if server {
+                this.tops[source] = section
+            } else {
+                this.tops[source] = root
+                this.pass(section)
+            }
+        }
+        this.top = server ? "$.server" : "$"
+        for at in 0..this.nodes.length() {
+            this.nodes[at].kept = this.nodes[at].read
+        }
+        nint before = this.lines.length()
+        this.again(before)
+        return before
+    }
+
+    // What no type read of the part read is no setting.
+    void rest(ref this) {
+        for source in 0..SettingsSources {
+            this.unknown(this.tops[source])
+        }
     }
 
     // ---- the errors
@@ -1494,16 +1568,16 @@ struct SettingsDecoder : IDecoder {
     }
 }
 
-// Reads the settings of the program `program` into a `T`, in the environment `environment`, with
-// the command line `args`: `host.settingsAsync<T>()`. The type is read once from what the sources
-// hold; when that asked for files variables name, they are read, and the type is read again.
-async Result<T, SettingsError> settingsReadAsync<T>(read string program, read string environment, read List<string> args) where T : IDecodable, ISendable {
+// Reads the sources of the settings of the program `program`, in the environment `environment`,
+// with the command line `args`, once, as the program starts (choice 3698): the host keeps them, and
+// every reading is from them.
+async Result<SettingsDecoder, SettingsError> settingsSourcesAsync(read string program, read string environment, read List<string> args) {
     var first = List<SettingsNode>()
     // The place 0 is no value.
-    first.add(SettingsNode { kind = SettingsNull, source = 0, name = "", text = "", origin = "", line = 0, column = 0, parent = 0, index = 0, first = 0, last = 0, next = 0, count = 0, read = true, kept = true, file = SettingsFileNone })
+    first.add(SettingsNode { kind = SettingsNull, source = 0, name = "", text = "", origin = "", line = 0, column = 0, parent = 0, index = 0, first = 0, last = 0, next = 0, count = 0, read = true, kept = true, built = true, file = SettingsFileNone })
     var ofEnvironment = $"settings.{environment}.json".toString()
     var from = SettingsDecoder {
-        nodes = first, roots = nint[4], main = "settings.json", ofEnvironment = ofEnvironment.clone(), lines = List<string>(), stopped = false, asked = List<nint>(), open = List<SettingsOpen>(),
+        nodes = first, roots = nint[4], tops = nint[4], top = "$", early = List<string>(), earlyOf = List<nint>(), main = "settings.json", ofEnvironment = ofEnvironment.clone(), lines = List<string>(), stopped = false, asked = List<nint>(), open = List<SettingsOpen>(),
         have = false, now = nint[4], path = "$", key = false, keyText = "", last = 0, endedList = 0, ended = nint[4], endedPath = "$"
     }
     for source in 0..2 {
@@ -1525,18 +1599,22 @@ async Result<T, SettingsError> settingsReadAsync<T>(read string program, read st
     }
     from.variables(program)
     from.arguments(args)
-    // The section `server` is the framework's (choice 3681).
-    for source in 0..SettingsSources {
-        nint root = from.roots[source]
-        if root != 0 {
-            from.pass(from.child(root, source == SettingsVariables ? "SERVER" : "server"))
-        }
-    }
+    // The section `server` of the environment is there, empty, when no variable is of it, so that
+    // the section is read from a source and its fields are what the type writes.
+    _ = from.level(from.roots[SettingsVariables], SettingsVariables, "SERVER", "__")
     for at in 0..from.nodes.length() {
-        from.nodes[at].kept = from.nodes[at].read
+        from.nodes[at].built = from.nodes[at].read
     }
-    nint before = from.lines.length()
-    from.again(before)
+    from.early = from.lines
+    from.lines = List<string>()
+    return Ok(from)
+}
+
+// Reads a `T` from the sources `from`: the settings of the program, `host.settingsAsync<T>()`, or
+// their section `server`. The type is read once from what the sources hold; when that asked for
+// files variables name, they are read, and the type is read again. The files read stay in `from`.
+async Result<T, SettingsError> settingsReadAsync<T>(ref SettingsDecoder from, bool server) where T : IDecodable, ISendable {
+    nint before = from.part(server)
     var value = settingsDecoded<T>(ref from)
     if !from.asked.isEmpty() {
         for i in 0..from.asked.length() {
@@ -1545,16 +1623,28 @@ async Result<T, SettingsError> settingsReadAsync<T>(read string program, read st
             var held = await settingsBytesAsync(path)
             from.filed(node, held)
         }
+        from.asked.clear()
         from.again(before)
         value = settingsDecoded<T>(ref from)
     }
-    for source in 0..SettingsSources {
-        from.unknown(from.roots[source])
-    }
+    from.rest()
     if !from.lines.isEmpty() || value is null {
-        return Error(SettingsError { lines = from.lines })
+        return Error(SettingsError { lines = from.lines.replace(List<string>()) })
     }
     return Ok(value)
+}
+
+// The section `server` read from sources `settingsReadAsync` has read it from, with no file read:
+// what that reading gave, or `null` when it gave an error.
+T? settingsServer<T>(read SettingsDecoder sources) where T : IDecodable {
+    var from = sources.clone()
+    _ = from.part(true)
+    var value = settingsDecoded<T>(ref from)
+    from.rest()
+    if !from.lines.isEmpty() || !from.asked.isEmpty() {
+        return null
+    }
+    return value
 }
 
 // The type read from the sources as they are, `null` when an error was kept.

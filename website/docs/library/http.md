@@ -111,12 +111,11 @@ is served through a struct of the program's own that names `IStream` and passes 
 ## `HttpApp`
 
 A program of HTTP is built by a function of its own, `start`, from the host the framework gives it, and run by
-`HttpApp.runAsync`, which names the host, calls `start` once, binds the listeners `start` asked for (or
-`localhost:8080`), writes in the log where each listens and in which environment, and serves until the program
-is stopped. `HttpApp` is the application [`HttpServer`](#httpserver) runs; it holds the state of the program, a
+`HttpApp.runAsync`, which names the host, reads [the settings of the server](#the-settings-of-the-server), calls
+`start` once, binds the listeners `start` asked for (or those of the settings, or `localhost:8080`), writes in
+the log where each listens and in which environment, and serves until the program is stopped. `HttpApp` is the application [`HttpServer`](#httpserver) runs; it holds the state of the program, a
 struct of its own made in `start` and held `shared`, the [links](#the-pipeline) a request goes through, and the
-endpoint every request ends in. Routing, the settings and the server in memory of a test come in the slices that
-follow.
+endpoint every request ends in. Routing and the server in memory of a test come in the slices that follow.
 
 ```sg
 struct Shop {
@@ -210,7 +209,7 @@ It prints, with the log's line on the standard error:
 
 | Field | What it is |
 |---|---|
-| `HttpServerOptions server` | The options of the server, set in `start`: [`HttpServerOptions`](#httpserveroptions) |
+| `HttpServerOptions server` | The options of the server, [`HttpServerOptions`](#httpserveroptions): what [the settings of the server](#the-settings-of-the-server) give, and what `start` sets over them |
 | `string environment` | The environment of the host, read-only |
 | `Clock clock` | The [clock](./time.md#clock) of the host, read-only |
 
@@ -498,7 +497,7 @@ empty text is `null` for a `T?`, `""` for a `string`, and an error for any other
 error when no source sets it. A struct that names [`IValidatable`](./encoding.md#ivalidatable-and-checks) is checked once it is read.
 A name that is no setting is an error in every source, in a file as in the environment and on the command line,
 so `SHOP__DATABSE__URL` stops the program at its start. The section `server` and the name `ENVIRONMENT` are the
-framework's.
+framework's: the section holds [the settings of the server](#the-settings-of-the-server).
 
 **Secrets.** A variable whose name ends in `_FILE` names a file, and the setting is the text of that file
 without one line break at its end: `SHOP__DATABASE__PASSWORD_FILE=/run/secrets/db` sets `database.password`, as
@@ -556,6 +555,78 @@ async Result<void, AppError> main() {
 ```text
 postgres://db/shop *** 10
 20 ["ada", "bob"] 30s
+```
+
+## The settings of the server
+
+The section `server` of the same four sources sets the server without a new build: `"server": { ... }` in a
+file, `SHOP__SERVER__LIMITS__MAX_BODY_BYTES=1000000` in the environment, `--server.limits.maxBodyBytes=1000000`
+on the command line. `runAsync` reads it before it calls `start`, and `HttpApp(host, state)` begins `app.server`
+from it: what `start` sets is over the settings field by field, and `start` reads what an operator set.
+
+| Setting | What it sets |
+|---|---|
+| `urls` | The addresses the server listens at, `http://host:port` with `;` between two: `http://*:8080;http://localhost:9090` |
+| `limits` | The limits of a connection, `app.server.connection`: every field of [`HttpOptions`](#httpoptions) under its name, `limits.maxBodyBytes`, and those of HTTP/2 under `limits.http2`, `limits.http2.maxStreams` |
+| `shutdownTimeout` | The time the requests being served are given to end, `app.server.shutdownTimeout` |
+| `drainDelay` | The time the server goes on serving after it is told to stop, `app.server.drainDelay` |
+| `maxConnections` | The most connections open at once, `app.server.maxConnections` |
+
+A setting no source gives, or one that is `null`, leaves the option as [`HttpServerOptions`](#httpserveroptions)
+writes it. `stopOnSignals` and `compressAnswers` are set by the program alone.
+
+**Times.** A time is written with its unit, as a `Duration` is: `"25s"`, `"500ms"`,
+`SHOP__SERVER__SHUTDOWN_TIMEOUT=25s`. A number with no unit is an error. The options hold a time in
+milliseconds: a part of a millisecond counts as a whole one, and a time is `2073600s` (24 days) at most.
+
+**The addresses.** The host of an address is a name, an address of IPv4, one of IPv6 between `[` and `]`, or
+`*` for every address of the machine; the port is written, 0 for one the system chooses, and nothing comes
+after it. An address of `https://` is an error: the settings hold no certificate, so `start` asks for that
+listener itself, `app.listen(address, options)`. Once `start` asks for a listener, `urls` is not used, and the
+log says so in a warning. With neither, the server listens at `localhost:8080`.
+
+**Errors.** A name that is no setting, a value its field does not read and a limit out of its range end the
+program before `start` runs, each on a line that says where the value came from, as a
+[`SettingsError`](#settingserror) writes them:
+
+```text
+error: settings.json: $.server.shutdownTimeout: must be a string (line 4, column 28)
+    environment SHOP__SERVER__LIMITS__HEAD_TIMEOUT: is not a text its type reads
+    settings.json: $.server.compressAnswers: is no setting (line 5, column 28)
+```
+
+```text
+error: environment SHOP__SERVER__LIMITS__MAX_HEADERS: must be at least 1
+    command line --server.limits.idleTimeout: must be at most 2073600s, 24 days
+```
+
+```sg
+struct Shop {
+    int count
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop { count = 0 })
+    // What the settings gave, and what the program sets over them.
+    print($"{app.server.connection.maxBodyBytes} {app.server.connection.headTimeout} {app.server.shutdownTimeout}")
+    app.server.shutdownTimeout = 5000
+    print($"{app.server.shutdownTimeout}")
+    app.listenUnix("shop.sock")
+    return Ok(app)
+}
+
+// The words a shell would give the program, and a token cancelled already, so that the example ends.
+async Result<void, AppError> main() {
+    var words = List<string> { "--server.limits.maxBodyBytes=1000000", "--server.limits.headTimeout=10s", "--server.shutdownTimeout=2s" }
+    var stop = CancellationSource()
+    stop.cancel()
+    return await HttpApp.runAsync(start, "SHOP", words, stop.token())
+}
+```
+
+```text
+1000000 10000 2000
+5000
 ```
 
 ## `SettingsError`
@@ -889,6 +960,9 @@ begun, as the task unwinds, and the other connections are served on; the program
 after any task of a group panicked.
 
 ## `HttpServerOptions`
+
+In a program run by [`HttpApp.runAsync`](#httpapp), an operator sets the limits of a connection, the two times and
+`maxConnections` through [the settings of the server](#the-settings-of-the-server).
 
 | Field | Default | What it is |
 |---|---|---|

@@ -6911,8 +6911,8 @@ fn an_app_reads_its_settings() {
         Case {
             name: "the environment over the files, and the command line over it",
             files: &[("settings.json", MAIN), ("settings.production.json", "{ \"database\": { \"port\": 6000 }, \"admins\": [\"zed\"], \"limits\": { \"paid\": 200 }, \"motto\": \"hi\" }"), ("secret.txt", "from-file\r\n")],
-            variables: &[("SHOP__DATABASE__MAX_CONNECTIONS", "40"), ("SHOP__ADMINS__0", "x"), ("SHOP__ADMINS__1", "y"), ("SHOP__LIMITS__FREE_TIER", "11"), ("SHOP__DATABASE__PASSWORD_FILE", "secret.txt"), ("SHOP__SERVER__URLS", "x"), ("SHOP__HTTP2_WINDOW", "true"), ("SHOP__LOG_FILE", "/var/log/shop"), ("SHOP__MOTTO", ""), ("SHOPPING__PAGE_SIZE", "1"), ("SHOP_PAGE_SIZE", "2")],
-            words: &["--pageSize=7", "--limits.extra=3", "--server.urls=y", "word", "--", "--pageSize=9"],
+            variables: &[("SHOP__DATABASE__MAX_CONNECTIONS", "40"), ("SHOP__ADMINS__0", "x"), ("SHOP__ADMINS__1", "y"), ("SHOP__LIMITS__FREE_TIER", "11"), ("SHOP__DATABASE__PASSWORD_FILE", "secret.txt"), ("SHOP__SERVER__URLS", "http://localhost:1"), ("SHOP__HTTP2_WINDOW", "true"), ("SHOP__LOG_FILE", "/var/log/shop"), ("SHOP__MOTTO", ""), ("SHOPPING__PAGE_SIZE", "1"), ("SHOP_PAGE_SIZE", "2")],
+            words: &["--pageSize=7", "--limits.extra=3", "--server.urls=http://localhost:2", "word", "--", "--pageSize=9"],
             code: 0,
             printed: "environment production, 6 words\ndatabase postgres://db/shop *** from-file 6000 40\npageSize 7 admins [\"x\", \"y\"] motto null level Loud timeout 30s http2Window true logFile /var/log/shop\nlimits 3: freeTier 11 paid 200 extra 3\nstore none\nnames - - extra null size 0 0 mark - rate 0\n",
             told: "",
@@ -7130,6 +7130,215 @@ fn an_app_reads_its_settings() {
             ran(&command.current_dir(&folder).stdin(Stdio::null()).finished())
         };
         let interpreted = with(Command::new(env!("CARGO_BIN_EXE_sg")).arg(dir.join("settings.sg")));
+        assert_eq!(interpreted, (case.code, case.printed.to_string(), case.told.to_string()), "{}, interpreted", case.name);
+        if compiler {
+            assert_eq!(with(&mut Command::new(dir.join(if cfg!(windows) { "shop.exe" } else { "shop" }))), interpreted, "{}, compiled", case.name);
+        }
+    }
+}
+
+/// The settings of the server (choices 3690 and 3698 to 3702): the section `server` of the sources
+/// the program's own settings come from, read before `start` is called, interpreted and compiled.
+/// `HttpApp(host, state)` begins from it, and what `start` sets is over it field by field; a time is
+/// written with its unit; the addresses of `urls` are listened at unless `start` asked for a listener
+/// itself, which the log says; and a name that is no setting, a value of another kind and a limit
+/// out of its range are errors of the start, on lines that say where the value came from, before
+/// `start` has run. The section is no part of the program's settings, nor those of it.
+#[test]
+fn an_app_reads_the_settings_of_its_server() {
+    struct Case {
+        name: &'static str,
+        file: &'static str,
+        files: &'static [(&'static str, &'static str)],
+        variables: &'static [(&'static str, &'static str)],
+        words: &'static [&'static str],
+        code: i32,
+        printed: &'static str,
+        told: &'static str,
+    }
+    const DEFAULTS: &str = "head 32768 line 8192 headers 100 body 30000000\nheadTimeout 30000 bodyRate 240 after 5000 answerRate 240 after 5000 idle 130000\nhttp2 streams 100 windows 1048576 786432 frame 16384\nshutdown 25000 drain 0 connections -1\n";
+    const ALL: &str = r#"{
+    // the server of the shop
+    "server": {
+        "urls": "http://localhost:0; http://*:0;",
+        "limits": {
+            "maxHeadBytes": 16384, "maxRequestLineBytes": 4096, "maxHeaders": 60, "maxBodyBytes": 1000000,
+            "headTimeout": "10s", "minBodyRate": 100, "bodyRateGrace": "2.5s", "minAnswerRate": 0, "answerRateGrace": "1500ms", "idleTimeout": "60s",
+            "http2": { "maxStreams": 50, "connectionWindow": 65535, "streamWindow": 1, "maxFrameBytes": 16777215 },
+        },
+        "shutdownTimeout": "2s",
+        "drainDelay": "5ms",
+        "maxConnections": 200, /* of the container */
+    },
+    "pageSize": 5
+}
+"#;
+    const URLS: &str = "error: environment SHOP__SERVER__URLS: is addresses of `http://host:port`, with `;` between two and no path: \"http://*:8080;http://localhost:9090\"\n";
+    let cases = [
+        Case {
+            name: "no section: the options as the server writes them, and the address of a variable",
+            file: "",
+            files: &[],
+            variables: &[("SHOP__SERVER__URLS", "http://127.0.0.1:0")],
+            words: &[],
+            code: 0,
+            printed: DEFAULTS,
+            told: "INFO  listening on http://127.0.0.1:N (production)\n",
+        },
+        Case {
+            name: "every setting in the file, with comments; the program's own are not the server's",
+            file: ALL,
+            files: &[],
+            variables: &[],
+            words: &["own-settings"],
+            code: 0,
+            printed: concat!("head 16384 line 4096 headers 60 body 1000000\nheadTimeout 10000 bodyRate 100 after 2500 answerRate 0 after 1500 idle 60000\nhttp2 streams 50 windows 65535 1 frame 16777215\nshutdown 2000 drain 5 connections 200\n", "pageSize 5\n"),
+            told: "INFO  listening on http://localhost:N (production)\nINFO  listening on http://*:N (production)\n",
+        },
+        Case {
+            name: "a `null` and an empty variable leave an option as it is; a part of a millisecond is a whole one; the file of the environment, the variables and the words, each over the one before",
+            file: ALL,
+            files: &[("settings.staging.json", r#"{ "server": { "limits": { "maxHeaders": null, "maxBodyBytes": 2000000, "http2": { "maxStreams": 51 }, "headTimeout": "1ns", "bodyRateGrace": "1.000001ms" }, "shutdownTimeout": "3s" } }"#)],
+            variables: &[("SHOP__ENVIRONMENT", "staging"), ("SHOP__SERVER__LIMITS__MAX_BODY_BYTES", "3000000"), ("SHOP__SERVER__LIMITS__IDLE_TIMEOUT", ""), ("SHOP__SERVER__LIMITS__HTTP2__MAX_STREAMS", "52"), ("SHOP__SERVER__DRAIN_DELAY", "0s")],
+            words: &["--server.limits.maxBodyBytes=4000000", "--server.urls=http://localhost:0"],
+            code: 0,
+            printed: "head 16384 line 4096 headers 100 body 4000000\nheadTimeout 1 bodyRate 100 after 2 answerRate 0 after 1500 idle 130000\nhttp2 streams 52 windows 65535 1 frame 16777215\nshutdown 3000 drain 0 connections 200\n",
+            told: "INFO  listening on http://localhost:N (staging)\n",
+        },
+        Case {
+            name: "what `start` sets is over the settings, field by field, and its listener over `urls`, which the log says",
+            file: ALL,
+            files: &[],
+            variables: &[("SHOP__SERVER__URLS", "http://[::1]:8080;http://example.com:80;http://10.0.0.1:65535")],
+            words: &["own-options", "own-listener"],
+            code: 0,
+            printed: "head 16384 line 4096 headers 60 body 1000000\nheadTimeout 10000 bodyRate 100 after 2500 answerRate 0 after 1500 idle 60000\nhttp2 streams 50 windows 65535 1 frame 16777215\nshutdown 2000 drain 5 connections 200\nown: shutdown 7000 headers 7 body 1000000\n",
+            told: "WARN  the setting `server.urls` is not used: `start` asked for its listeners itself, with `app.listen`\nINFO  listening on http://localhost:N (production)\n",
+        },
+        Case {
+            name: "a setting of the server from the file its variable names",
+            file: "",
+            files: &[("urls.txt", "http://localhost:0\n")],
+            variables: &[("SHOP__SERVER__URLS_FILE", "urls.txt")],
+            words: &["own-settings"],
+            code: 0,
+            printed: "head 32768 line 8192 headers 100 body 30000000\nheadTimeout 30000 bodyRate 240 after 5000 answerRate 240 after 5000 idle 130000\nhttp2 streams 100 windows 1048576 786432 frame 16384\nshutdown 25000 drain 0 connections -1\npageSize 20\n",
+            told: "INFO  listening on http://localhost:N (production)\n",
+        },
+        Case {
+            name: "the errors of the section come before `start`, and those of the program's own part are not among them",
+            file: r#"{ "server": { "shutdownTimeout": 25000, "limits": { "maxHeaders": "5", "maxHeaders": 6, "nope": 1 }, "stopOnSignals": false, "compressAnswers": true },
+  "pageSize": 1, "pageSize": 2, "databse": {} }"#,
+            files: &[],
+            variables: &[("SHOP__SERVER__LIMTS__MAX_HEADERS", "5"), ("SHOP__SERVER__DRAIN_DELAY", "30"), ("SHOP__SERVER__LIMITS__HEAD_TIMEOUT", "1m")],
+            words: &["--server.urls=http://b:1", "--server.urls=http://c:1", "--pageSize=1", "--pageSize=2", "own-settings"],
+            code: 1,
+            printed: "",
+            told: "error: settings.json: $.server.limits.maxHeaders: is given twice (line 1, column 86)\n    command line --server.urls: is given twice\n    settings.json: $.server.shutdownTimeout: must be a string (line 1, column 34)\n    settings.json: $.server.limits.maxHeaders: must be a whole number (line 1, column 67)\n    environment SHOP__SERVER__LIMITS__HEAD_TIMEOUT: is not a text its type reads\n    environment SHOP__SERVER__DRAIN_DELAY: is not a text its type reads\n    settings.json: $.server.limits.nope: is no setting (line 1, column 97)\n    settings.json: $.server.stopOnSignals: is no setting (line 1, column 119)\n    settings.json: $.server.compressAnswers: is no setting (line 1, column 145)\n    environment SHOP__SERVER__LIMTS__MAX_HEADERS: is no setting\n",
+        },
+        Case {
+            name: "the errors of the program's own part come from its own reading, with none of the section",
+            file: r#"{ "server": { "urls": "http://localhost:0" }, "pageSize": 1, "pageSize": 2, "databse": {} }"#,
+            files: &[],
+            variables: &[("SHOP__SERVER__LIMITS__MAX_HEADERS", "9")],
+            words: &["--pageSize=1", "--pageSize=2", "own-settings"],
+            code: 1,
+            printed: "head 32768 line 8192 headers 9 body 30000000\nheadTimeout 30000 bodyRate 240 after 5000 answerRate 240 after 5000 idle 130000\nhttp2 streams 100 windows 1048576 786432 frame 16384\nshutdown 25000 drain 0 connections -1\n",
+            told: "error: settings.json: $.pageSize: is given twice (line 1, column 74)\n    command line --pageSize: is given twice\n    settings.json: $.databse: is no setting (line 1, column 88)\n",
+        },
+        Case {
+            name: "a limit of HTTP/2 out of its range",
+            file: "",
+            files: &[],
+            variables: &[("SHOP__SERVER__LIMITS__HTTP2__MAX_STREAMS", "0"), ("SHOP__SERVER__LIMITS__HTTP2__STREAM_WINDOW", "0")],
+            words: &["--server.limits.http2.connectionWindow=65534", "--server.limits.http2.maxFrameBytes=16777216"],
+            code: 1,
+            printed: "",
+            told: "error: environment SHOP__SERVER__LIMITS__HTTP2__MAX_STREAMS: must be at least 1\n    command line --server.limits.http2.connectionWindow: must be at least 65535\n    environment SHOP__SERVER__LIMITS__HTTP2__STREAM_WINDOW: must be at least 1\n    command line --server.limits.http2.maxFrameBytes: must be from 16384 to 16777215\n",
+        },
+        Case {
+            name: "a limit of a connection out of its range, as an error of the start and not a panic",
+            file: r#"{ "server": { "limits": { "answerRateGrace": "-1ns", "minAnswerRate": -1 } } }"#,
+            files: &[],
+            variables: &[("SHOP__SERVER__LIMITS__MAX_HEADERS", "0"), ("SHOP__SERVER__LIMITS__MIN_BODY_RATE", "-1"), ("SHOP__SERVER__LIMITS__BODY_RATE_GRACE", "2073600.001s")],
+            words: &["--server.limits.headTimeout=-1s", "--server.limits.maxHeadBytes=63", "--server.limits.idleTimeout=2073601s", "--server.limits.maxBodyBytes=-1", "--server.limits.maxRequestLineBytes=15"],
+            code: 1,
+            printed: "",
+            told: "error: command line --server.limits.maxHeadBytes: must be at least 64\n    command line --server.limits.maxRequestLineBytes: must be at least 16\n    environment SHOP__SERVER__LIMITS__MAX_HEADERS: must be at least 1\n    command line --server.limits.maxBodyBytes: must not be negative\n    environment SHOP__SERVER__LIMITS__MIN_BODY_RATE: must not be negative\n    settings.json: $.server.limits.minAnswerRate: must not be negative (line 1, column 71)\n    command line --server.limits.headTimeout: must not be negative\n    environment SHOP__SERVER__LIMITS__BODY_RATE_GRACE: must be at most 2073600s, 24 days\n    settings.json: $.server.limits.answerRateGrace: must not be negative (line 1, column 46)\n    command line --server.limits.idleTimeout: must be at most 2073600s, 24 days\n",
+        },
+        Case {
+            name: "a time and the connections of the server out of their range, and an address of HTTPS",
+            file: "",
+            files: &[],
+            variables: &[("SHOP__SERVER__URLS", "http://a:1;https://x:1")],
+            words: &["--server.maxConnections=0", "--server.drainDelay=2073601s", "--server.shutdownTimeout=-1ms"],
+            code: 1,
+            printed: "",
+            told: "error: environment SHOP__SERVER__URLS: holds an address of `https://`: the settings hold no certificate, so `start` asks for that listener, `app.listen(address, options)` with the options of TLS\n    command line --server.shutdownTimeout: must not be negative\n    command line --server.drainDelay: must be at most 2073600s, 24 days\n    command line --server.maxConnections: must be at least 1\n",
+        },
+        Case { name: "the section is an object", file: r#"{ "server": 5 }"#, files: &[], variables: &[], words: &[], code: 1, printed: "", told: "error: settings.json: $.server: must be an object (line 1, column 13)\n" },
+        Case { name: "the section is levels of a name", file: "", files: &[], variables: &[("SHOP__SERVER", "x")], words: &[], code: 1, printed: "", told: "error: environment SHOP__SERVER: must be an object\n" },
+        Case { name: "a file a variable names that is not there", file: "", files: &[], variables: &[("SHOP__SERVER__URLS_FILE", "none.txt")], words: &[], code: 1, printed: "", told: "error: environment SHOP__SERVER__URLS_FILE: its file cannot be read: not found\n" },
+        Case { name: "an address with no port", file: "", files: &[], variables: &[("SHOP__SERVER__URLS", "http://localhost")], words: &[], code: 1, printed: "", told: URLS },
+        Case { name: "an address with a path", file: "", files: &[], variables: &[("SHOP__SERVER__URLS", "http://localhost:8080/")], words: &[], code: 1, printed: "", told: URLS },
+        Case { name: "an address with no scheme", file: "", files: &[], variables: &[("SHOP__SERVER__URLS", "localhost:8080")], words: &[], code: 1, printed: "", told: URLS },
+        Case { name: "an address with no host", file: "", files: &[], variables: &[("SHOP__SERVER__URLS", "http://localhost:1;http://:80")], words: &[], code: 1, printed: "", told: URLS },
+        Case { name: "an address with a space in its host", file: "", files: &[], variables: &[("SHOP__SERVER__URLS", "http://a b:80")], words: &[], code: 1, printed: "", told: URLS },
+        Case { name: "an address with a user", file: "", files: &[], variables: &[("SHOP__SERVER__URLS", "http://user@host:80")], words: &[], code: 1, printed: "", told: URLS },
+        Case { name: "a port past 65535", file: "", files: &[], variables: &[("SHOP__SERVER__URLS", "http://localhost:65536")], words: &[], code: 1, printed: "", told: URLS },
+        Case { name: "a port that is no number", file: "", files: &[], variables: &[("SHOP__SERVER__URLS", "http://localhost:http")], words: &[], code: 1, printed: "", told: URLS },
+        Case { name: "an address of IPv6 without its brackets", file: "", files: &[], variables: &[("SHOP__SERVER__URLS", "http://::1:8080")], words: &[], code: 1, printed: "", told: URLS },
+        Case { name: "an address of IPv6 with a bracket left open", file: "", files: &[], variables: &[("SHOP__SERVER__URLS", "http://[::1:8080")], words: &[], code: 1, printed: "", told: URLS },
+        Case { name: "a path of the machine", file: "", files: &[], variables: &[("SHOP__SERVER__URLS", "http://unix:/run/shop.sock")], words: &[], code: 1, printed: "", told: URLS },
+        Case { name: "every address with `+`, which is `*`", file: "", files: &[], variables: &[("SHOP__SERVER__URLS", "http://+:80")], words: &[], code: 1, printed: "", told: URLS },
+    ];
+    let dir = work("an_app_reads_the_settings_of_its_server");
+    std::fs::write(dir.join("server.sg"), include_str!("app/server.sg")).unwrap();
+    let compiler = has_compiler();
+    if compiler {
+        let built = Command::new(env!("CARGO_BIN_EXE_sg")).args(["build", "server.sg", "-o", "shop"]).current_dir(&dir).stdin(Stdio::null()).finished();
+        assert!(built.status.success(), "{}", text(&built.stderr));
+    }
+    /// The lines of the log without their times, and with `N` for a port the system chose.
+    fn logged(err: &str) -> String {
+        let mut all = String::new();
+        for line in err.lines() {
+            let line = match line.split_once("Z ") {
+                Some((time, rest)) if time.starts_with("20") && time.contains('T') => rest,
+                _ => line,
+            };
+            match (line.rfind(':'), line.rfind(" (")) {
+                (Some(colon), Some(end)) if line.contains("listening on") && colon < end => {
+                    all.push_str(&line[..colon + 1]);
+                    all.push('N');
+                    all.push_str(&line[end..]);
+                }
+                _ => all.push_str(line),
+            }
+            all.push('\n');
+        }
+        all
+    }
+    for (number, case) in cases.iter().enumerate() {
+        let folder = dir.join(format!("case{number}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        if !case.file.is_empty() {
+            std::fs::write(folder.join("settings.json"), case.file).unwrap();
+        }
+        for (name, holds) in case.files {
+            std::fs::write(folder.join(name), holds).unwrap();
+        }
+        let with = |command: &mut Command| -> (i32, String, String) {
+            for (name, _) in std::env::vars_os() {
+                if name.to_string_lossy().starts_with("SHOP") {
+                    command.env_remove(name);
+                }
+            }
+            command.args(case.words).envs(case.variables.iter().copied());
+            let (code, out, err) = ran(&command.current_dir(&folder).stdin(Stdio::null()).finished());
+            (code, out, logged(&err))
+        };
+        let interpreted = with(Command::new(env!("CARGO_BIN_EXE_sg")).arg(dir.join("server.sg")));
         assert_eq!(interpreted, (case.code, case.printed.to_string(), case.told.to_string()), "{}, interpreted", case.name);
         if compiler {
             assert_eq!(with(&mut Command::new(dir.join(if cfg!(windows) { "shop.exe" } else { "shop" }))), interpreted, "{}, compiled", case.name);

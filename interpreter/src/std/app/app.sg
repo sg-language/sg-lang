@@ -31,6 +31,31 @@ public struct AppHost {
     public readonly Clock clock
     // The command line, as `main` was given it (choice 3655).
     public readonly List<string> args
+    // The sources of the settings, read once before `start` is called (choice 3698).
+    SettingsDecoder settings
+
+    // The host of the program `name` in `environment`, with the sources of its settings read: what
+    // the framework that runs the program makes.
+    async Result<AppHost, AppError> ofAsync(read string name, read string environment, List<string> args) {
+        match await settingsSourcesAsync(name, environment, args) {
+            Ok(settings) => return Ok(AppHost { name = name.clone(), environment = environment.clone(), clock = Clock.system(), args = args, settings = settings })
+            Error(wrong) => return Error(AppError.Settings(wrong))
+        }
+    }
+
+    // The section `server` of the settings, read into the `T` of the framework that runs the
+    // program, before `start` is called (choice 3690). The files it read are kept.
+    async Result<T, AppError> serverAsync<T>(ref this) where T : IDecodable, ISendable {
+        match await settingsReadAsync<T>(ref this.settings, true) {
+            Ok(value) => return Ok(value)
+            Error(e) => return Error(AppError.Settings(e))
+        }
+    }
+
+    // The same once `serverAsync` has read it, with nothing awaited: `null` when that gave an error.
+    T? server<T>(read this) where T : IDecodable {
+        return settingsServer<T>(this.settings)
+    }
 
     // Whether the environment is `development`, where an error may be shown in more detail.
     public bool isDevelopment(read this) {
@@ -55,7 +80,8 @@ public struct AppHost {
     // fails and a name that is no setting are errors, all of them given at once:
     // `try await host.settingsAsync<ShopSettings>()` in `start` ends the program before it listens.
     public async Result<T, AppError> settingsAsync<T>(read this) where T : IDecodable, ISendable {
-        match await settingsReadAsync<T>(this.name, this.environment, this.args) {
+        var from = this.settings.clone()
+        match await settingsReadAsync<T>(ref from, false) {
             Ok(value) => return Ok(value)
             Error(e) => return Error(AppError.Settings(e))
         }
