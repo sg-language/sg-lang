@@ -204,7 +204,7 @@ pub static STD_MODULES: &[StdModule] = &[
         name: "app",
         module: "std.app",
         files: &[("app/app.sg", include_str!("std/app/app.sg"), APP), ("app/secret.sg", include_str!("std/app/secret.sg"), &["Secret"]), ("app/settings.sg", include_str!("std/app/settings.sg"), APP)],
-        types: &["AppHost", "AppError", "Secret", "SettingsError"],
+        types: &["AppHost", "AppError", "Secret", "SettingsError", "IBackgroundService", "AppLifetime"],
     },
     StdModule {
         name: "encoding",
@@ -329,8 +329,9 @@ const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue", "I
 /// What brings the file of the model that writes and reads a `SocketAddress`: a name no program
 /// writes, given when a program has both (`add_std`).
 const ADDRESS_TEXT: &str = "#SocketAddress";
-/// The host of a program (choices 3639 to 3645), which the framework of HTTP runs a program on.
-const APP: &[&str] = &["AppHost", "AppError", "SettingsError"];
+/// The host of a program (choices 3639 to 3645), which the framework of HTTP runs a program on, and
+/// its work in the background (choices 3705 to 3710).
+const APP: &[&str] = &["AppHost", "AppError", "SettingsError", "IBackgroundService", "AppLifetime"];
 const COMMAND_LINE: &[&str] = &["CommandLine", "CommandLineArguments", "CommandLineError"];
 const SQL: &[&str] = &["Sql", "DbValue", "DbError", "IDriver", "IConnection", "IRows"];
 
