@@ -227,7 +227,7 @@ jobs:
         run: |
           $installed = "$env:RUNNER_TEMP\libraries"
           foreach ($folder in 'lib', 'bin', 'include') {
-            if (-not (Test-Path "$installed\$folder")) { throw "the libraries of the job libraries are not in $installed: no $folder" }
+            if (-not (Test-Path "$installed\$folder")) { throw "the libraries of the job libraries are not in ${installed}: no $folder" }
           }
           "SG_TEST_LIB_DIRS=$installed\lib;$installed\bin" >> $env:GITHUB_ENV
           # The headers, for a C file beside a program that includes one (`tests/modules/cfile`):
