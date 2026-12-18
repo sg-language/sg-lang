@@ -1222,11 +1222,15 @@ static int sg_term_raw(int64_t* saved, int64_t room) {
         sg_term_first = before;
         sg_term_kept = 1;
         atexit(sg_term_back);
-        /* Only the signals that would end the program as they are, with no listener. */
+        /* Only the signals that would end the program as they are, with no listener: their
+           action is the default one, whatever the flags say. macOS keeps `SA_SIGINFO` among the
+           flags of a signal whose handler of three arguments in the parent went back to the
+           default at `exec`, as one of a test runner's or a supervisor's does; the function of
+           a handler, of either kind, is never at the address of `SIG_DFL`. */
         int ending[] = { SIGHUP, SIGINT, SIGQUIT, SIGTERM };
         for (int i = 0; i < 4; i++) {
             struct sigaction now;
-            if (sigaction(ending[i], NULL, &now) == 0 && now.sa_handler == SIG_DFL && !(now.sa_flags & SA_SIGINFO)) {
+            if (sigaction(ending[i], NULL, &now) == 0 && now.sa_handler == SIG_DFL) {
                 struct sigaction put;
                 memset(&put, 0, sizeof put);
                 put.sa_handler = sg_term_ending;

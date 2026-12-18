@@ -400,7 +400,10 @@ fn a_program_is_started_as_fast_under_a_high_limit_of_open_files() {
 
 /// A terminal made raw and left so, by a panic, by `exit` or by `SIGTERM` with no listener, is put
 /// back as it was before the first `rawMode`, interpreted and compiled (2050): `stty -a` after
-/// each, at the same terminal (`script`), shows lines and echo on again.
+/// each, at the same terminal (`script`), shows lines and echo on again. `SIGTERM` again where the
+/// program was started by a parent that had a handler of three arguments for it (`SA_SIGINFO`),
+/// as a test runner has: macOS keeps the flag at `exec`, where the action goes back to the
+/// default, and the signal still ends the program with no listener.
 #[cfg(unix)]
 #[test]
 fn a_raw_terminal_put_back_at_the_end() {
@@ -410,13 +413,29 @@ fn a_raw_terminal_put_back_at_the_end() {
     }
     let dir = work("a_raw_terminal_put_back_at_the_end");
     let programs = [("raw_end", include_str!("terminal/raw_end.sg"))];
+    // The parent with a handler of three arguments for the signals that end a program, which
+    // starts what it is given in its place.
+    let three = has_compiler().then(|| {
+        std::fs::write(dir.join("three.c"), THREE_ARGUMENTS).unwrap();
+        let built = Command::new(sg::cc::compiler().unwrap()).arg("-o").arg(dir.join("three")).arg(dir.join("three.c")).stdin(Stdio::null()).finished();
+        let (code, output, error) = ran(&built);
+        assert_eq!(code, 0, "the parent with a handler of three arguments is not built:\n{output}{error}");
+        dir.join("three")
+    });
     for (command, way) in both_ways(&dir, &programs) {
         let program = std::iter::once(command.get_program()).chain(command.get_args()).map(|word| format!("'{}'", word.to_string_lossy())).collect::<Vec<_>>().join(" ");
         // Lines and echo as `stty -a` says them: `icanon` or `-icanon`, `echo` or `-echo`.
         let look = "stty -a | tr ' ;' '\\n\\n' | grep -x -e '-\\{0,1\\}icanon' -e '-\\{0,1\\}echo'";
+        let under_three = match &three {
+            Some(three) => format!(
+                "; '{}' {program} wait </dev/tty & sleep 1; kill -TERM $!; wait $! 2>/dev/null; echo \"after the signal, started by a handler of three arguments: $?\"; {look}",
+                three.display()
+            ),
+            None => String::new(),
+        };
         let shell = format!(
             "{program} panic 2>/dev/null; echo \"after panic: $?\"; {look}; {program} exit; echo \"after exit: $?\"; {look}; \
-             {program} wait </dev/tty & sleep 1; kill -TERM $!; wait $! 2>/dev/null; echo \"after the signal: $?\"; {look}"
+             {program} wait </dev/tty & sleep 1; kill -TERM $!; wait $! 2>/dev/null; echo \"after the signal: $?\"; {look}{under_three}"
         );
         let mut script = Command::new("script");
         match cfg!(target_os = "macos") {
@@ -425,10 +444,31 @@ fn a_raw_terminal_put_back_at_the_end() {
         };
         let out = script.current_dir(&dir).stdin(Stdio::null()).finished();
         let shown = text(&out.stdout).replace('\r', "").replace("^D\u{8}\u{8}", "").replace("^D", "");
-        let wanted = "raw\nafter panic: 1\nicanon\necho\nraw\nafter exit: 3\nicanon\necho\nraw\nafter the signal: 143\nicanon\necho\n";
+        let mut wanted = "raw\nafter panic: 1\nicanon\necho\nraw\nafter exit: 3\nicanon\necho\nraw\nafter the signal: 143\nicanon\necho\n".to_string();
+        if three.is_some() {
+            wanted.push_str("raw\nafter the signal, started by a handler of three arguments: 143\nicanon\necho\n");
+        }
         assert_eq!(shown, wanted, "{way}: {}", text(&out.stderr));
     }
 }
+
+/// A program of C that gives the signals that end a program a handler of three arguments
+/// (`SA_SIGINFO`), then starts the program its arguments name in its own place.
+#[cfg(unix)]
+const THREE_ARGUMENTS: &str = "#include <signal.h>\n#include <string.h>\n#include <unistd.h>\n\
+static void heard(int number, siginfo_t* info, void* context) { (void)number; (void)info; (void)context; }\n\
+int main(int argc, char** argv) {\n\
+    (void)argc;\n\
+    struct sigaction three;\n\
+    memset(&three, 0, sizeof three);\n\
+    three.sa_sigaction = heard;\n\
+    three.sa_flags = SA_SIGINFO;\n\
+    sigemptyset(&three.sa_mask);\n\
+    int ending[] = { SIGHUP, SIGINT, SIGQUIT, SIGTERM };\n\
+    for (int i = 0; i < 4; i++) sigaction(ending[i], &three, NULL);\n\
+    execvp(argv[1], argv + 1);\n\
+    return 127;\n\
+}\n";
 
 /// An output that was never open (`>&-`) takes what is written and drops it, interpreted and
 /// compiled (1547), as Rust's own output does: the program goes on to its end.
