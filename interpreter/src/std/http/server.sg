@@ -1706,6 +1706,16 @@ public struct HttpServerResponse {
         }
     }
 
+    // The status of the answer begun, as its filters left it, or of the redirect asked for when none
+    // has; 0 for neither (choice 3754).
+    int answeredWith(read this) {
+        var status = 0
+        ref this.cell as c {
+            status = c.writing.answer != HttpAnswerState.NotBegun ? c.writing.status : 0
+        }
+        return status != 0 ? status : this.redirected
+    }
+
     // Whether the answer has begun, so that its status and headers are set.
     public bool hasStarted(read this) {
         var started = false

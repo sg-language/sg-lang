@@ -8,7 +8,9 @@
 // holds what that reading found, and a request it is not called for is an `HttpError.Values`, or of
 // the form an `HttpError.Form`, whose parameters are those the reading found wrong (a value that is
 // not of its type, a field given twice that is not a list, one left out that has no default), all of
-// them while the errors are fewer than the 100 a reading keeps.
+// them while the errors are fewer than the 100 a reading keeps. A filter of the endpoints (choices
+// 3750 to 3754) is given what the endpoint is then called with, runs for no request whose values do
+// not read, and is given none of them once the endpoint has been called.
 
 extern {
     void sgFuzzInput(raw byte target)
@@ -116,6 +118,29 @@ async Result<Written, HttpError> endpoint(Args args, read State state, ref HttpC
 async Result<Written, HttpError> bodyEndpoint(NoArgs args, Args body, read State state, ref HttpContext ctx) {
     ctx.items.set("seen", shown(body))
     return Ok(Written {})
+}
+
+// A filter of every route: what it is lent is what the endpoint is called with.
+struct Agree : IEndpointFilter {
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, ref EndpointCall call) {
+        var text = ""
+        if ctx.request.method() == HttpMethod.Post {
+            var body = call.body<Args>() ?? panic($"{ctx.request.target()}: the filter is lent no body")
+            text = shown(body)
+        } else {
+            var args = call.args<Args>() ?? panic($"{ctx.request.target()}: the filter is lent no struct")
+            text = shown(args)
+        }
+        ctx.items.set("filtered", text)
+        var done = await call.nextAsync(ref ctx)
+        if call.args<Args>() is not null || call.body<Args>() is not null {
+            panic($"{ctx.request.target()}: the filter is lent what the endpoint was given")
+        }
+        if done is Ok && call.status() != 0 {
+            panic($"{ctx.request.target()}: the endpoint wrote nothing, and the status is {call.status()}")
+        }
+        return done
+    }
 }
 
 // What this file reads of a request: the text the endpoint is to be given, or the fields that
@@ -298,9 +323,13 @@ struct Check : IMiddleware {
         var reading = readingOf(ctx.request)
         var result = await next.runAsync(ref ctx)
         var seen = ctx.items.take<string>("seen")
+        var filtered = ctx.items.take<string>("filtered")
         match read result {
             Ok => {
                 var text = seen ?? panic($"{ctx.request.target()}: no error, and the endpoint was not called")
+                if filtered != text {
+                    panic($"{ctx.request.target()}: the endpoint was given {text}, and the filter lent {filtered ?? "nothing"}")
+                }
                 if !reading.wrong.isEmpty() {
                     panic($"{ctx.request.target()}: the endpoint was called with {text}, and {reading.wrong} are wrong")
                 }
@@ -311,6 +340,9 @@ struct Check : IMiddleware {
             Error(e) => {
                 if seen is not null {
                     panic($"{ctx.request.target()}: the endpoint was called, and gave {e}")
+                }
+                if filtered is not null {
+                    panic($"{ctx.request.target()}: the filter ran, and the values gave {e}")
                 }
                 match read e {
                     Values(errors) or Form(errors) => {
@@ -396,6 +428,7 @@ async Result<HttpApp<State>, AppError> start(ref AppHost host) {
     }
     var app = HttpApp(host, new shared State {})
     app.use(new Check {})
+    app.routes.filter(new Agree {})
     app.routes.get("/s/{id}", endpoint)
     app.routes.post("/p", bodyEndpoint)
     var server = HttpServer(app, HttpServerOptions { connection = HttpOptions { headTimeout = 2000, idleTimeout = 2000 }, stopOnSignals = false })

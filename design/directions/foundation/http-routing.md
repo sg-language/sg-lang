@@ -257,35 +257,41 @@ function in an endpoint and give it to `add`.
     `IEndpoint` and one through the record of the function, and allocates nothing for either; the frames lie on the
     stack of the task.
 
-16. **Filters of an endpoint.** *Choice 3587.* A filter runs after the arguments of the endpoint are read and
-    checked ([`IValidatable`](http-framework.md#errors)), around the call, which a link of the pipeline cannot,
-    since a link runs before they are read:
+16. **Filters of an endpoint.** *Choice 3587; built on 18 December 2026 (choices 3750 to 3754).* A filter runs
+    after the arguments of the endpoint are read and checked ([`IValidatable`](http-framework.md#errors)), around
+    the call, which a link of the pipeline cannot, since a link runs before they are read:
 
     ```sg
-    public interface IEndpointFilter {
+    public interface IEndpointFilter : ISendable {
         async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, ref EndpointCall call)
     }
 
     struct SameTenant : IEndpointFilter {
-        async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, ref EndpointCall call) {
-            var key = call.args<TenantKey>() ?? return await call.nextAsync(ref ctx)
-            if key.tenant != ctx.user?.tenant {
+        public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, ref EndpointCall call) {
+            var key = call.args<TenantKey>()
+            if key is not null && key.tenant != ctx.user?.tenant {
                 return Error(HttpError.status(403))
             }
             return await call.nextAsync(ref ctx)
         }
     }
 
-    admin.filter(SameTenant {})
+    app.routes.filter(new SameTenant {})
+    admin.filter(new SameTenant {})        // slice 3
     ```
 
     `call.args<T>()` lends the arguments as a `read T?`, `null` when the endpoint reads another type, `call.body<B>()`
-    the body the same way, by the record of a type that items use
-    ([part 6, proposal 11](http-framework.md#the-context-of-a-request)); `call.endpoint` is what the route says.
-    A filter answers in place of the endpoint by not calling `nextAsync`, and after it reads `call.status`, the
-    status the answer was written with. A group's filters run outer group first, then the route's, as ASP.NET
-    Core's endpoint filters and MVC's action filters; each is one call through the table of `IEndpointFilter`, and
-    an endpoint with none pays nothing.
+    the body the same way, kept in an `Items` ([part 6, proposal 11](http-framework.md#the-context-of-a-request))
+    for the time of the call; once the endpoint has been called they are its own, and both are `null`. A filter
+    answers in place of the endpoint by not calling `nextAsync`, and after it reads `call.status()`, the status the
+    answer began with as the filters of the answer left it, or that of a redirect; 0 when the endpoint gave back an
+    error, which the filters see as what `nextAsync` returns and may answer themselves. A second `nextAsync` runs the
+    filters after it again, and is a panic when it would call the endpoint once more. `app.routes.filter` gives
+    every route a filter, those added before and after it, the routes of `add` too (ASP.NET Core's
+    `RequestDelegate` endpoints run theirs); the first given runs outside the others. A value that does not read,
+    405, the 204 to `OPTIONS`, 308 and the fallback run none. A group's filters run outer group first, then the
+    route's, as ASP.NET Core's endpoint filters and MVC's action filters (slice 3, with `call.endpoint`, what the
+    route says); each is one call through the table of `IEndpointFilter`, and an endpoint with none pays nothing.
 
 ## What an endpoint gives
 
@@ -566,9 +572,10 @@ function in an endpoint and give it to `add`.
    December 2026 (choices 3732 to 3735): `get`, `delete` and `map`, the struct of the route and the query, and the
    answers but the file, the stream and the events; its second on the same day (choices 3737 to 3739): the body by
    its type (`post`, `put`, `patch`); its third on the same day (choices 3744 to 3749): the file, the stream and
-   the events; then the filters of an endpoint.*
+   the events; its fourth on the same day (choices 3750 to 3754): the filters of an endpoint, `app.routes.filter`
+   for every route, the filters of a group waiting for slice 3.*
 3. **Groups and what a route says:** groups of a prefix, of a host and of a listener, a state for each group,
-   their links and filters, the name of an endpoint, `Route`, `ctx.endpoint`, a route of events that has no
+   their links and filters (a filter of one route as a group of one), `call.endpoint`, the name of an endpoint, `Route`, `ctx.endpoint`, a route of events that has no
    timeout; the page of the site on a program of many endpoints.
 4. **Links made from a route,** from the function.
 5. **Versions of an API.**

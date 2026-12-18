@@ -1,0 +1,100 @@
+GET /orders/7 
+  outer before GET /orders/7: args id 7, body none, status 0
+  inner before GET /orders/7: args id 7, body none, status 0
+  endpoint getOrder 7
+  inner after: ok, status 200, args given true, body given true
+  outer after: ok, status 200, args given true, body given true
+GET /orders/7: HTTP/1.1 200 OK | content-type: application/json; charset=utf-8 | content-length: 28 | {"id":7,"customer":"corner"} | 
+GET /orders/5 
+  outer before GET /orders/5: args id 5, body none, status 0
+  inner before GET /orders/5: args id 5, body none, status 0
+  endpoint getOrder 5
+  inner after: ok, status 203, args given true, body given true
+  outer after: ok, status 203, args given true, body given true
+GET /orders/5: HTTP/1.1 203  | content-type: application/json; charset=utf-8 | content-length: 28 | {"id":5,"customer":"corner"} | 
+GET /moved/3 
+  outer before GET /moved/3: args id 3, body none, status 0
+  inner before GET /moved/3: args id 3, body none, status 0
+  endpoint moved 3
+  inner after: ok, status 302, args given true, body given true
+  outer after: ok, status 302, args given true, body given true
+GET /moved/3: HTTP/1.1 302 Found | location: /orders/3 | content-length: 0 | 
+GET /orders/404 
+  outer before GET /orders/404: args id 404, body none, status 0
+  inner before GET /orders/404: args id 404, body none, status 0
+  endpoint getOrder 404
+  inner after: error 404 Not Found, status 0, args given true, body given true
+  outer after: error 404 Not Found, status 0, args given true, body given true
+GET /orders/404: HTTP/1.1 404 Not Found | content-type: application/problem+json | content-length: 125 | {"type":"about:blank","title":"Not Found","status":404,"instance":"/orders/404","traceId":"4bf92f3577b34da6a3ce929d0e0e4736"} | 
+GET /orders/410 
+  outer before GET /orders/410: args id 410, body none, status 0
+  inner before GET /orders/410: args id 410, body none, status 0
+  endpoint getOrder 410
+  inner after: error 404 Not Found, status 0, args given true, body given true
+  outer after: ok, status 410, args given true, body given true
+GET /orders/410: HTTP/1.1 410 Gone | content-type: text/plain | content-length: 20 | gone, says the gate\n | 
+GET /orders/13 
+  outer before GET /orders/13: args id 13, body none, status 0
+  outer after: ok, status 403, args given false, body given true
+GET /orders/13: HTTP/1.1 403 Forbidden | content-type: text/plain | content-length: 13 | not order 13\n | 
+GET /orders/14 
+  outer before GET /orders/14: args id 14, body none, status 0
+  outer after: error 409 Conflict: order 14 is held by the gate, status 0, args given false, body given true
+GET /orders/14: HTTP/1.1 409 Conflict | content-type: application/problem+json | content-length: 163 | {"type":"about:blank","title":"Conflict","status":409,"detail":"order 14 is held by the gate","instance":"/orders/14","traceId":"4bf92f3577b34da6a3ce929d0e0e4736"} | 
+HEAD /orders/7 
+  outer before HEAD /orders/7: args id 7, body none, status 0
+  inner before HEAD /orders/7: args id 7, body none, status 0
+  endpoint getOrder 7
+  inner after: ok, status 200, args given true, body given true
+  outer after: ok, status 200, args given true, body given true
+HEAD /orders/7: HTTP/1.1 200 OK | content-type: application/json; charset=utf-8 | content-length: 28 | 
+POST /orders {"customer":"ada","count":2}
+  outer before POST /orders: args none, body ada x2, status 0
+  inner before POST /orders: args none, body ada x2, status 0
+  endpoint place ada
+  inner after: ok, status 200, args given true, body given true
+  outer after: ok, status 200, args given true, body given true
+POST /orders: HTTP/1.1 200 OK | content-type: text/plain; charset=utf-8 | content-length: 13 | placed ada x2 | 
+POST /orders customer=bo
+  outer before POST /orders: args none, body bo x1, status 0
+  inner before POST /orders: args none, body bo x1, status 0
+  endpoint place bo
+  inner after: ok, status 200, args given true, body given true
+  outer after: ok, status 200, args given true, body given true
+POST /orders: HTTP/1.1 200 OK | content-type: text/plain; charset=utf-8 | content-length: 12 | placed bo x1 | 
+GET /plain 
+  outer before GET /plain: args none, body none, status 0
+  inner before GET /plain: args none, body none, status 0
+  plain endpoint
+  inner after: ok, status 200, args given true, body given true
+  outer after: ok, status 200, args given true, body given true
+GET /plain: HTTP/1.1 200 OK | content-type: text/plain | content-length: 6 | plain\n | 
+GET /orders/x 
+GET /orders/x: HTTP/1.1 400 Bad Request | content-type: application/problem+json | content-length: 355 | {"type":"https://sg-lang.org/problems/invalid-request","title":"The request has values that are not taken.","status":400,"detail":"The route or the query does not read as the type the endpoint asks for.","instance":"/orders/x","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","errors":[{"parameter":"id","code":"wrongKind","detail":"must be a whole number"}]} | 
+POST /orders {"count":2}
+POST /orders: HTTP/1.1 422 Unprocessable Content | content-type: application/problem+json | content-length: 331 | {"type":"https://sg-lang.org/problems/invalid-request","title":"The request has values that are not taken.","status":422,"detail":"The body does not read as the type the endpoint asks for.","instance":"/orders","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","errors":[{"pointer":"#/customer","code":"missing","detail":"is missing"}]} | 
+POST /orders ada
+POST /orders: HTTP/1.1 415 Unsupported Media Type | content-type: application/problem+json | accept-post: application/json, application/x-www-form-urlencoded | content-length: 134 | {"type":"about:blank","title":"Unsupported Media Type","status":415,"instance":"/orders","traceId":"4bf92f3577b34da6a3ce929d0e0e4736"} | 
+DELETE /orders/7 
+DELETE /orders/7: HTTP/1.1 405 Method Not Allowed | content-type: application/problem+json | allow: GET, HEAD, OPTIONS | content-length: 132 | {"type":"about:blank","title":"Method Not Allowed","status":405,"instance":"/orders/7","traceId":"4bf92f3577b34da6a3ce929d0e0e4736"} | 
+OPTIONS /orders/7 
+OPTIONS /orders/7: HTTP/1.1 204 No Content | allow: GET, HEAD, OPTIONS | 
+GET /orders/7/ 
+GET /orders/7/: HTTP/1.1 308 Permanent Redirect | location: /orders/7 | content-length: 0 | 
+GET /none 
+  fallback
+GET /none: HTTP/1.1 404 Not Found | content-type: application/problem+json | content-length: 119 | {"type":"about:blank","title":"Not Found","status":404,"instance":"/none","traceId":"4bf92f3577b34da6a3ce929d0e0e4736"} | 
+HTTP/2 GET /orders/8
+  outer before GET /orders/8: args id 8, body none, status 0
+  inner before GET /orders/8: args id 8, body none, status 0
+  endpoint getOrder 8
+  inner after: ok, status 200, args given true, body given true
+  outer after: ok, status 200, args given true, body given true
+HTTP/2 GET /orders/8: 200, {"id":8,"customer":"corner"}
+HTTP/2 GET /orders/13
+  outer before GET /orders/13: args id 13, body none, status 0
+  outer after: ok, status 403, args given false, body given true
+HTTP/2 GET /orders/13: 403, not order 13\n
+stopped
+<time> INFO  listening on http+unix:filters.sock (production)
+<time> INFO  listening on http+unix:filters2.sock (production)
