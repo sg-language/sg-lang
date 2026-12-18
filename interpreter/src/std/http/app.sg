@@ -65,20 +65,21 @@ public struct Next<from chain> {
     read List<IMiddleware*> links
     nint at
     read IEndpoint endpoint
-    read Routes routes
+    read HttpRouteTable routes
+    read RouterOptions options
     // The first link of `use`, before which the route is found.
     nint routing
 
     // Runs the next link, or the endpoint after the last.
     public async Result<void, HttpError> runAsync(read this, ref HttpContext ctx) {
         if this.at == this.routing {
-            this.routes.route(ref ctx.request)
+            this.routes.route(ref ctx.request, this.options)
         }
         var link = this.links.get(this.at)
         if link is null {
             return await this.routes.answerAsync(ref ctx, this.endpoint)
         }
-        var next = Next { links = this.links, at = this.at + 1, endpoint = this.endpoint, routes = this.routes, routing = this.routing }
+        var next = Next { links = this.links, at = this.at + 1, endpoint = this.endpoint, routes = this.routes, options = this.options, routing = this.routing }
         return await link.invokeAsync(ref ctx, next)
     }
 
@@ -169,8 +170,8 @@ public interface IProblemShaper : ISendable {
 }
 
 // The error of an endpoint (choice 3640): an answer the program chose, a body that did not read,
-// or the connection, a file, a limit, or a header, a cookie or a redirect the answer did not take
-// (choice 3716). `try` turns a `JsonError`, an `IoError` and an `HttpHeaderError` into it. The union
+// values of the route or the query that did not read (choice 3733), or the connection, a file, a
+// limit, or a header, a cookie or a redirect the answer did not take (choice 3716). `try` turns a `JsonError`, an `IoError` and an `HttpHeaderError` into it. The union
 // is open: a variant comes with each part that gives one (a form, a query, a database), so a
 // `match` on it outside `std` ends with `_`.
 public open union HttpError : IFormattable {
@@ -178,6 +179,9 @@ public open union HttpError : IFormattable {
     Json(JsonError error)
     Io(IoError error)
     Header(HttpHeaderError error)
+    // The values of the route or the query that the struct of an endpoint does not take, each
+    // with its parameter.
+    Values(List<HttpValueError> errors)
 
     // An answer of `status` and nothing more: `HttpError.status(404)`. A panic for a status that
     // is not one of an error, from 400 to 599.
@@ -203,6 +207,16 @@ public open union HttpError : IFormattable {
             Json(e) => f.write($"{e}")
             Io(e) => f.write($"{e}")
             Header(e) => f.write($"{e}")
+            Values(errors) => {
+                if errors.isEmpty() {
+                    f.write("values of the request that are not taken")
+                } else {
+                    f.write($"{errors[0]}")
+                    if errors.length() > 1 {
+                        f.write($", and {errors.length() - 1} more")
+                    }
+                }
+            }
         }
     }
 }
@@ -218,8 +232,8 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     // The options of the server: what the section `server` of the settings gives (choices 3690 and
     // 3698), and what `start` sets over it, field by field (choice 3656).
     public HttpServerOptions server = HttpServerOptions {}
-    // The routes, each a method, a template and its endpoint (choice 3726).
-    public Routes routes = Routes {}
+    // The routes, each a method, a template and its endpoint (choices 3726 and 3732).
+    public Routes<S> routes
     List<HttpAppListen> listens
     // The addresses of the settings' `server.urls`, listened at when `start` asks for no listener.
     List<string> urls
@@ -238,8 +252,9 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     public HttpApp<S> create(read AppHost host, shared S state) {
         // `runAsync` has read and checked the section before `start` was called.
         var settings = host.server<ServerSettings>() ?? ServerSettings {}
+        var routes = Routes<S> { state = share state }
         return HttpApp<S> {
-            state = state, environment = host.environment.clone(), clock = host.clock.clone(), server = settings.options(), listens = List<HttpAppListen>(), urls = settings.addresses(), endpoint = new HttpNotFound {},
+            state = state, routes = routes, environment = host.environment.clone(), clock = host.clock.clone(), server = settings.options(), listens = List<HttpAppListen>(), urls = settings.addresses(), endpoint = new HttpNotFound {},
             links = List<IMiddleware*>(), beforeRouting = 0, misordered = false, shapers = List<IProblemShaper*>()
         }
     }
@@ -294,7 +309,7 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     // error of a client that has gone, or of a connection a limit closed, is given to the server,
     // which answers nothing. Once an answer has begun, the connection is cut.
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
-        var next = Next { links = this.links, at = 0, endpoint = this.endpoint, routes = this.routes, routing = this.beforeRouting }
+        var next = Next { links = this.links, at = 0, endpoint = this.endpoint, routes = this.routes.table, options = this.routes.options, routing = this.beforeRouting }
         match await next.runAsync(ref ctx) {
             Ok => return Ok()
             Error(error) => return await httpAnswerError(ref ctx, error, this.environment, this.shapers)
@@ -321,9 +336,9 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         if app.misordered {
             return Error(AppError.Text("`useBeforeRouting` was called after `use`: a link before routing runs before every link of `use`, so `start` adds them in that order, `app.useBeforeRouting(...)` for each and then `app.use(...)` for each"))
         }
-        if !app.routes.mistakes.isEmpty() {
+        if !app.routes.table.mistakes.isEmpty() {
             var text = List<byte>()
-            for mistake in app.routes.mistakes {
+            for mistake in app.routes.table.mistakes {
                 if !text.isEmpty() {
                     text.addAll("\n".asBytes())
                 }
@@ -474,6 +489,11 @@ async Result<void, IoError> httpAnswerError(ref HttpContext ctx, HttpError error
                 }
             }
         }
+        Values(_) => {
+            problem = Problem.create(400, "The request has values that are not taken.", "The route or the query does not read as the type the endpoint asks for.")
+            problem.type = HttpInvalidRequest
+            failed = false
+        }
         _ => {}
     }
     if failed {
@@ -548,6 +568,25 @@ async Result<void, IoError> httpAnswerError(ref HttpContext ctx, HttpError error
                 }
                 _ => {}
             }
+        }
+        Values(errors) => {
+            w.name("errors")
+            w.beginArray()
+            for one in errors {
+                w.beginObject()
+                w.name("parameter")
+                w.writeString(one.parameter)
+                w.name("code")
+                if one.code == DecodeError.Failed {
+                    w.writeString(one.check)
+                } else {
+                    w.writeString(httpCodeName(one.code))
+                }
+                w.name("detail")
+                w.writeString(one.message())
+                w.endObject()
+            }
+            w.endArray()
         }
         _ => {}
     }

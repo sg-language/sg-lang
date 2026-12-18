@@ -327,9 +327,15 @@ the routes `GET /orders/{id}` and `GET /{a}/edit` both take some requests, `/ord
 the route `GET /v{n}`: a segment is a value or a word, not both: `v{n}`
 ```
 
+`app.routes` is a `Routes<S>`, of the state `S` of the application, which it gives to the endpoints of
+[functions](#endpoints-of-a-function).
+
 | Signature | What it does |
 |---|---|
 | `void add(ref this, read string method, read string template, IEndpoint* endpoint)` | Adds a route: requests of `method`, a token found whatever the case of its letters, whose path `template` takes are answered by `endpoint`. A template starts with `/`; it has no empty segment but the last, no `?` or `#`, no `.` or `..`, no segment that is a value and a word (`/v{n}`), no name twice, and `{*name}` only last; a name is letters and digits of ASCII and `_`, no digit first. A template that does not read, and a route that ties with one added before, is not added, and `HttpApp.runAsync` names it before it listens |
+| `void get<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer` | Adds a route of `GET` whose endpoint is a function, async or not, as [below](#endpoints-of-a-function) |
+| `void delete<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer` | The same for `DELETE` |
+| `void map<T, A>(ref this, read List<string> methods, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer` | The same for each of `methods`: an endpoint of other methods, which reads a body itself from the context |
 
 | Field | What it is |
 |---|---|
@@ -337,6 +343,185 @@ the route `GET /v{n}`: a segment is a value or a word, not both: `v{n}`
 
 `RouterOptions` has one field: `bool redirectSlash = true`, whether a request is sent with 308 to the path with
 the slash at its end added or taken away.
+
+## Endpoints of a function
+
+An endpoint is most often a function, given to `app.routes.get` or `delete` with its template. It takes one
+struct of what the route and the query say, the state of the application and the context, and gives back an
+[answer](#ianswer) or an error; the types of the struct and of the answer are found from the function, which is
+async or not.
+
+```sg
+struct Order : IEncodable {
+    long id
+    bool withLines
+}
+
+// What a request of an order says: `id` from the route, `withLines` from the query.
+struct OrderKey : IDecodable {
+    long id
+    bool withLines = false
+}
+
+struct Shop {
+    string name
+}
+
+async Result<JsonAnswer<Order>, HttpError> getOrder(OrderKey key, read Shop shop, ref HttpContext ctx) {
+    if key.id == 0 {
+        return Error(HttpError.status(404))
+    }
+    return Ok(JsonAnswer { value = Order { id = key.id, withLines = key.withLines } })
+}
+
+// A function that does not wait is an endpoint too.
+Result<NoContent, HttpError> deleteOrder(OrderKey key, read Shop shop, ref HttpContext ctx) {
+    return Ok(NoContent {})
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop { name = "corner" })
+    app.server.stopOnSignals = false
+    app.listenUnix("endpoints.sock")
+    app.routes.get("/orders/{id}", getOrder)
+    app.routes.delete("/orders/{id}", deleteOrder)
+    return Ok(app)
+}
+
+// The connection, once the server listens.
+async Result<UnixStream, IoError> connect() {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync("endpoints.sock")
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// A client in the same program, so that the example ends. Each request names its trace, which the
+// answer of an error gives back.
+async Result<void, IoError> ask(CancellationSource stop) {
+    for request in (List<string> { "GET /orders/7?withLines=true", "GET /orders/seven?withLines=maybe", "DELETE /orders/7" }) {
+        var conn = try await connect()
+        try await conn.writeBytesAsync($"{request} HTTP/1.1\r\nhost: here\r\naccept: application/json\r\ntraceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\r\nconnection: close\r\n\r\n".toString().asBytes())
+        var got = List<byte>()
+        var buffer = byte[4096](0)
+        while true {
+            var n = try await conn.readBytesAsync(ref buffer[..])
+            if n == 0 {
+                break
+            }
+            got.addAll(buffer[0..n])
+        }
+        var text = string.fromUtf8(got[..]) ?? ""
+        print($"{request}: {text.before("\r\n") ?? ""}, {text.after("\r\n\r\n") ?? ""}".toString().trim())
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, AppError> main(List<string> args) {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = ask(stop)
+    try await HttpApp.runAsync(start, "SHOP", args, token)
+    _ = await client
+    return Ok()
+}
+```
+
+It prints, with the log's line on the standard error:
+
+```text
+GET /orders/7?withLines=true: HTTP/1.1 200 OK, {"id":7,"withLines":true}
+GET /orders/seven?withLines=maybe: HTTP/1.1 400 Bad Request, {"type":"https://sg-lang.org/problems/invalid-request","title":"The request has values that are not taken.","status":400,"detail":"The route or the query does not read as the type the endpoint asks for.","instance":"/orders/seven","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","errors":[{"parameter":"id","code":"wrongKind","detail":"must be a whole number"},{"parameter":"withLines","code":"wrongKind","detail":"must be true or false"}]}
+DELETE /orders/7: HTTP/1.1 204 No Content,
+```
+
+The struct is read by the rules of [`IDecodable`](./encoding.md#reading-a-value-from-a-format): a field whose name is a value of the
+template takes the value of the route, and any other a value of the query, a name found whatever the case of its
+letters of ASCII (`?WithLines=true`). A field that is a `T?` or has a default may be left out; a list takes a key
+written several times (`?tag=a&tag=b`), and any other field given twice is an error. A number is written as it
+is (`7`, `-2`, `0.5`), a `bool` is `true` or `false` whatever the case of its letters, an enum is the name of its
+variant the same way, a `char` one character, and a type with a text of its own, a `Duration`, is read from it
+(`25s`). An empty value, `?page=`, is a value: a text takes it, a number does not. A name of the query that is no
+field is passed over.
+
+What does not read, and a check of [`IValidatable`](./encoding.md#ivalidatable-and-checks) that fails, is answered
+400 before the function is called, with each error placed by `parameter`, as an [`HttpError`](#httperror) of the
+variant `Values`. At most 100 errors are told.
+
+The start checks what the route and the query cannot give: a type that is not a struct, a field that holds a
+struct, a map, a union, bytes, a value of any kind or a list in a list, a value of the template that is not a field
+of the struct, and one that is a list. `runAsync` names each and ends the run before it serves.
+
+```text
+the route `GET /nothing/{id}`: `{id}` is not a field of `NoArgs`, which its endpoint asks for
+the route `GET /nested`: the field `inner` of `Nested` holds a struct, which the route and the query do not give: they give a field one value of a text, or a list of them
+```
+
+An endpoint that asks for nothing takes `NoArgs`, a struct of `std` with no fields. One that reads a body, a
+stream or a form itself takes what it needs from the context, `ctx.request.readJsonAsync<T>()`.
+
+## `NoArgs`
+
+`public struct NoArgs : IDecodable {}`: what an endpoint of a function takes when it asks for nothing of the route
+and the query.
+
+## `IAnswer`
+
+`public interface IAnswer { async Result<void, HttpError> writeAsync(ref this, ref HttpContext ctx) }`: what an
+endpoint of a function gives, written into the context once the function has returned. A type of the program
+that names it writes itself, a union of two kinds of success among them. `std` has the answers a program gives
+most, below.
+
+An error is not an answer: it is the `HttpError` of the `Result`, answered as a [problem](#httperror). A plain
+`T` is not written by itself: `JsonAnswer { value = order }` says the format.
+
+## `JsonAnswer`, `Created` and `Accepted`
+
+| Answer | What is sent |
+|---|---|
+| `JsonAnswer<T> { T value }` | 200 and `value` as JSON, `application/json; charset=utf-8` |
+| `Created<T> { string location, T value }` | 201, `location`, a path of the site or an address, and `value` as JSON |
+| `Accepted<T> { string location = "", T value }` | 202, `location` when it is not empty, and `value` as JSON |
+
+## `TextAnswer` and `BytesAnswer`
+
+| Answer | What is sent |
+|---|---|
+| `TextAnswer { string text }` | 200 and `text`, `text/plain; charset=utf-8` |
+| `BytesAnswer { string type = "application/octet-stream", List<byte> bytes }` | 200 and `bytes` of `type` |
+
+## `Redirect`
+
+`Redirect { string to, int status = 302, bool away = false }`: a [redirect](#redirects), 301, 302, 303, 307 or 308,
+with no body. To a path of the site, `Redirect { to = "/orders/7" }`, and a path that would leave it, `//host`, is
+answered 400; with `away`, to an address of `http` or `https` of another site, `Redirect { to = url, away = true }`.
+
+## `NoContent`, `Status` and `Written`
+
+| Answer | What is sent |
+|---|---|
+| `NoContent {}` | 204 |
+| `Status { int code }` | `code`, from 200 to 399, and no body; another is a panic: an error is an `HttpError` |
+| `Written {}` | Nothing more: the endpoint wrote its answer itself through `ctx.response` |
+
+## `HttpValueError`
+
+`public struct HttpValueError : IEquatable, IFormattable`: a value of the route or the query that the struct of an
+endpoint does not take, in an [`HttpError`](#httperror) of the variant `Values`. No value of the request is in it.
+
+| Member | What it is |
+|---|---|
+| `DecodeError code` | What is wrong: `WrongKind`, `OutOfRange`, `Missing`, `Twice`, `Failed` for a check |
+| `string parameter` | The name of the field, as the struct writes it: `id` |
+| `string check` | Of `Failed`, the code the check gave, `range`; empty otherwise |
+| `string message(read this)` | What is wrong, in English, without the place: `must be a whole number`, or the message of a check |
+
+It is written `` `id`: must be a whole number ``.
 
 ## The pipeline
 
@@ -1088,7 +1273,7 @@ is `atomic` or `locked`; it reaches the state of the program through a `share` o
 
 ## `HttpError`
 
-`public open union HttpError { Problem(Problem problem), Json(JsonError error), Io(IoError error), Header(HttpHeaderError error) }`:
+`public open union HttpError { Problem(Problem problem), Json(JsonError error), Io(IoError error), Header(HttpHeaderError error), Values(List<HttpValueError> errors) }`:
 the error of an endpoint or a link. `try` turns a `JsonError`, an `IoError` and an
 [`HttpHeaderError`](#httpheadererror) into it, so an endpoint writes `try ctx.response.headers.set(name, value)`.
 It is `open`: a `match` on it ends with `_`.
@@ -1103,6 +1288,7 @@ one line of text, its `title` and its `detail`, to a client whose `Accept` takes
 | A `Json` of a body that is not JSON, or is cut short | 400 |
 | A `Json` of a body longer than its reader takes, `TooLong` or `TooLarge` | 413 |
 | A `Json` of a body that is JSON whose values are not taken, a check of [`IValidatable`](./encoding.md#ivalidatable-and-checks) that failed among them | 422, of the type [`https://sg-lang.org/problems/invalid-request`](../problems/invalid-request.md), with `errors` |
+| `Values`, the values of the route or the query that an [endpoint of a function](#endpoints-of-a-function) does not take | 400, of the type [`https://sg-lang.org/problems/invalid-request`](../problems/invalid-request.md), with `errors`, each placed by `parameter` |
 | A `Header` of a redirect that was not taken, `InvalidRedirect` | 400: where a redirect leads is most often what a client asked for (`?next=`) |
 | An `Io`, a `Json` of writing, a `Header` of a header or a cookie that was not taken, or any other | 500, its error written in the log with the trace; in the environment `development` its `detail` is the text of the error. Where the error was given back is not said: a `Result` does not carry it |
 | An `Io` of a client that has gone, or of a connection a limit closed | Nothing: the server counts it |

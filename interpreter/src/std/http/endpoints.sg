@@ -1,0 +1,816 @@
+// The endpoints of the shapes (part 7, proposals 7, 9 to 11; choices 3096 and 3732 to 3736): a
+// function given to `app.routes.get` and the others is kept in an `HttpShaped`, which reads the
+// struct the function asks for from the route and the query, awaits the function with the state of
+// the application and the context, and writes the answer it gives:
+//
+//     struct OrderKey : IDecodable {
+//         long id
+//         bool withLines = false
+//     }
+//
+//     async Result<JsonAnswer<Order>, HttpError> getOrder(OrderKey key, read Shop shop, ref HttpContext ctx) {
+//         var order = shop.find(key.id) ?? return Error(HttpError.status(404))
+//         return Ok(JsonAnswer { value = order })
+//     }
+//
+//     app.routes.get("/orders/{id}", getOrder)
+//
+// A field whose name is a value of the template is read from the route, any other from the query,
+// a name found whatever the case of its letters of ASCII; a field that is a `T?` or has a default
+// may be left out, a list takes a key written several times, and any other field given twice is an
+// error. What does not read is answered 400 with each error placed by `parameter` (choice 3093).
+// What the struct holds is checked as the start adds the route: a struct, whose fields are values
+// a text gives (numbers, `bool`, texts, enums, a type read from its text) or lists of them, and a
+// field for each value of the template.
+
+// What an endpoint that asks for nothing of the route and the query takes (proposal 7).
+public struct NoArgs : IDecodable {}
+
+// An answer an endpoint gives (proposal 11, choice 3734): it writes itself into the context once
+// the endpoint has returned. `std` has the answers a program gives most; a type of the program
+// that names it writes itself, a union of two kinds of success among them.
+public interface IAnswer {
+    async Result<void, HttpError> writeAsync(ref this, ref HttpContext ctx)
+}
+
+// 200 and `value` as JSON, `application/json; charset=utf-8`.
+public struct JsonAnswer<T> : IAnswer where T : IEncodable {
+    public T value
+
+    public async Result<void, HttpError> writeAsync(ref this, ref HttpContext ctx) {
+        return await httpAnswerJson(ref ctx, 200, this.value)
+    }
+}
+
+// 201, `location`, and `value` as JSON: what a request made, and where it is.
+public struct Created<T> : IAnswer where T : IEncodable {
+    // Where the value made is: a path of the site, `/orders/7`, or an address.
+    public string location
+    public T value
+
+    public async Result<void, HttpError> writeAsync(ref this, ref HttpContext ctx) {
+        try ctx.response.headers.set("location", this.location)
+        return await httpAnswerJson(ref ctx, 201, this.value)
+    }
+}
+
+// 202 and `value` as JSON: work taken, to be done later; `location`, when it is not empty, where
+// to ask how it goes.
+public struct Accepted<T> : IAnswer where T : IEncodable {
+    public string location = ""
+    public T value
+
+    public async Result<void, HttpError> writeAsync(ref this, ref HttpContext ctx) {
+        if !this.location.isEmpty() {
+            try ctx.response.headers.set("location", this.location)
+        }
+        return await httpAnswerJson(ref ctx, 202, this.value)
+    }
+}
+
+// 204 and no body.
+public struct NoContent : IAnswer {
+    public async Result<void, HttpError> writeAsync(ref this, ref HttpContext ctx) {
+        try await ctx.response.respondAsync(204, "", List<byte>())
+        return Ok()
+    }
+}
+
+// 200 and a text, `text/plain; charset=utf-8`.
+public struct TextAnswer : IAnswer {
+    public string text
+
+    public async Result<void, HttpError> writeAsync(ref this, ref HttpContext ctx) {
+        try await ctx.response.respondAsync(200, "text/plain; charset=utf-8", this.text.asBytes())
+        return Ok()
+    }
+}
+
+// 200 and bytes of `type`.
+public struct BytesAnswer : IAnswer {
+    public string type = "application/octet-stream"
+    public List<byte> bytes
+
+    public async Result<void, HttpError> writeAsync(ref this, ref HttpContext ctx) {
+        try await ctx.response.respondAsync(200, this.type, this.bytes[..])
+        return Ok()
+    }
+}
+
+// A redirect (part 6, proposal 9): to a path of the site, as `ctx.response.redirect` sends it,
+// `Redirect { to = "/orders/7" }`, a path that would leave the site, `//host`, answered 400; or,
+// with `away`, to another site, as `ctx.response.redirectAway` sends it, an address of `http` or
+// `https`. `status` is 301, 302, 303, 307 or 308.
+public struct Redirect : IAnswer {
+    public string to
+    public int status = 302
+    public bool away = false
+
+    public async Result<void, HttpError> writeAsync(ref this, ref HttpContext ctx) {
+        if this.away {
+            try ctx.response.redirectAway(this.to, this.status)
+        } else {
+            try ctx.response.redirect(this.to, this.status)
+        }
+        return Ok()
+    }
+}
+
+// Nothing more: the endpoint wrote its answer itself through `ctx.response`.
+public struct Written : IAnswer {
+    public async Result<void, HttpError> writeAsync(ref this, ref HttpContext ctx) {
+        return Ok()
+    }
+}
+
+// A status from 200 to 399 and no body: `Status { code = 202 }`. An error is an `HttpError`, not
+// an answer, and a status outside these is a panic.
+public struct Status : IAnswer {
+    public int code
+
+    public async Result<void, HttpError> writeAsync(ref this, ref HttpContext ctx) {
+        if this.code < 200 || this.code > 399 {
+            panic($"Status: {this.code} is not the status of an answer, which is from 200 to 399; an error is given back as `HttpError.status({this.code})`")
+        }
+        try await ctx.response.respondAsync(this.code, "", List<byte>())
+        return Ok()
+    }
+}
+
+// Writes `value` as JSON with `status`.
+async Result<void, HttpError> httpAnswerJson<T>(ref HttpContext ctx, int status, read T value) where T : IEncodable {
+    match Json.encode(value) {
+        Ok(text) => {
+            try await ctx.response.respondAsync(status, "application/json; charset=utf-8", text.asBytes())
+            return Ok()
+        }
+        Error(e) => return Error(HttpError.Json(e))
+    }
+}
+
+// A value of the route or the query that the struct of an endpoint does not take (choice 3093):
+// its parameter, and why. No value of the request is in it.
+public struct HttpValueError : IEquatable, IFormattable {
+    public readonly DecodeError code
+    // The name of the field, as the struct writes it: `id`.
+    public readonly string parameter
+    // Of `Failed`, the code the check gave, `"length"`, `"range"` or the program's; empty otherwise.
+    public readonly string check
+    // Of `Failed`, the message the check gave.
+    string told
+    // What the call that found it read for: one of `HttpWant...`.
+    int wanted
+
+    // What is wrong, in English, without the place: `must be a whole number`, or the message of a
+    // check.
+    public string message(read this) {
+        if this.code == DecodeError.Failed {
+            return this.told.clone()
+        }
+        return httpValueTell(this.code, this.wanted)
+    }
+
+    public void format(read this, ref Formatter f) {
+        f.write($"`{this.parameter}`: {this.message()}")
+    }
+}
+
+// What a call of the decoder read for, which says the message of its error.
+const int HttpWantNothing = 0
+const int HttpWantBool = 1
+const int HttpWantWhole = 2
+const int HttpWantSbyte = 3
+const int HttpWantByte = 4
+const int HttpWantShort = 5
+const int HttpWantUshort = 6
+const int HttpWantInt = 7
+const int HttpWantUint = 8
+const int HttpWantLong = 9
+const int HttpWantUlong = 10
+const int HttpWantNumber = 11
+const int HttpWantChar = 12
+const int HttpWantText = 13
+
+// The message of an error of a value of the route or the query: what the value must be.
+string httpValueTell(DecodeError code, int wanted) {
+    match code {
+        Missing => return "is missing"
+        WrongKind => {
+            if wanted == HttpWantBool {
+                return "must be true or false"
+            } else if wanted >= HttpWantWhole && wanted <= HttpWantUlong {
+                return "must be a whole number"
+            } else if wanted == HttpWantNumber {
+                return "must be a number"
+            }
+            return "is of another kind than its type"
+        }
+        OutOfRange => {
+            if wanted == HttpWantWhole {
+                return "must be a whole number"
+            } else if wanted == HttpWantSbyte {
+                return "must be from -128 to 127"
+            } else if wanted == HttpWantByte {
+                return "must be from 0 to 255"
+            } else if wanted == HttpWantShort {
+                return "must be from -32768 to 32767"
+            } else if wanted == HttpWantUshort {
+                return "must be from 0 to 65535"
+            } else if wanted == HttpWantInt {
+                return "must be from -2147483648 to 2147483647"
+            } else if wanted == HttpWantUint {
+                return "must be from 0 to 4294967295"
+            } else if wanted == HttpWantLong {
+                return "must be from -9223372036854775808 to 9223372036854775807"
+            } else if wanted == HttpWantUlong {
+                return "must be from 0 to 18446744073709551615"
+            }
+            return "is out of the range of its type"
+        }
+        WrongLength => return "must be one character"
+        Twice => return "is given twice"
+        UnknownVariant => return "is not a variant of its type"
+        InvalidText => return "is not a text its type reads"
+        TooManyErrors => return "has too many errors"
+        Failed => return "fails a check of its type"
+        _ => return $"{code}".toString()
+    }
+}
+
+// What the start learned of the struct an endpoint asks for: the name of each field, in the order
+// of the struct, whether the route gives it, and whether it is a list.
+struct HttpArgsPlan {
+    List<string> names
+    List<bool> route
+    List<bool> list
+}
+
+// An endpoint of a shape without a body (choice 3732): `get`, `delete` and `map`.
+struct HttpShaped<T, S, A> : IEndpoint where T : IDecodable where S : ISendable where A : IAnswer {
+    Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint
+    shared S state
+    HttpArgsPlan plan
+
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        var args = try httpReadArgs<T>(ctx.request, this.plan)
+        var answer = try await this.endpoint(args, this.state, ref ctx)
+        return await answer.writeAsync(ref ctx)
+    }
+}
+
+// The struct an endpoint asks for, read from the route and the query of `request` as `plan` says.
+Result<T, HttpError> httpReadArgs<T>(read HttpServerRequest request, read HttpArgsPlan plan) where T : IDecodable {
+    var from = HttpArgsDecoder { texts = List<string>(), starts = List<nint>(), faults = List<HttpArgsFault>() }
+    for i in 0..plan.names.length() {
+        from.starts.add(from.texts.length())
+        if plan.route[i] {
+            var value = request.routeValue(plan.names[i])
+            if value is not null {
+                from.texts.add(value)
+            }
+            continue
+        }
+        var count = 0
+        for value in request.queryAll(plan.names[i]) {
+            count += 1
+            if count == 1 || plan.list[i] {
+                from.texts.add(value)
+            } else if count == 2 {
+                from.faults.add(HttpArgsFault { field = i, code = DecodeError.Twice, wanted = HttpWantNothing, check = "", told = "" })
+            }
+        }
+    }
+    from.starts.add(from.texts.length())
+    var decoded = T.decode(ref from)
+    if from.faults.isEmpty() {
+        match decoded {
+            Ok(value) => return Ok(value)
+            Error(code) => from.faults.add(HttpArgsFault { field = -1, code = code, wanted = HttpWantNothing, check = "", told = "" })
+        }
+    }
+    var errors = List<HttpValueError>()
+    for fault in read from.faults {
+        var name = fault.field >= 0 && fault.field < plan.names.length() ? plan.names[fault.field].clone() : ""
+        errors.add(HttpValueError { code = fault.code, parameter = name, check = fault.check.clone(), told = fault.told.clone(), wanted = fault.wanted })
+    }
+    return Error(HttpError.Values(errors))
+}
+
+// An error the decoder kept, placed by the field.
+struct HttpArgsFault {
+    nint field
+    DecodeError code
+    int wanted
+    string check
+    string told
+}
+
+// The most errors one reading keeps (choice 3093).
+const nint HttpArgsMostErrors = 100
+
+// The decoder of the values of the route and the query (choice 3733): the texts of each field of
+// the struct, found before the struct is read, given as the struct asks for them. The struct and
+// its fields were checked at the start, so what it asks is one value or a list of them.
+struct HttpArgsDecoder : IDecoder {
+    // The texts of the fields, field `i` holding `texts[starts[i]..starts[i + 1]]`.
+    List<string> texts
+    List<nint> starts
+    List<HttpArgsFault> faults
+    // The field being read, and the text of its value.
+    nint field = -1
+    nint at = 0
+    // The texts of the list being read: the next, and the end.
+    nint listAt = 0
+    nint listEnd = 0
+    nint depth = 0
+    // What the last call read for.
+    int wanted = HttpWantNothing
+
+    public bool readable(read this) {
+        return true
+    }
+
+    // Keeps an error of the field being read.
+    DecodeError wrong(ref this, DecodeError code, int wanted) {
+        return this.keep(this.field, code, wanted, "", "")
+    }
+
+    DecodeError keep(ref this, nint field, DecodeError code, int wanted, read string check, read string told) {
+        if this.faults.length() >= HttpArgsMostErrors {
+            return DecodeError.TooManyErrors
+        }
+        this.faults.add(HttpArgsFault { field = field, code = code, wanted = wanted, check = check.clone(), told = told.clone() })
+        return code
+    }
+
+    read string text(read this) from this {
+        return this.texts[this.at]
+    }
+
+    public Result<ValueKind, DecodeError> nextKind(ref this) {
+        return Error(this.wrong(DecodeError.WrongKind, HttpWantNothing))
+    }
+
+    // A value the route or the query gives is never `null`.
+    public Result<bool, DecodeError> readNull(ref this) {
+        return Ok(false)
+    }
+
+    // `true` or `false`, the case of the letters ignored, as ASP.NET Core reads it.
+    public Result<bool, DecodeError> readBool(ref this) {
+        this.wanted = HttpWantBool
+        var text = this.text().toLower()
+        if text == "true" {
+            return Ok(true)
+        }
+        if text == "false" {
+            return Ok(false)
+        }
+        return Error(this.wrong(DecodeError.WrongKind, HttpWantBool))
+    }
+
+    Result<long, DecodeError> signed(ref this, long least, long most, int wanted) {
+        this.wanted = wanted
+        match long.parse(this.text()) {
+            Ok(value) => {
+                if value < least || value > most {
+                    return Error(this.wrong(DecodeError.OutOfRange, wanted))
+                }
+                return Ok(value)
+            }
+            Error(_) => {}
+        }
+        return Error(this.notWhole(wanted))
+    }
+
+    // The error of a text that is not a whole number of the type read.
+    DecodeError notWhole(ref this, int wanted) {
+        var text = read this.texts[this.at]
+        nint digits = 0
+        var whole = true
+        for i in 0..text.length() {
+            if text[i] >= '0' && text[i] <= '9' {
+                digits += 1
+            } else if !(i == 0 && (text[i] == '-' || text[i] == '+')) {
+                whole = false
+            }
+        }
+        var number = double.parse(text) is Ok(_)
+        if whole && digits > 0 {
+            return this.wrong(DecodeError.OutOfRange, wanted)
+        }
+        if number {
+            return this.wrong(DecodeError.OutOfRange, HttpWantWhole)
+        }
+        return this.wrong(DecodeError.WrongKind, wanted)
+    }
+
+    public Result<sbyte, DecodeError> readSbyte(ref this) {
+        return Ok((sbyte)try this.signed(-128, 127, HttpWantSbyte))
+    }
+
+    public Result<byte, DecodeError> readByte(ref this) {
+        return Ok((byte)try this.signed(0, 255, HttpWantByte))
+    }
+
+    public Result<short, DecodeError> readShort(ref this) {
+        return Ok((short)try this.signed(-32768, 32767, HttpWantShort))
+    }
+
+    public Result<ushort, DecodeError> readUshort(ref this) {
+        return Ok((ushort)try this.signed(0, 65535, HttpWantUshort))
+    }
+
+    public Result<int, DecodeError> readInt(ref this) {
+        return Ok((int)try this.signed(-2147483648, 2147483647, HttpWantInt))
+    }
+
+    public Result<uint, DecodeError> readUint(ref this) {
+        return Ok((uint)try this.signed(0, 4294967295, HttpWantUint))
+    }
+
+    public Result<long, DecodeError> readLong(ref this) {
+        return this.signed(long.MinValue, long.MaxValue, HttpWantLong)
+    }
+
+    public Result<ulong, DecodeError> readUlong(ref this) {
+        this.wanted = HttpWantUlong
+        match ulong.parse(this.text()) {
+            Ok(value) => return Ok(value)
+            Error(_) => return Error(this.notWhole(HttpWantUlong))
+        }
+    }
+
+    public Result<float, DecodeError> readFloat(ref this) {
+        this.wanted = HttpWantNumber
+        match float.parse(this.text()) {
+            Ok(value) => return Ok(value)
+            Error(_) => return Error(this.wrong(DecodeError.WrongKind, HttpWantNumber))
+        }
+    }
+
+    public Result<double, DecodeError> readDouble(ref this) {
+        this.wanted = HttpWantNumber
+        match double.parse(this.text()) {
+            Ok(value) => return Ok(value)
+            Error(_) => return Error(this.wrong(DecodeError.WrongKind, HttpWantNumber))
+        }
+    }
+
+    public Result<char, DecodeError> readChar(ref this) {
+        this.wanted = HttpWantChar
+        var text = read this.texts[this.at]
+        for c in text.chars() {
+            if c.utf8Length() == text.length() {
+                return Ok(c)
+            }
+            break
+        }
+        return Error(this.wrong(DecodeError.WrongLength, HttpWantChar))
+    }
+
+    public Result<string, DecodeError> readString(ref this) {
+        this.wanted = HttpWantText
+        return Ok(this.text().clone())
+    }
+
+    public Result<List<byte>, DecodeError> readBytes(ref this) {
+        return Error(this.wrong(DecodeError.WrongKind, HttpWantNothing))
+    }
+
+    // A value of a kind of its own is read from its text: a `Duration` from `25s`.
+    public Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind) {
+        this.wanted = HttpWantText
+        return Ok(null)
+    }
+
+    public Result<nint, DecodeError> beginList(ref this) {
+        this.listAt = this.starts[this.field]
+        this.listEnd = this.starts[this.field + 1]
+        return Ok(this.listEnd - this.listAt)
+    }
+
+    public Result<bool, DecodeError> nextItem(ref this) {
+        if this.listAt < this.listEnd {
+            this.at = this.listAt
+            this.listAt += 1
+            return Ok(true)
+        }
+        return Ok(false)
+    }
+
+    public Result<nint, DecodeError> beginMap(ref this) {
+        return Error(this.wrong(DecodeError.WrongKind, HttpWantNothing))
+    }
+
+    public Result<bool, DecodeError> nextEntry(ref this) {
+        return Ok(false)
+    }
+
+    public Result<void, DecodeError> beginStruct(ref this, read TypeNames names) {
+        this.depth += 1
+        if this.depth > 1 {
+            return Error(this.wrong(DecodeError.WrongKind, HttpWantNothing))
+        }
+        this.field = -1
+        return Ok()
+    }
+
+    // The next field the route or the query gives a value of.
+    public Result<nint?, DecodeError> nextField(ref this, read TypeNames names) {
+        if this.depth > 1 {
+            this.depth -= 1
+            return Ok(null)
+        }
+        var i = this.field + 1
+        while i + 1 < this.starts.length() {
+            if this.starts[i + 1] > this.starts[i] {
+                this.field = i
+                this.at = this.starts[i]
+                return Ok(i)
+            }
+            i += 1
+        }
+        this.field = this.starts.length()
+        this.depth -= 1
+        return Ok(null)
+    }
+
+    // A variant of an enum is its name, the case of the letters of ASCII ignored when no name is
+    // written as it is.
+    public Result<nint, DecodeError> readVariant(ref this, read TypeNames names) {
+        this.wanted = HttpWantText
+        var text = read this.texts[this.at]
+        nint? index = names.find(text, NameCase.AsWritten, 0)
+        if index is not null {
+            return Ok(index)
+        }
+        for i in 0..names.count() {
+            if httpSameName(names.name(i, NameCase.AsWritten).asBytes(), text.asBytes()) {
+                return Ok(i)
+            }
+        }
+        return Error(this.wrong(DecodeError.UnknownVariant, HttpWantNothing))
+    }
+
+    public Result<nint, DecodeError> beginVariant(ref this, read TypeNames names) {
+        return Error(this.wrong(DecodeError.WrongKind, HttpWantNothing))
+    }
+
+    public Result<void, DecodeError> skipValue(ref this) {
+        return Ok()
+    }
+
+    public Result<void, DecodeError> reserve(ref this, nint bytes) {
+        return Ok()
+    }
+
+    public DecodeError fail(ref this, DecodeError code) {
+        return this.keep(this.field, code, this.wanted, "", "")
+    }
+
+    public DecodeError missing(ref this, read TypeNames names, nint index) {
+        return this.keep(index, DecodeError.Missing, HttpWantNothing, "", "")
+    }
+
+    public DecodeError? check(ref this, read TypeNames names, nint index, read string code, read string message) {
+        return this.keep(index, DecodeError.Failed, HttpWantNothing, code, message)
+    }
+}
+
+// What the start learns of the struct an endpoint asks for (choice 3733): a decoder that reads it
+// once from nothing, giving each field in turn, and notes the calls the field makes. A value of a
+// text is a field the route and the query give, and so is a list of them; a field that holds a
+// struct, a map, a union, bytes, a value of any kind or a list in a list is not.
+struct HttpArgsProbe : IDecoder {
+    // The names of the fields; `null` until the struct begins, and when the type is not a struct.
+    List<string>? names = null
+    string typeName = ""
+    // Of each field: whether it is a list, and what the route and the query cannot give, empty
+    // when they can.
+    List<bool> lists = List<bool>()
+    List<string> refused = List<string>()
+    // The field being read, how deep the reading is, and whether a list's item was given.
+    nint field = -1
+    nint depth = 0
+    List<bool> items = List<bool>()
+
+    public bool readable(read this) {
+        return true
+    }
+
+    // Notes what the field being read is not.
+    void refuse(ref this, read string what) {
+        if this.field >= 0 && this.field < this.refused.length() && this.refused[this.field].isEmpty() {
+            this.refused[this.field] = what.clone()
+        }
+    }
+
+    public Result<ValueKind, DecodeError> nextKind(ref this) {
+        this.refuse("a value of any kind")
+        return Error(DecodeError.WrongKind)
+    }
+
+    public Result<bool, DecodeError> readNull(ref this) {
+        return Ok(false)
+    }
+
+    public Result<bool, DecodeError> readBool(ref this) {
+        return Ok(false)
+    }
+
+    public Result<sbyte, DecodeError> readSbyte(ref this) {
+        return Ok(0)
+    }
+
+    public Result<byte, DecodeError> readByte(ref this) {
+        return Ok(0)
+    }
+
+    public Result<short, DecodeError> readShort(ref this) {
+        return Ok(0)
+    }
+
+    public Result<ushort, DecodeError> readUshort(ref this) {
+        return Ok(0)
+    }
+
+    public Result<int, DecodeError> readInt(ref this) {
+        return Ok(0)
+    }
+
+    public Result<uint, DecodeError> readUint(ref this) {
+        return Ok(0)
+    }
+
+    public Result<long, DecodeError> readLong(ref this) {
+        return Ok(0)
+    }
+
+    public Result<ulong, DecodeError> readUlong(ref this) {
+        return Ok(0)
+    }
+
+    public Result<float, DecodeError> readFloat(ref this) {
+        return Ok(0.0)
+    }
+
+    public Result<double, DecodeError> readDouble(ref this) {
+        return Ok(0.0)
+    }
+
+    public Result<char, DecodeError> readChar(ref this) {
+        return Ok('a')
+    }
+
+    public Result<string, DecodeError> readString(ref this) {
+        return Ok("")
+    }
+
+    public Result<List<byte>, DecodeError> readBytes(ref this) {
+        this.refuse("bytes")
+        return Ok(List<byte>())
+    }
+
+    public Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind) {
+        return Ok(null)
+    }
+
+    public Result<nint, DecodeError> beginList(ref this) {
+        if this.depth == 1 && this.items.isEmpty() && this.field >= 0 && this.field < this.lists.length() {
+            this.lists[this.field] = true
+        } else {
+            this.refuse("a list in a list")
+        }
+        this.items.add(false)
+        return Ok(0)
+    }
+
+    // A list gives one item, so that the start sees what its items are.
+    public Result<bool, DecodeError> nextItem(ref this) {
+        var last = this.items.length() - 1
+        if last < 0 {
+            return Ok(false)
+        }
+        if !this.items[last] {
+            this.items[last] = true
+            return Ok(true)
+        }
+        _ = this.items.removeLast()
+        return Ok(false)
+    }
+
+    public Result<nint, DecodeError> beginMap(ref this) {
+        this.refuse("a map")
+        return Ok(0)
+    }
+
+    public Result<bool, DecodeError> nextEntry(ref this) {
+        return Ok(false)
+    }
+
+    public Result<void, DecodeError> beginStruct(ref this, read TypeNames names) {
+        this.depth += 1
+        if this.depth == 1 && this.names is null {
+            var found = List<string>()
+            for i in 0..names.count() {
+                found.add(names.name(i, NameCase.AsWritten).clone())
+                this.lists.add(false)
+                this.refused.add("")
+            }
+            this.names = found
+            this.typeName = names.typeName().clone()
+            return Ok()
+        }
+        this.refuse("a struct")
+        return Ok()
+    }
+
+    // Each field once, in the order of the struct; nothing of a struct inside it.
+    public Result<nint?, DecodeError> nextField(ref this, read TypeNames names) {
+        if this.depth > 1 || this.names is null {
+            this.depth -= 1
+            return Ok(null)
+        }
+        if this.field + 1 < this.lists.length() {
+            this.field += 1
+            this.items.clear()
+            return Ok(this.field)
+        }
+        this.field = this.lists.length()
+        this.depth -= 1
+        return Ok(null)
+    }
+
+    public Result<nint, DecodeError> readVariant(ref this, read TypeNames names) {
+        if names.count() == 0 {
+            return Error(DecodeError.UnknownVariant)
+        }
+        return Ok(0)
+    }
+
+    public Result<nint, DecodeError> beginVariant(ref this, read TypeNames names) {
+        this.refuse("a union")
+        this.depth += 1
+        if names.count() == 0 {
+            return Error(DecodeError.UnknownVariant)
+        }
+        return Ok(0)
+    }
+
+    public Result<void, DecodeError> skipValue(ref this) {
+        return Ok()
+    }
+
+    public Result<void, DecodeError> reserve(ref this, nint bytes) {
+        return Ok()
+    }
+
+    public DecodeError fail(ref this, DecodeError code) {
+        return code
+    }
+
+    public DecodeError missing(ref this, read TypeNames names, nint index) {
+        return DecodeError.Missing
+    }
+
+    public DecodeError? check(ref this, read TypeNames names, nint index, read string code, read string message) {
+        return DecodeError.Failed
+    }
+}
+
+// The plan of the struct `T` for a route whose template has the values `values`, or what is
+// wrong with it, said for the route `route`.
+Result<HttpArgsPlan, string> httpArgsPlan<T>(read List<string> values) where T : IDecodable {
+    var probe = HttpArgsProbe {}
+    _ = T.decode(ref probe)
+    var names = probe.names ?? return Error("the type its endpoint asks for is not a struct: the values of the route and the query are read into the fields of a struct, `NoArgs` when it asks for none")
+    var plan = HttpArgsPlan { names = names, route = List<bool>(), list = probe.lists }
+    for i in 0..plan.names.length() {
+        if !probe.refused[i].isEmpty() {
+            return Error($"the field `{plan.names[i]}` of `{probe.typeName}` holds {probe.refused[i]}, which the route and the query do not give: they give a field one value of a text, or a list of them".toString())
+        }
+        var fromRoute = false
+        for value in read values {
+            if httpSameName(value.asBytes(), plan.names[i].asBytes()) {
+                fromRoute = true
+            }
+        }
+        if fromRoute && plan.list[i] {
+            return Error($"`{{{plan.names[i]}}}` is one value of the path, and the field `{plan.names[i]}` of `{probe.typeName}` is a list".toString())
+        }
+        plan.route.add(fromRoute)
+    }
+    for value in read values {
+        var found = false
+        for name in read plan.names {
+            if httpSameName(value.asBytes(), name.asBytes()) {
+                found = true
+            }
+        }
+        if !found {
+            return Error($"`{{{value}}}` is not a field of `{probe.typeName}`, which its endpoint asks for".toString())
+        }
+    }
+    return Ok(plan)
+}

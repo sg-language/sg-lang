@@ -1,0 +1,321 @@
+// The endpoints of the shapes (part 7; choices 3096 and 3732 to 3736): a function given to
+// `app.routes.get`, `delete` or `map` is called with the struct it asks for, read from the route
+// and the query, the state of the application and the context, and the answer it gives is written.
+// A field named in the template comes from the route, any other from the query, the case of the
+// letters of a name ignored; a `T?` and a field with a default may be left out, a list takes a key
+// given several times, and a value given twice for another field is an error. What does not read is
+// answered 400 with each error placed by `parameter`, a check of `IValidatable` among them, and the
+// function is not called. The answers of `std`: JSON, created, accepted, no content, a text, bytes,
+// a redirect, one written by the endpoint, a status. A function that does not wait is an endpoint
+// too. A struct the route and the query cannot give, and a value of the template that is not a field,
+// end the run before it listens. Over HTTP/2 the same.
+
+enum Color : IDecodable, ICopyable, IFormattable {
+    Red
+    Green
+    Blue
+}
+
+struct Order : IEncodable {
+    long id
+    string shop
+    bool withLines
+}
+
+struct OrderKey : IDecodable {
+    long id
+    bool withLines = false
+}
+
+struct Search : IDecodable {
+    string? q
+    List<string> tag = List<string>()
+    int page = 1
+    Color color = Color.Red
+    Duration? wait
+    char mark = '-'
+    double? least
+    byte small = 0
+}
+
+struct Page : IDecodable, IValidatable {
+    int size = 10
+    string name = "all"
+
+    public void validate(read this, ref Checks check) {
+        check.range("size", this.size, 1, 100)
+        check.length("name", this.name, 1, 8)
+    }
+}
+
+struct Shop {
+    string name
+    atomic int calls
+}
+
+async Result<JsonAnswer<Order>, HttpError> getOrder(OrderKey key, read Shop shop, ref HttpContext ctx) {
+    _ = shop.calls.fetchAdd(1)
+    if key.id == 0 {
+        return Error(HttpError.status(404))
+    }
+    return Ok(JsonAnswer { value = Order { id = key.id, shop = shop.name.clone(), withLines = key.withLines } })
+}
+
+async Result<TextAnswer, HttpError> search(Search s, read Shop shop, ref HttpContext ctx) {
+    _ = shop.calls.fetchAdd(1)
+    var wait = "none"
+    var waited = s.wait
+    if waited is not null {
+        wait = $"{waited}".toString()
+    }
+    var least = "none"
+    var leastGiven = s.least
+    if leastGiven is not null {
+        least = $"{leastGiven}".toString()
+    }
+    return Ok(TextAnswer { text = $"q={s.q ?? "none"} tags={s.tag} page={s.page} color={s.color} wait={wait} mark={s.mark} least={least} small={s.small}".toString() })
+}
+
+async Result<NoContent, HttpError> deleteOrder(OrderKey key, read Shop shop, ref HttpContext ctx) {
+    _ = shop.calls.fetchAdd(1)
+    return Ok(NoContent {})
+}
+
+async Result<Created<Order>, HttpError> made(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    return Ok(Created { location = "/orders/12", value = Order { id = 12, shop = shop.name.clone(), withLines = false } })
+}
+
+async Result<Accepted<List<int>>, HttpError> later(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    return Ok(Accepted { location = "/jobs/3", value = List<int> { 1, 2 } })
+}
+
+async Result<BytesAnswer, HttpError> bytes(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    var data = List<byte>()
+    data.addAll("raw".asBytes())
+    return Ok(BytesAnswer { type = "application/x-raw", bytes = data })
+}
+
+struct Where : IDecodable {
+    string to
+}
+
+async Result<Redirect, HttpError> go(Where w, read Shop shop, ref HttpContext ctx) {
+    if w.to.startsWith("http") {
+        return Ok(Redirect { to = w.to.clone(), status = 307, away = true })
+    }
+    return Ok(Redirect { to = w.to.clone() })
+}
+
+async Result<Written, HttpError> written(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    try await ctx.response.respondAsync(200, "text/plain", "written by the endpoint".asBytes())
+    return Ok(Written {})
+}
+
+async Result<Status, HttpError> status(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    return Ok(Status { code = 202 })
+}
+
+struct Thing : IDecodable {
+    string name
+}
+
+async Result<TextAnswer, HttpError> thing(Thing t, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = $"{ctx.request.method()} thing {t.name}".toString() })
+}
+
+// A function that does not wait.
+Result<TextAnswer, HttpError> paged(Page p, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = $"size {p.size} name {p.name}".toString() })
+}
+
+async Result<TextAnswer, HttpError> calls(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = $"calls {shop.calls.load()}".toString() })
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop { name = "corner", calls = atomic 0 })
+    app.server.stopOnSignals = false
+    app.listenUnix("endpoints.sock")
+    app.listenUnix("endpoints2.sock", ListenOptions { protocols = HttpProtocols.Http2 })
+    app.routes.get("/orders/{id}", getOrder)
+    app.routes.delete("/orders/{ID}", deleteOrder)
+    app.routes.get("/search", search)
+    app.routes.get("/made", made)
+    app.routes.get("/later", later)
+    app.routes.get("/bytes", bytes)
+    app.routes.get("/go", go)
+    app.routes.get("/written", written)
+    app.routes.get("/status", status)
+    app.routes.map(List<string> { "PUT", "patch" }, "/things/{name}", thing)
+    app.routes.get("/paged", paged)
+    app.routes.get("/calls", calls)
+    return Ok(app)
+}
+
+struct Inner : IDecodable {
+    int x
+}
+
+struct Nested : IDecodable {
+    Inner inner
+}
+
+struct Mapped : IDecodable {
+    HashMap<string, int> counts
+}
+
+struct Lists : IDecodable {
+    List<List<int>> lists
+}
+
+struct Tags : IDecodable {
+    List<string> tags
+}
+
+async Result<TextAnswer, HttpError> nested(Nested n, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = "" })
+}
+
+async Result<TextAnswer, HttpError> mapped(Mapped m, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = "" })
+}
+
+async Result<TextAnswer, HttpError> lists(Lists l, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = "" })
+}
+
+async Result<TextAnswer, HttpError> tags(Tags t, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = "" })
+}
+
+async Result<TextAnswer, HttpError> whole(int n, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = "" })
+}
+
+async Result<TextAnswer, HttpError> nothing(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = "" })
+}
+
+// Structs the route and the query cannot give, and values of a template that are no fields.
+async Result<HttpApp<Shop>, AppError> mistaken(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop { name = "corner", calls = atomic 0 })
+    app.routes.get("/nested", nested)
+    app.routes.get("/mapped", mapped)
+    app.routes.get("/lists", lists)
+    app.routes.get("/tags/{tags}", tags)
+    app.routes.get("/whole", whole)
+    app.routes.get("/nothing/{id}", nothing)
+    app.routes.delete("/orders/{key}", deleteOrder)
+    app.routes.get("/bad/{", nothing)
+    return Ok(app)
+}
+
+// The connection, once the server listens at `path`.
+async Result<UnixStream, IoError> connect(read string path) {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync(path)
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// What a request is answered, written on one line: its head and its body. Every request names its
+// trace, so that the answer is the same in each run.
+async Result<string, IoError> ask(read string method, read string target) {
+    var conn = try await connect("endpoints.sock")
+    try await conn.writeBytesAsync($"{method} {target} HTTP/1.1\r\nhost: x\r\nconnection: close\r\naccept: application/json\r\ntraceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\r\n\r\n".toString().asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var n = await conn.readBytesAsync(ref buffer) ?? 0
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    var text = $"bytes {all}".toString()
+    if string.fromUtf8(all[..]) is Ok(utf8) {
+        text = utf8.clone()
+    }
+    var shown = ""
+    for line in text.split("\r\n") {
+        if !line.startsWith("date:") && !line.startsWith("connection:") && !line.isEmpty() {
+            shown = $"{shown}{line.replaceAll("\n", "\\n")} | ".toString()
+        }
+    }
+    return Ok(shown)
+}
+
+async Result<void, IoError> asking(CancellationSource stop) {
+    var requests = List<string> {
+        "GET /orders/7", "GET /orders/7?withLines=TRUE&ID=9", "GET /orders/0", "GET /orders/x",
+        "GET /orders/99999999999999999999", "GET /orders/1.5", "GET /orders/7?withLines=yes", "HEAD /orders/7",
+        "DELETE /orders/5", "DELETE /orders/five",
+        "GET /search", "GET /search?q=a%20b&tag=x&TAG=y&page=2&color=blue&wait=25s&mark=%C3%A9&least=0.5&small=7",
+        "GET /search?page=1&page=2", "GET /search?page=x&color=green2&wait=soon&mark=ab&least=many&small=256",
+        "GET /search?page=&q=", "GET /search?unknown=1",
+        "GET /made", "GET /later", "GET /bytes", "GET /go?to=/orders/1", "GET /go?to=//evil",
+        "GET /go?to=https://example.com/x", "GET /go?to=javascript:alert(1)", "GET /go", "GET /written",
+        "GET /status", "PUT /things/a%20b", "PATCH /things/c", "POST /things/d",
+        "GET /paged", "GET /paged?size=0&name=toolongname", "GET /paged?size=5&name=x", "GET /calls"
+    }
+    for request in requests {
+        var space = request.indexOf(" ") ?? 0
+        var method = request[..space]
+        var target = request[space + 1..]
+        print($"{request}: {try await ask(method, target)}".toString())
+    }
+    if await overHttp2() is Error(e) {
+        print($"HTTP/2: {e}".toString())
+    }
+    stop.cancel()
+    return Ok()
+}
+
+// What connects the client of HTTP/2 to the socket of its listener.
+struct ToSocket : IConnector {
+    public async Result<IStream*, IoError> connectAsync(read this, SocketAddress to, read Url origin, read CancellationToken token) {
+        return Ok(new (try await connect("endpoints2.sock")))
+    }
+}
+
+// The same application over HTTP/2 by prior knowledge.
+async Result<void, HttpClientError> overHttp2() {
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2, connector = new ToSocket {} })
+    for path in (List<string> { "/orders/8?withLines=true", "/orders/eight", "/made" }) {
+        var url = Url.parse($"http://127.0.0.1{path}".toString()) ?? panic("an address")
+        var request = HttpRequestMessage(HttpMethod.Get, url)
+        _ = request.headers.add("accept", "application/json")
+        var answer = try await api.sendAsync(request, CancellationToken.None)
+        var status = answer.status()
+        var body = try await answer.readAllTextAsync(CancellationToken.None)
+        var trace = body.indexOf("\"traceId\"")
+        if trace is not null {
+            body = body[..trace].clone()
+        }
+        print($"HTTP/2 GET {path}: {status}, {body}".toString())
+    }
+    return Ok()
+}
+
+// The error a run ended with.
+string outcome(Result<void, AppError> ran) {
+    if ran is Error(e) {
+        return $"{e}".toString()
+    }
+    return "ran"
+}
+
+async Result<void, AppError> main() {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(stop)
+    try await HttpApp.runAsync(start, "ENDPOINTS", List<string>(), token)
+    _ = await client
+    print("stopped")
+    print($"mistaken: {outcome(await HttpApp.runAsync(mistaken, "ENDPOINTS"))}".toString())
+    return Ok()
+}

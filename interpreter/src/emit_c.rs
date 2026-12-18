@@ -8604,6 +8604,10 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(fields, "    {ctype} {cname};");
             if hoisted.params.contains(cname) || hoisted.fixed.contains(cname) {
                 let _ = writeln!(locals, "    {ctype} {cname} = sg_f->{cname};");
+                // A parameter the body never reads, which GCC calls an unused variable.
+                if !mentions(&hoisted.text, cname) && !mentions(&hoisted.start, cname) {
+                    let _ = writeln!(locals, "    (void){cname};");
+                }
                 continue;
             }
             let _ = writeln!(defines, "#define {cname} (sg_f->{cname})");

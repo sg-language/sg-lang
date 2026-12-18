@@ -29,30 +29,82 @@ public struct RouterOptions {
     public bool redirectSlash = true
 }
 
-// The routes of an application, `app.routes` (choice 3726).
-public struct Routes {
+// The routes of an application of the state `S`, `app.routes` (choices 3726 and 3732): a route
+// whose endpoint is a function of one of the shapes, `get`, `post` and the others, is given the
+// state of the application with what it asks for.
+public struct Routes<S> where S : ISendable {
     public RouterOptions options = RouterOptions {}
-    List<HttpRoute> list = List<HttpRoute>()
-    // The tree of segments; the root first.
-    List<HttpRouteNode> nodes = List<HttpRouteNode>()
-    // The templates that do not read and the ties, which the start gives back.
-    List<string> mistakes = List<string>()
+    HttpRouteTable table = HttpRouteTable {}
+    shared S state
 
     // Adds a route (choice 3726): requests of `method` whose path `template` takes are answered by
     // `endpoint`. A method is found whatever the case of its letters, as ASP.NET Core finds it. A
     // template that does not read, and a route that ties with one added before, is an error of the
     // start: the route is not added, and `HttpApp.runAsync` names it before it listens.
     public void add(ref this, read string method, read string template, IEndpoint* endpoint) {
+        _ = this.table.add(method, template, endpoint)
+    }
+
+    // Adds a route of `GET` whose endpoint is a function (choices 3096 and 3732) of the shape
+    // `R f(T args, read S state, ref HttpContext ctx)`: `T`, a struct, is read from the route and
+    // the query, `state` is the state of the application, and `R` is `Result<A, HttpError>`, `A`
+    // the answer it writes, `JsonAnswer<Order>`. `T` and `A` are found from the function, which is
+    // async or not. A value of the route or the query that does not read is answered 400 before the
+    // function is called; a struct the route and the query cannot give, and a value of the template
+    // that is not a field of it, are errors of the start.
+    public void get<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer {
+        this.shaped("GET", template, endpoint)
+    }
+
+    // Adds a route of `DELETE`, as `get` does.
+    public void delete<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer {
+        this.shaped("DELETE", template, endpoint)
+    }
+
+    // Adds a route of each of `methods`, as `get` does: an endpoint of other methods, which reads a
+    // body itself from the context.
+    public void map<T, A>(ref this, read List<string> methods, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer {
+        for method in read methods {
+            this.shaped(method, template, endpoint)
+        }
+    }
+
+    void shaped<T, A>(ref this, read string method, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer {
+        var parts = List<HttpRoutePart>()
+        var values = List<string>()
+        if httpRouteParse(template, ref parts, ref values) is not null {
+            // `add` names what is wrong with the template.
+            _ = this.table.add(method, template, new HttpNotFound {})
+            return
+        }
+        match httpArgsPlan<T>(values) {
+            Ok(plan) => _ = this.table.add(method, template, new HttpShaped<T, S, A> { endpoint = endpoint, state = share this.state, plan = plan })
+            Error(wrong) => this.table.mistakes.add($"the route `{httpRouteMethod(method)} {template}`: {wrong}".toString())
+        }
+    }
+}
+
+// The routes as the pipeline reads them: the list, and the tree they are found by.
+struct HttpRouteTable {
+    List<HttpRoute> list = List<HttpRoute>()
+    // The tree of segments; the root first.
+    List<HttpRouteNode> nodes = List<HttpRouteNode>()
+    // The templates that do not read and the ties, which the start gives back.
+    List<string> mistakes = List<string>()
+
+    // Adds a route as `Routes.add` says, and gives its place in `list`; -1 when it is a mistake,
+    // kept in `mistakes`, and not added.
+    nint add(ref this, read string method, read string template, IEndpoint* endpoint) {
         var named = httpRouteMethod(method)
         var route = HttpRoute { method = named, template = template.clone(), endpoint = endpoint, parts = List<HttpRoutePart>(), names = List<string>() }
         if !httpToken(method) {
             this.mistakes.add($"the route `{method} {template}`: `{method}` is not a method, which is a token: `GET`, `PROPFIND`".toString())
-            return
+            return -1
         }
         var wrong = httpRouteParse(template, ref route.parts, ref route.names)
         if wrong is not null {
             this.mistakes.add($"the route `{route.method} {template}`: {wrong}".toString())
-            return
+            return -1
         }
         for other in read this.list {
             if other.method == route.method && httpRoutesTie(other.parts, route.parts) {
@@ -61,7 +113,7 @@ public struct Routes {
                 } else {
                     this.mistakes.add($"the routes `{other.method} {other.template}` and `{route.method} {template}` both take some requests, `{httpRouteShared(other.parts, route.parts)}` among them, and neither is more specific than the other: a request would not know which to go to".toString())
                 }
-                return
+                return -1
             }
         }
         if this.nodes.isEmpty() {
@@ -105,11 +157,12 @@ public struct Routes {
             this.nodes[node].ends.add(index)
         }
         this.list.add(route)
+        return index
     }
 
     // Finds the route of the request, as the pipeline reaches the links of `use`: what `answerAsync`
     // does with it is kept in the request. With no routes, nothing.
-    void route(read this, ref HttpServerRequest request) {
+    void route(read this, ref HttpServerRequest request, read RouterOptions options) {
         request.routed = HttpNotRouted
         request.routeMarks.clear()
         request.routeBytes.clear()
@@ -151,7 +204,7 @@ public struct Routes {
             request.routed = httpSameName(method, "options".asBytes()) ? HttpRoutedOptions : HttpRoutedMethod
             return
         }
-        if this.options.redirectSlash && path.length() > 1 {
+        if options.redirectSlash && path.length() > 1 {
             var other = httpRouteOtherSlash(path)
             var marks = List<nint>()
             var target = this.find(other[..], 0, 1, method, ref marks)
