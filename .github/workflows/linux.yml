@@ -185,13 +185,14 @@ jobs:
           fi
   # The tests in parts, each on a machine of its own, at once (choice 3756), from the file the job
   # `build` made: the golden tests (`tests/golden.rs`, the tests `compiled` and `golden`), the
-  # programs of which `GOLDEN_SHARD` shares out among four parts, the two tests side by side in
-  # each, their programs sharing the machine's threads (`Slot`); and every other test, of every
-  # file of `tests` and of the library, in three groups of about the same time: `cli.rs` with the
-  # lighter tests of the language server, the five tests over every file of its examples, which
-  # run one at a time (`.config/nextest.toml`), and the rest, whatever the other two do not name.
-  # Together on one machine the tests took 55 to 97 minutes; the golden tests, on a machine of
-  # their own, 40 to 63.
+  # programs of which `GOLDEN_SHARD` shares out among four parts, the longest first, one test after
+  # the other in each (their programs already keep the machine's threads busy); and every other
+  # test, of every file of `tests` and of the library, in four groups of about the same time:
+  # `cli.rs` with the lighter tests of the language server, two of the five tests over every file
+  # of its examples with the two shortest (`complete` with `index` and `inlay`), the other two
+  # (`signature`, `rename`), which run one at a time (`.config/nextest.toml`), and the rest,
+  # whatever the other three do not name. Together on one machine the tests took 55 to 97
+  # minutes; the golden tests, on a machine of their own, 40 to 63.
   test:
     needs: [changes, build]
     if: needs.changes.outputs.test == 'true'
@@ -200,7 +201,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [golden 1/4, golden 2/4, golden 3/4, golden 4/4, others cli, others every-file, others rest]
+        part: [golden 1/4, golden 2/4, golden 3/4, golden 4/4, others cli, others complete, others signature, others rest]
     defaults:
       run:
         working-directory: interpreter
@@ -208,7 +209,8 @@ jobs:
       PART: ${{ matrix.part }}
       GOLDEN: binary(golden) & (test(=compiled) | test(=golden))
       CLI: binary(cli) | binary(lsp) | binary(declared) | binary(semantic) | binary(fixes)
-      EVERY_FILE: binary(complete) | binary(signature) | binary(rename) | binary(index) | binary(inlay)
+      COMPLETE: binary(complete) | binary(index) | binary(inlay)
+      SIGNATURE: binary(signature) | binary(rename)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -249,17 +251,18 @@ jobs:
           path: ${{ runner.temp }}
       # The file is opened where the job `build` built it, `interpreter/target`: the tests hold the
       # paths of the build, as `env!("CARGO_BIN_EXE_sg")` does, from when they were compiled. The
-      # golden tests show what they printed when they end, passed or not (a program that took a
-      # minute, one that was killed); one that hangs is stopped by nextest at half an hour, and shown.
+      # golden tests show what they print as they run, as `cargo test` showed it (a program that
+      # takes a minute is named as it ends, and one that is killed), and run one after the other.
       - name: Tests
         run: |
           read -r _ share <<< "$PART"
           from=(--archive-file "$RUNNER_TEMP/tests.tar.zst" --workspace-remap . --extract-to . --extract-overwrite)
           case "$share" in
             cli) cargo nextest run "${from[@]}" -E "$CLI" ;;
-            every-file) cargo nextest run "${from[@]}" -E "$EVERY_FILE" ;;
-            rest) cargo nextest run "${from[@]}" -E "not ($GOLDEN) & not ($CLI) & not ($EVERY_FILE)" ;;
-            *) GOLDEN_SHARD=$share cargo nextest run "${from[@]}" --success-output final -E "$GOLDEN" ;;
+            complete) cargo nextest run "${from[@]}" -E "$COMPLETE" ;;
+            signature) cargo nextest run "${from[@]}" -E "$SIGNATURE" ;;
+            rest) cargo nextest run "${from[@]}" -E "not ($GOLDEN) & not ($CLI) & not ($COMPLETE) & not ($SIGNATURE)" ;;
+            *) GOLDEN_SHARD=$share cargo nextest run "${from[@]}" --no-capture -E "$GOLDEN" ;;
           esac
       # A client whose local ports run out (choice 1751 i): the range narrowed to 100 ports after
       # the other tests, which it would starve, and the one test alone.

@@ -15,11 +15,13 @@ seven minutes; the longest tests are `compiled` and `golden`.
 
 On CI the tests are built once, by `cargo nextest archive`, and run in parts on several machines at once
 (`.github/workflows/linux.yml` and `windows.yml`). The programs of `compiled` and `golden` are shared out among
-the parts by `GOLDEN_SHARD=k/n`, which takes the k-th of every n in the order the test lists them
-(`GOLDEN_SHARD=2/4 cargo test --release --test golden` runs the second quarter on any machine), the two tests side
-by side in each part. Every other test runs in one of three groups of about the same time, named in the workflows:
-`cli.rs` with the lighter tests of the language server, the five tests over every file of its examples, and the
-rest, whatever the other two do not name. nextest runs each test in a process of its own, so what the tests of a
+the parts by `GOLDEN_SHARD=k/n`, which takes the k-th of every n in the order the test lists them, those of the
+server lane first (the folders `http`, `tls` and `app` of `tests/std`, the longest to build and run)
+(`GOLDEN_SHARD=2/4 cargo test --release --test golden` runs the second quarter on any machine), the two tests one
+after the other in each part. Every other test runs in one of the groups of about the same time named in the
+workflows: `cli.rs` with the lighter tests of the language server, the five tests over every file of its examples
+(on Linux in two groups, `complete` with `index` and `inlay`, and `signature` with `rename`), and the rest,
+whatever the others do not name. nextest runs each test in a process of its own, so what the tests of a
 file do once, as building `sg-test-tool` or the server and client of `depot`, is done once for a run among its
 processes, and what they do one at a time is held by a lock on a file (`tests/common/mod.rs`); the places of
 `golden.rs` that build or run a program, one for each thread of the machine, are locks on the files

@@ -61,9 +61,24 @@ fn note_now(line: &str) {
 /// A program of the tests that takes this long is named as it ends (see `in_parallel`).
 const SLOW_SECONDS: u64 = 60;
 
+/// Whether `path` is one of the programs that take the longest to build and run: those of the
+/// server lane, in the folders `http`, `tls` and `app` of the tests of `std`, built from about ten
+/// megabytes of C each (`LARGE_C`), many of them over a minute with the sanitizers on CI.
+fn takes_long(path: &Path) -> bool {
+    in_library(path) && path.parent().and_then(Path::file_name).is_some_and(|folder| ["http", "tls", "app"].iter().any(|long| folder == *long))
+}
+
+/// `files` with those that take long first, each kind in its own order (choice 3756): `this_shard`
+/// shares the long ones out evenly among the parts, and each part starts them first, so that the
+/// last programs of a part are short ones and its threads end about together.
+fn longest_first(mut files: Vec<PathBuf>) -> Vec<PathBuf> {
+    files.sort_by_key(|path| !takes_long(path));
+    files
+}
+
 /// The part of the programs of `golden` and `compiled` that this run takes, from
-/// `GOLDEN_SHARD=k/n` (choice 3756): the k-th of every n, in the order the test lists them, so
-/// that the programs of one kind, as those of HTTP, which take the longest, are shared out among
+/// `GOLDEN_SHARD=k/n` (choice 3756): the k-th of every n, in the order the test lists them, the
+/// longest first (`longest_first`), so that the programs of one kind are shared out evenly among
 /// the parts. CI runs the n parts on n machines at once; without it, all of them run.
 fn this_shard<T>(items: Vec<T>) -> Vec<T> {
     let Some(given) = std::env::var_os("GOLDEN_SHARD") else { return items };
@@ -1028,7 +1043,7 @@ fn golden() {
     }
     files.sort();
     files.extend(library_cases());
-    let files = this_shard(files);
+    let files = this_shard(longest_first(files));
     assert!(!files.is_empty());
     let mut memory = memory_file();
 
@@ -1170,7 +1185,7 @@ fn compiled() {
     programs.retain(|path| path.extension().is_some_and(|ext| ext == "sg") || path.join("main.sg").exists());
     files.extend(programs);
     let everything: Vec<std::ffi::OsString> = files.iter().filter_map(|path| path.file_name().map(std::ffi::OsStr::to_os_string)).collect();
-    let files = this_shard(files);
+    let files = this_shard(longest_first(files));
     let total = files.len();
 
     // `SG_NO_SANITIZERS=1` skips the second, slower build of every program.
