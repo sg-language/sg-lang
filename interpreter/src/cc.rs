@@ -317,6 +317,12 @@ pub fn apart(cc: &mut std::process::Command, code: &str) -> Result<bool, String>
         return Err(format!("the folder {} {why}", folder.display()));
     }
     let object = folder.join(format!("{key}.o"));
+    // The C beside the object, where a debugger finds the lines it names. Its time is when the
+    // object was last used, which `prune` reads: the object itself is left as it was made, since
+    // on macOS the linker writes its time into the map of the program's debugging information,
+    // and `dsymutil` leaves out an object whose time has moved since, with a warning, as another
+    // build that used it at the same time would move it.
+    let c_file = folder.join(format!("{key}.c"));
     // One build at a time makes the object of a key in this process; the tests build many
     // programs at once.
     let busy = {
@@ -324,16 +330,14 @@ pub fn apart(cc: &mut std::process::Command, code: &str) -> Result<bool, String>
         BUSY.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).entry(key.clone()).or_default().clone()
     };
     let _held = busy.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let used = std::fs::File::options().write(true).open(&object).and_then(|file| file.set_modified(std::time::SystemTime::now()));
-    if used.is_err() {
-        // The C beside the object, where a debugger finds the lines it names.
-        let c_file = folder.join(format!("{key}.c"));
+    let used = object.is_file() && std::fs::File::options().write(true).open(&c_file).and_then(|file| file.set_modified(std::time::SystemTime::now())).is_ok();
+    if !used {
         write_new(&c_file, source.as_bytes()).map_err(|error| format!("cannot write {}: {error}", c_file.display()))?;
         static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let made = folder.join(format!(".{key}.{}-{}.o", std::process::id(), COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         let output = std::process::Command::new(&compiler).args(&flags).arg("-c").arg("-o").arg(&made).arg(&c_file).stdin(std::process::Stdio::null()).output();
         let built = match output {
-            Ok(output) if output.status.success() => std::fs::rename(&made, &object).map_err(|error| format!("cannot write {}: {error}", object.display())),
+            Ok(output) if output.status.success() => place(&made, &object),
             Ok(output) => Err(format!("the C files of `std` could not be compiled apart: {}", String::from_utf8_lossy(&output.stderr).lines().take(12).collect::<Vec<_>>().join("\n"))),
             Err(error) => Err(format!("the C compiler could not be run: {error}")),
         };
@@ -381,13 +385,32 @@ fn identity(compiler: &std::ffi::OsStr) -> Result<String, String> {
     Ok(said)
 }
 
-/// The objects of the cache not used for `APART_KEPT`, and their C, removed.
+/// Puts an object made under another name at `object`, unless another build, of another process,
+/// put one there first: that one is left as it is, since the same C made it and a build may be
+/// linking it.
+fn place(made: &Path, object: &Path) -> Result<(), String> {
+    match std::fs::hard_link(made, object) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(made);
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let _ = std::fs::remove_file(made);
+            Ok(())
+        }
+        Err(_) => std::fs::rename(made, object).map_err(|error| format!("cannot write {}: {error}", object.display())),
+    }
+}
+
+/// The objects of the cache not used for `APART_KEPT`, by the time of the C beside each, and their
+/// C, removed.
 fn prune(folder: &Path) {
     let Ok(entries) = std::fs::read_dir(folder) else { return };
     let now = std::time::SystemTime::now();
     for entry in entries.flatten() {
-        let old = entry.metadata().and_then(|meta| meta.modified()).is_ok_and(|modified| now.duration_since(modified).is_ok_and(|age| age > APART_KEPT));
         let path = entry.path();
+        let used = std::fs::metadata(path.with_extension("c")).or_else(|_| entry.metadata()).and_then(|meta| meta.modified());
+        let old = used.is_ok_and(|modified| now.duration_since(modified).is_ok_and(|age| age > APART_KEPT));
         if old && path.extension().is_some_and(|extension| extension == "o") {
             let _ = std::fs::remove_file(path.with_extension("c"));
             let _ = std::fs::remove_file(&path);
