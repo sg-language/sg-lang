@@ -514,6 +514,14 @@ fn address_level(code: &str) -> &'static str {
 /// The bytes from which the C of a program is large (see `address_level`).
 const LARGE_C: usize = 3_000_000;
 
+/// The debugging information of a build under the address and undefined-behaviour sanitizers: the
+/// tables of lines alone. What they check is the same, and a report names each frame with its file
+/// and line as with `-g`, but GCC no longer tracks every local variable through the optimized code
+/// of the checks: the C of a program whose `main` is one long state machine of `async` took 78 s to
+/// compile, 29 so, and 40 programs of the tests together 111 s, 53 so. A debugger still shows the
+/// lines of such a build, not its variables; the tests of the debugger build their own.
+const SANITIZED_DEBUG: &str = "-g1";
+
 /// How long a compiled program, or one the interpreter runs in a process of its own, may run in
 /// the tests before it is taken for hung: far more than any needs under the sanitizers.
 const PROGRAM_SECONDS: u64 = 180;
@@ -1395,7 +1403,7 @@ fn compiled() {
         let checked_binary = program_at(&work, &format!("{stem}-san"));
         let checked_cc = sanitizers.then(|| {
             let mut cc = c_command();
-            cc.args(["-std=c11", address_level(&code), "-g", "-ffp-contract=off"]).args(sanitizer_flags(&work)).arg("-o").arg(&checked_binary).args(c_input(&c_file)).args(libraries_of(&code, &checked_binary)).args(system_libs(&work));
+            cc.args(["-std=c11", address_level(&code), SANITIZED_DEBUG, "-ffp-contract=off"]).args(sanitizer_flags(&work)).arg("-o").arg(&checked_binary).args(c_input(&c_file)).args(libraries_of(&code, &checked_binary)).args(system_libs(&work));
             ready(cc, &code)
         });
         // A program on several threads once more under the thread sanitizer, not optimized (see
@@ -2094,7 +2102,7 @@ fn compiled_without_the_instructions() {
         let label = format!("{stem}{}", if sanitized { "-san" } else { "" });
         let binary = program_at(&work, &label);
         let mut cc = c_command();
-        cc.args(["-std=c11", if sanitized { address_level(&code) } else { "-O1" }, "-g", "-ffp-contract=off", "-DSG_NO_HARDWARE"]);
+        cc.args(["-std=c11", if sanitized { address_level(&code) } else { "-O1" }, if sanitized { SANITIZED_DEBUG } else { "-g" }, "-ffp-contract=off", "-DSG_NO_HARDWARE"]);
         if sanitized {
             cc.args(sanitizer_flags(&work));
         } else {
@@ -2207,7 +2215,7 @@ fn compiled_tests() {
         let plain_flags: Vec<String> = ["-O1", "-g"].iter().map(|flag| flag.to_string()).chain(warnings(&stem)).collect();
         let mut builds = vec![(&plain, plain_flags)];
         if sanitizers {
-            builds.push((&checked, [address_level(&code), "-g"].iter().map(|flag| flag.to_string()).chain(sanitizer_flags(&work)).collect()));
+            builds.push((&checked, [address_level(&code), SANITIZED_DEBUG].iter().map(|flag| flag.to_string()).chain(sanitizer_flags(&work)).collect()));
         }
         let mut rejected = false;
         for (binary, flags) in &builds {
