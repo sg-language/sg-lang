@@ -68,13 +68,40 @@ jobs:
           echo "compared with: ${base:-nothing}; the tests run: $test"
           echo "test=$test" >> "$GITHUB_OUTPUT"
           echo "base=$base" >> "$GITHUB_OUTPUT"
+  # The golden tests (`tests/golden.rs`) on a machine of their own, beside the job `test` that runs
+  # the others: together they took 55 to 97 minutes on one, the golden tests 40 to 63 of them.
+  golden:
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        working-directory: interpreter
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # zlib, SQLite and curl are the libraries of the examples and tests.
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zlib1g-dev libsqlite3-dev libcurl4-openssl-dev
+          cargo --version
+          cc --version
+      - name: Machine
+        run: |
+          nproc
+          free -m
+          cat /proc/sys/vm/overcommit_memory /proc/sys/vm/overcommit_ratio
+          grep -i commit /proc/meminfo
+          ulimit -a
+      - name: Golden tests
+        run: cargo test --release --test golden
   test:
     needs: changes
     if: needs.changes.outputs.test == 'true'
     runs-on: ubuntu-latest
-    # The whole run takes 60 to 90 minutes, the golden tests 40 to 62 of them, as the machine
-    # GitHub gives is slower or faster; 60 and then 90 cancelled runs that had failed nothing.
-    # 120, as on Windows, until the run is split or made shorter.
     timeout-minutes: 120
     defaults:
       run:
@@ -103,8 +130,20 @@ jobs:
           cat /proc/sys/vm/overcommit_memory /proc/sys/vm/overcommit_ratio
           grep -i commit /proc/meminfo
           ulimit -a
+      # Every test but the golden ones, which the job `golden` runs: the files of `tests` are
+      # read here, so that a new one is not left out. Then the examples of the documentation.
       - name: Tests
-        run: cargo test --release
+        run: |
+          tests=()
+          for file in tests/*.rs; do
+            name=$(basename "$file" .rs)
+            if [ "$name" != golden ]; then
+              tests+=(--test "$name")
+            fi
+          done
+          echo "the tests: ${tests[*]}"
+          cargo test --release --lib --bins "${tests[@]}"
+          cargo test --release --doc
       # The files of the repository in the layout of `sg fmt` with its defaults (choice 2461): the
       # language's own, at the top of `std` and inside it, the trials, the examples and the benches, and their names
       # held to the naming rule (2475); and the file that holds the colours of the tree-sitter grammar, whose

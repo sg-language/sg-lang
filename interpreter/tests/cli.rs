@@ -3253,6 +3253,26 @@ fn depot_alone() -> MutexGuard<'static, ()> {
     DEPOT.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// The folder of SG's server and client of `depot`, built once for the trials that run them
+/// (`DEPOT_BUILT` of `check.py`): each of the seven runs of `check.py` built both again, near 10
+/// s of the 150 the trials take one after another.
+fn depot_built() -> PathBuf {
+    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let dir = work("depot_built");
+            let sources = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("trials").join("depot").join("sg");
+            for side in ["server", "client"] {
+                let out = dir.join(format!("sg-{side}{}", std::env::consts::EXE_SUFFIX));
+                let built = Command::new(env!("CARGO_BIN_EXE_sg")).arg("build").arg(sources.join(format!("{side}.sg"))).arg("--release").arg("-o").arg(&out).stdin(Stdio::null()).finished();
+                let (code, output, error) = ran(&built);
+                assert_eq!(code, 0, "the {side} of depot is not built:\n{output}{error}");
+            }
+            dir
+        })
+        .clone()
+}
+
 /// The trial of `depot` (choices 3444-3450), the SG half of it: `trials/depot/check.py` makes the
 /// requests of a scenario from a seed, sends them with the client in SG to the server in SG, and
 /// holds every answer, what the server counted and the files it keeps to its model: the short
@@ -3276,6 +3296,7 @@ fn the_trial_of_depot() {
             .args(args)
             .env("SG_COMPILER", env!("CARGO_BIN_EXE_sg"))
             .env("DEPOT_TARGET", &dir)
+            .env("DEPOT_BUILT", depot_built())
             .stdin(Stdio::null())
             .finished();
         let (code, output, error) = ran(&out);
@@ -3313,6 +3334,7 @@ fn the_depot_soaks_and_stops() {
             .args(args)
             .env("SG_COMPILER", env!("CARGO_BIN_EXE_sg"))
             .env("DEPOT_TARGET", &dir)
+            .env("DEPOT_BUILT", depot_built())
             .stdin(Stdio::null())
             .finished();
         let (code, output, error) = ran(&out);
@@ -3350,6 +3372,7 @@ fn the_depot_stands() {
         .args(["--attack", "--short", "--servers", "sg"])
         .env("SG_COMPILER", env!("CARGO_BIN_EXE_sg"))
         .env("DEPOT_TARGET", &dir)
+        .env("DEPOT_BUILT", depot_built())
         .stdin(Stdio::null())
         .finished();
     let (code, output, error) = ran(&out);
@@ -3392,6 +3415,7 @@ fn the_depot_clients_stand() {
             .args(args)
             .env("SG_COMPILER", env!("CARGO_BIN_EXE_sg"))
             .env("DEPOT_TARGET", &dir)
+            .env("DEPOT_BUILT", depot_built())
             .stdin(Stdio::null())
             .finished();
         let (code, output, error) = ran(&out);

@@ -386,7 +386,9 @@ fn what_is_offered_in_the_shapes_once_missed() {
 /// folder holds (choice 2645): the check behind a request has a hole where the name is written,
 /// and for the mistake of that hole it read every other file of the folder, to say which of them
 /// declares the name, a hint no request shows. With 2,000 files beside, the request takes no more
-/// than a few times what it takes alone (0.4 ms alone and 74 ms among them, before).
+/// than a few times what it takes alone and ten listings of the folder (0.4 ms alone and 74 ms
+/// among them, before). The listing is measured on the machine of the run, as the request is: a
+/// runner of CI took 3.6 times as long as a Mac alone, and near 6 times as long among the files.
 #[test]
 fn what_is_offered_costs_the_same_among_many_files() {
     sg::fetch::fetch_nothing();
@@ -402,21 +404,23 @@ fn what_is_offered_costs_the_same_among_many_files() {
             std::fs::write(dir.join(format!("other{each}.sg")), format!("int other{each}() {{\n    return {each}\n}}\n")).unwrap();
         }
         // The shortest of a few, so that a busy machine is not what is measured.
-        let mut shortest = std::time::Duration::MAX;
+        let (mut shortest, mut listed) = (std::time::Duration::MAX, std::time::Duration::MAX);
         for _ in 0..7 {
             let started = std::time::Instant::now();
             let found = sg::complete::offered(&path, false, HashMap::from([(path.clone(), text.to_string())]), &path, &path, at, &[]);
             shortest = shortest.min(started.elapsed());
             assert!(found.is_some_and(|(_, items)| items.iter().any(|item| item.label == "twice")), "`twice` is offered in {name}");
+            let started = std::time::Instant::now();
+            let names = std::fs::read_dir(&dir).unwrap().flatten().filter(|entry| entry.path().extension().is_some_and(|ext| ext == "sg")).count();
+            listed = listed.min(started.elapsed());
+            assert_eq!(names, beside + 1);
         }
         std::fs::remove_dir_all(&dir).unwrap();
-        shortest
+        (shortest, listed)
     };
-    let (alone, among) = (asked("alone", 0), asked("among", 2000));
-    // The folder is still listed once, for a folder named as a type, and Windows lists 2,000
-    // names in several milliseconds where the others take a fraction of one (14.7 ms on a
-    // runner of Windows on Arm, against 1.0 alone): the room beside is for the listing, far
-    // under what reading the files took.
-    let listing = std::time::Duration::from_millis(if cfg!(windows) { 50 } else { 5 });
-    assert!(among < alone * 5 + listing, "alone {alone:?}, among 2,000 files {among:?}");
+    let ((alone, _), (among, listing)) = (asked("alone", 0), asked("among", 2000));
+    // The folder is still listed once, for a folder named as a type: the room beside is for ten
+    // listings, far under what reading the files took.
+    eprintln!("alone {alone:?}, among 2,000 files {among:?}, a listing of them {listing:?}");
+    assert!(among < alone * 5 + listing * 10, "alone {alone:?}, among 2,000 files {among:?}, a listing of them {listing:?}");
 }

@@ -31,6 +31,9 @@ a line; `samples.tsv` in its folder has each round's. Unless `--no-sanitizers`,
 SG's server then serves a short scenario under the sanitizers. `--stop` sends SIGTERM to each server while 5,000
 requests to `/slow` are in flight, sent by SG's client with `--load` (choice 3470): each must be answered whole or
 refused, and the server must end with 0 within 25 s; `--short` sends 500.
+
+`DEPOT_BUILT` names a folder where SG's server and client are built already, `sg-server` and `sg-client`: they are
+run as they are, not built again (`cargo test` builds them once for its trials).
 """
 
 import argparse
@@ -56,6 +59,7 @@ ROOT = HERE.parent.parent
 # `cargo test` gives a folder of its own.
 TARGET = Path(os.environ["DEPOT_TARGET"]) if os.environ.get("DEPOT_TARGET") else ROOT / "trials" / "target" / "depot"
 SG = Path(os.environ["SG_COMPILER"]) if os.environ.get("SG_COMPILER") else ROOT / "interpreter" / "target" / "release" / "sg"
+BUILT = Path(os.environ["DEPOT_BUILT"]) if os.environ.get("DEPOT_BUILT") else None
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
 
@@ -675,8 +679,13 @@ def build(names):
     for name in names:
         if name == "sg":
             for side in ("server", "client"):
-                out = TARGET / f"sg-{side}{EXE}"
-                run([str(SG), "build", str(HERE / "sg" / f"{side}.sg"), "--release", "-o", str(out)])
+                if BUILT:
+                    out = BUILT / f"sg-{side}{EXE}"
+                    if not out.is_file():
+                        sys.exit(f"check.py: DEPOT_BUILT has no {out.name}")
+                else:
+                    out = TARGET / f"sg-{side}{EXE}"
+                    run([str(SG), "build", str(HERE / "sg" / f"{side}.sg"), "--release", "-o", str(out)])
                 programs[("sg", side)] = [str(out)]
         elif name == "sg-i":
             for side in ("server", "client"):

@@ -116,7 +116,8 @@ server or not in `/stats`. It holds the rest to the model and says how many ther
 
 `sg` is SG compiled with `--release`, `sg-i` interpreted. `--short` is four sessions of 60 requests and bodies of
 up to 3 MB; `--tiny` two sessions of 40 and bodies of up to 256 KB. `cargo test` (`the_trial_of_depot`) runs
-`--short` with SG's server and client compiled, and `--tiny` with each of them interpreted. Without either: 32
+`--short` with SG's server and client compiled, and `--tiny` with each of them interpreted; it builds the two
+once for all its trials and gives their folder to `check.py` in `DEPOT_BUILT`. Without either: 32
 sessions of 300 and bodies of up to 64 MB, and one of 1 GB sent and read back. Go and Rust are built by `check.py`
 with `go` and `cargo`, the Rust crates pinned in `rust/Cargo.lock`. The model takes the generator's bytes of a
 long run from a program of twenty lines in C that `check.py` writes and builds with the machine's C compiler,
