@@ -1231,9 +1231,11 @@ static int64_t sg_now(void) { return sg_monotonic(); }
 /* The time `cancelAfter` counts from (1786): on Linux the monotonic clock of the kernel's last
    tick and the length of a tick, read without the counter of the processor, which costs much in a
    virtual machine (a server that sets its source before each read and each send spent 3% of its
-   time there). It is never before `sg_now()`, so a source never cancels early, and at most a tick
-   (1 to 4 ms) late. Elsewhere `sg_now()`, and in the tests whose machine sleeps (`SG_TEST_SLEEPS`),
-   where only the clock of `sg_now()` stands still. */
+   time there). It is at most a tick (1 to 4 ms) late, and may be early (3731): a kernel without a
+   tick while idle, or a virtual machine whose tick comes late, moves that clock on later than a tick,
+   and in a virtual machine of Linux the sum was behind `sg_now()` in about a third of its reads, by
+   1.7 ms at most, so a source cancels as much early. Elsewhere `sg_now()`, and in the tests whose
+   machine sleeps (`SG_TEST_SLEEPS`), where only the clock of `sg_now()` stands still. */
 #if defined(__linux__) && !defined(SG_TEST_SLEEPS)
 #ifndef CLOCK_MONOTONIC_COARSE
 #define CLOCK_MONOTONIC_COARSE 6
