@@ -623,7 +623,81 @@ answered 400; with `away`, to an address of `http` or `https` of another site, `
 |---|---|
 | `NoContent {}` | 204 |
 | `Status { int code }` | `code`, from 200 to 399, and no body; another is a panic: an error is an `HttpError` |
-| `Written {}` | Nothing more: the endpoint wrote its answer itself through `ctx.response` |
+| `Written {}` | Nothing more: the endpoint wrote its answer itself through `ctx.response`, a [stream of events](#a-stream-of-events) among them |
+
+## `FileAnswer`
+
+`FileAnswer { string path, string type = "application/octet-stream", string name = "" }`: a file, or a range of it,
+sent as a server of files sends one, ASP.NET Core's `PhysicalFile` with the rules of its static files.
+
+```sg nocheck
+async Result<FileAnswer, HttpError> report(ReportKey key, read Shop shop, ref HttpContext ctx) {
+    return Ok(FileAnswer { path = shop.reportPath(key.year), type = "application/pdf", name = $"report-{key.year}.pdf".toString() })
+}
+```
+
+- `path` starts at the root of the system, `/srv/reports/2026.pdf` (`C:\reports\2026.pdf` on Windows); any other
+  path is a panic. A file that cannot be opened is the error of its opening, answered 500.
+- The answer has `last-modified` (the time of the file, to the second), `etag` (made from that time and the
+  length), `accept-ranges: bytes` and `x-content-type-options: nosniff`. `name`, when it is not empty, sends
+  `content-disposition: attachment` with `filename` in ASCII, each other character a `_`, and `filename*` in UTF-8.
+- The conditions of a request are answered in the order of RFC 9110: 412 when `if-match` holds none of the tags of
+  the file (compared strongly: a weak tag never passes), or, without `if-match`, when `if-unmodified-since` is
+  before the file; then 304 to a `GET` or a `HEAD` whose `if-none-match` holds its tag (compared weakly) or `*`,
+  or, without `if-none-match`, whose `if-modified-since` is not before the file. Another method whose
+  `if-none-match` holds the tag is answered 412. A date that does not read is passed over.
+- A `GET` with `range: bytes=...` gets one range, 206 with `content-range`: `bytes=0-99`, `bytes=100-` to the end,
+  `bytes=-500` the last 500, the end cut to the length. A range that starts past the end, or a last part of 0
+  bytes, is 416 with `content-range: bytes */length`. Several ranges, another unit, a range that does not read, an
+  empty file, and an `if-range` that no longer names the file (its tag, compared strongly, or its time) get the
+  whole file.
+- A `HEAD` reads none of the file. The bytes are copied in pieces of 64 KB.
+
+## `StreamAnswer`
+
+`StreamAnswer<R> { string type = "application/octet-stream", long? length = null, R reader } where R : IAsyncReader,
+ISendable`: 200 and what `reader` gives, copied out as it is read, with `content-length` when `length` is known and
+in chunks when it is not, as ASP.NET Core's `Results.Stream`. The client going ends the reading; a stream that ends
+before `length` cuts the answer. The reader comes back from the endpoint's task, so it is one that may go to
+another task: a file's `StreamReader`, a `MemoryReader`, a type of the program.
+
+```sg nocheck
+async Result<StreamAnswer<MemoryReader>, HttpError> orders(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    return Ok(StreamAnswer { type = "text/csv", reader = MemoryReader(shop.ordersCsv()) })
+}
+```
+
+## A stream of events
+
+`ctx.response.events()` lends the writer of a stream of events (`text/event-stream`), as .NET 10's
+`TypedResults.ServerSentEvents` writes one. The answer begins with the first event: 200,
+`cache-control: no-cache,no-store`, never compressed, and each event is sent as it is written. The endpoint goes
+on while its client stays and the server runs, and gives back `Written`; this one sends the price every second:
+
+```sg nocheck
+async Result<Written, HttpError> prices(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    var events = ctx.response.events()
+    while !ctx.stopping.isCancelled() {
+        try await events.sendJsonAsync("price", shop.price())
+        _ = await Task.delay(1000, ctx.stopping)
+    }
+    return Ok(Written {})
+}
+```
+
+Nothing is sent while there is no event, as in .NET: a client that a proxy cut off for being quiet connects again,
+as a browser's `EventSource` does by itself. A client that has gone makes the next event an error of the
+connection, and the stream ends there; an endpoint that waits on `ctx.stopping` ends as the server stops, its
+last chunk sent. `events()` once the answer has begun is a panic.
+
+## `HttpEvents`
+
+| Signature | What it does |
+|---|---|
+| `async Result<void, JsonError> sendJsonAsync<T>(ref this, read string type, read T value, read string id = "") where T : IEncodable` | One event of `value` as JSON: `event: price` unless `type` is empty, `data: {"amount":12}`, and `id: 7` when `id` is not empty. An error of the connection is `JsonErrorKind.Write` |
+| `async Result<void, IoError> sendTextAsync(ref this, read string type, read string text, read string id = "")` | One event of `text`, a `data:` line for each of its lines, ended by `\n`, `\r` or `\r\n` |
+
+A `type` or an `id` that holds the end of a line or a zero byte is a panic: it would start another field.
 
 ## `HttpValueError`
 
@@ -832,7 +906,8 @@ The rest of the pipeline, lent to a link for the time of its call.
 What a link puts on the answer the rest of the pipeline writes: what ASP.NET Core does with `OnStarting`, a header
 added as the answer begins, and with a body it wraps, a compression. One value for one request, owned by the
 answer while the link's `next` runs; what it keeps between parts are its fields, and it is let go of after
-`endAsync`.
+`endAsync`. An answer of 204 or 304, which has no body, is seen by `starting` and ended by `endAsync`, and what
+the filter writes of it is dropped, as is the body of an answer to `HEAD`.
 
 | Signature | What it does |
 |---|---|
@@ -2187,6 +2262,7 @@ A boundary has 1 to 70 of the characters RFC 2046 gives it, with no space at its
 | `async Result<void, IoError> respondAsync(ref this, int status, read string contentType, read byte[] body)` | Answers with a body of known length |
 | `beginAsync(ref this, int status, read string contentType, long? length = null)`, `writeAsync(ref this, read byte[] part)`, `endAsync(ref this)`, `flushAsync(ref this)` | An answer in parts, as `HttpConnection` writes one. Under the [filters](#ianswerfilter) of an application's links, each goes through them, and `respondAsync` is a begin, a part and an end |
 | `bool hasStarted(read this)` | Whether the answer has begun, so that its status and headers are set |
+| `HttpEvents events(ref this) from this` | The writer of a [stream of events](#a-stream-of-events), lent from the answer, which begins with its first event and is never compressed; a panic once the answer has begun |
 | `Result<void, HttpHeaderError> appendCookie(ref this, read string name, read string value, read CookieOptions options = CookieOptions {})` | A [cookie](#cookies) of the answer, a `set-cookie` of its own, as [`CookieOptions`](#cookieoptions) say; the value is escaped, so any text is taken. `InvalidCookie`, and nothing set, when the name is not a token or the path or the domain holds a `;` or a control |
 | `Result<void, HttpHeaderError> deleteCookie(ref this, read string name, read CookieOptions options = CookieOptions {})` | Takes a cookie away from the client: it is sent empty with a time in the past, and the path and the domain of `options`, which are those it was set with; a `set-cookie` this answer already had for it is taken out |
 | `Result<void, HttpHeaderError> redirect(ref this, read string path, int status = 302)` | [Sends the client](#redirects) to a path of this site: `location` is set, and the answer goes when the application returns. `InvalidRedirect` for what is not one `/` that neither a `/` nor a `\` follows, or holds a control |

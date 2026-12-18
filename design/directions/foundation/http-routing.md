@@ -289,9 +289,10 @@ function in an endpoint and give it to `add`.
 
 ## What an endpoint gives
 
-11. **What an endpoint gives says the answer.** *Built on 18 December 2026 but `FileAnswer` (choice 3734), each
-    JSON written whole; written into the buffer of the connection as it goes waits for the measurements before
-    the preview.* `A` names `IAnswer`, an interface of `std` with one async method that writes it into the
+11. **What an endpoint gives says the answer.** *Built on 18 December 2026 (choice 3734), each JSON written
+    whole; written into the buffer of the connection as it goes waits for the measurements before the preview.
+    `FileAnswer` built the same day (choices 3744 and 3745), its bytes copied in pieces of 64 KB until the
+    server sends a file by the system.* `A` names `IAnswer`, an interface of `std` with one async method that writes it into the
     context, `writeAsync(ref this, ref HttpContext ctx)`; `std` has the answers a program gives most:
 
     | Answer | What is sent |
@@ -302,7 +303,7 @@ function in an endpoint and give it to `add`.
     | `NoContent` | 204 |
     | `TextAnswer` | 200 and a text, `text/plain; charset=utf-8` |
     | `BytesAnswer` | 200, a content type and bytes |
-    | `FileAnswer` | A file or a range of it, with its type, its length, `etag` and `last-modified`, sent by the system ([part 5, proposal 18](http-server.md#what-the-application-is-given)) |
+    | `FileAnswer` | A file or a range of it, with its type, its length, `etag` and `last-modified`, 304 and 412 to the conditions of a request in the order of RFC 9110, one range of a `GET` 206, to be sent by the system ([part 5, proposal 18](http-server.md#what-the-application-is-given)) |
     | `Redirect` | 301, 302, 303, 307 or 308 to a path of the site, `Redirect { to = path }`; another site only with `away = true`, `http` and `https` alone ([part 6, proposal 9](http-framework.md#the-context-of-a-request)) |
     | `Written` | Nothing more: the endpoint wrote its answer itself through `ctx.response` |
 
@@ -311,24 +312,30 @@ function in an endpoint and give it to `add`.
     that names `IAnswer` writes itself, a union of two kinds of success among them.
 
 17. **Answers of a status, of a stream and of events.** *Choice 3594; `Status` built on 18 December 2026 (choice
-    3734).* `Status { code = 202 }` is a success with that status and no body, from 200 to 399. `StreamAnswer { type, length, reader }` copies a reader (an `IAsyncReader`) out as it is read, its
-    length when it is known, `chunked` when not. A stream of events is written through the context:
+    3734), the stream and the events the same day (choices 3746 to 3749).* `Status { code = 202 }` is a success
+    with that status and no body, from 200 to 399. `StreamAnswer<R> { type, length, reader }` copies a reader
+    that may go to another task (`where R : IAsyncReader, ISendable`) out as it is read, its length when it is
+    known, `chunked` when not. A stream of events is written through the context, with the writer
+    `ctx.response.events()` lends:
 
     ```sg
     async Result<Written, HttpError> prices(NoArgs args, read Shop shop, ref HttpContext ctx) {
-        var events = try await ctx.response.beginEventsAsync()
-        while !ctx.aborted.isCancelled() && !ctx.stopping.isCancelled() {
-            var price = try await shop.prices.nextAsync(ctx.aborted)
-            try await events.sendAsync("price", price)      // event: price, data: the JSON of price
+        var events = ctx.response.events()
+        while !ctx.stopping.isCancelled() {
+            try await events.sendJsonAsync("price", shop.price())    // event: price, data: its JSON
+            _ = await Task.delay(1000, ctx.stopping)
         }
         return Ok(Written {})
     }
     ```
 
-    `text/event-stream`, each event sent as it is written, a comment every 15 s while nothing is sent so that a
-    proxy keeps the connection, and an end when the client goes or the server stops (part 6, proposal 12), as
-    .NET 10's `TypedResults.ServerSentEvents`. A route of events says it has no timeout
-    ([part 8, proposal 14](http-middleware.md#limits)).
+    `text/event-stream` and `cache-control: no-cache,no-store`, never compressed, the answer begun with the first
+    event and each event sent as it is written; `sendTextAsync` sends a text, a `data:` line for each of its
+    lines. It ends when the client goes, at the next event, or when the server stops, for an endpoint that waits
+    on `ctx.stopping` (part 6, proposal 12), as .NET 10's `TypedResults.ServerSentEvents`. As there, nothing is
+    sent while there is no event: a client a proxy cut off for being quiet connects again, as `EventSource` does
+    by itself. A route of events says it has no timeout
+    ([part 8, proposal 14](http-middleware.md#limits)), once a route has one (slice 3).
 
 ## Groups and what a route says
 
@@ -558,10 +565,11 @@ function in an endpoint and give it to `add`.
    the answers of `std` with a status, a stream and events, the filters of an endpoint. *Its first part built on 18
    December 2026 (choices 3732 to 3735): `get`, `delete` and `map`, the struct of the route and the query, and the
    answers but the file, the stream and the events; its second on the same day (choices 3737 to 3739): the body by
-   its type (`post`, `put`, `patch`); then the file, the stream and the events, and the filters of an endpoint.*
+   its type (`post`, `put`, `patch`); its third on the same day (choices 3744 to 3749): the file, the stream and
+   the events; then the filters of an endpoint.*
 3. **Groups and what a route says:** groups of a prefix, of a host and of a listener, a state for each group,
-   their links and filters, the name of an endpoint, `Route`, `ctx.endpoint`; the page of the site on a program
-   of many endpoints.
+   their links and filters, the name of an endpoint, `Route`, `ctx.endpoint`, a route of events that has no
+   timeout; the page of the site on a program of many endpoints.
 4. **Links made from a route,** from the function.
 5. **Versions of an API.**
 6. **A description of the API,** with the description of a type, the doc comments, a document for each version and

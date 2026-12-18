@@ -1,0 +1,360 @@
+// The answer of a file to a `range` and to an `if-none-match` (choices 3744 and 3745), fuzzed
+// compiled: the first byte of the input is the length of a file, which holds byte `i % 251` at `i`;
+// the rest is lines, each the value of a `range` of `GET /f`, or, after a `#`, of an
+// `if-none-match`, asked on a connection in memory that `serveConnectionAsync` serves, whose route
+// gives a `FileAnswer` of the file. Answering never panics, and agrees with a reading of this file,
+// written apart from the server's: one range of bytes is 206 with its `content-range` and those
+// bytes; one past the end, or a last part of 0 bytes, 416 and `bytes */length`; any other value,
+// several ranges and an empty file, 200 and the whole file; a list of tags that holds the file's
+// own, weak or strong, or `*`, before a tag that does not read, 304, and 200 otherwise.
+
+extern {
+    void sgFuzzInput(raw byte target)
+}
+
+// The client's side of the connection: the requests, and an end when they end; what is written
+// is not kept.
+struct Given : IStream {
+    List<byte> input
+    nint at
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = buffer.length().min(this.input.length() - this.at)
+        buffer[0..count].copyFrom(this.input[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+}
+
+struct State {
+    string path
+}
+
+async Result<FileAnswer, HttpError> file(NoArgs args, read State state, ref HttpContext ctx) {
+    return Ok(FileAnswer { path = state.path.clone() })
+}
+
+// What an answer is to be.
+struct Expected {
+    int status
+    long start
+    long count
+    // Its `content-range`, none when empty.
+    string range
+}
+
+// The bytes `size` of a file answers `value` of a `range` with, read apart from the server: a
+// value of `bytes=` and ranges split at their commas, a range two numbers around a `-`, either left
+// out, each at most 18 digits.
+Expected rangeAnswer(read string value, long size) {
+    var whole = Expected { status = 200, start = 0, count = size, range = "" }
+    if size == 0 || value.length() < 6 || !value[..6].equalsIgnoreAsciiCase("bytes=") {
+        return whole
+    }
+    var ranges = List<string>()
+    for part in value[6..].split(",") {
+        var trimmed = withoutSpaces(part)
+        if !trimmed.isEmpty() {
+            ranges.add(trimmed)
+        }
+    }
+    if ranges.length() != 1 {
+        return whole
+    }
+    var dash = ranges[0].indexOf("-") ?? return whole
+    var firstText = ranges[0][..dash]
+    var lastText = ranges[0][dash + 1..]
+    if !digitsOnly(firstText) || !digitsOnly(lastText) || (firstText.isEmpty() && lastText.isEmpty()) {
+        return whole
+    }
+    if firstText.isEmpty() {
+        var suffix = long.parse(lastText) ?? panic("digits")
+        if suffix == 0 {
+            return Expected { status = 416, start = 0, count = 0, range = $"bytes */{size}".toString() }
+        }
+        var start = suffix >= size ? 0 : size - suffix
+        return Expected { status = 206, start = start, count = size - start, range = $"bytes {start}-{size - 1}/{size}".toString() }
+    }
+    var first = long.parse(firstText) ?? panic("digits")
+    long last = size - 1
+    if !lastText.isEmpty() {
+        last = long.parse(lastText) ?? panic("digits")
+        if last < first {
+            return whole
+        }
+    }
+    if first >= size {
+        return Expected { status = 416, start = 0, count = 0, range = $"bytes */{size}".toString() }
+    }
+    if last >= size {
+        last = size - 1
+    }
+    return Expected { status = 206, start = first, count = last - first + 1, range = $"bytes {first}-{last}/{size}".toString() }
+}
+
+// `text` without the spaces and tabs at its ends.
+string withoutSpaces(read string text) {
+    var bytes = text.asBytes()
+    nint from = 0
+    var to = bytes.length()
+    while from < to && (bytes[from] == ' ' || bytes[from] == '\t') {
+        from += 1
+    }
+    while to > from && (bytes[to - 1] == ' ' || bytes[to - 1] == '\t') {
+        to -= 1
+    }
+    return (string.fromUtf8(bytes[from..to]) ?? "").clone()
+}
+
+// Whether `text` is at most 18 digits.
+bool digitsOnly(read string text) {
+    if text.length() > 18 {
+        return false
+    }
+    for c in text.asBytes() {
+        if c < '0' || c > '9' {
+            return false
+        }
+    }
+    return true
+}
+
+// Whether the tags of `value`, read in turn until one does not read, hold `etag` by the weak
+// comparison, or are `*`.
+bool tagsHold(read string value, read string etag) {
+    var rest = value.asBytes()
+    var bare = etag.asBytes()
+    while true {
+        var skipped = 0
+        for c in rest {
+            if c != ' ' && c != '\t' && c != ',' {
+                break
+            }
+            skipped += 1
+        }
+        rest = rest[skipped..]
+        if rest.length() == 0 {
+            return false
+        }
+        if rest[0] == '*' {
+            return true
+        }
+        if rest.length() >= 2 && rest[0] == 'W' && rest[1] == '/' {
+            rest = rest[2..]
+        }
+        if rest.length() == 0 || rest[0] != '"' {
+            return false
+        }
+        nint close = -1
+        for i in 1..rest.length() {
+            if rest[i] == '"' {
+                close = i
+                break
+            }
+        }
+        if close < 0 {
+            return false
+        }
+        if rest[..close + 1] == bare {
+            return true
+        }
+        rest = rest[close + 1..]
+    }
+}
+
+// The filter that holds the answer to what is expected: its status, its length, its
+// `content-range`, and each byte of its body.
+struct Held : IAnswerFilter {
+    Expected expected
+    string asked
+    long at
+    bool started
+
+    public void starting(ref this, ref AnswerHead head) {
+        this.started = true
+        if head.status != this.expected.status {
+            panic($"{this.asked}: answered {head.status}, where {this.expected.status} was expected")
+        }
+        var length = head.length ?? panic($"{this.asked}: no length")
+        if length != this.expected.count {
+            panic($"{this.asked}: a length of {length}, where {this.expected.count} was expected")
+        }
+        var range = head.headers.get("content-range") ?? ""
+        if range != this.expected.range {
+            panic($"{this.asked}: the range `{range}`, where `{this.expected.range}` was expected")
+        }
+    }
+
+    public async Result<void, IoError> writeAsync(ref this, read byte[] part, ref IAnswerSink to) {
+        for b in part {
+            var wanted = (byte)((this.expected.start + this.at) % 251)
+            if b != wanted {
+                panic($"{this.asked}: byte {this.at} of the body is {b}, where {wanted} was expected")
+            }
+            this.at += 1
+        }
+        return await to.writeAsync(part)
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, ref IAnswerSink to) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> endAsync(ref this, ref IAnswerSink to) {
+        if !this.started || this.at != this.expected.count {
+            panic($"{this.asked}: a body of {this.at} bytes, where {this.expected.count} were expected")
+        }
+        return Ok()
+    }
+}
+
+// Each request, read by this file before the file answers it.
+struct Check : IMiddleware {
+    long size
+    string etag
+
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        var expected = Expected { status = 200, start = 0, count = this.size, range = "" }
+        var asked = ""
+        var range = ctx.request.header("range")
+        if range is not null {
+            asked = $"range: {string.fromUtf8(range) ?? "?"}".toString()
+            expected = rangeAnswer(string.fromUtf8(range) ?? "", this.size)
+        }
+        var tags = ctx.request.header("if-none-match")
+        if tags is not null {
+            asked = $"if-none-match: {string.fromUtf8(tags) ?? "?"}".toString()
+            if tagsHold(string.fromUtf8(tags) ?? "", this.etag) {
+                expected = Expected { status = 304, start = 0, count = 0, range = "" }
+            }
+        }
+        return await next.runWithAsync(ref ctx, new Held { expected = expected, asked = asked, at = 0, started = false })
+    }
+}
+
+int hex(byte c) {
+    if c >= '0' && c <= '9' {
+        return c - '0'
+    }
+    if c >= 'a' && c <= 'f' {
+        return c - 'a' + 10
+    }
+    return 0
+}
+
+async Result<HttpApp<State>, AppError> start(ref AppHost host) {
+    var input = List<byte>()
+    var word = host.args[1].asBytes()
+    var at = 0
+    while at + 1 < word.length() {
+        input.add((byte)(hex(word[at]) * 16 + hex(word[at + 1])))
+        at += 2
+    }
+    long size = input[0]
+    var folder = try await Directory.createTempAsync()
+    var path = Path.join(folder, "f.bin")
+    var bytes = List<byte>()
+    for i in 0..size {
+        bytes.add((byte)(i % 251))
+    }
+    try await File.writeBytesAsync(path, bytes[..])
+    var info = try await File.infoAsync(path)
+    var seconds = info.modified.unixSeconds()
+    var etag = $"\"{seconds ^ size:x}\"".toString()
+    var requests = List<byte>()
+    var line = List<byte>()
+    input.add('\n')
+    for c in input[1..] {
+        if c != '\n' {
+            line.add(c)
+            continue
+        }
+        // A value the server reads: visible ASCII, spaces and tabs, none at either end, which the
+        // server takes away.
+        var good = true
+        for b in read line {
+            good = good && ((b >= 0x20 && b < 0x7F) || b == '\t')
+        }
+        var value = string.fromUtf8(line[..]) ?? ""
+        if good && value.length() > 0 && withoutSpaces(value).length() == value.length() {
+            if value.startsWith("#") {
+                requests.addAll($"GET /f HTTP/1.1\r\nhost: x\r\nif-none-match: {value[1..]}\r\n\r\n".toString().asBytes())
+            } else {
+                requests.addAll($"GET /f HTTP/1.1\r\nhost: x\r\nrange: {value}\r\n\r\n".toString().asBytes())
+            }
+        }
+        line.clear()
+    }
+    var app = HttpApp(host, new shared State { path = path.clone() })
+    app.use(new Check { size = size, etag = etag })
+    app.routes.get("/f", file)
+    var server = HttpServer(app, HttpServerOptions { connection = HttpOptions { headTimeout = 2000, idleTimeout = 2000 }, stopOnSignals = false })
+    await server.serveConnectionAsync(Given { input = requests, at = 0 })
+    try await Directory.deleteAllAsync(folder)
+    return Error(AppError.Text("served"))
+}
+
+export int sgFuzz(nint length) {
+    if length == 0 {
+        return 0
+    }
+    var bytes = List<byte>.repeat(0, length)
+    unsafe sgFuzzInput(bytes.pointer())
+    var word = List<byte>()
+    var digits = "0123456789abcdef".asBytes()
+    for b in bytes {
+        word.add(digits[(nint)(b >> 4)])
+        word.add(digits[(nint)(b & 15)])
+    }
+    var args = List<string> { "--", (string.fromUtf8(word[..]) ?? panic("hex")).clone() }
+    run(args).wait()
+    return 0
+}
+
+async void run(List<string> args) {
+    _ = await HttpApp.runAsync(start, "FUZZ", args)
+}

@@ -2,17 +2,19 @@
 /nested: HTTP/1.1 200 OK | content-type: text/plain | x-link: first | x-link: second | x-link: third | x-wrap: <> | x-wrap: [] | connection: close | content-length: 18 |  | [<shop /nested 6>] | 
 /unsized: HTTP/1.1 200 OK | content-type: text/plain | x-link: first | x-link: second | x-link: third | x-wrap: () | x-wrap: [] | connection: close | transfer-encoding: chunked |  | 1 | [ | 1 | ( | f | shop /unsized 9 | 1 | ) | 1 | ] | 0 |  |  | 
 /parts: HTTP/1.1 200 OK | content-type: text/plain | x-link: first | x-link: second | x-link: third | x-wrap: <> | x-wrap: [] | connection: close | transfer-encoding: chunked |  | 1 | [ | 1 | < | 4 | one, | 1 | | | 1 | | | 3 | two | 1 | > | 1 | ] | 0 |  |  | 
+/none: HTTP/1.1 204 No Content | x-link: first | x-link: second | x-link: third | x-wrap: [] | connection: close |  |  | 
 /unended: HTTP/1.1 200 OK | content-type: text/plain | x-link: first | x-link: second | x-link: third | x-wrap: [] | connection: close | content-length: 6 |  | [half] | 
 /blocked: HTTP/1.1 403 Forbidden | content-type: text/plain | x-link: first | x-link: second | x-link: third | connection: close | content-length: 20 |  | blocked by the gate\n | 
 /refused: HTTP/1.1 403 Forbidden | content-type: application/problem+json | x-link: first | x-link: second | x-link: third | connection: close | content-length: 153 |  | {"type":"about:blank","title":"Forbidden","status":403,"detail":"refused by the gate","instance":"/refused","traceId":"4bf92f3577b34da6a3ce929d0e0e4736"} | 
 /missing: HTTP/1.1 404 Not Found | content-type: application/problem+json | x-link: first | x-link: second | x-link: third | connection: close | content-length: 122 |  | {"type":"about:blank","title":"Not Found","status":404,"instance":"/missing","traceId":"4bf92f3577b34da6a3ce929d0e0e4736"} | 
 /late: HTTP/1.1 200 OK | content-type: text/plain | x-link: first | x-link: second | x-link: third | x-wrap: [] | connection: close | transfer-encoding: chunked |  | 1 | [ | 4 | half |  | 
 /failing: HTTP/1.1 200 OK | content-type: text/plain | x-link: first | x-link: second | x-link: third | connection: close | transfer-encoding: chunked |  | 4 | one, |  | 
-/: HTTP/1.1 200 OK | content-type: text/plain | x-link: first | x-link: second | x-link: third | x-wrap: [] | connection: close | content-length: 11 |  | [shop / 33] | 
-HTTP/2 /: 200, x-wrap [], [shop / 36]
-HTTP/2 /nested: 200, x-wrap <> [], [<shop /nested 39>]
-HTTP/2 /unsized: 200, x-wrap () [], [(shop /unsized 42)]
+/: HTTP/1.1 200 OK | content-type: text/plain | x-link: first | x-link: second | x-link: third | x-wrap: [] | connection: close | content-length: 11 |  | [shop / 36] | 
+HTTP/2 /: 200, x-wrap [], [shop / 39]
+HTTP/2 /nested: 200, x-wrap <> [], [<shop /nested 42>]
+HTTP/2 /unsized: 200, x-wrap () [], [(shop /unsized 45)]
 HTTP/2 /parts: 200, x-wrap <> [], [<one,||two>]
+HTTP/2 /none: 204, x-wrap [], 
 HTTP/2 /unended: 200, x-wrap [], [half]
 HTTP/2 /missing: 404, x-wrap, {"type":"about:blank","title":"Not Found","status":404,"instance":"/missing","traceId":"4bf92f3577b34da6a3ce929d0e0e4736"}
 stopped
