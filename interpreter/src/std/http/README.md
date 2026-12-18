@@ -34,7 +34,11 @@ The types are seen from every file of a program, with no `require` line and no `
   read kept for `runAsync` to name; a request's route found once, where the links of `useBeforeRouting` end, and
   answered after those of `use`, or 405, 204, 308 or 400 as the request asks; `RouterOptions`. The values of a
   route are kept in the request, which `routeValue` of `server.sg` reads. The filters `filter` gives (choices 3750
-  and 3751) are kept with the routes and handed to the endpoint of each.
+  and 3751) are kept with the routes and handed to the endpoint of each. The groups (choices 3764 to 3767):
+  `RouteGroup<S>`, lent from the routes by `group`, `host` and `listener`, adds routes whose templates start with
+  its prefix and whose endpoints are given its state; each route keeps its group, each group the chain of the groups
+  it is in, and their links run through `Next` of `app.sg` and their filters through `EndpointCall`, walking the
+  chain. A route of a host or a listener is looked at only by a request that sees it, once one has been added.
 - `endpoints.sg`: the endpoints of functions (choices 3732 to 3735 and 3737 to 3739), which `get`, `delete`, `map`,
   `post`, `put` and `patch` of `Routes<S>` add: `HttpShaped` reads the struct a function asks for from the route and
   the query with `HttpArgsDecoder`, awaits the function with the state and the context, and writes the `IAnswer` it

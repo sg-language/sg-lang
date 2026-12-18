@@ -22,6 +22,14 @@
 // fallback, 404 with none. A path with a segment `.` or `..` is answered 400 before any route is
 // looked at. The filters `filter` gives (choices 3750 and 3751) run around the endpoint of every
 // route, not around these answers.
+//
+// Routes come in groups (choices 3764 to 3767): `app.routes.group("/api/tenants", share shop.tenants)`
+// gives a `RouteGroup<Tenants>` whose routes start with the prefix and whose endpoints are given the
+// state of the group; `host` and `listener` give groups whose routes only a request to that host, or
+// through that listener, sees. A route a request does not see is as if it were not there, for 405,
+// 308 and the fallback too. Of routes of one template, the one of a listener is found first, then
+// the one of a host, then of `*.` and a name, the longer first, then of none. The links and filters
+// of a group run for its routes alone, after those of the application, the outer group's first.
 
 // How the routes are found (choice 3100).
 public struct RouterOptions {
@@ -43,14 +51,15 @@ public struct Routes<S> where S : ISendable {
     // template that does not read, and a route that ties with one added before, is an error of the
     // start: the route is not added, and `HttpApp.runAsync` names it before it listens.
     public void add(ref this, read string method, read string template, IEndpoint* endpoint) {
-        _ = this.table.add(method, template, new HttpPlainRouted { endpoint = endpoint })
+        _ = this.table.add(-1, method, template, new HttpPlainRouted { endpoint = endpoint })
     }
 
     // Adds a filter of the endpoints of every route, those added before it and after (proposal 16,
     // choices 3750 and 3751): it runs once what the endpoint asks for has been read and checked, and
     // calls the endpoint with `call.nextAsync`, or answers in its place. The first given runs first,
-    // outside those given after it, as ASP.NET Core's endpoint filters do; the fallback, and the
-    // answers 405, 308 and 204 to `OPTIONS` the routes give themselves, run none.
+    // outside those given after it and those of the groups, as ASP.NET Core's endpoint filters do;
+    // the fallback, and the answers 405, 308 and 204 to `OPTIONS` the routes give themselves, run
+    // none.
     public void filter(ref this, IEndpointFilter* filter) {
         this.table.filters.add(filter)
     }
@@ -63,19 +72,19 @@ public struct Routes<S> where S : ISendable {
     // function is called; a struct the route and the query cannot give, and a value of the template
     // that is not a field of it, are errors of the start.
     public void get<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer {
-        this.shaped("GET", template, endpoint)
+        this.table.shaped(-1, "GET", template, endpoint, share this.state)
     }
 
     // Adds a route of `DELETE`, as `get` does.
     public void delete<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer {
-        this.shaped("DELETE", template, endpoint)
+        this.table.shaped(-1, "DELETE", template, endpoint, share this.state)
     }
 
     // Adds a route of each of `methods`, as `get` does: an endpoint of other methods, which reads a
     // body itself from the context.
     public void map<T, A>(ref this, read List<string> methods, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer {
         for method in read methods {
-            this.shaped(method, template, endpoint)
+            this.table.shaped(-1, method, template, endpoint, share this.state)
         }
     }
 
@@ -88,63 +97,134 @@ public struct Routes<S> where S : ISendable {
     // with no body 400, JSON that does not read 400, a body past its limit 413, and values of the
     // body that are not taken 422, each placed by a pointer.
     public void post<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
-        this.bodied("POST", template, endpoint, "accept-post")
+        this.table.bodied(-1, "POST", template, endpoint, share this.state, "accept-post")
     }
 
     // Adds a route of `PUT`, as `post` does; its 415 names no header, since none says what `PUT`
     // takes.
     public void put<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
-        this.bodied("PUT", template, endpoint, "")
+        this.table.bodied(-1, "PUT", template, endpoint, share this.state, "")
     }
 
     // Adds a route of `PATCH`, as `post` does, its 415 with `accept-patch` (RFC 5789); a body of
     // JSON Merge Patch, `application/merge-patch+json`, is read as JSON.
     public void patch<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
-        this.bodied("PATCH", template, endpoint, "accept-patch")
+        this.table.bodied(-1, "PATCH", template, endpoint, share this.state, "accept-patch")
     }
 
-    void shaped<T, A>(ref this, read string method, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer {
-        var plan = this.argsPlan<T>(method, template)
-        if plan is not null {
-            _ = this.table.add(method, template, new HttpShaped<T, S, A> { endpoint = endpoint, state = share this.state, plan = plan })
+    // A group of routes whose templates start with `prefix` (proposal 12, choice 3764), its
+    // endpoints given `state` in place of the application's (proposal 19), lent from the routes for
+    // as long as it is used. A route the group adds is found as any other, by the prefix and its own
+    // template together: `""` for the prefix itself, `/` for the prefix and a slash. The prefix is
+    // `""` or starts with `/`, ends with none, and has no `{*name}`; one that does not read is an
+    // error of the start, and the group adds no route.
+    public RouteGroup<T> group<T>(ref this, read string prefix, shared T state) from this where T : ISendable {
+        var index = this.table.group(-1, prefix, "", "")
+        return RouteGroup<T> { table = ref this.table, index = index, state = state }
+    }
+
+    // A group whose routes are found only for a request to `host` (proposal 12, choice 3765), its
+    // port aside and the case of its letters ignored: `api.example.com`, or `*.example.com` for any
+    // name below `example.com` and not itself. A request to another host finds them no more than a
+    // path no route has.
+    public RouteGroup<T> host<T>(ref this, read string host, shared T state) from this where T : ISendable {
+        var index = this.table.group(-1, "", host, "")
+        return RouteGroup<T> { table = ref this.table, index = index, state = state }
+    }
+
+    // A group whose routes are found only for a request that came through the listener `name`, as
+    // `ListenOptions.name` names it (proposal 18, choice 3765): a port of the inner network, a Unix
+    // socket. A request through another listener finds them no more than a path no route has.
+    public RouteGroup<T> listener<T>(ref this, read string name, shared T state) from this where T : ISendable {
+        var index = this.table.group(-1, "", "", name)
+        return RouteGroup<T> { table = ref this.table, index = index, state = state }
+    }
+}
+
+// A group of routes (proposals 12, 18 and 19, choices 3764 to 3767): what `app.routes.group`,
+// `host` and `listener` give, lent from the routes. Its routes are added as those of `app.routes`
+// are, their templates after its prefix, and its endpoints of a function are given its state `S`.
+// Its links run after those of the application and before the filters, and its filters after
+// those of every route, a group's before those of a group inside it. A package adds its routes to a
+// group it is handed, `addRoutes(ref RouteGroup<Tenants> group)`, without knowing the program's
+// state.
+public struct RouteGroup<from routes, S> where S : ISendable {
+    ref HttpRouteTable table
+    nint index
+    shared S state
+
+    // Adds a link of the pipeline that runs for the routes of the group alone (choice 3766), once
+    // the links of the application's `use` have run and the route is found, before the filters of
+    // its endpoint: the first given runs first, outside those given after it and those of a group
+    // inside this one. The answers the routes give themselves, 405, 308 and 204 to `OPTIONS`, and
+    // the fallback, run none.
+    public void use(ref this, IMiddleware* link) {
+        this.table.groups[this.index].links.add(link)
+    }
+
+    // Adds a filter of the endpoints of the group's routes (choice 3767), those added before it and
+    // after, as `app.routes.filter` does: it runs inside the filters of every route and of the
+    // groups this one is in, the first given outermost.
+    public void filter(ref this, IEndpointFilter* filter) {
+        this.table.groups[this.index].filters.add(filter)
+    }
+
+    // Adds a route, as `app.routes.add` does, its template after the prefix of the group.
+    public void add(ref this, read string method, read string template, IEndpoint* endpoint) {
+        _ = this.table.add(this.index, method, template, new HttpPlainRouted { endpoint = endpoint })
+    }
+
+    // Adds a route of `GET`, as `app.routes.get` does, its endpoint given the state of the group.
+    public void get<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer {
+        this.table.shaped(this.index, "GET", template, endpoint, share this.state)
+    }
+
+    // Adds a route of `DELETE`, as `get` does.
+    public void delete<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer {
+        this.table.shaped(this.index, "DELETE", template, endpoint, share this.state)
+    }
+
+    // Adds a route of each of `methods`, as `get` does.
+    public void map<T, A>(ref this, read List<string> methods, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer {
+        for method in read methods {
+            this.table.shaped(this.index, method, template, endpoint, share this.state)
         }
     }
 
-    void bodied<T, B, A>(ref this, read string method, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read string accepts) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
-        var plan = this.argsPlan<T>(method, template)
-        if plan is null {
-            return
-        }
-        // A body a form cannot give, one that holds a struct or is none, is read from JSON alone.
-        var formTaken = false
-        var form = HttpArgsPlan { names = List<string>(), route = List<bool>(), list = List<bool>() }
-        match httpArgsPlan<B>(List<string>()) {
-            Ok(fields) => {
-                formTaken = true
-                form = fields
-            }
-            Error(_) => {}
-        }
-        _ = this.table.add(method, template, new HttpBodied<T, B, S, A> { endpoint = endpoint, state = share this.state, plan = plan, formTaken = formTaken, form = form, accepts = accepts.clone() })
+    // Adds a route of `POST`, as `app.routes.post` does, its endpoint given the state of the group.
+    public void post<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
+        this.table.bodied(this.index, "POST", template, endpoint, share this.state, "accept-post")
     }
 
-    // The plan of `T` for the route `method template`; `null` when the template does not read or
-    // `T` is not what the route and the query give, the mistake kept for the start.
-    HttpArgsPlan? argsPlan<T>(ref this, read string method, read string template) where T : IDecodable {
-        var parts = List<HttpRoutePart>()
-        var values = List<string>()
-        if httpRouteParse(template, ref parts, ref values) is not null {
-            // `add` names what is wrong with the template.
-            _ = this.table.add(method, template, new HttpPlainRouted { endpoint = new HttpNotFound {} })
-            return null
-        }
-        match httpArgsPlan<T>(values) {
-            Ok(plan) => return plan
-            Error(wrong) => {
-                this.table.mistakes.add($"the route `{httpRouteMethod(method)} {template}`: {wrong}".toString())
-                return null
-            }
-        }
+    // Adds a route of `PUT`, as `post` does.
+    public void put<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
+        this.table.bodied(this.index, "PUT", template, endpoint, share this.state, "")
+    }
+
+    // Adds a route of `PATCH`, as `post` does.
+    public void patch<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
+        this.table.bodied(this.index, "PATCH", template, endpoint, share this.state, "accept-patch")
+    }
+
+    // A group inside this one, as `app.routes.group` makes one: its prefix after this one's, its
+    // host and its listener this one's, its links and filters inside this one's.
+    public RouteGroup<T> group<T>(ref this, read string prefix, shared T state) from this where T : ISendable {
+        var index = this.table.group(this.index, prefix, "", "")
+        return RouteGroup<T> { table = ref this.table, index = index, state = state }
+    }
+
+    // A group inside this one whose routes are found only for a request to `host`, as
+    // `app.routes.host` makes one: the host replaces this one's.
+    public RouteGroup<T> host<T>(ref this, read string host, shared T state) from this where T : ISendable {
+        var index = this.table.group(this.index, "", host, "")
+        return RouteGroup<T> { table = ref this.table, index = index, state = state }
+    }
+
+    // A group inside this one whose routes are found only for a request through the listener
+    // `name`, as `app.routes.listener` makes one: the listener replaces this one's.
+    public RouteGroup<T> listener<T>(ref this, read string name, shared T state) from this where T : ISendable {
+        var index = this.table.group(this.index, "", "", name)
+        return RouteGroup<T> { table = ref this.table, index = index, state = state }
     }
 }
 
@@ -155,32 +235,113 @@ struct HttpRouteTable {
     List<HttpRouteNode> nodes = List<HttpRouteNode>()
     // The templates that do not read and the ties, which the start gives back.
     List<string> mistakes = List<string>()
-    // The filters of the endpoints, the first outermost.
+    // The filters of the endpoints of every route, the first outermost.
     List<IEndpointFilter*> filters = List<IEndpointFilter*>()
+    // The groups, each after those it is in.
+    List<HttpRouteGroup> groups = List<HttpRouteGroup>()
+    // Whether a route is found only for a host or a listener, which finding one then looks at.
+    bool placed = false
 
-    // Adds a route as `Routes.add` says, and gives its place in `list`; -1 when it is a mistake,
-    // kept in `mistakes`, and not added.
-    nint add(ref this, read string method, read string template, IHttpRouted* routed) {
-        var named = httpRouteMethod(method)
-        var route = HttpRoute { method = named, template = template.clone(), routed = routed, parts = List<HttpRoutePart>(), names = List<string>() }
-        if !httpToken(method) {
-            this.mistakes.add($"the route `{method} {template}`: `{method}` is not a method, which is a token: `GET`, `PROPFIND`".toString())
+    // Makes a group inside `parent`, -1 for none, as `Routes.group`, `host` and `listener` say, and
+    // gives its place in `groups`. One that does not read is kept, its mistake in `mistakes`, so that
+    // what is added to it is not added.
+    nint group(ref this, nint parent, read string prefix, read string host, read string listener) {
+        var made = HttpRouteGroup { prefix = prefix.clone(), host = "", listener = listener.clone(), chain = List<nint>(), links = List<IMiddleware*>(), filters = List<IEndpointFilter*>(), wrong = false }
+        if parent >= 0 {
+            var outer = read this.groups[parent]
+            made.prefix = $"{outer.prefix}{prefix}".toString()
+            made.host = outer.host.clone()
+            if listener.isEmpty() {
+                made.listener = outer.listener.clone()
+            }
+            made.chain.addAll(outer.chain[..])
+            made.wrong = outer.wrong
+        }
+        if !prefix.isEmpty() && !made.wrong {
+            var parts = List<HttpRoutePart>()
+            var names = List<string>()
+            string? wrong = null
+            if !prefix.startsWith("/") {
+                wrong = "a prefix is `\"\"` or starts with `/`: `/admin`"
+            } else {
+                wrong = httpRouteParse(made.prefix, ref parts, ref names)
+            }
+            if wrong is null && made.prefix.endsWith("/") {
+                wrong = "a prefix ends with no `/`, which the template of each route starts with: `/admin`"
+            }
+            if wrong is null && !parts.isEmpty() && parts[parts.length() - 1].kind == HttpRouteRest {
+                wrong = "a prefix has no `{*name}`, which takes the rest of the path"
+            }
+            if wrong is not null {
+                this.mistakes.add($"the group `{made.prefix}`: {wrong}".toString())
+                made.wrong = true
+            }
+        }
+        if !host.isEmpty() && !made.wrong {
+            var named = httpRouteHost(host)
+            if named is null {
+                this.mistakes.add($"the group of the host `{host}`: a host is a name, `api.example.com`, or `*.` before one for every name below it, `*.example.com`, with no port: a group of a listener takes the requests of a port".toString())
+                made.wrong = true
+            } else {
+                made.host = named
+            }
+        }
+        made.chain.add(this.groups.length())
+        this.groups.add(made)
+        return this.groups.length() - 1
+    }
+
+    // Adds a route as `Routes.add` says, in `group`, -1 for none, and gives its place in `list`; -1
+    // when it is a mistake, kept in `mistakes`, and not added, and when its group is one.
+    nint add(ref this, nint group, read string method, read string template, IHttpRouted* routed) {
+        var full = this.template(group, method, template)
+        if full is null {
             return -1
         }
-        var wrong = httpRouteParse(template, ref route.parts, ref route.names)
+        return this.addWhole(group, method, full, routed)
+    }
+
+    // Adds a route of `group` whose template is whole, the prefix of the group in it, as `add` does.
+    nint addWhole(ref this, nint group, read string method, read string full, IHttpRouted* routed) {
+        var named = httpRouteMethod(method)
+        var route = HttpRoute { method = named, template = full.clone(), routed = routed, parts = List<HttpRoutePart>(), names = List<string>(), group = group, host = "", listener = "" }
+        if group >= 0 {
+            route.host = this.groups[group].host.clone()
+            route.listener = this.groups[group].listener.clone()
+        }
+        if !httpToken(method) {
+            this.mistakes.add($"the route `{method} {route.template}`: `{method}` is not a method, which is a token: `GET`, `PROPFIND`".toString())
+            return -1
+        }
+        var wrong = httpRouteParse(route.template, ref route.parts, ref route.names)
         if wrong is not null {
-            this.mistakes.add($"the route `{route.method} {template}`: {wrong}".toString())
+            this.mistakes.add($"the route `{route.method} {route.template}`: {wrong}".toString())
             return -1
         }
         for other in read this.list {
-            if other.method == route.method && httpRoutesTie(other.parts, route.parts) {
-                if httpRouteWithin(other.parts, route.parts) {
-                    this.mistakes.add($"the routes `{other.method} {other.template}` and `{route.method} {template}` take the same requests: a request would not know which to go to".toString())
-                } else {
-                    this.mistakes.add($"the routes `{other.method} {other.template}` and `{route.method} {template}` both take some requests, `{httpRouteShared(other.parts, route.parts)}` among them, and neither is more specific than the other: a request would not know which to go to".toString())
-                }
-                return -1
+            if other.method != route.method || !httpRoutesTie(other.parts, route.parts) || !httpRouteWheresMeet(other, route) {
+                continue
             }
+            var same = httpRouteWithin(other.parts, route.parts)
+            if same {
+                // One template, its routes for a host or a listener: the more specific is found.
+                var over = httpRouteWhereCovers(other, route)
+                var under = httpRouteWhereCovers(route, other)
+                if over != under {
+                    continue
+                }
+                if over {
+                    this.mistakes.add($"the routes {httpRouteTitle(other)} and {httpRouteTitle(route)} take the same requests: a request would not know which to go to".toString())
+                } else {
+                    this.mistakes.add($"the routes {httpRouteTitle(other)} and {httpRouteTitle(route)} both take some requests, those {httpRouteWhereShared(other, route)}, and neither is more specific than the other: a request would not know which to go to".toString())
+                }
+            } else {
+                this.mistakes.add($"the routes {httpRouteTitle(other)} and {httpRouteTitle(route)} both take some requests, `{httpRouteShared(other.parts, route.parts)}` among them, and neither is more specific than the other: a request would not know which to go to".toString())
+            }
+            return -1
+        }
+        if !route.host.isEmpty() || !route.listener.isEmpty() {
+            this.placed = true
         }
         if this.nodes.isEmpty() {
             this.nodes.add(httpRouteNode(List<byte>()))
@@ -226,75 +387,170 @@ struct HttpRouteTable {
         return index
     }
 
+    // The template of a route of `group`: its prefix before `template`, which is `""` or starts
+    // with `/`. `null` when the group is a mistake, or `template` is not one of a group, the
+    // mistake kept.
+    string? template(ref this, nint group, read string method, read string template) {
+        if group < 0 {
+            return template.clone()
+        }
+        var outer = read this.groups[group]
+        if outer.wrong {
+            return null
+        }
+        if !template.isEmpty() && !template.startsWith("/") {
+            this.mistakes.add($"the route `{httpRouteMethod(method)} {template}` of the group `{outer.prefix}`: a template of a group is `\"\"`, for its prefix, or starts with `/`".toString())
+            return null
+        }
+        if template.isEmpty() && outer.prefix.isEmpty() {
+            this.mistakes.add($"the route `{httpRouteMethod(method)} \"\"` of a group of no prefix: a template starts with `/`".toString())
+            return null
+        }
+        return $"{outer.prefix}{template}".toString()
+    }
+
+    // Adds a route of an endpoint of a function without a body, given `state`, as `Routes.get` says.
+    void shaped<T, S, A>(ref this, nint group, read string method, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, shared S state) where T : IDecodable where S : ISendable where A : IAnswer {
+        var full = this.template(group, method, template)
+        if full is null {
+            return
+        }
+        var plan = this.argsPlan<T>(group, method, full)
+        if plan is not null {
+            _ = this.addWhole(group, method, full, new HttpShaped<T, S, A> { endpoint = endpoint, state = state, plan = plan })
+        }
+    }
+
+    // Adds a route of an endpoint of a function with a body, given `state`, as `Routes.post` says.
+    void bodied<T, B, S, A>(ref this, nint group, read string method, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint, shared S state, read string accepts) where T : IDecodable where B : IDecodable, ISendable where S : ISendable where A : IAnswer {
+        var full = this.template(group, method, template)
+        if full is null {
+            return
+        }
+        var plan = this.argsPlan<T>(group, method, full)
+        if plan is null {
+            return
+        }
+        // A body a form cannot give, one that holds a struct or is none, is read from JSON alone.
+        var formTaken = false
+        var form = HttpArgsPlan { names = List<string>(), route = List<bool>(), list = List<bool>() }
+        match httpArgsPlan<B>(List<string>()) {
+            Ok(fields) => {
+                formTaken = true
+                form = fields
+            }
+            Error(_) => {}
+        }
+        _ = this.addWhole(group, method, full, new HttpBodied<T, B, S, A> { endpoint = endpoint, state = state, plan = plan, formTaken = formTaken, form = form, accepts = accepts.clone() })
+    }
+
+    // The plan of `T` for the route `method full`; `null` when the template does not read or `T`
+    // is not what the route and the query give, the mistake kept for the start.
+    HttpArgsPlan? argsPlan<T>(ref this, nint group, read string method, read string full) where T : IDecodable {
+        var parts = List<HttpRoutePart>()
+        var values = List<string>()
+        if httpRouteParse(full, ref parts, ref values) is not null {
+            // `addWhole` names what is wrong with the template.
+            _ = this.addWhole(group, method, full, new HttpPlainRouted { endpoint = new HttpNotFound {} })
+            return null
+        }
+        match httpArgsPlan<T>(values) {
+            Ok(plan) => return plan
+            Error(wrong) => {
+                this.mistakes.add($"the route `{httpRouteMethod(method)} {full}`: {wrong}".toString())
+                return null
+            }
+        }
+    }
+
     // Finds the route of the request, as the pipeline reaches the links of `use`: what `answerAsync`
-    // does with it is kept in the request. With no routes, nothing.
-    void route(read this, ref HttpServerRequest request, read RouterOptions options) {
-        request.routed = HttpNotRouted
-        request.routeMarks.clear()
-        request.routeBytes.clear()
+    // does with it is kept in the request. With no routes, nothing. A route of a host or a listener
+    // other than the request's is not looked at (choice 3765).
+    void route(read this, ref HttpContext ctx, read RouterOptions options) {
+        ctx.request.routed = HttpNotRouted
+        ctx.request.routeMarks.clear()
+        ctx.request.routeBytes.clear()
         if this.list.isEmpty() {
             return
         }
-        var block = read request.reading.block
-        var path = block[request.pathStart..request.pathEnd]
+        var block = read ctx.request.reading.block
+        var path = block[ctx.request.pathStart..ctx.request.pathEnd]
         nint first = 0
         if path.length() > 0 {
             if path[0] != '/' {
                 return
             }
             first = 1
-        } else if request.reading.target() == "*" {
+        } else if ctx.request.reading.target() == "*" {
             return
         }
         if httpRouteDots(path, first) {
-            request.routed = HttpRoutedDots
+            ctx.request.routed = HttpRoutedDots
             return
         }
-        var method = block[request.reading.start..request.reading.marks[0]]
-        var found = this.find(path, 0, first, method, ref request.routeMarks)
+        var host = httpRouteHostOf(ctx.request.reading.host())
+        var listener = ctx.connection.listener()
+        var method = block[ctx.request.reading.start..ctx.request.reading.marks[0]]
+        var found = this.find(path, 0, first, method, host, listener, ref ctx.request.routeMarks)
         if found < 0 && httpSameName(method, "head".asBytes()) {
-            found = this.find(path, 0, first, "GET".asBytes(), ref request.routeMarks)
+            found = this.find(path, 0, first, "GET".asBytes(), host, listener, ref ctx.request.routeMarks)
         }
         if found >= 0 {
-            request.routed = found
-            for at in 0..request.routeMarks.length() {
-                request.routeMarks[at] += request.pathStart
+            ctx.request.routed = found
+            for at in 0..ctx.request.routeMarks.length() {
+                ctx.request.routeMarks[at] += ctx.request.pathStart
             }
             for name in read this.list[found].names {
-                request.routeBytes.addAll(name.asBytes())
-                request.routeBytes.add('/')
+                ctx.request.routeBytes.addAll(name.asBytes())
+                ctx.request.routeBytes.add('/')
             }
             return
         }
-        if this.takes(path, 0, first) {
-            request.routed = httpSameName(method, "options".asBytes()) ? HttpRoutedOptions : HttpRoutedMethod
+        if this.takes(path, 0, first, host, listener) {
+            ctx.request.routed = httpSameName(method, "options".asBytes()) ? HttpRoutedOptions : HttpRoutedMethod
             return
         }
         if options.redirectSlash && path.length() > 1 {
             var other = httpRouteOtherSlash(path)
             var marks = List<nint>()
-            var target = this.find(other[..], 0, 1, method, ref marks)
+            var target = this.find(other[..], 0, 1, method, host, listener, ref marks)
             if target < 0 && httpSameName(method, "head".asBytes()) {
-                target = this.find(other[..], 0, 1, "GET".asBytes(), ref marks)
+                target = this.find(other[..], 0, 1, "GET".asBytes(), host, listener, ref marks)
             }
             if target >= 0 {
-                request.routed = HttpRoutedSlash
+                ctx.request.routed = HttpRoutedSlash
             }
         }
     }
 
-    // Answers the request as `route` found it, once the links of `use` have run: by the endpoint of
-    // its route, or as the comment of this file says, else by `fallback`.
-    async Result<void, HttpError> answerAsync(read this, ref HttpContext ctx, read IEndpoint fallback) {
+    // Answers the request as `route` found it, once the links of `use` have run: by the links of
+    // the groups of its route from `level` on, the first group of its chain at 0, then its endpoint;
+    // or as the comment of this file says, else by `fallback`.
+    async Result<void, HttpError> answerAsync(read this, ref HttpContext ctx, read IEndpoint fallback, read RouterOptions options, nint level) {
         var routed = ctx.request.routed
         if routed >= 0 {
-            return await this.list[routed].routed.answerAsync(ref ctx, this.filters)
+            var group = this.list[routed].group
+            if group >= 0 {
+                var chain = read this.groups[group].chain
+                var next = level
+                while next < chain.length() {
+                    var links = read this.groups[chain[next]].links
+                    var link = links.get(0)
+                    if link is not null {
+                        var rest = Next { links = links, at = 1, endpoint = fallback, routes = this, options = options, routing = -1, level = next + 1 }
+                        return await link.invokeAsync(ref ctx, rest)
+                    }
+                    next += 1
+                }
+            }
+            return await this.list[routed].routed.answerAsync(ref ctx, this, routed)
         }
         if routed == HttpRoutedDots {
             return Error(HttpError.problem(400, httpReason(400), "A segment of the path is `.` or `..`."))
         }
         if routed == HttpRoutedMethod || routed == HttpRoutedOptions {
-            match ctx.response.headers.set("allow", this.allow(ctx.request)) {
+            var allowed = this.allow(ctx)
+            match ctx.response.headers.set("allow", allowed) {
                 Ok => {}
                 Error(e) => return Error(HttpError.Header(e))
             }
@@ -321,11 +577,52 @@ struct HttpRouteTable {
         return await fallback.handleAsync(ref ctx)
     }
 
+    // Whether the endpoint of `route` has a filter: one of every route, or of a group of its chain.
+    bool filtered(read this, nint route) {
+        if !this.filters.isEmpty() {
+            return true
+        }
+        var group = this.list[route].group
+        if group < 0 {
+            return false
+        }
+        for outer in read this.groups[group].chain {
+            if !this.groups[outer].filters.isEmpty() {
+                return true
+            }
+        }
+        return false
+    }
+
+    // The filter of the endpoint of `route` at `at` of `level`, or the first after it, `level` and
+    // `at` moved to its place: level 0 holds the filters of every route, level `k` those of the
+    // `k`-th group of the route's chain. `null` past the last.
+    read IEndpointFilter*? filterAt(read this, nint route, ref nint level, ref nint at) from this {
+        var group = this.list[route].group
+        while true {
+            if level == 0 {
+                if at < this.filters.length() {
+                    return this.filters.get(at)
+                }
+            } else {
+                if group < 0 || level > this.groups[group].chain.length() {
+                    return null
+                }
+                var filters = read this.groups[this.groups[group].chain[level - 1]].filters
+                if at < filters.length() {
+                    return filters.get(at)
+                }
+            }
+            level += 1
+            at = 0
+        }
+    }
+
     // The route of `method` that the path finds from the segment that starts at `at`, below `node`:
     // the most specific, so a word first, then `{name}`, then `{*name}`, going back when one finds
     // none further on. The places of its values are added to `marks`, two for each, from where the
     // path starts. -1 for none.
-    nint find(read this, read byte[] path, nint node, nint at, read byte[] method, ref List<nint> marks) {
+    nint find(read this, read byte[] path, nint node, nint at, read byte[] method, read byte[] host, read string listener, ref List<nint> marks) {
         var end = at
         while end < path.length() && path[end] != '/' {
             end += 1
@@ -334,7 +631,7 @@ struct HttpRouteTable {
         var here = read this.nodes[node]
         for child in read here.words {
             if httpRouteWord(path[at..end], this.nodes[child].word) {
-                var found = last ? this.ending(this.nodes[child].ends, method) : this.find(path, child, end + 1, method, ref marks)
+                var found = last ? this.ending(this.nodes[child].ends, method, host, listener) : this.find(path, child, end + 1, method, host, listener, ref marks)
                 if found >= 0 {
                     return found
                 }
@@ -345,14 +642,14 @@ struct HttpRouteTable {
         if here.value >= 0 && end > at {
             marks.add(at)
             marks.add(end)
-            var found = last ? this.ending(this.nodes[here.value].ends, method) : this.find(path, here.value, end + 1, method, ref marks)
+            var found = last ? this.ending(this.nodes[here.value].ends, method, host, listener) : this.find(path, here.value, end + 1, method, host, listener, ref marks)
             if found >= 0 {
                 return found
             }
             _ = marks.removeLast()
             _ = marks.removeLast()
         }
-        var rest = this.ending(here.rests, method)
+        var rest = this.ending(here.rests, method, host, listener)
         if rest >= 0 {
             marks.add(at)
             marks.add(path.length())
@@ -360,18 +657,40 @@ struct HttpRouteTable {
         return rest
     }
 
-    // The route of `method` among `routes`, -1 for none.
-    nint ending(read this, read List<nint> routes, read byte[] method) {
+    // The route of `method` among `routes` that the request's host and listener see, -1 for none:
+    // of those, the one of a listener before one of none, then the one of a host before one of
+    // `*.` and a name, the longer name first, before one of none (choice 3765). Each two the start
+    // let in are in that order.
+    nint ending(read this, read List<nint> routes, read byte[] method, read byte[] host, read string listener) {
+        nint best = -1
         for route in read routes {
-            if httpSameName(method, this.list[route].method.asBytes()) {
+            var it = read this.list[route]
+            if !httpSameName(method, it.method.asBytes()) {
+                continue
+            }
+            if !this.placed {
                 return route
             }
+            if httpRouteSeen(it, host, listener) && (best < 0 || httpRouteWhereCovers(it, this.list[best])) {
+                best = route
+            }
         }
-        return -1
+        return best
     }
 
-    // Whether a route of any method takes the path from the segment that starts at `at`.
-    bool takes(read this, read byte[] path, nint node, nint at) {
+    // Whether a route among `routes` that the request's host and listener see is there.
+    bool seen(read this, read List<nint> routes, read byte[] host, read string listener) {
+        for route in read routes {
+            if !this.placed || httpRouteSeen(this.list[route], host, listener) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // Whether a route of any method that the request sees takes the path from the segment that
+    // starts at `at`.
+    bool takes(read this, read byte[] path, nint node, nint at, read byte[] host, read string listener) {
         var end = at
         while end < path.length() && path[end] != '/' {
             end += 1
@@ -380,23 +699,23 @@ struct HttpRouteTable {
         var here = read this.nodes[node]
         for child in read here.words {
             if httpRouteWord(path[at..end], this.nodes[child].word) {
-                if last ? !this.nodes[child].ends.isEmpty() : this.takes(path, child, end + 1) {
+                if last ? this.seen(this.nodes[child].ends, host, listener) : this.takes(path, child, end + 1, host, listener) {
                     return true
                 }
                 break
             }
         }
         if here.value >= 0 && end > at {
-            if last ? !this.nodes[here.value].ends.isEmpty() : this.takes(path, here.value, end + 1) {
+            if last ? this.seen(this.nodes[here.value].ends, host, listener) : this.takes(path, here.value, end + 1, host, listener) {
                 return true
             }
         }
-        return !here.rests.isEmpty()
+        return this.seen(here.rests, host, listener)
     }
 
-    // The methods of every route that takes the path from the segment that starts at `at`, added
-    // to `methods` once each.
-    void methods(read this, read byte[] path, nint node, nint at, ref List<string> methods) {
+    // The methods of every route the request sees that takes the path from the segment that starts
+    // at `at`, added to `methods` once each.
+    void methods(read this, read byte[] path, nint node, nint at, read byte[] host, read string listener, ref List<string> methods) {
         var end = at
         while end < path.length() && path[end] != '/' {
             end += 1
@@ -406,38 +725,38 @@ struct HttpRouteTable {
         for child in read here.words {
             if httpRouteWord(path[at..end], this.nodes[child].word) {
                 if last {
-                    this.methodsOf(this.nodes[child].ends, ref methods)
+                    this.methodsOf(this.nodes[child].ends, host, listener, ref methods)
                 } else {
-                    this.methods(path, child, end + 1, ref methods)
+                    this.methods(path, child, end + 1, host, listener, ref methods)
                 }
                 break
             }
         }
         if here.value >= 0 && end > at {
             if last {
-                this.methodsOf(this.nodes[here.value].ends, ref methods)
+                this.methodsOf(this.nodes[here.value].ends, host, listener, ref methods)
             } else {
-                this.methods(path, here.value, end + 1, ref methods)
+                this.methods(path, here.value, end + 1, host, listener, ref methods)
             }
         }
-        this.methodsOf(here.rests, ref methods)
+        this.methodsOf(here.rests, host, listener, ref methods)
     }
 
-    void methodsOf(read this, read List<nint> routes, ref List<string> methods) {
+    void methodsOf(read this, read List<nint> routes, read byte[] host, read string listener, ref List<string> methods) {
         for route in read routes {
-            var method = read this.list[route].method
-            if !methods.contains(method) {
-                methods.add(method.clone())
+            var it = read this.list[route]
+            if (!this.placed || httpRouteSeen(it, host, listener)) && !methods.contains(it.method) {
+                methods.add(it.method.clone())
             }
         }
     }
 
-    // What `allow` says of the request's path (choice 3728): the methods of its routes, `HEAD` with
-    // `GET`, and `OPTIONS`, in the order of their letters.
-    string allow(read this, read HttpServerRequest request) {
-        var path = request.reading.block[request.pathStart..request.pathEnd]
+    // What `allow` says of the request's path (choice 3728): the methods of the routes it sees,
+    // `HEAD` with `GET`, and `OPTIONS`, in the order of their letters.
+    string allow(read this, read HttpContext ctx) {
+        var path = ctx.request.reading.block[ctx.request.pathStart..ctx.request.pathEnd]
         var methods = List<string>()
-        this.methods(path, 0, path.length() > 0 ? 1 : 0, ref methods)
+        this.methods(path, 0, path.length() > 0 ? 1 : 0, httpRouteHostOf(ctx.request.reading.host()), ctx.connection.listener(), ref methods)
         if methods.contains("GET") && !methods.contains("HEAD") {
             methods.add("HEAD")
         }
@@ -460,11 +779,37 @@ struct HttpRouteTable {
 struct HttpRoute {
     // In capitals: `GET`.
     string method
+    // Whole, the prefix of its group in it.
     string template
     IHttpRouted* routed
     List<HttpRoutePart> parts
     // The names of its values, in the order of the template.
     List<string> names
+    // Its group, -1 for none.
+    nint group
+    // The host it is found for, as its group keeps it; empty for any.
+    string host
+    // The listener it is found through; empty for any.
+    string listener
+}
+
+// A group of routes as `Routes.group`, `host` and `listener` make it.
+struct HttpRouteGroup {
+    // The prefix of its templates: those of the groups it is in, then its own.
+    string prefix
+    // The host its routes are found for, its own or, with none, that of the group it is in: in
+    // small letters, `*.` first for every name below one; empty for any.
+    string host
+    // The listener its routes are found through, its own or that of the group it is in; empty for
+    // any.
+    string listener
+    // The groups it is in and itself, the outermost first.
+    List<nint> chain
+    // Its links of the pipeline and the filters of its endpoints, the first given first.
+    List<IMiddleware*> links
+    List<IEndpointFilter*> filters
+    // Whether it, or a group it is in, does not read: its routes are not added.
+    bool wrong
 }
 
 // A segment of a template.
@@ -748,4 +1093,168 @@ string httpRouteShared(read List<HttpRoutePart> a, read List<HttpRoutePart> b) {
         i += 1
     }
     return httpText(path[..]).clone()
+}
+
+// The host of a request without its port: `[::1]` of `[::1]:8080`, `shop.example` of
+// `shop.example:8080`.
+read byte[] httpRouteHostOf(read byte[] host) from host {
+    if host.length() > 0 && host[0] == '[' {
+        for i in 0..host.length() {
+            if host[i] == ']' {
+                return host[..i + 1]
+            }
+        }
+        return host
+    }
+    for i in 0..host.length() {
+        if host[i] == ':' {
+            return host[..i]
+        }
+    }
+    return host
+}
+
+// The host of a group in small letters, `null` when it is not one (choice 3765): names of letters,
+// digits and `-` between dots, `*.` before them for every name below, or an address of IPv6
+// between `[` and `]`.
+string? httpRouteHost(read string host) {
+    var bytes = host.asBytes()
+    var small = List<byte>()
+    nint at = 0
+    if bytes.length() > 2 && bytes[0] == '[' && bytes[bytes.length() - 1] == ']' {
+        for i in 1..bytes.length() - 1 {
+            var c = bytes[i]
+            if c >= 'A' && c <= 'F' {
+                c += 32
+            }
+            if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || c == ':' || c == '.') {
+                return null
+            }
+        }
+        for c in bytes {
+            small.add(c >= 'A' && c <= 'F' ? c + 32 : c)
+        }
+        return httpText(small[..]).clone()
+    }
+    if bytes.length() > 2 && bytes[0] == '*' && bytes[1] == '.' {
+        small.addAll("*.".asBytes())
+        at = 2
+    }
+    var label = 0
+    for i in at..bytes.length() {
+        var c = bytes[i]
+        if c == '.' {
+            if label == 0 {
+                return null
+            }
+            label = 0
+        } else if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' {
+            label += 1
+        } else {
+            return null
+        }
+        small.add(c >= 'A' && c <= 'Z' ? c + 32 : c)
+    }
+    if label == 0 {
+        return null
+    }
+    return httpText(small[..]).clone()
+}
+
+// Whether the host `pattern` of a group, in small letters, takes `host`, of a request or of a
+// group: the same name whatever the case of its letters, or, for `*.example.com`, a name that ends
+// in `.example.com` before which there is more.
+bool httpRouteHostTakes(read string pattern, read byte[] host) {
+    var want = pattern.asBytes()
+    nint from = 0
+    if want.length() > 2 && want[0] == '*' && want[1] == '.' {
+        from = 1
+        if host.length() <= want.length() - 1 {
+            return false
+        }
+    } else if host.length() != want.length() {
+        return false
+    }
+    var shift = host.length() - want.length()
+    for i in from..want.length() {
+        var c = host[shift + i]
+        if c >= 'A' && c <= 'Z' {
+            c += 32
+        }
+        if c != want[i] {
+            return false
+        }
+    }
+    return true
+}
+
+// Whether a request to `host` through `listener` sees `route`.
+bool httpRouteSeen(read HttpRoute route, read byte[] host, read string listener) {
+    if !route.listener.isEmpty() && route.listener != listener {
+        return false
+    }
+    return route.host.isEmpty() || httpRouteHostTakes(route.host, host)
+}
+
+// Whether some request sees both: of the same listener or of one with none, and of hosts one of
+// which takes the other or with none.
+bool httpRouteWheresMeet(read HttpRoute a, read HttpRoute b) {
+    if !a.listener.isEmpty() && !b.listener.isEmpty() && a.listener != b.listener {
+        return false
+    }
+    if a.host.isEmpty() || b.host.isEmpty() {
+        return true
+    }
+    return httpRouteHostTakes(a.host, b.host.asBytes()) || httpRouteHostTakes(b.host, a.host.asBytes()) || a.host == b.host
+}
+
+// Whether what `a` says of where it is found is at least as specific as what `b` says, for two
+// that some request sees both: a listener over none, and a host over `*.` and a name, over a
+// shorter name after `*.`, over none.
+bool httpRouteWhereCovers(read HttpRoute a, read HttpRoute b) {
+    if a.listener.isEmpty() && !b.listener.isEmpty() {
+        return false
+    }
+    var x = httpRouteHostRank(a.host)
+    var y = httpRouteHostRank(b.host)
+    if x != y {
+        return x > y
+    }
+    return x != 1 || a.host.length() >= b.host.length()
+}
+
+// 2 for a host, 1 for `*.` and a name, 0 for none.
+int httpRouteHostRank(read string host) {
+    if host.isEmpty() {
+        return 0
+    }
+    return host.startsWith("*.") ? 1 : 2
+}
+
+// A route as an error of the start names it: its method and template, and its host and listener.
+string httpRouteTitle(read HttpRoute route) {
+    var title = $"`{route.method} {route.template}`".toString()
+    if !route.host.isEmpty() {
+        title = $"{title} of the host `{route.host}`".toString()
+    }
+    if !route.listener.isEmpty() {
+        title = $"{title} of the listener `{route.listener}`".toString()
+    }
+    return title
+}
+
+// The requests two routes of one template both take, for the error of a tie: through the listener
+// either names, to the host of the more specific.
+string httpRouteWhereShared(read HttpRoute a, read HttpRoute b) {
+    var listener = a.listener.isEmpty() ? b.listener.clone() : a.listener.clone()
+    var x = httpRouteHostRank(a.host)
+    var y = httpRouteHostRank(b.host)
+    var host = x > y || (x == y && a.host.length() >= b.host.length()) ? a.host.clone() : b.host.clone()
+    if listener.isEmpty() {
+        return $"to `{host}`".toString()
+    }
+    if host.isEmpty() {
+        return $"through `{listener}`".toString()
+    }
+    return $"through `{listener}` to `{host}`".toString()
 }
