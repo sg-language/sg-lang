@@ -1,0 +1,28 @@
+// A value that carries a borrow, built from what calls of built-in methods give: what owns all
+// it holds lends nothing of the receiver, so the method names `this` alone in `from`.
+struct Labelled<from list> {
+    ref List<int> list
+    string label
+    string loud
+    nint length
+    List<string> words
+    string? first
+}
+
+struct Holder {
+    List<int> list = List<int>()
+
+    Labelled labelled(ref this, read string label, read List<string> words) from this {
+        return Labelled { list = ref this.list, label = label.clone(), loud = label.toUpper(), length = label.length(), words = words.clone(), first = words.get(0)?.clone() }
+    }
+}
+
+void main() {
+    var holder = Holder {}
+    var words = List<string> { "pasha", "wildcat" }
+    var labelled = holder.labelled("orders", words)
+    labelled.list.add(7)
+    words.clear()
+    print($"{labelled.label} {labelled.loud} {labelled.length} {labelled.words.length()} {labelled.first ?? "none"}")
+    print(holder.list.length())
+}

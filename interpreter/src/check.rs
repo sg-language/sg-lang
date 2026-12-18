@@ -2058,6 +2058,20 @@ fn lends(ty: &Ty, names: &Names) -> bool {
     }
 }
 
+/// Whether a value of this type owns all it holds, and none of it can be a borrow: a number, a
+/// text, a struct or an enum that carries no borrow, and what holds only these. Narrower than
+/// not `lends`: a type it does not name is taken to be able to hold one.
+fn owns_all(ty: &Ty, names: &Names) -> bool {
+    match ty {
+        Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Bool | Ty::Char | Ty::Str | Ty::Void => true,
+        Ty::Struct(name) | Ty::Enum(name) => !names.carriers.contains_key(base_name(name)),
+        Ty::Nullable(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Array(inner, _) => owns_all(inner, names),
+        Ty::Result(a, b) | Ty::Map(a, b) => owns_all(a, names) && owns_all(b, names),
+        Ty::Tuple(items, _) => items.iter().all(|item| owns_all(item, names)),
+        _ => false,
+    }
+}
+
 /// The struct or enum behind borrows and pointers, if it carries a borrow: its name and the
 /// name of its source.
 fn carrier<'n>(ty: &Ty, names: &'n Names) -> Option<(&'n str, &'n str)> {
@@ -12549,6 +12563,9 @@ impl<'a> Checker<'a> {
                     // What `removeLast` and `removeAt` take out is no longer in the list: it
                     // borrows what the list borrowed (1732), and the list is free to change.
                     (None, Callee::Plain) if matches!(name.as_str(), "removeLast" | "removeAt") => self.lent_by(recv, true, mutable),
+                    // What owns all it holds and can hold no borrow (`text.clone()`,
+                    // `text.toUpper()`, `xs.length()`) lends nothing of its receiver.
+                    (None, Callee::Plain) if owns_all(&expr.ty, self.names) => Vec::new(),
                     (None, Callee::Plain) => self.lent_by(recv, false, mutable),
                     (None, _) => Vec::new(),
                 };

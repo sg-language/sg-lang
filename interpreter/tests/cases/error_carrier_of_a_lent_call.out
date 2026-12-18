@@ -1,0 +1,5 @@
+error: this returns a borrow that comes from `label`, and `from` names only `this`
+  --> error_carrier_of_a_lent_call.sg:10:16
+ 10 |         return Labelled { list = ref this.list, label = label.trim() }
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: `from this, label`
