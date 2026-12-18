@@ -1271,7 +1271,7 @@ fn std_makers(short: &str) -> &'static str {
         "NextHandler" => "nothing: the client gives one to each handler",
         "HttpServer" => "`HttpServer(app, HttpServerOptions {})`, then `server.listen(\":8080\")` and `await server.runAsync(token)`",
         "Routes" => "nothing: an application has its routes, `app.routes.get(\"/orders/{id}\", getOrder)`",
-        "HttpValueError" => "nothing: a route gives them, in an `HttpError.Values`, for the values of its route and query that do not read",
+        "HttpValueError" => "nothing: a route gives them, in an `HttpError.Values` for the values of its route and query that do not read, and in an `HttpError.Form` for those of a form",
         "HttpContext" | "HttpServerRequest" | "HttpServerResponse" | "HttpConnectionInfo" | "HttpServerCounters" => "nothing: the server gives a context to `handleAsync`, with its parts",
         "HttpBodyReader" => "`ctx.request.bodyReader()`, lent from the request",
         "TraceId" => "nothing: the server gives each request one, `ctx.traceId`",

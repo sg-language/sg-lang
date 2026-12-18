@@ -170,10 +170,11 @@ public interface IProblemShaper : ISendable {
 }
 
 // The error of an endpoint (choice 3640): an answer the program chose, a body that did not read,
-// values of the route or the query that did not read (choice 3733), or the connection, a file, a
-// limit, or a header, a cookie or a redirect the answer did not take (choice 3716). `try` turns a `JsonError`, an `IoError` and an `HttpHeaderError` into it. The union
-// is open: a variant comes with each part that gives one (a form, a query, a database), so a
-// `match` on it outside `std` ends with `_`.
+// values of the route or the query that did not read (choice 3733), values of a form that did not
+// read (choice 3739), or the connection, a file, a limit, or a header, a cookie or a redirect the
+// answer did not take (choice 3716). `try` turns a `JsonError`, an `IoError` and an
+// `HttpHeaderError` into it. The union is open: a variant comes with each part that gives one (a
+// form, a query, a database), so a `match` on it outside `std` ends with `_`.
 public open union HttpError : IFormattable {
     Problem(Problem problem)
     Json(JsonError error)
@@ -182,6 +183,9 @@ public open union HttpError : IFormattable {
     // The values of the route or the query that the struct of an endpoint does not take, each
     // with its parameter.
     Values(List<HttpValueError> errors)
+    // The values of a form that the body of an endpoint does not take, each with the name of its
+    // field.
+    Form(List<HttpValueError> errors)
 
     // An answer of `status` and nothing more: `HttpError.status(404)`. A panic for a status that
     // is not one of an error, from 400 to 599.
@@ -207,7 +211,7 @@ public open union HttpError : IFormattable {
             Json(e) => f.write($"{e}")
             Io(e) => f.write($"{e}")
             Header(e) => f.write($"{e}")
-            Values(errors) => {
+            Values(errors) or Form(errors) => {
                 if errors.isEmpty() {
                     f.write("values of the request that are not taken")
                 } else {
@@ -304,7 +308,8 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
 
     // Runs the pipeline, and answers the error a link or the endpoint gives back as a problem of RFC
     // 9457 (choices 3657 and 3670 to 3675): a `Problem` as it says; a body that is not JSON 400, one
-    // too long 413, and one whose values are not taken 422 with each error; an `Io`, or any other
+    // too long 413, and one whose values are not taken, of JSON or of a form, 422 with each error;
+    // values of the route or the query 400 with each error; an `Io`, or any other
     // error, 500, written in the log with the trace and, in `development`, said in its `detail`. An
     // error of a client that has gone, or of a connection a limit closed, is given to the server,
     // which answers nothing. Once an answer has begun, the connection is cut.
@@ -494,6 +499,11 @@ async Result<void, IoError> httpAnswerError(ref HttpContext ctx, HttpError error
             problem.type = HttpInvalidRequest
             failed = false
         }
+        Form(_) => {
+            problem = Problem.create(422, "The request has values that are not taken.", "The form does not read as the type the endpoint asks for.")
+            problem.type = HttpInvalidRequest
+            failed = false
+        }
         _ => {}
     }
     if failed {
@@ -569,13 +579,21 @@ async Result<void, IoError> httpAnswerError(ref HttpContext ctx, HttpError error
                 _ => {}
             }
         }
-        Values(errors) => {
+        Values(errors) or Form(errors) => {
+            // A value of the route or the query is placed by its parameter, one of a form by a
+            // pointer to its field, as one of JSON is (choice 3093).
+            var ofForm = error is Form(_)
             w.name("errors")
             w.beginArray()
             for one in errors {
                 w.beginObject()
-                w.name("parameter")
-                w.writeString(one.parameter)
+                if ofForm {
+                    w.name("pointer")
+                    w.writeString(httpPointer(one.parameter))
+                } else {
+                    w.name("parameter")
+                    w.writeString(one.parameter)
+                }
                 w.name("code")
                 if one.code == DecodeError.Failed {
                     w.writeString(one.check)
@@ -592,6 +610,12 @@ async Result<void, IoError> httpAnswerError(ref HttpContext ctx, HttpError error
     }
     w.endObject()
     return await ctx.response.respondAsync(problem.status, "application/problem+json", w.text().asBytes())
+}
+
+// The JSON Pointer (RFC 6901) of the field `name` of a form, `#/customer`: a name outside holds
+// nothing a pointer escapes (choice 3227).
+string httpPointer(read string name) {
+    return $"#/{name}".toString()
 }
 
 // The error of the connection an `HttpError` holds.

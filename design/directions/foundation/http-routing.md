@@ -191,7 +191,8 @@ function in an endpoint and give it to `add`.
    any kind or a list in a list, and a value of the template that is a list, are errors of the start too. The
    start learns the fields by reading the struct once from a decoder that gives nothing.
 
-8. **An endpoint of a method that sends a body takes it after the struct,** read by its type:
+8. **An endpoint of a method that sends a body takes it after the struct,** read by its type: *Built on 18
+   December 2026 (choices 3737 to 3739).*
 
    ```sg
    struct NewOrder : IDecodable, IValidatable {
@@ -215,9 +216,24 @@ function in an endpoint and give it to `add`.
    ([part 6, proposals 7 and 8](http-framework.md#the-context-of-a-request)): a type that borrows from the body
    cannot be given beside the context it borrows.
 
+   *As built (choices 3737 to 3739):* the struct of the route and the query is read first, and its errors are
+   answered 400 before the body is looked at. JSON is `application/json` or a type of `application` that ends in
+   `+json` (`application/merge-patch+json`), as ASP.NET Core reads them, read by `readJsonAsync`: 1 MiB at most,
+   values not taken 422 with their pointers. A form fills a struct the query could fill, its fields values of a
+   text and lists of them, its names found whatever the case of their letters, a field given twice that is no list
+   an error and a name no field has passed over; its values not taken are `HttpError.Form`, answered 422, each placed
+   by a pointer, `#/count`. `NewOrder` above, which holds a list of structs, is read from JSON alone, and a form sent
+   to it is answered 415: names of a field inside another (`lines[0].count`, ASP.NET Core's `[FromForm]`) wait. A
+   `charset` other than UTF-8, another type and none are answered 415 with `accept-post` or `accept-patch` (RFC 5789)
+   naming what the route takes, and a request with no body 400, as ASP.NET Core answers a body that is required; an
+   endpoint of a method that sends none is written with `map`. A form may come from a page of another site with no
+   preflight of CORS: the requests a browser marks as from another site are refused by [part 8, proposal
+   10](http-middleware.md), on by default where users sign in with cookies.
+
 9. **The shapes, each a method of its own name.** *Decided before the part started ([choice
    3096](../../decisions/2026-12-08.md#the-shapes-of-an-endpoint)); `get`, `delete` and `map` built on 18 December
-   2026 (choice 3732), `app.routes` a `Routes<S>` that holds the state.*
+   2026 (choice 3732), `app.routes` a `Routes<S>` that holds the state; `post`, `put` and `patch` the same day
+   (choice 3737).*
 
    | Method of the routes | The function | For |
    |---|---|---|
@@ -541,8 +557,8 @@ function in an endpoint and give it to `add`.
 2. **What an endpoint asks for and gives:** the shapes, the format of a route and a query, the body by its type,
    the answers of `std` with a status, a stream and events, the filters of an endpoint. *Its first part built on 18
    December 2026 (choices 3732 to 3735): `get`, `delete` and `map`, the struct of the route and the query, and the
-   answers but the file, the stream and the events; then the body by its type (`post`, `put`, `patch`), the file,
-   the stream and the events, and the filters of an endpoint.*
+   answers but the file, the stream and the events; its second on the same day (choices 3737 to 3739): the body by
+   its type (`post`, `put`, `patch`); then the file, the stream and the events, and the filters of an endpoint.*
 3. **Groups and what a route says:** groups of a prefix, of a host and of a listener, a state for each group,
    their links and filters, the name of an endpoint, `Route`, `ctx.endpoint`; the page of the site on a program
    of many endpoints.

@@ -290,8 +290,10 @@ server, which `TestServer` does not.
    3443](../../decisions/2026-12-13.md#the-forms-and-the-parts)).* The form is read in two steps, as the body is:
    `receiveFormAsync()`, then `form()`; `multipartReader()` as written. The limits are given to each call as
    `HttpFormOptions`, with `maxTextBytes`, 16 MB of all the text read, beside the table above; a limit is answered
-   413, a form that breaks the format 400, and either closes the connection. A form read into a struct waits for
-   part 7.
+   413, a form that breaks the format 400, and either closes the connection. A form is read into a struct as the
+   body of an endpoint of `post`, `put` or `patch` (part 7, [proposal 8](http-routing.md#what-an-endpoint-asks-for),
+   built on 18 December 2026, choices 3737 to 3739): a struct the query could fill, its values not taken answered
+   422, each placed by a pointer.
 
 9. **The answer:**
 
