@@ -8,7 +8,7 @@ the template, the case of a path and the slash at its end (proposals 1 to 3, cho
 an endpoint (proposal 9, choice 3096), a description of the API as the last slice (proposal 15, choices 3102 and
 3103), and what a query and a link may leave out (proposals 7 and 14, choice 3155). It sets out how a request finds
 its endpoint, what an endpoint asks for and gives, and the links made from a route, inside [the
-framework](http-framework.md) of part 6; middleware ready to use is part 8. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 16 to 22 on 16 December 2026 and changed 13 to 15 (choices 3587, 3592, 3594, 3596 and 3598 to 3603, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The first slice decided proposals 4 to 6 and how a route is added until the second (choices 3726 to 3729, [the record](../../decisions/2026-12-18.md#templates-and-the-tree)).*
+framework](http-framework.md) of part 6; middleware ready to use is part 8. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 16 to 22 on 16 December 2026 and changed 13 to 15 (choices 3587, 3592, 3594, 3596 and 3598 to 3603, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The first slice decided proposals 4 to 6 and how a route is added until the second (choices 3726 to 3729, [the record](../../decisions/2026-12-18.md#templates-and-the-tree)). The groups of the third slice decided proposals 12, 18, 19 and 22 (choices 3764 to 3767, [the record](../../decisions/2026-12-19.md#groups-of-routes)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [Templates](#templates) · [Finding the endpoint](#finding-the-endpoint) ·
@@ -345,21 +345,34 @@ function in an endpoint and give it to `add`.
 
 ## Groups and what a route says
 
-12. **A group is a prefix with links and settings of its own:**
+12. **A group is a prefix with links and settings of its own.** *Built on 19 December 2026 (choices 3764 to
+    3767).*
 
     ```sg
-    var admin = app.routes.group("/admin")
-    admin.use(RequireRole { role = "admin" })
+    var admin = app.routes.group("/admin", share shop)
+    admin.use(new RequireRole { role = "admin" })
     admin.get("/users", listUsers)
     admin.delete("/users/{id}", deleteUser)
 
-    var api = app.routes.host("api.example.com")
+    var api = app.routes.host("api.example.com", share shop)
     ```
 
-    Its routes are found like any other; its links run after those of the app and before its endpoints, in the
-    order a group inside a group is written, as `MapGroup` in ASP.NET Core and `Router::nest` in axum. A group of
-    a host matches the host of the request, its port aside; two groups give one tree. A link for one route is a
-    group of one.
+    A group is a `RouteGroup<S>`, lent from the routes for as long as it is used, and every group is given a state
+    (proposal 19), the program's own most often: the program gives its state a name, `var shop = new shared Shop
+    {...}`, and the application `share shop`. Its routes are found like any other, by the prefix and their own
+    template together: `""` for the prefix itself, `/` for it and a slash. A prefix is `""` or starts with `/`,
+    ends with none, and has no `{*name}`; it may have values, `/tenants/{tenant}`. Its links run after those of the
+    app, once the route is found, and before the filters of its endpoints, the outer group's first, as `MapGroup`
+    in ASP.NET Core and `Router::nest` in axum; its filters run after those of every route, the outer group's
+    first; the answers the routes give themselves (405, 308, 204 to `OPTIONS`) and the fallback run none of them.
+    A group inside a group adds its prefix after the other's and keeps its host and listener, unless it is one of
+    a host or a listener. A group of a host matches the host of the request, its port aside and the case of its
+    letters ignored, `*.example.com` every name below `example.com` and not itself; a route of a host is seen only
+    by a request to it, as a route that is not there by the others, for 405 and its `allow`, for 308 and for the
+    fallback; two groups give one tree. Of routes of one template, the one of a listener is found before one of
+    none, the one of a host before one of `*.` and a name, the longer name first, before one of none; two routes a
+    request could both find of which neither is more specific, by their templates or by where they are found, are
+    an error of the start. A link for one route is a group of one, `app.routes.group("", share shop)`.
 
 13. **What a route says of itself, for the links before it:**
 
@@ -384,16 +397,16 @@ function in an endpoint and give it to `add`.
     ([part 5, proposal 4](http-server.md#listeners-and-transports)): a port of the inner network, a Unix socket.
 
     ```sg
-    try server.listen("0.0.0.0:443", ...)                       // the internet
-    try server.listenUnix("/run/shop/admin.sock", "admin")      // the machine alone
-    var admin = app.routes.listener("admin")
-    admin.health("/health")
+    app.listen("0.0.0.0:443")                                                     // the internet
+    app.listenUnix("/run/shop/admin.sock", ListenOptions { name = "admin" })      // the machine alone
+    var admin = app.routes.listener("admin", share shop)
+    admin.get("/health", health)
     admin.post("/cache/clear", clearCache)
     ```
 
     A request through another listener does not find them: it is answered 404, as a path no route has, and not
     403, which would say they are there. ASP.NET Core's `RequireHost("*:8081")`, matched by the listener and not
-    by a port a proxy can rewrite.
+    by a port a proxy can rewrite. *Built on 19 December 2026 (choice 3765); `health` waits for part 8.*
 
 19. **A group has a state of its own.** *Choice 3600.* A group is given a `share` of a value the program holds
     `shared`, most often a field of its state, and the endpoints of the group are given it in place of the whole:
@@ -411,8 +424,9 @@ function in an endpoint and give it to `add`.
 
     A feature sees what it needs, as a controller sees what its constructor is given, and a package adds its routes
     to a group of a state of its own type without knowing the program's ([proposal 22](#groups-and-what-a-route-says)).
-    A group inside it keeps the state unless it is given another; a group given none keeps its parent's. axum's
-    `Router::with_state` for a part of the router.
+    Every group is given its state, a group inside another too: one name, `group(prefix, share state)`, and
+    `host` and `listener` take it the same way. axum's `Router::with_state` for a part of the router. *Built on 19
+    December 2026 (choice 3764).*
 
 20. **An endpoint is named by its module and its function.** *Choice 3598.* `tenants.getTenant`: the name of the
     module, from the root of the program, and of the function, as the record of the function holds it
@@ -436,8 +450,12 @@ function in an endpoint and give it to `add`.
     }
 
     // main.sg, in start
-    tenants.addRoutes(ref app.routes.group("/api/tenants", share shop.tenants))
+    var group = app.routes.group("/api/tenants", share shop.tenants)
+    tenants.addRoutes(ref group)
     ```
+
+    The group is kept in a variable: a value made by a call is lent `read` alone, never `ref`. *The function
+    that adds routes to a group it is handed built on 19 December 2026 (choice 3764).*
 
     A package gives its routes the same way, its group of a state of its own type (proposal 19). The site says this
     on a page of its own, a program of many endpoints, with the names (proposal 20), the links (proposal 14), and
@@ -575,9 +593,13 @@ function in an endpoint and give it to `add`.
    the events; its fourth on the same day (choices 3750 to 3754): the filters of an endpoint, `app.routes.filter`
    for every route, the filters of a group waiting for slice 3.*
 3. **Groups and what a route says:** groups of a prefix, of a host and of a listener, a state for each group,
-   their links and filters (a filter of one route as a group of one), `call.endpoint`, the name of an endpoint, `Route`, `ctx.endpoint`, a route of events that has no
-   timeout; the page of the site on a program of many endpoints.
-4. **Links made from a route,** from the function.
+   their links and filters (a filter of one route as a group of one), `call.endpoint`, the name of an endpoint
+   given in `Route`, `Route`, `ctx.endpoint`; the page of the site on a program of many endpoints. *Its groups
+   built on 19 December 2026 (choices 3764 to 3767); `Route`, `ctx.endpoint` and `call.endpoint` are its second
+   part. The timeout of a route, and a route of events that has none, wait for the timeouts of part 8, its
+   fourth slice ([limits](http-middleware.md#the-slices)).*
+4. **Links made from a route,** from the function, and the name an endpoint is given by its module and its
+   function (proposal 20), with the record of a function that tells two apart, one feature of the language.
 5. **Versions of an API.**
 6. **A description of the API,** with the description of a type, the doc comments, a document for each version and
    the transformers, the last slice of the part.

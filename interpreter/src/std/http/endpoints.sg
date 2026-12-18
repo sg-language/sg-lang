@@ -154,8 +154,12 @@ public interface IEndpointFilter : ISendable {
 // The call of the endpoint of a route, lent to a filter for the time of its call (choice 3753): what
 // the endpoint asks for, read from the request, and the filters after this one.
 public struct EndpointCall<from chain> {
-    read List<IEndpointFilter*> filters
-    // The filter `nextAsync` runs; past the last, the endpoint.
+    read HttpRouteTable table
+    // The route whose endpoint it calls.
+    nint route
+    // The filter `nextAsync` runs, `at` of `level`: level 0 holds the filters of every route, level
+    // `k` those of the `k`-th group of the route's chain (choice 3767); past the last, the endpoint.
+    nint level
     nint at
     read IHttpRouted routed
     // What the endpoint asks for: `args`, and `body` for one of a body.
@@ -167,10 +171,11 @@ public struct EndpointCall<from chain> {
     // so that `args` and `body` are `null` once it has been called, and a second call of it is a
     // panic; the filters after this one run again for a second call of a filter.
     public async Result<void, HttpError> nextAsync(ref this, ref HttpContext ctx) {
-        var filters = this.filters
+        var table = this.table
         var routed = this.routed
+        var level = this.level
         var at = this.at
-        var filter = filters.get(at)
+        var filter = table.filterAt(this.route, ref level, ref at)
         Result<void, HttpError> done = Ok()
         if filter is null {
             if this.called {
@@ -179,9 +184,13 @@ public struct EndpointCall<from chain> {
             this.called = true
             done = await routed.callAsync(ref ctx, ref this)
         } else {
+            var before = this.level
+            var was = this.at
+            this.level = level
             this.at = at + 1
             done = await filter.invokeAsync(ref ctx, ref this)
-            this.at = at
+            this.level = before
+            this.at = was
         }
         this.answered = ctx.response.answeredWith()
         return done
@@ -209,8 +218,9 @@ public struct EndpointCall<from chain> {
 
 // What a route ends in (choice 3751): the endpoint of a function, or one `add` was given.
 interface IHttpRouted : ISendable {
-    // Reads what the endpoint asks for and calls it, through `filters` when there are any.
-    async Result<void, HttpError> answerAsync(read this, ref HttpContext ctx, read List<IEndpointFilter*> filters)
+    // Reads what the endpoint asks for and calls it, through the filters of `route` of `table` when
+    // there are any.
+    async Result<void, HttpError> answerAsync(read this, ref HttpContext ctx, read HttpRouteTable table, nint route)
     // Calls the endpoint with what `call` holds, once the filters have let it.
     async Result<void, HttpError> callAsync(read this, ref HttpContext ctx, ref EndpointCall call)
 }
@@ -219,11 +229,11 @@ interface IHttpRouted : ISendable {
 struct HttpPlainRouted : IHttpRouted {
     IEndpoint* endpoint
 
-    public async Result<void, HttpError> answerAsync(read this, ref HttpContext ctx, read List<IEndpointFilter*> filters) {
-        if filters.isEmpty() {
+    public async Result<void, HttpError> answerAsync(read this, ref HttpContext ctx, read HttpRouteTable table, nint route) {
+        if !table.filtered(route) {
             return await this.endpoint.handleAsync(ref ctx)
         }
-        var call = EndpointCall { filters = filters, at = 0, routed = this, values = Items(), called = false, answered = 0 }
+        var call = EndpointCall { table = table, route = route, level = 0, at = 0, routed = this, values = Items(), called = false, answered = 0 }
         return await call.nextAsync(ref ctx)
     }
 
@@ -238,15 +248,15 @@ struct HttpShaped<T, S, A> : IHttpRouted where T : IDecodable where S : ISendabl
     shared S state
     HttpArgsPlan plan
 
-    public async Result<void, HttpError> answerAsync(read this, ref HttpContext ctx, read List<IEndpointFilter*> filters) {
+    public async Result<void, HttpError> answerAsync(read this, ref HttpContext ctx, read HttpRouteTable table, nint route) {
         var args = try httpReadArgs<T>(ctx.request, this.plan)
-        if filters.isEmpty() {
+        if !table.filtered(route) {
             var answer = try await this.endpoint(args, this.state, ref ctx)
             return await answer.writeAsync(ref ctx)
         }
         var values = Items()
         values.set("args", args)
-        var call = EndpointCall { filters = filters, at = 0, routed = this, values = values, called = false, answered = 0 }
+        var call = EndpointCall { table = table, route = route, level = 0, at = 0, routed = this, values = values, called = false, answered = 0 }
         return await call.nextAsync(ref ctx)
     }
 
@@ -272,7 +282,7 @@ struct HttpBodied<T, B, S, A> : IHttpRouted where T : IDecodable where B : IDeco
     // empty for a method that has none.
     string accepts
 
-    public async Result<void, HttpError> answerAsync(read this, ref HttpContext ctx, read List<IEndpointFilter*> filters) {
+    public async Result<void, HttpError> answerAsync(read this, ref HttpContext ctx, read HttpRouteTable table, nint route) {
         var args = try httpReadArgs<T>(ctx.request, this.plan)
         if !ctx.request.hasBody() {
             return Error(HttpError.problem(400, httpReason(400), "The request has no body, which the endpoint asks for."))
@@ -280,7 +290,7 @@ struct HttpBodied<T, B, S, A> : IHttpRouted where T : IDecodable where B : IDeco
         var kind = httpBodyType(ctx.request.header("content-type"))
         if kind == HttpBodyJson {
             var body = try await ctx.request.readJsonAsync<B>()
-            return await this.filteredAsync(ref ctx, filters, args, body)
+            return await this.filteredAsync(ref ctx, table, route, args, body)
         }
         if kind == HttpBodyForm && this.formTaken {
             if !try await ctx.request.receiveFormAsync() {
@@ -288,7 +298,7 @@ struct HttpBodied<T, B, S, A> : IHttpRouted where T : IDecodable where B : IDeco
                 return Ok()
             }
             var body = try httpReadForm<B>(ctx.request, this.form)
-            return await this.filteredAsync(ref ctx, filters, args, body)
+            return await this.filteredAsync(ref ctx, table, route, args, body)
         }
         if !this.accepts.isEmpty() {
             _ = ctx.response.headers.set(this.accepts, this.formTaken ? "application/json, application/x-www-form-urlencoded" : "application/json")
@@ -296,16 +306,16 @@ struct HttpBodied<T, B, S, A> : IHttpRouted where T : IDecodable where B : IDeco
         return Error(HttpError.status(415))
     }
 
-    // Calls the endpoint with what was read, through `filters` when there are any.
-    async Result<void, HttpError> filteredAsync(read this, ref HttpContext ctx, read List<IEndpointFilter*> filters, T args, B body) {
-        if filters.isEmpty() {
+    // Calls the endpoint with what was read, through the filters of `route` when there are any.
+    async Result<void, HttpError> filteredAsync(read this, ref HttpContext ctx, read HttpRouteTable table, nint route, T args, B body) {
+        if !table.filtered(route) {
             var answer = try await this.endpoint(args, body, this.state, ref ctx)
             return await answer.writeAsync(ref ctx)
         }
         var values = Items()
         values.set("args", args)
         values.set("body", body)
-        var call = EndpointCall { filters = filters, at = 0, routed = this, values = values, called = false, answered = 0 }
+        var call = EndpointCall { table = table, route = route, level = 0, at = 0, routed = this, values = values, called = false, answered = 0 }
         return await call.nextAsync(ref ctx)
     }
 

@@ -29,7 +29,8 @@
 //
 // Before the endpoint a request goes through the links of the pipeline (choices 3660 to 3664), in
 // the order `start` added them: those of `useBeforeRouting` first, then its route is found, then
-// those of `use` run, and the endpoint of the route after them (choice 3726). A link is
+// those of `use` run, those of the groups of its route after them (choice 3766), and the endpoint of
+// the route last (choice 3726). A link is
 // given the context and the rest of the pipeline, and awaits the rest when it wants to:
 //
 //     struct Timing : IMiddleware {
@@ -69,17 +70,20 @@ public struct Next<from chain> {
     read RouterOptions options
     // The first link of `use`, before which the route is found.
     nint routing
+    // 0 while the links of the application run; then the place, from 1, of the group of the
+    // route's chain whose links `links` are (choice 3766).
+    nint level
 
     // Runs the next link, or the endpoint after the last.
     public async Result<void, HttpError> runAsync(read this, ref HttpContext ctx) {
-        if this.at == this.routing {
-            this.routes.route(ref ctx.request, this.options)
+        if this.level == 0 && this.at == this.routing {
+            this.routes.route(ref ctx, this.options)
         }
         var link = this.links.get(this.at)
         if link is null {
-            return await this.routes.answerAsync(ref ctx, this.endpoint)
+            return await this.routes.answerAsync(ref ctx, this.endpoint, this.options, this.level)
         }
-        var next = Next { links = this.links, at = this.at + 1, endpoint = this.endpoint, routes = this.routes, options = this.options, routing = this.routing }
+        var next = Next { links = this.links, at = this.at + 1, endpoint = this.endpoint, routes = this.routes, options = this.options, routing = this.routing, level = this.level }
         return await link.invokeAsync(ref ctx, next)
     }
 
@@ -314,7 +318,7 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     // error of a client that has gone, or of a connection a limit closed, is given to the server,
     // which answers nothing. Once an answer has begun, the connection is cut.
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
-        var next = Next { links = this.links, at = 0, endpoint = this.endpoint, routes = this.routes.table, options = this.routes.options, routing = this.beforeRouting }
+        var next = Next { links = this.links, at = 0, endpoint = this.endpoint, routes = this.routes.table, options = this.routes.options, routing = this.beforeRouting, level = 0 }
         match await next.runAsync(ref ctx) {
             Ok => return Ok()
             Error(error) => return await httpAnswerError(ref ctx, error, this.environment, this.shapers)

@@ -340,6 +340,9 @@ the route `GET /v{n}`: a segment is a value or a word, not both: `v{n}`
 | `void put<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer` | The same for `PUT` |
 | `void patch<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer` | The same for `PATCH` |
 | `void filter(ref this, IEndpointFilter* filter)` | Gives the endpoint of every route a [filter](#filters-of-an-endpoint), the routes added before and after; the first given runs first |
+| `RouteGroup<T> group<T>(ref this, read string prefix, shared T state) from this where T : ISendable` | A [group](#groups-of-routes) of routes whose templates start with `prefix`, its endpoints given `state` |
+| `RouteGroup<T> host<T>(ref this, read string host, shared T state) from this where T : ISendable` | A group whose routes a request to `host` alone sees, its port aside: `api.example.com`, or `*.example.com` for every name below it |
+| `RouteGroup<T> listener<T>(ref this, read string name, shared T state) from this where T : ISendable` | A group whose routes a request through the listener `name` alone sees (`ListenOptions.name`) |
 
 | Field | What it is |
 |---|---|
@@ -707,10 +710,186 @@ The endpoint is given what it asks for: once it has been called, `call.args<T>()
 again, and a panic when they would call the endpoint once more. An endpoint with no filters pays nothing for them;
 one with filters keeps what it asks for in an [`Items`](./collections.md#items) for the time of the call.
 
+## Groups of routes
+
+A group gathers routes under a prefix, a host or a listener, with a state, links and filters of their own: a
+feature of a program, or a package, adds its routes to a group it is handed, and sees its own state and nothing of
+the program's. `app.routes.group(prefix, share state)` gives a [`RouteGroup<S>`](#routegroup), lent from the
+routes for as long as it is used; its routes are added as those of `app.routes` are, their templates after the
+prefix, `""` for the prefix itself, and its endpoints of a function are given its state.
+
+```sg
+struct Tenants {
+    List<string> names
+}
+
+struct Shop {
+    string name
+    shared Tenants tenants
+}
+
+struct TenantKey : IDecodable {
+    int id
+}
+
+// What a feature gives: it adds its routes to a group of its own state.
+void addRoutes(ref RouteGroup<Tenants> group) {
+    group.get("", listTenants)
+    group.get("/{id}", getTenant)
+}
+
+Result<TextAnswer, HttpError> listTenants(NoArgs args, read Tenants tenants, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = $"{tenants.names.length()} tenants".toString() })
+}
+
+Result<TextAnswer, HttpError> getTenant(TenantKey key, read Tenants tenants, ref HttpContext ctx) {
+    var name = tenants.names.get(key.id) ?? return Error(HttpError.status(404))
+    return Ok(TextAnswer { text = name.clone() })
+}
+
+Result<TextAnswer, HttpError> home(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = $"the site of {shop.name}".toString() })
+}
+
+Result<TextAnswer, HttpError> apiHome(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = $"the API of {shop.name}".toString() })
+}
+
+// A link of the group of the tenants alone.
+struct Noted : IMiddleware {
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        print($"  the link of the tenants sees {ctx.request.path()}".toString())
+        return await next.runAsync(ref ctx)
+    }
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var shop = new shared Shop { name = "the corner", tenants = new shared Tenants { names = List<string> { "acme", "globex" } } }
+    var app = HttpApp(host, share shop)
+    app.server.stopOnSignals = false
+    app.listenUnix("groups.sock")
+    app.routes.get("/", home)
+    var tenants = app.routes.group("/api/tenants", share shop.tenants)
+    tenants.use(new Noted {})
+    addRoutes(ref tenants)
+    var api = app.routes.host("api.example.com", share shop)
+    api.get("/", apiHome)
+    return Ok(app)
+}
+
+// The connection, once the server listens.
+async Result<UnixStream, IoError> connect() {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync("groups.sock")
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// A client in the same program, so that the example ends.
+async Result<void, IoError> ask(CancellationSource stop) {
+    var asked = List<string> { "GET /api/tenants", "GET /api/tenants/1", "DELETE /api/tenants", "GET /", "GET /" }
+    var hosts = List<string> { "here", "here", "here", "here", "API.example.com:8443" }
+    for i in 0..asked.length() {
+        var conn = try await connect()
+        try await conn.writeBytesAsync($"{asked[i]} HTTP/1.1\r\nhost: {hosts[i]}\r\naccept: text/plain\r\nconnection: close\r\n\r\n".toString().asBytes())
+        var got = List<byte>()
+        var buffer = byte[4096](0)
+        while true {
+            var n = try await conn.readBytesAsync(ref buffer[..])
+            if n == 0 {
+                break
+            }
+            got.addAll(buffer[0..n])
+        }
+        var text = string.fromUtf8(got[..]) ?? ""
+        print($"{asked[i]} to {hosts[i]}: {text.before("\r\n") ?? ""}, {text.after("\r\n\r\n") ?? ""}".toString().trim())
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, AppError> main(List<string> args) {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = ask(stop)
+    try await HttpApp.runAsync(start, "SHOP", args, token)
+    _ = await client
+    return Ok()
+}
+```
+
+It prints, with the log's line on the standard error:
+
+```text
+  the link of the tenants sees /api/tenants
+GET /api/tenants to here: HTTP/1.1 200 OK, 2 tenants
+  the link of the tenants sees /api/tenants/1
+GET /api/tenants/1 to here: HTTP/1.1 200 OK, globex
+DELETE /api/tenants to here: HTTP/1.1 405 Method Not Allowed, Method Not Allowed
+GET / to here: HTTP/1.1 200 OK, the site of the corner
+GET / to API.example.com:8443: HTTP/1.1 200 OK, the API of the corner
+```
+
+Every group is given a state, the program's own most often: the program gives its state a name, `var shop = new
+shared Shop {...}`, and the application `share shop`. A prefix is `""` or starts with `/`, ends with no `/`, may
+have values (`/tenants/{tenant}`) and has no `{*name}`; a template of a group is `""`, for the prefix itself, or
+starts with `/`, so `/api/tenants/` is the prefix and `"/"`. A group is kept in a variable before it is handed on:
+a value made by a call is lent `read`, never `ref`. While a group is used, the routes it was lent from wait: a
+borrow ends at its last use.
+
+`app.routes.host(name, share state)` gives a group whose routes only a request to that host sees, its port aside
+and the case of its letters ignored; `*.example.com` is every name below `example.com`, not the name itself.
+`app.routes.listener(name, share state)` gives one whose routes only a request through the listener of that name
+sees, as [`ListenOptions.name`](#listenoptions) names it: a port of the inner network, a Unix socket. A request
+that does not see a route finds it no more than a path no route has: it goes to the fallback, 404 with none, and
+405 with its `allow`, 204 to `OPTIONS` and 308 are made from the routes it sees, so nothing says the others are
+there. A group inside a group, `group.group(prefix, share state)`, adds its prefix after the other's and keeps its
+host and listener; `group.host` and `group.listener` give one that replaces them.
+
+The template comes first: a request finds the most specific route it sees. Of routes of one template, the one of
+a listener comes before one of none, the one of a host before one of `*.` and a name, the longer name first,
+before one of none, so `/` of `api.example.com`, `/` of `*.example.com` and `/` are three routes. Two routes a
+request could both find of which neither is more specific end the run before it serves, as two templates that tie
+do: a route of a host and one of a listener, of one template, are such two.
+
+The links a group's `use` gives run for its routes alone, once the links of the application's `use` have run and
+the route is found, before the filters of the endpoint; those its `filter` gives run after the filters of every
+route. Those of an outer group run first, and those given after the routes are theirs too. The answers the routes
+give themselves, 405, 308 and 204 to `OPTIONS`, and the fallback run none of them. A link or a filter for one
+route is a group of one, `app.routes.group("", share state)`. Groups that do not read, a host with a port among
+them, are errors of the start:
+
+```text
+the group `/admin/`: a prefix ends with no `/`, which the template of each route starts with: `/admin`
+the group of the host `api.example.com:8080`: a host is a name, `api.example.com`, or `*.` before one for every name below it, `*.example.com`, with no port: a group of a listener takes the requests of a port
+the routes `GET /y` of the host `shop.example.com` and `GET /y` of the listener `admin` both take some requests, those through `admin` to `shop.example.com`, and neither is more specific than the other: a request would not know which to go to
+```
+
+## `RouteGroup`
+
+A group of routes, `RouteGroup<S>`, of the state `S` its endpoints are given, lent from the routes it was made
+from.
+
+| Signature | What it does |
+|---|---|
+| `void use(ref this, IMiddleware* link)` | Adds a link that runs for the routes of the group alone, after the application's and before the filters, outside those given after it and those of a group inside this one |
+| `void filter(ref this, IEndpointFilter* filter)` | Gives the endpoints of the group's routes a filter, inside those of every route and of the groups this one is in; the routes added before and after |
+| `void add(ref this, read string method, read string template, IEndpoint* endpoint)` | Adds a route as `app.routes.add` does, its template after the prefix |
+| `void get<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer` | Adds a route of `GET` whose endpoint is a function given the state of the group; `delete` and `map` the same |
+| `void post<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer` | Adds a route of `POST` whose endpoint takes the body; `put` and `patch` the same |
+| `RouteGroup<T> group<T>(ref this, read string prefix, shared T state) from this where T : ISendable` | A group inside this one, its prefix after this one's |
+| `RouteGroup<T> host<T>(ref this, read string host, shared T state) from this where T : ISendable` | A group inside this one whose routes a request to `host` alone sees |
+| `RouteGroup<T> listener<T>(ref this, read string name, shared T state) from this where T : ISendable` | A group inside this one whose routes a request through the listener `name` alone sees |
+
 ## `IEndpointFilter`
 
 `public interface IEndpointFilter : ISendable { async Result<void, HttpError> invokeAsync(read this, ref
-HttpContext ctx, ref EndpointCall call) }`: a filter of the endpoints, given with `app.routes.filter`. One value for
+HttpContext ctx, ref EndpointCall call) }`: a filter of the endpoints, given with `app.routes.filter` or a
+group's `filter`. One value for
 every request, lent `read`, as a link of the pipeline is.
 
 ## `EndpointCall`
@@ -1024,6 +1203,7 @@ order ASP.NET Core writes for its own, and a link of the program that does one o
 | 12 | Caching | `UseOutputCache` |
 | 13 | Compression | `UseResponseCompression` |
 | 14 | The program's own links | Anywhere |
+| | *The links of the route's [groups](#groups-of-routes), the outer group's first* | |
 | | *The endpoint, inside its [filters](#filters-of-an-endpoint)* | Endpoint filters |
 
 A link that answers the request itself goes after those that must see every request (the log, the answers of

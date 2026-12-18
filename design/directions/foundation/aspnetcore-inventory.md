@@ -159,8 +159,8 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 | 405 with `Allow`, `HEAD` from `GET` | **Takes;** `OPTIONS` with `allow` too | Part 7, proposal 5 |
 | `MapFallback`, `MapFallbackToFile` | **Takes:** `routes.fallback(f)`, and the files of the site under `/` | Part 7, proposal 5; part 8, proposal 7 |
 | The slash at the end | **Otherwise:** two paths, and a 308 to the one that has a route (choice 3100) | Part 7, proposal 3 |
-| `MapGroup`, `RequireHost` | **Takes:** groups of a prefix and of a host | Part 7, proposal 12 |
-| `RequireHost("*:8081")`, an endpoint on one port only | **New:** a group of a listener, for routes of administration that only an inner port or a Unix socket reaches | [choice 3592](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
+| `MapGroup`, `RequireHost` | **Takes:** groups of a prefix and of a host, each with a state, links and filters of its own; of one template, a host before `*.` and a name before none, and the rest refused at the start (choices 3764 to 3767) | Part 7, proposal 12 |
+| `RequireHost("*:8081")`, an endpoint on one port only | **New:** a group of a listener, for routes of administration that only an inner port or a Unix socket reaches; built (choice 3765) | [choice 3592](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
 | Metadata: `WithName`, `WithTags`, `RequireAuthorization`, `RequireCors`, `RequireRateLimiting`, `CacheOutput`, `WithRequestTimeout`, `DisableAntiforgery` | **Takes:** `Route { ... }`, one struct of options, a group's under a route's own | Part 7, proposal 13 |
 | `LinkGenerator`, `CreatedAtRoute` | **Otherwise:** made from the function, its values checked by the compiler: `ctx.links.path(getTenant, TenantKey { id = 7 })` | Choice 3599 |
 | Routes added while serving (`EndpointDataSource`) | **Leaves:** the tree is made once and read without a lock | Part 7, "Not taken" |
@@ -186,7 +186,7 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 
 | ASP.NET Core | SG | Where |
 |---|---|---|
-| Endpoint filters (`IEndpointFilter`, `AddEndpointFilter`) that see the arguments | **New:** a filter that runs after the arguments are read and checked, lent them by their type, and may answer in place of the endpoint; built for every route with `app.routes.filter`, those of `add` too, the first outermost (choices 3750 to 3754), a group's with the groups | [choice 3587](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
+| Endpoint filters (`IEndpointFilter`, `AddEndpointFilter`) that see the arguments | **New:** a filter that runs after the arguments are read and checked, lent them by their type, and may answer in place of the endpoint; built for every route with `app.routes.filter`, those of `add` too, the first outermost (choices 3750 to 3754), and for a group's routes with its `filter`, after those of every route (choice 3767) | [choice 3587](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
 | MVC's filters of authorization, resources, actions, exceptions and results | **Otherwise:** authorization is a link; a filter of [choice 3587](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) does what an action filter does; an error is a value, so there is no filter of exceptions; the answer is a type that writes itself | - |
 | A filter on a group | **Takes,** with the group's links | Part 7, proposal 12 |
 

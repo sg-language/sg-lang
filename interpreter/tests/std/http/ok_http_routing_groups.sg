@@ -1,0 +1,401 @@
+// Groups of routes (part 7, proposals 12, 18, 19 and 22; choices 3764 to 3767): `app.routes.group`
+// gives a group of a prefix, `host` one of a host and `listener` one of a listener, each with a state
+// of its own that its endpoints are given; a group inside a group adds its prefix after the other's
+// and keeps its host and listener. A template of a group is `""` for the prefix itself or starts with
+// `/`. A function a package would give, `addRoutes`, adds routes to a group it is handed. A route of
+// a host or a listener is seen only by a request to that host, its port aside and the case of its
+// letters ignored, or through that listener; the others find it no more than a path no route has,
+// for 405 and its `allow`, for 308 and for the fallback. Of one template, the route of a listener
+// comes before one of none, that of a host before one of `*.` and a name, before one of none. The
+// links of a group run after those of the application and before the filters, the outer group's
+// first; its filters run after those of every route. The answers 405, 308, 204 to `OPTIONS` and the
+// fallback run no link of a group. Groups that do not read and routes that tie, for a host or a
+// listener too, end the run before it listens. Over HTTP/2 the same.
+
+struct Tenants {
+    string name
+}
+
+struct Orders {
+    int count
+}
+
+struct Shop {
+    string name
+    shared Tenants tenants
+    shared Orders orders
+}
+
+struct TenantKey : IDecodable {
+    string tenant
+}
+
+struct OrderKey : IDecodable {
+    string tenant
+    long id
+}
+
+struct Item : IDecodable {
+    string name
+}
+
+// A link that writes its name, for the order the links run in.
+struct Mark : IMiddleware {
+    string name
+
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        print($"  link {this.name}".toString())
+        return await next.runAsync(ref ctx)
+    }
+}
+
+// A filter of the endpoints that writes its name.
+struct Note : IEndpointFilter {
+    string name
+
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, ref EndpointCall call) {
+        var tenant = ""
+        var key = call.args<TenantKey>()
+        if key is not null {
+            tenant = $" of {key.tenant}".toString()
+        }
+        print($"  filter {this.name}{tenant}".toString())
+        return await call.nextAsync(ref ctx)
+    }
+}
+
+// What no route takes.
+struct Fallback : IEndpoint {
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        print("  fallback")
+        try await ctx.response.respondAsync(200, "text/plain", $"fallback {ctx.request.path()}".toString().asBytes())
+        return Ok()
+    }
+}
+
+// An endpoint `add` was given, in a group.
+struct Plain : IEndpoint {
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        try await ctx.response.respondAsync(200, "text/plain", $"plain {ctx.request.routeValue("tenant") ?? "-"}".toString().asBytes())
+        return Ok()
+    }
+}
+
+TextAnswer text(string said) {
+    return TextAnswer { text = said }
+}
+
+Result<TextAnswer, HttpError> home(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    return Ok(text($"home of {shop.name}".toString()))
+}
+
+Result<TextAnswer, HttpError> apiHome(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    return Ok(text($"the api of {shop.name}".toString()))
+}
+
+Result<TextAnswer, HttpError> anySite(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    return Ok(text($"a site below example.com: {ctx.request.host()}".toString()))
+}
+
+Result<TextAnswer, HttpError> items(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    return Ok(text("the items"))
+}
+
+Result<TextAnswer, HttpError> addItem(NoArgs args, Item item, read Shop shop, ref HttpContext ctx) {
+    return Ok(text($"added {item.name}".toString()))
+}
+
+Result<TextAnswer, HttpError> docs(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    return Ok(text("the docs of the api"))
+}
+
+Result<TextAnswer, HttpError> count(NoArgs args, read Orders orders, ref HttpContext ctx) {
+    return Ok(text($"{orders.count} orders".toString()))
+}
+
+Result<TextAnswer, HttpError> health(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    print("  endpoint health")
+    return Ok(text($"{shop.name} is well".toString()))
+}
+
+Result<TextAnswer, HttpError> one(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    print("  endpoint one")
+    return Ok(text("one route, its own filter"))
+}
+
+// The routes of the tenants, as a package of them would give them: the group it is handed has a
+// state of its type, whatever the program's is.
+Result<TextAnswer, HttpError> listTenants(NoArgs args, read Tenants tenants, ref HttpContext ctx) {
+    print("  endpoint listTenants")
+    return Ok(text($"the tenants of {tenants.name}".toString()))
+}
+
+Result<TextAnswer, HttpError> listTenantsSlash(NoArgs args, read Tenants tenants, ref HttpContext ctx) {
+    return Ok(text($"the tenants of {tenants.name}, with a slash".toString()))
+}
+
+Result<TextAnswer, HttpError> getTenant(TenantKey key, read Tenants tenants, ref HttpContext ctx) {
+    print($"  endpoint getTenant {key.tenant}".toString())
+    return Ok(text($"tenant {key.tenant} of {tenants.name}".toString()))
+}
+
+Result<TextAnswer, HttpError> getOrder(OrderKey key, read Orders orders, ref HttpContext ctx) {
+    print($"  endpoint getOrder {key.id}".toString())
+    return Ok(text($"order {key.id} of {key.tenant}, one of {orders.count}".toString()))
+}
+
+void addRoutes(ref RouteGroup<Tenants> group) {
+    group.get("", listTenants)
+    group.get("/", listTenantsSlash)
+    group.get("/{tenant}", getTenant)
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var shop = new shared Shop { name = "corner", tenants = new shared Tenants { name = "the corner" }, orders = new shared Orders { count = 12 } }
+    var app = HttpApp(host, share shop)
+    app.server.stopOnSignals = false
+    app.listenUnix("groups.sock")
+    app.listenUnix("groups2.sock", ListenOptions { protocols = HttpProtocols.Http2 })
+    app.listenUnix("groups-admin.sock", ListenOptions { name = "admin" })
+    app.use(new Mark { name = "app" })
+    app.routes.filter(new Note { name = "every" })
+    app.routes.get("/", home)
+    app.routes.get("/items", items)
+
+    var tenants = app.routes.group("/api/tenants", share shop.tenants)
+    tenants.use(new Mark { name = "tenants" })
+    tenants.filter(new Note { name = "tenants" })
+    addRoutes(ref tenants)
+    var orders = tenants.group("/{tenant}/orders", share shop.orders)
+    orders.use(new Mark { name = "orders" })
+    orders.filter(new Note { name = "orders" })
+    orders.get("/{id}", getOrder)
+    orders.add("GET", "/plain", new Plain {})
+    // Given after the routes, and theirs as well.
+    tenants.use(new Mark { name = "tenants, given last" })
+
+    var api = app.routes.host("api.example.com", share shop)
+    api.get("/", apiHome)
+    api.post("/items", addItem)
+    api.get("/docs/", docs)
+    var v1 = api.group("/v1", share shop.orders)
+    v1.get("/count", count)
+    var sites = app.routes.host("*.example.com", share shop)
+    sites.get("/", anySite)
+    var local = app.routes.host("localhost", share shop)
+    local.get("/local", apiHome)
+
+    var admin = app.routes.listener("admin", share shop)
+    admin.use(new Mark { name = "admin" })
+    admin.get("/health", health)
+
+    var single = app.routes.group("", share shop)
+    single.filter(new Note { name = "single" })
+    single.get("/one", one)
+    app.fallback(new Fallback {})
+    return Ok(app)
+}
+
+struct State {}
+
+Result<TextAnswer, HttpError> nothing(NoArgs args, read State state, ref HttpContext ctx) {
+    return Ok(text("nothing"))
+}
+
+// Groups that do not read, and routes that tie.
+async Result<HttpApp<State>, AppError> mistaken(ref AppHost host) {
+    var state = new shared State {}
+    var app = HttpApp(host, share state)
+    var noSlash = app.routes.group("admin", share state)
+    noSlash.get("/users", nothing)
+    var endSlash = app.routes.group("/admin/", share state)
+    endSlash.get("/users", nothing)
+    var rest = app.routes.group("/files/{*path}", share state)
+    rest.get("/x", nothing)
+    var broken = app.routes.group("/a/{b", share state)
+    var inside = broken.group("/c", share state)
+    inside.get("/d", nothing)
+    var ported = app.routes.host("api.example.com:8080", share state)
+    ported.get("/", nothing)
+    var star = app.routes.host("*", share state)
+    star.get("/", nothing)
+    var dots = app.routes.host("api..example.com", share state)
+    dots.get("/", nothing)
+    var users = app.routes.group("/users", share state)
+    users.get("list", nothing)
+    var bare = app.routes.group("", share state)
+    bare.get("", nothing)
+    var twice = app.routes.group("/t/{id}", share state)
+    twice.get("/{id}", nothing)
+    var api = app.routes.host("api.example.com", share state)
+    api.get("/x", nothing)
+    var capitals = app.routes.host("API.Example.com", share state)
+    capitals.get("/x", nothing)
+    // A route of a host and one of a listener, of one template: neither is more specific.
+    var hosted = app.routes.host("shop.example.com", share state)
+    hosted.get("/y", nothing)
+    var admin = app.routes.listener("admin", share state)
+    admin.get("/y", nothing)
+    admin.get("/w", nothing)
+    // Two templates of which neither is more specific, both seen by a request to the host.
+    app.routes.add("GET", "/p/{x}", new Plain {})
+    var pq = app.routes.host("pq.example.com", share state)
+    pq.add("GET", "/{y}/q", new Plain {})
+    // These do not tie: one of a host over one of `*.` and a name, over one of none; and hosts that
+    // no request has both of.
+    app.routes.get("/z", nothing)
+    var any = app.routes.host("*.example.com", share state)
+    any.get("/z", nothing)
+    var www = app.routes.host("www.example.com", share state)
+    www.get("/z", nothing)
+    var below = app.routes.host("*.www.example.com", share state)
+    below.get("/z", nothing)
+    var other = app.routes.host("other.org", share state)
+    other.get("/x", nothing)
+    var inner = app.routes.listener("inner", share state)
+    inner.get("/w", nothing)
+    return Ok(app)
+}
+
+// The connection, once the server listens at `path`.
+async Result<UnixStream, IoError> connect(read string path) {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync(path)
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// A request to send: through which socket, for which host, its method and target, and its body
+// of JSON.
+struct Asked {
+    string socket = "groups.sock"
+    string host = "x"
+    string method = "GET"
+    string target
+    string body = ""
+}
+
+// What a request is answered, written on one line: its head and its body.
+async Result<string, IoError> ask(read Asked asked) {
+    var conn = try await connect(asked.socket)
+    var head = string.withCapacity(256)
+    head.write($"{asked.method} {asked.target} HTTP/1.1\r\nhost: {asked.host}\r\naccept: text/plain\r\nconnection: close\r\n")
+    if !asked.body.isEmpty() {
+        head.write($"content-type: application/json\r\ncontent-length: {asked.body.length()}\r\n\r\n{asked.body}")
+    } else {
+        head.write("\r\n")
+    }
+    try await conn.writeBytesAsync(head.asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var n = await conn.readBytesAsync(ref buffer) ?? 0
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    var text = (string.fromUtf8(all[..]) ?? "?").clone()
+    var shown = ""
+    for line in text.split("\r\n") {
+        if !line.startsWith("date:") && !line.startsWith("connection:") && !line.startsWith("content-length:") && !line.isEmpty() {
+            shown = $"{shown}{line.replaceAll("\n", "\\n")} | ".toString()
+        }
+    }
+    return Ok(shown)
+}
+
+async Result<void, IoError> asking(CancellationSource stop) {
+    var requests = List<Asked> {
+        // The links of the groups, the outer first, after the application's; the filters of the
+        // groups after those of every route.
+        Asked { target = "/api/tenants" },
+        Asked { target = "/api/tenants/" },
+        Asked { target = "/api/tenants/acme" },
+        Asked { target = "/API/Tenants/acme/orders/7" },
+        Asked { target = "/api/tenants/acme/orders/plain" },
+        // What the routes answer themselves runs no link of a group.
+        Asked { method = "DELETE", target = "/api/tenants/acme" },
+        Asked { method = "OPTIONS", target = "/api/tenants/acme" },
+        Asked { target = "/api/tenants/acme/orders/7/" },
+        Asked { target = "/api/tenants/acme/orders" },
+        Asked { target = "/one" },
+        // Hosts: the port aside, the case ignored; one of `*.` and a name for every name below it.
+        Asked { target = "/" },
+        Asked { host = "api.example.com", target = "/" },
+        Asked { host = "API.Example.COM:8443", target = "/" },
+        Asked { host = "www.example.com", target = "/" },
+        Asked { host = "a.b.example.com:80", target = "/" },
+        Asked { host = "example.com", target = "/" },
+        Asked { host = "api.example.com.evil", target = "/" },
+        Asked { host = "api.example.com", target = "/v1/count" },
+        Asked { target = "/v1/count" },
+        Asked { host = "localhost", target = "/local" },
+        // 405 and its `allow`, and 308, from the routes the request sees.
+        Asked { method = "DELETE", target = "/items" },
+        Asked { method = "DELETE", host = "api.example.com", target = "/items" },
+        Asked { method = "POST", target = "/items", body = "{\"name\":\"pen\"}" },
+        Asked { method = "POST", host = "api.example.com", target = "/items", body = "{\"name\":\"pen\"}" },
+        Asked { host = "api.example.com", target = "/docs" },
+        Asked { target = "/docs" },
+        // A listener: its routes through it alone.
+        Asked { target = "/health" },
+        Asked { socket = "groups-admin.sock", target = "/health" },
+        Asked { socket = "groups-admin.sock", method = "POST", target = "/health" },
+        Asked { socket = "groups-admin.sock", target = "/api/tenants/acme" }
+    }
+    for asked in read requests {
+        var through = asked.socket == "groups.sock" ? "" : $" through {asked.socket}".toString()
+        print($"{asked.method} {asked.target} to {asked.host}{through}:".toString())
+        print($"  {try await ask(asked)}".toString())
+    }
+    if await overHttp2() is Error(e) {
+        print($"HTTP/2: {e}".toString())
+    }
+    stop.cancel()
+    return Ok()
+}
+
+// What connects the client of HTTP/2 to the socket of its listener.
+struct ToSocket : IConnector {
+    public async Result<IStream*, IoError> connectAsync(read this, SocketAddress to, read Url origin, read CancellationToken token) {
+        return Ok(new (try await connect("groups2.sock")))
+    }
+}
+
+// The same over HTTP/2, the host its `:authority`.
+async Result<void, HttpClientError> overHttp2() {
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2, connector = new ToSocket {} })
+    for target in read (List<string> { "http://localhost/local", "http://LOCALHOST:8080/local", "http://127.0.0.1/local", "http://127.0.0.1/api/tenants/acme/orders/9" }) {
+        var url = Url.parse(target) ?? panic("an address")
+        print($"HTTP/2 GET {target}:".toString())
+        var answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, url), CancellationToken.None)
+        var status = answer.status()
+        var body = try await answer.readAllTextAsync(CancellationToken.None)
+        print($"  {status}, {body}".toString())
+    }
+    return Ok()
+}
+
+// The error a run ended with.
+string outcome(Result<void, AppError> ran) {
+    if ran is Error(e) {
+        return $"{e}".toString()
+    }
+    return "ran"
+}
+
+async Result<void, AppError> main() {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(stop)
+    try await HttpApp.runAsync(start, "GROUPS", List<string>(), token)
+    _ = await client
+    print("stopped")
+    print($"mistaken: {outcome(await HttpApp.runAsync(mistaken, "GROUPS"))}".toString())
+    return Ok()
+}

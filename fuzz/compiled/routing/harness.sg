@@ -14,6 +14,11 @@
 // two templates apart. A template of more than 4 segments, or one this file does not read, or of
 // a method of more than letters, is added to another application, which serves nothing: the
 // router reads it, and nothing more.
+// A line that starts with `@` and a host, `@api.x GET /a`, is a route of a group of that host
+// (choice 3765), or a request to it, its port aside; the matcher sees a route of a host only from a
+// request to it, the case of its letters ignored, `*.x` for every name below `x`, and of routes of
+// one template the one of a host before one of `*.` and a name, the longer first, before one of
+// none. A host this file does not read goes to the application that serves nothing.
 // The first byte chooses how:
 //   bit 0      `RouterOptions.redirectSlash`, or not
 
@@ -91,6 +96,8 @@ struct Part {
 struct Route {
     // In capitals.
     string method
+    // In small letters, `*.` first for every name below one; empty for any.
+    List<byte> host
     // `null` when this file does not read the template, or it has more than 4 segments.
     List<Part>? parts
     // Whether it stands, as this file finds.
@@ -209,6 +216,72 @@ bool dots(read byte[] word) {
     return true
 }
 
+// A host of a group in small letters, labels of letters, digits and `-` between dots with `*.` before
+// them or not, or `null`.
+List<byte>? hostOf(read byte[] host) {
+    var out = List<byte>()
+    var at = 0
+    if host.length() > 2 && host[0] == '*' && host[1] == '.' {
+        out.addAll("*.".asBytes())
+        at = 2
+    }
+    var label = 0
+    for i in at..host.length() {
+        var c = small(host[i])
+        if c == '.' {
+            if label == 0 {
+                return null
+            }
+            label = 0
+        } else if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' {
+            label += 1
+        } else {
+            return null
+        }
+        out.add(c)
+    }
+    if label == 0 {
+        return null
+    }
+    return out
+}
+
+bool wild(read List<byte> host) {
+    return host.length() > 1 && host[0] == '*'
+}
+
+// Whether a group's host takes `name`, a host of a request without its port or another group's.
+bool hostTakes(read List<byte> host, read byte[] name) {
+    if host.isEmpty() {
+        return true
+    }
+    if !wild(host) {
+        return sameSmall(host[..], name)
+    }
+    var suffix = host[1..]
+    return name.length() > suffix.length() && sameSmall(name[name.length() - suffix.length()..], suffix)
+}
+
+// Whether some request sees routes of both hosts.
+bool hostsMeet(read List<byte> a, read List<byte> b) {
+    return a.isEmpty() || b.isEmpty() || hostTakes(a, b[..]) || hostTakes(b, a[..])
+}
+
+int rank(read List<byte> host) {
+    if host.isEmpty() {
+        return 0
+    }
+    return wild(host) ? 1 : 2
+}
+
+// Whether `a` says where it is found more narrowly than `b`, for two that meet.
+bool hostNarrower(read List<byte> a, read List<byte> b) {
+    if rank(a) != rank(b) {
+        return rank(a) > rank(b)
+    }
+    return rank(a) == 1 && a.length() > b.length()
+}
+
 // A template read as the rules of choice 3098 say, or `null`.
 List<Part>? partsOf(read byte[] template) {
     if template.length() == 0 || template[0] != '/' {
@@ -283,8 +356,9 @@ bool takes(read List<Part> parts, read List<List<byte>> segments) {
 }
 
 // Whether two templates tie: tried on every path whose segments are a word of either at its
-// place, a segment neither has, or an empty one, as long as the longer and one more.
-bool tie(read List<Part> a, read List<Part> b) {
+// place, a segment neither has, or an empty one, as long as the longer and one more. 1 when they
+// take the same paths, 2 when each takes some the other does not, 0 when they do not tie.
+int tie(read List<Part> a, read List<Part> b) {
     nint longest = a.length().max(b.length()) + 1
     var both = false
     var onlyA = false
@@ -332,7 +406,10 @@ bool tie(read List<Part> a, read List<Part> b) {
             }
         }
     }
-    return both && onlyA == onlyB
+    if !both || onlyA != onlyB {
+        return 0
+    }
+    return onlyA ? 2 : 1
 }
 
 // Whether `a` is more specific than `b` where both take a path: at the first segment where their
@@ -348,12 +425,13 @@ bool narrower(read List<Part> a, read List<Part> b) {
     panic("two routes that stand take one path with the same kinds of segments")
 }
 
-// The routes that stand and take the path, of `method` or of any when `null`.
-List<nint> taking(read Expected expected, read List<List<byte>> segments, read string? method) {
+// The routes that stand, that a request to `host` sees, and that take the path, of `method` or of
+// any when `null`.
+List<nint> taking(read Expected expected, read List<List<byte>> segments, read string? method, read byte[] host) {
     var found = List<nint>()
     for i in 0..expected.routes.length() {
         var route = read expected.routes[i]
-        if route.stands && (method is null || route.method == method) {
+        if route.stands && (method is null || route.method == method) && hostTakes(route.host, host) {
             if takes(read route.parts ?? panic("a route stands that does not read"), segments) {
                 found.add(i)
             }
@@ -397,6 +475,14 @@ struct Check : IMiddleware {
             }
         }
         var path = target[..question]
+        var named = ctx.request.host().asBytes()
+        var host = List<byte>()
+        for c in named {
+            if c == ':' {
+                break
+            }
+            host.add(c)
+        }
         var methodText = large($"{ctx.request.method()}".toString())
         var sent = segmentsOf(path)
         var segments = List<List<byte>>()
@@ -428,11 +514,11 @@ struct Check : IMiddleware {
             }
             return result
         }
-        var ofMethod = taking(this.expected, segments, methodText)
+        var ofMethod = taking(this.expected, segments, methodText, host[..])
         if ofMethod.isEmpty() && methodText == "HEAD" {
-            ofMethod = taking(this.expected, segments, "GET")
+            ofMethod = taking(this.expected, segments, "GET", host[..])
         }
-        var any = taking(this.expected, segments, null)
+        var any = taking(this.expected, segments, null, host[..])
         if hit is not null && hit >= 0 {
             var index = (nint)hit
             if !ofMethod.contains(index) {
@@ -440,7 +526,17 @@ struct Check : IMiddleware {
             }
             var chosen = read this.expected.routes[index].parts ?? panic("a route")
             for other in read ofMethod {
-                if other != index && !narrower(chosen, read this.expected.routes[other].parts ?? panic("a route")) {
+                if other == index {
+                    continue
+                }
+                var theirs = read this.expected.routes[other].parts ?? panic("a route")
+                var more = false
+                if tie(chosen, theirs) == 1 {
+                    more = hostNarrower(this.expected.routes[index].host, this.expected.routes[other].host)
+                } else {
+                    more = narrower(chosen, theirs)
+                }
+                if !more {
                     panic($"the route {other} is more specific than {index}, which took {string.fromUtf8(path) ?? "?"}")
                 }
             }
@@ -512,9 +608,9 @@ struct Check : IMiddleware {
                 otherSegments.add(decoded(segment[..]))
             }
         }
-        var there = toggled && !taking(this.expected, otherSegments, methodText).isEmpty()
+        var there = toggled && !taking(this.expected, otherSegments, methodText, host[..]).isEmpty()
         if toggled && methodText == "HEAD" && !there {
-            there = !taking(this.expected, otherSegments, "GET").isEmpty()
+            there = !taking(this.expected, otherSegments, "GET", host[..]).isEmpty()
         }
         var location = ctx.response.headers.get("location")
         if location is not null {
@@ -565,10 +661,28 @@ async Result<HttpApp<Expected>, AppError> start(ref AppHost host) {
     var inRoutes = true
     var templates = List<string>()
     var methods = List<string>()
-    for each in read lines {
-        if each.isEmpty() {
+    var hosts = List<string>()
+    for whole in read lines {
+        if whole.isEmpty() {
             inRoutes = false
             continue
+        }
+        // `@host ` first names the host of a route, or of a request.
+        var hostText = List<byte>()
+        var each = whole[..]
+        if whole[0] == '@' {
+            nint end = -1
+            for i in 1..whole.length() {
+                if whole[i] == ' ' {
+                    end = i
+                    break
+                }
+            }
+            if end < 2 {
+                continue
+            }
+            hostText.addAll(whole[1..end])
+            each = whole[end + 1..]
         }
         nint space = -1
         for i in 0..each.length() {
@@ -595,19 +709,32 @@ async Result<HttpApp<Expected>, AppError> start(ref AppHost host) {
                 token = token && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
             }
             var upper = large(method)
-            if parts is null || parts.length() > 4 || !token || upper == "FUZZ" {
-                expected.routes.add(Route { method = "FUZZ", parts = null, stands = false })
+            if string.fromUtf8(hostText[..]) is not Ok(_) {
+                continue
+            }
+            List<byte>? hostRead = List<byte>()
+            if !hostText.isEmpty() {
+                hostRead = hostOf(hostText[..])
+            }
+            if parts is null || parts.length() > 4 || !token || upper == "FUZZ" || hostRead is null {
+                expected.routes.add(Route { method = "FUZZ", host = List<byte>(), parts = null, stands = false })
             } else {
                 var stands = true
                 for other in read expected.routes {
-                    if other.stands && other.method == upper && tie(read other.parts ?? panic("a route"), parts) {
+                    if !other.stands || other.method != upper || !hostsMeet(other.host, hostRead) {
+                        continue
+                    }
+                    var kind = tie(read other.parts ?? panic("a route"), parts)
+                    // One template of hosts of which one is narrower stands.
+                    if kind == 2 || (kind == 1 && !hostNarrower(other.host, hostRead) && !hostNarrower(hostRead, other.host)) {
                         stands = false
                     }
                 }
-                expected.routes.add(Route { method = upper.clone(), parts = parts, stands = stands })
+                expected.routes.add(Route { method = upper.clone(), host = hostRead, parts = parts, stands = stands })
             }
             templates.add(text.clone())
             methods.add(method.clone())
+            hosts.add((string.fromUtf8(hostText[..]) ?? "").clone())
         } else {
             // A request the server reads: a method of letters, and a target of the origin form with
             // nothing a request line refuses.
@@ -621,8 +748,27 @@ async Result<HttpApp<Expected>, AppError> start(ref AppHost host) {
             if !good || sameSmall(each[..space], "FUZZ".asBytes()) || sameSmall(each[..space], "CONNECT".asBytes()) {
                 continue
             }
+            // A host the server reads: a name of letters, digits, `-` and `.`, and a port or not.
+            var hostGood = true
+            var colon = false
+            for c in read hostText {
+                if c == ':' {
+                    hostGood = hostGood && !colon
+                    colon = true
+                } else if colon {
+                    hostGood = hostGood && c >= '0' && c <= '9'
+                } else {
+                    var d = small(c)
+                    hostGood = hostGood && ((d >= 'a' && d <= 'z') || (d >= '0' && d <= '9') || d == '-' || d == '.')
+                }
+            }
+            if !hostGood || (colon && hostText[hostText.length() - 1] == ':') || (!hostText.isEmpty() && hostText[0] == ':') {
+                continue
+            }
             requests.addAll(each[..])
-            requests.addAll(" HTTP/1.1\r\nhost: x\r\naccept: text/plain\r\n\r\n".asBytes())
+            requests.addAll(" HTTP/1.1\r\nhost: ".asBytes())
+            requests.addAll(hostText.isEmpty() ? "x".asBytes() : hostText[..])
+            requests.addAll("\r\naccept: text/plain\r\n\r\n".asBytes())
         }
     }
     var redirect = expected.redirect
@@ -634,9 +780,17 @@ async Result<HttpApp<Expected>, AppError> start(ref AppHost host) {
     var unread = HttpApp(host, share state)
     for i in 0..templates.length() {
         if state.routes[i].parts is null {
-            unread.routes.add(methods[i], templates[i], new Endpoint { index = (long)i })
-        } else {
+            if hosts[i].isEmpty() {
+                unread.routes.add(methods[i], templates[i], new Endpoint { index = (long)i })
+            } else {
+                var group = unread.routes.host(hosts[i], share state)
+                group.add(methods[i], templates[i], new Endpoint { index = (long)i })
+            }
+        } else if hosts[i].isEmpty() {
             app.routes.add(state.routes[i].method, templates[i], new Endpoint { index = (long)i })
+        } else {
+            var group = app.routes.host(hosts[i], share state)
+            group.add(state.routes[i].method, templates[i], new Endpoint { index = (long)i })
         }
     }
     app.use(new Check { expected = share state })
