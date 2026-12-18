@@ -50,8 +50,9 @@ public struct Routes<S> where S : ISendable {
     // `endpoint`. A method is found whatever the case of its letters, as ASP.NET Core finds it. A
     // template that does not read, and a route that ties with one added before, is an error of the
     // start: the route is not added, and `HttpApp.runAsync` names it before it listens.
-    public void add(ref this, read string method, read string template, IEndpoint* endpoint) {
-        _ = this.table.add(-1, method, template, new HttpPlainRouted { endpoint = endpoint })
+    public void add(ref this, read string method, read string template, IEndpoint* endpoint, read Route route = Route {}) {
+        this.table.calls += 1
+        _ = this.table.add(-1, method, template, new HttpPlainRouted { endpoint = endpoint }, route)
     }
 
     // Adds a filter of the endpoints of every route, those added before it and after (proposal 16,
@@ -71,20 +72,23 @@ public struct Routes<S> where S : ISendable {
     // async or not. A value of the route or the query that does not read is answered 400 before the
     // function is called; a struct the route and the query cannot give, and a value of the template
     // that is not a field of it, are errors of the start.
-    public void get<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer {
-        this.table.shaped(-1, "GET", template, endpoint, share this.state)
+    public void get<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where A : IAnswer {
+        this.table.calls += 1
+        this.table.shaped(-1, "GET", template, endpoint, share this.state, route)
     }
 
     // Adds a route of `DELETE`, as `get` does.
-    public void delete<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer {
-        this.table.shaped(-1, "DELETE", template, endpoint, share this.state)
+    public void delete<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where A : IAnswer {
+        this.table.calls += 1
+        this.table.shaped(-1, "DELETE", template, endpoint, share this.state, route)
     }
 
     // Adds a route of each of `methods`, as `get` does: an endpoint of other methods, which reads a
     // body itself from the context.
-    public void map<T, A>(ref this, read List<string> methods, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer {
+    public void map<T, A>(ref this, read List<string> methods, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where A : IAnswer {
+        this.table.calls += 1
         for method in read methods {
-            this.table.shaped(-1, method, template, endpoint, share this.state)
+            this.table.shaped(-1, method, template, endpoint, share this.state, route)
         }
     }
 
@@ -96,20 +100,23 @@ public struct Routes<S> where S : ISendable {
     // called, a body of another type, or with no type, is answered 415 with `accept-post`, a request
     // with no body 400, JSON that does not read 400, a body past its limit 413, and values of the
     // body that are not taken 422, each placed by a pointer.
-    public void post<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
-        this.table.bodied(-1, "POST", template, endpoint, share this.state, "accept-post")
+    public void post<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
+        this.table.calls += 1
+        this.table.bodied(-1, "POST", template, endpoint, share this.state, "accept-post", route)
     }
 
     // Adds a route of `PUT`, as `post` does; its 415 names no header, since none says what `PUT`
     // takes.
-    public void put<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
-        this.table.bodied(-1, "PUT", template, endpoint, share this.state, "")
+    public void put<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
+        this.table.calls += 1
+        this.table.bodied(-1, "PUT", template, endpoint, share this.state, "", route)
     }
 
     // Adds a route of `PATCH`, as `post` does, its 415 with `accept-patch` (RFC 5789); a body of
     // JSON Merge Patch, `application/merge-patch+json`, is read as JSON.
-    public void patch<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
-        this.table.bodied(-1, "PATCH", template, endpoint, share this.state, "accept-patch")
+    public void patch<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
+        this.table.calls += 1
+        this.table.bodied(-1, "PATCH", template, endpoint, share this.state, "accept-patch", route)
     }
 
     // A group of routes whose templates start with `prefix` (proposal 12, choice 3764), its
@@ -118,8 +125,8 @@ public struct Routes<S> where S : ISendable {
     // template together: `""` for the prefix itself, `/` for the prefix and a slash. The prefix is
     // `""` or starts with `/`, ends with none, and has no `{*name}`; one that does not read is an
     // error of the start, and the group adds no route.
-    public RouteGroup<T> group<T>(ref this, read string prefix, shared T state) from this where T : ISendable {
-        var index = this.table.group(-1, prefix, "", "")
+    public RouteGroup<T> group<T>(ref this, read string prefix, shared T state, read Route route = Route {}) from this where T : ISendable {
+        var index = this.table.group(-1, prefix, "", "", route)
         return RouteGroup<T> { table = ref this.table, index = index, state = state }
     }
 
@@ -127,16 +134,16 @@ public struct Routes<S> where S : ISendable {
     // port aside and the case of its letters ignored: `api.example.com`, or `*.example.com` for any
     // name below `example.com` and not itself. A request to another host finds them no more than a
     // path no route has.
-    public RouteGroup<T> host<T>(ref this, read string host, shared T state) from this where T : ISendable {
-        var index = this.table.group(-1, "", host, "")
+    public RouteGroup<T> host<T>(ref this, read string host, shared T state, read Route route = Route {}) from this where T : ISendable {
+        var index = this.table.group(-1, "", host, "", route)
         return RouteGroup<T> { table = ref this.table, index = index, state = state }
     }
 
     // A group whose routes are found only for a request that came through the listener `name`, as
     // `ListenOptions.name` names it (proposal 18, choice 3765): a port of the inner network, a Unix
     // socket. A request through another listener finds them no more than a path no route has.
-    public RouteGroup<T> listener<T>(ref this, read string name, shared T state) from this where T : ISendable {
-        var index = this.table.group(-1, "", "", name)
+    public RouteGroup<T> listener<T>(ref this, read string name, shared T state, read Route route = Route {}) from this where T : ISendable {
+        var index = this.table.group(-1, "", "", name, route)
         return RouteGroup<T> { table = ref this.table, index = index, state = state }
     }
 }
@@ -170,60 +177,67 @@ public struct RouteGroup<from routes, S> where S : ISendable {
     }
 
     // Adds a route, as `app.routes.add` does, its template after the prefix of the group.
-    public void add(ref this, read string method, read string template, IEndpoint* endpoint) {
-        _ = this.table.add(this.index, method, template, new HttpPlainRouted { endpoint = endpoint })
+    public void add(ref this, read string method, read string template, IEndpoint* endpoint, read Route route = Route {}) {
+        this.table.calls += 1
+        _ = this.table.add(this.index, method, template, new HttpPlainRouted { endpoint = endpoint }, route)
     }
 
     // Adds a route of `GET`, as `app.routes.get` does, its endpoint given the state of the group.
-    public void get<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer {
-        this.table.shaped(this.index, "GET", template, endpoint, share this.state)
+    public void get<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where A : IAnswer {
+        this.table.calls += 1
+        this.table.shaped(this.index, "GET", template, endpoint, share this.state, route)
     }
 
     // Adds a route of `DELETE`, as `get` does.
-    public void delete<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer {
-        this.table.shaped(this.index, "DELETE", template, endpoint, share this.state)
+    public void delete<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where A : IAnswer {
+        this.table.calls += 1
+        this.table.shaped(this.index, "DELETE", template, endpoint, share this.state, route)
     }
 
     // Adds a route of each of `methods`, as `get` does.
-    public void map<T, A>(ref this, read List<string> methods, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer {
+    public void map<T, A>(ref this, read List<string> methods, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where A : IAnswer {
+        this.table.calls += 1
         for method in read methods {
-            this.table.shaped(this.index, method, template, endpoint, share this.state)
+            this.table.shaped(this.index, method, template, endpoint, share this.state, route)
         }
     }
 
     // Adds a route of `POST`, as `app.routes.post` does, its endpoint given the state of the group.
-    public void post<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
-        this.table.bodied(this.index, "POST", template, endpoint, share this.state, "accept-post")
+    public void post<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
+        this.table.calls += 1
+        this.table.bodied(this.index, "POST", template, endpoint, share this.state, "accept-post", route)
     }
 
     // Adds a route of `PUT`, as `post` does.
-    public void put<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
-        this.table.bodied(this.index, "PUT", template, endpoint, share this.state, "")
+    public void put<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
+        this.table.calls += 1
+        this.table.bodied(this.index, "PUT", template, endpoint, share this.state, "", route)
     }
 
     // Adds a route of `PATCH`, as `post` does.
-    public void patch<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
-        this.table.bodied(this.index, "PATCH", template, endpoint, share this.state, "accept-patch")
+    public void patch<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
+        this.table.calls += 1
+        this.table.bodied(this.index, "PATCH", template, endpoint, share this.state, "accept-patch", route)
     }
 
     // A group inside this one, as `app.routes.group` makes one: its prefix after this one's, its
     // host and its listener this one's, its links and filters inside this one's.
-    public RouteGroup<T> group<T>(ref this, read string prefix, shared T state) from this where T : ISendable {
-        var index = this.table.group(this.index, prefix, "", "")
+    public RouteGroup<T> group<T>(ref this, read string prefix, shared T state, read Route route = Route {}) from this where T : ISendable {
+        var index = this.table.group(this.index, prefix, "", "", route)
         return RouteGroup<T> { table = ref this.table, index = index, state = state }
     }
 
     // A group inside this one whose routes are found only for a request to `host`, as
     // `app.routes.host` makes one: the host replaces this one's.
-    public RouteGroup<T> host<T>(ref this, read string host, shared T state) from this where T : ISendable {
-        var index = this.table.group(this.index, "", host, "")
+    public RouteGroup<T> host<T>(ref this, read string host, shared T state, read Route route = Route {}) from this where T : ISendable {
+        var index = this.table.group(this.index, "", host, "", route)
         return RouteGroup<T> { table = ref this.table, index = index, state = state }
     }
 
     // A group inside this one whose routes are found only for a request through the listener
     // `name`, as `app.routes.listener` makes one: the listener replaces this one's.
-    public RouteGroup<T> listener<T>(ref this, read string name, shared T state) from this where T : ISendable {
-        var index = this.table.group(this.index, "", "", name)
+    public RouteGroup<T> listener<T>(ref this, read string name, shared T state, read Route route = Route {}) from this where T : ISendable {
+        var index = this.table.group(this.index, "", "", name, route)
         return RouteGroup<T> { table = ref this.table, index = index, state = state }
     }
 }
@@ -241,14 +255,17 @@ struct HttpRouteTable {
     List<HttpRouteGroup> groups = List<HttpRouteGroup>()
     // Whether a route is found only for a host or a listener, which finding one then looks at.
     bool placed = false
+    // The calls of `add`, `get` and the others so far: each route keeps the one that added it.
+    nint calls = 0
 
     // Makes a group inside `parent`, -1 for none, as `Routes.group`, `host` and `listener` say, and
     // gives its place in `groups`. One that does not read is kept, its mistake in `mistakes`, so that
     // what is added to it is not added.
-    nint group(ref this, nint parent, read string prefix, read string host, read string listener) {
-        var made = HttpRouteGroup { prefix = prefix.clone(), host = "", listener = listener.clone(), chain = List<nint>(), links = List<IMiddleware*>(), filters = List<IEndpointFilter*>(), wrong = false }
+    nint group(ref this, nint parent, read string prefix, read string host, read string listener, read Route route) {
+        var made = HttpRouteGroup { prefix = prefix.clone(), host = "", listener = listener.clone(), chain = List<nint>(), links = List<IMiddleware*>(), filters = List<IEndpointFilter*>(), route = httpRouteOver(route, null), wrong = false }
         if parent >= 0 {
             var outer = read this.groups[parent]
+            made.route = httpRouteOver(route, outer.route)
             made.prefix = $"{outer.prefix}{prefix}".toString()
             made.host = outer.host.clone()
             if listener.isEmpty() {
@@ -286,6 +303,26 @@ struct HttpRouteTable {
                 made.host = named
             }
         }
+        if !made.wrong {
+            var title = $"the group `{made.prefix}`".toString()
+            if !host.isEmpty() {
+                title = $"the group of the host `{host}`".toString()
+            } else if !listener.isEmpty() {
+                title = $"the group of the listener `{listener}`".toString()
+            } else if prefix.isEmpty() {
+                title = "a group of no prefix"
+            }
+            if route.name is not null {
+                this.mistakes.add($"{title}: a group gives its routes no name, which is one endpoint's: `Route {{ name = ... }}` is given to a route".toString())
+                made.wrong = true
+            } else {
+                var wrong = httpRouteWrong(route)
+                if wrong is not null {
+                    this.mistakes.add($"{title}: {wrong}".toString())
+                    made.wrong = true
+                }
+            }
+        }
         made.chain.add(this.groups.length())
         this.groups.add(made)
         return this.groups.length() - 1
@@ -293,18 +330,22 @@ struct HttpRouteTable {
 
     // Adds a route as `Routes.add` says, in `group`, -1 for none, and gives its place in `list`; -1
     // when it is a mistake, kept in `mistakes`, and not added, and when its group is one.
-    nint add(ref this, nint group, read string method, read string template, IHttpRouted* routed) {
+    nint add(ref this, nint group, read string method, read string template, IHttpRouted* routed, read Route given) {
         var full = this.template(group, method, template)
         if full is null {
             return -1
         }
-        return this.addWhole(group, method, full, routed)
+        return this.addWhole(group, method, full, routed, given)
     }
 
     // Adds a route of `group` whose template is whole, the prefix of the group in it, as `add` does.
-    nint addWhole(ref this, nint group, read string method, read string full, IHttpRouted* routed) {
+    nint addWhole(ref this, nint group, read string method, read string full, IHttpRouted* routed, read Route given) {
         var named = httpRouteMethod(method)
-        var route = HttpRoute { method = named, template = full.clone(), routed = routed, parts = List<HttpRoutePart>(), names = List<string>(), group = group, host = "", listener = "" }
+        var said = httpRouteOver(given, null)
+        if group >= 0 {
+            said = httpRouteOver(given, this.groups[group].route)
+        }
+        var route = HttpRoute { method = named.clone(), template = full.clone(), routed = routed, parts = List<HttpRoutePart>(), names = List<string>(), group = group, host = "", listener = "", call = this.calls, endpoint = new shared Endpoint { method = named, template = full.clone(), route = said } }
         if group >= 0 {
             route.host = this.groups[group].host.clone()
             route.listener = this.groups[group].listener.clone()
@@ -314,9 +355,22 @@ struct HttpRouteTable {
             return -1
         }
         var wrong = httpRouteParse(route.template, ref route.parts, ref route.names)
+        if wrong is null {
+            wrong = httpRouteWrong(given)
+        }
         if wrong is not null {
             this.mistakes.add($"the route `{route.method} {route.template}`: {wrong}".toString())
             return -1
+        }
+        var name = read given.name
+        if name is not null {
+            for other in read this.list {
+                var theirs = read other.endpoint.route.name
+                if theirs is not null && theirs == name && other.call != route.call {
+                    this.mistakes.add($"the routes `{other.method} {other.template}` and `{route.method} {route.template}` are both named `{name}`: a name is one endpoint's, the routes of one `map` together".toString())
+                    return -1
+                }
+            }
         }
         for other in read this.list {
             if other.method != route.method || !httpRoutesTie(other.parts, route.parts) || !httpRouteWheresMeet(other, route) {
@@ -410,19 +464,19 @@ struct HttpRouteTable {
     }
 
     // Adds a route of an endpoint of a function without a body, given `state`, as `Routes.get` says.
-    void shaped<T, S, A>(ref this, nint group, read string method, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, shared S state) where T : IDecodable where S : ISendable where A : IAnswer {
+    void shaped<T, S, A>(ref this, nint group, read string method, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, shared S state, read Route given) where T : IDecodable where S : ISendable where A : IAnswer {
         var full = this.template(group, method, template)
         if full is null {
             return
         }
         var plan = this.argsPlan<T>(group, method, full)
         if plan is not null {
-            _ = this.addWhole(group, method, full, new HttpShaped<T, S, A> { endpoint = endpoint, state = state, plan = plan })
+            _ = this.addWhole(group, method, full, new HttpShaped<T, S, A> { endpoint = endpoint, state = state, plan = plan }, given)
         }
     }
 
     // Adds a route of an endpoint of a function with a body, given `state`, as `Routes.post` says.
-    void bodied<T, B, S, A>(ref this, nint group, read string method, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint, shared S state, read string accepts) where T : IDecodable where B : IDecodable, ISendable where S : ISendable where A : IAnswer {
+    void bodied<T, B, S, A>(ref this, nint group, read string method, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint, shared S state, read string accepts, read Route given) where T : IDecodable where B : IDecodable, ISendable where S : ISendable where A : IAnswer {
         var full = this.template(group, method, template)
         if full is null {
             return
@@ -441,7 +495,7 @@ struct HttpRouteTable {
             }
             Error(_) => {}
         }
-        _ = this.addWhole(group, method, full, new HttpBodied<T, B, S, A> { endpoint = endpoint, state = state, plan = plan, formTaken = formTaken, form = form, accepts = accepts.clone() })
+        _ = this.addWhole(group, method, full, new HttpBodied<T, B, S, A> { endpoint = endpoint, state = state, plan = plan, formTaken = formTaken, form = form, accepts = accepts.clone() }, given)
     }
 
     // The plan of `T` for the route `method full`; `null` when the template does not read or `T`
@@ -451,7 +505,7 @@ struct HttpRouteTable {
         var values = List<string>()
         if httpRouteParse(full, ref parts, ref values) is not null {
             // `addWhole` names what is wrong with the template.
-            _ = this.addWhole(group, method, full, new HttpPlainRouted { endpoint = new HttpNotFound {} })
+            _ = this.addWhole(group, method, full, new HttpPlainRouted { endpoint = new HttpNotFound {} }, Route {})
             return null
         }
         match httpArgsPlan<T>(values) {
@@ -464,10 +518,24 @@ struct HttpRouteTable {
     }
 
     // Finds the route of the request, as the pipeline reaches the links of `use`: what `answerAsync`
-    // does with it is kept in the request. With no routes, nothing. A route of a host or a listener
-    // other than the request's is not looked at (choice 3765).
+    // does with it is kept in the request, its endpoint in `ctx.endpoint` (choice 3769), and the
+    // limit of a body its route gives is set (choice 3770). With no routes, nothing. A route of a
+    // host or a listener other than the request's is not looked at (choice 3765).
     void route(read this, ref HttpContext ctx, read RouterOptions options) {
+        this.look(ref ctx, options)
+        var endpoint = read ctx.endpoint
+        if endpoint is not null {
+            var most = endpoint.route.maxBodyBytes
+            if most is not null {
+                ctx.request.setMaxBodyBytes(most)
+            }
+        }
+    }
+
+    // Finds the route of the request for `route`, and its endpoint.
+    void look(read this, ref HttpContext ctx, read RouterOptions options) {
         ctx.request.routed = HttpNotRouted
+        ctx.endpoint = null
         ctx.request.routeMarks.clear()
         ctx.request.routeBytes.clear()
         if this.list.isEmpty() {
@@ -497,6 +565,7 @@ struct HttpRouteTable {
         }
         if found >= 0 {
             ctx.request.routed = found
+            ctx.endpoint = share this.list[found].endpoint
             for at in 0..ctx.request.routeMarks.length() {
                 ctx.request.routeMarks[at] += ctx.request.pathStart
             }
@@ -791,6 +860,11 @@ struct HttpRoute {
     string host
     // The listener it is found through; empty for any.
     string listener
+    // The call of `add`, `get` or the others that added it: the routes of one `map` share their
+    // name.
+    nint call
+    // What `ctx.endpoint` is given when a request finds it.
+    shared Endpoint endpoint
 }
 
 // A group of routes as `Routes.group`, `host` and `listener` make it.
@@ -808,6 +882,8 @@ struct HttpRouteGroup {
     // Its links of the pipeline and the filters of its endpoints, the first given first.
     List<IMiddleware*> links
     List<IEndpointFilter*> filters
+    // What it says of its routes, its own over that of the group it is in.
+    Route route
     // Whether it, or a group it is in, does not read: its routes are not added.
     bool wrong
 }
@@ -1257,4 +1333,30 @@ string httpRouteWhereShared(read HttpRoute a, read HttpRoute b) {
         return $"through `{listener}`".toString()
     }
     return $"through `{listener}` to `{host}`".toString()
+}
+
+// What `own` says, and what it leaves out as `under` says it.
+Route httpRouteOver(read Route own, read Route? under) {
+    var made = Route { name = null, maxBodyBytes = own.maxBodyBytes }
+    var name = read own.name
+    if name is not null {
+        made.name = name.clone()
+    }
+    if under is not null && made.maxBodyBytes is null {
+        made.maxBodyBytes = under.maxBodyBytes
+    }
+    return made
+}
+
+// What is wrong with what a route or a group says of itself; `null` when nothing is.
+string? httpRouteWrong(read Route route) {
+    var name = read route.name
+    if name is not null && name.isEmpty() {
+        return "a name is not empty"
+    }
+    var most = route.maxBodyBytes
+    if most is not null && most < 0 {
+        return $"`maxBodyBytes` is {most}: a limit is not negative".toString()
+    }
+    return null
 }

@@ -573,7 +573,7 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         request = HttpServerRequest { reading = reading, cell = share cell, major = overHttp2 ? 2 : 1, secured = secured, pathStart = 0, pathEnd = 0, queryStart = 0, queryEnd = 0, decoded = null, formBytes = List<byte>(), formMarks = List<nint>(), formRead = false },
         response = HttpServerResponse { cell = share cell, headers = HttpHeaders(), trailers = HttpHeaders(), filters = List<IAnswerFilter*>() },
         connection = info, server = HttpServerCounters { counts = share core.counts }, aborted = given, stopping = core.stopping.token(),
-        traceId = TraceId { high = 0, low = 0 }
+        traceId = TraceId { high = 0, low = 0 }, endpoint = null
     }
     nint served = 0
     while true {
@@ -629,6 +629,7 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         if !ctx.items.isEmpty() {
             ctx.items.clear()
         }
+        ctx.endpoint = null
         if gone.isCancelled() {
             httpCountAborted(share core, ref ctx)
         }
@@ -919,6 +920,38 @@ struct HttpCell : IDisposable {
 
 // ---- what the application is given
 
+// What a route says of itself (proposal 13, choice 3768), for the links that run before its
+// endpoint, as `JsonOptions` says how JSON is read: given after the endpoint,
+// `app.routes.post("/files", upload, Route { maxBodyBytes = 1000000000 })`, and to a group for each of
+// its routes, a route's own over its group's and a group's own over that of the group it is in.
+// The links read it in `ctx.endpoint` once the route is found. One that does not read is an error
+// of the start: the route, or the group and its routes, is not added.
+public struct Route {
+    // The name of the endpoint (choice 3771), for the log of requests and the links that read
+    // `ctx.endpoint`: one endpoint's, the routes of one `map` together. A name given to two, an
+    // empty one, and one given to a group, are errors of the start.
+    public string? name = null
+    // The most bytes of a request's body (choice 3770), in place of the server's `maxBodyBytes`, as
+    // an endpoint that takes uploads wants; `null` for the server's. It is set when the route is
+    // found, before the links after the finding run: one of them may set another with
+    // `ctx.request.setMaxBodyBytes`, `null` for none. It is not negative.
+    public long? maxBodyBytes = null
+}
+
+// The endpoint the routes found for a request (proposal 13, choice 3769), in `ctx.endpoint` from
+// the finding on, as ASP.NET Core's `HttpContext.GetEndpoint()` gives it: what the links after the
+// finding and the filters read, authorization its policy, the log of requests its name. `null`
+// before the finding and for a request no route takes, those answered 405, 308, 204 to `OPTIONS`
+// and the fallback among them.
+public struct Endpoint {
+    // The method of the route, in capitals, `GET`: that of `GET` for a request of `HEAD` it answers.
+    public string method
+    // The template of the route, the prefixes of its groups before its own: `/api/tenants/{id}`.
+    public string template
+    // What the route says of itself, its groups' under its own.
+    public Route route
+}
+
 // A request and its answer, with the connection and two tokens (choice 3423): the parts are
 // fields, so that a program reads the request and writes the answer at once.
 public struct HttpContext {
@@ -937,6 +970,9 @@ public struct HttpContext {
     // The trace of the request, W3C's: the client's `traceparent` when it reads, else a new one
     // (choices 3643 and 3650).
     public TraceId traceId
+    // The endpoint the routes of `HttpApp` found for the request, what its route says of itself
+    // (choice 3769): `null` before they look, and for a request no route takes.
+    public shared Endpoint? endpoint
     // What the parts of a program that serve one request hand to each other, each under a key
     // (choices 3718 and 3725), as ASP.NET Core's `HttpContext.Items`: a link of the chain keeps a
     // value, `ctx.items.set("tenant", tenant)`, and what runs after it reads it by the key and its

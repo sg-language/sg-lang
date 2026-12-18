@@ -2091,6 +2091,14 @@ fn lent_source<'n>(bounds: &Bounds, names: &'n Names) -> Option<(&'n str, &'n st
     asked.flat_map(|known| &known.all).find_map(|under| names.interfaces.get_key_value(under).and_then(|(full, known)| known.source.as_ref().map(|(source, _)| (full.as_str(), source.as_str()))))
 }
 
+/// The type `T {}` builds as a value of `ty`: `ty`, or what a `T?` holds.
+fn literal_type(ty: &Ty) -> &Ty {
+    match ty {
+        Ty::Nullable(inner) => literal_type(inner),
+        _ => ty,
+    }
+}
+
 /// Whether `T {}`, written as the default value of a field or a parameter, builds a value of
 /// `ty` (a `T?` too).
 fn literal_of(written: &str, ty: &Ty) -> bool {
@@ -2279,6 +2287,7 @@ fn default_holds(held: &Ty) -> std::borrow::Cow<'_, Ty> {
 /// `from` names as a method of a type names the source of its type.
 fn func_sig_of(func: &Func, names: &Names, owner: Option<&str>, lent_from: Option<&str>) -> Res<FuncSig> {
     let mut params = Vec::new();
+    let mut defaults = Vec::new();
     for param in &func.params {
         ASYNC_PARAM.with(|set| set.set(Some(func.is_async)));
         let ty = resolve_type(&param.ty, names, false)?;
@@ -2305,9 +2314,20 @@ fn func_sig_of(func: &Func, names: &Names, owner: Option<&str>, lent_from: Optio
                 _ => {}
             }
         }
+        // `T {}` is the type it names here, where the function is written: a call that leaves the
+        // argument out reads it by its full name, so that a type of the same name where the call
+        // is written, `Route` of a program beside `app.routes.get`, is not taken for it.
+        let mut default = param.default.clone();
+        if let Some(FieldDefault::Expr(Expr { kind: ExprKind::StructLit { name, types, .. }, .. })) = &mut default {
+            if let Ty::Struct(full) = literal_type(ty.strip_borrow()) {
+                if types.is_empty() && !full.contains('<') {
+                    *name = full.clone();
+                }
+            }
+        }
+        defaults.push(default);
         params.push(ty);
     }
-    let defaults = func.params.iter().map(|param| param.default.clone()).collect();
     let ret = resolve_type(&func.ret, names, true)?;
     let holder = match (&func.this_ty, owner) {
         (Some(written), Some(owner)) => {

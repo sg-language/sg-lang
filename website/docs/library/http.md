@@ -332,17 +332,17 @@ the route `GET /v{n}`: a segment is a value or a word, not both: `v{n}`
 
 | Signature | What it does |
 |---|---|
-| `void add(ref this, read string method, read string template, IEndpoint* endpoint)` | Adds a route: requests of `method`, a token found whatever the case of its letters, whose path `template` takes are answered by `endpoint`. A template starts with `/`; it has no empty segment but the last, no `?` or `#`, no `.` or `..`, no segment that is a value and a word (`/v{n}`), no name twice, and `{*name}` only last; a name is letters and digits of ASCII and `_`, no digit first. A template that does not read, and a route that ties with one added before, is not added, and `HttpApp.runAsync` names it before it listens |
-| `void get<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer` | Adds a route of `GET` whose endpoint is a function, async or not, as [below](#endpoints-of-a-function) |
-| `void delete<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer` | The same for `DELETE` |
-| `void map<T, A>(ref this, read List<string> methods, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer` | The same for each of `methods`: an endpoint of other methods, which reads a body itself from the context |
-| `void post<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer` | Adds a route of `POST` whose endpoint is a function that takes the body after the struct, as [below](#endpoints-of-a-body) |
-| `void put<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer` | The same for `PUT` |
-| `void patch<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer` | The same for `PATCH` |
+| `void add(ref this, read string method, read string template, IEndpoint* endpoint, read Route route = Route {})` | Adds a route: requests of `method`, a token found whatever the case of its letters, whose path `template` takes are answered by `endpoint`. A template starts with `/`; it has no empty segment but the last, no `?` or `#`, no `.` or `..`, no segment that is a value and a word (`/v{n}`), no name twice, and `{*name}` only last; a name is letters and digits of ASCII and `_`, no digit first. A template that does not read, and a route that ties with one added before, is not added, and `HttpApp.runAsync` names it before it listens |
+| `void get<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where A : IAnswer` | Adds a route of `GET` whose endpoint is a function, async or not, as [below](#endpoints-of-a-function) |
+| `void delete<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where A : IAnswer` | The same for `DELETE` |
+| `void map<T, A>(ref this, read List<string> methods, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where A : IAnswer` | The same for each of `methods`: an endpoint of other methods, which reads a body itself from the context |
+| `void post<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer` | Adds a route of `POST` whose endpoint is a function that takes the body after the struct, as [below](#endpoints-of-a-body) |
+| `void put<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer` | The same for `PUT` |
+| `void patch<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer` | The same for `PATCH` |
 | `void filter(ref this, IEndpointFilter* filter)` | Gives the endpoint of every route a [filter](#filters-of-an-endpoint), the routes added before and after; the first given runs first |
-| `RouteGroup<T> group<T>(ref this, read string prefix, shared T state) from this where T : ISendable` | A [group](#groups-of-routes) of routes whose templates start with `prefix`, its endpoints given `state` |
-| `RouteGroup<T> host<T>(ref this, read string host, shared T state) from this where T : ISendable` | A group whose routes a request to `host` alone sees, its port aside: `api.example.com`, or `*.example.com` for every name below it |
-| `RouteGroup<T> listener<T>(ref this, read string name, shared T state) from this where T : ISendable` | A group whose routes a request through the listener `name` alone sees (`ListenOptions.name`) |
+| `RouteGroup<T> group<T>(ref this, read string prefix, shared T state, read Route route = Route {}) from this where T : ISendable` | A [group](#groups-of-routes) of routes whose templates start with `prefix`, its endpoints given `state` |
+| `RouteGroup<T> host<T>(ref this, read string host, shared T state, read Route route = Route {}) from this where T : ISendable` | A group whose routes a request to `host` alone sees, its port aside: `api.example.com`, or `*.example.com` for every name below it |
+| `RouteGroup<T> listener<T>(ref this, read string name, shared T state, read Route route = Route {}) from this where T : ISendable` | A group whose routes a request through the listener `name` alone sees (`ListenOptions.name`) |
 
 | Field | What it is |
 |---|---|
@@ -869,6 +869,140 @@ the group of the host `api.example.com:8080`: a host is a name, `api.example.com
 the routes `GET /y` of the host `shop.example.com` and `GET /y` of the listener `admin` both take some requests, those through `admin` to `shop.example.com`, and neither is more specific than the other: a request would not know which to go to
 ```
 
+## What a route says of itself
+
+A route says what the links before its endpoint need to know of it with a [`Route`](#route), given after the
+endpoint: its `name`, and `maxBodyBytes`, the most bytes of a request's body in place of the server's limit, for an
+endpoint that takes uploads. A group given one, after its state, gives it to each of its routes; a route's own is
+over its group's, and a group's over that of the group it is in.
+
+Once the route of a request is found, `ctx.endpoint` holds its [`Endpoint`](#endpoint): the method, the template
+with the prefixes of its groups, and what its route says, for the links of `use` and the filters, as ASP.NET Core's
+`HttpContext.GetEndpoint()`. A link of `useBeforeRouting` finds `null`, and so does every link for a request no
+route takes: those answered 405, 308 and 204 to `OPTIONS`, and the fallback. `HEAD` finds the endpoint of `GET`.
+The limit of a body is set when the route is found, so a link after it may set another with
+[`ctx.request.setMaxBodyBytes`](#httpserverrequest).
+
+```sg
+struct Shop {
+    string name
+}
+
+struct OrderKey : IDecodable {
+    long id
+}
+
+struct Upload : IDecodable {
+    string name
+}
+
+// A link that writes what the routes found.
+struct Logged : IMiddleware {
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        var endpoint = read ctx.endpoint
+        if endpoint is null {
+            print("  no endpoint")
+        } else {
+            var name = read endpoint.route.name
+            var said = $"  {endpoint.method} {endpoint.template}, named {name ?? "-"}".toString()
+            var limit = endpoint.route.maxBodyBytes
+            if limit is not null {
+                said = $"{said}, a body of at most {limit} bytes".toString()
+            }
+            print(said)
+        }
+        return await next.runAsync(ref ctx)
+    }
+}
+
+Result<TextAnswer, HttpError> getOrder(OrderKey key, read Shop state, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = $"order {key.id}".toString() })
+}
+
+Result<TextAnswer, HttpError> upload(NoArgs args, Upload body, read Shop state, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = $"kept {body.name}".toString() })
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var shop = new shared Shop { name = "corner" }
+    var app = HttpApp(host, share shop)
+    app.server.stopOnSignals = false
+    app.listenUnix("said.sock")
+    app.use(new Logged {})
+    app.routes.get("/orders/{id}", getOrder, Route { name = "order" })
+    var files = app.routes.group("/files", share shop, Route { maxBodyBytes = 50_000_000 })
+    files.post("", upload, Route { name = "upload" })
+    return Ok(app)
+}
+
+// The connection, once the server listens.
+async Result<UnixStream, IoError> connect() {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync("said.sock")
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// A client in the same program, so that the example ends.
+async Result<void, IoError> ask(CancellationSource stop) {
+    var asked = List<string> {
+        "GET /orders/7 HTTP/1.1\r\nhost: here\r\nconnection: close\r\n\r\n",
+        "POST /files HTTP/1.1\r\nhost: here\r\ncontent-type: application/json\r\ncontent-length: 16\r\nconnection: close\r\n\r\n{\"name\":\"a.txt\"}",
+        "GET /nowhere HTTP/1.1\r\nhost: here\r\naccept: text/plain\r\nconnection: close\r\n\r\n"
+    }
+    for request in read asked {
+        var conn = try await connect()
+        try await conn.writeBytesAsync(request.asBytes())
+        var got = List<byte>()
+        var buffer = byte[4096](0)
+        while true {
+            var n = try await conn.readBytesAsync(ref buffer[..])
+            if n == 0 {
+                break
+            }
+            got.addAll(buffer[0..n])
+        }
+        var text = string.fromUtf8(got[..]) ?? ""
+        print($"{request.before(" HTTP") ?? ""}: {text.before("\r\n") ?? ""}, {text.after("\r\n\r\n") ?? ""}".toString().trim())
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, AppError> main(List<string> args) {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = ask(stop)
+    try await HttpApp.runAsync(start, "SHOP", args, token)
+    _ = await client
+    return Ok()
+}
+```
+
+It prints, with the log's line on the standard error:
+
+```text
+  GET /orders/{id}, named order
+GET /orders/7: HTTP/1.1 200 OK, order 7
+  POST /files, named upload, a body of at most 50000000 bytes
+POST /files: HTTP/1.1 200 OK, kept a.txt
+  no endpoint
+GET /nowhere: HTTP/1.1 404 Not Found, Not Found
+```
+
+A name is one endpoint's: the routes of one `map` share theirs, and two routes given one name end the run before it
+serves, as an empty name, a negative limit and a name given to a group do:
+
+```text
+the routes `GET /a` and `GET /b` are both named `same`: a name is one endpoint's, the routes of one `map` together
+the route `POST /d`: `maxBodyBytes` is -1: a limit is not negative
+the group `/named`: a group gives its routes no name, which is one endpoint's: `Route { name = ... }` is given to a route
+```
+
 ## `RouteGroup`
 
 A group of routes, `RouteGroup<S>`, of the state `S` its endpoints are given, lent from the routes it was made
@@ -878,12 +1012,31 @@ from.
 |---|---|
 | `void use(ref this, IMiddleware* link)` | Adds a link that runs for the routes of the group alone, after the application's and before the filters, outside those given after it and those of a group inside this one |
 | `void filter(ref this, IEndpointFilter* filter)` | Gives the endpoints of the group's routes a filter, inside those of every route and of the groups this one is in; the routes added before and after |
-| `void add(ref this, read string method, read string template, IEndpoint* endpoint)` | Adds a route as `app.routes.add` does, its template after the prefix |
-| `void get<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer` | Adds a route of `GET` whose endpoint is a function given the state of the group; `delete` and `map` the same |
-| `void post<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer` | Adds a route of `POST` whose endpoint takes the body; `put` and `patch` the same |
-| `RouteGroup<T> group<T>(ref this, read string prefix, shared T state) from this where T : ISendable` | A group inside this one, its prefix after this one's |
-| `RouteGroup<T> host<T>(ref this, read string host, shared T state) from this where T : ISendable` | A group inside this one whose routes a request to `host` alone sees |
-| `RouteGroup<T> listener<T>(ref this, read string name, shared T state) from this where T : ISendable` | A group inside this one whose routes a request through the listener `name` alone sees |
+| `void add(ref this, read string method, read string template, IEndpoint* endpoint, read Route route = Route {})` | Adds a route as `app.routes.add` does, its template after the prefix |
+| `void get<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where A : IAnswer` | Adds a route of `GET` whose endpoint is a function given the state of the group; `delete` and `map` the same |
+| `void post<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read Route route = Route {}) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer` | Adds a route of `POST` whose endpoint takes the body; `put` and `patch` the same |
+| `RouteGroup<T> group<T>(ref this, read string prefix, shared T state, read Route route = Route {}) from this where T : ISendable` | A group inside this one, its prefix after this one's |
+| `RouteGroup<T> host<T>(ref this, read string host, shared T state, read Route route = Route {}) from this where T : ISendable` | A group inside this one whose routes a request to `host` alone sees |
+| `RouteGroup<T> listener<T>(ref this, read string name, shared T state, read Route route = Route {}) from this where T : ISendable` | A group inside this one whose routes a request through the listener `name` alone sees |
+
+## `Route`
+
+What a route says of itself, given after its endpoint or a group's state; `Route {}` says nothing.
+
+| Field | What it is |
+|---|---|
+| `string? name = null` | The name of the endpoint, for the log of requests and the links that read `ctx.endpoint`: one endpoint's, the routes of one `map` together; not empty, and not given to a group |
+| `long? maxBodyBytes = null` | The most bytes of a request's body, in place of the server's `maxBodyBytes`; `null` for the server's. Set when the route is found; not negative |
+
+## `Endpoint`
+
+The endpoint the routes found for a request, in `ctx.endpoint`.
+
+| Field | What it is |
+|---|---|
+| `string method` | The method of the route, in capitals: that of `GET` for a request of `HEAD` |
+| `string template` | The template of the route, the prefixes of its groups before its own: `/api/tenants/{id}` |
+| `Route route` | What the route says of itself, its groups' under its own |
 
 ## `IEndpointFilter`
 
@@ -901,6 +1054,7 @@ The call of the endpoint of a route, lent to a filter for the time of its call.
 | `async Result<void, HttpError> nextAsync(ref this, ref HttpContext ctx)` | Runs the next filter, or the endpoint after the last. A panic when the endpoint has been called |
 | `read T? args<T>(read this)` | The struct the endpoint asks for of the route and the query, lent; `null` when it asks for another type, for an endpoint `add` was given, and once it has been called |
 | `read B? body<B>(read this)` | The body the endpoint of `post`, `put` or `patch` asks for, lent as `args` is; `null` for an endpoint of no body |
+| `read Endpoint endpoint(read this) from this` | The [endpoint](#endpoint) the filter is called for, as `ctx.endpoint` holds it once the route is found, here never `null` |
 | `int status(read this)` | Once `nextAsync` has returned: the status the answer began with, as the [filters of the answer](#ianswerfilter) left it, or that of the redirect asked for; 0 when none was written, as when the endpoint gave back an error |
 
 ## `NoArgs`
@@ -2229,6 +2383,7 @@ and writes the answer at once; a program does not make one, the server gives it.
 | `CancellationToken aborted` | Cancelled when the request is not to be served any longer: its client went, a limit closed the connection, or the server stopped and its time ran out |
 | `CancellationToken stopping` | Cancelled when the server begins to stop: an answer that goes on for as long as its client stays ends then |
 | `TraceId traceId` | The [trace](#traceid) of the request: the client's `traceparent` when it is in the form of version `00`, else a new one |
+| `shared Endpoint? endpoint` | The [endpoint](#what-a-route-says-of-itself) the routes of `HttpApp` found for the request, and what its route says of itself; `null` before they look, and for a request no route takes |
 | `Items items` | [What the request carries](#the-items-of-a-request) from one part of the program to another, each value under a key: empty when the request comes, let go when it has been served |
 
 | Signature | What it does |

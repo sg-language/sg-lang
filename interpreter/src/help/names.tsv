@@ -160,6 +160,7 @@ DirectoryRoot	library type	Types of the library	a type of the library, in Files 
 DirectoryWatcher	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#watching-a-folder
 Duration	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#duration
 EncodingError	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#encodingerror
+Endpoint	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#endpoint
 EndpointCall	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#endpointcall
 Environment	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#environment
 ExitStatus	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#exitstatus-and-processerror
@@ -294,6 +295,7 @@ RegexErrorKind	library type	Types of the library	a type of the library, in Regul
 RegexMatch	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#matches-and-groups
 Result	library type	Types of the library	a type of the library, in What every type has		https://sg-lang.org/library/types#resultt-e
 Roots	library type	Types of the library	a type of the library, in Certificates		https://sg-lang.org/library/certificates
+Route	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#route
 RouteGroup	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#routegroup
 RouterOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#routes
 Routes	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#routes

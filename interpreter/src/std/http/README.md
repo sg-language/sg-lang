@@ -39,6 +39,10 @@ The types are seen from every file of a program, with no `require` line and no `
   its prefix and whose endpoints are given its state; each route keeps its group, each group the chain of the groups
   it is in, and their links run through `Next` of `app.sg` and their filters through `EndpointCall`, walking the
   chain. A route of a host or a listener is looked at only by a request that sees it, once one has been added.
+  What a route says of itself (choices 3768 to 3772): each route keeps a `shared Endpoint`, made at the start with
+  the `Route` it was given over its group's, which `route` puts in `ctx.endpoint` once it finds it, and then sets
+  its limit of a body; `Route` and `Endpoint` are in `server.sg`, beside `HttpContext`, which a program of
+  `HttpServer` alone reads too. A name given to two calls is an error of the start, the calls counted in the table.
 - `endpoints.sg`: the endpoints of functions (choices 3732 to 3735 and 3737 to 3739), which `get`, `delete`, `map`,
   `post`, `put` and `patch` of `Routes<S>` add: `HttpShaped` reads the struct a function asks for from the route and
   the query with `HttpArgsDecoder`, awaits the function with the state and the context, and writes the `IAnswer` it
