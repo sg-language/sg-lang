@@ -6677,13 +6677,13 @@ const AGREES: &str = "byte[32] fromHex(read string hex) {\n    var bytes = Hex.d
 /// The shared secret `AGREES` prints (RFC 7748, section 5.2).
 const AGREED: &str = "c3da55379de9c6908e94ea4df28d084f32eccf03491c71f754b4075577a28552\n";
 
-/// The objects of the C of `std` in the cache `cache`, each with when its C was written.
+/// The objects of the C of `std` in the cache `cache`, each with the time of the object itself.
 fn objects_in(cache: &Path) -> Vec<(String, std::time::SystemTime)> {
     let mut found: Vec<(String, std::time::SystemTime)> = std::fs::read_dir(cache.join("c"))
         .map(|read| read.flatten().map(|entry| entry.path()).filter(|path| path.extension().is_some_and(|extension| extension == "o")).collect::<Vec<_>>())
         .unwrap_or_default()
         .into_iter()
-        .map(|path| (path.file_name().unwrap().to_string_lossy().into_owned(), std::fs::metadata(path.with_extension("c")).unwrap().modified().unwrap()))
+        .map(|path| (path.file_name().unwrap().to_string_lossy().into_owned(), std::fs::metadata(&path).unwrap().modified().unwrap()))
         .collect();
     found.sort();
     found
@@ -6691,8 +6691,9 @@ fn objects_in(cache: &Path) -> Vec<(String, std::time::SystemTime)> {
 
 /// Choice 3519: the C files of `std` a program takes in are compiled apart, once for the
 /// compiler, its flags and their text, and the object is kept in the cache: a second build
-/// with the same flags takes it as it is, one with other flags makes another. The C `emit-c`
-/// prints still carries them whole, and builds alone.
+/// with the same flags takes it as it is, its time too, which the linker of macOS keeps in the
+/// map of the debugging information (the time of its use is the C's beside it); one with other
+/// flags makes another. The C `emit-c` prints still carries them whole, and builds alone.
 #[test]
 fn the_c_of_std_is_compiled_once_for_its_flags() {
     let dir = work("the_c_of_std_is_compiled_once_for_its_flags");
