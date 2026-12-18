@@ -75,6 +75,17 @@ struct Pages : IEndpoint {
         var lease = ctx.items.get<Lease>("lease")?.of ?? "(none)"
         // A key of another type is not there for this one.
         var wrong = ctx.items.get<string>("tenant") is null
+        if path == "/last" {
+            // The lease of `/b` is let go once its answer is written, as the request ends on the
+            // other connection, which may be after the client has read the answer and sent this
+            // request: wait for it, a second at most. A lease never let go stays counted.
+            for _ in 0..1000 {
+                if this.shop.open.load() <= 1 {
+                    break
+                }
+                await Task.delay(1)
+            }
+        }
         var text = $"tenant {tenant}, steps {steps}, items before {before}, lease {lease}, wrong type is null {wrong}, kept {ctx.items.length()}, open {this.shop.open.load()}\n".toString()
         if path == "/note" {
             ctx.items.set("note", "seen")
