@@ -580,7 +580,7 @@ A source cancels; its tokens are looked at by the work, where the work chooses.
 | `CancellationSource CancellationSource.linked(read CancellationToken token)` | One cancelled when the token's source is, as well as by itself; cancelling it leaves that source as it is (tokio's `child_token()`) |
 | `CancellationToken token(read this)` | A token of the source |
 | `void cancel(read this)` | Cancels every token of it; again is nothing |
-| `void cancelAfter(read this, int ms)` | Cancels it `ms` from now, in place of any time set before (C#'s `CancelAfter`); 0 cancels now, and a cancelled source stays as it is |
+| `void cancelAfter(read this, int ms)` | Cancels it `ms` from now, in place of any time set before (C#'s `CancelAfter`); 0 cancels now, and a cancelled source stays as it is. Compiled on Linux, `ms` are counted on the kernel's coarse clock, cheap to read before every read and write of a connection: up to a tick (1 to 4 ms) late, or a few milliseconds early when the kernel's tick comes late. `after(ms)` counts them as a delay does |
 | `bool isCancelled(read this)` | On a source and on a token |
 | `bool canBeCancelled(read this)` on a token | `false` for `CancellationToken.None`, `true` for a token of a source (C#'s `CanBeCanceled`): a library that sets a time limit of its own links a source only to a token that can cancel |
 | `Result<void, Cancelled> check(read this)` on a token | `Error(Cancelled { })` once it is cancelled |

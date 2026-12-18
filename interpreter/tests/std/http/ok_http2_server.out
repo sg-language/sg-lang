@@ -24,7 +24,7 @@ over TLS, ALPN chose h2
 abusive connections: 3
 a window that never opens:
   1: 200 reset INTERNAL_ERROR
-  after 300 ms at least: true
+  let go of after its 300 ms: true
 a stop:
 the slow request came
   GOAWAY, last stream 2147483647, NO_ERROR

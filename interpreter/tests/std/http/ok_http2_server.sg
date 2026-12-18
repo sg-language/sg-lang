@@ -508,8 +508,16 @@ async Result<void, IoError> shut(int port) {
     try await client.requestAsync(1, "GET", "/big", List<string>(), "")
     print("a window that never opens:")
     try await printAnswers(ref client, 1)
+    // The server counts its 300 ms, compiled on Linux, from the kernel's coarse clock, which may end
+    // them a few milliseconds early (choice 3731): ten are given.
     var took = started.elapsed().milliseconds()
-    print($"  after 300 ms at least: {took >= 300 && took < 10000}".toString())
+    var within = took >= 290 && took < 10000
+    print($"  let go of after its 300 ms: {within}".toString())
+    // The time itself differs from run to run, so it is printed only when it is out of bounds,
+    // to say which bound it broke.
+    if !within {
+        print($"  took {took} ms".toString())
+    }
     return Ok()
 }
 
