@@ -148,10 +148,13 @@ if (!existsSync(join(manRoot, 'man7'))) {
       continue;
     }
     // The text the site shows for the page (and `sg help` prints) is the text mandoc lays out, line for line.
+    // The margin of five is given: mandoc 1.14.6 and before, the one of Debian and Ubuntu, sets a page of
+    // man(7) seven blanks in, where later ones, the one of macOS, set every page five in (and the width of
+    // a tag, which the old ones take from the margin, is written in the page: `TAGGED` in build.mjs).
     const page = join(plain, 'build', 'manual', `${file}.html`);
     if (!existsSync(page)) continue;
     const plainLines = (text) => text.split('\n').map((line) => line.trimEnd()).join('\n').trim();
-    const laid = execFileSync(mandoc, ['-T', 'utf8', '-O', 'width=78', path], { encoding: 'utf8' }).replace(/.\u0008/gu, '');
+    const laid = execFileSync(mandoc, ['-T', 'utf8', '-O', 'width=78,indent=5', path], { encoding: 'utf8' }).replace(/.\u0008/gu, '');
     const shownHtml = readFileSync(page, 'utf8').match(/<pre[^>]*>([\s\S]*?)<\/pre>/)[1];
     const shown = decode(shownHtml.replace(/<[^>]+>/g, '').replaceAll('&quot;', '"').replaceAll('&#39;', "'"));
     if (plainLines(laid) !== plainLines(shown)) {

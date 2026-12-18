@@ -66,7 +66,9 @@ What it makes, and from what:
 - **Manual pages.** Each word's file also becomes its manual page, `build/man/man7/sg-read.7`, and the text `man`
   shows for it, on the site under Manual. A command's file (`sg-build.md`, `kind: command`) becomes a page of
   section 1, `build/man/man1/sg-build.1` (choice 2087). A link keeps only its text there, as in `sg help`: ``[`packed`](packed.md)`` is `packed`, while code that looks like a link, `int[5](7)`, stays as written. `npm run check` reads them with mandoc's lint, and compares the text the site
-  shows (and `sg help` prints) with the text mandoc lays out, line for line.
+  shows (and `sg help` prints) with the text mandoc lays out, line for line, 78 columns wide and five blanks in.
+  The margin is given to mandoc and the width of a tag (`.TP 7n`) is written in the page, since mandoc 1.14.6,
+  Debian's and Ubuntu's, sets a page of man(7) seven in and a tag's text as far past it as the margin.
 - **`sg help`** (choice 2082). The same text, without man's top and foot lines, and with the pages under SEE
   ALSO named `sg help ref` (`sg help sg-build` for a command) and wrapped again to 78 columns, is what
   `sg help read` prints, and `sg build --help` for a command (choice 2088):
