@@ -69,11 +69,21 @@ fn takes_long(path: &Path) -> bool {
     in_library(path) && path.parent().and_then(Path::file_name).is_some_and(|folder| ["app", "crypto", "http", "tls"].iter().any(|long| folder == *long))
 }
 
+/// The programs that take the longest each, two to four minutes on Linux on CI, built or
+/// interpreted: first of all in `longest_first`, so that `this_shard` gives each to a part of its
+/// own. In the order of their names, two or three of them fell in one part, which took 18 minutes
+/// where the others took 8 to 14.
+const LONGEST: [&str; 3] = ["ok_gzip_reader", "ok_process_pipes_both_ways", "ok_limbo"];
+
 /// `files` with those that take long first, each kind in its own order (choice 3756): `this_shard`
 /// shares the long ones out evenly among the parts, and each part starts them first, so that the
-/// last programs of a part are short ones and its threads end about together.
+/// last programs of a part are short ones and its threads end about together. The `LONGEST` come
+/// before all others, one in each of the first parts.
 fn longest_first(mut files: Vec<PathBuf>) -> Vec<PathBuf> {
-    files.sort_by_key(|path| !takes_long(path));
+    files.sort_by_key(|path| {
+        let longest = LONGEST.iter().position(|name| path.file_stem().is_some_and(|stem| stem == *name));
+        (longest.unwrap_or(LONGEST.len()), !takes_long(path))
+    });
     files
 }
 

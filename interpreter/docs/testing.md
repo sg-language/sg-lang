@@ -16,7 +16,8 @@ seven minutes; the longest tests are `compiled` and `golden`.
 On CI the tests are built once, by `cargo nextest archive`, and run in parts on several machines at once
 (`.github/workflows/linux.yml` and `windows.yml`). The programs of `compiled` and `golden` are shared out among
 the parts by `GOLDEN_SHARD=k/n`, which takes the k-th of every n in the order the test lists them, the longest
-first (the folders `app`, `crypto`, `http` and `tls` of `tests/std`)
+first (the three that take the longest each, one in each part, `LONGEST` in `golden.rs`, then the folders `app`,
+`crypto`, `http` and `tls` of `tests/std`)
 (`GOLDEN_SHARD=2/4 cargo test --release --test golden` runs the second quarter on any machine), the two tests one
 after the other in each part. Every other test runs in one of the groups of about the same time named in the
 workflows: `cli.rs` with the lighter tests of the language server, the five tests over every file of its examples
