@@ -160,6 +160,7 @@ DirectoryRoot	library type	Types of the library	a type of the library, in Files 
 DirectoryWatcher	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#watching-a-folder
 Duration	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#duration
 EncodingError	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#encodingerror
+EndpointCall	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#endpointcall
 Environment	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#environment
 ExitStatus	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#exitstatus-and-processerror
 File	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#whole-files
@@ -223,6 +224,7 @@ IDecoder	library type	Types of the library	a type of the library, in Hex, Base64
 IDriver	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#idriver-and-writing-a-driver
 IEncoder	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#iencoder
 IEndpoint	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iendpoint
+IEndpointFilter	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iendpointfilter
 IHttpApplication	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ihttpapplication
 IHttpBodyStream	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httprequestmessage
 IHttpClientHandler	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#handlers-and-connectors

@@ -186,7 +186,7 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 
 | ASP.NET Core | SG | Where |
 |---|---|---|
-| Endpoint filters (`IEndpointFilter`, `AddEndpointFilter`) that see the arguments | **New:** a filter that runs after the arguments are read and checked, lent them by their type, and may answer in place of the endpoint | [choice 3587](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
+| Endpoint filters (`IEndpointFilter`, `AddEndpointFilter`) that see the arguments | **New:** a filter that runs after the arguments are read and checked, lent them by their type, and may answer in place of the endpoint; built for every route with `app.routes.filter`, those of `add` too, the first outermost (choices 3750 to 3754), a group's with the groups | [choice 3587](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
 | MVC's filters of authorization, resources, actions, exceptions and results | **Otherwise:** authorization is a link; a filter of [choice 3587](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) does what an action filter does; an error is a value, so there is no filter of exceptions; the answer is a type that writes itself | - |
 | A filter on a group | **Takes,** with the group's links | Part 7, proposal 12 |
 

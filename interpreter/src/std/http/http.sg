@@ -891,6 +891,7 @@ struct HttpReading {
             this.next = stop
         }
         writing.answer = HttpAnswerState.NotBegun
+        writing.status = 0
         this.tell(ref writing)
         return 0
     }
@@ -1452,6 +1453,8 @@ struct HttpWriting {
     int minor
     bool isHead
     HttpAnswerState answer
+    // The status of the answer once its head is written, 0 before (choice 3754).
+    int status
     // The bytes an answer begun with a length still owes.
     long owed
     // `false` once the connection is closed for good.
@@ -1489,7 +1492,7 @@ struct HttpWriting {
 
     HttpWriting create(HttpOptions options) {
         return HttpWriting {
-            options = options, keep = true, minor = 1, isHead = false, answer = HttpAnswerState.Answered, owed = 0, open = true, cut = false, refusedWith = null,
+            options = options, keep = true, minor = 1, isHead = false, answer = HttpAnswerState.Answered, status = 0, owed = 0, open = true, cut = false, refusedWith = null,
             bodyUnreadable = false, nextWhole = false, out = List<byte>(), extra = List<byte>(), dateSecond = -1, date = List<byte>.repeat(0, 29),
             sentBytes = 0, sentWaited = 0, limit = CancellationSource(), closing = CancellationToken.None, trailersAsked = false, overHttp2 = false,
             trailing = List<byte>()
@@ -1837,6 +1840,7 @@ struct HttpWriting {
         if status < 200 || status > 999 {
             panic($"an answer has a status of 200 to 999, not {status}")
         }
+        this.status = status
         this.sentBytes = 0
         this.sentWaited = 0
         var type = contentType.asBytes()
@@ -1906,6 +1910,7 @@ struct HttpWriting {
     // `fresh`: no head was read, so that the refusal is of a request line not yet whole.
     void writeRefusal(ref this, int status, bool fresh) {
         this.refusedWith = status
+        this.status = status
         this.keep = false
         this.isHead = false
         this.extra.clear()

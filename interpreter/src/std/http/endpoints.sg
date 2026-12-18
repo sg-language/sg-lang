@@ -28,6 +28,10 @@
 // JSON with `readJsonAsync`, or a form with the decoder of the query when the body is a struct a
 // query could give. What does not read is answered before the function is called: 400, 413, 415, or
 // 422 with each error placed by a pointer.
+//
+// The filters `app.routes.filter` gives (proposal 16, choices 3750 to 3754) run around the call of
+// the endpoint of every route, once what it asks for has been read: each is given an `EndpointCall`,
+// which lends what was read and calls the next filter, or the endpoint after the last.
 
 // What an endpoint that asks for nothing of the route and the query takes (proposal 7).
 public struct NoArgs : IDecodable {}
@@ -130,14 +134,124 @@ struct HttpArgsPlan {
     List<bool> list
 }
 
+// A filter of the endpoints of the routes (proposal 16; choices 3750 to 3754), given with
+// `app.routes.filter`: it runs once what the endpoint asks for is read and checked, and calls the
+// endpoint with `call.nextAsync`, or answers in its place without:
+//
+//     struct SameShop : IEndpointFilter {
+//         public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, ref EndpointCall call) {
+//             var key = call.args<OrderKey>()
+//             if key is not null && key.shop != ctx.request.routeValue("shop") { ... }
+//             return await call.nextAsync(ref ctx)
+//         }
+//     }
+//
+// One value for every request, lent `read`, as a link of the pipeline is.
+public interface IEndpointFilter : ISendable {
+    async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, ref EndpointCall call)
+}
+
+// The call of the endpoint of a route, lent to a filter for the time of its call (choice 3753): what
+// the endpoint asks for, read from the request, and the filters after this one.
+public struct EndpointCall<from chain> {
+    read List<IEndpointFilter*> filters
+    // The filter `nextAsync` runs; past the last, the endpoint.
+    nint at
+    read IHttpRouted routed
+    // What the endpoint asks for: `args`, and `body` for one of a body.
+    Items values
+    bool called
+    int answered
+
+    // Runs the next filter, or the endpoint after the last. The endpoint is given what it asks for,
+    // so that `args` and `body` are `null` once it has been called, and a second call of it is a
+    // panic; the filters after this one run again for a second call of a filter.
+    public async Result<void, HttpError> nextAsync(ref this, ref HttpContext ctx) {
+        var filters = this.filters
+        var routed = this.routed
+        var at = this.at
+        var filter = filters.get(at)
+        Result<void, HttpError> done = Ok()
+        if filter is null {
+            if this.called {
+                panic("EndpointCall.nextAsync: the endpoint has been called once, and what it asks for is its own")
+            }
+            this.called = true
+            done = await routed.callAsync(ref ctx, ref this)
+        } else {
+            this.at = at + 1
+            done = await filter.invokeAsync(ref ctx, ref this)
+            this.at = at
+        }
+        this.answered = ctx.response.answeredWith()
+        return done
+    }
+
+    // The struct the endpoint asks for, read from the route and the query, lent; `null` when it asks
+    // for another type, when it is an endpoint `add` was given, and once it has been called.
+    public read T? args<T>(read this) {
+        return this.values.get<T>("args")
+    }
+
+    // The body the endpoint of `post`, `put` or `patch` asks for, lent as `args` is; `null` for an
+    // endpoint of no body.
+    public read B? body<B>(read this) {
+        return this.values.get<B>("body")
+    }
+
+    // The status of the answer, once `nextAsync` has returned: the one it began with, as the
+    // filters of the answer left it, or that of the redirect asked for; 0 when none was written, as
+    // when the endpoint gave back an error, which the application answers.
+    public int status(read this) {
+        return this.answered
+    }
+}
+
+// What a route ends in (choice 3751): the endpoint of a function, or one `add` was given.
+interface IHttpRouted : ISendable {
+    // Reads what the endpoint asks for and calls it, through `filters` when there are any.
+    async Result<void, HttpError> answerAsync(read this, ref HttpContext ctx, read List<IEndpointFilter*> filters)
+    // Calls the endpoint with what `call` holds, once the filters have let it.
+    async Result<void, HttpError> callAsync(read this, ref HttpContext ctx, ref EndpointCall call)
+}
+
+// The endpoint `add` was given, which reads what it needs from the context itself.
+struct HttpPlainRouted : IHttpRouted {
+    IEndpoint* endpoint
+
+    public async Result<void, HttpError> answerAsync(read this, ref HttpContext ctx, read List<IEndpointFilter*> filters) {
+        if filters.isEmpty() {
+            return await this.endpoint.handleAsync(ref ctx)
+        }
+        var call = EndpointCall { filters = filters, at = 0, routed = this, values = Items(), called = false, answered = 0 }
+        return await call.nextAsync(ref ctx)
+    }
+
+    public async Result<void, HttpError> callAsync(read this, ref HttpContext ctx, ref EndpointCall call) {
+        return await this.endpoint.handleAsync(ref ctx)
+    }
+}
+
 // An endpoint of a shape without a body (choice 3732): `get`, `delete` and `map`.
-struct HttpShaped<T, S, A> : IEndpoint where T : IDecodable where S : ISendable where A : IAnswer {
+struct HttpShaped<T, S, A> : IHttpRouted where T : IDecodable where S : ISendable where A : IAnswer {
     Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint
     shared S state
     HttpArgsPlan plan
 
-    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+    public async Result<void, HttpError> answerAsync(read this, ref HttpContext ctx, read List<IEndpointFilter*> filters) {
         var args = try httpReadArgs<T>(ctx.request, this.plan)
+        if filters.isEmpty() {
+            var answer = try await this.endpoint(args, this.state, ref ctx)
+            return await answer.writeAsync(ref ctx)
+        }
+        var values = Items()
+        values.set("args", args)
+        var call = EndpointCall { filters = filters, at = 0, routed = this, values = values, called = false, answered = 0 }
+        return await call.nextAsync(ref ctx)
+    }
+
+    public async Result<void, HttpError> callAsync(read this, ref HttpContext ctx, ref EndpointCall call) {
+        var args = call.values.take<T>("args") ?? panic("HttpShaped: the endpoint is called with what it asks for")
         var answer = try await this.endpoint(args, this.state, ref ctx)
         return await answer.writeAsync(ref ctx)
     }
@@ -147,7 +261,7 @@ struct HttpShaped<T, S, A> : IEndpoint where T : IDecodable where S : ISendable 
 // query are read first; then the body, by the type the request says (choice 3738): JSON, or a form
 // when `B` is a struct a form gives; any other type, and none, is answered 415, and a request with
 // no body 400.
-struct HttpBodied<T, B, S, A> : IEndpoint where T : IDecodable where B : IDecodable, ISendable where S : ISendable where A : IAnswer {
+struct HttpBodied<T, B, S, A> : IHttpRouted where T : IDecodable where B : IDecodable, ISendable where S : ISendable where A : IAnswer {
     Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint
     shared S state
     HttpArgsPlan plan
@@ -158,7 +272,7 @@ struct HttpBodied<T, B, S, A> : IEndpoint where T : IDecodable where B : IDecoda
     // empty for a method that has none.
     string accepts
 
-    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+    public async Result<void, HttpError> answerAsync(read this, ref HttpContext ctx, read List<IEndpointFilter*> filters) {
         var args = try httpReadArgs<T>(ctx.request, this.plan)
         if !ctx.request.hasBody() {
             return Error(HttpError.problem(400, httpReason(400), "The request has no body, which the endpoint asks for."))
@@ -166,8 +280,7 @@ struct HttpBodied<T, B, S, A> : IEndpoint where T : IDecodable where B : IDecoda
         var kind = httpBodyType(ctx.request.header("content-type"))
         if kind == HttpBodyJson {
             var body = try await ctx.request.readJsonAsync<B>()
-            var answer = try await this.endpoint(args, body, this.state, ref ctx)
-            return await answer.writeAsync(ref ctx)
+            return await this.filteredAsync(ref ctx, filters, args, body)
         }
         if kind == HttpBodyForm && this.formTaken {
             if !try await ctx.request.receiveFormAsync() {
@@ -175,13 +288,32 @@ struct HttpBodied<T, B, S, A> : IEndpoint where T : IDecodable where B : IDecoda
                 return Ok()
             }
             var body = try httpReadForm<B>(ctx.request, this.form)
-            var answer = try await this.endpoint(args, body, this.state, ref ctx)
-            return await answer.writeAsync(ref ctx)
+            return await this.filteredAsync(ref ctx, filters, args, body)
         }
         if !this.accepts.isEmpty() {
             _ = ctx.response.headers.set(this.accepts, this.formTaken ? "application/json, application/x-www-form-urlencoded" : "application/json")
         }
         return Error(HttpError.status(415))
+    }
+
+    // Calls the endpoint with what was read, through `filters` when there are any.
+    async Result<void, HttpError> filteredAsync(read this, ref HttpContext ctx, read List<IEndpointFilter*> filters, T args, B body) {
+        if filters.isEmpty() {
+            var answer = try await this.endpoint(args, body, this.state, ref ctx)
+            return await answer.writeAsync(ref ctx)
+        }
+        var values = Items()
+        values.set("args", args)
+        values.set("body", body)
+        var call = EndpointCall { filters = filters, at = 0, routed = this, values = values, called = false, answered = 0 }
+        return await call.nextAsync(ref ctx)
+    }
+
+    public async Result<void, HttpError> callAsync(read this, ref HttpContext ctx, ref EndpointCall call) {
+        var args = call.values.take<T>("args") ?? panic("HttpBodied: the endpoint is called with what it asks for")
+        var body = call.values.take<B>("body") ?? panic("HttpBodied: the endpoint is called with its body")
+        var answer = try await this.endpoint(args, body, this.state, ref ctx)
+        return await answer.writeAsync(ref ctx)
     }
 }
 

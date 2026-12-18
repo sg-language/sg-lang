@@ -339,6 +339,7 @@ the route `GET /v{n}`: a segment is a value or a word, not both: `v{n}`
 | `void post<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer` | Adds a route of `POST` whose endpoint is a function that takes the body after the struct, as [below](#endpoints-of-a-body) |
 | `void put<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer` | The same for `PUT` |
 | `void patch<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer` | The same for `PATCH` |
+| `void filter(ref this, IEndpointFilter* filter)` | Gives the endpoint of every route a [filter](#filters-of-an-endpoint), the routes added before and after; the first given runs first |
 
 | Field | What it is |
 |---|---|
@@ -580,6 +581,148 @@ read, the body is not looked at. An endpoint of a method that sends no body is w
 
 A browser sends a form from a page of another site without asking first: an endpoint that changes something for a
 user it knows by a cookie checks where its requests come from, `sec-fetch-site` and `origin`.
+
+## Filters of an endpoint
+
+A filter given with `app.routes.filter` runs around the call of the endpoint of every route, once what the endpoint
+asks for has been read and checked, which a link of the [pipeline](#the-pipeline) cannot see: it runs before they
+are read. It is an [`IEndpointFilter`](#iendpointfilter), given an [`EndpointCall`](#endpointcall), which lends
+the struct of the route and the query and the body, and calls the endpoint with `call.nextAsync`. A filter that
+does not call it answers in place of the endpoint, or gives back an error; one that does reads, once it returns,
+the status the answer was written with.
+
+```sg
+struct OrderKey : IDecodable {
+    long id
+}
+
+struct Order : IEncodable {
+    long id
+    string customer
+}
+
+struct Shop {
+    string name
+}
+
+// Orders below 100 are archived: the filter answers for them, and the endpoint is not called.
+struct Archived : IEndpointFilter {
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, ref EndpointCall call) {
+        var key = call.args<OrderKey>()
+        if key is not null && key.id < 100 {
+            return Error(HttpError.problem(410, "Gone", $"Order {key.id} is archived.".toString()))
+        }
+        return await call.nextAsync(ref ctx)
+    }
+}
+
+// Writes each call of an endpoint and the status of its answer.
+struct Calls : IEndpointFilter {
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, ref EndpointCall call) {
+        var done = await call.nextAsync(ref ctx)
+        var status = done is Ok ? $"{call.status()}".toString() : "an error"
+        print($"  called {ctx.request.path()}: {status}".toString())
+        return done
+    }
+}
+
+async Result<JsonAnswer<Order>, HttpError> getOrder(OrderKey key, read Shop shop, ref HttpContext ctx) {
+    return Ok(JsonAnswer { value = Order { id = key.id, customer = shop.name.clone() } })
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop { name = "corner" })
+    app.server.stopOnSignals = false
+    app.listenUnix("filters.sock")
+    app.routes.filter(new Calls {})
+    app.routes.filter(new Archived {})
+    app.routes.get("/orders/{id}", getOrder)
+    return Ok(app)
+}
+
+// The connection, once the server listens.
+async Result<UnixStream, IoError> connect() {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync("filters.sock")
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// A client in the same program, so that the example ends: an order, one that is archived, and a
+// path whose order is not a number.
+async Result<void, IoError> ask(CancellationSource stop) {
+    for path in read (List<string> { "/orders/120", "/orders/7", "/orders/x" }) {
+        var conn = try await connect()
+        try await conn.writeBytesAsync($"GET {path} HTTP/1.1\r\nhost: here\r\naccept: application/json\r\ntraceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\r\nconnection: close\r\n\r\n".toString().asBytes())
+        var got = List<byte>()
+        var buffer = byte[4096](0)
+        while true {
+            var n = try await conn.readBytesAsync(ref buffer[..])
+            if n == 0 {
+                break
+            }
+            got.addAll(buffer[0..n])
+        }
+        var text = string.fromUtf8(got[..]) ?? ""
+        print($"{path}: {text.before("\r\n") ?? ""}, {text.after("\r\n\r\n") ?? ""}".toString().trim())
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, AppError> main(List<string> args) {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = ask(stop)
+    try await HttpApp.runAsync(start, "SHOP", args, token)
+    _ = await client
+    return Ok()
+}
+```
+
+It prints, with the log's line on the standard error:
+
+```text
+  called /orders/120: 200
+/orders/120: HTTP/1.1 200 OK, {"id":120,"customer":"corner"}
+  called /orders/7: an error
+/orders/7: HTTP/1.1 410 Gone, {"type":"about:blank","title":"Gone","status":410,"detail":"Order 7 is archived.","instance":"/orders/7","traceId":"4bf92f3577b34da6a3ce929d0e0e4736"}
+/orders/x: HTTP/1.1 400 Bad Request, {"type":"https://sg-lang.org/problems/invalid-request","title":"The request has values that are not taken.","status":400,"detail":"The route or the query does not read as the type the endpoint asks for.","instance":"/orders/x","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","errors":[{"parameter":"id","code":"wrongKind","detail":"must be a whole number"}]}
+```
+
+A filter is given every route, those added before it and after, the routes of `add` too. The first given runs
+first, outside those given after it, as ASP.NET Core's endpoint filters do: what each does before `nextAsync` runs
+in the order they were given, and what each does after it in the other order. A request is filtered only once
+its route is found and what the endpoint asks for has read: a value of the route, the query or the body that does
+not read is answered 400, 413, 415 or 422 without them, and so are 405, the 204 to `OPTIONS`, the 308 of the slash
+and the fallback. An error the endpoint gives back reaches the filters as what `nextAsync` returns, and one of
+them may answer it itself; else it is answered by the application, after the filters, which see the status 0.
+
+The endpoint is given what it asks for: once it has been called, `call.args<T>()` and `call.body<B>()` are
+`null`, and a filter cannot call it again. A filter that calls `nextAsync` a second time runs the filters after it
+again, and a panic when they would call the endpoint once more. An endpoint with no filters pays nothing for them;
+one with filters keeps what it asks for in an [`Items`](./collections.md#items) for the time of the call.
+
+## `IEndpointFilter`
+
+`public interface IEndpointFilter : ISendable { async Result<void, HttpError> invokeAsync(read this, ref
+HttpContext ctx, ref EndpointCall call) }`: a filter of the endpoints, given with `app.routes.filter`. One value for
+every request, lent `read`, as a link of the pipeline is.
+
+## `EndpointCall`
+
+The call of the endpoint of a route, lent to a filter for the time of its call.
+
+| Signature | What it does |
+|---|---|
+| `async Result<void, HttpError> nextAsync(ref this, ref HttpContext ctx)` | Runs the next filter, or the endpoint after the last. A panic when the endpoint has been called |
+| `read T? args<T>(read this)` | The struct the endpoint asks for of the route and the query, lent; `null` when it asks for another type, for an endpoint `add` was given, and once it has been called |
+| `read B? body<B>(read this)` | The body the endpoint of `post`, `put` or `patch` asks for, lent as `args` is; `null` for an endpoint of no body |
+| `int status(read this)` | Once `nextAsync` has returned: the status the answer began with, as the [filters of the answer](#ianswerfilter) left it, or that of the redirect asked for; 0 when none was written, as when the endpoint gave back an error |
 
 ## `NoArgs`
 
@@ -881,7 +1024,7 @@ order ASP.NET Core writes for its own, and a link of the program that does one o
 | 12 | Caching | `UseOutputCache` |
 | 13 | Compression | `UseResponseCompression` |
 | 14 | The program's own links | Anywhere |
-| | *The endpoint* | |
+| | *The endpoint, inside its [filters](#filters-of-an-endpoint)* | Endpoint filters |
 
 A link that answers the request itself goes after those that must see every request (the log, the answers of
 errors) and before what it saves the rest from. A link only for development is added under an `if` in `start`:

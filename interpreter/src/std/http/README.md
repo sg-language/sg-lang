@@ -30,16 +30,21 @@ The types are seen from every file of a program, with no `require` line and no `
   stopped, in what the server left of `drainDelay` and `shutdownTimeout`; the host listens for the signals, and
   the server stops by the host's token.
 - `routing.sg`: the routes of `HttpApp` (choices 3726 to 3729): `Routes<S>`, `app.routes`, each a method, a template
-  and an `IEndpoint`, made into a tree of segments as `add` adds them, with the ties and the templates that do not
+  and what answers it, an `IHttpRouted` of `endpoints.sg`, made into a tree of segments as `add` adds them, with the ties and the templates that do not
   read kept for `runAsync` to name; a request's route found once, where the links of `useBeforeRouting` end, and
   answered after those of `use`, or 405, 204, 308 or 400 as the request asks; `RouterOptions`. The values of a
-  route are kept in the request, which `routeValue` of `server.sg` reads.
+  route are kept in the request, which `routeValue` of `server.sg` reads. The filters `filter` gives (choices 3750
+  and 3751) are kept with the routes and handed to the endpoint of each.
 - `endpoints.sg`: the endpoints of functions (choices 3732 to 3735 and 3737 to 3739), which `get`, `delete`, `map`,
   `post`, `put` and `patch` of `Routes<S>` add: `HttpShaped` reads the struct a function asks for from the route and
   the query with `HttpArgsDecoder`, awaits the function with the state and the context, and writes the `IAnswer` it
   gives; `HttpBodied` reads the body after it, JSON with `readJsonAsync` or a form with the same decoder, by
   `httpBodyType`; `HttpArgsProbe` reads a struct once at the start to learn its fields. `NoArgs` and
-  `HttpValueError`, which `HttpError.Values` and `HttpError.Form` hold.
+  `HttpValueError`, which `HttpError.Values` and `HttpError.Form` hold. The filters of the endpoints (choices 3750
+  to 3754): `IEndpointFilter`, and `EndpointCall`, which keeps what was read in an `Items` for the time of the
+  call and runs the filters, then the endpoint through `IHttpRouted.callAsync`; an endpoint `add` was given is
+  an `HttpPlainRouted`, so that its route runs the filters too. The status the answer began with is kept by
+  `HttpWriting` of `http.sg` as its head is written.
 - `answers.sg`: the answers of `std` an endpoint gives (choices 3734 and 3744 to 3746): `IAnswer`, `JsonAnswer`,
   `Created`, `Accepted`, `NoContent`, `TextAnswer`, `BytesAnswer`, `Redirect`, `Written` and `Status`;
   `FileAnswer`, a file sent with its tag and its time, the conditions of a request in the order of RFC 9110 and
