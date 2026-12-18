@@ -117,6 +117,70 @@ jobs:
           compression-level: 0
       - name: The examples of the documentation
         run: cargo test --release --doc
+  libraries:
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # The libraries of the examples and tests (zlib, SQLite, curl) come from vcpkg as DLLs with
+      # their import libraries (design/04, "Windows, the direction"; choices 1053 and 1064). vcpkg
+      # is always the one of the fixed commit, fetched alone, never the one of GitHub's image, whose
+      # commit changes with the image (choice 2665): the recipes of the three libraries are the ones
+      # of that commit, and a vcpkg at another commit stops the run. What it builds is kept between
+      # runs by GitHub's cache, under the commit of vcpkg. A newer vcpkg is taken by changing PINNED.
+      # It is fetched and its libraries installed once for each machine, in this job, beside the
+      # job `build`, and what the tests read, the folders `lib`, `bin` and `include`, is handed to the
+      # parts as a file of the run (choice 3762): the network is met by two jobs of a run, not by each
+      # of its twelve parts.
+      - name: vcpkg
+        id: vcpkg
+        env:
+          PINNED: 9eec002df1cd109f8f104cd966a763daf9751489 # 2026.10.16
+          ARCHIVES: ${{ runner.temp }}\vcpkg-archives
+          FRESH: ${{ runner.temp }}\vcpkg
+        run: |
+          $root = $env:FRESH
+          git init --quiet $root
+          git -C $root fetch --quiet --depth 1 https://github.com/microsoft/vcpkg.git $env:PINNED
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg's commit $env:PINNED could not be fetched" }
+          git -C $root checkout --quiet FETCH_HEAD
+          $head = git -C $root rev-parse HEAD
+          if ($head -ne $env:PINNED) { throw "vcpkg is at $head, not at $env:PINNED" }
+          & "$root\bootstrap-vcpkg.bat" -disableMetrics
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force $env:ARCHIVES | Out-Null
+          "root=$root" >> $env:GITHUB_OUTPUT
+          "commit=$(git -C $root rev-parse HEAD)" >> $env:GITHUB_OUTPUT
+          "VCPKG_DEFAULT_BINARY_CACHE=$env:ARCHIVES" >> $env:GITHUB_ENV
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\vcpkg-archives
+          key: vcpkg-${{ runner.arch }}-${{ steps.vcpkg.outputs.commit }}-zlib-sqlite3-curl
+      - name: Libraries
+        env:
+          VCPKG_ROOT: ${{ steps.vcpkg.outputs.root }}
+          HANDED: ${{ runner.temp }}\libraries
+        run: |
+          $triplet = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64-windows' } else { 'x64-windows' }
+          & "$env:VCPKG_ROOT\vcpkg.exe" install zlib sqlite3 curl --triplet $triplet --disable-metrics
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installed = "$env:VCPKG_ROOT\installed\$triplet"
+          New-Item -ItemType Directory -Force $env:HANDED | Out-Null
+          foreach ($folder in 'lib', 'bin', 'include') { Copy-Item -Recurse "$installed\$folder" "$env:HANDED\$folder" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: libraries-${{ matrix.machine }}
+          path: ${{ runner.temp }}\libraries
+          if-no-files-found: error
+          retention-days: 1
   # The tests in parts, each on a machine of its own, at once (choice 3756), from the file the job
   # `build` of the same machine made: the golden tests (`tests/golden.rs`, the tests `compiled` and
   # `golden`), the programs of which `GOLDEN_SHARD` shares out among three parts, the longest first,
@@ -125,7 +189,7 @@ jobs:
   # the lighter tests of the language server, the five tests over every file of its examples (two
   # groups on Linux), and the rest. On one machine the tests took 64 to 94 minutes.
   test:
-    needs: [changes, build]
+    needs: [changes, build, libraries]
     if: needs.changes.outputs.test == 'true'
     strategy:
       fail-fast: false
@@ -154,44 +218,15 @@ jobs:
           $clang = (Get-Command clang -ErrorAction SilentlyContinue).Source
           if (-not $clang) { $clang = 'C:\Program Files\LLVM\bin\clang.exe' }
           & $clang --version
-      # The libraries of the examples and tests (zlib, SQLite, curl) come from vcpkg as DLLs with
-      # their import libraries (design/04, "Windows, the direction"; choices 1053 and 1064). vcpkg
-      # is always the one of the fixed commit, fetched alone, never the one of GitHub's image, whose
-      # commit changes with the image (choice 2665): the recipes of the three libraries are the ones
-      # of that commit, and a vcpkg at another commit stops the run. What it builds is kept between
-      # runs by GitHub's cache, under the commit of vcpkg. A newer vcpkg is taken by changing PINNED.
-      - name: vcpkg
-        id: vcpkg
-        env:
-          PINNED: 9eec002df1cd109f8f104cd966a763daf9751489 # 2026.10.16
-          ARCHIVES: ${{ runner.temp }}\vcpkg-archives
-          FRESH: ${{ runner.temp }}\vcpkg
-        run: |
-          $root = $env:FRESH
-          git init --quiet $root
-          git -C $root fetch --quiet --depth 1 https://github.com/microsoft/vcpkg.git $env:PINNED
-          if ($LASTEXITCODE -ne 0) { throw "vcpkg's commit $env:PINNED could not be fetched" }
-          git -C $root checkout --quiet FETCH_HEAD
-          $head = git -C $root rev-parse HEAD
-          if ($head -ne $env:PINNED) { throw "vcpkg is at $head, not at $env:PINNED" }
-          & "$root\bootstrap-vcpkg.bat" -disableMetrics
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          New-Item -ItemType Directory -Force $env:ARCHIVES | Out-Null
-          "root=$root" >> $env:GITHUB_OUTPUT
-          "commit=$(git -C $root rev-parse HEAD)" >> $env:GITHUB_OUTPUT
-          "VCPKG_DEFAULT_BINARY_CACHE=$env:ARCHIVES" >> $env:GITHUB_ENV
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # The libraries the job `libraries` of this machine took from vcpkg (choice 3762).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: ${{ runner.temp }}\vcpkg-archives
-          key: vcpkg-${{ runner.arch }}-${{ steps.vcpkg.outputs.commit }}-zlib-sqlite3-curl
+          name: libraries-${{ matrix.machine }}
+          path: ${{ runner.temp }}\libraries
       - name: Libraries
-        env:
-          VCPKG_ROOT: ${{ steps.vcpkg.outputs.root }}
         run: |
-          $triplet = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64-windows' } else { 'x64-windows' }
-          & "$env:VCPKG_ROOT\vcpkg.exe" install zlib sqlite3 curl --triplet $triplet --disable-metrics
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $installed = "$env:VCPKG_ROOT\installed\$triplet"
+          $installed = "$env:RUNNER_TEMP\libraries"
+          if (-not (Test-Path "$installed\bin\zlib1.dll")) { throw "the libraries of the job libraries are not in $installed" }
           "SG_TEST_LIB_DIRS=$installed\lib;$installed\bin" >> $env:GITHUB_ENV
           # The headers, for a C file beside a program that includes one (`tests/modules/cfile`):
           # Clang reads `CPATH` as more folders of `#include <...>`.
