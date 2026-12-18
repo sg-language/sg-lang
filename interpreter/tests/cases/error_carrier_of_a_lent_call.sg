@@ -1,0 +1,15 @@
+struct Labelled<from list> {
+    ref List<int> list
+    read string label
+}
+
+struct Holder {
+    List<int> list = List<int>()
+
+    Labelled labelled(ref this, read string label) from this {
+        return Labelled { list = ref this.list, label = label.trim() }
+    }
+}
+
+void main() {
+}
