@@ -14,7 +14,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Mutex, MutexGuard};
+
+mod common;
 
 /// A folder of its own for each test, made new: the tests run at once.
 fn work(name: &str) -> PathBuf {
@@ -3286,28 +3287,31 @@ fn the_trial_of_net() {
 /// The trials of `depot` run one at a time. Each starts servers and clients that hold one another
 /// to limits of time (10 s to connect, 2 s under `--brief`), and one floods its server; four at once,
 /// on the four processors of a runner of Windows on Arm, left a request of the soak to its client's
-/// limit, never reaching the server.
-static DEPOT: Mutex<()> = Mutex::new(());
-
-fn depot_alone() -> MutexGuard<'static, ()> {
-    DEPOT.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+/// limit, never reaching the server. One at a time among processes too, as `cargo nextest` runs
+/// each test in one of its own.
+fn depot_alone() -> std::fs::File {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("cli");
+    std::fs::create_dir_all(&dir).unwrap();
+    common::held(&dir.join("depot.lock"))
 }
 
-/// The folder of SG's server and client of `depot`, built once for the trials that run them
-/// (`DEPOT_BUILT` of `check.py`): each of the seven runs of `check.py` built both again, near 10
-/// s of the 150 the trials take one after another.
+/// The folder of SG's server and client of `depot`, built once for a run of the tests, for the
+/// trials that run them (`DEPOT_BUILT` of `check.py`): each of the seven runs of `check.py` built
+/// both again, near 10 s of the 150 the trials take one after another.
 fn depot_built() -> PathBuf {
     static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     BUILT
         .get_or_init(|| {
-            let dir = work("depot_built");
-            let sources = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("trials").join("depot").join("sg");
-            for side in ["server", "client"] {
-                let out = dir.join(format!("sg-{side}{}", std::env::consts::EXE_SUFFIX));
-                let built = Command::new(env!("CARGO_BIN_EXE_sg")).arg("build").arg(sources.join(format!("{side}.sg"))).arg("--release").arg("-o").arg(&out).stdin(Stdio::null()).finished();
-                let (code, output, error) = ran(&built);
-                assert_eq!(code, 0, "the {side} of depot is not built:\n{output}{error}");
-            }
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("cli").join("depot_built");
+            common::once_for_the_run(&dir, || {
+                let sources = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("trials").join("depot").join("sg");
+                for side in ["server", "client"] {
+                    let out = dir.join(format!("sg-{side}{}", std::env::consts::EXE_SUFFIX));
+                    let built = Command::new(env!("CARGO_BIN_EXE_sg")).arg("build").arg(sources.join(format!("{side}.sg"))).arg("--release").arg("-o").arg(&out).stdin(Stdio::null()).finished();
+                    let (code, output, error) = ran(&built);
+                    assert_eq!(code, 0, "the {side} of depot is not built:\n{output}{error}");
+                }
+            });
             dir
         })
         .clone()

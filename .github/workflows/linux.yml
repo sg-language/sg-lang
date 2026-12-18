@@ -1,5 +1,6 @@
-# The tests on Linux (choice 1754): every push to `main` (choice 2672) runs the
-# whole `cargo test --release` on GitHub's Ubuntu, for whether it is right, not how fast it is
+# The tests on Linux (choice 1754): every push to `main` (choice 2672) runs every test of
+# `cargo test --release` on GitHub's Ubuntu, built once and run in parts on several machines at once
+# (choice 3756), for whether it is right, not how fast it is
 # (the numbers are measured on a machine of our own, `trials/server/measure.py`). Among them is the stand of the server lane
 # (`tests/cli.rs`, `the_servers_stand`): 10,000 connections that reset, close half, send a byte at
 # a time, do not read, send what is not the protocol, and SIGTERM, against the servers built for
@@ -7,19 +8,28 @@
 # runs out of them. Beside them, the pages of `sg help` are held to the build of the site that writes
 # them, and the counts of rows of `design/rules/README.md` to the pages they count (`help`, choices
 # 3184 and 3185), and every program on the pages of the site is run (`site`, choice 3730). The only
-# action is GitHub's own checkout, pinned to its commit; the token only reads.
+# actions are GitHub's own checkout and those that hand the built tests from one job to the others,
+# pinned to their commits, and nextest is the program of its release held to its SHA-256; the token
+# only reads.
 name: linux
 
 on:
   push:
     branches: [main]
-  # A pull request runs nothing here (choice 2672, in place of 2666): each change is tested on macOS
-  # and Linux before its pull request is opened, and a run of three machines for every pull request,
-  # Dependabot's among them, filled the queue that the runs of `main` wait in.
+  # A pull request runs nothing here (choice 2672, in place of 2666): a run of three machines for
+  # every pull request, Dependabot's among them, filled the queue that the runs of `main` wait in.
+  # Each change is tested on macOS before its pull request is opened; a change of what is compiled,
+  # or of the runtime, is tested here on its branch, started by hand, before it is merged (choice
+  # 3758): `gh workflow run linux.yml --ref <branch>`.
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# nextest (choice 3756), the program of its release for this machine, held to its SHA-256.
+env:
+  NEXTEST_VERSION: 0.9.151
+  NEXTEST_SHA256: 1d4ce302b820c41f4b89c5fb9bce45f0f0c94882c1cf08fc360caf08be6e7df4
 
 concurrency:
   group: linux-${{ github.ref }}
@@ -68,13 +78,14 @@ jobs:
           echo "compared with: ${base:-nothing}; the tests run: $test"
           echo "test=$test" >> "$GITHUB_OUTPUT"
           echo "base=$base" >> "$GITHUB_OUTPUT"
-  # The golden tests (`tests/golden.rs`) on a machine of their own, beside the job `test` that runs
-  # the others: together they took 55 to 97 minutes on one, the golden tests 40 to 63 of them.
-  golden:
+  # The tests built once (choice 3756), by `cargo nextest archive`, into a file the parts of the
+  # job `test` take; here also the examples of the documentation, and what needs only the `sg` built
+  # for the tests: the layout of the files, and the editors.
+  build:
     needs: changes
     if: needs.changes.outputs.test == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: interpreter
@@ -82,68 +93,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # zlib, SQLite and curl are the libraries of the examples and tests.
-      - name: Tools
+      # nextest, the program of its release at the version above, kept only when its SHA-256 is
+      # the one written there.
+      - name: nextest
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends zlib1g-dev libsqlite3-dev libcurl4-openssl-dev
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/nextest.tar.gz" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$NEXTEST_VERSION/cargo-nextest-$NEXTEST_VERSION-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$NEXTEST_SHA256  $RUNNER_TEMP/nextest.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/nextest.tar.gz" -C "$HOME/.cargo/bin"
           cargo --version
-          cc --version
-      - name: Machine
-        run: |
-          nproc
-          free -m
-          cat /proc/sys/vm/overcommit_memory /proc/sys/vm/overcommit_ratio
-          grep -i commit /proc/meminfo
-          ulimit -a
-      - name: Golden tests
-        run: cargo test --release --test golden
-  test:
-    needs: changes
-    if: needs.changes.outputs.test == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    defaults:
-      run:
-        working-directory: interpreter
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+          cargo nextest --version
+      - name: Build the tests
+        run: cargo nextest archive --release --archive-file "$RUNNER_TEMP/tests.tar.zst"
+      # One day is enough: the parts of this run take it within the hour. Not compressed again:
+      # the file is compressed by zstd already.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          persist-credentials: false
-      # Clang and LLD build for the RISC-V machine and QEMU boots the kernel of `examples/kernel`
-      # (`qemu-system-riscv` since Ubuntu 26.04, `ubuntu-latest` now; before, in `qemu-system-misc`)
-      # (`tests/kernel.rs`); zlib, SQLite and curl are the libraries of the examples and tests;
-      # `musl-gcc` builds a program with a C library that has no closefrom (`tests/cli.rs`); gdb
-      # runs a compiled program in the debugger (`tests/debugger.rs`).
-      - name: Tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang lld qemu-system-riscv zlib1g-dev libsqlite3-dev libcurl4-openssl-dev musl-tools gdb
-          cargo --version
-          clang --version
-      # What the machine gives: its memory, how it counts what programs may take (a `fork` of the
-      # tests was once refused with ENOMEM), and its limits.
-      - name: Machine
-        run: |
-          nproc
-          free -m
-          cat /proc/sys/vm/overcommit_memory /proc/sys/vm/overcommit_ratio
-          grep -i commit /proc/meminfo
-          ulimit -a
-      # Every test but the golden ones, which the job `golden` runs: the files of `tests` are
-      # read here, so that a new one is not left out. Then the examples of the documentation.
-      - name: Tests
-        run: |
-          tests=()
-          for file in tests/*.rs; do
-            name=$(basename "$file" .rs)
-            if [ "$name" != golden ]; then
-              tests+=(--test "$name")
-            fi
-          done
-          echo "the tests: ${tests[*]}"
-          cargo test --release --lib --bins "${tests[@]}"
-          cargo test --release --doc
+          name: tests
+          path: ${{ runner.temp }}/tests.tar.zst
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - name: The examples of the documentation
+        run: cargo test --release --doc
       # The files of the repository in the layout of `sg fmt` with its defaults (choice 2461): the
       # language's own, at the top of `std` and inside it, the trials, the examples and the benches, and their names
       # held to the naming rule (2475); and the file that holds the colours of the tree-sitter grammar, whose
@@ -154,8 +125,8 @@ jobs:
       # the lockfile pins them, no script of theirs run; every snippet written out and given to
       # `sg fmt --check` and `sg test`; the colours of the grammars against the files that record
       # them; the package made, and its files checked against what `extension.js` loads. Node is
-      # the one of the machine (vsce asks for 22 or later). Before the ports are narrowed, since
-      # npm fetches; five minutes, where all of it takes under one.
+      # the one of the machine (vsce asks for 22 or later). Five minutes, where all of it takes
+      # under one.
       - name: Editor extension
         working-directory: editors/vscode
         timeout-minutes: 5
@@ -173,8 +144,8 @@ jobs:
       # one, no script of the npm package run; what `tree-sitter generate` writes from the grammar
       # is what the repository holds in `src/`; the grammar's own tests pass; every .sg file of the
       # repository that `sg` parses parses with the grammar too; and so does every word of the
-      # language written as a name in every place a name can stand, where `sg` takes it. Before
-      # the ports are narrowed, since both fetch; five minutes, where all of it takes under one.
+      # language written as a name in every place a name can stand, where `sg` takes it. Five
+      # minutes, where all of it takes under one.
       - name: Tree-sitter grammar
         working-directory: editors/tree-sitter-sg
         timeout-minutes: 5
@@ -197,9 +168,7 @@ jobs:
       # for, from the versions `Cargo.lock` pins, and its test (the locator turns the run buttons
       # of `tasks.json` into debug scenarios) run on the machine, only when `editors/zed` changed
       # since the commit `changes` compared with: that commit is fetched and compared, and a run
-      # that compared with none builds it. After
-      # the step above, whose tree-sitter it runs; before the ports are narrowed, since rustup,
-      # cargo and git fetch.
+      # that compared with none builds it. After the step above, whose tree-sitter it runs.
       - name: Zed extension
         working-directory: editors/zed
         timeout-minutes: 10
@@ -214,14 +183,87 @@ jobs:
             cargo build --locked --release --target wasm32-wasip2
             cargo test --locked
           fi
+  # The tests in parts, each on a machine of its own, at once (choice 3756), from the file the job
+  # `build` made: the golden tests (`tests/golden.rs`, the tests `compiled` and `golden`), the
+  # programs of which `GOLDEN_SHARD` shares out among four parts, one test after the other in each
+  # (their programs already keep the machine's threads busy); and every other test, of every file
+  # of `tests` and of the library, shared out by nextest among three. Together on one machine the
+  # tests took 55 to 97 minutes; the golden tests, on a machine of their own, 40 to 63.
+  test:
+    needs: [changes, build]
+    if: needs.changes.outputs.test == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [golden 1/4, golden 2/4, golden 3/4, golden 4/4, others 1/3, others 2/3, others 3/3]
+    defaults:
+      run:
+        working-directory: interpreter
+    env:
+      PART: ${{ matrix.part }}
+      GOLDEN: binary(golden) & (test(=compiled) | test(=golden))
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # zlib, SQLite and curl are the libraries of the examples and tests. For the others too:
+      # Clang and LLD build for the RISC-V machine and QEMU boots the kernel of `examples/kernel`
+      # (`qemu-system-riscv` since Ubuntu 26.04, `ubuntu-latest` now; before, in `qemu-system-misc`)
+      # (`tests/kernel.rs`); `musl-gcc` builds a program with a C library that has no closefrom
+      # (`tests/cli.rs`); gdb runs a compiled program in the debugger (`tests/debugger.rs`). The
+      # golden tests build with GCC, the C compiler of the machine.
+      - name: Tools
+        run: |
+          tools=(zlib1g-dev libsqlite3-dev libcurl4-openssl-dev)
+          if [ "${PART%% *}" = others ]; then
+            tools+=(clang lld qemu-system-riscv musl-tools gdb)
+          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "${tools[@]}"
+          cc --version
+      # What the machine gives: its memory, how it counts what programs may take (a `fork` of the
+      # tests was once refused with ENOMEM), and its limits.
+      - name: Machine
+        run: |
+          nproc
+          free -m
+          cat /proc/sys/vm/overcommit_memory /proc/sys/vm/overcommit_ratio
+          grep -i commit /proc/meminfo
+          ulimit -a
+      - name: nextest
+        run: |
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/nextest.tar.gz" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$NEXTEST_VERSION/cargo-nextest-$NEXTEST_VERSION-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$NEXTEST_SHA256  $RUNNER_TEMP/nextest.tar.gz" | sha256sum --check --strict
+          tar -xzf "$RUNNER_TEMP/nextest.tar.gz" -C "$HOME/.cargo/bin"
+          cargo nextest --version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tests
+          path: ${{ runner.temp }}
+      # The file is opened where the job `build` built it, `interpreter/target`: the tests hold the
+      # paths of the build, as `env!("CARGO_BIN_EXE_sg")` does, from when they were compiled. The
+      # golden tests show what they print as they run, as `cargo test` showed it (a program that
+      # takes a minute is named as it ends, and one that is killed), and run one after the other.
+      - name: Tests
+        run: |
+          read -r kind share <<< "$PART"
+          from=(--archive-file "$RUNNER_TEMP/tests.tar.zst" --workspace-remap . --extract-to . --extract-overwrite)
+          if [ "$kind" = golden ]; then
+            GOLDEN_SHARD=$share cargo nextest run "${from[@]}" --no-capture -E "$GOLDEN"
+          else
+            cargo nextest run "${from[@]}" --partition "count:$share" -E "not ($GOLDEN)"
+          fi
       # A client whose local ports run out (choice 1751 i): the range narrowed to 100 ports after
       # the other tests, which it would starve, and the one test alone.
       - name: Out of local ports
+        if: matrix.part == 'others 1/3'
         env:
           SG_PORTS_NARROWED: "1"
         run: |
           sudo sysctl -w net.ipv4.ip_local_port_range="40000 40099"
-          cargo test --release --test cli a_client_out_of_local_ports -- --nocapture
+          cargo nextest run --archive-file "$RUNNER_TEMP/tests.tar.zst" --workspace-remap . --extract-to . --extract-overwrite --no-capture -E 'binary(cli) & test(=a_client_out_of_local_ports)'
   # The pages of `sg help` and the counts of rows of the rules, each held to what it is made from or
   # counts (choices 3184 and 3185). On every push, whatever `changes` says: a change of only the
   # build of the site or of `design/` runs no test. Five minutes, where all of it takes under one.

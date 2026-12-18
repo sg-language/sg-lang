@@ -1,0 +1,18 @@
+# How `cargo nextest` runs the tests (choices 3756-3758; `docs/testing.md`). CI builds the tests once
+# into an archive and runs them in parts on several machines at once (`.github/workflows/linux.yml`,
+# `windows.yml`); `cargo test` runs them as before.
+
+[profile.default]
+# Every failure is told, not only the first.
+fail-fast = false
+# A test that runs past a minute is named at each minute; one past half an hour has hung, and is
+# stopped, so that a run does not wait for ever unseen. The longest, a part of the golden tests on
+# CI, takes about ten minutes.
+slow-timeout = { period = "60s", terminate-after = 30 }
+
+# The tests that measure time against time run alone, with no other test beside them to take the
+# processor: the time of comparing secrets that differ early and late (`constant_time.rs`), and of
+# the completions among many files against those of one (`complete.rs`).
+[[profile.default.overrides]]
+filter = 'binary(constant_time) | (binary(complete) & test(=what_is_offered_costs_the_same_among_many_files))'
+threads-required = "num-test-threads"

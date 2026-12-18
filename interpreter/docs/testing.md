@@ -11,8 +11,18 @@ The tests of `tests/golden.rs` build and run their programs several at a time: t
 programs going as the machine has threads, and a report lists what differs in the order of the files, as a run
 one by one would. Each program is built and run in a folder of its own, and a program that listens takes a port
 the system chooses (`127.0.0.1:0`), so two programs never meet. On a machine of 16 threads the file takes about
-seven minutes; the longest tests are `compiled` and `golden`. On CI it runs in a job of its own, `golden` in
-`.github/workflows/linux.yml`, beside the job of the other tests.
+seven minutes; the longest tests are `compiled` and `golden`.
+
+On CI the tests are built once, by `cargo nextest archive`, and run in parts on several machines at once
+(`.github/workflows/linux.yml` and `windows.yml`). The programs of `compiled` and `golden` are shared out among
+the parts by `GOLDEN_SHARD=k/n`, which takes the k-th of every n in the order the test lists them
+(`GOLDEN_SHARD=2/4 cargo test --release --test golden` runs the second quarter on any machine); every other test
+is shared out by nextest's `--partition`. nextest runs each test in a process of its own, so what the tests of a
+file do once, as building `sg-test-tool` or the server and client of `depot`, is done once for a run among its
+processes, and what they do one at a time is held by a lock on a file (`tests/common/mod.rs`).
+`.config/nextest.toml` names a test that runs past a minute, stops one past half an hour, and runs alone the tests
+that measure time against time. A change of what is compiled, or of the runtime, is tested on Linux on its
+branch before it is merged: `gh workflow run linux.yml --ref <branch>`.
 
 The test `compiled` builds each program as `sg build` does (`-O1`) and again under the address and
 undefined-behaviour sanitizers, a program on several threads also under the thread sanitizer, and runs each

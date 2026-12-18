@@ -1,19 +1,28 @@
-# The tests on Windows (design/04, "Windows, the direction"): every push to `main` runs `cargo test`
-# on x86-64 and on 64-bit Arm (choice 2672); what they find is made right. Linux has a workflow of its own (`linux.yml`); macOS is tested where
-# the code is written. The only actions are GitHub's own checkout and cache, pinned to their
-# commits; the token only reads.
+# The tests on Windows (design/04, "Windows, the direction"): every push to `main` runs every test of
+# `cargo test` on x86-64 and on 64-bit Arm (choice 2672), built once on each and run in parts on
+# several machines at once (choice 3756); what they find is made right. Linux has a workflow of its
+# own (`linux.yml`); macOS is tested where the code is written. The only actions are GitHub's own
+# checkout, cache and those that hand the built tests from one job to the others, pinned to their
+# commits, and nextest is the program of its release held to its SHA-256; the token only reads.
 name: windows
 
 on:
   push:
     branches: [main]
-  # A pull request runs nothing here (choice 2672, in place of 2666): each change is tested on macOS
-  # and Linux before its pull request is opened, and a run of three machines for every pull request,
-  # Dependabot's among them, filled the queue that the runs of `main` wait in.
+  # A pull request runs nothing here (choice 2672, in place of 2666): a run of three machines for
+  # every pull request, Dependabot's among them, filled the queue that the runs of `main` wait in.
+  # Each change is tested on macOS before its pull request is opened, and one of what is compiled,
+  # or of the runtime, on Linux on its branch before it is merged (`linux.yml`, choice 3758).
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# nextest (choice 3756), the program of its release for each machine, held to its SHA-256.
+env:
+  NEXTEST_VERSION: 0.9.151
+  NEXTEST_SHA256_X64: ba35ee0ce14ace65cd8c7aaa9613adb7d2644b0fe3866e85131eb4c269786efb
+  NEXTEST_SHA256_ARM64: 753c190857e280bdb8f8bfd72989335b913b894cda0914c8b40a01703fa27b94
 
 concurrency:
   group: windows-${{ github.ref }}
@@ -62,7 +71,9 @@ jobs:
           echo "compared with: ${base:-nothing}; the tests run: $test"
           echo "test=$test" >> "$GITHUB_OUTPUT"
           echo "base=$base" >> "$GITHUB_OUTPUT"
-  test:
+  # The tests built once on each machine (choice 3756), by `cargo nextest archive`, into a file the
+  # parts of the job `test` of that machine take; here also the examples of the documentation.
+  build:
     needs: changes
     if: needs.changes.outputs.test == 'true'
     strategy:
@@ -70,11 +81,65 @@ jobs:
       matrix:
         machine: [windows-latest, windows-11-arm]
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 120
+    timeout-minutes: 60
     defaults:
       run:
         shell: pwsh
         working-directory: interpreter
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # nextest, the program of its release for this machine at the version above, kept only when
+      # its SHA-256 is the one written there, beside `cargo`.
+      - name: nextest
+        run: |
+          $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'aarch64' } else { 'x86_64' }
+          $sha256 = if ($arch -eq 'aarch64') { $env:NEXTEST_SHA256_ARM64 } else { $env:NEXTEST_SHA256_X64 }
+          $zip = "$env:RUNNER_TEMP\nextest.zip"
+          Invoke-WebRequest -Uri "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$env:NEXTEST_VERSION/cargo-nextest-$env:NEXTEST_VERSION-$arch-pc-windows-msvc.zip" -OutFile $zip
+          $got = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+          if ($got -ne $sha256) { Remove-Item $zip; throw "nextest's archive has the SHA-256 $got, not $sha256" }
+          Expand-Archive -Path $zip -DestinationPath (Split-Path (Get-Command cargo).Source) -Force
+          cargo nextest --version
+      - name: Build the tests
+        run: |
+          cargo --version
+          cargo nextest archive --release --archive-file "$env:RUNNER_TEMP\tests.tar.zst"
+      # One day is enough: the parts of this run take it within the hour. Not compressed again:
+      # the file is compressed by zstd already.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-${{ matrix.machine }}
+          path: ${{ runner.temp }}\tests.tar.zst
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - name: The examples of the documentation
+        run: cargo test --release --doc
+  # The tests in parts, each on a machine of its own, at once (choice 3756), from the file the job
+  # `build` of the same machine made: the golden tests (`tests/golden.rs`, the tests `compiled` and
+  # `golden`), the programs of which `GOLDEN_SHARD` shares out among three parts, one test after the
+  # other in each (their programs already keep the machine's threads busy); and every other test,
+  # of every file of `tests` and of the library, shared out by nextest among two. On one machine the
+  # tests took 64 to 94 minutes.
+  test:
+    needs: [changes, build]
+    if: needs.changes.outputs.test == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [windows-latest, windows-11-arm]
+        part: [golden 1/3, golden 2/3, golden 3/3, others 1/2, others 2/2]
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: interpreter
+    env:
+      PART: ${{ matrix.part }}
+      GOLDEN: binary(golden) & (test(=compiled) | test(=golden))
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -128,10 +193,11 @@ jobs:
           # The headers, for a C file beside a program that includes one (`tests/modules/cfile`):
           # Clang reads `CPATH` as more folders of `#include <...>`.
           "CPATH=$installed\include" >> $env:GITHUB_ENV
-      # QEMU, for the kernel of `examples/kernel` (`tests/kernel.rs`): the build of each machine
+      # QEMU, for the kernel of `examples/kernel` (`tests/kernel.rs`), in the parts of the others: the build of each machine
       # that qemu.org points to, at a fixed version, its installer checked against its SHA-256
       # and kept by GitHub's cache; it goes where its installer puts it, `C:\Program Files\qemu`.
       - name: QEMU version
+        if: startsWith(matrix.part, 'others')
         id: qemu
         run: |
           if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {
@@ -142,10 +208,12 @@ jobs:
             "sha256=f98a8aeb5f7faea9765b6dee28316c266cd179d80354a2fed8e50176f9a2e59f" >> $env:GITHUB_OUTPUT
           }
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: startsWith(matrix.part, 'others')
         with:
           path: ${{ runner.temp }}\qemu-setup.exe
           key: qemu-${{ steps.qemu.outputs.sha256 }}
       - name: QEMU
+        if: startsWith(matrix.part, 'others')
         env:
           URL: ${{ steps.qemu.outputs.url }}
           SHA256: ${{ steps.qemu.outputs.sha256 }}
@@ -156,5 +224,33 @@ jobs:
           if ($got -ne $env:SHA256) { Remove-Item $env:SETUP; throw "QEMU's installer has the SHA-256 $got, not $env:SHA256" }
           Start-Process -Wait -FilePath $env:SETUP -ArgumentList '/S'
           & 'C:\Program Files\qemu\qemu-system-riscv64.exe' --version
+      # nextest, the program of its release for this machine at the version above, kept only when
+      # its SHA-256 is the one written there, beside `cargo`.
+      - name: nextest
+        run: |
+          $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'aarch64' } else { 'x86_64' }
+          $sha256 = if ($arch -eq 'aarch64') { $env:NEXTEST_SHA256_ARM64 } else { $env:NEXTEST_SHA256_X64 }
+          $zip = "$env:RUNNER_TEMP\nextest.zip"
+          Invoke-WebRequest -Uri "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$env:NEXTEST_VERSION/cargo-nextest-$env:NEXTEST_VERSION-$arch-pc-windows-msvc.zip" -OutFile $zip
+          $got = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+          if ($got -ne $sha256) { Remove-Item $zip; throw "nextest's archive has the SHA-256 $got, not $sha256" }
+          Expand-Archive -Path $zip -DestinationPath (Split-Path (Get-Command cargo).Source) -Force
+          cargo nextest --version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tests-${{ matrix.machine }}
+          path: ${{ runner.temp }}
+      # The file is opened where the job `build` built it, `interpreter\target`: the tests hold the
+      # paths of the build, as `env!("CARGO_BIN_EXE_sg")` does, from when they were compiled. The
+      # golden tests show what they print as they run, as `cargo test` showed it, and run one after
+      # the other.
       - name: Tests
-        run: cargo test --release
+        run: |
+          $kind, $share = $env:PART -split ' '
+          $from = @('--archive-file', "$env:RUNNER_TEMP\tests.tar.zst", '--workspace-remap', '.', '--extract-to', '.', '--extract-overwrite')
+          if ($kind -eq 'golden') {
+            $env:GOLDEN_SHARD = $share
+            cargo nextest run @from --no-capture -E $env:GOLDEN
+          } else {
+            cargo nextest run @from --partition "count:$share" -E "not ($env:GOLDEN)"
+          }

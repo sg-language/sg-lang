@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+mod common;
+
 /// How many programs the tests of this file build or run at once: one on each thread of the
 /// machine.
 fn threads() -> usize {
@@ -49,6 +51,23 @@ fn note_now(line: &str) {
 /// A program of the tests that takes this long is named as it ends (see `in_parallel`).
 const SLOW_SECONDS: u64 = 60;
 
+/// The part of the programs of `golden` and `compiled` that this run takes, from
+/// `GOLDEN_SHARD=k/n` (choice 3756): the k-th of every n, in the order the test lists them, so
+/// that the programs of one kind, as those of HTTP, which take the longest, are shared out among
+/// the parts. CI runs the n parts on n machines at once; without it, all of them run.
+fn this_shard<T>(items: Vec<T>) -> Vec<T> {
+    let Some(given) = std::env::var_os("GOLDEN_SHARD") else { return items };
+    let given = given.to_string_lossy().into_owned();
+    let part = given.split_once('/').and_then(|(part, parts)| Some((part.trim().parse::<usize>().ok()?, parts.trim().parse::<usize>().ok()?)));
+    let Some((part, parts)) = part.filter(|&(part, parts)| (1..=parts).contains(&part)) else {
+        panic!("GOLDEN_SHARD is {given:?}: it is k/n, the k-th part of n, k from 1 to n");
+    };
+    let all = items.len();
+    let kept: Vec<T> = items.into_iter().enumerate().filter(|(at, _)| at % parts == part - 1).map(|(_, item)| item).collect();
+    eprintln!("GOLDEN_SHARD {part}/{parts}: {} of the {all} programs", kept.len());
+    kept
+}
+
 /// `work` on each of `items`, several at a time (see `Slot`). What each gives comes back in the
 /// order of `items`, so a report reads the same as one of a run one by one. One that
 /// takes `SLOW_SECONDS` or more is named as it ends.
@@ -80,21 +99,23 @@ fn in_parallel<T: Sync + std::fmt::Debug, R: Send>(items: &[T], work: impl Fn(&T
 
 /// `PATH` as the tests of other programs see it: the folder of `sg-test-tool` (`tests/tool`) first,
 /// the program they start in place of `sh`, `cat` and their kin, which Windows does not have. It
-/// is built once, with `sg build`; a test that needs it fails when it cannot be built.
+/// is built once for a run of the tests, with `sg build`; a test that needs it fails when it cannot
+/// be built.
 fn tool_path() -> std::ffi::OsString {
     static PATH: std::sync::OnceLock<std::ffi::OsString> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let folder = root.join("target").join("tool");
-        std::fs::create_dir_all(&folder).unwrap();
-        let built = std::process::Command::new(env!("CARGO_BIN_EXE_sg"))
-            .arg("build")
-            .arg(root.join("tests").join("tool").join("main.sg"))
-            .arg("-o")
-            .arg(folder.join("sg-test-tool"))
-            .output()
-            .unwrap();
-        assert!(built.status.success(), "sg-test-tool, which the tests of other programs start, could not be built:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
+        common::once_for_the_run(&folder, || {
+            let built = std::process::Command::new(env!("CARGO_BIN_EXE_sg"))
+                .arg("build")
+                .arg(root.join("tests").join("tool").join("main.sg"))
+                .arg("-o")
+                .arg(folder.join("sg-test-tool"))
+                .output()
+                .unwrap();
+            assert!(built.status.success(), "sg-test-tool, which the tests of other programs start, could not be built:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
+        });
         let mut folders = vec![folder];
         folders.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
         std::env::join_paths(folders).unwrap()
@@ -345,12 +366,15 @@ fn sanitizer_flags(work: &Path) -> Vec<String> {
             if !cfg!(windows) {
                 return full;
             }
-            let probe = work.join("sanitizer-probe.c");
+            // A name of this process's own: `cargo nextest` runs the tests that ask in processes
+            // of their own, at once.
+            let stem = format!("sanitizer-probe-{}", std::process::id());
+            let probe = work.join(format!("{stem}.c"));
             std::fs::write(&probe, "#include <stdio.h>\nint main(void) { int x[2] = { 1, 2 }; printf(\"%d\\n\", x[1]); return 0; }\n").unwrap();
             let address_trap = ["-fsanitize=address", "-fsanitize=undefined", "-fsanitize-trap=undefined"].map(String::from).to_vec();
             let trap = ["-fsanitize=undefined", "-fsanitize-trap=undefined"].map(String::from).to_vec();
             for (flags, said) in [(full, None), (address_trap, Some("undefined behaviour: checked without its runtime (a fault stops the program)")), (trap, Some("address sanitizer: not on this machine; undefined behaviour: checked without its runtime"))] {
-                let out = program_at(work, "sanitizer-probe");
+                let out = program_at(work, &stem);
                 let built = c_command().args(["-std=c11", "-O1", "-g"]).args(&flags).arg("-o").arg(&out).arg(&probe).output();
                 let ran = built.is_ok_and(|built| built.status.success()) && std::process::Command::new(&out).output().is_ok_and(|run| run.status.success());
                 if ran {
@@ -986,6 +1010,7 @@ fn golden() {
     }
     files.sort();
     files.extend(library_cases());
+    let files = this_shard(files);
     assert!(!files.is_empty());
     let mut memory = memory_file();
 
@@ -1125,8 +1150,10 @@ fn compiled() {
     programs.push(root.join("examples/queue"));
     programs.sort();
     programs.retain(|path| path.extension().is_some_and(|ext| ext == "sg") || path.join("main.sg").exists());
-    let total = files.len() + programs.len();
     files.extend(programs);
+    let everything: Vec<std::ffi::OsString> = files.iter().filter_map(|path| path.file_name().map(std::ffi::OsStr::to_os_string)).collect();
+    let files = this_shard(files);
+    let total = files.len();
 
     // `SG_NO_SANITIZERS=1` skips the second, slower build of every program.
     let sanitizers = std::env::var_os("SG_NO_SANITIZERS").is_none();
@@ -1376,8 +1403,10 @@ fn compiled() {
     }
     assert!(failures.is_empty(), "{} compiled program(s) differ:\n{}", failures.len(), failures.join("\n"));
     // The list names what is there: a program of it that is gone, or that the checker refuses
-    // now, is taken out (the programs of tests are looked at by `compiled_tests`).
-    for (known, _) in NOT_COMPILED.iter().filter(|(known, _)| !known.starts_with("tests_")) {
+    // now, is taken out (the programs of tests are looked at by `compiled_tests`). One of another
+    // part of `GOLDEN_SHARD` is looked at there.
+    let elsewhere = |known: &str| everything.iter().any(|name| name == known) && !files.iter().any(|path| path.file_name().is_some_and(|name| name == known));
+    for (known, _) in NOT_COMPILED.iter().filter(|(known, _)| !known.starts_with("tests_") && !elsewhere(known)) {
         assert!(not_compiled.iter().any(|name| name == known), "`NOT_COMPILED` names {known}, and no program the back end gave no C for has that name");
     }
     assert!(compiled >= 10, "only {compiled} programs were compiled: the back end skips too much");
