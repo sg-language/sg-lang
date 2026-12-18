@@ -53,16 +53,31 @@ words and marks of the language.
 An input that fails is made smaller with `cargo fuzz tmin` and becomes a test in
 `interpreter/tests/cases` before it is fixed (choice 1321).
 
-Every target, those of `compiled.sh` below too, runs in turn at night, started by hand (choice 2682):
+Every target, those of `compiled.sh` below too, runs in turn at night (choice 2682):
 
     fuzz/night.sh 28800              # the seconds for all of them, shared out evenly
     fuzz/night.sh 3600 fmt json      # only the targets named
+    PART=2/4 fuzz/night.sh 2100      # the second of every four targets
 
 Each run is stopped, with a line that says so, half an hour past its share, and the end says how many
-inputs that fail each target holds and how many are new. It is not a scheduled workflow of GitHub:
-the repository is public, and so would be the inputs that crash, before they are fixed. libFuzzer's
-`slow-unit-` files are not counted: a machine that stalls a while writes them for inputs that are not
-slow.
+inputs that fail each target holds and how many are new. libFuzzer's `slow-unit-` files are not
+counted: a machine that stalls a while writes them for inputs that are not slow.
+
+Each night GitHub runs a quarter of the targets, by the day of the year, for 35 minutes (choice 3760):
+`PART=k/4 fuzz/night.sh 2100` of `main`, in the image of `Containerfile`, from a scheduled workflow of
+a private repository of the organisation, not of this one: this repository is public, and so would be
+the inputs that fail, and the logs that print them, before they are fixed. The corpus is kept there
+from night to night, and what fails, with the logs of the night, is a file of that run for 30 days; it
+fails the run, which GitHub tells by mail. That workflow runs `night.sh` as it is written here, with
+`PART`, `JOBS`, `TMPDIR` for the logs, the image `localhost/sg-fuzz` and the volume `sg-fuzz-data`; a
+change of those is made there too. A whole night, with the attack on `depot`, runs on a machine of a
+person, by hand.
+
+A change of a target, or of a harness of `compiled/` or the `seeds.sh` beside it, is fuzzed two
+minutes before its merge (choice 3761), on a machine of a person:
+
+    fuzz/run.sh fmt 120
+    fuzz/compiled.sh json 120
 
 ## Fuzzing `std` compiled
 
