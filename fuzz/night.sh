@@ -3,6 +3,8 @@
 #   fuzz/night.sh 28800          # the seconds for all of them, shared out evenly; JOBS=6 by default
 #   fuzz/night.sh 3600 fmt json  # only the targets named
 #   PART=2/4 fuzz/night.sh 2100  # the second of every four targets, as the night on GitHub runs them (choice 3760)
+# The night on GitHub, in a private repository, runs this as it is, with PART, JOBS, TMPDIR (the logs),
+# the image localhost/sg-fuzz and the volume sg-fuzz-data: a change of those is made there too.
 # The targets of `run.sh` (Rust, and the modules inside `std` in the interpreter) and those of `compiled.sh`
 # (the modules inside `std` compiled) each run their share; what they keep stays in the volume `sg-fuzz-data`.
 # Each run is given its share and half an hour more for building, and is stopped past that, with a

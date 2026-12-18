@@ -63,13 +63,15 @@ Each run is stopped, with a line that says so, half an hour past its share, and 
 inputs that fail each target holds and how many are new. libFuzzer's `slow-unit-` files are not
 counted: a machine that stalls a while writes them for inputs that are not slow.
 
-Each night GitHub runs a quarter of the targets, by the day of the year, for 35 minutes
-(`.github/workflows/fuzz-night.yml`, choice 3760), called by a scheduled workflow of a private
-repository of the organisation, not of this one: this repository is public, and so would be the
-inputs that fail, and the logs that print them, before they are fixed. The corpus is kept there from
-night to night, and what fails, with the logs of the night, is a file of that run for 30 days; it
-fails the run, which GitHub tells by mail. A whole night, with the attack on `depot`, runs on a
-machine of a person, by hand.
+Each night GitHub runs a quarter of the targets, by the day of the year, for 35 minutes (choice 3760):
+`PART=k/4 fuzz/night.sh 2100` of `main`, in the image of `Containerfile`, from a scheduled workflow of
+a private repository of the organisation, not of this one: this repository is public, and so would be
+the inputs that fail, and the logs that print them, before they are fixed. The corpus is kept there
+from night to night, and what fails, with the logs of the night, is a file of that run for 30 days; it
+fails the run, which GitHub tells by mail. That workflow runs `night.sh` as it is written here, with
+`PART`, `JOBS`, `TMPDIR` for the logs, the image `localhost/sg-fuzz` and the volume `sg-fuzz-data`; a
+change of those is made there too. A whole night, with the attack on `depot`, runs on a machine of a
+person, by hand.
 
 A change of a target, or of a harness of `compiled/` or the `seeds.sh` beside it, is fuzzed two
 minutes before its merge (choice 3761), on a machine of a person:
