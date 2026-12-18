@@ -360,9 +360,73 @@ fn c_input(c_file: &Path) -> Vec<std::ffi::OsString> {
 
 /// What `cc`, which builds a program of the C `code`, gives: with the C files of `std` from the
 /// cache, as `sg build` builds it (choice 3519).
-fn built(mut cc: std::process::Command, code: &str) -> std::process::Output {
+fn built(cc: std::process::Command, code: &str) -> std::process::Output {
+    ready(cc, code).output().unwrap()
+}
+
+/// `cc`, which builds a program of the C `code`, made ready to run: given the C files of `std`
+/// from the cache, each an object named by the hash of its C, of the compiler and of its flags.
+fn ready(mut cc: std::process::Command, code: &str) -> std::process::Command {
     sg::cc::apart(&mut cc, code).unwrap_or_else(|error| panic!("{error}"));
-    cc.output().unwrap()
+    cc
+}
+
+/// Whether `compiled` passes over a program that passed before as it is now (choice 3759): on a
+/// machine of a person, not on CI (`CI`, which GitHub sets), and not when `GOLDEN_ALL` or
+/// `UPDATE_GOLDEN` is set.
+fn passes_over() -> bool {
+    ["CI", "GOLDEN_ALL", "UPDATE_GOLDEN"].iter().all(|name| std::env::var_os(name).is_none())
+}
+
+/// All that a program of `compiled` is built and run from, as a hash: the same hash, the same
+/// builds and runs, the same result. Its C, which holds the runtime and what the back end made;
+/// each command that builds it, with the compiler, its flags and the objects of `std` it links
+/// (named by the hash of their C); the C compiler's own words of its version; what it is given,
+/// its words, its input and the files its words name; the output it must give; this file, which
+/// runs it and judges it; and the program `sg-test-tool`, which programs start.
+fn key_of(code: &str, commands: &[&std::process::Command], expected: &str, unordered: bool, given: &Given) -> String {
+    static FIXED: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
+    let fixed = FIXED.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let compiler = sg::cc::compiler().unwrap_or_else(|error| panic!("{error}"));
+        let version = std::process::Command::new(&compiler).arg("--version").output().map(|out| out.stdout).unwrap_or_default();
+        let mut fixed = include_bytes!("golden.rs").to_vec();
+        fixed.extend(compiler.as_bytes());
+        fixed.extend(version);
+        fixed.extend(std::fs::read(root.join("tests").join("tool").join("main.sg")).unwrap());
+        fixed
+    });
+    let mut sum = sg::sha256::Sha256::default();
+    // Each part after its length, so that no two lists of parts give the same bytes.
+    let mut part = |bytes: &[u8]| {
+        sum.update(&(bytes.len() as u64).to_le_bytes());
+        sum.update(bytes);
+    };
+    part(fixed);
+    part(code.as_bytes());
+    for command in commands {
+        part(command.get_program().as_encoded_bytes());
+        for arg in command.get_args() {
+            part(arg.as_encoded_bytes());
+        }
+        for (name, value) in command.get_envs() {
+            part(name.as_encoded_bytes());
+            part(value.unwrap_or_default().as_encoded_bytes());
+        }
+        part(b"end of a command");
+    }
+    part(expected.as_bytes());
+    part(&[u8::from(unordered)]);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for word in &given.args {
+        part(word.as_bytes());
+        let file = root.join(word);
+        if file.is_file() {
+            part(&std::fs::read(&file).unwrap());
+        }
+    }
+    part(&given.input);
+    sg::sha256::hex(&sum.finish())
 }
 
 /// The folders where the libraries of the examples lie on this machine, from `SG_TEST_LIB_DIRS`,
@@ -1218,7 +1282,52 @@ fn compiled() {
         to_look_at: Option<(String, PathBuf, PathBuf, Vec<String>, PathBuf)>,
         // The back end gave no C for it, as `NOT_COMPILED` says.
         not_compiled: Option<String>,
+        // Where it is recorded once it has passed, and the key it passed with (`key_of`).
+        record: Option<(PathBuf, String)>,
+        // It passed before as it is now, and was not built or run again (choice 3759).
+        passed_over: bool,
+        // It passed so, and left no memory behind then.
+        leak_free_before: bool,
     }
+    impl Done {
+        /// What became of a program that passed, as its record keeps it after its key.
+        fn outcome(&self) -> String {
+            let had = [
+                ("compiled", self.compiled),
+                ("sanitized", self.sanitized),
+                ("raced", self.raced),
+                ("unraced", self.unraced),
+                ("ended_in_panic", self.ended_in_panic),
+                ("ended_by_signal", self.ended_by_signal),
+                ("leak_free_counted", self.leak_free_counted),
+                ("leak_free", self.to_look_at.is_some()),
+            ];
+            had.iter().filter(|(_, was)| *was).map(|(name, _)| *name).collect::<Vec<_>>().join(" ")
+        }
+
+        /// What became of a program that passed before with this key, as its record says.
+        fn passed_before(record: &str, key: &str) -> Option<Done> {
+            let (was, outcome) = record.split_once('\n')?;
+            if was != key {
+                return None;
+            }
+            let had = |name: &str| outcome.split_whitespace().any(|word| word == name);
+            Some(Done {
+                compiled: had("compiled"),
+                sanitized: had("sanitized"),
+                raced: had("raced"),
+                unraced: had("unraced"),
+                ended_in_panic: had("ended_in_panic"),
+                ended_by_signal: had("ended_by_signal"),
+                leak_free_counted: had("leak_free_counted"),
+                leak_free_before: had("leak_free"),
+                passed_over: true,
+                ..Done::default()
+            })
+        }
+    }
+    let passing_over = passes_over();
+    std::fs::create_dir_all(work.join("passed")).unwrap();
     // The thread sanitizer has to see a race that is there before it is trusted.
     if sanitizers && !cfg!(windows) {
         race_check_sees_a_race(&work);
@@ -1280,12 +1389,40 @@ fn compiled() {
         std::fs::write(&c_file, &code).unwrap();
         let mut cc = c_command();
         cc.args(["-std=c11", "-O1", "-ffp-contract=off"]).args(warnings(&stem)).arg("-o").arg(&binary).args(c_input(&c_file)).args(libraries_of(&code, &binary)).args(system_libs(&work));
-        let cc = built(cc, &code);
+        let mut cc = ready(cc, &code);
+        // The same C again under the address and undefined-behaviour sanitizers (below). A large C
+        // is not optimized (see `address_level`).
+        let checked_binary = program_at(&work, &format!("{stem}-san"));
+        let checked_cc = sanitizers.then(|| {
+            let mut cc = c_command();
+            cc.args(["-std=c11", address_level(&code), "-g", "-ffp-contract=off"]).args(sanitizer_flags(&work)).arg("-o").arg(&checked_binary).args(c_input(&c_file)).args(libraries_of(&code, &checked_binary)).args(system_libs(&work));
+            ready(cc, &code)
+        });
+        // A program on several threads once more under the thread sanitizer, not optimized (see
+        // `address_level`), where the machine has it (below).
+        let raced_binary = program_at(&work, &format!("{stem}-tsan"));
+        let raced_cc = (sanitizers && threads && !cfg!(windows)).then(|| {
+            let mut cc = c_command();
+            cc.args(["-std=c11", "-O0", "-g", "-ffp-contract=off", "-fsanitize=thread", "-o"]).arg(&raced_binary).args(c_input(&c_file)).args(libraries_of(&code, &raced_binary)).arg("-lm").arg("-pthread");
+            ready(cc, &code)
+        });
+        let given = given(path, &work.join("io").join(&stem));
+        // A program that passed before as it is now is passed over (choice 3759); one that passes
+        // now is recorded so, once its leaks too have been looked at (below).
+        if passing_over {
+            let commands: Vec<&std::process::Command> = std::iter::once(&cc).chain(checked_cc.as_ref()).chain(raced_cc.as_ref()).collect();
+            let key = key_of(&code, &commands, &std::fs::read_to_string(golden_of(&golden)).unwrap_or_default(), path.with_extension("unordered").exists(), &given);
+            let record = work.join("passed").join(&stem);
+            if let Some(before) = std::fs::read_to_string(&record).ok().and_then(|text| Done::passed_before(&text, &key)) {
+                return before;
+            }
+            done.record = Some((record, key));
+        }
+        let cc = cc.output().unwrap();
         if !cc.status.success() {
             done.failures.push(format!("--- {name}: the C compiler rejected it\n{}", String::from_utf8_lossy(&cc.stderr)));
             return done;
         }
-        let given = given(path, &work.join("io").join(&stem));
         // Each run starts with an empty folder, so a file one run made is not there for the next.
         let run_given = |binary: &Path| {
             let _ = std::fs::remove_dir_all(&given.dir);
@@ -1344,13 +1481,9 @@ fn compiled() {
         done.compiled = true;
 
         // The same C again under the address and undefined-behaviour sanitizers: a use after
-        // free, a double free or a read outside a buffer would stop the program here. A large C
-        // is not optimized (see `address_level`).
-        if sanitizers {
-            let checked_binary = program_at(&work, &format!("{stem}-san"));
-            let mut cc = c_command();
-            cc.args(["-std=c11", address_level(&code), "-g", "-ffp-contract=off"]).args(sanitizer_flags(&work)).arg("-o").arg(&checked_binary).args(c_input(&c_file)).args(libraries_of(&code, &checked_binary)).args(system_libs(&work));
-            let cc = built(cc, &code);
+        // free, a double free or a read outside a buffer would stop the program here.
+        if let Some(mut cc) = checked_cc {
+            let cc = cc.output().unwrap();
             if cc.status.success() {
                 let run = run_given(&checked_binary);
                 let actual = shown(&run);
@@ -1388,11 +1521,8 @@ fn compiled() {
         // counted, and said below.
         if sanitizers && threads && cfg!(windows) {
             done.unraced = true;
-        } else if sanitizers && threads {
-            let raced_binary = program_at(&work, &format!("{stem}-tsan"));
-            let mut cc = c_command();
-            cc.args(["-std=c11", "-O0", "-g", "-ffp-contract=off", "-fsanitize=thread", "-o"]).arg(&raced_binary).args(c_input(&c_file)).args(libraries_of(&code, &raced_binary)).arg("-lm").arg("-pthread");
-            let cc = built(cc, &code);
+        } else if let Some(mut cc) = raced_cc {
+            let cc = cc.output().unwrap();
             if cc.status.success() {
                 let run = run_given(&raced_binary);
                 let actual = shown(&run);
@@ -1410,7 +1540,16 @@ fn compiled() {
     let (mut compiled, mut sanitized, mut raced, mut unraced) = (0, 0, 0, 0);
     let (mut ended_in_panic, mut ended_by_signal, mut leak_free_counted) = (0, 0, 0);
     let (mut built, mut not_compiled) = (Vec::new(), Vec::new());
+    let (mut passed_over, mut leak_free_before) = (0, 0);
+    // The records of the programs that passed now: the name of one whose leaks are still to be
+    // looked at, where it is recorded, and what.
+    let mut passed: Vec<(Option<String>, PathBuf, String)> = Vec::new();
     for done in done {
+        if let (true, Some((record, key))) = (done.failures.is_empty(), &done.record) {
+            passed.push((done.to_look_at.as_ref().map(|(name, ..)| name.clone()), record.clone(), format!("{key}\n{}\n", done.outcome())));
+        }
+        passed_over += usize::from(done.passed_over);
+        leak_free_before += usize::from(done.leak_free_before);
         failures.extend(done.failures);
         not_compiled.extend(done.not_compiled);
         compiled += usize::from(done.compiled);
@@ -1424,7 +1563,8 @@ fn compiled() {
     }
 
     // Leaks. First the check itself: it has to see a leak that is there.
-    let mut leak_free = leak_free_counted;
+    let mut leak_free = leak_free_counted + leak_free_before;
+    let mut leaked: Vec<String> = Vec::new();
     if sanitizers && cfg!(windows) {
         eprintln!("leaks: looked at by the count of blocks of each debug build (LeakSanitizer is not on Windows)");
         eprintln!("thread sanitizer: not on Windows; {unraced} program(s) on several threads ran without it");
@@ -1433,17 +1573,29 @@ fn compiled() {
         leak_check_sees_a_leak(&work);
 
         // Then every program, several at a time.
-        let found: Vec<String> = in_parallel(&built, |(name, plain, checked, args, input)| {
+        let found: Vec<(String, String)> = in_parallel(&built, |(name, plain, checked, args, input)| {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            left_behind(plain, checked, &args, input).map(|report| format!("--- {name}: memory was left behind\n{report}"))
+            left_behind(plain, checked, &args, input).map(|report| (name.clone(), format!("--- {name}: memory was left behind\n{report}")))
         })
         .into_iter()
         .flatten()
         .collect();
-        leak_free = built.len() - found.len();
-        failures.extend(found);
+        leak_free += built.len() - found.len();
+        for (name, failure) in found {
+            leaked.push(name);
+            failures.push(failure);
+        }
     } else if !sanitizers {
         eprintln!("SG_NO_SANITIZERS is set: the compiled programs were NOT run under the sanitizers and NOT looked at for leaks");
+    }
+    // What passed is recorded, also when others failed: a run after it builds and runs those.
+    for (looked_at, record, outcome) in passed {
+        if looked_at.is_none_or(|name| !leaked.contains(&name)) {
+            std::fs::write(record, outcome).unwrap();
+        }
+    }
+    if passing_over {
+        eprintln!("{passed_over} of the {total} programs passed before as they are now, and were not built or run again (`GOLDEN_ALL=1` runs them; CI runs all)");
     }
     assert!(failures.is_empty(), "{} compiled program(s) differ:\n{}", failures.len(), failures.join("\n"));
     // The list names what is there: a program of it that is gone, or that the checker refuses

@@ -44,6 +44,15 @@ seconds a program where LeakSanitizer takes a tenth of one. On macOS a program L
 again by the tool, and fails if the tool sees a leak too: LeakSanitizer takes for leaks what the libraries of the
 system keep for a thread (the tables of CoreFoundation, the blocks of libdispatch), which the tool sees are held.
 
+On a machine of a person `compiled` passes over a program that passed before as it is now: each program that
+passes is recorded in `target/compiled/passed/` with a hash of all it is built and run from (its C, which holds
+the runtime; each command that builds it, the objects of `std` it links named by the hash of their C; the C
+compiler and its version; its words, its input and the files its words name; the output it must give;
+`tests/golden.rs` itself and `sg-test-tool`), and one with the same hash is not built or run again. A change of
+the back end or of the runtime changes the C of every program, and all of them run; a change of a page of `std`
+runs the programs that use it. CI runs all of them (`CI` is set there), and so does `GOLDEN_ALL=1`; the `golden`
+test, which interprets them, runs all of them each time.
+
 The `golden` test interprets its programs inside its own process, each of them twice: with numbers, truths and
 characters kept as their bytes, and with a cell for each item (`SG_ITEMS=cells`); what differs one way is told
 beside what differs the other way. A list or an array of bytes
