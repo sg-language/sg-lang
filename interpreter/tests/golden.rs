@@ -61,11 +61,12 @@ fn note_now(line: &str) {
 /// A program of the tests that takes this long is named as it ends (see `in_parallel`).
 const SLOW_SECONDS: u64 = 60;
 
-/// Whether `path` is one of the programs that take the longest to build and run: those of the
-/// server lane, in the folders `http`, `tls` and `app` of the tests of `std`, built from about ten
-/// megabytes of C each (`LARGE_C`), many of them over a minute with the sanitizers on CI.
+/// Whether `path` is one of the programs that take the longest to build and run, in the folders of
+/// the tests of `std`: those of the server lane (`http`, `tls`, `app`), built from about ten
+/// megabytes of C each (`LARGE_C`), many of them over a minute with the sanitizers on CI, and those
+/// of cryptography (`crypto`), whose vectors take the interpreter up to two minutes on Windows.
 fn takes_long(path: &Path) -> bool {
-    in_library(path) && path.parent().and_then(Path::file_name).is_some_and(|folder| ["http", "tls", "app"].iter().any(|long| folder == *long))
+    in_library(path) && path.parent().and_then(Path::file_name).is_some_and(|folder| ["app", "crypto", "http", "tls"].iter().any(|long| folder == *long))
 }
 
 /// `files` with those that take long first, each kind in its own order (choice 3756): `this_shard`
