@@ -16,13 +16,19 @@ seven minutes; the longest tests are `compiled` and `golden`.
 On CI the tests are built once, by `cargo nextest archive`, and run in parts on several machines at once
 (`.github/workflows/linux.yml` and `windows.yml`). The programs of `compiled` and `golden` are shared out among
 the parts by `GOLDEN_SHARD=k/n`, which takes the k-th of every n in the order the test lists them
-(`GOLDEN_SHARD=2/4 cargo test --release --test golden` runs the second quarter on any machine); every other test
-is shared out by nextest's `--partition`. nextest runs each test in a process of its own, so what the tests of a
+(`GOLDEN_SHARD=2/4 cargo test --release --test golden` runs the second quarter on any machine), the two tests side
+by side in each part. Every other test runs in one of three groups of about the same time, named in the workflows:
+`cli.rs` with the lighter tests of the language server, the five tests over every file of its examples, and the
+rest, whatever the other two do not name. nextest runs each test in a process of its own, so what the tests of a
 file do once, as building `sg-test-tool` or the server and client of `depot`, is done once for a run among its
-processes, and what they do one at a time is held by a lock on a file (`tests/common/mod.rs`).
-`.config/nextest.toml` names a test that runs past a minute, stops one past half an hour, and runs alone the tests
-that measure time against time. A change of what is compiled, or of the runtime, is tested on Linux on its
-branch before it is merged: `gh workflow run linux.yml --ref <branch>`.
+processes, and what they do one at a time is held by a lock on a file (`tests/common/mod.rs`); the places of
+`golden.rs` that build or run a program, one for each thread of the machine, are locks on the files
+`target/slots/0` and on, shared by its tests in every process. `.config/nextest.toml` names a test that runs past
+a minute, stops one past half an hour, runs alone the tests that measure time against time and those that hold a
+limit of time against a busy machine (the stand of the server lane, `makeUnique` with its count held, the
+language's own module in the language server), and runs the tests over every file of the examples of the
+language server one at a time, since each keeps every processor busy by itself. A change of what is compiled, or
+of the runtime, is tested on Linux on its branch before it is merged: `gh workflow run linux.yml --ref <branch>`.
 
 The test `compiled` builds each program as `sg build` does (`-O1`) and again under the address and
 undefined-behaviour sanitizers, a program on several threads also under the thread sanitizer, and runs each

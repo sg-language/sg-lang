@@ -13,30 +13,40 @@ fn threads() -> usize {
 }
 
 /// A place among the programs that build or run at once. The tests of this file run side by side,
-/// and they share these places: several of them together still build or run no more programs at
-/// once than the machine has threads, so a program that waits for a time is not kept from the
-/// processor by a crowd.
-struct Slot;
-
-static BUSY: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
-static FREED: std::sync::Condvar = std::sync::Condvar::new();
+/// in one process under `cargo test` and each in a process of its own under `cargo nextest`
+/// (choice 3757), and they share these places: together they still build or run no more programs
+/// at once than the machine has threads, so a program that waits for a time is not kept from the
+/// processor by a crowd. A place is the lock on one of the files `target/slots/0` to `n - 1`,
+/// held until the slot is dropped, by a panic too.
+struct Slot {
+    _held: std::fs::File,
+}
 
 impl Slot {
     fn take() -> Slot {
-        let most = threads();
-        let mut busy = BUSY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        while *busy >= most {
-            busy = FREED.wait(busy).unwrap_or_else(std::sync::PoisonError::into_inner);
+        static FOLDER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        let folder = FOLDER.get_or_init(|| {
+            let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("slots");
+            std::fs::create_dir_all(&folder).unwrap();
+            folder
+        });
+        let places = threads();
+        // Each thread tries the places from one of its own, so that they do not all ask the
+        // same place first.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let first = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + std::process::id() as usize;
+        loop {
+            for at in 0..places {
+                let path = folder.join(((first + at) % places).to_string());
+                let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                match file.try_lock() {
+                    Ok(()) => return Slot { _held: file },
+                    Err(std::fs::TryLockError::WouldBlock) => {}
+                    Err(std::fs::TryLockError::Error(error)) => panic!("{}: not locked: {error}", path.display()),
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        *busy += 1;
-        Slot
-    }
-}
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        *BUSY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) -= 1;
-        FREED.notify_one();
     }
 }
 
@@ -210,14 +220,19 @@ fn write_golden(out: &Path, actual: &str) {
     std::fs::write(out, actual).unwrap();
 }
 
-/// A program the tests start gets the default action of `Interrupt` and `Quit`, whatever this
-/// process was given: a shell that starts `cargo test` in the background (`&`, without job
-/// control) has both ignored, an ignored signal stays ignored in every program started after it,
-/// and a test that sends one (`ok_signals_process`) would then depend on how the tests were
-/// started. They are set back to the default in this process, once, and not in each child
-/// between `fork` and `exec`: with nothing to run there, std starts a child with `posix_spawn`,
-/// which copies nothing. A `fork` of this process, which holds a stack of 1 GB for each thread
-/// of the programs it interprets, was refused with `ENOMEM` on GitHub's Linux.
+/// A program the tests start gets the default action of `Interrupt`, `Quit`, `Hangup` and
+/// `Terminate`, whatever this process was given: a shell that starts `cargo test` in the
+/// background (`&`, without job control) has the first two ignored, an ignored signal stays
+/// ignored in every program started after it, and a test that sends one (`ok_signals_process`)
+/// would then depend on how the tests were started. `cargo nextest` catches `Hangup` and
+/// `Terminate` with a handler of three arguments, and macOS keeps that flag across `exec`, where
+/// the action goes back to the default: the thread sanitizer's own `sigaction` then took the
+/// default for a handler, and `ok_signals_default` under it printed what follows a `Terminate`
+/// that must end it. `signal` sets the default with no such flag. They are set back to the
+/// default in this process, once, and not in each child between `fork` and `exec`: with nothing
+/// to run there, std starts a child with `posix_spawn`, which copies nothing. A `fork` of this
+/// process, which holds a stack of 1 GB for each thread of the programs it interprets, was
+/// refused with `ENOMEM` on GitHub's Linux.
 fn default_signals(command: &mut std::process::Command) -> &mut std::process::Command {
     #[cfg(unix)]
     {
@@ -225,10 +240,13 @@ fn default_signals(command: &mut std::process::Command) -> &mut std::process::Co
         extern "C" {
             fn signal(number: i32, handler: usize) -> usize;
         }
-        // SAFETY: `signal` with SIG_DFL (0) for SIGINT and SIGQUIT changes no memory of Rust's.
+        // SAFETY: `signal` with SIG_DFL (0) for SIGHUP, SIGINT, SIGQUIT and SIGTERM changes no
+        // memory of Rust's.
         ONCE.call_once(|| unsafe {
+            signal(1, 0);
             signal(2, 0);
             signal(3, 0);
+            signal(15, 0);
         });
     }
     command

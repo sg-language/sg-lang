@@ -10,9 +10,33 @@ fail-fast = false
 # CI, takes about ten minutes.
 slow-timeout = { period = "60s", terminate-after = 30 }
 
-# The tests that measure time against time run alone, with no other test beside them to take the
-# processor: the time of comparing secrets that differ early and late (`constant_time.rs`), and of
-# the completions among many files against those of one (`complete.rs`).
+# The tests over every file of the examples of the language server each keep every processor busy
+# by themselves, a thread for each (`thread::scope`): they run one at a time, beside the others.
+# Four at once on a machine of four took each up to three times as long.
+[test-groups]
+every-file = { max-threads = 1 }
+
+# Alone, with no other test beside them to take the processor: the tests that measure time against
+# time, the time of comparing secrets that differ early and late (`constant_time.rs`) and of the
+# completions among many files against those of one (`complete.rs`); and those that hold a limit of
+# time against a machine kept busy by others: the stand of the server lane, whose servers must
+# answer a plain client within two seconds beside clients that do not read (`cli.rs`), `makeUnique`
+# with its count held open for 50 turns of the other threads, 40,000 times (`golden.rs`: a turn
+# given to another process lasts a slice of time, and on Windows it did not end in 180 s), and the
+# language's own module checked by the language server, which answers within two minutes (`lsp.rs`).
 [[profile.default.overrides]]
-filter = 'binary(constant_time) | (binary(complete) & test(=what_is_offered_costs_the_same_among_many_files))'
+filter = '''
+binary(constant_time)
+| (binary(complete) & test(=what_is_offered_costs_the_same_among_many_files))
+| (binary(cli) & test(=the_servers_stand))
+| (binary(golden) & test(=compiled_make_unique_with_the_count_held))
+| (binary(lsp) & test(=checks_the_sources_of_the_language_own_module_as_the_module))
+'''
 threads-required = "num-test-threads"
+
+[[profile.default.overrides]]
+filter = '''
+binary(complete) | binary(signature) | binary(rename) | binary(index) | binary(inlay)
+| binary(declared) | binary(semantic) | binary(fixes) | binary(recover) | binary(fmt)
+'''
+test-group = "every-file"
