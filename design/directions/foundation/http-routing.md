@@ -390,7 +390,11 @@ function in an endpoint and give it to `add`.
     `ctx.endpoint` before the endpoint runs ([part 6, proposal 16](http-framework.md#the-pipeline)), and with them
     the template, the method and the name. A value of a type of the program, for a link of the program, is kept
     as items are, by its type (`Route { extra = ... }`,
-    [part 6, proposal 11](http-framework.md#the-context-of-a-request)).
+    [part 6, proposal 11](http-framework.md#the-context-of-a-request)). *Built on 19 December 2026 with `name` and
+    `maxBodyBytes` (choices 3768 to 3772): `Route` is the last parameter of `get` and the others, and of `group`,
+    `host` and `listener` for their routes; `ctx.endpoint` holds `Endpoint { method, template, route }`, and a
+    filter has `call.endpoint()`; a name is one endpoint's, the routes of one `map` together. The other fields
+    come with the parts that read them.*
 
 18. **Groups of a listener.** *Choice 3592.* `app.routes.listener("admin")` is a group whose routes are found
     only for a request that came through the listener of that name
@@ -595,9 +599,10 @@ function in an endpoint and give it to `add`.
 3. **Groups and what a route says:** groups of a prefix, of a host and of a listener, a state for each group,
    their links and filters (a filter of one route as a group of one), `call.endpoint`, the name of an endpoint
    given in `Route`, `Route`, `ctx.endpoint`; the page of the site on a program of many endpoints. *Its groups
-   built on 19 December 2026 (choices 3764 to 3767); `Route`, `ctx.endpoint` and `call.endpoint` are its second
-   part. The timeout of a route, and a route of events that has none, wait for the timeouts of part 8, its
-   fourth slice ([limits](http-middleware.md#the-slices)).*
+   built on 19 December 2026 (choices 3764 to 3767), and its second part on the same day (choices 3768 to 3772):
+   `Route` with `name` and `maxBodyBytes`, `ctx.endpoint` and `call.endpoint`. The page of the site on a program of
+   many endpoints is what is left of it. The timeout of a route, and a route of events that has none, wait for the
+   timeouts of part 8, its fourth slice ([limits](http-middleware.md#the-slices)).*
 4. **Links made from a route,** from the function, and the name an endpoint is given by its module and its
    function (proposal 20), with the record of a function that tells two apart, one feature of the language.
 5. **Versions of an API.**

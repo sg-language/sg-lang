@@ -1,0 +1,20 @@
+// A default value `T {}` of a parameter is the type `T` names where the function is written: a
+// program with a type of its own of that name calls a function of `std` that gives `JsonOptions {}`
+// and leaves the argument out, and builds its own `JsonOptions` beside it.
+struct JsonOptions {
+    int mine
+}
+
+void main() {
+    var own = JsonOptions { mine = 3 }
+    match Json.parse("[1, 2]") {
+        Ok(value) => print(value)
+        Error(e) => print($"refused: {e}")
+    }
+    var language = std.JsonOptions { indent = 2 }
+    match Json.parse("{\"a\": [true]}", language) {
+        Ok(value) => print(value)
+        Error(e) => print($"refused: {e}")
+    }
+    print(own.mine)
+}

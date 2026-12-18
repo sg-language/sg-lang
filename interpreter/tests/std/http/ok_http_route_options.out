@@ -1,0 +1,104 @@
+GET /orders/7:
+  before the finding: none
+  after the finding: GET /orders/{id}, named order, limit -
+  filter: GET /orders/{id}, named order, limit -; the call's: GET /orders/{id}
+  HTTP/1.1 200 OK | order 7 | 
+HEAD /orders/7:
+  before the finding: none
+  after the finding: GET /orders/{id}, named order, limit -
+  filter: GET /orders/{id}, named order, limit -; the call's: GET /orders/{id}
+  HTTP/1.1 200 OK | 
+GET /notes:
+  before the finding: none
+  after the finding: GET /notes, named notes, limit -
+  filter: GET /notes, named notes, limit -; the call's: GET /notes
+  HTTP/1.1 200 OK | notes | 
+PUT /notes:
+  before the finding: none
+  after the finding: PUT /notes, named notes, limit -
+  filter: PUT /notes, named notes, limit -; the call's: PUT /notes
+  HTTP/1.1 200 OK | notes | 
+DELETE /orders/7:
+  before the finding: none
+  after the finding: none
+  HTTP/1.1 405 Method Not Allowed | allow: GET, HEAD, OPTIONS | Method Not Allowed\n | 
+OPTIONS /orders/7:
+  before the finding: none
+  after the finding: none
+  HTTP/1.1 204 No Content | allow: GET, HEAD, OPTIONS | 
+GET /orders/7/:
+  before the finding: none
+  after the finding: none
+  HTTP/1.1 308 Permanent Redirect | location: /orders/7 | 
+GET /missing:
+  before the finding: none
+  after the finding: none
+  fallback: none
+  HTTP/1.1 404 Not Found | none here | 
+POST /small, a name of 9 letters:
+  before the finding: none
+  after the finding: POST /small, named -, limit 20
+  filter: POST /small, named -, limit 20; the call's: POST /small
+  HTTP/1.1 200 OK | took 9 letters | 
+POST /small, a name of 10 letters:
+  before the finding: none
+  after the finding: POST /small, named -, limit 20
+  HTTP/1.1 413 Content Too Large | Content Too Large | 
+POST /uploads, a name of 60 letters:
+  before the finding: none
+  after the finding: POST /uploads, named -, limit 100
+  filter: POST /uploads, named -, limit 100; the call's: POST /uploads
+  HTTP/1.1 200 OK | took 60 letters | 
+POST /uploads/tiny, a name of 10 letters:
+  before the finding: none
+  after the finding: POST /uploads/tiny, named tiny, limit 20
+  HTTP/1.1 413 Content Too Large | Content Too Large | 
+POST /uploads/inner/items, a name of 89 letters:
+  before the finding: none
+  after the finding: POST /uploads/inner/items, named -, limit 100
+  filter: POST /uploads/inner/items, named -, limit 100; the call's: POST /uploads/inner/items
+  HTTP/1.1 200 OK | took 89 letters | 
+POST /uploads/inner/items, a name of 90 letters:
+  before the finding: none
+  after the finding: POST /uploads/inner/items, named -, limit 100
+  HTTP/1.1 413 Content Too Large | Content Too Large | 
+POST /other, a name of 29 letters:
+  before the finding: none
+  after the finding: POST /other, named -, limit -
+  filter: POST /other, named -, limit -; the call's: POST /other
+  HTTP/1.1 200 OK | took 29 letters | 
+POST /other, a name of 30 letters:
+  before the finding: none
+  after the finding: POST /other, named -, limit -
+  HTTP/1.1 413 Content Too Large | Content Too Large | 
+GET /orders/1, then GET /missing, on one connection:
+  before the finding: none
+  after the finding: GET /orders/{id}, named order, limit -
+  filter: GET /orders/{id}, named order, limit -; the call's: GET /orders/{id}
+  before the finding: none
+  after the finding: none
+  fallback: none
+  HTTP/1.1 200 OK | order 1HTTP/1.1 404 Not Found | none here | 
+HTTP/2 GET /orders/9:
+  before the finding: none
+  after the finding: GET /orders/{id}, named order, limit -
+  filter: GET /orders/{id}, named order, limit -; the call's: GET /orders/{id}
+  200, order 9
+HTTP/2 POST /small, a name of 9 letters:
+  before the finding: none
+  after the finding: POST /small, named -, limit 20
+  filter: POST /small, named -, limit 20; the call's: POST /small
+  200, took 9 letters
+HTTP/2 POST /small, a name of 10 letters:
+  before the finding: none
+  after the finding: POST /small, named -, limit 20
+  413, Content Too Large
+stopped
+mistaken: the routes `GET /a` and `GET /b` are both named `same`: a name is one endpoint's, the routes of one `map` together
+the route `GET /c`: a name is not empty
+the route `POST /d`: `maxBodyBytes` is -1: a limit is not negative
+the group `/named`: a group gives its routes no name, which is one endpoint's: `Route { name = ... }` is given to a route
+the group of the host `api.example.com`: `maxBodyBytes` is -5: a limit is not negative
+a group of no prefix: a group gives its routes no name, which is one endpoint's: `Route { name = ... }` is given to a route
+<time> INFO  listening on http+unix:route.sock (production)
+<time> INFO  listening on http+unix:route2.sock (production)

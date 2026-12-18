@@ -208,6 +208,12 @@ public struct EndpointCall<from chain> {
         return this.values.get<B>("body")
     }
 
+    // The endpoint the filter is called for (choice 3772): its method, its template and what its
+    // route says of itself, as `ctx.endpoint` holds it once the route is found, here never `null`.
+    public read Endpoint endpoint(read this) from this {
+        return this.table.list[this.route].endpoint
+    }
+
     // The status of the answer, once `nextAsync` has returned: the one it began with, as the
     // filters of the answer left it, or that of the redirect asked for; 0 when none was written, as
     // when the endpoint gave back an error, which the application answers.

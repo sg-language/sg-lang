@@ -1,0 +1,298 @@
+// What a route says of itself (part 7, proposal 13; choices 3768 to 3772): `Route` after the
+// endpoint, and after the state of a group for each of its routes, a route's own over its group's
+// and a group's over the group it is in. `ctx.endpoint` holds the endpoint the routes found, its
+// method, its template with the prefixes of its groups and what its route says, for the links after
+// the finding and the filters, which `call.endpoint()` gives as well; it is `null` for a link before
+// the finding, and for a request no route takes, those answered 405, 308, 204 to `OPTIONS` and the
+// fallback among them, and the next request of a connection finds none of the one before. `HEAD`
+// finds the endpoint of `GET`. `maxBodyBytes` is the limit of a body of the route's requests, set
+// when the route is found, over the server's: above the server's, or below it. A name is one
+// endpoint's, the routes of one `map` together; two names that are one, an empty name, a negative
+// limit and a name given to a group end the run before it listens. Over HTTP/2 the same.
+
+struct Shop {
+    string name
+}
+
+struct OrderKey : IDecodable {
+    long id
+}
+
+struct Item : IDecodable {
+    string name
+}
+
+// What `ctx.endpoint` holds, on one line.
+string shown(read shared Endpoint? endpoint) {
+    if endpoint is null {
+        return "none"
+    }
+    var named = "-"
+    var name = read endpoint.route.name
+    if name is not null {
+        named = name.clone()
+    }
+    var most = endpoint.route.maxBodyBytes
+    var limit = most is not null ? $"{most}".toString() : "-"
+    return $"{endpoint.method} {endpoint.template}, named {named}, limit {limit}".toString()
+}
+
+// A link before the routes look for the endpoint.
+struct Before : IMiddleware {
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        print($"  before the finding: {shown(ctx.endpoint)}".toString())
+        return await next.runAsync(ref ctx)
+    }
+}
+
+// A link after the finding.
+struct After : IMiddleware {
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        print($"  after the finding: {shown(ctx.endpoint)}".toString())
+        return await next.runAsync(ref ctx)
+    }
+}
+
+// A filter of every endpoint.
+struct Seen : IEndpointFilter {
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, ref EndpointCall call) {
+        var endpoint = call.endpoint()
+        print($"  filter: {shown(ctx.endpoint)}; the call's: {endpoint.method} {endpoint.template}".toString())
+        return await call.nextAsync(ref ctx)
+    }
+}
+
+// The answer of a request no route takes.
+struct Fallback : IEndpoint {
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        print($"  fallback: {shown(ctx.endpoint)}".toString())
+        try await ctx.response.respondAsync(404, "text/plain", "none here".asBytes())
+        return Ok()
+    }
+}
+
+TextAnswer text(string said) {
+    return TextAnswer { text = said }
+}
+
+Result<TextAnswer, HttpError> getOrder(OrderKey key, read Shop state, ref HttpContext ctx) {
+    return Ok(text($"order {key.id}".toString()))
+}
+
+Result<TextAnswer, HttpError> notes(NoArgs args, read Shop state, ref HttpContext ctx) {
+    return Ok(text("notes"))
+}
+
+Result<TextAnswer, HttpError> take(NoArgs args, Item body, read Shop state, ref HttpContext ctx) {
+    return Ok(text($"took {body.name.length()} letters".toString()))
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var shop = new shared Shop { name = "corner" }
+    var app = HttpApp(host, share shop)
+    app.server.stopOnSignals = false
+    // The server's limit of a body: 40 bytes.
+    app.server.connection.maxBodyBytes = 40
+    app.listenUnix("route.sock")
+    app.listenUnix("route2.sock", ListenOptions { protocols = HttpProtocols.Http2 })
+    app.useBeforeRouting(new Before {})
+    app.use(new After {})
+    app.routes.filter(new Seen {})
+    app.routes.get("/orders/{id}", getOrder, Route { name = "order" })
+    app.routes.map(List<string> { "GET", "PUT" }, "/notes", notes, Route { name = "notes" })
+    app.routes.post("/small", take, Route { maxBodyBytes = 20 })
+    app.routes.post("/other", take)
+
+    // A group's limit for each of its routes, above the server's; a route's own over it.
+    var uploads = app.routes.group("/uploads", share shop, Route { maxBodyBytes = 100 })
+    uploads.post("", take)
+    uploads.post("/tiny", take, Route { name = "tiny", maxBodyBytes = 20 })
+    var inner = uploads.group("/inner", share shop)
+    inner.post("/items", take)
+    app.fallback(new Fallback {})
+    return Ok(app)
+}
+
+struct State {}
+
+Result<TextAnswer, HttpError> nothing(NoArgs args, read State state, ref HttpContext ctx) {
+    return Ok(text("nothing"))
+}
+
+// What does not read.
+async Result<HttpApp<State>, AppError> mistaken(ref AppHost host) {
+    var app = HttpApp(host, new shared State {})
+    var state = new shared State {}
+    app.routes.get("/a", nothing, Route { name = "same" })
+    app.routes.get("/b", nothing, Route { name = "same" })
+    app.routes.get("/c", nothing, Route { name = "" })
+    app.routes.post("/d", nothing2, Route { maxBodyBytes = -1 })
+    var named = app.routes.group("/named", share state, Route { name = "group" })
+    named.get("/e", nothing)
+    var hosted = app.routes.host("api.example.com", share state, Route { maxBodyBytes = -5 })
+    hosted.get("/f", nothing)
+    var bare = app.routes.group("", share state, Route { name = "bare" })
+    bare.get("/g", nothing)
+    // These read: one name for the routes of one `map`, and a name given again after a route that
+    // did not read.
+    app.routes.map(List<string> { "GET", "DELETE" }, "/h", nothing, Route { name = "h" })
+    app.routes.get("/i", nothing, Route { name = "group" })
+    return Ok(app)
+}
+
+Result<TextAnswer, HttpError> nothing2(NoArgs args, Item body, read State state, ref HttpContext ctx) {
+    return Ok(text("nothing"))
+}
+
+// The connection, once the server listens at `path`.
+async Result<UnixStream, IoError> connect(read string path) {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync(path)
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// A request to send: its method and target, and a body of JSON with a name of so many letters.
+struct Asked {
+    string method = "GET"
+    string target
+    int letters = -1
+}
+
+// The text of a request, which keeps the connection open when `close` is false.
+string request(read Asked asked, bool close) {
+    var head = string.withCapacity(256)
+    head.write($"{asked.method} {asked.target} HTTP/1.1\r\nhost: x\r\naccept: text/plain\r\n")
+    if close {
+        head.write("connection: close\r\n")
+    }
+    if asked.letters >= 0 {
+        var body = $"{{\"name\":\"{"a".repeat(asked.letters)}\"}}".toString()
+        head.write($"content-type: application/json\r\ncontent-length: {body.length()}\r\n\r\n{body}")
+    } else {
+        head.write("\r\n")
+    }
+    return head
+}
+
+// What the connection is answered, written on one line: the heads and the bodies.
+async Result<string, IoError> answers(ref UnixStream conn) {
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var n = await conn.readBytesAsync(ref buffer) ?? 0
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    var text = (string.fromUtf8(all[..]) ?? "?").clone()
+    var shown = ""
+    for line in text.split("\r\n") {
+        if !line.startsWith("date:") && !line.startsWith("connection:") && !line.startsWith("content-length:") && !line.startsWith("content-type:") && !line.isEmpty() {
+            shown = $"{shown}{line.replaceAll("\n", "\\n")} | ".toString()
+        }
+    }
+    return Ok(shown)
+}
+
+async Result<void, IoError> asking(CancellationSource stop) {
+    var requests = List<Asked> {
+        // The endpoint, for the links after the finding and the filters; `HEAD` finds `GET`'s.
+        Asked { target = "/orders/7" },
+        Asked { method = "HEAD", target = "/orders/7" },
+        // The routes of one `map`, one name.
+        Asked { target = "/notes" },
+        Asked { method = "PUT", target = "/notes" },
+        // What no route takes: none.
+        Asked { method = "DELETE", target = "/orders/7" },
+        Asked { method = "OPTIONS", target = "/orders/7" },
+        Asked { target = "/orders/7/" },
+        Asked { target = "/missing" },
+        // The limit of a body: the route's below the server's, the group's above it, a route's own
+        // over its group's, an inner group's routes the outer's; with none, the server's. A name of
+        // 9 letters is a body of 20 bytes.
+        Asked { method = "POST", target = "/small", letters = 9 },
+        Asked { method = "POST", target = "/small", letters = 10 },
+        Asked { method = "POST", target = "/uploads", letters = 60 },
+        Asked { method = "POST", target = "/uploads/tiny", letters = 10 },
+        Asked { method = "POST", target = "/uploads/inner/items", letters = 89 },
+        Asked { method = "POST", target = "/uploads/inner/items", letters = 90 },
+        Asked { method = "POST", target = "/other", letters = 29 },
+        Asked { method = "POST", target = "/other", letters = 30 }
+    }
+    for asked in read requests {
+        var shownBody = asked.letters >= 0 ? $", a name of {asked.letters} letters".toString() : ""
+        print($"{asked.method} {asked.target}{shownBody}:".toString())
+        var conn = try await connect("route.sock")
+        try await conn.writeBytesAsync(request(asked, true).asBytes())
+        print($"  {try await answers(ref conn)}".toString())
+    }
+    // Two requests of one connection: the second finds none of the first's endpoint.
+    print("GET /orders/1, then GET /missing, on one connection:")
+    var conn = try await connect("route.sock")
+    var both = $"{request(Asked { target = "/orders/1" }, false)}{request(Asked { target = "/missing" }, true)}".toString()
+    try await conn.writeBytesAsync(both.asBytes())
+    print($"  {try await answers(ref conn)}".toString())
+    if await overHttp2() is Error(e) {
+        print($"HTTP/2: {e}".toString())
+    }
+    stop.cancel()
+    return Ok()
+}
+
+// What connects the client of HTTP/2 to the socket of its listener.
+struct ToSocket : IConnector {
+    public async Result<IStream*, IoError> connectAsync(read this, SocketAddress to, read Url origin, read CancellationToken token) {
+        return Ok(new (try await connect("route2.sock")))
+    }
+}
+
+// The same over HTTP/2.
+async Result<void, HttpClientError> overHttp2() {
+    var client = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2, connector = new ToSocket {} })
+    var url = Url.parse("http://localhost/orders/9") ?? panic("an address")
+    print("HTTP/2 GET /orders/9:")
+    var answer = try await client.sendAsync(HttpRequestMessage(HttpMethod.Get, url), CancellationToken.None)
+    var status = answer.status()
+    var body = try await answer.readAllTextAsync(CancellationToken.None)
+    print($"  {status}, {body}".toString())
+    for letters in 9..11 {
+        var target = Url.parse("http://localhost/small") ?? panic("an address")
+        print($"HTTP/2 POST /small, a name of {letters} letters:".toString())
+        var message = HttpRequestMessage(HttpMethod.Post, target)
+        _ = message.headers.add("content-type", "application/json")
+        var json = $"{{\"name\":\"{"a".repeat(letters)}\"}}".toString()
+        var bytes = List<byte>()
+        bytes.addAll(json.asBytes())
+        message.body = HttpBody.Bytes(bytes)
+        var posted = try await client.sendAsync(message, CancellationToken.None)
+        var code = posted.status()
+        var said = try await posted.readAllTextAsync(CancellationToken.None)
+        print($"  {code}, {said}".toString())
+    }
+    return Ok()
+}
+
+// The error a run ended with.
+string outcome(Result<void, AppError> ran) {
+    if ran is Error(e) {
+        return $"{e}".toString()
+    }
+    return "ran"
+}
+
+async Result<void, AppError> main() {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(stop)
+    try await HttpApp.runAsync(start, "ROUTE", List<string>(), token)
+    _ = await client
+    print("stopped")
+    print($"mistaken: {outcome(await HttpApp.runAsync(mistaken, "ROUTE"))}".toString())
+    return Ok()
+}
