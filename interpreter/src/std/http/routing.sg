@@ -69,17 +69,71 @@ public struct Routes<S> where S : ISendable {
         }
     }
 
+    // Adds a route of `POST` whose endpoint is a function (choices 3096 and 3737) of the shape
+    // `R f(T args, B body, read S state, ref HttpContext ctx)`: `T` is read as `get` reads it, then
+    // `body` from the body by the type the request says (choice 3738), JSON (`application/json`, or
+    // a type that ends in `+json`) or, when `B` is a struct a query could give, a form
+    // (`application/x-www-form-urlencoded`), with no charset or UTF-8. Before the function is
+    // called, a body of another type, or with no type, is answered 415 with `accept-post`, a request
+    // with no body 400, JSON that does not read 400, a body past its limit 413, and values of the
+    // body that are not taken 422, each placed by a pointer.
+    public void post<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
+        this.bodied("POST", template, endpoint, "accept-post")
+    }
+
+    // Adds a route of `PUT`, as `post` does; its 415 names no header, since none says what `PUT`
+    // takes.
+    public void put<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
+        this.bodied("PUT", template, endpoint, "")
+    }
+
+    // Adds a route of `PATCH`, as `post` does, its 415 with `accept-patch` (RFC 5789); a body of
+    // JSON Merge Patch, `application/merge-patch+json`, is read as JSON.
+    public void patch<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
+        this.bodied("PATCH", template, endpoint, "accept-patch")
+    }
+
     void shaped<T, A>(ref this, read string method, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer {
+        var plan = this.argsPlan<T>(method, template)
+        if plan is not null {
+            _ = this.table.add(method, template, new HttpShaped<T, S, A> { endpoint = endpoint, state = share this.state, plan = plan })
+        }
+    }
+
+    void bodied<T, B, A>(ref this, read string method, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read string accepts) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer {
+        var plan = this.argsPlan<T>(method, template)
+        if plan is null {
+            return
+        }
+        // A body a form cannot give, one that holds a struct or is none, is read from JSON alone.
+        var formTaken = false
+        var form = HttpArgsPlan { names = List<string>(), route = List<bool>(), list = List<bool>() }
+        match httpArgsPlan<B>(List<string>()) {
+            Ok(fields) => {
+                formTaken = true
+                form = fields
+            }
+            Error(_) => {}
+        }
+        _ = this.table.add(method, template, new HttpBodied<T, B, S, A> { endpoint = endpoint, state = share this.state, plan = plan, formTaken = formTaken, form = form, accepts = accepts.clone() })
+    }
+
+    // The plan of `T` for the route `method template`; `null` when the template does not read or
+    // `T` is not what the route and the query give, the mistake kept for the start.
+    HttpArgsPlan? argsPlan<T>(ref this, read string method, read string template) where T : IDecodable {
         var parts = List<HttpRoutePart>()
         var values = List<string>()
         if httpRouteParse(template, ref parts, ref values) is not null {
             // `add` names what is wrong with the template.
             _ = this.table.add(method, template, new HttpNotFound {})
-            return
+            return null
         }
         match httpArgsPlan<T>(values) {
-            Ok(plan) => _ = this.table.add(method, template, new HttpShaped<T, S, A> { endpoint = endpoint, state = share this.state, plan = plan })
-            Error(wrong) => this.table.mistakes.add($"the route `{httpRouteMethod(method)} {template}`: {wrong}".toString())
+            Ok(plan) => return plan
+            Error(wrong) => {
+                this.table.mistakes.add($"the route `{httpRouteMethod(method)} {template}`: {wrong}".toString())
+                return null
+            }
         }
     }
 }

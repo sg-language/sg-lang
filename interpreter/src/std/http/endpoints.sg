@@ -22,6 +22,12 @@
 // What the struct holds is checked as the start adds the route: a struct, whose fields are values
 // a text gives (numbers, `bool`, texts, enums, a type read from its text) or lists of them, and a
 // field for each value of the template.
+//
+// A function given to `post`, `put` or `patch` takes the body after the struct (proposal 8, choices
+// 3737 to 3739), and is kept in an `HttpBodied`, which reads the body by the type the request says:
+// JSON with `readJsonAsync`, or a form with the decoder of the query when the body is a struct a
+// query could give. What does not read is answered before the function is called: 400, 413, 415, or
+// 422 with each error placed by a pointer.
 
 // What an endpoint that asks for nothing of the route and the query takes (proposal 7).
 public struct NoArgs : IDecodable {}
@@ -148,8 +154,9 @@ async Result<void, HttpError> httpAnswerJson<T>(ref HttpContext ctx, int status,
     }
 }
 
-// A value of the route or the query that the struct of an endpoint does not take (choice 3093):
-// its parameter, and why. No value of the request is in it.
+// A value of the route or the query that the struct of an endpoint does not take (choice 3093), or
+// one of a form that its body does not take (choice 3739): its parameter, and why. No value of the
+// request is in it.
 public struct HttpValueError : IEquatable, IFormattable {
     public readonly DecodeError code
     // The name of the field, as the struct writes it: `id`.
@@ -258,6 +265,104 @@ struct HttpShaped<T, S, A> : IEndpoint where T : IDecodable where S : ISendable 
     }
 }
 
+// An endpoint of a shape with a body (choice 3737): `post`, `put` and `patch`. The route and the
+// query are read first; then the body, by the type the request says (choice 3738): JSON, or a form
+// when `B` is a struct a form gives; any other type, and none, is answered 415, and a request with
+// no body 400.
+struct HttpBodied<T, B, S, A> : IEndpoint where T : IDecodable where B : IDecodable, ISendable where S : ISendable where A : IAnswer {
+    Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint
+    shared S state
+    HttpArgsPlan plan
+    // Whether a form gives `B`, and the plan of its fields when it does.
+    bool formTaken
+    HttpArgsPlan form
+    // The header of a 415 that says the types the route takes: `accept-post`, `accept-patch`, or
+    // empty for a method that has none.
+    string accepts
+
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        var args = try httpReadArgs<T>(ctx.request, this.plan)
+        if !ctx.request.hasBody() {
+            return Error(HttpError.problem(400, httpReason(400), "The request has no body, which the endpoint asks for."))
+        }
+        var kind = httpBodyType(ctx.request.header("content-type"))
+        if kind == HttpBodyJson {
+            var body = try await ctx.request.readJsonAsync<B>()
+            var answer = try await this.endpoint(args, body, this.state, ref ctx)
+            return await answer.writeAsync(ref ctx)
+        }
+        if kind == HttpBodyForm && this.formTaken {
+            if !try await ctx.request.receiveFormAsync() {
+                // The server answered it 413 or 400, or the client has gone: the connection closes.
+                return Ok()
+            }
+            var body = try httpReadForm<B>(ctx.request, this.form)
+            var answer = try await this.endpoint(args, body, this.state, ref ctx)
+            return await answer.writeAsync(ref ctx)
+        }
+        if !this.accepts.isEmpty() {
+            _ = ctx.response.headers.set(this.accepts, this.formTaken ? "application/json, application/x-www-form-urlencoded" : "application/json")
+        }
+        return Error(HttpError.status(415))
+    }
+}
+
+// What a body is read as, by its type.
+const int HttpBodyOther = 0
+const int HttpBodyJson = 1
+const int HttpBodyForm = 2
+
+// What a body of the type `value` is read as (choice 3738): JSON for `application/json` and a type
+// of `application` that ends in `+json` (`application/merge-patch+json`), a form for
+// `application/x-www-form-urlencoded`, each with no charset or UTF-8, as ASP.NET Core reads them
+// but that it turns another charset into UTF-8; any other type, one that breaks the grammar, and
+// none are `HttpBodyOther`.
+int httpBodyType(read byte[]? value) {
+    if value is null {
+        return HttpBodyOther
+    }
+    if httpFormType(value) == 0 {
+        return HttpBodyForm
+    }
+    var n = value.length()
+    var at = 0
+    while at < n && (value[at] == ' ' || value[at] == '\t') {
+        at += 1
+    }
+    var start = at
+    var slashes = 0
+    while at < n && (httpIsToken(value[at]) || value[at] == '/') {
+        if value[at] == '/' {
+            slashes += 1
+        }
+        at += 1
+    }
+    var type = value[start..at]
+    var json = httpSameName(type, "application/json".asBytes())
+    if !json && slashes == 1 && type.length() > 17 {
+        json = httpSameName(type[..12], "application/".asBytes()) && httpSameName(type[type.length() - 5..], "+json".asBytes())
+    }
+    if !json {
+        return HttpBodyOther
+    }
+    var params = List<nint>()
+    if httpMediaParams(value, httpText(type), ref params) < 0 {
+        return HttpBodyOther
+    }
+    var charset = false
+    var i = 0
+    while i < params.length() {
+        if httpSameName(value[params[i]..params[i + 1]], "charset".asBytes()) {
+            if charset || params[i + 4] == 2 || !httpSameName(value[params[i + 2]..params[i + 3]], "utf-8".asBytes()) {
+                return HttpBodyOther
+            }
+            charset = true
+        }
+        i += 5
+    }
+    return HttpBodyJson
+}
+
 // The struct an endpoint asks for, read from the route and the query of `request` as `plan` says.
 Result<T, HttpError> httpReadArgs<T>(read HttpServerRequest request, read HttpArgsPlan plan) where T : IDecodable {
     var from = HttpArgsDecoder { texts = List<string>(), starts = List<nint>(), faults = List<HttpArgsFault>() }
@@ -281,6 +386,42 @@ Result<T, HttpError> httpReadArgs<T>(read HttpServerRequest request, read HttpAr
         }
     }
     from.starts.add(from.texts.length())
+    match httpDecodeArgs<T>(ref from, plan) {
+        Ok(value) => return Ok(value)
+        Error(errors) => return Error(HttpError.Values(errors))
+    }
+}
+
+// The body of an endpoint read from the form `request` holds (choice 3737), each field from the
+// values of its name, found whatever the case of its letters of ASCII, as `httpReadArgs` reads the
+// query; a name no field has is not looked at.
+Result<B, HttpError> httpReadForm<B>(read HttpServerRequest request, read HttpArgsPlan plan) where B : IDecodable {
+    var form = request.form()
+    var from = HttpArgsDecoder { texts = List<string>(), starts = List<nint>(), faults = List<HttpArgsFault>() }
+    for i in 0..plan.names.length() {
+        from.starts.add(from.texts.length())
+        var count = 0
+        for j in 0..form.count() {
+            if !httpSameName(form.name(j).asBytes(), plan.names[i].asBytes()) {
+                continue
+            }
+            count += 1
+            if count == 1 || plan.list[i] {
+                from.texts.add(form.valueAt(j).clone())
+            } else if count == 2 {
+                from.faults.add(HttpArgsFault { field = i, code = DecodeError.Twice, wanted = HttpWantNothing, check = "", told = "" })
+            }
+        }
+    }
+    from.starts.add(from.texts.length())
+    match httpDecodeArgs<B>(ref from, plan) {
+        Ok(value) => return Ok(value)
+        Error(errors) => return Error(HttpError.Form(errors))
+    }
+}
+
+// Reads `T` from the texts `from` holds, and gives the errors it kept, each placed by its field.
+Result<T, List<HttpValueError>> httpDecodeArgs<T>(ref HttpArgsDecoder from, read HttpArgsPlan plan) where T : IDecodable {
     var decoded = T.decode(ref from)
     if from.faults.isEmpty() {
         match decoded {
@@ -293,7 +434,7 @@ Result<T, HttpError> httpReadArgs<T>(read HttpServerRequest request, read HttpAr
         var name = fault.field >= 0 && fault.field < plan.names.length() ? plan.names[fault.field].clone() : ""
         errors.add(HttpValueError { code = fault.code, parameter = name, check = fault.check.clone(), told = fault.told.clone(), wanted = fault.wanted })
     }
-    return Error(HttpError.Values(errors))
+    return Error(errors)
 }
 
 // An error the decoder kept, placed by the field.

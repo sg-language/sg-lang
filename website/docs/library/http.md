@@ -336,6 +336,9 @@ the route `GET /v{n}`: a segment is a value or a word, not both: `v{n}`
 | `void get<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer` | Adds a route of `GET` whose endpoint is a function, async or not, as [below](#endpoints-of-a-function) |
 | `void delete<T, A>(ref this, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer` | The same for `DELETE` |
 | `void map<T, A>(ref this, read List<string> methods, read string template, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where A : IAnswer` | The same for each of `methods`: an endpoint of other methods, which reads a body itself from the context |
+| `void post<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer` | Adds a route of `POST` whose endpoint is a function that takes the body after the struct, as [below](#endpoints-of-a-body) |
+| `void put<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer` | The same for `PUT` |
+| `void patch<T, B, A>(ref this, read string template, Func<T, B, read S, ref HttpContext, async Result<A, HttpError>> endpoint) where T : IDecodable where B : IDecodable, ISendable where A : IAnswer` | The same for `PATCH` |
 
 | Field | What it is |
 |---|---|
@@ -349,7 +352,7 @@ the slash at its end added or taken away.
 An endpoint is most often a function, given to `app.routes.get` or `delete` with its template. It takes one
 struct of what the route and the query say, the state of the application and the context, and gives back an
 [answer](#ianswer) or an error; the types of the struct and of the answer are found from the function, which is
-async or not.
+async or not. One of `post`, `put` or `patch` takes the [body](#endpoints-of-a-body) too.
 
 ```sg
 struct Order : IEncodable {
@@ -462,8 +465,121 @@ the route `GET /nothing/{id}`: `{id}` is not a field of `NoArgs`, which its endp
 the route `GET /nested`: the field `inner` of `Nested` holds a struct, which the route and the query do not give: they give a field one value of a text, or a list of them
 ```
 
-An endpoint that asks for nothing takes `NoArgs`, a struct of `std` with no fields. One that reads a body, a
-stream or a form itself takes what it needs from the context, `ctx.request.readJsonAsync<T>()`.
+An endpoint that asks for nothing takes `NoArgs`, a struct of `std` with no fields. One that reads a body as a
+stream, or the parts of a form, itself takes what it needs from the context, `ctx.request.bodyReader()`.
+
+## Endpoints of a body
+
+An endpoint given to `app.routes.post`, `put` or `patch` takes the body after the struct of the route and the
+query, read by the type the request says. Its type is found from the function too.
+
+```sg
+struct Order : IEncodable {
+    long id
+    string customer
+    int count
+}
+
+struct NewOrder : IDecodable, IValidatable {
+    string customer
+    int count = 1
+
+    public void validate(read this, ref Checks check) {
+        check.range("count", this.count, 1, 100)
+    }
+}
+
+struct Shop {
+    string name
+}
+
+async Result<Created<Order>, HttpError> placeOrder(NoArgs args, NewOrder order, read Shop shop, ref HttpContext ctx) {
+    return Ok(Created { location = "/orders/12", value = Order { id = 12, customer = order.customer.clone(), count = order.count } })
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop { name = "corner" })
+    app.server.stopOnSignals = false
+    app.listenUnix("bodies.sock")
+    app.routes.post("/orders", placeOrder)
+    return Ok(app)
+}
+
+// The connection, once the server listens.
+async Result<UnixStream, IoError> connect() {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync("bodies.sock")
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// A client in the same program, so that the example ends: a body of each type, and a type the route does
+// not take. Each request names its trace, which the answer of an error gives back.
+async Result<void, IoError> ask(CancellationSource stop) {
+    var bodies = List<string> {
+        "application/json", "{\"customer\":\"ada\",\"count\":2}",
+        "application/x-www-form-urlencoded", "customer=bo&count=3",
+        "application/x-www-form-urlencoded", "customer=cy&count=0",
+        "text/plain", "ada"
+    }
+    var i = 0
+    while i < bodies.length() {
+        var conn = try await connect()
+        try await conn.writeBytesAsync($"POST /orders HTTP/1.1\r\nhost: here\r\naccept: application/json\r\ntraceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\r\ncontent-type: {bodies[i]}\r\ncontent-length: {bodies[i + 1].length()}\r\nconnection: close\r\n\r\n{bodies[i + 1]}".toString().asBytes())
+        var got = List<byte>()
+        var buffer = byte[4096](0)
+        while true {
+            var n = try await conn.readBytesAsync(ref buffer[..])
+            if n == 0 {
+                break
+            }
+            got.addAll(buffer[0..n])
+        }
+        var text = string.fromUtf8(got[..]) ?? ""
+        print($"{bodies[i]} {bodies[i + 1]}: {text.before("\r\n") ?? ""}, {text.after("\r\n\r\n") ?? ""}".toString().trim())
+        i += 2
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, AppError> main(List<string> args) {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = ask(stop)
+    try await HttpApp.runAsync(start, "SHOP", args, token)
+    _ = await client
+    return Ok()
+}
+```
+
+It prints, with the log's line on the standard error:
+
+```text
+application/json {"customer":"ada","count":2}: HTTP/1.1 201 Created, {"id":12,"customer":"ada","count":2}
+application/x-www-form-urlencoded customer=bo&count=3: HTTP/1.1 201 Created, {"id":12,"customer":"bo","count":3}
+application/x-www-form-urlencoded customer=cy&count=0: HTTP/1.1 422 Unprocessable Content, {"type":"https://sg-lang.org/problems/invalid-request","title":"The request has values that are not taken.","status":422,"detail":"The form does not read as the type the endpoint asks for.","instance":"/orders","traceId":"4bf92f3577b34da6a3ce929d0e0e4736","errors":[{"pointer":"#/count","code":"range","detail":"must be from 1 to 100"}]}
+text/plain ada: HTTP/1.1 415 Unsupported Media Type, {"type":"about:blank","title":"Unsupported Media Type","status":415,"instance":"/orders","traceId":"4bf92f3577b34da6a3ce929d0e0e4736"}
+```
+
+The body is read by its `content-type`, and the function is called once it has read:
+
+| The body | How it is read |
+|---|---|
+| JSON: `application/json`, or a type of `application` that ends in `+json`, `application/merge-patch+json` | By [`readJsonAsync`](#httpserverrequest): 1 MiB at most, past it 413; a text that is not JSON 400; values not taken, a check of [`IValidatable`](./encoding.md#ivalidatable-and-checks) among them, 422 with each placed by `pointer` |
+| A form: `application/x-www-form-urlencoded` | When the body's type is a struct the query could fill, its fields values of a text and lists of them, by the rules of the [query](#endpoints-of-a-function): names found whatever the case of their letters of ASCII, a field given twice that is no list an error, a name no field has passed over. Its values not taken are an [`HttpError`](#httperror) of the variant `Form`, 422, each placed by `pointer`, `#/count`. A body that holds a struct, a map or a union, or that is no struct, a list, is read from JSON alone. A form the server refuses, past a [limit](#httpformoptions) or not UTF-8, is answered by the server |
+
+Each with no `charset` or `utf-8`. Another type, another charset, and none are answered 415, with `accept-post` for
+`POST` and `accept-patch` for `PATCH` naming the types the route takes; a request with no body, or one of
+`content-length: 0`, is answered 400. The struct of the route and the query is read first, and when it does not
+read, the body is not looked at. An endpoint of a method that sends no body is written with `map`.
+
+A browser sends a form from a page of another site without asking first: an endpoint that changes something for a
+user it knows by a cookie checks where its requests come from, `sec-fetch-site` and `origin`.
 
 ## `NoArgs`
 
@@ -512,7 +628,8 @@ answered 400; with `away`, to an address of `http` or `https` of another site, `
 ## `HttpValueError`
 
 `public struct HttpValueError : IEquatable, IFormattable`: a value of the route or the query that the struct of an
-endpoint does not take, in an [`HttpError`](#httperror) of the variant `Values`. No value of the request is in it.
+endpoint does not take, in an [`HttpError`](#httperror) of the variant `Values`, or one of a form that its body
+does not take, of the variant `Form`. No value of the request is in it.
 
 | Member | What it is |
 |---|---|
@@ -1273,7 +1390,7 @@ is `atomic` or `locked`; it reaches the state of the program through a `share` o
 
 ## `HttpError`
 
-`public open union HttpError { Problem(Problem problem), Json(JsonError error), Io(IoError error), Header(HttpHeaderError error), Values(List<HttpValueError> errors) }`:
+`public open union HttpError { Problem(Problem problem), Json(JsonError error), Io(IoError error), Header(HttpHeaderError error), Values(List<HttpValueError> errors), Form(List<HttpValueError> errors) }`:
 the error of an endpoint or a link. `try` turns a `JsonError`, an `IoError` and an
 [`HttpHeaderError`](#httpheadererror) into it, so an endpoint writes `try ctx.response.headers.set(name, value)`.
 It is `open`: a `match` on it ends with `_`.
@@ -1289,6 +1406,7 @@ one line of text, its `title` and its `detail`, to a client whose `Accept` takes
 | A `Json` of a body longer than its reader takes, `TooLong` or `TooLarge` | 413 |
 | A `Json` of a body that is JSON whose values are not taken, a check of [`IValidatable`](./encoding.md#ivalidatable-and-checks) that failed among them | 422, of the type [`https://sg-lang.org/problems/invalid-request`](../problems/invalid-request.md), with `errors` |
 | `Values`, the values of the route or the query that an [endpoint of a function](#endpoints-of-a-function) does not take | 400, of the type [`https://sg-lang.org/problems/invalid-request`](../problems/invalid-request.md), with `errors`, each placed by `parameter` |
+| `Form`, the values of a form that the body of an [endpoint](#endpoints-of-a-body) does not take | 422, of the type [`https://sg-lang.org/problems/invalid-request`](../problems/invalid-request.md), with `errors`, each placed by `pointer`, `#/count` |
 | A `Header` of a redirect that was not taken, `InvalidRedirect` | 400: where a redirect leads is most often what a client asked for (`?next=`) |
 | An `Io`, a `Json` of writing, a `Header` of a header or a cookie that was not taken, or any other | 500, its error written in the log with the trace; in the environment `development` its `detail` is the text of the error. Where the error was given back is not said: a `Result` does not carry it |
 | An `Io` of a client that has gone, or of a connection a limit closed | Nothing: the server counts it |

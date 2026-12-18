@@ -1,12 +1,14 @@
 // The struct an endpoint of the shapes asks for, read from the route and the query (choices 3732
-// and 3733), fuzzed compiled: the input is targets, one on each line, each asked as
-// `GET /s/<line>` of an application whose route `/s/{id}` gives `Args` to its endpoint, through a
-// stream in memory that `serveConnectionAsync` serves. Reading never panics, and what it gives
-// agrees with a reading of this file, written apart from the decoder from `routeValue` and
-// `queryAll`: a struct the endpoint is called with holds what that reading found, and a request it
-// is not called for is an `HttpError.Values` whose parameters are those the reading found wrong (a
-// value that is not of its type, a field given twice that is not a list, one left out that has no
-// default), all of them while the errors are fewer than the 100 a reading keeps.
+// and 3733) and from a form (choice 3737), fuzzed compiled: the input is targets, one on each line,
+// each asked as `GET /s/<line>` of an application whose route `/s/{id}` gives `Args` to its
+// endpoint, and as `POST /p` with a form of `id=<the path>&<the query>`, whose route gives `Args`
+// as the body, each on a connection of its own in memory that `serveConnectionAsync` serves. Reading
+// never panics, and what it gives agrees with a reading of this file, written apart from the decoder
+// from `routeValue`, `queryAll` and the values of `form()`: a struct the endpoint is called with
+// holds what that reading found, and a request it is not called for is an `HttpError.Values`, or of
+// the form an `HttpError.Form`, whose parameters are those the reading found wrong (a value that is
+// not of its type, a field given twice that is not a list, one left out that has no default), all of
+// them while the errors are fewer than the 100 a reading keeps.
 
 extern {
     void sgFuzzInput(raw byte target)
@@ -111,6 +113,11 @@ async Result<Written, HttpError> endpoint(Args args, read State state, ref HttpC
     return Ok(Written {})
 }
 
+async Result<Written, HttpError> bodyEndpoint(NoArgs args, Args body, read State state, ref HttpContext ctx) {
+    ctx.items.set("seen", shown(body))
+    return Ok(Written {})
+}
+
 // What this file reads of a request: the text the endpoint is to be given, or the fields that
 // are wrong; `many` when the errors are 100 or more, of which a reading keeps the first 100.
 struct Reading {
@@ -119,9 +126,20 @@ struct Reading {
     nint errors
 }
 
-// The values of a field of the query, whatever the case of the letters of its name.
+// The values of a field of the query, or of the form of a `POST`, whatever the case of the letters
+// of its name.
 List<string> valuesOf(read HttpServerRequest request, read string name) {
     var all = List<string>()
+    if request.method() == HttpMethod.Post {
+        var form = request.form()
+        for i in 0..form.count() {
+            // The letters of ASCII alone: `K`, the sign of kelvin, is no `k`.
+            if form.name(i).equalsIgnoreAsciiCase(name) {
+                all.add(form.valueAt(i).clone())
+            }
+        }
+        return all
+    }
     for value in request.queryAll(name) {
         all.add(value)
     }
@@ -165,10 +183,23 @@ void wrong(ref Reading r, read string name) {
 
 Reading readingOf(read HttpServerRequest request) {
     var r = Reading { text = "", wrong = List<string>(), errors = 0 }
-    var idText = request.routeValue("id") ?? panic("a route of `/s/{id}` has its value")
-    var id = whole(idText, long.MinValue, long.MaxValue)
-    if id is null {
-        wrong(ref r, "id")
+    long? id = null
+    if request.method() == HttpMethod.Post {
+        var idText = one(request, "id", ref r)
+        if idText is not null {
+            id = whole(idText, long.MinValue, long.MaxValue)
+            if id is null {
+                wrong(ref r, "id")
+            }
+        } else if valuesOf(request, "id").isEmpty() {
+            wrong(ref r, "id")
+        }
+    } else {
+        var idText = request.routeValue("id") ?? panic("a route of `/s/{id}` has its value")
+        id = whole(idText, long.MinValue, long.MaxValue)
+        if id is null {
+            wrong(ref r, "id")
+        }
     }
     var name = one(request, "name", ref r)
     if name is null && valuesOf(request, "name").isEmpty() {
@@ -252,11 +283,17 @@ Reading readingOf(read HttpServerRequest request) {
     return r
 }
 
-// Each request of `/s/{id}`, read by this file and by the endpoint's struct.
+// Each request of `/s/{id}` and of `/p`, read by this file and by the endpoint's struct.
 struct Check : IMiddleware {
     public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
-        if ctx.request.routeValue("id") is null {
+        var posted = ctx.request.method() == HttpMethod.Post
+        if ctx.request.routeValue("id") is null && !posted {
             return await next.runAsync(ref ctx)
+        }
+        // The form is read here, so that this file reads it before the endpoint does; one the
+        // server refuses is answered, and its connection closed.
+        if posted && !(try await ctx.request.receiveFormAsync()) {
+            return Ok()
         }
         var reading = readingOf(ctx.request)
         var result = await next.runAsync(ref ctx)
@@ -276,7 +313,10 @@ struct Check : IMiddleware {
                     panic($"{ctx.request.target()}: the endpoint was called, and gave {e}")
                 }
                 match read e {
-                    Values(errors) => {
+                    Values(errors) or Form(errors) => {
+                        if (e is Form(_)) != posted {
+                            panic($"{ctx.request.target()}: {e}, an error of the other place")
+                        }
                         if reading.wrong.isEmpty() {
                             panic($"{ctx.request.target()}: {e}, and the reading found nothing wrong")
                         }
@@ -324,6 +364,7 @@ async Result<HttpApp<State>, AppError> start(ref AppHost host) {
         at += 2
     }
     var requests = List<byte>()
+    var forms = List<List<byte>>()
     var line = List<byte>()
     input.add('\n')
     for c in input {
@@ -341,13 +382,28 @@ async Result<HttpApp<State>, AppError> start(ref AppHost host) {
             requests.addAll(line[..])
             requests.addAll(" HTTP/1.1\r\nhost: x\r\naccept: text/plain\r\n\r\n".asBytes())
         }
+        // The same values as a form: the path is the value of `id`, the query the rest.
+        var body = List<byte>()
+        body.addAll("id=".asBytes())
+        for b in read line {
+            body.add(b == '?' ? '&' : b)
+        }
+        var form = List<byte>()
+        form.addAll($"POST /p HTTP/1.1\r\nhost: x\r\naccept: text/plain\r\ncontent-type: application/x-www-form-urlencoded\r\ncontent-length: {body.length()}\r\n\r\n".toString().asBytes())
+        form.addAll(body[..])
+        forms.add(form)
         line.clear()
     }
     var app = HttpApp(host, new shared State {})
     app.use(new Check {})
     app.routes.get("/s/{id}", endpoint)
+    app.routes.post("/p", bodyEndpoint)
     var server = HttpServer(app, HttpServerOptions { connection = HttpOptions { headTimeout = 2000, idleTimeout = 2000 }, stopOnSignals = false })
     await server.serveConnectionAsync(Given { input = requests, at = 0 })
+    // A form the server refuses closes its connection: each goes on one of its own.
+    for form in forms {
+        await server.serveConnectionAsync(Given { input = form, at = 0 })
+    }
     return Error(AppError.Text("served"))
 }
 
