@@ -1,0 +1,121 @@
+# The fuzz targets at night (choice 3760). It runs nowhere by itself: a private repository of the
+# organisation calls it each night from a scheduled workflow, so that what it finds, the inputs that
+# fail and the logs that print them, is seen only there until it is fixed; this repository is
+# public. Each night a quarter of the targets of `fuzz/night.sh` (`PART`, by the day of the year,
+# or as the caller says) share out 35 minutes, in the image of `fuzz/Containerfile` under podman,
+# without the network, as `fuzz/run.sh` and `fuzz/compiled.sh` run them on a Mac. The corpus is kept
+# in the cache of the repository that calls it, from night to night; the inputs that fail, with the
+# logs of the night, are kept there as a file of the run for 30 days, and fail the job, which
+# GitHub tells by mail. The image is kept in the cache too, built again when `fuzz/Containerfile`
+# or `fuzz/Cargo.lock` changes. A private repository runs on two processors, and its minutes are
+# counted (2,000 a month on the plan of the organisation): a night takes about 55. The actions are
+# GitHub's own, pinned to their commits; the token only reads.
+name: fuzz-night
+
+on:
+  workflow_call:
+    inputs:
+      part:
+        description: "k/n: the k-th of every n targets; empty, the night's quarter by the day"
+        type: string
+        default: ""
+      seconds:
+        description: "The seconds the targets of the night share out"
+        type: number
+        default: 2100
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: sg-language/sg-lang
+          persist-credentials: false
+
+      - name: Part
+        id: part
+        env:
+          PART: ${{ inputs.part }}
+        run: |
+          [ -n "$PART" ] || PART="$(( 10#$(date -u +%j) % 4 + 1 ))/4"
+          echo "part=$PART" >> "$GITHUB_OUTPUT"
+          echo "the targets of $PART"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/sg-fuzz-image.tar
+          key: sg-fuzz-image-${{ hashFiles('fuzz/Containerfile', 'fuzz/Cargo.lock') }}
+
+      - name: Image
+        run: |
+          if [ -f ~/sg-fuzz-image.tar ]; then
+            podman load -i ~/sg-fuzz-image.tar
+          else
+            podman build -t sg-fuzz -f fuzz/Containerfile fuzz
+            podman save -o ~/sg-fuzz-image.tar localhost/sg-fuzz
+          fi
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/keep/corpus.tar
+          key: sg-fuzz-corpus-${{ github.run_id }}
+          restore-keys: sg-fuzz-corpus-
+
+      # The volume the scripts keep the corpus in, given to the user of the image.
+      - name: Corpus
+        run: |
+          mkdir -p "$RUNNER_TEMP/keep"
+          podman volume create sg-fuzz-data
+          podman run --rm --user root -v sg-fuzz-data:/data -v "$RUNNER_TEMP/keep":/keep:ro localhost/sg-fuzz bash -c \
+            '[ ! -f /keep/corpus.tar ] || tar -xf /keep/corpus.tar -C /data; chown -R sg:sg /data'
+
+      - name: Fuzz
+        id: fuzz
+        env:
+          PART: ${{ steps.part.outputs.part }}
+          SECONDS_OF_NIGHT: ${{ inputs.seconds }}
+          TMPDIR: ${{ runner.temp }}/night
+        run: |
+          mkdir -p "$TMPDIR"
+          JOBS=$(nproc) fuzz/night.sh "$SECONDS_OF_NIGHT"
+
+      # What fails, but libFuzzer's `slow-unit-` files (`fuzz/night.sh`), and the corpus to keep.
+      - name: Found
+        id: found
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/found"
+          podman run --rm --user root -v sg-fuzz-data:/data -v "$RUNNER_TEMP/found":/found -v "$RUNNER_TEMP/keep":/keep localhost/sg-fuzz bash -c \
+            '[ ! -d /data/artifacts ] || cp -r /data/artifacts/. /found/; find /found -name "slow-unit-*" -delete; [ ! -d /data/corpus ] || tar -cf /keep/corpus.tar -C /data corpus'
+          count=$(find "$RUNNER_TEMP/found" -type f | wc -l)
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          [ ! -f "$RUNNER_TEMP/keep/corpus.tar" ] || echo "corpus=kept" >> "$GITHUB_OUTPUT"
+          find "$RUNNER_TEMP/found" -type f | sed "s|$RUNNER_TEMP/found/||" | sort
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always() && steps.found.outputs.corpus == 'kept'
+        with:
+          path: ${{ runner.temp }}/keep/corpus.tar
+          key: sg-fuzz-corpus-${{ github.run_id }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && (fromJSON(steps.found.outputs.count || '0') > 0 || steps.fuzz.outcome == 'failure')
+        with:
+          name: found-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/found
+            ${{ runner.temp }}/night
+          retention-days: 30
+
+      - name: Findings
+        if: fromJSON(steps.found.outputs.count || '0') > 0
+        env:
+          COUNT: ${{ steps.found.outputs.count }}
+        run: |
+          echo "$COUNT inputs fail; they are in the file of this run, found-$GITHUB_RUN_ID"
+          exit 1

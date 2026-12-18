@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Runs every fuzz target in turn, started by hand, at night (choice 2682):
+# Runs every fuzz target in turn, at night (choice 2682), by hand or, a quarter a night, on GitHub (choice 3760):
 #   fuzz/night.sh 28800          # the seconds for all of them, shared out evenly; JOBS=6 by default
 #   fuzz/night.sh 3600 fmt json  # only the targets named
+#   PART=2/4 fuzz/night.sh 2100  # the second of every four targets, as the night on GitHub runs them (choice 3760)
 # The targets of `run.sh` (Rust, and the modules inside `std` in the interpreter) and those of `compiled.sh`
 # (the modules inside `std` compiled) each run their share; what they keep stays in the volume `sg-fuzz-data`.
 # Each run is given its share and half an hour more for building, and is stopped past that, with a
 # line that says so. At the end it says, for each target, how many inputs that fail it holds and
 # how many are new: read them in /data/artifacts/<target> (or compiled-<module>). A finding stays in
 # the volume, not in the repository, until it is fixed (`README.md`). A night of all the targets
-# ends with the attack on `depot` (`trials/depot/check.py --attack`, choice 3458) on the servers in SG,
+# (not a part of them, `PART`) ends with the attack on `depot` (`trials/depot/check.py --attack`, choice 3458) on the servers in SG,
 # Go and Rust, each with the limits it has by default, and the server that attacks its clients
 # (`--hostile`, choice 3466) on the clients in SG, compiled and interpreted, Go and Rust, then an hour
 # of SG's server under the clients of the three and its sanitizers (`--soak 60`, choice 3469) and the
@@ -20,6 +21,14 @@ of_run=(parse check examine regex inflate zip lsp project fmt)
 of_compiled=(json encoding unicode commandline http http2 http2client httpclient form proxy url routing endpoints answers crypto tls tlsclient tlsserver compression)
 named=$#
 if [ $# -gt 0 ]; then targets=("$@"); else targets=("${of_run[@]}" "${of_compiled[@]}"); fi
+if [ -n "${PART:-}" ]; then
+  part=${PART%/*} parts=${PART#*/}
+  case "$part/$parts" in [1-9]*/[1-9]*) ;; *) echo "PART is $PART: it is k/n, the k-th of every n targets" >&2; exit 2 ;; esac
+  [ "$part" -le "$parts" ] || { echo "PART is $PART: k is from 1 to n" >&2; exit 2; }
+  all=("${targets[@]}") targets=()
+  for at in "${!all[@]}"; do [ $((at % parts)) -eq $((part - 1)) ] && targets+=("${all[$at]}"); done
+  named=1
+fi
 cd "$(dirname "$0")/.."
 share=$((total / ${#targets[@]}))
 [ "$share" -ge 60 ] || { echo "less than a minute for each of ${#targets[@]} targets" >&2; exit 2; }
