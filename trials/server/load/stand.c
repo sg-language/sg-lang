@@ -50,7 +50,9 @@
                 requests) and never read: the memory of the server may
                 grow by --most-growth MB at most (64 + 8 a client), a plain client must still be
                 answered, and with --idle MS (the server's --idle-limit) the server must have let
-                go of every one of them (its descriptors back to the base) within MS + 3,000 ms (e)
+                go of every one of them (its descriptors back to the base) within MS + 3,000 ms of
+                its last work for them (from when it has had less than a twentieth of a processor
+                for a quarter of a second; a minute at most) (e)
      term       --conns clients each in the middle of a request and ten that send a byte now and
                 then, then SIGTERM: the server must end with 0 within --grace + --margin
                 milliseconds (g; no rounds)
@@ -1507,15 +1509,28 @@ static void scenario_round(void) {
         if (idle_ms > 0) {
             /* Cut is told by the server's descriptors: the end of a connection that it closes
                with answers still unsent waits behind them, and a client that does not read may
-               never see it. */
+               never see it. The idle limit runs from the server's last work for them: it answers
+               what they asked for until their buffers are full, some 4 MB each on Linux, which
+               for 100 clients is seconds of the processor, and more of the clock on a busy
+               machine. So the wait counts from when the server is quiet (it had less than a
+               twentieth of a processor over a quarter of a second), a minute at most. */
             phase = "waiting for the clients that do not read to be cut";
-            int64_t until = now_ns() + (idle_ms + 3000) * MS;
+            int64_t start = now_ns(), quiet = start, looked = start, used = cpu_ns();
             int held = fds_now();
-            while (held > base_fds && now_ns() < until) {
+            while (held > base_fds && now_ns() < quiet + (idle_ms + 3000) * MS && now_ns() < start + 60000 * MS) {
                 pump_for(50);
                 held = fds_now();
+                int64_t now = now_ns();
+                if (now - looked >= 250 * MS) {
+                    int64_t cpu = cpu_ns();
+                    if (cpu >= 0 && used >= 0 && (cpu - used) * 20 > now - looked) quiet = now;
+                    looked = now;
+                    used = cpu;
+                }
             }
-            if (held > base_fds) report("the server still holds %d descriptors 3000 ms after the idle limit, %d before the clients that do not read", held, base_fds);
+            if (held > base_fds)
+                report("the server still holds %d descriptors 3000 ms after the idle limit, counted from when it was last busy (%lld ms into a wait of %lld ms, a minute at most), %d before the clients that do not read",
+                       held, (long long)((quiet - start) / MS), (long long)((now_ns() - start) / MS), base_fds);
         }
         end_group(G_HOLD, true);
     }
