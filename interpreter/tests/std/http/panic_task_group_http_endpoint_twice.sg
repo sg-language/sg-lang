@@ -51,6 +51,9 @@ async Result<void, IoError> ask(CancellationSource stop) {
 }
 
 async Result<void, AppError> main() {
+    // On Windows on Arm a panic ends the process where it is (choice 2631): the listener is not let
+    // go and its file stays, so the run before this one may have left it.
+    _ = await File.deleteAsync("twice.sock")
     var stop = CancellationSource()
     var token = stop.token()
     var asking = ask(stop)
