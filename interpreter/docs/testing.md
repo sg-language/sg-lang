@@ -37,7 +37,9 @@ The test `compiled` builds each program as `sg build` does (`-O1`) and again und
 undefined-behaviour sanitizers, a program on several threads also under the thread sanitizer, and runs each
 build. Under the address sanitizer a large C (3 MB or more, as a program of HTTP gives) is not optimized: it finds
 as much, and compiles four times faster; a small one is (`-O1`), and a program of cryptography runs 25 times
-faster so. Under the thread sanitizer no program is optimized. Each program is then looked at for leaks: by
+faster so. Its debugging information is the tables of lines alone (`-g1`): a report names each frame with its file
+and line, and GCC compiles the long function of an `async` `main` in a third of the time. Under the thread
+sanitizer no program is optimized. Each program is then looked at for leaks: by
 LeakSanitizer in its build under the address sanitizer, on Linux and on macOS where the C compiler has it (LLVM's
 Clang, as `CC` is set in [`README.md`](../README.md)); with Apple's Clang by the `leaks` tool of macOS, near three
 seconds a program where LeakSanitizer takes a tenth of one. On macOS a program LeakSanitizer saw leak is looked at
