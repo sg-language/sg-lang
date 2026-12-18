@@ -30,8 +30,9 @@ the examples of zlib, SQLite and curl and their benchmarks take their libraries 
 `cargo test` boots that kernel in QEMU too (`tests/kernel.rs`), so it needs a Clang that knows RISC-V
 (`CC`, or `clang`), LLD and `qemu-system-riscv64`, and fails, saying what to install, without them. On
 macOS, whose own Clang knows only its own processor: `brew install llvm lld qemu`, then
-`CC=$(brew --prefix llvm)/bin/clang PATH=$(brew --prefix lld)/bin:$PATH cargo test`. On Linux the image
-of `tests/Containerfile` has them.
+`CC=$(brew --prefix llvm)/bin/clang PATH=$(brew --prefix lld)/bin:$PATH cargo test`; with that Clang the
+leaks of compiled programs are looked for by LeakSanitizer, far faster than by the `leaks` tool of macOS
+([How it is tested](docs/testing.md)). On Linux the image of `tests/Containerfile` has them.
 
 ## Documents
 

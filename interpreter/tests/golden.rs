@@ -365,6 +365,23 @@ fn sanitizer_flags(work: &Path) -> Vec<String> {
         .clone()
 }
 
+/// How much the C compiler optimizes a build of `code` under the address and undefined-behaviour
+/// sanitizers. They find no less in code it does not optimize, and a large C, as a program of
+/// HTTP gives (near 10 MB), compiles four times faster so: 3 s in place of 14. A small C stays
+/// optimized: it compiles fast either way, and a program of cryptography runs far slower without
+/// (RSA's tests of Wycheproof: 53 s in place of 2). Under the thread sanitizer each program is
+/// built without optimizing (8 s to 1.4 s for one of HTTP), as its programs compute little.
+fn address_level(code: &str) -> &'static str {
+    if code.len() >= LARGE_C {
+        "-O0"
+    } else {
+        "-O1"
+    }
+}
+
+/// The bytes from which the C of a program is large (see `address_level`).
+const LARGE_C: usize = 3_000_000;
+
 /// How long a compiled program, or one the interpreter runs in a process of its own, may run in
 /// the tests before it is taken for hung: far more than any needs under the sanitizers.
 const PROGRAM_SECONDS: u64 = 180;
@@ -634,13 +651,14 @@ fn with_slashes(text: &str) -> String {
 /// otherwise the report. `plain` is the program as it is built, `sanitized` the same program
 /// built with the address sanitizer.
 ///
-/// On macOS the sanitizer does not look for leaks, so the system's `leaks` tool runs the plain
-/// program. Elsewhere the sanitizer does, when the program ends. A tool that cannot be run is
-/// an error, not a pass.
+/// The sanitizer looks for leaks when the program ends (`leak_sanitizer`). On macOS the system's
+/// `leaks` tool runs the plain program: where the sanitizer does not look, and where it saw a leak,
+/// since there it takes for leaks what the libraries of the system keep for a thread (the tables of
+/// CoreFoundation, the blocks of libdispatch), which it does not see are held, and the tool does:
+/// there a leak is one both saw. A tool that cannot be run is an error, not a pass.
 fn left_behind(plain: &Path, sanitized: &Path, args: &[&str], input: &Path) -> Option<String> {
     let stdin = || std::fs::File::open(input).map_or_else(|_| std::process::Stdio::null(), std::process::Stdio::from);
-    if cfg!(target_os = "macos") {
-        let _ = sanitized;
+    let by_the_tool = || {
         let run = match std::process::Command::new("leaks").arg("--atExit").arg("--").arg(plain).args(args).stdin(stdin()).env("PATH", tool_path()).output() {
             Ok(run) => run,
             Err(error) => return Some(format!("the `leaks` tool could not be run: {error}")),
@@ -652,14 +670,49 @@ fn left_behind(plain: &Path, sanitized: &Path, args: &[&str], input: &Path) -> O
             Some(_) => Some(report.lines().filter(|line| line.contains("leak")).take(12).collect::<Vec<_>>().join("\n")),
             None => Some(format!("`leaks` gave no count:\n{report}{}", String::from_utf8_lossy(&run.stderr))),
         }
-    } else {
-        let run = match std::process::Command::new(sanitized).args(args).stdin(stdin()).env("ASAN_OPTIONS", "detect_leaks=1").env("PATH", tool_path()).output() {
-            Ok(run) => run,
-            Err(error) => return Some(format!("the sanitized program could not be run: {error}")),
-        };
-        let report = String::from_utf8_lossy(&run.stderr);
-        report.contains("LeakSanitizer").then(|| report.lines().skip_while(|line| !line.contains("LeakSanitizer")).take(12).collect::<Vec<_>>().join("\n"))
+    };
+    if !leak_sanitizer() {
+        return by_the_tool();
     }
+    let run = match std::process::Command::new(sanitized).args(args).stdin(stdin()).env("ASAN_OPTIONS", "detect_leaks=1").env("PATH", tool_path()).output() {
+        Ok(run) => run,
+        Err(error) => return Some(format!("the sanitized program could not be run: {error}")),
+    };
+    let report = String::from_utf8_lossy(&run.stderr);
+    // Built by a C compiler other than the one `leak_sanitizer` asked.
+    if report.contains("detect_leaks is not supported") {
+        return Some(format!("the sanitizer of {} does not look for leaks", sanitized.display()));
+    }
+    let seen = report.contains("LeakSanitizer").then(|| report.lines().skip_while(|line| !line.contains("LeakSanitizer")).take(12).collect::<Vec<_>>().join("\n"))?;
+    if !cfg!(target_os = "macos") {
+        return Some(seen);
+    }
+    by_the_tool().map(|told| format!("{told}\nand LeakSanitizer:\n{seen}"))
+}
+
+/// A C program that leaks 64 bytes, to try a leak check on.
+const LEAKS_ON_PURPOSE: &str = "#include <stdlib.h>\n#include <string.h>\nint main(void) { char* volatile block = malloc(64); memset(block, 1, 64); block = NULL; return 0; }\n";
+
+/// Whether the address sanitizer looks for leaks as the program ends (LeakSanitizer): on Linux,
+/// and on macOS where the C compiler of the tests gives it, as LLVM's Clang does and Apple's does
+/// not. It takes a tenth of a second for a program the `leaks` tool of macOS takes near three
+/// for, and the tool was 42% of the time of `compiled`; on macOS the tool looks again at what it
+/// saw (`left_behind`).
+fn leak_sanitizer() -> bool {
+    if !cfg!(target_os = "macos") {
+        return true;
+    }
+    static GIVEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *GIVEN.get_or_init(|| {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("leak-sanitizer");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (c_file, program) = (dir.join(format!("probe-{}.c", std::process::id())), dir.join(format!("probe-{}", std::process::id())));
+        std::fs::write(&c_file, LEAKS_ON_PURPOSE).unwrap();
+        let built = std::process::Command::new(sg::cc::compiler().unwrap()).args(["-std=c11", "-g", "-fsanitize=address", "-o"]).arg(&program).arg(&c_file).output().unwrap();
+        let given = built.status.success() && std::process::Command::new(&program).env("ASAN_OPTIONS", "detect_leaks=1").output().is_ok_and(|run| String::from_utf8_lossy(&run.stderr).contains("LeakSanitizer: detected memory leaks"));
+        eprintln!("leaks: looked for by {}", if given { "LeakSanitizer" } else { "the `leaks` tool (the C compiler's address sanitizer does not look for them)" });
+        given
+    })
 }
 
 /// The leak check tried on a C program that leaks on purpose: a check that does not see that
@@ -668,9 +721,9 @@ fn leak_check_sees_a_leak(work: &Path) {
     // Each caller builds its own copy, so two tests running at once do not write one file.
     let stem = format!("leaks-on-purpose-{:?}", std::thread::current().id()).replace(['(', ')'], "");
     let (leaky_c, leaky, leaky_san) = (work.join(format!("{stem}.c")), work.join(&stem), work.join(format!("{stem}-san")));
-    std::fs::write(&leaky_c, "#include <stdlib.h>\n#include <string.h>\nint main(void) { char* volatile block = malloc(64); memset(block, 1, 64); block = NULL; return 0; }\n").unwrap();
+    std::fs::write(&leaky_c, LEAKS_ON_PURPOSE).unwrap();
     for (out, flags) in [(&leaky, &["-O1"][..]), (&leaky_san, &["-O1", "-g", "-fsanitize=address"][..])] {
-        let cc = std::process::Command::new("cc").arg("-std=c11").args(flags).arg("-o").arg(out).arg(&leaky_c).output().unwrap();
+        let cc = std::process::Command::new(sg::cc::compiler().unwrap()).arg("-std=c11").args(flags).arg("-o").arg(out).arg(&leaky_c).output().unwrap();
         assert!(cc.status.success(), "the C compiler rejected the program that leaks on purpose:\n{}", String::from_utf8_lossy(&cc.stderr));
     }
     let seen = left_behind(&leaky, &leaky_san, &[], Path::new(""));
@@ -939,7 +992,9 @@ fn golden() {
     // Each program runs with numbers, truths and characters kept as their bytes, and again
     // with a cell for each item: the two give the same answers (choice 2662). The second time,
     // the processor's AES instructions are left unused too, so that `std`'s own AES-GCM is run
-    // on a processor that has them (choice 3333).
+    // on a processor that has them (choice 3333). A program that differs one way does not keep
+    // the other way from running: what differs is told of both, at the end.
+    let mut differ = Vec::new();
     for cells in [false, true] {
         if cells && update {
             break;
@@ -966,8 +1021,11 @@ fn golden() {
         sg::hardware_aes::use_hardware(true);
         CELLS_ALONE.store(false, std::sync::atomic::Ordering::Relaxed);
         let kept = if cells { "a cell for each item" } else { "numbers kept as their bytes" };
-        assert!(failures.is_empty(), "{} file(s) differ, with {kept}:\n{}", failures.len(), failures.join("\n"));
+        if !failures.is_empty() {
+            differ.push(format!("{} file(s) differ, with {kept}:\n{}", failures.len(), failures.join("\n")));
+        }
     }
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
 }
 
 /// The programs here that the checker takes and the back end gives no C for, each with why: the
@@ -1161,8 +1219,9 @@ fn compiled() {
         let run_given = |binary: &Path| {
             let _ = std::fs::remove_dir_all(&given.dir);
             std::fs::create_dir_all(&given.dir).unwrap();
-            // Leaks are looked at on their own below (Linux's address sanitizer would look at
-            // the end of every run and add its report to the output).
+            // Leaks are looked at on their own below (an address sanitizer that looks for them,
+            // see `leak_sanitizer`, would look at the end of every run and add its report to the
+            // output).
             let mut child = default_signals(&mut std::process::Command::new(binary))
                 .args(&given.args)
                 .env("ASAN_OPTIONS", "detect_leaks=0")
@@ -1214,11 +1273,12 @@ fn compiled() {
         done.compiled = true;
 
         // The same C again under the address and undefined-behaviour sanitizers: a use after
-        // free, a double free or a read outside a buffer would stop the program here.
+        // free, a double free or a read outside a buffer would stop the program here. A large C
+        // is not optimized (see `address_level`).
         if sanitizers {
             let checked_binary = program_at(&work, &format!("{stem}-san"));
             let mut cc = c_command();
-            cc.args(["-std=c11", "-O1", "-g", "-ffp-contract=off"]).args(sanitizer_flags(&work)).arg("-o").arg(&checked_binary).args(c_input(&c_file)).args(libraries_of(&code, &checked_binary)).args(system_libs(&work));
+            cc.args(["-std=c11", address_level(&code), "-g", "-ffp-contract=off"]).args(sanitizer_flags(&work)).arg("-o").arg(&checked_binary).args(c_input(&c_file)).args(libraries_of(&code, &checked_binary)).args(system_libs(&work));
             let cc = built(cc, &code);
             if cc.status.success() {
                 let run = run_given(&checked_binary);
@@ -1251,15 +1311,16 @@ fn compiled() {
             }
         }
 
-        // A program on several threads once more under the thread sanitizer: two threads that
-        // reach the same memory without a lock between them would stop it here. Windows has no
-        // thread sanitizer: what was not checked there is counted, and said below.
+        // A program on several threads once more under the thread sanitizer, not optimized (see
+        // `address_level`): two threads that reach the same memory without a lock between them
+        // would stop it here. Windows has no thread sanitizer: what was not checked there is
+        // counted, and said below.
         if sanitizers && threads && cfg!(windows) {
             done.unraced = true;
         } else if sanitizers && threads {
             let raced_binary = program_at(&work, &format!("{stem}-tsan"));
             let mut cc = c_command();
-            cc.args(["-std=c11", "-O1", "-g", "-ffp-contract=off", "-fsanitize=thread", "-o"]).arg(&raced_binary).args(c_input(&c_file)).args(libraries_of(&code, &raced_binary)).arg("-lm").arg("-pthread");
+            cc.args(["-std=c11", "-O0", "-g", "-ffp-contract=off", "-fsanitize=thread", "-o"]).arg(&raced_binary).args(c_input(&c_file)).args(libraries_of(&code, &raced_binary)).arg("-lm").arg("-pthread");
             let cc = built(cc, &code);
             if cc.status.success() {
                 let run = run_given(&raced_binary);
@@ -1808,7 +1869,7 @@ fn compiled_without_the_instructions() {
         let label = format!("{stem}{}", if sanitized { "-san" } else { "" });
         let binary = program_at(&work, &label);
         let mut cc = c_command();
-        cc.args(["-std=c11", "-O1", "-g", "-ffp-contract=off", "-DSG_NO_HARDWARE"]);
+        cc.args(["-std=c11", if sanitized { address_level(&code) } else { "-O1" }, "-g", "-ffp-contract=off", "-DSG_NO_HARDWARE"]);
         if sanitized {
             cc.args(sanitizer_flags(&work));
         } else {
@@ -1921,7 +1982,7 @@ fn compiled_tests() {
         let plain_flags: Vec<String> = ["-O1", "-g"].iter().map(|flag| flag.to_string()).chain(warnings(&stem)).collect();
         let mut builds = vec![(&plain, plain_flags)];
         if sanitizers {
-            builds.push((&checked, ["-O1", "-g"].iter().map(|flag| flag.to_string()).chain(sanitizer_flags(&work)).collect()));
+            builds.push((&checked, [address_level(&code), "-g"].iter().map(|flag| flag.to_string()).chain(sanitizer_flags(&work)).collect()));
         }
         let mut rejected = false;
         for (binary, flags) in &builds {

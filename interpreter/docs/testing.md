@@ -10,12 +10,24 @@ of its own to write files into (it is written back as `{dir}` in the output); a 
 The tests of `tests/golden.rs` build and run their programs several at a time: together they keep as many
 programs going as the machine has threads, and a report lists what differs in the order of the files, as a run
 one by one would. Each program is built and run in a folder of its own, and a program that listens takes a port
-the system chooses (`127.0.0.1:0`), so two programs never meet. On a machine of 16 threads the file takes a
-little under two minutes, where one program at a time took thirteen; the longest test is `compiled`, and most
-of its time is the C compiler.
+the system chooses (`127.0.0.1:0`), so two programs never meet. On a machine of 16 threads the file takes about
+seven minutes; the longest tests are `compiled` and `golden`. On CI it runs in a job of its own, `golden` in
+`.github/workflows/linux.yml`, beside the job of the other tests.
+
+The test `compiled` builds each program as `sg build` does (`-O1`) and again under the address and
+undefined-behaviour sanitizers, a program on several threads also under the thread sanitizer, and runs each
+build. Under the address sanitizer a large C (3 MB or more, as a program of HTTP gives) is not optimized: it finds
+as much, and compiles four times faster; a small one is (`-O1`), and a program of cryptography runs 25 times
+faster so. Under the thread sanitizer no program is optimized. Each program is then looked at for leaks: by
+LeakSanitizer in its build under the address sanitizer, on Linux and on macOS where the C compiler has it (LLVM's
+Clang, as `CC` is set in [`README.md`](../README.md)); with Apple's Clang by the `leaks` tool of macOS, near three
+seconds a program where LeakSanitizer takes a tenth of one. On macOS a program LeakSanitizer saw leak is looked at
+again by the tool, and fails if the tool sees a leak too: LeakSanitizer takes for leaks what the libraries of the
+system keep for a thread (the tables of CoreFoundation, the blocks of libdispatch), which the tool sees are held.
 
 The `golden` test interprets its programs inside its own process, each of them twice: with numbers, truths and
-characters kept as their bytes, and with a cell for each item (`SG_ITEMS=cells`). A list or an array of bytes
+characters kept as their bytes, and with a cell for each item (`SG_ITEMS=cells`); what differs one way is told
+beside what differs the other way. A list or an array of bytes
 takes about 100 bytes for each item the second time, sixteen million of them 1.7 GB, so a program that needs
 megabytes only to fill an answer or a file keeps them as text (`"x".repeat(count)`, read with `asBytes()`),
 which takes the same both ways. On Linux the test gives the memory a program let go back to the system when
