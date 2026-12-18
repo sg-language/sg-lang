@@ -157,7 +157,8 @@ function in an endpoint and give it to `add`.
 
 ## What an endpoint asks for
 
-7. **An endpoint takes one struct of what the request says, the state of the program, and the context:**
+7. **An endpoint takes one struct of what the request says, the state of the program, and the context:** *Built
+   on 18 December 2026 (choices 3732 and 3733).*
 
    ```sg
    struct OrderKey : IDecodable {
@@ -165,10 +166,10 @@ function in an endpoint and give it to `add`.
        bool withLines = false
    }
 
-   async Result<Json<Order>, HttpError> getOrder(OrderKey key, read Shop shop, ref HttpContext ctx) {
+   async Result<JsonAnswer<Order>, HttpError> getOrder(OrderKey key, read Shop shop, ref HttpContext ctx) {
        var order = try await shop.db.queryFirstAsync<Order>($"select ... where id = {key.id}", ctx.aborted)
            ?? return Error(HttpError.status(404))
-       return Ok(Json(order))
+       return Ok(JsonAnswer { value = order })
    }
    ```
 
@@ -182,6 +183,13 @@ function in an endpoint and give it to `add`.
    3093](../../decisions/2026-12-08.md#checks-of-what-a-request-sent)). It is ASP.NET Core's `[AsParameters]`, by
    one rule and not by attributes: the template says which fields are the route's. An endpoint that asks for nothing
    takes `NoArgs`, a struct of `std` with no fields.
+
+   *As built (choice 3733):* the name of a field, of the route as of the query, is found whatever the case of its
+   letters of ASCII, as ASP.NET Core finds it; a field that is no list given twice is an error, `twice`; an empty
+   value is a value, which a text takes and a number does not, where ASP.NET Core gives a `T?` `null`; a `bool` and
+   an enum are read whatever the case of their letters; and a field of a struct, a map, a union, bytes, a value of
+   any kind or a list in a list, and a value of the template that is a list, are errors of the start too. The
+   start learns the fields by reading the struct once from a decoder that gives nothing.
 
 8. **An endpoint of a method that sends a body takes it after the struct,** read by its type:
 
@@ -197,7 +205,7 @@ function in an endpoint and give it to `add`.
    async Result<Created<Order>, HttpError> placeOrder(NoArgs args, NewOrder order, read Shop shop,
                                                       ref HttpContext ctx) {
        var placed = try await shop.db.place(order, ctx.aborted)
-       return Ok(Created(ctx.links.path(getOrder, OrderKey { id = placed.id }), placed))
+       return Ok(Created { location = ctx.links.path(getOrder, OrderKey { id = placed.id }), value = placed })
    }
    ```
 
@@ -208,7 +216,8 @@ function in an endpoint and give it to `add`.
    cannot be given beside the context it borrows.
 
 9. **The shapes, each a method of its own name.** *Decided before the part started ([choice
-   3096](../../decisions/2026-12-08.md#the-shapes-of-an-endpoint)).*
+   3096](../../decisions/2026-12-08.md#the-shapes-of-an-endpoint)); `get`, `delete` and `map` built on 18 December
+   2026 (choice 3732), `app.routes` a `Routes<S>` that holds the state.*
 
    | Method of the routes | The function | For |
    |---|---|---|
@@ -264,27 +273,29 @@ function in an endpoint and give it to `add`.
 
 ## What an endpoint gives
 
-11. **What an endpoint gives says the answer.** `A` names `IAnswer`, an interface of `std` with one async method
-    that writes it into the context; `std` has the answers a program gives most:
+11. **What an endpoint gives says the answer.** *Built on 18 December 2026 but `FileAnswer` (choice 3734), each
+    JSON written whole; written into the buffer of the connection as it goes waits for the measurements before
+    the preview.* `A` names `IAnswer`, an interface of `std` with one async method that writes it into the
+    context, `writeAsync(ref this, ref HttpContext ctx)`; `std` has the answers a program gives most:
 
     | Answer | What is sent |
     |---|---|
-    | `Json<T>` | 200 and `T` as JSON, written into the buffer of the connection as it goes |
+    | `JsonAnswer<T>` | 200 and `T` as JSON, written into the buffer of the connection as it goes |
     | `Created<T>` | 201, `location`, and `T` as JSON |
     | `Accepted<T>` | 202 and `T` |
     | `NoContent` | 204 |
-    | `Text` | 200 and a text, `text/plain; charset=utf-8` |
-    | `Bytes` | 200, a content type and bytes |
+    | `TextAnswer` | 200 and a text, `text/plain; charset=utf-8` |
+    | `BytesAnswer` | 200, a content type and bytes |
     | `FileAnswer` | A file or a range of it, with its type, its length, `etag` and `last-modified`, sent by the system ([part 5, proposal 18](http-server.md#what-the-application-is-given)) |
-    | `Redirect` | 302, 303, 307 or 308 to a path of the site; another site only through `Redirect.away`, `http` and `https` alone ([part 6, proposal 9](http-framework.md#the-context-of-a-request)) |
+    | `Redirect` | 301, 302, 303, 307 or 308 to a path of the site, `Redirect { to = path }`; another site only with `away = true`, `http` and `https` alone ([part 6, proposal 9](http-framework.md#the-context-of-a-request)) |
     | `Written` | Nothing more: the endpoint wrote its answer itself through `ctx.response` |
 
     An error is not an answer: it is the `HttpError` of the `Result`, answered as a problem of RFC 9457 (part 6).
-    A plain `T` is not written by itself, as in axum: `Json(order)` says the format, and a type of the program
+    A plain `T` is not written by itself, as in axum: `JsonAnswer { value = order }` says the format, and a type of the program
     that names `IAnswer` writes itself, a union of two kinds of success among them.
 
-17. **Answers of a status, of a stream and of events.** *Choice 3594.* `Status(202)` is a success with that status
-    and no body. `StreamAnswer { type, length, reader }` copies a reader (an `IAsyncReader`) out as it is read, its
+17. **Answers of a status, of a stream and of events.** *Choice 3594; `Status` built on 18 December 2026 (choice
+    3734).* `Status { code = 202 }` is a success with that status and no body, from 200 to 399. `StreamAnswer { type, length, reader }` copies a reader (an `IAsyncReader`) out as it is read, its
     length when it is known, `chunked` when not. A stream of events is written through the context:
 
     ```sg
@@ -366,7 +377,7 @@ function in an endpoint and give it to `add`.
     }
 
     var group = app.routes.group("/api/tenants", share shop.tenants)
-    group.get("/{id}", getTenant)      // async Result<Json<Tenant>, HttpError> getTenant(TenantKey key, read Tenants state, ref HttpContext ctx)
+    group.get("/{id}", getTenant)      // async Result<JsonAnswer<Tenant>, HttpError> getTenant(TenantKey key, read Tenants state, ref HttpContext ctx)
     ```
 
     A feature sees what it needs, as a controller sees what its constructor is given, and a package adds its routes
@@ -528,7 +539,10 @@ function in an endpoint and give it to `add`.
    `HEAD`, `OPTIONS`, the slash, the fallback; endpoints that read from the context; the measurement on GitHub's
    routes.
 2. **What an endpoint asks for and gives:** the shapes, the format of a route and a query, the body by its type,
-   the answers of `std` with a status, a stream and events, the filters of an endpoint.
+   the answers of `std` with a status, a stream and events, the filters of an endpoint. *Its first part built on 18
+   December 2026 (choices 3732 to 3735): `get`, `delete` and `map`, the struct of the route and the query, and the
+   answers but the file, the stream and the events; then the body by its type (`post`, `put`, `patch`), the file,
+   the stream and the events, and the filters of an endpoint.*
 3. **Groups and what a route says:** groups of a prefix, of a host and of a listener, a state for each group,
    their links and filters, the name of an endpoint, `Route`, `ctx.endpoint`; the page of the site on a program
    of many endpoints.

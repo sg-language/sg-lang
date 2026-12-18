@@ -1270,7 +1270,8 @@ fn std_makers(short: &str) -> &'static str {
         "HttpAnswer" => "`client.sendAsync(request, token)`; or `HttpAnswer(status, headers, body)`, an answer in memory",
         "NextHandler" => "nothing: the client gives one to each handler",
         "HttpServer" => "`HttpServer(app, HttpServerOptions {})`, then `server.listen(\":8080\")` and `await server.runAsync(token)`",
-        "Routes" => "nothing: an application has its routes, `app.routes.add(\"GET\", \"/orders/{id}\", new GetOrder {})`",
+        "Routes" => "nothing: an application has its routes, `app.routes.get(\"/orders/{id}\", getOrder)`",
+        "HttpValueError" => "nothing: a route gives them, in an `HttpError.Values`, for the values of its route and query that do not read",
         "HttpContext" | "HttpServerRequest" | "HttpServerResponse" | "HttpConnectionInfo" | "HttpServerCounters" => "nothing: the server gives a context to `handleAsync`, with its parts",
         "HttpBodyReader" => "`ctx.request.bodyReader()`, lent from the request",
         "TraceId" => "nothing: the server gives each request one, `ctx.traceId`",
@@ -7693,6 +7694,24 @@ struct Wanted {
     by: Option<String>,
     /// How many copies deep the copy is: 1 for one a call outside every generic function asks for.
     depth: usize,
+}
+
+/// A function that does not wait, named where a parameter of a generic function takes a
+/// `Func<..., async R>`, is taken as one (choice 3605), as it is where the type is written: it
+/// was read with nothing expected of it, to tell the types of the call.
+fn kept_as_async(arg: &mut Expr, found: Ty, expected: &Ty) -> Ty {
+    let wants_async = match expected.strip_borrow() {
+        Ty::Nullable(inner) => matches!(**inner, Ty::Func(_, _, true)),
+        ty => matches!(ty, Ty::Func(_, _, true)),
+    };
+    match (&arg.kind, found) {
+        (ExprKind::FuncRef(_), Ty::Func(params, ret, false)) if wants_async => {
+            let ty = Ty::Func(params, ret, true);
+            arg.ty = ty.clone();
+            ty
+        }
+        (_, found) => found,
+    }
 }
 
 /// Finds what the type parameters of a generic function are in a call from the type of one
@@ -23015,7 +23034,11 @@ impl<'a> Checker<'a> {
             self.found_refused(short, generics, &before, &given, arg.span, true)?;
             match open_in(param, generics, &given) {
                 true => waiting.push((place, found)),
-                false => self.arg_fits(arg, found, &of(param, &given))?,
+                false => {
+                    let expected = of(param, &given);
+                    let found = kept_as_async(arg, found, &expected);
+                    self.arg_fits(arg, found, &expected)?
+                }
             }
         }
         self.lambda_results(short, args, &lambdas, &sig.params, generics, &mut given, true, &mut |at, span| from_arg[at] = Some(span))?;
@@ -23029,7 +23052,9 @@ impl<'a> Checker<'a> {
         let types: Vec<Ty> = given.into_iter().map(|ty| ty.expect("every one is found")).collect();
         let given: Vec<Option<Ty>> = types.iter().cloned().map(Some).collect();
         for (place, found) in waiting {
-            self.arg_fits(&mut args[place], found, &of(&sig.params[place], &given))?;
+            let expected = of(&sig.params[place], &given);
+            let found = kept_as_async(&mut args[place], found, &expected);
+            self.arg_fits(&mut args[place], found, &expected)?;
         }
         for place in lambdas {
             self.arg(&mut args[place], &of(&sig.params[place], &given))?;

@@ -14,7 +14,7 @@ use crate::fetch;
 use crate::project::{self, Project};
 
 use crate::diag::Span;
-use crate::lexer::{lex, Part, Tok};
+use crate::lexer::{lex, Part, Tok, Token};
 
 /// The module of the types the language writes in SG and brings along (`Duration`, `Instant`,
 /// `DateTime`): seen from every module with nothing written. No folder of a program has this name.
@@ -198,8 +198,9 @@ pub static STD_MODULES: &[StdModule] = &[
             ("http/http2client.sg", include_str!("std/http/http2client.sg"), HTTP_POOL),
             ("http/app.sg", include_str!("std/http/app.sg"), HTTP_APP),
             ("http/routing.sg", include_str!("std/http/routing.sg"), HTTP_APP),
+            ("http/endpoints.sg", include_str!("std/http/endpoints.sg"), HTTP_APP),
         ],
-        types: &["HttpConnection", "HttpRequest", "HttpConnectionBodyReader", "HttpOptions", "Http2Options", "HttpProtocols", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext", "TraceId", "CookieOptions", "SameSite", "HttpWeighed", "AnswerHead", "IAnswerSink", "IAnswerFilter", "HttpApp", "IEndpoint", "HttpError", "Problem", "IProblemShaper", "IMiddleware", "Next", "Routes", "RouterOptions"],
+        types: &["HttpConnection", "HttpRequest", "HttpConnectionBodyReader", "HttpOptions", "Http2Options", "HttpProtocols", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext", "TraceId", "CookieOptions", "SameSite", "HttpWeighed", "AnswerHead", "IAnswerSink", "IAnswerFilter", "HttpApp", "IEndpoint", "HttpError", "Problem", "IProblemShaper", "IMiddleware", "Next", "Routes", "RouterOptions", "NoArgs", "IAnswer", "JsonAnswer", "Created", "Accepted", "NoContent", "TextAnswer", "BytesAnswer", "Redirect", "Written", "Status", "HttpValueError"],
     },
     StdModule {
         name: "app",
@@ -322,8 +323,12 @@ const HTTP_POOL: &[&str] = &["HttpClient", "HttpClientOptions", "AddressPolicy",
 const HTTP_SERVER: &[&str] = &["HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext", "TraceId", "CookieOptions", "SameSite", "HttpWeighed", "AnswerHead", "IAnswerSink", "IAnswerFilter"];
 /// The application of the framework (choices 3639 to 3645), over the server, and its pipeline
 /// (choices 3660 to 3664).
-/// Its routes (choices 3726 to 3729) are in `routing.sg`, read with it.
-const HTTP_APP: &[&str] = &["HttpApp", "IEndpoint", "HttpError", "Problem", "IProblemShaper", "IMiddleware", "Next", "Routes", "RouterOptions"];
+/// Its routes (choices 3726 to 3729) are in `routing.sg`, and the endpoints of the shapes and their
+/// answers (choices 3732 to 3735) in `endpoints.sg`, read with it. An answer whose name is a word
+/// (`Created`, `Status`, `Redirect`) brings nothing: other files of `std` name such a word (the
+/// variant `Created` of `FileChange`), which would bring the framework into every program that
+/// reads them; a program that gives one names `HttpError` beside it.
+const HTTP_APP: &[&str] = &["HttpApp", "IEndpoint", "HttpError", "Problem", "IProblemShaper", "IMiddleware", "Next", "Routes", "RouterOptions", "NoArgs", "IAnswer", "JsonAnswer", "NoContent", "TextAnswer", "BytesAnswer", "HttpValueError"];
 /// The frames of HTTP/2, HPACK and the streams, which the server and the client both speak.
 const HTTP2: &[&str] = &["HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent"];
 const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "EncodingError"];
@@ -491,9 +496,125 @@ pub fn names_at(text: &str, span: Span) -> HashSet<String> {
     named
 }
 
-/// The names written in `text` from `start` on, those in the code of a `$"..."` too (choice 1400).
-fn names_in(text: &str, start: usize, named: &mut HashSet<String>) {
-    names_within(text, Span::new(start, text.len()), 0, named);
+/// The names in a file from `start` on that may bring a file of `std` (`Sources::add_std`), those
+/// in the code of a `$"..."` too (choice 1400): the names written in it, but a type the file
+/// declares (`struct Secret`), which its name means in the file unless the module is written in
+/// front (`std.Random`, choice 2965), and a word where only a variant stands: after the name of
+/// a type (`RootSaid.Next`), where a variant is declared, and in a pattern (`Next =>`,
+/// `Created(path) =>`, `is Bytes(_)`, `Start or Scheme =>`). A variant of a file's own that has
+/// the name of a type of another module (`HttpBody.Bytes`, `UrlPart.Path`) would bring that
+/// module into every program that reads the file (choice 3736). Anything else is taken for a
+/// use, so a word is at worst read for nothing.
+fn names_brought(text: &str, start: usize, named: &mut HashSet<String>) {
+    let span = Span::new(start, text.len());
+    let toks = match lex(text, span, false) {
+        Ok(toks) => toks,
+        Err(_) => crate::lexer::lex_all(text, span, None).0,
+    };
+    let word = |at: usize, which: &str| matches!(toks.get(at), Some(tok) if matches!(&tok.tok, Tok::Ident(name) if name == which));
+    let ident = |at: usize| matches!(toks.get(at), Some(Token { tok: Tok::Ident(_), .. }));
+    let declares = |at: usize| matches!(toks[at].tok, Tok::Struct | Tok::Enum) || ["union", "interface", "alias", "distinct"].iter().any(|which| word(at, which));
+    let own: HashSet<&str> = (0..toks.len())
+        .filter(|&at| declares(at))
+        .filter_map(|at| match toks.get(at + 1) {
+            Some(Token { tok: Tok::Ident(name), .. }) => Some(name.as_str()),
+            _ => None,
+        })
+        .collect();
+    // The `)` of each `(`, and past each token the first that is no `)`: found once, so that a
+    // program of calls nested deep is read in a time that grows as its length does.
+    let mut matching = vec![usize::MAX; toks.len()];
+    let mut opened = Vec::new();
+    for (at, tok) in toks.iter().enumerate() {
+        match tok.tok {
+            Tok::LParen => opened.push(at),
+            Tok::RParen => {
+                if let Some(open) = opened.pop() {
+                    matching[open] = at;
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut past_closers = vec![toks.len(); toks.len() + 1];
+    for at in (0..toks.len()).rev() {
+        past_closers[at] = if matches!(toks[at].tok, Tok::RParen) { past_closers[at + 1] } else { at };
+    }
+    // The token after the parentheses that open at `open`, with the `)` of patterns around them.
+    let after_parens = |open: usize| match matching[open] {
+        usize::MAX => None,
+        close => toks.get(past_closers[close + 1]).map(|tok| &tok.tok),
+    };
+    // The bodies of the enums and unions: from the `{` after their name to the `}` that closes it.
+    let mut bodies = Vec::new();
+    for at in (0..toks.len()).filter(|&at| matches!(toks[at].tok, Tok::Enum) || word(at, "union")) {
+        let Some(open) = (at..toks.len()).find(|&next| matches!(toks[next].tok, Tok::LBrace)) else { continue };
+        let mut depth = 0usize;
+        for (close, tok) in toks.iter().enumerate().skip(open) {
+            match tok.tok {
+                Tok::LBrace => depth += 1,
+                Tok::RBrace => {
+                    depth -= 1;
+                    if depth == 0 {
+                        bodies.push((open, close));
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut depth_in = vec![0usize; toks.len()];
+    for &(open, close) in &bodies {
+        let mut depth = 0usize;
+        for at in open..=close {
+            match toks[at].tok {
+                Tok::LBrace => depth += 1,
+                Tok::RBrace => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            if depth_in[at] == 0 {
+                depth_in[at] = depth;
+            }
+        }
+    }
+    for (at, tok) in toks.iter().enumerate() {
+        match &tok.tok {
+            // Only a type or a variant is skipped: a method's name (`File.readText`) and a
+            // function's bring what their calls need.
+            Tok::Ident(name) if !name.starts_with(|c: char| c.is_ascii_uppercase()) => {
+                named.insert(name.clone());
+            }
+            Tok::Ident(name) => {
+                let before = at.checked_sub(1).map(|back| &toks[back].tok);
+                let next = toks.get(at + 1).map(|tok| &tok.tok);
+                // The file's own type, but not `std.Random` written beside it (choice 2965).
+                if own.contains(name.as_str()) && !matches!(before, Some(Tok::Dot)) {
+                    continue;
+                }
+                // `RootSaid.Next`: a variant after the name of its type.
+                let after_type = matches!(before, Some(Tok::Dot)) && at >= 2 && matches!(&toks[at - 2].tok, Tok::Ident(type_name) if type_name.starts_with(|c: char| c.is_ascii_uppercase()));
+                // `Bytes(List<byte> bytes)`, `DecodeError = 50`: a variant where its enum or union declares it.
+                let declared = depth_in[at] == 1
+                    && matches!(before, Some(Tok::LBrace | Tok::Comma | Tok::Newline))
+                    && matches!(next, None | Some(Tok::LParen | Tok::Comma | Tok::Assign | Tok::RBrace | Tok::Newline));
+                let pattern = matches!(next, Some(Tok::FatArrow | Tok::Or))
+                    || (matches!(next, Some(Tok::LParen)) && matches!(after_parens(at + 1), Some(Tok::FatArrow)))
+                    || (matches!(before, Some(Tok::Is | Tok::Or)) && !ident(at + 1) && !matches!(next, Some(Tok::Lt | Tok::Question | Tok::LBracket | Tok::Dot)));
+                if !(after_type || declared || pattern) {
+                    named.insert(name.clone());
+                }
+            }
+            Tok::Interp(parts) => {
+                for part in parts {
+                    if let Part::Code(code, _) = part {
+                        names_within(text, *code, 1, named);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The names of the code at `span`, inside `depth` texts. Texts nested deeper than the parser
@@ -597,7 +718,7 @@ impl Sources {
     fn add_std(&mut self) {
         let mut named = HashSet::new();
         for file in &self.files {
-            names_in(&self.text[..file.end], file.start, &mut named);
+            names_brought(&self.text[..file.end], file.start, &mut named);
         }
         let mut taken: Vec<Vec<bool>> = STD_MODULES.iter().map(|inner| vec![false; inner.files.len()]).collect();
         let mut added = vec![false; STD_FILES.len()];
@@ -633,7 +754,7 @@ impl Sources {
                         more = true;
                         let start = self.add(format!("<built-in>/std/{file}"), inner.module, text, false, maps[at].clone());
                         let file = &self.files[start];
-                        names_in(&self.text[..file.end], file.start, &mut named);
+                        names_brought(&self.text[..file.end], file.start, &mut named);
                     }
                 }
             }
@@ -643,7 +764,7 @@ impl Sources {
                     more = true;
                     let start = self.add(format!("<built-in>/std/{file}"), STD_MODULE, text, false, std_map());
                     let file = &self.files[start];
-                    names_in(&self.text[..file.end], file.start, &mut named);
+                    names_brought(&self.text[..file.end], file.start, &mut named);
                 }
             }
             if !more {
@@ -1430,6 +1551,72 @@ test \"random bytes as the draft puts them, over P-384\" {
         }
         let kept: std::collections::BTreeSet<String> = STD_NAMES.iter().map(|name| name.to_string()).collect();
         assert_eq!(kept, declared);
+    }
+
+    /// A file of a module of `std` is read when a file names one of the types that bring it. A
+    /// word that brings one, which a file outside that module declares as a type, a variant or a
+    /// const of its own (`Created` of `FileChange`, `HttpBody.Bytes`), must not bring it where it
+    /// means that of the file: else the module is read by every program that reads the file. A
+    /// file that names the module's types besides (`HttpError.Json` in a file that writes JSON)
+    /// reads the module anyway.
+    #[test]
+    fn no_word_of_another_file_brings_a_module() {
+        let mut found = Vec::new();
+        for inner in STD_MODULES {
+            let brings: HashSet<&str> = inner.files.iter().flat_map(|(_, _, names)| names.iter().copied()).collect();
+            let others = STD_FILES.iter().chain(STD_MODULES.iter().filter(|other| other.name != inner.name).flat_map(|other| other.files.iter()));
+            for (file, text, _) in others {
+                let program = crate::parser::parse(text).unwrap_or_else(|_| panic!("{file} is read"));
+                let own: HashSet<&String> = program.structs.iter().map(|decl| &decl.name)
+                    .chain(program.enums.iter().map(|decl| &decl.name))
+                    .chain(program.enums.iter().flat_map(|decl| decl.variants.iter().map(|variant| &variant.name)))
+                    .chain(program.interfaces.iter().map(|decl| &decl.name))
+                    .chain(program.consts.iter().map(|decl| &decl.name))
+                    .collect();
+                let mut brought = HashSet::new();
+                names_brought(text, 0, &mut brought);
+                let mut named: Vec<String> = brought.into_iter().filter(|name| brings.contains(name.as_str())).collect();
+                named.sort();
+                if !named.is_empty() && named.iter().all(|name| own.contains(name)) {
+                    found.push(format!("{file} brings {} by its own {}", inner.module, named.join(", ")));
+                }
+            }
+        }
+        assert!(found.is_empty(), "{found:#?}");
+    }
+
+    /// What the loader takes for a use of a name, and what for a variant or a type of the file's
+    /// own, which brings nothing.
+    #[test]
+    fn a_variant_or_a_type_of_the_files_own_brings_nothing() {
+        let brought = |text: &str| {
+            let mut named = HashSet::new();
+            names_brought(text, 0, &mut named);
+            let mut named: Vec<String> = named.into_iter().filter(|name| name.starts_with(|c: char| c.is_ascii_uppercase())).collect();
+            named.sort();
+            named.join(" ")
+        };
+        // Declared, after the name of the union, and in patterns.
+        let union = "union Body {\n    Empty\n    Bytes(List<byte> bytes)\n    Path, Next\n    Code = 4\n}\n\nint size(Body body) {\n    if body is Bytes(_) {\n        return 1\n    }\n    var b = Body.Bytes(List<byte>())\n    return match body {\n        Bytes(bytes) => bytes.length()\n        Ok(Path(p)) => 2\n        Next or Code => 3\n        Empty => 0\n    }\n}\n";
+        assert_eq!(brought(union), "List");
+        // A type of the file's own means it throughout the file.
+        assert_eq!(brought("struct Secret {\n    int n\n}\n\nSecret make() {\n    return Secret { n = 1 }\n}\n"), "");
+        // The language's type of that name, written with its module in front, is a use.
+        assert_eq!(brought("struct Random {\n    int seed\n}\n\nvoid main() {\n    var r = Random { seed = 7 }\n    var dice = std.Random.fromSeed(1)\n}\n"), "Random");
+        // Where a type stands, the word is a use: a variable, a call, a static method, a literal,
+        // an argument of a type, a type tested with `is`, a method of a union that gives one.
+        assert_eq!(brought("union Way {\n    Path\n    public Bytes bytes(read this) {\n        return Bytes.of(List<byte>())\n    }\n}\n"), "Bytes List");
+        assert_eq!(brought("void f(Path p) {\n}\n"), "Path");
+        assert_eq!(brought("var j = Json.parse(text)\nvar d = Duration { ms = 1 }\nvar l = List<Bytes>()\nvar s = HttpServer(app)\n"), "Bytes Duration HttpServer Json List");
+        assert_eq!(brought("bool f(Thing t) {\n    return t is Handler run\n}\n"), "Handler Thing");
+        assert_eq!(brought("var x = std.json.Json.parse(\"1\")\n"), "Json");
+        assert_eq!(brought("print($\"{Path.fileName(p)}\")\n"), "Path");
+        // The names of methods and functions are kept, whatever stands before them.
+        let mut named = HashSet::new();
+        names_brought("var text = File.readText(path)\nvar n = Kind.Big.size()\nmatch k {\n    x => count(x)\n}\n", 0, &mut named);
+        for kept in ["readText", "size", "count", "x"] {
+            assert!(named.contains(kept), "{kept}");
+        }
     }
 
     /// A file of the language's own module reaches its own module alone (choice 2604).

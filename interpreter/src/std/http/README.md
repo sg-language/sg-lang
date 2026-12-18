@@ -29,11 +29,16 @@ The types are seen from every file of a program, with no `require` line and no `
   server (choices 3705 to 3710): started once the listeners are bound, told to end after the server has
   stopped, in what the server left of `drainDelay` and `shutdownTimeout`; the host listens for the signals, and
   the server stops by the host's token.
-- `routing.sg`: the routes of `HttpApp` (choices 3726 to 3729): `Routes`, `app.routes`, each a method, a template
+- `routing.sg`: the routes of `HttpApp` (choices 3726 to 3729): `Routes<S>`, `app.routes`, each a method, a template
   and an `IEndpoint`, made into a tree of segments as `add` adds them, with the ties and the templates that do not
   read kept for `runAsync` to name; a request's route found once, where the links of `useBeforeRouting` end, and
   answered after those of `use`, or 405, 204, 308 or 400 as the request asks; `RouterOptions`. The values of a
   route are kept in the request, which `routeValue` of `server.sg` reads.
+- `endpoints.sg`: the endpoints of functions (choices 3732 to 3735), which `get`, `delete` and `map` of `Routes<S>`
+  add: `HttpShaped` reads the struct a function asks for from the route and the query with `HttpArgsDecoder`,
+  awaits the function with the state and the context, and writes the `IAnswer` it gives; `HttpArgsProbe` reads the
+  struct once at the start to learn its fields. `NoArgs`, the answers of `std`, and `HttpValueError`, which
+  `HttpError.Values` holds.
 - `client.sg`: the client's side of a connection.
 - `pool.sg`: `HttpClient`, its pool, Happy Eyeballs, the policy of addresses, the handlers, HTTPS, redirects and the opening of a compressed body.
 - `url.sg`: `Url`.
@@ -52,8 +57,9 @@ The types are seen from every file of a program, with no `require` line and no `
   in `interpreter/` runs each interpreted and compiled, under the
   sanitizers; `sg <name>.sg` there runs one, and `UPDATE_GOLDEN=1 cargo test --release --test golden` writes the
   `.out` files again.
-- `fuzz/compiled/http`, `fuzz/compiled/http2`, `fuzz/compiled/form`, `fuzz/compiled/routing`, `fuzz/compiled/httpclient`
-  and `fuzz/compiled/http2client`: the server, its HTTP/2, its forms and parts, the routes of `HttpApp`, the client
+- `fuzz/compiled/http`, `fuzz/compiled/http2`, `fuzz/compiled/form`, `fuzz/compiled/routing`,
+  `fuzz/compiled/endpoints`, `fuzz/compiled/httpclient` and `fuzz/compiled/http2client`: the server, its HTTP/2, its
+  forms and parts, the routes of `HttpApp`, the struct of an endpoint read from the route and the query, the client
   and its HTTP/2 fuzzed compiled.
 - `interpreter/tools/https_live/run.sh`: `HttpClient` over HTTPS against Go's net/http on the machine, run each week by
   the workflow `tls`.

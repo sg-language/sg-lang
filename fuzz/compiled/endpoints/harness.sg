@@ -1,0 +1,373 @@
+// The struct an endpoint of the shapes asks for, read from the route and the query (choices 3732
+// and 3733), fuzzed compiled: the input is targets, one on each line, each asked as
+// `GET /s/<line>` of an application whose route `/s/{id}` gives `Args` to its endpoint, through a
+// stream in memory that `serveConnectionAsync` serves. Reading never panics, and what it gives
+// agrees with a reading of this file, written apart from the decoder from `routeValue` and
+// `queryAll`: a struct the endpoint is called with holds what that reading found, and a request it
+// is not called for is an `HttpError.Values` whose parameters are those the reading found wrong (a
+// value that is not of its type, a field given twice that is not a list, one left out that has no
+// default), all of them while the errors are fewer than the 100 a reading keeps.
+
+extern {
+    void sgFuzzInput(raw byte target)
+}
+
+// The client's side of the connection: the requests, and an end when they end; what is written
+// is not kept.
+struct Given : IStream {
+    List<byte> input
+    nint at
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = buffer.length().min(this.input.length() - this.at)
+        buffer[0..count].copyFrom(this.input[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+}
+
+enum Color : IDecodable, ICopyable, IFormattable {
+    Red
+    Green
+    Blue
+}
+
+struct Args : IDecodable {
+    long id
+    string name
+    string? q
+    List<int> tag = List<int>()
+    int page = 1
+    bool flag = false
+    Color color = Color.Red
+    char mark = '-'
+    byte small = 0
+    double? least
+}
+
+// What the endpoint was given, written as this file writes what it read.
+string shown(read Args a) {
+    var least = "-"
+    var given = a.least
+    if given is not null {
+        least = $"{given}".toString()
+    }
+    var q = "-"
+    var gotQ = read a.q
+    if gotQ is not null {
+        q = gotQ.clone()
+    }
+    return $"{a.id}|{a.name}|{q}|{a.tag}|{a.page}|{a.flag}|{a.color}|{a.mark}|{a.small}|{least}".toString()
+}
+
+struct State {}
+
+async Result<Written, HttpError> endpoint(Args args, read State state, ref HttpContext ctx) {
+    ctx.items.set("seen", shown(args))
+    return Ok(Written {})
+}
+
+// What this file reads of a request: the text the endpoint is to be given, or the fields that
+// are wrong; `many` when the errors are 100 or more, of which a reading keeps the first 100.
+struct Reading {
+    string text
+    List<string> wrong
+    nint errors
+}
+
+// The values of a field of the query, whatever the case of the letters of its name.
+List<string> valuesOf(read HttpServerRequest request, read string name) {
+    var all = List<string>()
+    for value in request.queryAll(name) {
+        all.add(value)
+    }
+    return all
+}
+
+// A whole number of the text, from `least` to `most`, or `null`.
+long? whole(read string text, long least, long most) {
+    match long.parse(text) {
+        Ok(value) => {
+            if value >= least && value <= most {
+                return value
+            }
+            return null
+        }
+        Error(_) => return null
+    }
+}
+
+// The one value of a field that is no list: `null` when it is not given, and an error when it is
+// given twice.
+string? one(read HttpServerRequest request, read string name, ref Reading r) {
+    var all = valuesOf(request, name)
+    if all.length() > 1 {
+        r.wrong.add(name.clone())
+        r.errors += 1
+        return null
+    }
+    if all.isEmpty() {
+        return null
+    }
+    return all[0].clone()
+}
+
+void wrong(ref Reading r, read string name) {
+    if !r.wrong.contains(name) {
+        r.wrong.add(name.clone())
+    }
+    r.errors += 1
+}
+
+Reading readingOf(read HttpServerRequest request) {
+    var r = Reading { text = "", wrong = List<string>(), errors = 0 }
+    var idText = request.routeValue("id") ?? panic("a route of `/s/{id}` has its value")
+    var id = whole(idText, long.MinValue, long.MaxValue)
+    if id is null {
+        wrong(ref r, "id")
+    }
+    var name = one(request, "name", ref r)
+    if name is null && valuesOf(request, "name").isEmpty() {
+        wrong(ref r, "name")
+    }
+    var q = one(request, "q", ref r)
+    var tags = List<int>()
+    for text in read valuesOf(request, "tag") {
+        var tag = whole(text, -2147483648, 2147483647)
+        if tag is null {
+            wrong(ref r, "tag")
+        } else {
+            tags.add((int)tag)
+        }
+    }
+    var page = 1
+    var pageText = one(request, "page", ref r)
+    if pageText is not null {
+        var got = whole(pageText, -2147483648, 2147483647)
+        if got is null {
+            wrong(ref r, "page")
+        } else {
+            page = (int)got
+        }
+    }
+    var flag = false
+    var flagText = one(request, "flag", ref r)
+    if flagText is not null {
+        var low = flagText.toLower()
+        if low == "true" {
+            flag = true
+        } else if low != "false" {
+            wrong(ref r, "flag")
+        }
+    }
+    var color = Color.Red
+    var colorText = one(request, "color", ref r)
+    if colorText is not null {
+        var low = colorText.toLower()
+        if low == "green" {
+            color = Color.Green
+        } else if low == "blue" {
+            color = Color.Blue
+        } else if low != "red" {
+            wrong(ref r, "color")
+        }
+    }
+    var mark = '-'
+    var markText = one(request, "mark", ref r)
+    if markText is not null {
+        var count = 0
+        for c in markText.chars() {
+            mark = c
+            count += 1
+        }
+        if count != 1 {
+            wrong(ref r, "mark")
+        }
+    }
+    var small = 0
+    var smallText = one(request, "small", ref r)
+    if smallText is not null {
+        var got = whole(smallText, 0, 255)
+        if got is null {
+            wrong(ref r, "small")
+        } else {
+            small = (int)got
+        }
+    }
+    var least = "-"
+    var leastText = one(request, "least", ref r)
+    if leastText is not null {
+        match double.parse(leastText) {
+            Ok(value) => least = $"{value}".toString()
+            Error(_) => wrong(ref r, "least")
+        }
+    }
+    if r.wrong.isEmpty() {
+        r.text = $"{id ?? 0}|{name ?? ""}|{q ?? "-"}|{tags}|{page}|{flag}|{color}|{mark}|{small}|{least}".toString()
+    }
+    return r
+}
+
+// Each request of `/s/{id}`, read by this file and by the endpoint's struct.
+struct Check : IMiddleware {
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        if ctx.request.routeValue("id") is null {
+            return await next.runAsync(ref ctx)
+        }
+        var reading = readingOf(ctx.request)
+        var result = await next.runAsync(ref ctx)
+        var seen = ctx.items.take<string>("seen")
+        match read result {
+            Ok => {
+                var text = seen ?? panic($"{ctx.request.target()}: no error, and the endpoint was not called")
+                if !reading.wrong.isEmpty() {
+                    panic($"{ctx.request.target()}: the endpoint was called with {text}, and {reading.wrong} are wrong")
+                }
+                if text != reading.text {
+                    panic($"{ctx.request.target()}: the endpoint was given {text}, and the reading is {reading.text}")
+                }
+            }
+            Error(e) => {
+                if seen is not null {
+                    panic($"{ctx.request.target()}: the endpoint was called, and gave {e}")
+                }
+                match read e {
+                    Values(errors) => {
+                        if reading.wrong.isEmpty() {
+                            panic($"{ctx.request.target()}: {e}, and the reading found nothing wrong")
+                        }
+                        var named = List<string>()
+                        for error in read errors {
+                            if !named.contains(error.parameter) {
+                                named.add(error.parameter.clone())
+                            }
+                        }
+                        named.sort()
+                        reading.wrong.sort()
+                        if reading.errors < 100 && named != reading.wrong {
+                            panic($"{ctx.request.target()}: the errors are of {named}, and the reading found {reading.wrong} wrong")
+                        }
+                        for name in read named {
+                            if !reading.wrong.contains(name) {
+                                panic($"{ctx.request.target()}: an error of {name}, which the reading found right")
+                            }
+                        }
+                    }
+                    _ => panic($"{ctx.request.target()}: an error that is not of the values: {e}")
+                }
+            }
+        }
+        return result
+    }
+}
+
+int hex(byte c) {
+    if c >= '0' && c <= '9' {
+        return c - '0'
+    }
+    if c >= 'a' && c <= 'f' {
+        return c - 'a' + 10
+    }
+    return 0
+}
+
+async Result<HttpApp<State>, AppError> start(ref AppHost host) {
+    var input = List<byte>()
+    var word = host.args[1].asBytes()
+    var at = 0
+    while at + 1 < word.length() {
+        input.add((byte)(hex(word[at]) * 16 + hex(word[at + 1])))
+        at += 2
+    }
+    var requests = List<byte>()
+    var line = List<byte>()
+    input.add('\n')
+    for c in input {
+        if c != '\n' {
+            line.add(c)
+            continue
+        }
+        // A target the server reads: nothing a request line refuses.
+        var good = true
+        for b in read line {
+            good = good && b > 0x20 && b < 0x7F
+        }
+        if good {
+            requests.addAll("GET /s/".asBytes())
+            requests.addAll(line[..])
+            requests.addAll(" HTTP/1.1\r\nhost: x\r\naccept: text/plain\r\n\r\n".asBytes())
+        }
+        line.clear()
+    }
+    var app = HttpApp(host, new shared State {})
+    app.use(new Check {})
+    app.routes.get("/s/{id}", endpoint)
+    var server = HttpServer(app, HttpServerOptions { connection = HttpOptions { headTimeout = 2000, idleTimeout = 2000 }, stopOnSignals = false })
+    await server.serveConnectionAsync(Given { input = requests, at = 0 })
+    return Error(AppError.Text("served"))
+}
+
+export int sgFuzz(nint length) {
+    if length == 0 {
+        return 0
+    }
+    var bytes = List<byte>.repeat(0, length)
+    unsafe sgFuzzInput(bytes.pointer())
+    var word = List<byte>()
+    var digits = "0123456789abcdef".asBytes()
+    for b in bytes {
+        word.add(digits[(nint)(b >> 4)])
+        word.add(digits[(nint)(b & 15)])
+    }
+    var args = List<string> { "--", (string.fromUtf8(word[..]) ?? panic("hex")).clone() }
+    run(args).wait()
+    return 0
+}
+
+async void run(List<string> args) {
+    _ = await HttpApp.runAsync(start, "FUZZ", args)
+}

@@ -149,6 +149,17 @@ async Result<int, string> tried(int start) {
     return Ok(sum)
 }
 
+// Its numbers read by nothing, with no `await` and with one: GCC calls a variable of C that is
+// never read an error under -Werror.
+async int unread(int n, double d, read string s) {
+    return 7
+}
+
+async int unreadWaiting(int n, bool b) {
+    await Task.delay(1)
+    return 8
+}
+
 async void main() {
     print(await across(30))
     print(await quiet(100))
@@ -164,4 +175,5 @@ async void main() {
     var other = await tick(1)
     var together = await started + other
     print(together)
+    print(await unread(1, 2.0, "x") + await unreadWaiting(3, true))
 }

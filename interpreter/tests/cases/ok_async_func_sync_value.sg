@@ -203,7 +203,28 @@ async void run() {
     print(await endpoint.twiceThrough(Request { path = "/y", body = 2 }))
 }
 
+// A generic function that awaits what it is given: the type of what it gives is told by the
+// function, async or not.
+async T awaitLent<T>(read Func<int, async T> f, int x) where T : ISendable {
+    return await f(x)
+}
+
+async List<T> awaitKept<A, T>(Func<A, async T> f, A x) where A : IClonable, ISendable where T : ISendable {
+    var both = List<T>()
+    both.add(await f(x.clone()))
+    both.add(await f(x))
+    return both
+}
+
+async void generic() {
+    print(await awaitLent(twice, 6))
+    print(await awaitLent(slowInc, 6))
+    print(await awaitKept(twice, 7))
+    print(await awaitKept(pair, "two"))
+}
+
 void main() {
     run().wait()
     places().wait()
+    generic().wait()
 }
