@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+mod common;
+
 /// How many programs the tests of this file build or run at once: one on each thread of the
 /// machine.
 fn threads() -> usize {
@@ -11,30 +13,40 @@ fn threads() -> usize {
 }
 
 /// A place among the programs that build or run at once. The tests of this file run side by side,
-/// and they share these places: several of them together still build or run no more programs at
-/// once than the machine has threads, so a program that waits for a time is not kept from the
-/// processor by a crowd.
-struct Slot;
-
-static BUSY: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
-static FREED: std::sync::Condvar = std::sync::Condvar::new();
+/// in one process under `cargo test` and each in a process of its own under `cargo nextest`
+/// (choice 3757), and they share these places: together they still build or run no more programs
+/// at once than the machine has threads, so a program that waits for a time is not kept from the
+/// processor by a crowd. A place is the lock on one of the files `target/slots/0` to `n - 1`,
+/// held until the slot is dropped, by a panic too.
+struct Slot {
+    _held: std::fs::File,
+}
 
 impl Slot {
     fn take() -> Slot {
-        let most = threads();
-        let mut busy = BUSY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        while *busy >= most {
-            busy = FREED.wait(busy).unwrap_or_else(std::sync::PoisonError::into_inner);
+        static FOLDER: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        let folder = FOLDER.get_or_init(|| {
+            let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("slots");
+            std::fs::create_dir_all(&folder).unwrap();
+            folder
+        });
+        let places = threads();
+        // Each thread tries the places from one of its own, so that they do not all ask the
+        // same place first.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let first = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + std::process::id() as usize;
+        loop {
+            for at in 0..places {
+                let path = folder.join(((first + at) % places).to_string());
+                let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+                match file.try_lock() {
+                    Ok(()) => return Slot { _held: file },
+                    Err(std::fs::TryLockError::WouldBlock) => {}
+                    Err(std::fs::TryLockError::Error(error)) => panic!("{}: not locked: {error}", path.display()),
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        *busy += 1;
-        Slot
-    }
-}
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        *BUSY.lock().unwrap_or_else(std::sync::PoisonError::into_inner) -= 1;
-        FREED.notify_one();
     }
 }
 
@@ -48,6 +60,49 @@ fn note_now(line: &str) {
 
 /// A program of the tests that takes this long is named as it ends (see `in_parallel`).
 const SLOW_SECONDS: u64 = 60;
+
+/// Whether `path` is one of the programs that take the longest to build and run, in the folders of
+/// the tests of `std`: those of the server lane (`http`, `tls`, `app`), built from about ten
+/// megabytes of C each (`LARGE_C`), many of them over a minute with the sanitizers on CI, and those
+/// of cryptography (`crypto`), whose vectors take the interpreter up to two minutes on Windows.
+fn takes_long(path: &Path) -> bool {
+    in_library(path) && path.parent().and_then(Path::file_name).is_some_and(|folder| ["app", "crypto", "http", "tls"].iter().any(|long| folder == *long))
+}
+
+/// The programs that take the longest each, two to four minutes on Linux on CI, built or
+/// interpreted: first of all in `longest_first`, so that `this_shard` gives each to a part of its
+/// own. In the order of their names, two or three of them fell in one part, which took 18 minutes
+/// where the others took 8 to 14.
+const LONGEST: [&str; 3] = ["ok_gzip_reader", "ok_process_pipes_both_ways", "ok_limbo"];
+
+/// `files` with those that take long first, each kind in its own order (choice 3756): `this_shard`
+/// shares the long ones out evenly among the parts, and each part starts them first, so that the
+/// last programs of a part are short ones and its threads end about together. The `LONGEST` come
+/// before all others, one in each of the first parts.
+fn longest_first(mut files: Vec<PathBuf>) -> Vec<PathBuf> {
+    files.sort_by_key(|path| {
+        let longest = LONGEST.iter().position(|name| path.file_stem().is_some_and(|stem| stem == *name));
+        (longest.unwrap_or(LONGEST.len()), !takes_long(path))
+    });
+    files
+}
+
+/// The part of the programs of `golden` and `compiled` that this run takes, from
+/// `GOLDEN_SHARD=k/n` (choice 3756): the k-th of every n, in the order the test lists them, the
+/// longest first (`longest_first`), so that the programs of one kind are shared out evenly among
+/// the parts. CI runs the n parts on n machines at once; without it, all of them run.
+fn this_shard<T>(items: Vec<T>) -> Vec<T> {
+    let Some(given) = std::env::var_os("GOLDEN_SHARD") else { return items };
+    let given = given.to_string_lossy().into_owned();
+    let part = given.split_once('/').and_then(|(part, parts)| Some((part.trim().parse::<usize>().ok()?, parts.trim().parse::<usize>().ok()?)));
+    let Some((part, parts)) = part.filter(|&(part, parts)| (1..=parts).contains(&part)) else {
+        panic!("GOLDEN_SHARD is {given:?}: it is k/n, the k-th part of n, k from 1 to n");
+    };
+    let all = items.len();
+    let kept: Vec<T> = items.into_iter().enumerate().filter(|(at, _)| at % parts == part - 1).map(|(_, item)| item).collect();
+    eprintln!("GOLDEN_SHARD {part}/{parts}: {} of the {all} programs", kept.len());
+    kept
+}
 
 /// `work` on each of `items`, several at a time (see `Slot`). What each gives comes back in the
 /// order of `items`, so a report reads the same as one of a run one by one. One that
@@ -80,21 +135,23 @@ fn in_parallel<T: Sync + std::fmt::Debug, R: Send>(items: &[T], work: impl Fn(&T
 
 /// `PATH` as the tests of other programs see it: the folder of `sg-test-tool` (`tests/tool`) first,
 /// the program they start in place of `sh`, `cat` and their kin, which Windows does not have. It
-/// is built once, with `sg build`; a test that needs it fails when it cannot be built.
+/// is built once for a run of the tests, with `sg build`; a test that needs it fails when it cannot
+/// be built.
 fn tool_path() -> std::ffi::OsString {
     static PATH: std::sync::OnceLock<std::ffi::OsString> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let folder = root.join("target").join("tool");
-        std::fs::create_dir_all(&folder).unwrap();
-        let built = std::process::Command::new(env!("CARGO_BIN_EXE_sg"))
-            .arg("build")
-            .arg(root.join("tests").join("tool").join("main.sg"))
-            .arg("-o")
-            .arg(folder.join("sg-test-tool"))
-            .output()
-            .unwrap();
-        assert!(built.status.success(), "sg-test-tool, which the tests of other programs start, could not be built:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
+        common::once_for_the_run(&folder, || {
+            let built = std::process::Command::new(env!("CARGO_BIN_EXE_sg"))
+                .arg("build")
+                .arg(root.join("tests").join("tool").join("main.sg"))
+                .arg("-o")
+                .arg(folder.join("sg-test-tool"))
+                .output()
+                .unwrap();
+            assert!(built.status.success(), "sg-test-tool, which the tests of other programs start, could not be built:\n{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
+        });
         let mut folders = vec![folder];
         folders.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
         std::env::join_paths(folders).unwrap()
@@ -189,14 +246,19 @@ fn write_golden(out: &Path, actual: &str) {
     std::fs::write(out, actual).unwrap();
 }
 
-/// A program the tests start gets the default action of `Interrupt` and `Quit`, whatever this
-/// process was given: a shell that starts `cargo test` in the background (`&`, without job
-/// control) has both ignored, an ignored signal stays ignored in every program started after it,
-/// and a test that sends one (`ok_signals_process`) would then depend on how the tests were
-/// started. They are set back to the default in this process, once, and not in each child
-/// between `fork` and `exec`: with nothing to run there, std starts a child with `posix_spawn`,
-/// which copies nothing. A `fork` of this process, which holds a stack of 1 GB for each thread
-/// of the programs it interprets, was refused with `ENOMEM` on GitHub's Linux.
+/// A program the tests start gets the default action of `Interrupt`, `Quit`, `Hangup` and
+/// `Terminate`, whatever this process was given: a shell that starts `cargo test` in the
+/// background (`&`, without job control) has the first two ignored, an ignored signal stays
+/// ignored in every program started after it, and a test that sends one (`ok_signals_process`)
+/// would then depend on how the tests were started. `cargo nextest` catches `Hangup` and
+/// `Terminate` with a handler of three arguments, and macOS keeps that flag across `exec`, where
+/// the action goes back to the default: the thread sanitizer's own `sigaction` then took the
+/// default for a handler, and `ok_signals_default` under it printed what follows a `Terminate`
+/// that must end it. `signal` sets the default with no such flag. They are set back to the
+/// default in this process, once, and not in each child between `fork` and `exec`: with nothing
+/// to run there, std starts a child with `posix_spawn`, which copies nothing. A `fork` of this
+/// process, which holds a stack of 1 GB for each thread of the programs it interprets, was
+/// refused with `ENOMEM` on GitHub's Linux.
 fn default_signals(command: &mut std::process::Command) -> &mut std::process::Command {
     #[cfg(unix)]
     {
@@ -204,10 +266,13 @@ fn default_signals(command: &mut std::process::Command) -> &mut std::process::Co
         extern "C" {
             fn signal(number: i32, handler: usize) -> usize;
         }
-        // SAFETY: `signal` with SIG_DFL (0) for SIGINT and SIGQUIT changes no memory of Rust's.
+        // SAFETY: `signal` with SIG_DFL (0) for SIGHUP, SIGINT, SIGQUIT and SIGTERM changes no
+        // memory of Rust's.
         ONCE.call_once(|| unsafe {
+            signal(1, 0);
             signal(2, 0);
             signal(3, 0);
+            signal(15, 0);
         });
     }
     command
@@ -345,12 +410,15 @@ fn sanitizer_flags(work: &Path) -> Vec<String> {
             if !cfg!(windows) {
                 return full;
             }
-            let probe = work.join("sanitizer-probe.c");
+            // A name of this process's own: `cargo nextest` runs the tests that ask in processes
+            // of their own, at once.
+            let stem = format!("sanitizer-probe-{}", std::process::id());
+            let probe = work.join(format!("{stem}.c"));
             std::fs::write(&probe, "#include <stdio.h>\nint main(void) { int x[2] = { 1, 2 }; printf(\"%d\\n\", x[1]); return 0; }\n").unwrap();
             let address_trap = ["-fsanitize=address", "-fsanitize=undefined", "-fsanitize-trap=undefined"].map(String::from).to_vec();
             let trap = ["-fsanitize=undefined", "-fsanitize-trap=undefined"].map(String::from).to_vec();
             for (flags, said) in [(full, None), (address_trap, Some("undefined behaviour: checked without its runtime (a fault stops the program)")), (trap, Some("address sanitizer: not on this machine; undefined behaviour: checked without its runtime"))] {
-                let out = program_at(work, "sanitizer-probe");
+                let out = program_at(work, &stem);
                 let built = c_command().args(["-std=c11", "-O1", "-g"]).args(&flags).arg("-o").arg(&out).arg(&probe).output();
                 let ran = built.is_ok_and(|built| built.status.success()) && std::process::Command::new(&out).output().is_ok_and(|run| run.status.success());
                 if ran {
@@ -986,6 +1054,7 @@ fn golden() {
     }
     files.sort();
     files.extend(library_cases());
+    let files = this_shard(longest_first(files));
     assert!(!files.is_empty());
     let mut memory = memory_file();
 
@@ -1125,8 +1194,10 @@ fn compiled() {
     programs.push(root.join("examples/queue"));
     programs.sort();
     programs.retain(|path| path.extension().is_some_and(|ext| ext == "sg") || path.join("main.sg").exists());
-    let total = files.len() + programs.len();
     files.extend(programs);
+    let everything: Vec<std::ffi::OsString> = files.iter().filter_map(|path| path.file_name().map(std::ffi::OsStr::to_os_string)).collect();
+    let files = this_shard(longest_first(files));
+    let total = files.len();
 
     // `SG_NO_SANITIZERS=1` skips the second, slower build of every program.
     let sanitizers = std::env::var_os("SG_NO_SANITIZERS").is_none();
@@ -1376,8 +1447,10 @@ fn compiled() {
     }
     assert!(failures.is_empty(), "{} compiled program(s) differ:\n{}", failures.len(), failures.join("\n"));
     // The list names what is there: a program of it that is gone, or that the checker refuses
-    // now, is taken out (the programs of tests are looked at by `compiled_tests`).
-    for (known, _) in NOT_COMPILED.iter().filter(|(known, _)| !known.starts_with("tests_")) {
+    // now, is taken out (the programs of tests are looked at by `compiled_tests`). One of another
+    // part of `GOLDEN_SHARD` is looked at there.
+    let elsewhere = |known: &str| everything.iter().any(|name| name == known) && !files.iter().any(|path| path.file_name().is_some_and(|name| name == known));
+    for (known, _) in NOT_COMPILED.iter().filter(|(known, _)| !known.starts_with("tests_") && !elsewhere(known)) {
         assert!(not_compiled.iter().any(|name| name == known), "`NOT_COMPILED` names {known}, and no program the back end gave no C for has that name");
     }
     assert!(compiled >= 10, "only {compiled} programs were compiled: the back end skips too much");
