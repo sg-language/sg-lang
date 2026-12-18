@@ -163,6 +163,7 @@ EncodingError	library type	Types of the library	a type of the library, in Hex, B
 Environment	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#environment
 ExitStatus	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#exitstatus-and-processerror
 File	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#whole-files
+FileAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#fileanswer
 FileChange	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#watching-a-folder
 FileInfo	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#whole-files
 FileKind	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#directory
@@ -189,6 +190,7 @@ HttpConnectionBodyReader	library type	Types of the library	a type of the library
 HttpConnectionInfo	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpconnectioninfo
 HttpContext	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpcontext
 HttpError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httperror
+HttpEvents	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpevents
 HttpForm	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpform
 HttpFormContent	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpformcontent
 HttpFormOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpformoptions
@@ -310,6 +312,7 @@ SpecialKind	library type	Types of the library	a type of the library, in Hex, Bas
 SpecialValue	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#specialvalue-and-specialkind
 Sql	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#a-program
 Status	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#nocontent-status-and-written
+StreamAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#streamanswer
 StreamReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#streamreader
 StreamWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#streamwriter
 Task	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#taskr

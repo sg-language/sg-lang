@@ -137,6 +137,10 @@ struct Shop : IEndpoint {
             try await ctx.response.endAsync()
             return Ok()
         }
+        if path == "/none" {
+            try await ctx.response.respondAsync(204, "", List<byte>())
+            return Ok()
+        }
         if path == "/unended" {
             try await ctx.response.beginAsync(200, "text/plain", 4)
             try await ctx.response.writeAsync("half".asBytes())
@@ -226,7 +230,7 @@ async Result<string, IoError> ask(read string socket, read string path) {
 }
 
 async Result<void, IoError> asking(CancellationSource stop) {
-    for path in (List<string> { "/", "/nested", "/unsized", "/parts", "/unended", "/blocked", "/refused", "/missing", "/late", "/failing", "/" }) {
+    for path in (List<string> { "/", "/nested", "/unsized", "/parts", "/none", "/unended", "/blocked", "/refused", "/missing", "/late", "/failing", "/" }) {
         print($"{path}: {try await ask("pipeline.sock", path)}".toString())
     }
     if await overHttp2() is Error(e) {
@@ -246,7 +250,7 @@ struct ToSocket : IConnector {
 // The same application served over HTTP/2 by prior knowledge.
 async Result<void, HttpClientError> overHttp2() {
     var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2, connector = new ToSocket {} })
-    for path in (List<string> { "/", "/nested", "/unsized", "/parts", "/unended", "/missing" }) {
+    for path in (List<string> { "/", "/nested", "/unsized", "/parts", "/none", "/unended", "/missing" }) {
         var url = Url.parse($"http://127.0.0.1{path}".toString()) ?? panic("an address")
         var request = HttpRequestMessage(HttpMethod.Get, url)
         _ = request.headers.add("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")

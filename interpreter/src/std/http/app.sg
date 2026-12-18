@@ -438,13 +438,14 @@ const string HttpInvalidRequest = "https://sg-lang.org/problems/invalid-request"
 
 // The answer of an endpoint's error, as `HttpApp.handleAsync` says.
 async Result<void, IoError> httpAnswerError(ref HttpContext ctx, HttpError error, read string environment, read List<IProblemShaper*> shapers) {
-    // An error of the connection, or of the stream the body was read from.
+    // An error of the connection: of the stream the body was read from, or an event written to.
     var connection = false
     match read error {
         Io(_) => connection = true
         Json(e) => {
             match read e.kind {
                 Read(_) => connection = true
+                Write(_) => connection = true
                 _ => {}
             }
         }
@@ -625,6 +626,7 @@ IoError httpCauseOf(HttpError error) {
         Json(e) => {
             match e.kind {
                 Read(cause) => return cause
+                Write(cause) => return cause
                 _ => return IoError.InvalidData
             }
         }

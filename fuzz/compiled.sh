@@ -8,7 +8,7 @@
 # /data/corpus/compiled-<module> and /data/artifacts/compiled-<module>. The first run starts the
 # corpus from what fuzz/compiled/<module>/seeds.sh writes. JOBS sets how many run at once (6).
 set -euo pipefail
-package=${1:?the module: json, encoding, unicode, commandline, http, http2, http2client, httpclient, form, proxy, url, routing, endpoints, crypto, tls, tlsclient, tlsserver or compression}
+package=${1:?the module: json, encoding, unicode, commandline, http, http2, http2client, httpclient, form, proxy, url, routing, endpoints, answers, crypto, tls, tlsclient, tlsserver or compression}
 seconds=${2:-3600}
 jobs=${JOBS:-6}
 cd "$(dirname "$0")/.."

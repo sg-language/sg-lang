@@ -1274,6 +1274,7 @@ fn std_makers(short: &str) -> &'static str {
         "HttpValueError" => "nothing: a route gives them, in an `HttpError.Values` for the values of its route and query that do not read, and in an `HttpError.Form` for those of a form",
         "HttpContext" | "HttpServerRequest" | "HttpServerResponse" | "HttpConnectionInfo" | "HttpServerCounters" => "nothing: the server gives a context to `handleAsync`, with its parts",
         "HttpBodyReader" => "`ctx.request.bodyReader()`, lent from the request",
+        "HttpEvents" => "`ctx.response.events()`, lent from the answer",
         "TraceId" => "nothing: the server gives each request one, `ctx.traceId`",
         "ConnectionContext" | "ConnectionNext" => "nothing: the server gives them to each link of a connection, an `IConnectionMiddleware` that `ListenOptions.use` adds",
         "HttpConnectionBodyReader" => "`conn.bodyReader()`, lent from the connection",

@@ -1,0 +1,408 @@
+// The answers of a file, a stream and events (part 7, proposals 11 and 17; choices 3744 to 3749).
+// A `FileAnswer` sends `last-modified`, `etag`, `accept-ranges` and `nosniff`; answers 304 and 412
+// in the order of RFC 9110, 13.2.2, `if-none-match` before `if-modified-since` and `if-match`
+// before `if-unmodified-since`, a tag compared strongly for `if-match` and weakly for
+// `if-none-match`; gives one range of a `GET` 206, a range past the end 416, several ranges, one
+// that does not read and one whose `if-range` no longer holds the whole file; reads nothing for a
+// `HEAD`; names a download with `filename` and `filename*`; copies a file larger than its pieces.
+// A `StreamAnswer` copies a reader, in chunks without a length. A stream of events begins with
+// its first event, each a chunk of its own; one whose client goes ends at its next event, and one
+// that waits on `ctx.stopping` ends as the server stops. Over HTTP/2 the same.
+
+struct Shop {
+    string folder
+    atomic int ended
+}
+
+string at(read Shop shop, read string name) {
+    return Path.join(shop.folder, name)
+}
+
+struct FileKey : IDecodable {
+    string name
+}
+
+async Result<FileAnswer, HttpError> file(FileKey key, read Shop shop, ref HttpContext ctx) {
+    return Ok(FileAnswer { path = at(shop, key.name), type = "text/plain; charset=utf-8" })
+}
+
+async Result<FileAnswer, HttpError> download(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    return Ok(FileAnswer { path = at(shop, "report.txt"), name = "rapor ş\"x\r\n.txt" })
+}
+
+struct StreamKey : IDecodable {
+    bool known = false
+}
+
+async Result<StreamAnswer<MemoryReader>, HttpError> stream(StreamKey key, read Shop shop, ref HttpContext ctx) {
+    var bytes = List<byte>()
+    bytes.addAll("id,name\n1,ada\n2,bo\n".asBytes())
+    long? length = key.known ? bytes.length() : null
+    return Ok(StreamAnswer { type = "text/csv", length = length, reader = MemoryReader(bytes) })
+}
+
+struct Price : IEncodable {
+    string item
+    int amount
+}
+
+async Result<Written, HttpError> events(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    var events = ctx.response.events()
+    try await events.sendJsonAsync("price", Price { item = "tea", amount = 12 })
+    try await events.sendTextAsync("", "one\ntwo\r\nthree\rfour", "7")
+    try await events.sendTextAsync("note", "")
+    return Ok(Written {})
+}
+
+// A stream that goes on until its client goes: the event after that fails.
+async Result<Written, HttpError> endless(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    var events = ctx.response.events()
+    var count = 0
+    while true {
+        count += 1
+        var sent = await events.sendJsonAsync("tick", count)
+        if sent is Error(_) {
+            shop.ended.store(1)
+        }
+        try sent
+        await Task.delay(10)
+    }
+}
+
+// A stream that ends as the server stops.
+async Result<Written, HttpError> untilStop(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    var events = ctx.response.events()
+    var count = 0
+    while !ctx.stopping.isCancelled() {
+        count += 1
+        try await events.sendJsonAsync("tick", count)
+        _ = await Task.delay(10, ctx.stopping)
+    }
+    return Ok(Written {})
+}
+
+async Result<TextAnswer, HttpError> ended(NoArgs args, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = $"ended {shop.ended.load()}".toString() })
+}
+
+// A filter given to a request that says `x-filtered`: it marks the head and ends the body with `!`,
+// which an answer of no body drops.
+struct Marking : IAnswerFilter {
+    public void starting(ref this, ref AnswerHead head) {
+        _ = head.headers.set("x-filtered", "seen")
+        var length = head.length
+        if length is not null {
+            head.length = length + 1
+        }
+    }
+
+    public async Result<void, IoError> writeAsync(ref this, read byte[] part, ref IAnswerSink to) {
+        return await to.writeAsync(part)
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, ref IAnswerSink to) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> endAsync(ref this, ref IAnswerSink to) {
+        return await to.writeAsync("!".asBytes())
+    }
+}
+
+struct Marked : IMiddleware {
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        if ctx.request.header("x-filtered") is not null {
+            return await next.runWithAsync(ref ctx, new Marking {})
+        }
+        return await next.runAsync(ref ctx)
+    }
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop { folder = host.args[0].clone(), ended = atomic 0 })
+    app.server.stopOnSignals = false
+    app.listenUnix("answers.sock")
+    app.listenUnix("answers2.sock", ListenOptions { protocols = HttpProtocols.Http2 })
+    app.use(new Marked {})
+    app.routes.get("/files/{name}", file)
+    app.routes.delete("/files/{name}", file)
+    app.routes.get("/download", download)
+    app.routes.get("/stream", stream)
+    app.routes.get("/events", events)
+    app.routes.get("/endless", endless)
+    app.routes.get("/until-stop", untilStop)
+    app.routes.get("/ended", ended)
+    return Ok(app)
+}
+
+// The connection, once the server listens at `path`.
+async Result<UnixStream, IoError> connect(read string path) {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync(path)
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// A request to send: its method and target, and its headers after the first ones.
+struct Asked {
+    string method = "GET"
+    string target = "/files/report.txt"
+    string headers = ""
+}
+
+// What the files are known by: the tags and the times the server writes, each with the name it
+// is shown by.
+struct Known {
+    List<string> texts
+    List<string> names
+}
+
+// Puts what the file `name` is known by in `known`: its tag, shown as `<etag of NAME>`, and its
+// time, `<modified>`, which the files written in one run may share. The tag holds the time.
+async Result<void, IoError> know(ref Known known, read string folder, read string name) {
+    var info = try await File.infoAsync(Path.join(folder, name))
+    var seconds = info.modified.unixSeconds()
+    known.texts.add($"\"{seconds ^ info.size:x}\"".toString())
+    known.names.add($"<etag of {name}>".toString())
+    known.texts.add(DateTime.fromUnixSeconds(seconds).toHttpDate())
+    known.names.add("<modified>")
+    return Ok()
+}
+
+// `text` with what the files are known by written by its name.
+string named(read string text, read Known known) {
+    var written = text.clone()
+    for i in 0..known.texts.length() {
+        written = written.replaceAll(known.texts[i], known.names[i])
+    }
+    return written
+}
+
+// The head of an answer and its body on one line: a body of printable ASCII as it is, a short one
+// of other bytes in hex, a long one by its length and the sum of its bytes.
+string shown(read List<byte> all, read Known known) {
+    nint end = 0
+    while end + 4 <= all.length() && all[end..end + 4] != "\r\n\r\n".asBytes() {
+        end += 1
+    }
+    var head = string.fromUtf8(all[0..end]) ?? ""
+    var line = string.withCapacity(256)
+    for part in head.split("\r\n") {
+        if !part.startsWith("date:") && !part.startsWith("connection:") {
+            line.write($"{named(part, known)} | ")
+        }
+    }
+    if end + 4 > all.length() {
+        return line
+    }
+    var body = all[end + 4..]
+    var printable = true
+    long sum = 0
+    for b in body {
+        sum += (long)b
+        if (b < 0x20 && b != '\n' && b != '\r') || b >= 0x7F {
+            printable = false
+        }
+    }
+    if printable {
+        line.write((string.fromUtf8(body) ?? "").replaceAll("\r\n", " | ").replaceAll("\n", "\\n"))
+    } else if body.length() <= 32 {
+        line.write($"{body.length()} bytes {Hex.encode(body)}")
+    } else {
+        line.write($"{body.length()} bytes, their sum {sum}")
+    }
+    return line
+}
+
+// What a request is answered. Every request names its trace, so that the answer is the same in
+// each run.
+async Result<string, IoError> ask(read Asked asked, read Known known) {
+    var conn = try await connect("answers.sock")
+    var head = string.withCapacity(256)
+    head.write($"{asked.method} {asked.target} HTTP/1.1\r\nhost: x\r\nconnection: close\r\n")
+    head.write("traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01\r\n")
+    head.write(asked.headers)
+    head.write("\r\n")
+    try await conn.writeBytesAsync(head.asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var n = await conn.readBytesAsync(ref buffer) ?? 0
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    return Ok(shown(all, known))
+}
+
+// Reads a stream of events until `events` of them came, and lets it go.
+async Result<string, IoError> readEvents(read string target, int events) {
+    var conn = try await connect("answers.sock")
+    try await conn.writeBytesAsync($"GET {target} HTTP/1.1\r\nhost: x\r\n\r\n".toString().asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096]
+    var seen = 0
+    while seen < events {
+        var n = try await conn.readBytesAsync(ref buffer)
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+        seen = 0
+        var text = string.fromUtf8(all[..]) ?? ""
+        for _ in text.split("event: tick") {
+            seen += 1
+        }
+        seen -= 1
+    }
+    return Ok($"{seen} events came".toString())
+}
+
+const string Plain = "content-type: text/plain; charset=utf-8"
+
+async Result<void, IoError> asking(string folder, CancellationSource stop) {
+    var known = Known { texts = List<string>(), names = List<string>() }
+    try await know(ref known, folder, "report.txt")
+    try await know(ref known, folder, "empty.txt")
+    try await know(ref known, folder, "big.bin")
+    var tag = known.texts[0].clone()
+    var modified = known.texts[1].clone()
+    var requests = List<Asked> {
+        Asked {},
+        Asked { method = "HEAD" },
+        Asked { headers = $"if-none-match: {tag}\r\n".toString() },
+        Asked { headers = $"if-none-match: W/{tag}\r\n".toString() },
+        Asked { headers = $"if-none-match: \"other\", {tag}\r\n".toString() },
+        Asked { headers = "if-none-match: \"other\"\r\nif-none-match: *\r\n" },
+        Asked { headers = "if-none-match: \"other\"\r\n" },
+        Asked { headers = $"if-modified-since: {modified}\r\n".toString() },
+        Asked { headers = "if-modified-since: Thu, 01 Jan 1970 00:00:00 GMT\r\n" },
+        Asked { headers = "if-modified-since: yesterday\r\n" },
+        Asked { headers = $"if-none-match: \"other\"\r\nif-modified-since: {modified}\r\n".toString() },
+        Asked { headers = "if-match: \"other\"\r\n" },
+        Asked { headers = $"if-match: {tag}\r\n".toString() },
+        Asked { headers = $"if-match: W/{tag}\r\n".toString() },
+        Asked { headers = "if-unmodified-since: Thu, 01 Jan 1970 00:00:00 GMT\r\n" },
+        Asked { headers = $"if-match: {tag}\r\nif-unmodified-since: Thu, 01 Jan 1970 00:00:00 GMT\r\n".toString() },
+        Asked { method = "DELETE", headers = $"if-none-match: {tag}\r\n".toString() },
+        Asked { headers = "range: bytes=0-4\r\n" },
+        Asked { headers = "range: bytes=15-\r\n" },
+        Asked { headers = "range: bytes=-3\r\n" },
+        Asked { headers = "range: bytes=-100\r\n" },
+        Asked { headers = "range: bytes=10-1000\r\n" },
+        Asked { headers = "range: Bytes= 2-2 ,\r\n" },
+        Asked { headers = "range: bytes=20-\r\n" },
+        Asked { headers = "range: bytes=-0\r\n" },
+        Asked { headers = "range: bytes=0-1,5-6\r\n" },
+        Asked { headers = "range: bytes=5-2\r\n" },
+        Asked { headers = "range: bytes=x-2\r\n" },
+        Asked { headers = "range: bytes=99999999999999999999-\r\n" },
+        Asked { headers = "range: items=0-1\r\n" },
+        Asked { headers = $"range: bytes=0-1\r\nif-range: {tag}\r\n".toString() },
+        Asked { headers = $"range: bytes=0-1\r\nif-range: W/{tag}\r\n".toString() },
+        Asked { headers = "range: bytes=0-1\r\nif-range: \"other\"\r\n" },
+        Asked { headers = $"range: bytes=0-1\r\nif-range: {modified}\r\n".toString() },
+        Asked { headers = "range: bytes=0-1\r\nif-range: Thu, 01 Jan 1970 00:00:00 GMT\r\n" },
+        Asked { method = "HEAD", headers = "range: bytes=0-1\r\n" },
+        Asked { method = "DELETE", headers = "range: bytes=0-1\r\n" },
+        Asked { target = "/files/empty.txt", headers = "range: bytes=0-\r\n" },
+        Asked { headers = $"x-filtered: yes\r\nif-none-match: {tag}\r\n".toString() },
+        Asked { headers = "x-filtered: yes\r\nif-match: \"other\"\r\n" },
+        Asked { headers = "x-filtered: yes\r\nrange: bytes=0-4\r\n" },
+        Asked { target = "/files/big.bin" },
+        Asked { target = "/files/big.bin", headers = "range: bytes=65530-65545\r\n" },
+        Asked { target = "/download" },
+        Asked { target = "/stream" },
+        Asked { target = "/stream?known=true" },
+        Asked { method = "HEAD", target = "/stream" },
+        Asked { target = "/events" }
+    }
+    for asked in read requests {
+        var said = named(asked.headers.replaceAll("\r\n", "; "), known)
+        print($"{asked.method} {asked.target} [{said}]: {try await ask(asked, known)}".toString())
+    }
+    print($"endless: {try await readEvents("/endless", 2)}".toString())
+    var ended = ""
+    for _ in 0..500 {
+        ended = try await ask(Asked { target = "/ended" }, known)
+        if ended.contains("ended 1") {
+            break
+        }
+        await Task.delay(10)
+    }
+    print($"endless, once its client went: {ended}".toString())
+    if await overHttp2(known) is Error(e) {
+        print($"HTTP/2: {e}".toString())
+    }
+    // A stream that waits on `ctx.stopping` ends with the server, its last chunk sent.
+    var conn = try await connect("answers.sock")
+    try await conn.writeBytesAsync("GET /until-stop HTTP/1.1\r\nhost: x\r\n\r\n".asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096]
+    var stopped = false
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer)
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+        if !stopped {
+            stopped = true
+            stop.cancel()
+        }
+    }
+    var text = string.fromUtf8(all[..]) ?? ""
+    print($"until the stop: {text.startsWith("HTTP/1.1 200 OK")}, an event {text.contains("event: tick\ndata: 1\n\n")}, ended {text.endsWith("\r\n0\r\n\r\n")}".toString())
+    return Ok()
+}
+
+// What connects the client of HTTP/2 to the socket of its listener.
+struct ToSocket : IConnector {
+    public async Result<IStream*, IoError> connectAsync(read this, SocketAddress to, read Url origin, read CancellationToken token) {
+        return Ok(new (try await connect("answers2.sock")))
+    }
+}
+
+// A range of the file, a stream and events over HTTP/2.
+async Result<void, HttpClientError> overHttp2(read Known known) {
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, protocols = HttpProtocols.Http2, connector = new ToSocket {} })
+    var targets = List<string> { "/files/report.txt", "/stream", "/events" }
+    for target in read targets {
+        var url = Url.parse($"http://127.0.0.1{target}".toString()) ?? panic("an address")
+        var request = HttpRequestMessage(HttpMethod.Get, url)
+        _ = request.headers.add("range", "bytes=2-5")
+        var answer = try await api.sendAsync(request, CancellationToken.None)
+        var status = answer.status()
+        var range = (answer.headers().get("content-range") ?? "none").clone()
+        var type = (answer.headers().get("content-type") ?? "none").clone()
+        var body = try await answer.readAllTextAsync(CancellationToken.None)
+        print($"HTTP/2 GET {target}: {status}, {type}, range {range}, {body.replaceAll("\n", "\\n")}".toString())
+    }
+    return Ok()
+}
+
+async Result<void, AppError> main() {
+    var folder = try await Directory.createTempAsync()
+    try await File.writeTextAsync(Path.join(folder, "report.txt"), "0123456789abcdefghij")
+    try await File.writeTextAsync(Path.join(folder, "empty.txt"), "")
+    var big = List<byte>()
+    for i in 0..200000 {
+        big.add((byte)(i % 251))
+    }
+    try await File.writeBytesAsync(Path.join(folder, "big.bin"), big[..])
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(folder.clone(), stop)
+    try await HttpApp.runAsync(start, "ANSWERS", List<string> { folder.clone() }, token)
+    if await client is Error(e) {
+        print($"the client: {e}".toString())
+    }
+    print("stopped")
+    try await Directory.deleteAllAsync(folder)
+    return Ok()
+}

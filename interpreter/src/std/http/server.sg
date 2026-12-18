@@ -1442,10 +1442,26 @@ public struct HttpServerResponse {
     // change its length.
     public async Result<void, IoError> respondAsync(ref this, int status, read string contentType, read byte[] body) {
         if this.filters.length() > 0 {
-            try await this.beginAsync(status, contentType, body.length())
-            try await this.writeAsync(body)
-            return await this.endAsync()
+            var head = this.filtersStarting(status, contentType, body.length())
+            if head.status != 204 && head.status != 304 {
+                try await this.beginPlainAsync(head.status, head.contentType, head.length)
+                try await this.writeAsync(body)
+                return await this.endAsync()
+            }
+            // An answer of no body, as ASP.NET Core's `OnStarting` sees a 304 and the body it wraps is
+            // never written: the filters see its head and end, and what they would write of a body is
+            // dropped, as a `HEAD`'s is.
+            var sink = HttpAnswerSink { filters = this.filters.replace(List<IAnswerFilter*>()), depth = 0, cell = share this.cell, dropping = true }
+            var done = await sink.endAsync()
+            this.filters = sink.filters
+            try this.afterFilters(done)
+            return await this.respondPlainAsync(head.status, head.contentType, List<byte>())
         }
+        return await this.respondPlainAsync(status, contentType, body)
+    }
+
+    // Answers as `respondAsync` does with no filter, or once they have seen the head.
+    async Result<void, IoError> respondPlainAsync(ref this, int status, read string contentType, read byte[] body) {
         ref this.cell as c {
             if c.gone() {
                 return Error(IoError.Cancelled(Cancelled {}))
@@ -1473,17 +1489,22 @@ public struct HttpServerResponse {
     // One the server compresses goes in chunks, its length held to as one sent as it is.
     public async Result<void, IoError> beginAsync(ref this, int status, read string contentType, long? length = null) {
         if this.filters.length() > 0 {
-            // The filters see the head, the inner first.
-            var head = AnswerHead { status = status, contentType = contentType.clone(), length = length, headers = this.headers.replace(HttpHeaders()) }
-            var at = this.filters.length()
-            while at > 0 {
-                at -= 1
-                this.filters[at].starting(ref head)
-            }
-            this.headers = head.headers
+            var head = this.filtersStarting(status, contentType, length)
             return await this.beginPlainAsync(head.status, head.contentType, head.length)
         }
         return await this.beginPlainAsync(status, contentType, length)
+    }
+
+    // The filters see the head, the inner first; the headers they leave are the answer's.
+    AnswerHead filtersStarting(ref this, int status, read string contentType, long? length) {
+        var head = AnswerHead { status = status, contentType = contentType.clone(), length = length, headers = this.headers.replace(HttpHeaders()) }
+        var at = this.filters.length()
+        while at > 0 {
+            at -= 1
+            this.filters[at].starting(ref head)
+        }
+        this.headers = head.headers.replace(HttpHeaders())
+        return head
     }
 
     // Begins an answer as the filters left its head.
@@ -1597,6 +1618,21 @@ public struct HttpServerResponse {
         }
     }
 
+    // The writer of a stream of events (part 7, proposal 17; choices 3747 to 3749), lent from the
+    // answer, which begins with its first event and is never compressed. A panic once the answer
+    // has begun: the stream is the whole answer.
+    public HttpEvents events(ref this) from this {
+        ref this.cell as c {
+            if c.writing.answer != HttpAnswerState.NotBegun {
+                panic("`events()` on an answer that has begun: a stream of events is the whole answer")
+            }
+            c.offered = HttpPacking.Plain
+            c.allowable = HttpPacking.Plain
+        }
+        _ = this.headers.set("cache-control", "no-cache,no-store")
+        return HttpEvents { response = ref this }
+    }
+
     // Whether `trailers` are sent: over HTTP/2 always, over HTTP/1.1 when the request said
     // `te: trailers` and the answer goes in chunks, begun without a length (choice 3511).
     public bool supportsTrailers(read this) {
@@ -1688,6 +1724,94 @@ public struct HttpServerResponse {
     }
 }
 
+// ---- a stream of events
+
+// The writer of a stream of events (part 7, proposal 17; choices 3747 to 3749), which
+// `ctx.response.events()` lends, as .NET 10's `ServerSentEvents` writes one: the answer begins with
+// the first event, 200, `text/event-stream` and `cache-control: no-cache,no-store`, never
+// compressed, and each event is sent as it is written. Nothing is sent while there is no event: a
+// client a proxy cut off connects again, as `EventSource` does by itself. An endpoint goes on while
+// its client stays and the server runs, and gives back `Written`:
+//
+//     async Result<Written, HttpError> prices(NoArgs args, read Shop shop, ref HttpContext ctx) {
+//         var events = ctx.response.events()
+//         while !ctx.stopping.isCancelled() {
+//             try await events.sendJsonAsync("price", shop.price())
+//             _ = await Task.delay(1000, ctx.stopping)
+//         }
+//         return Ok(Written {})
+//     }
+//
+// A client that has gone makes the next event `IoError.Cancelled`, and the stream ends there.
+public struct HttpEvents<from response> {
+    ref HttpServerResponse response
+
+    // Sends `value` as the JSON of one event: `event: price`, unless `type` is empty, then
+    // `data: {"amount":12}`, and `id: 7` when `id` is not empty. An error of the connection is
+    // `JsonErrorKind.Write`. A panic for a type or an id that holds the end of a line.
+    public async Result<void, JsonError> sendJsonAsync<T>(ref this, read string type, read T value, read string id = "") where T : IEncodable {
+        var text = try Json.encode(value)
+        match await this.sendTextAsync(type, text, id) {
+            Ok => return Ok()
+            Error(cause) => return Error(JsonError { line = 0, column = 0, kind = JsonErrorKind.Write(cause) })
+        }
+    }
+
+    // Sends `text` as one event, a `data:` line for each of its lines, ended by `\n`, `\r` or
+    // `\r\n`, as .NET writes them. A panic for a type or an id that holds the end of a line.
+    public async Result<void, IoError> sendTextAsync(ref this, read string type, read string text, read string id = "") {
+        httpEventField("type", type)
+        httpEventField("id", id)
+        if !this.response.hasStarted() {
+            try await this.response.beginAsync(200, "text/event-stream", null)
+        }
+        var event = List<byte>()
+        if !type.isEmpty() {
+            event.addAll("event: ".asBytes())
+            event.addAll(type.asBytes())
+            event.add('\n')
+        }
+        var data = text.asBytes()
+        nint from = 0
+        nint at = 0
+        while true {
+            if at == data.length() || data[at] == '\r' || data[at] == '\n' {
+                event.addAll("data: ".asBytes())
+                event.addAll(data[from..at])
+                event.add('\n')
+                if at == data.length() {
+                    break
+                }
+                if data[at] == '\r' && at + 1 < data.length() && data[at + 1] == '\n' {
+                    at += 1
+                }
+                at += 1
+                from = at
+                continue
+            }
+            at += 1
+        }
+        if !id.isEmpty() {
+            event.addAll("id: ".asBytes())
+            event.addAll(id.asBytes())
+            event.add('\n')
+        }
+        event.add('\n')
+        try await this.response.writeAsync(event[..])
+        return await this.response.flushAsync()
+    }
+}
+
+// A panic for a field of an event that holds the end of a line or a zero byte, which would start
+// another field.
+void httpEventField(read string name, read string value) {
+    for b in value.asBytes() {
+        if b == '\r' || b == '\n' || b == 0 {
+            panic($"HttpEvents: the {name} of an event holds the end of a line or a zero byte, which would start another field")
+        }
+    }
+}
+
 // ---- the filters of an answer
 
 // The head of an answer as a filter sees it before it goes (choice 3660): a filter changes what it
@@ -1711,7 +1835,9 @@ public interface IAnswerSink {
 // wraps. It sees the head as the answer begins and each part of the body as it is written, and writes
 // what it makes of them to `to`. Of filters given inside each other, the inner one sees the answer
 // first. One value for one request, owned by the answer while the link's `next` runs; what it keeps
-// between parts are its fields. An error it gives back cuts the answer.
+// between parts are its fields. An error it gives back cuts the answer. An answer of 204 or 304 is
+// seen by `starting` and ended by `endAsync`, and what the filter writes of it is dropped, as the
+// body of an answer to `HEAD` is.
 //
 //     struct Counted : IAnswerFilter {
 //         long bytes
@@ -1751,9 +1877,14 @@ struct HttpAnswerSink : IAnswerSink {
     List<IAnswerFilter*> filters
     nint depth
     shared checked HttpCell cell
+    // Of an answer of no body, whose writes are dropped.
+    bool dropping = false
 
     public async Result<void, IoError> writeAsync(ref this, read byte[] part) {
         if this.depth == 0 {
+            if this.dropping {
+                return Ok()
+            }
             ref this.cell as c {
                 return await c.sendPartAsync(part)
             }
