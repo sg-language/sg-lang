@@ -99,14 +99,14 @@ statements.
 
 ```sg
 extern "m" {
-    double cbrt(double value)
+    double fma(double x, double y, double z)
     double hypot(double x, double y)
     double nextafter(double from, double toward)
 }
 
 void main() {
-    print(unsafe cbrt(27.0))
-    print(unsafe cbrt(-8.0))
+    print(unsafe fma(0.1, 10.0, -1.0))
+    print(0.1 * 10.0 - 1.0)
     print(unsafe hypot(3.0, 4.0))
     print(unsafe hypot(1e308, 1e308))
     print(unsafe nextafter(1.0, 2.0) - 1.0)
@@ -114,14 +114,15 @@ void main() {
 ```
 
 ```text
-3
--2
+5.551115123125783e-17
+0
 5
 1.4142135623730951e+308
 2.220446049250313e-16
 ```
 
-`"m"` is linked as `-lm`, the math library of C. `hypot` gives the length without squaring first, so it does
+`"m"` is linked as `-lm`, the math library of C. `fma` multiplies and adds with one rounding, so it keeps the
+error of `0.1` that `0.1 * 10.0 - 1.0` rounds away; `hypot` gives the length without squaring first, so it does
 not overflow where `x * x` would.
 
 ### What C takes and gives

@@ -736,6 +736,10 @@ const SECTION_NAME = { Forms: 'SYNOPSIS', 'What it means': 'DESCRIPTION', Exampl
 const manRef = (page) => `${page.manName}(${page.manSection})`;
 const manTitle = (page) => (page.manSection === 1 ? 'SG commands' : 'SG reference');
 
+// A tagged paragraph whose text starts seven blanks past the tag's margin. The width is written, since mandoc
+// 1.14.6 and before (Debian's and Ubuntu's) take the margin given with `-O indent` for it, and later ones seven.
+const TAGGED = '.TP 7n';
+
 function roffOf(page) {
   const name = page.manName.toUpperCase();
   const lines = [
@@ -752,7 +756,7 @@ function roffOf(page) {
     else if (block.type === 'h3') lines.push(`.SS ${roffArg(block.text)}`);
     else if (block.type === 'p') lines.push('.PP', roffInline(block.inline));
     else if (block.type === 'rows') {
-      for (const row of block.rows) lines.push('.TP', `\\fB${roffText(plainText(row[0])).replaceAll('-', '\\-')}\\fR`, roffText(plainText(row[1])));
+      for (const row of block.rows) lines.push(TAGGED, `\\fB${roffText(plainText(row[0])).replaceAll('-', '\\-')}\\fR`, roffText(plainText(row[1])));
       lines.push('.PP');
     } else if (block.type === 'code') {
       lines.push('.PP', '.RS 4', '.nf', roffText(block.text), '.fi', '.RE');
@@ -985,7 +989,7 @@ for (const entry of sectionPages.manual.slice(1)) {
   const lines = [`.\\" Made by website/plain/build.mjs from website/words/; change those files.`, `.TH SG-INDEX 7 ${today} "SG" "SG reference"`, '.SH NAME', 'sg\\-index \\- every name in SG', '.SH DESCRIPTION'];
   for (const [kind, info] of Object.entries(KIND)) {
     lines.push(`.SS "${info.title}"`);
-    for (const n of names.filter((x) => x.kind === kind).sort((a, b) => a.name.localeCompare(b.name))) lines.push('.TP', `\\fB${roffText(n.name).replaceAll('-', '\\-')}\\fR`, roffText(n.summary));
+    for (const n of names.filter((x) => x.kind === kind).sort((a, b) => a.name.localeCompare(b.name))) lines.push(TAGGED, `\\fB${roffText(n.name).replaceAll('-', '\\-')}\\fR`, roffText(n.summary));
   }
   const listed = sectionPages.manual.slice(1).map((entry) => entry.word);
   lines.push('.SH "SEE ALSO"', listed.map((p, i) => `.BR ${p.manName} (${p.manSection})${i < listed.length - 1 ? ',' : ''}`).join('\n'));

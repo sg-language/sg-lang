@@ -21,7 +21,8 @@ wildcat logo. How to build and check it is in [`plain/README.md`](plain/README.m
   with `sg` (`npm run check` in `plain/` runs it first): the ```` ```text ```` block after it is what it prints.
   ```` ```sg error ```` must be refused, and ```` ```sg test ```` runs its tests. The program in the repository's
   root README is held to the same rules. A slice that changes what a page shows changes the page in the same
-  commit.
+  commit. The job `site` of `.github/workflows/linux.yml` runs `npm run check` on every push to `main`, with the
+  `sg` of that commit; Cloudflare Pages only builds the site.
 
 The Docusaurus site that published sg-lang.org until 27 November 2026 (choices
 [1383-1390](../design/decisions/2026-11-19.md#slice-121)) was taken out of the repository on 28 November 2026

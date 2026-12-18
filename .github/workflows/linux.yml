@@ -6,7 +6,8 @@
 # release and under the sanitizers; and, on a machine narrowed to 100 local ports, a client that
 # runs out of them. Beside them, the pages of `sg help` are held to the build of the site that writes
 # them, and the counts of rows of `design/rules/README.md` to the pages they count (`help`, choices
-# 3184 and 3185). The only action is GitHub's own checkout, pinned to its commit; the token only reads.
+# 3184 and 3185), and every program on the pages of the site is run (`site`, choice 3730). The only
+# action is GitHub's own checkout, pinned to its commit; the token only reads.
 name: linux
 
 on:
@@ -220,3 +221,34 @@ jobs:
       - name: The rows of the rules
         if: ${{ !cancelled() }}
         run: .github/rule-rows.sh
+  # Every program of SG on the pages of the site and in the README of the repository (choice 3730),
+  # with the `sg` of the commit: a block ```sg runs and prints what the page shows, one marked `error`
+  # is refused by the checker, one marked `panic` stops, and the manual pages are read by mandoc's
+  # lint, as `npm run check` holds them (`website/scripts/check-examples.mjs`, `website/plain/check.mjs`).
+  # On every push, whatever `changes` says: a change of only a page can show a program the language
+  # does not take, and a change of the language can break a page. `sg` alone is built, in about two
+  # minutes, and the check takes about two more; twenty, where all of it takes under six.
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # mandoc reads the manual pages the build writes; without it `check.mjs` passes over them.
+      - name: Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends mandoc
+      - name: Build sg
+        working-directory: interpreter
+        run: cargo build --release --bin sg
+      # The site built as Cloudflare builds it (choice 3184), since `check.mjs` reads what the build
+      # writes: the manual pages and the titles of the pages.
+      - name: The programs on the pages
+        working-directory: website/plain
+        run: |
+          node --version
+          npm ci --ignore-scripts
+          npm run build
+          npm run check
