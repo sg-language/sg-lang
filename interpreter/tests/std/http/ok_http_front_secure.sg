@@ -1,0 +1,384 @@
+// The links of `std` once the endpoint is found (part 8, slice 1; choices 3800, 3801, 3809 and
+// 3811): HSTS, the redirect to HTTPS, the headers of security and the networks taken, each added by
+// its method of `HttpApp`. A request over HTTP is sent to HTTPS with 308, its path base, path and
+// query as the client wrote them, at the port of the one listener of HTTPS, of the settings or of
+// the options; one with no host is answered 400. An answer over HTTPS, a proxy's among them, says
+// HSTS, never for `localhost`, `127.0.0.1` and `[::1]`. The headers of security are on every answer
+// the redirect does not end, and an answer that sets one writes over it. A client in a network
+// refused, or in none of those taken, is answered 403 by the lists of its route, each in place of
+// the server's, or by the server's for a request no route takes. The peer of a unix socket is a
+// proxy without being named. What the links are given that is wrong ends the run before it serves:
+// a port, a time, a header, a network, a link out of its place, no port of HTTPS, two listeners of
+// HTTPS, and a route that names networks without the link. The certificate and its key are those
+// `tests/std/tls/server.sh` made, given on the input.
+
+struct Shop {}
+
+TextAnswer text(string said) {
+    return TextAnswer { text = said }
+}
+
+// The client and its proxy, the scheme, the host, the path base and the path.
+async Result<TextAnswer, HttpError> who(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    var remote = ctx.connection.remote()
+    var proxy = ctx.connection.proxy()
+    var client = "none"
+    if remote is not null {
+        client = remote.host()
+    }
+    var by = "none"
+    if proxy is not null {
+        by = proxy.host()
+    }
+    return Ok(text($"client {client}, proxy {by}, {ctx.request.scheme()}://{ctx.request.host()}, base `{ctx.request.pathBase()}`, path {ctx.request.path()}\n".toString()))
+}
+
+// A page that writes two of the headers of security itself.
+async Result<TextAnswer, HttpError> page(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    _ = ctx.response.headers.set("content-security-policy", "default-src 'self'")
+    _ = ctx.response.headers.set("x-frame-options", "SAMEORIGIN")
+    return Ok(text("page\n"))
+}
+
+// HSTS, HTTPS to the one listener of HTTPS, the headers of security and the networks, behind a
+// proxy at `127.0.0.1` that writes the prefix, with the base `/shop`.
+async Result<HttpApp<Shop>, AppError> secure(ref AppHost host) {
+    var pems = await input()
+    var chain = Certificate.fromPem(pems["p256"]) ?? panic("the chain")
+    var certificate = match TlsCertificate.create(chain, keyOf(pems["p256 key"])) {
+        Ok(made) => made
+        Error(e) => panic($"{e}")
+    }
+    var app = HttpApp(host, new shared Shop {})
+    app.server.stopOnSignals = false
+    app.useForwardedHeaders(ForwardedHeaders { proxies = List<string> { "127.0.0.1" }, prefix = true })
+    app.usePathBase("/shop")
+    app.useHsts()
+    app.useHttpsRedirection()
+    app.useSecurityHeaders()
+    app.useNetworkFiltering(NetworkFiltering { denyNetworks = List<string> { "203.0.113.0/24" } })
+    app.listen("127.0.0.1:0")
+    app.listen("127.0.0.1:0", ListenOptions { tls = TlsServerOptions { certificates = List<TlsCertificate> { certificate } } })
+    app.routes.get("/who", who)
+    app.routes.get("/page", page)
+    app.routes.get("/open", who, Route { allowNetworks = List<string>(), denyNetworks = List<string>() })
+    var admin = app.routes.group("/admin", new shared Shop {}, Route { allowNetworks = List<string> { "10.0.0.0/8", "2001:db8::/32" } })
+    admin.get("/who", who)
+    admin.get("/near", who, Route { allowNetworks = List<string> { "192.0.2.0/24" } })
+    return Ok(app)
+}
+
+// HTTPS to the port of the settings, or of the options over it.
+async Result<HttpApp<Shop>, AppError> settled(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.server.stopOnSignals = false
+    app.useHttpsRedirection()
+    app.listen("127.0.0.1:0")
+    app.routes.get("/who", who)
+    return Ok(app)
+}
+
+async Result<HttpApp<Shop>, AppError> named(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.server.stopOnSignals = false
+    app.useForwardedHeaders(ForwardedHeaders { proxies = List<string> { "127.0.0.1" } })
+    app.useHsts(Hsts { maxAge = Duration.fromMilliseconds(600500), includeSubDomains = true, preload = true })
+    app.useHttpsRedirection(HttpsRedirection { httpsPort = 8443 })
+    app.useSecurityHeaders(SecurityHeaders { frameOptions = "", contentSecurityPolicy = "", referrerPolicy = "no-referrer" })
+    app.listen("127.0.0.1:0")
+    app.routes.get("/who", who)
+    return Ok(app)
+}
+
+// A unix socket alone, whose peer is a proxy no one names, and the networks of the settings.
+async Result<HttpApp<Shop>, AppError> unix(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.server.stopOnSignals = false
+    app.useForwardedHeaders(ForwardedHeaders { limit = 2 })
+    app.useNetworkFiltering()
+    app.listenUnix("front_secure.sock")
+    app.routes.get("/who", who)
+    return Ok(app)
+}
+
+// What the links are given that is wrong, and a link out of its place.
+async Result<HttpApp<Shop>, AppError> wrong(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.useSecurityHeaders(SecurityHeaders { frameOptions = "DENY\r\nx-evil: 1" })
+    app.useHsts(Hsts { maxAge = Duration.fromSeconds(-1) })
+    app.useHttpsRedirection(HttpsRedirection { httpsPort = 0 })
+    app.useNetworkFiltering(NetworkFiltering { allowNetworks = List<string> { "10.0.0.1/8" }, denyNetworks = List<string> { "nowhere" } })
+    app.useNetworkFiltering()
+    return Ok(app)
+}
+
+// No port of HTTPS, a proxy named nowhere over TCP, and networks of a route with no link of them.
+async Result<HttpApp<Shop>, AppError> portless(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.useForwardedHeaders()
+    app.useHttpsRedirection()
+    app.routes.get("/who", who, Route { denyNetworks = List<string> { "10.0.0.0/8" } })
+    return Ok(app)
+}
+
+// Two listeners of HTTPS, which the redirect cannot choose between: their options are not looked at
+// before the run binds them.
+async Result<HttpApp<Shop>, AppError> twoSecure(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.useHttpsRedirection()
+    app.listen("127.0.0.1:0", ListenOptions { tls = TlsServerOptions {} })
+    app.listen("127.0.0.1:0", ListenOptions { tls = TlsServerOptions {} })
+    return Ok(app)
+}
+
+// A route whose network does not read.
+async Result<HttpApp<Shop>, AppError> badRoute(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.useNetworkFiltering()
+    app.routes.get("/who", who, Route { allowNetworks = List<string> { "10.0.0.0/33" } })
+    return Ok(app)
+}
+
+// The headers of an answer the test shows.
+const string Shown = "location strict-transport-security x-content-type-options x-frame-options referrer-policy cross-origin-opener-policy content-security-policy"
+
+// What a request written as `head` is answered over `stream`, on one line: the status, the headers
+// of `Shown` it has, and the body; the port of HTTPS written `TLS`.
+async Result<string, IoError> answer<S>(S stream, read string head, int tls) where S : IStream {
+    var conn = stream
+    try await conn.writeBytesAsync(head.asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer)
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    var got = (string.fromUtf8(all[..]) ?? "?").clone()
+    if got.length() < 12 {
+        return Ok("(closed)")
+    }
+    var shown = got[9..12].clone()
+    var end = got.indexOf("\r\n\r\n") ?? got.length()
+    for line in got[..end].split("\r\n") {
+        var colon = line.indexOf(':') ?? -1
+        if colon <= 0 {
+            continue
+        }
+        for name in Shown.split(" ") {
+            if name == line[..colon] {
+                shown = $"{shown}, {line}".toString()
+            }
+        }
+    }
+    if end + 4 <= got.length() {
+        var body = got[end + 4..].trim()
+        if body.startsWith("{") {
+            shown = $"{shown}, a problem".toString()
+        } else if !body.isEmpty() {
+            shown = $"{shown}, {body}".toString()
+        }
+    }
+    if tls > 0 {
+        shown = shown.replaceAll($":{tls}/".toString(), ":TLS/")
+    }
+    return Ok(shown)
+}
+
+// A request for `path` of `host` with `headers`, each ending in `\r\n`.
+string get(read string path, read string host, read string headers) {
+    return $"GET {path} HTTP/1.1\r\nhost: {host}\r\n{headers}connection: close\r\n\r\n".toString()
+}
+
+// The port in the log in `file` after `listening on {scheme}://127.0.0.1:`, once it says it; 0 for
+// a log that says the unix socket.
+async Result<int, IoError> portOf(read string file, read string scheme) {
+    var said = $"listening on {scheme}://127.0.0.1:".toString()
+    for _ in 0..1000 {
+        var text = await File.readTextAsync(file)
+        if text is Ok(log) {
+            for line in log.split("\n") {
+                var at = line.indexOf(said) ?? -1
+                if at >= 0 {
+                    var rest = line[at + said.length()..]
+                    var end = rest.indexOf(' ') ?? rest.length()
+                    return Ok(int.parse(rest[..end]) ?? 0)
+                }
+                if line.contains("listening on http+unix:") {
+                    return Ok(0)
+                }
+            }
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// The request written on one line, without `connection: close`.
+string shown(read string request) {
+    var shown = ""
+    for line in request.split("\r\n") {
+        if !line.isEmpty() && !line.startsWith("connection:") {
+            if !shown.isEmpty() {
+                shown.write(" | ")
+            }
+            shown.write(line)
+        }
+    }
+    return shown
+}
+
+async Result<UnixStream, IoError> connectUnix() {
+    for _ in 0..200 {
+        var tried = await UnixStream.connectAsync("front_secure.sock")
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// Asks `requests`, then stops the application, whatever came of them.
+async Result<void, IoError> asking(string file, bool overUnix, bool overTls, List<string> requests, CancellationSource stop) {
+    var done = await askAll(file, overUnix, overTls, requests)
+    stop.cancel()
+    return done
+}
+
+async Result<void, IoError> askAll(read string file, bool overUnix, bool overTls, read List<string> requests) {
+    var port = try await portOf(file, "http")
+    var tls = 0
+    if overTls {
+        tls = try await portOf(file, "https")
+    }
+    for i in 0..requests.length() {
+        var request = read requests[i]
+        var got = ""
+        if overUnix {
+            got = try await answer(try await connectUnix(), request, 0)
+        } else {
+            got = try await answer(try await TcpStream.connectAsync($"127.0.0.1:{port}".toString()), request, tls)
+        }
+        print($"{shown(request)}\n    -> {got}".toString())
+    }
+    return Ok()
+}
+
+// Runs `start` with its log in `file` and `args` on its command line, while `requests` are asked.
+async Result<void, AppError> serve(Func<ref AppHost, async Result<HttpApp<Shop>, AppError>> start, read string file, List<string> args, bool overUnix, bool overTls, List<string> requests) {
+    _ = await File.deleteAsync(file)
+    _ = await Log.toFileAsync(file)
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(file.clone(), overUnix, overTls, requests, stop)
+    var ran = await HttpApp.runAsync(start, "FRONT", args, token)
+    if await client is Error(e) {
+        print($"client: {e}".toString())
+    }
+    Log.toStandardError()
+    _ = await File.deleteAsync(file)
+    return ran
+}
+
+// The error a run ended with.
+string outcome(Result<void, AppError> ran) {
+    if ran is Error(e) {
+        return $"{e}".toString()
+    }
+    return "ran"
+}
+
+PrivateKey keyOf(read string pem) {
+    match PrivateKey.fromPem(pem.replaceAll("TESTING KEY", "PRIVATE KEY")) {
+        Ok(key) => return key
+        Error(e) => panic($"{e}")
+    }
+}
+
+// The certificates and keys of the input, by their names.
+async HashMap<string, string> input() {
+    var pems = HashMap<string, string>()
+    string line = ""
+    string name = ""
+    var pem = ""
+    while await Stdin.readLineAsync(ref line) is Ok(true) {
+        if line.startsWith("== ") {
+            if name.length() > 0 {
+                pems.add(name, pem)
+            }
+            name = line[3..].clone()
+            pem = ""
+            continue
+        }
+        pem.write(line)
+        pem.write("\n")
+    }
+    pems.add(name, pem)
+    return pems
+}
+
+async Result<void, AppError> main() {
+    print("-- HSTS, HTTPS, the headers of security, the networks")
+    var proxied = "x-forwarded-proto: https\r\n"
+    try await serve(secure, "secure.log", List<string>(), false, true, List<string> {
+        get("/shop/who", "shop.example", ""),
+        get("/shop/who?x=1&y=%41", "shop.example:8080", ""),
+        get("/shop/a%20b/who?q", "shop.example", ""),
+        get("/SHOP/who", "shop.example", "x-forwarded-prefix: /api\r\n"),
+        get("/elsewhere", "shop.example", ""),
+        get("/", "[::1]:8080", ""),
+        "GET http://shop.example HTTP/1.1\r\nhost: shop.example\r\nconnection: close\r\n\r\n",
+        "POST /shop/who HTTP/1.1\r\nhost: shop.example\r\ncontent-length: 2\r\nconnection: close\r\n\r\nhi",
+        "GET /shop/who HTTP/1.0\r\n\r\n",
+        get("/shop/who", "shop.example", "x-forwarded-proto: http\r\n"),
+        get("/shop/who", "shop.example", proxied),
+        get("/shop/who", "localhost:8080", proxied),
+        get("/shop/who", "127.0.0.1", proxied),
+        get("/shop/who", "[::1]", proxied),
+        get("/shop/who", "LocalHost", proxied),
+        get("/shop/who", "shop.example", "x-forwarded-for: 203.0.113.5\r\nx-forwarded-proto: https\r\n"),
+        get("/shop/page", "shop.example", proxied),
+        get("/shop/open", "shop.example", "x-forwarded-for: 203.0.113.5\r\nx-forwarded-proto: https\r\n"),
+        get("/shop/admin/who", "shop.example", proxied),
+        get("/shop/admin/who", "shop.example", "x-forwarded-for: 10.1.2.3\r\nx-forwarded-proto: https\r\n"),
+        get("/shop/admin/who", "shop.example", "x-forwarded-for: [2001:db8::7]\r\nx-forwarded-proto: https\r\n"),
+        get("/shop/admin/who", "shop.example", "x-forwarded-for: 192.0.2.1\r\nx-forwarded-proto: https\r\n"),
+        get("/shop/admin/near", "shop.example", "x-forwarded-for: 192.0.2.1\r\nx-forwarded-proto: https\r\n"),
+        get("/shop/admin/near", "shop.example", "x-forwarded-for: 10.1.2.3\r\nx-forwarded-proto: https\r\n"),
+        get("/shop/admin/near", "shop.example", "x-forwarded-for: 203.0.113.5\r\nx-forwarded-proto: https\r\n"),
+        get("/shop/nothing", "shop.example", "x-forwarded-for: 203.0.113.5\r\nx-forwarded-proto: https\r\n"),
+        get("/shop/nothing", "shop.example", proxied)
+    })
+
+    print("-- the port of the settings, and of the options over it")
+    try await serve(settled, "settled.log", List<string> { "--server.httpsPort=443" }, false, false, List<string> {
+        get("/who?a=b", "shop.example:80", ""),
+        get("/who", "[2001:db8::1]:80", "")
+    })
+    try await serve(named, "named.log", List<string> { "--server.httpsPort=443" }, false, false, List<string> {
+        get("/who", "shop.example", ""),
+        get("/who", "shop.example", "x-forwarded-proto: https\r\n")
+    })
+
+    print("-- a unix socket")
+    _ = await File.deleteAsync("front_secure.sock")
+    try await serve(unix, "unix.log", List<string> { "--server.allowNetworks=203.0.113.0/24; 2001:db8::/32" }, true, false, List<string> {
+        get("/who", "shop.example", "x-forwarded-for: 203.0.113.7\r\nx-forwarded-proto: https\r\n"),
+        get("/who", "shop.example", "x-forwarded-for: 203.0.113.7, 2001:db8::9\r\n"),
+        get("/who", "shop.example", "x-forwarded-for: 198.51.100.1, 203.0.113.7\r\n"),
+        get("/who", "shop.example", "x-forwarded-for: 198.51.100.1\r\n"),
+        get("/who", "shop.example", "")
+    })
+    _ = await File.deleteAsync("front_secure.sock")
+
+    print("-- what ends the run before it serves")
+    print($"wrong: {outcome(await HttpApp.runAsync(wrong, "FRONT"))}".toString())
+    print($"no port: {outcome(await HttpApp.runAsync(portless, "FRONT"))}".toString())
+    print($"two listeners of HTTPS: {outcome(await HttpApp.runAsync(twoSecure, "FRONT"))}".toString())
+    print($"a network of a route that does not read: {outcome(await HttpApp.runAsync(badRoute, "FRONT"))}".toString())
+    print($"settings that do not read: {outcome(await HttpApp.runAsync(settled, "FRONT", List<string> { "--server.httpsPort=70000", "--server.denyNetworks=10.0.0.0/8;10.0.0.1/8" }))}".toString())
+    return Ok()
+}

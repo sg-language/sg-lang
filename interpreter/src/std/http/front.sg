@@ -1,9 +1,12 @@
 // The links of `std` in front of a program's (part 8, slice 1): the headers a proxy forwards, the
-// hosts the program serves, and the part of the path taken off in front. Each is added by a method
-// of `HttpApp` (choice 3807), `app.useForwardedHeaders()`, `app.useHostFiltering()` and
-// `app.usePathBase("/shop")`, which puts it in its place before the endpoint is found; a link of
-// `std` added out of its place, or twice, is an error of the start (choice 3106). They run before
-// every link of `use`, and cost a request they do not touch a call and a test.
+// hosts the program serves, and the part of the path taken off in front, before the endpoint is
+// found; HSTS, HTTPS, the headers of security and the networks taken, once it is. Each is added by
+// a method of `HttpApp` (choice 3807), `app.useForwardedHeaders()`, `app.useHostFiltering()`,
+// `app.usePathBase("/shop")`, `app.useHsts()`, `app.useHttpsRedirection()`,
+// `app.useSecurityHeaders()` and `app.useNetworkFiltering()`, which puts it in its place; a link of
+// `std` added out of its place, or twice, is an error of the start (choice 3106). Those before the
+// endpoint is found run before every link of `use`, and each costs a request it does not touch a
+// call and a test.
 
 // What the link of forwarded headers takes, and from whom (choice 3810), as ASP.NET Core's
 // `ForwardedHeadersOptions`:
@@ -18,8 +21,10 @@
 public struct ForwardedHeaders {
     // The proxies whose headers are taken, each an address or a network as `IpNetwork.parse` reads
     // it (`10.0.0.5`, `10.0.0.0/8`, `::1`); empty for those of the settings' `server.proxies`. A
-    // link that names none is an error of the start: the headers of anyone else would let a client
-    // say it is anyone, so even a proxy on `localhost` is named.
+    // link that names none is an error of the start when the program listens for TCP: the headers
+    // of anyone else would let a client say it is anyone, so even a proxy on `localhost` is named.
+    // The peer of a unix socket is a proxy without being named (choice 3811), as ASP.NET Core takes
+    // a connection with no address: what may reach the socket the rights of its file say.
     public List<string> proxies = List<string>()
     // How many proxies a request passes whose headers are taken, from the last, the one that reached
     // the server, as ASP.NET Core's `ForwardLimit`: past the first, each is taken only when the
@@ -50,14 +55,76 @@ public struct HostFiltering {
     public bool allowEmpty = true
 }
 
+// What the link of HSTS says to a client over HTTPS (proposal 5, choice 3800), as ASP.NET Core's
+// `HstsOptions`: that it comes back over HTTPS alone, for `maxAge`.
+//
+//     app.useHsts(Hsts { includeSubDomains = true })
+//
+// It is never said for `localhost`, `127.0.0.1` and `[::1]`, so that a developer's browser is not
+// bound to HTTPS for every program it reaches there, nor over HTTP, where a browser does not take
+// it.
+public struct Hsts {
+    // How long the browser comes back over HTTPS alone, from the last answer that said it, in
+    // whole seconds; `null` for a year. Not negative; 0 has it forget what an answer said before.
+    public Duration? maxAge = null
+    // `includeSubDomains`: every name under the host too, which binds names other than the
+    // program's, so it is said only when the program asks.
+    public bool includeSubDomains = false
+    // `preload`: the host asks to be on the list browsers are built with, from which it is not
+    // taken off soon; the list takes it with `includeSubDomains` and a year at least.
+    public bool preload = false
+}
+
+// Where the link of HTTPS sends a request over HTTP (proposal 5), as ASP.NET Core's
+// `HttpsRedirectionOptions`.
+public struct HttpsRedirection {
+    // The port of HTTPS the client is sent to, 443 behind a proxy; `null` for the settings'
+    // `server.httpsPort`, else the port of the one listener of HTTPS. With none of them the run
+    // ends before it serves (choice 3809). From 1 to 65535.
+    public int? httpsPort = null
+}
+
+// The headers of security the link of them writes on every answer (proposal 6), each the value
+// written, or empty to write none. An answer that sets one of them itself writes over the link's:
+// a page that writes its own `content-security-policy` has it whole.
+public struct SecurityHeaders {
+    // `x-content-type-options`: a browser takes the type of the answer as it is written.
+    public string contentTypeOptions = "nosniff"
+    // `x-frame-options`: no page of another site shows this one in a frame.
+    public string frameOptions = "DENY"
+    // `referrer-policy`: a link to another site is told the origin alone, and over HTTPS alone.
+    public string referrerPolicy = "strict-origin-when-cross-origin"
+    // `cross-origin-opener-policy`: a page of another site that opened this one does not reach it.
+    public string crossOriginOpenerPolicy = "same-origin"
+    // `content-security-policy`: the newer form of `frameOptions`; a program that writes a whole
+    // policy writes it here, or in the answers it is for.
+    public string contentSecurityPolicy = "frame-ancestors 'none'"
+}
+
+// The networks the link of networks takes requests from (proposal 4, choice 3801), those of every
+// route that names none of its own in `Route`, and of a request no route takes.
+public struct NetworkFiltering {
+    // The networks whose clients are taken, each an address or a network as `IpNetwork.parse`
+    // reads it; a client of none of them is answered 403. Empty for the settings'
+    // `server.allowNetworks`; with none there either, every client is taken.
+    public List<string> allowNetworks = List<string>()
+    // The networks whose clients are refused, 403, even when `allowNetworks` takes them; empty for
+    // the settings' `server.denyNetworks`.
+    public List<string> denyNetworks = List<string>()
+}
+
 // The places of the links of `std` (choice 3106), in the order they run; `HttpApp` refuses a link
 // added before one of a place after its own.
 const nint HttpPlaceForwarded = 0
 const nint HttpPlaceHost = 1
 const nint HttpPlacePathBase = 2
+const nint HttpPlaceHsts = 3
+const nint HttpPlaceHttps = 4
+const nint HttpPlaceSecurityHeaders = 5
+const nint HttpPlaceNetworks = 6
 
 // The order of the links of `std`, as a link out of its place is told it.
-const string HttpStdOrder = "`useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; the program's own links run where `start` adds them"
+const string HttpStdOrder = "`useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders` and `useNetworkFiltering`, in that order; the program's own links run where `start` adds them"
 
 // ---- forwarded headers
 
@@ -83,9 +150,6 @@ struct HttpForwardedLink : IMiddleware {
                 Error(_) => mistakes.add($"`app.useForwardedHeaders()`: the proxy `{text}` is not an address or a network, `10.0.0.5` or `10.0.0.0/8`".toString())
             }
         }
-        if named.isEmpty() {
-            mistakes.add("`app.useForwardedHeaders()` names no proxy: the headers of anyone else would let a client say it is anyone, so the proxies are named, in the settings' `server.proxies` (\"10.0.0.0/8;192.168.1.5\") or in `ForwardedHeaders { proxies = ... }`")
-        }
         if options.limit < 1 {
             mistakes.add($"`app.useForwardedHeaders()`: `limit` is {options.limit}, and a request passes 1 proxy at least".toString())
         }
@@ -97,14 +161,18 @@ struct HttpForwardedLink : IMiddleware {
 
     public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
         var socket = ctx.connection.remoteAt
-        if socket is not null && this.trusts(socket) {
+        if socket is not null ? this.trusts(socket) : ctx.connection.unix {
             this.forward(ref ctx, socket)
         }
         return await next.runAsync(ref ctx)
     }
 
-    // Whether `address` is one of the proxies.
-    bool trusts(read this, SocketAddress address) {
+    // Whether `address` is one of the proxies; `null`, the peer of a unix socket, is one only as
+    // the last proxy, which `invokeAsync` takes.
+    bool trusts(read this, SocketAddress? address) {
+        if address is null {
+            return false
+        }
         for network in read this.proxies {
             if network.contains(address) {
                 return true
@@ -117,7 +185,7 @@ struct HttpForwardedLink : IMiddleware {
     // each set of values, of one proxy, is taken when every value of it reads and the address it
     // came from is a proxy; the first that is not ends the taking, and what was taken before it is
     // kept.
-    void forward(read this, ref HttpContext ctx, SocketAddress socket) {
+    void forward(read this, ref HttpContext ctx, SocketAddress? socket) {
         var sets = this.standard ? httpForwardedStandard(ctx.request) : httpForwardedSets(ctx.request, this.host, this.prefix)
         var remote = socket
         SocketAddress? client = null
@@ -577,4 +645,202 @@ struct HttpPathBaseLink : IMiddleware {
         }
         return await next.runAsync(ref ctx)
     }
+}
+
+// ---- HSTS, HTTPS and the headers of security
+
+// The link of HSTS, as `Hsts` says: the header is set before the rest runs, so that an answer the
+// rest writes says it, and one of an error among them.
+struct HttpHstsLink : IMiddleware {
+    // The value of `strict-transport-security`.
+    string value
+
+    // The link `options` says; what is wrong with them is added to `mistakes`.
+    HttpHstsLink made(read Hsts options, ref List<string> mistakes) {
+        long seconds = 31536000
+        var age = options.maxAge
+        if age is not null {
+            seconds = age.seconds()
+            if age.nanoseconds() < 0 {
+                mistakes.add($"`app.useHsts()`: `maxAge` is {age}, and the time a browser keeps it is not negative".toString())
+                seconds = 0
+            }
+        }
+        var value = $"max-age={seconds}".toString()
+        if options.includeSubDomains {
+            value.write("; includeSubDomains")
+        }
+        if options.preload {
+            value.write("; preload")
+        }
+        return HttpHstsLink { value = value }
+    }
+
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        if ctx.request.scheme() == "https" && !httpHstsExcluded(httpRouteHostOf(ctx.request.reading.host())) {
+            _ = ctx.response.headers.set("strict-transport-security", this.value)
+        }
+        return await next.runAsync(ref ctx)
+    }
+}
+
+// Whether HSTS is never said for `host`, without its port: `localhost`, `127.0.0.1` and `[::1]`,
+// as ASP.NET Core's `ExcludedHosts`.
+bool httpHstsExcluded(read byte[] host) {
+    return httpSameName(host, "localhost".asBytes()) || httpSameName(host, "127.0.0.1".asBytes()) || httpSameName(host, "[::1]".asBytes())
+}
+
+// The port the link of HTTPS sends to, shared with the application, which sets it once the
+// listeners are bound: the port of a listener of port 0 is the system's.
+struct HttpsPortCell {
+    atomic int port
+}
+
+// The link of HTTPS (proposal 5, choices 3800 and 3809), as ASP.NET Core's `HttpsRedirection`: a
+// request over HTTP is sent to the same host over HTTPS, with 308, so that its method and its body
+// are kept, its path base, path and query as the client wrote them. A request with no host, as
+// HTTP/1.0 may send one, has nowhere to be sent: 400. The scheme is the connection's, or a proxy's
+// once the forwarded headers have taken it.
+struct HttpsRedirectLink : IMiddleware {
+    shared HttpsPortCell cell
+
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        if ctx.request.scheme() == "https" {
+            return await next.runAsync(ref ctx)
+        }
+        var host = httpRouteHostOf(ctx.request.reading.host())
+        if host.isEmpty() {
+            return Error(HttpError.status(400))
+        }
+        var target = List<byte>()
+        target.addAll("https://".asBytes())
+        target.addAll(host)
+        var port = this.cell.port.load()
+        if port != 443 {
+            target.addAll($":{port}".toString().asBytes())
+        }
+        var based = read ctx.request.based
+        if based is not null {
+            httpLinkEscape(ref target, based.asBytes(), true)
+        }
+        var block = read ctx.request.reading.block
+        if ctx.request.pathStart == ctx.request.pathEnd {
+            target.add('/')
+        } else {
+            target.addAll(block[ctx.request.pathStart..ctx.request.pathEnd])
+        }
+        if ctx.request.queryStart > ctx.request.pathEnd {
+            target.add('?')
+            target.addAll(block[ctx.request.queryStart..ctx.request.queryEnd])
+        }
+        if ctx.response.headers.set("location", httpText(target[..])) is Error(_) {
+            return Error(HttpError.status(400))
+        }
+        ctx.response.redirected = 308
+        return Ok()
+    }
+}
+
+// The link of the headers of security (proposal 6), as `SecurityHeaders` says: each is set before
+// the rest runs, as helmet sets them for Node, so that an answer that sets one itself writes over
+// it.
+struct HttpSecurityHeadersLink : IMiddleware {
+    // The names and the values of the headers, those left empty out.
+    List<string> names
+    List<string> values
+
+    // The link `options` says; a value that is not one of a header is added to `mistakes`.
+    HttpSecurityHeadersLink made(read SecurityHeaders options, ref List<string> mistakes) {
+        var link = HttpSecurityHeadersLink { names = List<string>(), values = List<string>() }
+        link.add("contentTypeOptions", "x-content-type-options", options.contentTypeOptions, ref mistakes)
+        link.add("frameOptions", "x-frame-options", options.frameOptions, ref mistakes)
+        link.add("referrerPolicy", "referrer-policy", options.referrerPolicy, ref mistakes)
+        link.add("crossOriginOpenerPolicy", "cross-origin-opener-policy", options.crossOriginOpenerPolicy, ref mistakes)
+        link.add("contentSecurityPolicy", "content-security-policy", options.contentSecurityPolicy, ref mistakes)
+        return link
+    }
+
+    void add(ref this, read string field, read string name, read string value, ref List<string> mistakes) {
+        if value.isEmpty() {
+            return
+        }
+        if headerValue(value) is Error(_) {
+            mistakes.add($"`app.useSecurityHeaders()`: `{field}` is not the value of a header, which has no line break and no other byte of control".toString())
+            return
+        }
+        this.names.add(name.clone())
+        this.values.add(value.trim().clone())
+    }
+
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        for i in 0..this.names.length() {
+            _ = ctx.response.headers.set(this.names[i], this.values[i])
+        }
+        return await next.runAsync(ref ctx)
+    }
+}
+
+// ---- the networks
+
+// The link of networks (proposal 4, choice 3801), once the endpoint is found: the client, as the
+// forwarded headers left it, is taken by the lists of the route's `Route`, each in place of the
+// server's, or the server's for a request no route takes; one in a network refused, or in none of
+// those taken when some are named, is answered 403. A client with no address, of a unix socket no
+// proxy named one for, is in no network.
+struct HttpNetworksLink : IMiddleware {
+    List<IpNetwork> allowed
+    List<IpNetwork> denied
+
+    // The link of `options`, the settings' networks for a list it leaves empty; what is wrong with
+    // them is added to `mistakes`.
+    HttpNetworksLink made(read NetworkFiltering options, read List<string> allowSettings, read List<string> denySettings, ref List<string> mistakes) {
+        var link = HttpNetworksLink { allowed = List<IpNetwork>(), denied = List<IpNetwork>() }
+        httpNetworksRead("allowNetworks", options.allowNetworks.isEmpty() ? read allowSettings : read options.allowNetworks, ref link.allowed, ref mistakes)
+        httpNetworksRead("denyNetworks", options.denyNetworks.isEmpty() ? read denySettings : read options.denyNetworks, ref link.denied, ref mistakes)
+        return link
+    }
+
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        var client = ctx.connection.remote()
+        var allowed = read this.allowed
+        var denied = read this.denied
+        var endpoint = read ctx.endpoint
+        if endpoint is not null {
+            var own = read endpoint.allowed
+            if own is not null {
+                allowed = own
+            }
+            var refused = read endpoint.denied
+            if refused is not null {
+                denied = refused
+            }
+        }
+        if httpNetworksHold(denied, client) || (!allowed.isEmpty() && !httpNetworksHold(allowed, client)) {
+            return Error(HttpError.status(403))
+        }
+        return await next.runAsync(ref ctx)
+    }
+}
+
+// Reads the networks of `texts` into `networks`; one that does not read is added to `mistakes`.
+void httpNetworksRead(read string field, read List<string> texts, ref List<IpNetwork> networks, ref List<string> mistakes) {
+    for text in read texts {
+        match IpNetwork.parse(text.trim()) {
+            Ok(network) => networks.add(network)
+            Error(_) => mistakes.add($"`app.useNetworkFiltering()`: `{field}` holds `{text}`, which is not an address or a network, `10.0.0.5` or `10.0.0.0/8`".toString())
+        }
+    }
+}
+
+// Whether `client` is in one of `networks`; a client with no address is in none.
+bool httpNetworksHold(read List<IpNetwork> networks, SocketAddress? client) {
+    if client is null {
+        return false
+    }
+    for network in read networks {
+        if network.contains(client) {
+            return true
+        }
+    }
+    return false
 }

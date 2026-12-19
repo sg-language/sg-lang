@@ -12,7 +12,7 @@ the order checked at the start (proposal 1, choice 3106), authorization open unt
 route in the log of requests, not its path (proposal 20, choice 3145). It sets out the links of the pipeline that
 `std` gives, written on the contracts of [the framework](http-framework.md) (part 6) and of
 [routing](http-routing.md) (part 7). The answers of errors are part 6's own; TLS is part 12, compression beyond gzip
-and deflate part 16, the log's format part 17. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 22 to 25 on 16 December 2026 and changed the places of proposal 1 (choices 3586 and 3588 to 3592, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The links in front were built on 19 December 2026 ([choices 3807 to 3810](../../decisions/2026-12-19.md#the-links-in-front)): each link of `std` added by a method of its own (3807), the path base in the first slice (3808), no port for HTTPS an error at the start (3809), and the forwarded headers a proxy writes taken alone (3810).*
+and deflate part 16, the log's format part 17. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 22 to 25 on 16 December 2026 and changed the places of proposal 1 (choices 3586 and 3588 to 3592, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The links in front were built on 19 December 2026 ([choices 3807 to 3810](../../decisions/2026-12-19.md#the-links-in-front)): each link of `std` added by a method of its own (3807), the path base in the first slice (3808), no port for HTTPS an error at the start (3809), and the forwarded headers a proxy writes taken alone (3810). HTTPS and the networks were built the same day ([choice 3811](../../decisions/2026-12-19.md#https-and-the-networks)): HSTS, the redirect to HTTPS, the headers of security and the networks taken, and the peer of a unix socket a proxy without a name (3811).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The order](#the-order) · [In front](#in-front) · [Files](#files) ·
@@ -97,33 +97,39 @@ which needs no token.
    proposal 6](http-framework.md#the-context-of-a-request)) when the connection comes from an address or a network
    listed in `ForwardedHeaders.proxies` or the settings' `server.proxies`; from anyone else they are passed over,
    since a header that anyone sends would let a client say it is anyone, and a link that names no proxy is an
-   error at the start. `X-Forwarded-Host` and `X-Forwarded-Prefix` are taken only when the program says its proxy
+   error at the start when the program listens for TCP. The peer of a unix socket is a proxy without being named
+   ([choice 3811](../../decisions/2026-12-19.md#https-and-the-networks)), as ASP.NET Core takes a connection with no
+   address: who may reach the socket the rights of its file say. `X-Forwarded-Host` and `X-Forwarded-Prefix` are taken only when the program says its proxy
    writes them, and RFC 7239's `Forwarded` only in place of `X-Forwarded-*`: a proxy writes over the headers it sets
    and passes the others on as the client sent them. One hop by default, the last, as ASP.NET Core's
    `ForwardLimit`; the proxy is kept beside, `ctx.connection.proxy()`, and the headers as they came. It runs before
    the endpoint is found, so that the host and the scheme it sets are those the routes see. A balancer of TCP uses
    the PROXY protocol of [part 5](http-server.md#middleware-of-a-connection) instead.
 
-4. **The host is one of the program's, and the client of a network it takes.** *The host built on 19 December
-   2026 (`app.useHostFiltering()`).* With `server.hosts` set
+4. **The host is one of the program's, and the client of a network it takes.** *Built on 19 December 2026
+   (`app.useHostFiltering()`, `app.useNetworkFiltering()`).* With `server.hosts` set
    (`shop.example`, `*.shop.example`), a request for another host is answered 400 before anything else runs, so
    that a name pointed at the server by someone else (DNS rebinding) reaches nothing; without it, every host is
    taken, and in production the log says so at the start. A list of networks taken or refused
    (`server.allowNetworks`, `server.denyNetworks`), looked at once the forwarded headers have set the client's
    address, answers 403 to the rest: a group of routes for administration reached from an office alone names its
    own in its `Route`, over the server's. *Choice 3801:* one link, after the endpoint is found, so that a group's
-   lists can be read; a request no route takes is looked at by the server's.
+   lists can be read; a request no route takes is looked at by the server's. Each list of a route is in place of
+   the server's, an empty one restricts nothing, a client refused is refused even when a list takes it, and a
+   route that names networks with no link of them is an error at the start.
 
-5. **HTTPS, and HSTS,** in the first slice ([choice 3800](../../decisions/2026-12-19.md#the-middleware-gone-over)). A request over HTTP is sent to HTTPS with 308, its path and query kept, at the port of `httpsPort`, else of the one listener of HTTPS, and with neither the program does not start ([choice 3809](../../decisions/2026-12-19.md#the-links-in-front)); an answer
+5. **HTTPS, and HSTS,** in the first slice ([choice 3800](../../decisions/2026-12-19.md#the-middleware-gone-over)). *Built on 19 December 2026 (`app.useHsts()`, `app.useHttpsRedirection()`).* A request over HTTP is sent to HTTPS with 308, its path and query kept, at the port of `httpsPort`, else of the one listener of HTTPS, and with neither the program does not start ([choice 3809](../../decisions/2026-12-19.md#the-links-in-front)); an answer
    over HTTPS says `strict-transport-security: max-age=31536000`, a year, never on `localhost`; `includeSubDomains`
    and `preload` when the program asks, since they bind other names than the program's. The scheme is the
-   connection's ([part 12](tls.md)), or a proxy's through the forwarded headers.
+   connection's ([part 12](tls.md)), or a proxy's through the forwarded headers. The port is
+   `HttpsRedirection.httpsPort`, else the settings' `server.httpsPort`, as ASP.NET Core's `https_port`.
 
-6. **Headers of security on every answer:** `x-content-type-options: nosniff`, `referrer-policy:
+6. **Headers of security on every answer** (*built on 19 December 2026, `app.useSecurityHeaders()`*): `x-content-type-options: nosniff`, `referrer-policy:
    strict-origin-when-cross-origin`, `cross-origin-opener-policy: same-origin`, `x-frame-options: DENY` and its
    newer form in a `content-security-policy: frame-ancestors 'none'`; each set otherwise or left out by the
    program, a whole `content-security-policy` when it writes one. ASP.NET Core sets none of them by itself;
-   helmet does for Node.
+   helmet does for Node, and as helmet they are set before the rest runs, so an answer that sets one writes over
+   it.
 
 ## Files
 
@@ -385,8 +391,9 @@ take up before the preview. That a link allocates nothing on a request it does n
 
 1. **The order and the front:** the places of the links and their check, `useDefaults`, forwarded headers, the
    host and the networks, the path base (choice 3808), HTTPS and HSTS (choice 3800), the headers of security, the
-   log of requests, health. *The places and their check, the forwarded headers, the host and the path base built
-   on 19 December 2026; the rest next.*
+   log of requests, health. *The places and their check, the forwarded headers, the host, the path base, the
+   networks, HTTPS and HSTS and the headers of security built on 19 December 2026; the log of requests, health
+   and `useDefaults` next.*
 2. **Files.**
 3. **Cross-origin:** CORS, and the protection against requests from other sites.
 4. **Limits:** limits on rate, timeouts, compressed bodies.

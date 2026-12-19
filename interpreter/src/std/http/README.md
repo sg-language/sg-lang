@@ -33,8 +33,13 @@ The types are seen from every file of a program, with no `require` line and no `
   `app.useHostFiltering()` and `app.usePathBase(base)` of `app.sg` add before routing, each in its place: the
   client, scheme, host and prefix a proxy named, set in the request, the reading and the connection of
   `server.sg`; the hosts a request may be for; the base taken off the front of the path by `takeBase` of
-  `server.sg`. `ForwardedHeaders` and `HostFiltering` are their options, and `HttpStdOrder` the order a link out
-  of its place is told.
+  `server.sg`. Then the links once the endpoint is found (choice 3811), which `app.useHsts()`,
+  `app.useHttpsRedirection()`, `app.useSecurityHeaders()` and `app.useNetworkFiltering()` add after the links of
+  `use` before them: HSTS over HTTPS, the redirect of HTTP to the port `HttpsPortCell` holds (set by `runAsync`
+  once the listeners are bound), the headers of security, and the networks of the route's `Endpoint` (read by
+  `routing.sg` as the route is added) over the server's. `ForwardedHeaders`, `HostFiltering`, `Hsts`,
+  `HttpsRedirection`, `SecurityHeaders` and `NetworkFiltering` are their options, and `HttpStdOrder` the order a
+  link out of its place is told.
 - `routing.sg`: the routes of `HttpApp` (choices 3726 to 3729): `Routes<S>`, `app.routes`, each a method, a template
   and what answers it, an `IHttpRouted` of `endpoints.sg`, made into a tree of segments as `add` adds them, with the ties and the templates that do not
   read kept for `runAsync` to name; a request's route found once, where the links of `useBeforeRouting` end, and

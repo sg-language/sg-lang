@@ -252,18 +252,31 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     nint beforeRouting
     // Whether `useBeforeRouting` came after `use`, which the start refuses (choice 3663).
     bool misordered
-    // The links of `std` added (choice 3106), by the name of their method, and the place of the
-    // last, -1 before the first.
+    // The links of `std` added (choice 3106), by the name of their method, and the furthest place
+    // among them, -1 before the first, with the name of the link in it.
     List<string> placed
     nint place
+    string furthest = ""
     // What the links of `std` were given that is wrong, and links out of their place: errors of the
     // start, which `runAsync` gives back before it listens.
     List<string> mistakes
-    // The settings' `server.proxies` and `server.hosts`, each item apart.
+    // The settings' `server.proxies`, `server.hosts`, `server.allowNetworks` and
+    // `server.denyNetworks`, each item apart, and `server.httpsPort`.
     List<string> proxies
     List<string> hosts
+    List<string> allowNetworks
+    List<string> denyNetworks
+    int? httpsPort
     // Whether the link of hosts takes every host, which in production the log says at the start.
     bool everyHost
+    // Whether the link of forwarded headers names no proxy, which the start refuses when the
+    // program listens for TCP (choice 3811).
+    bool forwardedNone
+    // The port the link of HTTPS sends to, once it is added; 0 in it until the listeners are bound,
+    // when its options and the settings name none (choice 3809).
+    shared HttpsPortCell? httpsCell = null
+    // Whether the link of networks is added, which a route that names networks needs.
+    bool networks
     // What changes every problem before it is written, in the order given.
     List<IProblemShaper*> shapers
     // The links of the routes (choice 3776), made once `runAsync` has them all; `null` before.
@@ -277,7 +290,7 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         var routes = Routes<S> { state = share state }
         return HttpApp<S> {
             state = state, routes = routes, environment = host.environment.clone(), clock = host.clock.clone(), server = settings.options(), listens = List<HttpAppListen>(), urls = settings.addresses(), endpoint = new HttpNotFound {},
-            links = List<IMiddleware*>(), beforeRouting = 0, misordered = false, placed = List<string>(), place = -1, mistakes = List<string>(), proxies = httpItems(settings.proxies), hosts = httpItems(settings.hosts), everyHost = false, shapers = List<IProblemShaper*>()
+            links = List<IMiddleware*>(), beforeRouting = 0, misordered = false, placed = List<string>(), place = -1, mistakes = List<string>(), proxies = httpItems(settings.proxies), hosts = httpItems(settings.hosts), allowNetworks = httpItems(settings.allowNetworks), denyNetworks = httpItems(settings.denyNetworks), httpsPort = settings.httpsPort, everyHost = false, forwardedNone = false, networks = false, shapers = List<IProblemShaper*>()
         }
     }
 
@@ -317,10 +330,13 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     // a connection of a proxy `options` names, or the settings' `server.proxies` when it names
     // none, `ctx.connection.remote()` is the client of `X-Forwarded-For`, `ctx.request.scheme()`
     // the scheme of `X-Forwarded-Proto`, and the host and the prefix when `options` takes them; from
-    // anyone else they are passed over.
+    // anyone else they are passed over. The peer of a unix socket is a proxy without being named
+    // (choice 3811); a link that names none is an error of the start when the program listens for
+    // TCP.
     public void useForwardedHeaders(ref this, ForwardedHeaders options = ForwardedHeaders {}) {
         this.placing("useForwardedHeaders", HttpPlaceForwarded, true)
         var link = HttpForwardedLink.made(options, this.proxies, ref this.mistakes)
+        this.forwardedNone = options.proxies.isEmpty() && this.proxies.isEmpty()
         this.addBeforeRouting(new link)
     }
 
@@ -348,6 +364,54 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         this.addBeforeRouting(new HttpPathBaseLink { base = base.clone() })
     }
 
+    // Adds the link of HSTS (part 8, proposal 5), the first once the endpoint is found, as ASP.NET
+    // Core's `UseHsts`: an answer over HTTPS says `strict-transport-security`, for `options.maxAge`,
+    // a year, never for `localhost`, `127.0.0.1` and `[::1]`.
+    public void useHsts(ref this, Hsts options = Hsts {}) {
+        this.placing("useHsts", HttpPlaceHsts, false)
+        var link = HttpHstsLink.made(options, ref this.mistakes)
+        this.links.add(new link)
+    }
+
+    // Adds the link of HTTPS (part 8, proposal 5), after HSTS, as ASP.NET Core's
+    // `UseHttpsRedirection`: a request over HTTP is sent to HTTPS with 308, its path and query
+    // kept, at the port of `options.httpsPort`, else of the settings' `server.httpsPort`, else of
+    // the one listener of HTTPS; with none of them the run ends before it serves (choice 3809).
+    public void useHttpsRedirection(ref this, HttpsRedirection options = HttpsRedirection {}) {
+        this.placing("useHttpsRedirection", HttpPlaceHttps, false)
+        var port = options.httpsPort ?? this.httpsPort ?? 0
+        if options.httpsPort is not null && (port < 1 || port > 65535) {
+            this.mistakes.add($"`app.useHttpsRedirection()`: `httpsPort` is {port}, and a port is from 1 to 65535".toString())
+            // Named, if wrongly: the start does not ask for one besides.
+            port = 443
+        }
+        var cell = new shared HttpsPortCell { port = atomic port }
+        this.httpsCell = share cell
+        this.links.add(new HttpsRedirectLink { cell = cell })
+    }
+
+    // Adds the link of the headers of security (part 8, proposal 6), after HTTPS: each header
+    // `options` writes is set on every answer before the rest runs, so that an answer that sets
+    // it itself writes over it.
+    public void useSecurityHeaders(ref this, SecurityHeaders options = SecurityHeaders {}) {
+        this.placing("useSecurityHeaders", HttpPlaceSecurityHeaders, false)
+        var link = HttpSecurityHeadersLink.made(options, ref this.mistakes)
+        this.links.add(new link)
+    }
+
+    // Adds the link of networks (part 8, proposal 4, choice 3801), after the headers of security:
+    // a client in a network refused, or in none of those taken when some are named, is answered
+    // 403. The lists are the route's `Route.allowNetworks` and `Route.denyNetworks`, each in place
+    // of `options`', else of the settings' `server.allowNetworks` and `server.denyNetworks`; a
+    // request no route takes is looked at by those. A route that names networks without the link
+    // is an error of the start.
+    public void useNetworkFiltering(ref this, NetworkFiltering options = NetworkFiltering {}) {
+        this.placing("useNetworkFiltering", HttpPlaceNetworks, false)
+        var link = HttpNetworksLink.made(options, this.allowNetworks, this.denyNetworks, ref this.mistakes)
+        this.networks = true
+        this.links.add(new link)
+    }
+
     // Puts a link of `std` in its place (choice 3106): one added twice, after a link of a later
     // place, or before routing after a link of `use`, is a mistake of the start, which names the
     // two and writes the order.
@@ -359,14 +423,14 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
             }
         }
         if place < this.place {
-            var last = read this.placed[this.placed.length() - 1]
-            this.mistakes.add($"`app.{name}()` was called after `app.{last}()`, whose link runs after its own: `start` adds the links of `std` in the order they run, {HttpStdOrder}".toString())
+            this.mistakes.add($"`app.{name}()` was called after `app.{this.furthest}()`, whose link runs after its own: `start` adds the links of `std` in the order they run, {HttpStdOrder}".toString())
         } else if beforeRouting && this.links.length() > this.beforeRouting {
             this.mistakes.add($"`app.{name}()` was called after `app.use(...)`: its link runs before the endpoint is found, so before every link of `use`, and `start` adds it first; the links of `std` run in this order, {HttpStdOrder}".toString())
         }
         this.placed.add(name.clone())
         if place > this.place {
             this.place = place
+            this.furthest = name.clone()
         }
     }
 
@@ -433,6 +497,29 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         if app.misordered {
             return Error(AppError.Text("`useBeforeRouting` was called after `use`: a link before routing runs before every link of `use`, so `start` adds them in that order, `app.useBeforeRouting(...)` for each and then `app.use(...)` for each"))
         }
+        // The listeners for TCP, and those of HTTPS among them: with none asked for, those of the
+        // settings' `server.urls`, of HTTP.
+        var overTcp = app.listens.isEmpty()
+        var secure = 0
+        for at in read app.listens {
+            if !at.unix {
+                overTcp = true
+                if at.options.tls is not null {
+                    secure += 1
+                }
+            }
+        }
+        if app.forwardedNone && overTcp {
+            app.mistakes.add("`app.useForwardedHeaders()` names no proxy: the headers of anyone else would let a client say it is anyone, so the proxies are named, in the settings' `server.proxies` (\"10.0.0.0/8;192.168.1.5\") or in `ForwardedHeaders { proxies = ... }`; the peer of a unix socket alone is a proxy without being named")
+        }
+        var cell = read app.httpsCell
+        if cell is not null && cell.port.load() == 0 && secure != 1 {
+            var listeners = secure == 0 ? "no listener of HTTPS" : $"{secure} listeners of HTTPS".toString()
+            app.mistakes.add($"`app.useHttpsRedirection()` has no port to send to: it names no `httpsPort`, nor do the settings' `server.httpsPort`, and the program has {listeners}; behind a proxy of HTTPS it is the proxy's, `HttpsRedirection {{ httpsPort = 443 }}`".toString())
+        }
+        if !app.networks && app.routes.table.namesNetworks() {
+            app.mistakes.add("a route names networks in `Route.allowNetworks` or `Route.denyNetworks`, and they are taken by the link of networks, which `app.useNetworkFiltering()` adds")
+        }
         if !app.mistakes.isEmpty() {
             var text = List<byte>()
             for mistake in app.mistakes {
@@ -479,15 +566,23 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         // background and what waits on the program's life: the server stops by the host's token.
         var onSignals = options.stopOnSignals
         options.stopOnSignals = false
+        // Kept apart, as the server takes the application.
+        shared HttpsPortCell? https = null
+        var redirecting = read app.httpsCell
+        if redirecting is not null {
+            https = share redirecting
+        }
         var server = HttpServer(app, options)
         // Where each listener is, its port added once the system chose it for port 0.
         var where = List<string>()
         var tcp = List<bool>()
+        var tls = List<bool>()
         for at in listens {
             var scheme = "http"
             if at.options.tls is not null {
                 scheme = "https"
             }
+            tls.add(at.options.tls is not null)
             if at.unix {
                 where.add($"{scheme}+unix:{at.address}".toString())
                 if server.listenUnix(at.address, at.options) is Error(e) {
@@ -501,12 +596,16 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
             }
             tcp.add(!at.unix)
         }
-        // The ports are in the order of `listen`.
+        // The ports are in the order of `listen`; the link of HTTPS sends to the one listener of
+        // HTTPS when nothing names its port.
         var ports = server.ports()
         nint port = 0
         for i in 0..where.length() {
             if tcp[i] {
                 where[i] = $"{where[i]}:{ports[port]}".toString()
+                if https is not null && https.port.load() == 0 && tls[i] {
+                    https.port.store(ports[port], MemoryOrder.Relaxed)
+                }
                 port += 1
             }
         }
@@ -805,6 +904,13 @@ struct ServerSettings : IDecodable, IValidatable {
     // The hosts `app.useHostFiltering()` takes requests for (part 8, proposal 4), with `;` between
     // two, as ASP.NET Core's `AllowedHosts`: "shop.example;*.shop.example", `*` for every one.
     string hosts = ""
+    // The networks whose clients `app.useNetworkFiltering()` takes and refuses (part 8, proposal
+    // 4), addresses and networks with `;` between two, as `server.proxies`.
+    string allowNetworks = ""
+    string denyNetworks = ""
+    // The port of HTTPS `app.useHttpsRedirection()` sends to (part 8, proposal 5), as ASP.NET Core's
+    // `https_port`: 443 behind a proxy.
+    int? httpsPort = null
 
     public void validate(read this, ref Checks check) {
         var wrong = httpUrlsWrong(this.urls)
@@ -815,6 +921,12 @@ struct ServerSettings : IDecodable, IValidatable {
             if IpNetwork.parse(proxy) is Error(_) {
                 check.fail("proxies", "proxies", $"holds `{proxy}`, which is not an address or a network: \"10.0.0.0/8;192.168.1.5\"".toString())
             }
+        }
+        httpCheckNetworks(ref check, "allowNetworks", this.allowNetworks)
+        httpCheckNetworks(ref check, "denyNetworks", this.denyNetworks)
+        var https = this.httpsPort
+        if https is not null && (https < 1 || https > 65535) {
+            check.fail("httpsPort", "httpsPort", $"is {https}, and a port is from 1 to 65535".toString())
         }
         for host in httpItems(this.hosts) {
             if host == "*" {
@@ -993,6 +1105,15 @@ string? httpUrlsWrong(read string urls) {
         }
     }
     return null
+}
+
+// Fails `check` for each network of the setting `field` that does not read.
+void httpCheckNetworks(ref Checks check, read string field, read string text) {
+    for network in httpItems(text) {
+        if IpNetwork.parse(network) is Error(_) {
+            check.fail(field, field, $"holds `{network}`, which is not an address or a network: \"10.0.0.0/8;192.168.1.5\"".toString())
+        }
+    }
 }
 
 // The items of a setting with `;` between two, each trimmed, the empty ones left out.

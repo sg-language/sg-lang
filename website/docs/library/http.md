@@ -206,6 +206,10 @@ It prints, with the log's line on the standard error:
 | `void useForwardedHeaders(ref this, ForwardedHeaders options = ForwardedHeaders {})` | Adds the link of [forwarded headers](#the-links-in-front), the first link of `std`, as ASP.NET Core's `UseForwardedHeaders` |
 | `void useHostFiltering(ref this, HostFiltering options = HostFiltering {})` | Adds the link of [hosts](#the-links-in-front), after the forwarded headers, as ASP.NET Core's `UseHostFiltering` |
 | `void usePathBase(ref this, read string base)` | Adds the link that takes `base` off the front of the path, after the host, as ASP.NET Core's `UsePathBase` |
+| `void useHsts(ref this, Hsts options = Hsts {})` | Adds the link of [HSTS](#once-the-endpoint-is-found), the first once the endpoint is found, as ASP.NET Core's `UseHsts` |
+| `void useHttpsRedirection(ref this, HttpsRedirection options = HttpsRedirection {})` | Adds the link that sends a request over HTTP to [HTTPS](#once-the-endpoint-is-found), after HSTS, as ASP.NET Core's `UseHttpsRedirection` |
+| `void useSecurityHeaders(ref this, SecurityHeaders options = SecurityHeaders {})` | Adds the link of the [headers of security](#once-the-endpoint-is-found), after HTTPS |
+| `void useNetworkFiltering(ref this, NetworkFiltering options = NetworkFiltering {})` | Adds the link of the [networks](#once-the-endpoint-is-found) taken, after the headers of security |
 | `void shapeProblems(ref this, IProblemShaper* shaper)` | Adds a [shaper](#iproblemshaper) run on every problem the application writes, after those added before it |
 | `void fallback(ref this, IEndpoint* endpoint)` | The endpoint of a request that no [route](#routes) takes, as ASP.NET Core's `MapFallback`: a page that a script in the browser routes itself; with none, such a request is answered 404 |
 | `async Result<void, IoError> handleAsync(read this, ref HttpContext ctx)` | Runs the links and the endpoint, and answers the error one of them gives back, as [`HttpError`](#httperror) says |
@@ -1416,6 +1420,8 @@ What a route says of itself, given after its endpoint or a group's state; `Route
 | `string? name = null` | The name of the endpoint in place of the one it is given, `Endpoint.name`, in place of the method and the template: the routes of one name have one template, of any method; not empty, and not given to a group |
 | `long? maxBodyBytes = null` | The most bytes of a request's body, in place of the server's `maxBodyBytes`; `null` for the server's. Set when the route is found; not negative |
 | `List<string>? versions = null` | The [versions of the API](#versions-of-an-api) the route serves, `List<string> { "1.0", "2.0" }`, each as `ApiVersion.parse` reads it; `null` for a route of no versions. A route's are among its group's |
+| `List<string>? allowNetworks = null` | The networks whose clients the route takes, in place of the server's, each as [`IpNetwork.parse`](./network.md#ipnetwork) reads it: a client of none of them is answered 403 by the [link of networks](#once-the-endpoint-is-found), which a route that names networks needs. `null` for its group's, or the server's; an empty list restricts nothing |
+| `List<string>? denyNetworks = null` | The networks whose clients the route refuses, 403, as `allowNetworks`; a client of one of them is refused even when `allowNetworks` takes it |
 
 ## `Endpoint`
 
@@ -1807,7 +1813,7 @@ runs where `start` adds it, and one that does one of these things takes its plac
 | 1 | The answers of errors | `UseExceptionHandler`, first |
 | 2 | `useForwardedHeaders`, `useHostFiltering`, `usePathBase`, in that order, and the links of `useBeforeRouting` | `UseForwardedHeaders`, `UseHostFiltering`, `UsePathBase` |
 | | *The endpoint is found* | `UseRouting` |
-| 3 | HTTPS and HSTS, the headers of security | `UseHsts`, `UseHttpsRedirection` |
+| 3 | `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, in that order | `UseHsts`, `UseHttpsRedirection` |
 | 4 | The log of requests | `UseHttpLogging` |
 | 5 | CORS | `UseCors` |
 | 6 | Authentication | `UseAuthentication` |
@@ -1837,7 +1843,9 @@ The links of `std` that run before the endpoint is found:
   (`X-Forwarded-Prefix`) are taken only when [`ForwardedHeaders`](#forwardedheaders) says the proxy sets them, and
   RFC 7239's `Forwarded` only in place of the others. The proxies are named in `ForwardedHeaders` or in the
   settings' [`server.proxies`](#the-settings-of-the-server), and a link that names none ends the run before it
-  serves: even a proxy on `localhost` is named. One proxy is taken by default, the last; with `limit`, as many as
+  serves when the program listens for TCP: even a proxy on `localhost` is named. The peer of a unix socket is a
+  proxy without being named, as ASP.NET Core takes a connection with no address: who may reach the socket the
+  rights of its file say. One proxy is taken by default, the last; with `limit`, as many as
   pass, each named. A set of values a proxy wrote that does not read ends the taking, and what came before it is
   kept. The host and the scheme it sets are those the routes find a request by, and a scheme of `https` keeps
   the answer from being compressed until the application allows it, as over TLS.
@@ -1889,10 +1897,66 @@ A link of `std` given what is wrong ends the run before it serves, every mistake
 
 ```text
 `app.useHostFiltering()`: the host `shop.example:80` has a port: a host is taken at every port
-`app.useForwardedHeaders()` was called after `app.useHostFiltering()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; the program's own links run where `start` adds them
+`app.useForwardedHeaders()` was called after `app.useHostFiltering()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders` and `useNetworkFiltering`, in that order; the program's own links run where `start` adds them
 `app.useForwardedHeaders()`: the proxy `10.0.0.1/8` is not an address or a network, `10.0.0.5` or `10.0.0.0/8`
 `app.usePathBase()` was called twice: each link of `std` runs once
 ```
+
+### Once the endpoint is found
+
+The links of `std` that run once the endpoint is found, before the program's links that come after them:
+
+- **HSTS** (`useHsts`): an answer over HTTPS, the connection's or a proxy's through the forwarded headers, says
+  `strict-transport-security: max-age=31536000`, a year, so that the browser comes back over HTTPS alone; never
+  for `localhost`, `127.0.0.1` and `[::1]`, so that a developer's browser is not bound to HTTPS for every program
+  it reaches there. `includeSubDomains` and `preload` are said when [`Hsts`](#hsts) asks, since they bind names
+  other than the program's.
+- **HTTPS** (`useHttpsRedirection`): a request over HTTP is sent to the same host over HTTPS with 308, so that
+  its method and body are kept, its path base, path and query as the client wrote them; one with no host, as
+  HTTP/1.0 may send, is answered 400. The port is [`HttpsRedirection`](#httpsredirection)'s `httpsPort`, else the
+  settings' `server.httpsPort`, else that of the one listener of HTTPS; with none of them the run ends before it
+  serves, as ASP.NET Core would redirect nothing and serve every client over HTTP. Behind a proxy of HTTPS, the
+  port is the proxy's, 443, and the scheme the proxy's through the forwarded headers.
+- **The headers of security** (`useSecurityHeaders`): every answer that goes past the link says
+  `x-content-type-options: nosniff`, `x-frame-options: DENY`, `referrer-policy: strict-origin-when-cross-origin`,
+  `cross-origin-opener-policy: same-origin` and `content-security-policy: frame-ancestors 'none'`, each set
+  otherwise or left out in [`SecurityHeaders`](#securityheaders). They are set before the rest runs, as helmet
+  sets them for Node, so an answer that sets one itself writes over it: a page with a whole
+  `content-security-policy` of its own has it alone. ASP.NET Core sets none of them.
+- **The networks** (`useNetworkFiltering`): a client in a network refused, or in none of those taken when some
+  are named, is answered 403. A route or a [group](#groups-of-routes) names its own in
+  [`Route`](#route)`.allowNetworks` and `Route.denyNetworks`, each in place of the server's, so that a group for
+  administration is reached from an office alone; the server's are
+  [`NetworkFiltering`](#networkfiltering)'s, else the settings' `server.allowNetworks` and `server.denyNetworks`,
+  and a request no route takes is looked at by them. The client is the one the forwarded headers left; one with
+  no address, of a unix socket no proxy named one for, is in no network. A route that names networks with no
+  link of them ends the run before it serves.
+
+```sg nocheck
+struct Shop {}
+
+async Result<TextAnswer, HttpError> home(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = "home\n" })
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.useForwardedHeaders(ForwardedHeaders { proxies = List<string> { "127.0.0.1" } })
+    app.useHsts()
+    app.useHttpsRedirection(HttpsRedirection { httpsPort = 443 })
+    app.useSecurityHeaders()
+    app.useNetworkFiltering()
+    app.routes.get("/", home)
+    var admin = app.routes.group("/admin", new shared Shop {}, Route { allowNetworks = List<string> { "10.0.0.0/8" } })
+    admin.get("/", home)
+    app.listen("127.0.0.1:8080")
+    return Ok(app)
+}
+```
+
+`GET /` for `shop.example` from the proxy without `x-forwarded-proto` is answered `308` to
+`https://shop.example/`; with `x-forwarded-proto: https`, `200` with `strict-transport-security` and the headers
+of security; `GET /admin/` from a client the proxy names `203.0.113.7`, `403`, and from `10.1.2.3`, `200`.
 
 ## `ForwardedHeaders`
 
@@ -1900,7 +1964,7 @@ What the link of forwarded headers takes, and from whom, as ASP.NET Core's `Forw
 
 | Field | Default | What it is |
 |---|---|---|
-| `List<string> proxies` | empty | The proxies whose headers are taken, each an address or a network as [`IpNetwork.parse`](./network.md#ipnetwork) reads it (`10.0.0.5`, `10.0.0.0/8`, `::1`); empty for those of the settings' `server.proxies`, and a link with none there either ends the run before it serves |
+| `List<string> proxies` | empty | The proxies whose headers are taken, each an address or a network as [`IpNetwork.parse`](./network.md#ipnetwork) reads it (`10.0.0.5`, `10.0.0.0/8`, `::1`); empty for those of the settings' `server.proxies`, and a link with none there either ends the run before it serves when the program listens for TCP. The peer of a unix socket is a proxy without being named |
 | `int limit` | 1 | How many proxies a request passes whose headers are taken, from the last, as ASP.NET Core's `ForwardLimit`: past the first, each only when the address the one after it named is a proxy of `proxies`; 1 at least |
 | `bool host` | `false` | `X-Forwarded-Host` taken too, for a proxy that writes it over what the client sent |
 | `bool prefix` | `false` | `X-Forwarded-Prefix` taken too, the part of the path the proxy took off in front, which `ctx.request.pathBase()` gives |
@@ -1919,6 +1983,47 @@ The hosts the link of hosts takes requests for, as ASP.NET Core's `HostFiltering
 |---|---|---|
 | `List<string> hosts` | empty | The hosts, without a port: `shop.example`, `*.shop.example` for every name under it (not the name itself), `127.0.0.1`, `[::1]`, and `*` for every host; empty for those of the settings' `server.hosts`. A host with a port, a `*` elsewhere than `*.` at its start, and one not in ASCII (written as its DNS writes it, `xn--...`) end the run before it serves |
 | `bool allowEmpty` | `true` | Whether a request with no host is taken, as HTTP/1.0 may send one |
+
+## `Hsts`
+
+What the link of HSTS says to a client over HTTPS, as ASP.NET Core's `HstsOptions`.
+
+| Field | Default | What it is |
+|---|---|---|
+| `Duration? maxAge` | `null` | How long the browser comes back over HTTPS alone, from the last answer that said it, in whole seconds; `null` for a year. A negative time ends the run before it serves; 0 has the browser forget what an answer said before |
+| `bool includeSubDomains` | `false` | Every name under the host too, which binds names other than the program's |
+| `bool preload` | `false` | The host asks to be on the list browsers are built with, from which it is not taken off soon; the list takes it with `includeSubDomains` and a year at least |
+
+## `HttpsRedirection`
+
+Where the link of HTTPS sends a request over HTTP, as ASP.NET Core's `HttpsRedirectionOptions`.
+
+| Field | Default | What it is |
+|---|---|---|
+| `int? httpsPort` | `null` | The port of HTTPS the client is sent to, 443 behind a proxy, from 1 to 65535; `null` for the settings' `server.httpsPort`, else the port of the one listener of HTTPS. With none of them, or with several listeners of HTTPS and no port named, the run ends before it serves |
+
+## `SecurityHeaders`
+
+The headers the link of the headers of security writes on every answer, each the value written, or empty to
+write none. A value with a line break or another byte of control ends the run before it serves.
+
+| Field | Default | What it is |
+|---|---|---|
+| `string contentTypeOptions` | `nosniff` | `x-content-type-options`: a browser takes the type of the answer as it is written |
+| `string frameOptions` | `DENY` | `x-frame-options`: no page of another site shows this one in a frame |
+| `string referrerPolicy` | `strict-origin-when-cross-origin` | `referrer-policy`: a link to another site is told the origin alone, and over HTTPS alone |
+| `string crossOriginOpenerPolicy` | `same-origin` | `cross-origin-opener-policy`: a page of another site that opened this one does not reach it |
+| `string contentSecurityPolicy` | `frame-ancestors 'none'` | `content-security-policy`: the newer form of `frameOptions`; a whole policy is written here, or in the answers it is for |
+
+## `NetworkFiltering`
+
+The networks the link of networks takes requests from, for every route that names none of its own in
+[`Route`](#route) and for a request no route takes.
+
+| Field | Default | What it is |
+|---|---|---|
+| `List<string> allowNetworks` | empty | The networks whose clients are taken, each an address or a network as [`IpNetwork.parse`](./network.md#ipnetwork) reads it; a client of none of them is answered 403. Empty for the settings' `server.allowNetworks`; with none there either, every client is taken |
+| `List<string> denyNetworks` | empty | The networks whose clients are refused, 403, even when `allowNetworks` takes them; empty for the settings' `server.denyNetworks` |
 
 ## `IMiddleware`
 
@@ -2335,6 +2440,8 @@ from it: what `start` sets is over the settings field by field, and `start` read
 | `maxConnections` | The most connections open at once, `app.server.maxConnections` |
 | `proxies` | The proxies whose forwarded headers [`useForwardedHeaders`](#the-links-in-front) takes, addresses and networks with `;` between two: `10.0.0.0/8;192.168.1.5` |
 | `hosts` | The hosts [`useHostFiltering`](#the-links-in-front) takes requests for, with `;` between two, as ASP.NET Core's `AllowedHosts`: `shop.example;*.shop.example`, `*` for every one |
+| `allowNetworks`, `denyNetworks` | The networks whose clients [`useNetworkFiltering`](#once-the-endpoint-is-found) takes and refuses, as `proxies` is written |
+| `httpsPort` | The port of HTTPS [`useHttpsRedirection`](#once-the-endpoint-is-found) sends to, as ASP.NET Core's `https_port`: `443` behind a proxy |
 
 A setting no source gives, or one that is `null`, leaves the option as [`HttpServerOptions`](#httpserveroptions)
 writes it. `stopOnSignals` and `compressAnswers` are set by the program alone.
