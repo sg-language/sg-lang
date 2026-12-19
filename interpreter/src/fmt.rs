@@ -1224,8 +1224,8 @@ fn tell_warnings(path: &Path, warnings: &[Warning]) {
     let path = shown(path);
     for warning in warnings {
         match warning.line {
-            0 => eprintln!("{}", plain::message(&format!("warning: {path}: {}", warning.message))),
-            line => eprintln!("{}", plain::message(&format!("warning: {path}:{line}: {}", warning.message))),
+            0 => tell_line!("{}", plain::message(&format!("warning: {path}: {}", warning.message))),
+            line => tell_line!("{}", plain::message(&format!("warning: {path}:{line}: {}", warning.message))),
         }
     }
 }
@@ -1241,7 +1241,7 @@ fn tell_once_of_checks() {
     if mark.as_ref().is_ok_and(|mark| mark.exists()) {
         return;
     }
-    eprintln!("note: removeUnusedUses checks the program of each file it lays out, so a run over many files takes longer; this is said once on this machine");
+    tell_line!("note: removeUnusedUses checks the program of each file it lays out, so a run over many files takes longer; this is said once on this machine");
     // The mark is a file made new in the user's own cache: a link with its name is not written
     // through, and a cache others can write gets none (choice 2648).
     if let Ok(cache) = crate::fetch::made_cache() {
@@ -1258,7 +1258,7 @@ pub fn command(args: &[String]) -> u8 {
     // A file is no reason to reach the network: packages come from the cache alone.
     crate::fetch::fetch_nothing();
     let usage = || {
-        eprintln!("{USAGE}");
+        tell_line!("{USAGE}");
         2
     };
     let (mut check, mut stdin, mut init) = (false, false, false);
@@ -1291,17 +1291,17 @@ pub fn command(args: &[String]) -> u8 {
             return usage();
         }
         if Path::new(FILE).exists() {
-            eprintln!("error: there is an `{FILE}` here already");
+            tell_line!("error: there is an `{FILE}` here already");
             return 1;
         }
         let written = std::fs::OpenOptions::new().write(true).create_new(true).open(FILE).and_then(|mut file| std::io::Write::write_all(&mut file, template().as_bytes()));
         return match written {
             Ok(()) => {
-                println!("wrote {FILE}");
+                say_line!("wrote {FILE}");
                 0
             }
             Err(error) => {
-                eprintln!("error: cannot write {FILE}: {error}");
+                tell_line!("error: cannot write {FILE}: {error}");
                 1
             }
         };
@@ -1328,7 +1328,7 @@ pub fn command(args: &[String]) -> u8 {
     let mut files = Vec::new();
     for path in &paths {
         if !path.exists() {
-            eprintln!("error: {} is not there", plain::line(&path.display().to_string()));
+            tell_line!("error: {} is not there", plain::line(&path.display().to_string()));
             return 1;
         }
         files_under(path, &mut files);
@@ -1344,13 +1344,13 @@ pub fn command(args: &[String]) -> u8 {
         let text = match crate::reading::read(file, crate::reading::SOURCE_LIMIT, None).map(String::from_utf8) {
             Ok(Ok(text)) => text,
             Ok(Err(_)) => {
-                eprintln!("error: {} is not UTF-8", plain::line(&file.display().to_string()));
+                tell_line!("error: {} is not UTF-8", plain::line(&file.display().to_string()));
                 failed = true;
                 continue;
             }
             Err(unread) => {
                 let error = unread.why();
-                eprintln!("error: cannot read {}: {error}", plain::line(&file.display().to_string()));
+                tell_line!("error: cannot read {}: {error}", plain::line(&file.display().to_string()));
                 failed = true;
                 continue;
             }
@@ -1373,7 +1373,7 @@ pub fn command(args: &[String]) -> u8 {
         let new = match format(&text, &settings, &unused) {
             Ok(new) => new,
             Err(diag) => {
-                eprint!("{}", diag.render(&text, &shown));
+                crate::end_if_closed(std::io::Write::write_all(&mut std::io::stderr(), diag.render(&text, &shown).as_bytes()));
                 failed = true;
                 continue;
             }
@@ -1383,7 +1383,7 @@ pub fn command(args: &[String]) -> u8 {
         if let Ok(names) = misnamed(held) {
             for name in &names {
                 let (line, column) = line_column(held, name.span.start);
-                eprintln!("{shown}:{line}:{column}: {}", name.message());
+                tell_line!("{shown}:{line}:{column}: {}", name.message());
             }
             misnamed_found |= !names.is_empty();
         }
@@ -1391,13 +1391,15 @@ pub fn command(args: &[String]) -> u8 {
             continue;
         }
         changed = true;
-        println!("{shown}");
+        // The file is written before its name is: an output closed after the name ends the tool
+        // with each file it named written.
         if !check {
             if let Err(error) = write_over(file, &new) {
-                eprintln!("error: cannot write {shown}: {}", plain::message(&error.to_string()));
+                tell_line!("error: cannot write {shown}: {}", plain::message(&error.to_string()));
                 failed = true;
             }
         }
+        say_line!("{shown}");
     }
     u8::from(failed || (check && (changed || misnamed_found)))
 }
@@ -1408,15 +1410,15 @@ fn format_stdin(path: Option<&Path>, cache: &mut SettingsCache) -> u8 {
     use std::io::{Read, Write};
     let mut bytes = Vec::new();
     if let Err(error) = std::io::stdin().lock().take(MAX_INPUT + 1).read_to_end(&mut bytes) {
-        eprintln!("error: cannot read the input: {error}");
+        tell_line!("error: cannot read the input: {error}");
         return 1;
     }
     if bytes.len() as u64 > MAX_INPUT {
-        eprintln!("error: the input has more than the {} MB sg fmt reads", MAX_INPUT >> 20);
+        tell_line!("error: the input has more than the {} MB sg fmt reads", MAX_INPUT >> 20);
         return 1;
     }
     let Ok(text) = String::from_utf8(bytes) else {
-        eprintln!("error: the input is not UTF-8");
+        tell_line!("error: the input is not UTF-8");
         return 1;
     };
     let at = path.map_or_else(|| PathBuf::from(".").join("input.sg"), Path::to_path_buf);
@@ -1438,7 +1440,7 @@ fn format_stdin(path: Option<&Path>, cache: &mut SettingsCache) -> u8 {
             }
         }
         Err(diag) => {
-            eprint!("{}", diag.render(&text, &shown));
+            crate::end_if_closed(std::io::Write::write_all(&mut std::io::stderr(), diag.render(&text, &shown).as_bytes()));
             1
         }
     }
@@ -1471,7 +1473,7 @@ fn settings_used(file: &Path, given: Option<&Path>) -> u8 {
             (Some(path), Some(line)) => format!("{}:{line}", shown(path)),
             _ => "default".to_string(),
         };
-        println!("{name:<width$}  {:<5}  {from}", value_of(&settings, name));
+        say_line!("{name:<width$}  {:<5}  {from}", value_of(&settings, name));
     }
     0
 }

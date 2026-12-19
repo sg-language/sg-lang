@@ -4425,6 +4425,23 @@ fn fetches_packages_from_a_mirror() {
     removed(&cache);
     assert_eq!(run(&["main.sg"]), (0, "xml 1.4 on utf 1.0\n".into(), String::new()));
 
+    // What `sg update` tells into an output no one reads ends it by `SIGPIPE` once the lock is
+    // saved (1399): `println!` ended it with 101, a Rust panic, before anything was written. The
+    // files are put back for the run that reads what it tells.
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        let kept: Vec<(&str, String)> = ["sg.project", "sg.lock"].into_iter().map(|name| (name, std::fs::read_to_string(program_dir.join(name)).unwrap())).collect();
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let out = Command::new(env!("CARGO_BIN_EXE_sg")).args(["update", "xml"]).current_dir(&program_dir).env("SG_MIRROR", &mirror).env("SG_CACHE", &cache).stdin(Stdio::null()).stdout(writer).stderr(Stdio::piped()).output().unwrap();
+        assert_eq!((text(&out.stderr), out.status.code(), out.status.signal()), (String::new(), None, Some(13)));
+        assert_eq!(std::fs::read_to_string(program_dir.join("sg.project")).unwrap(), "require xml example.com/ada/xml 1.5.0\n");
+        assert!(std::fs::read_to_string(program_dir.join("sg.lock")).unwrap().contains("1.5.0"));
+        for (name, before) in kept {
+            std::fs::write(program_dir.join(name), before).unwrap();
+        }
+    }
     let (code, out, err) = run(&["update", "xml"]);
     assert_eq!(code, 0, "{err}");
     assert_eq!(out, "example.com/ada/xml 1.5.0 (1.4.0 before)\nexample.com/bob/utf 1.1.0 (1.0.0 before)\n");
@@ -5842,6 +5859,41 @@ fn fmt_writes_what_changes_and_checks() {
         assert_eq!((code, out.as_str()), (2, ""), "{words:?}");
         assert!(err.starts_with("usage: sg fmt"), "{words:?}: {err}");
     }
+}
+
+/// What `sg fmt` tells into a pipe whose reader is gone ends it by `SIGPIPE`, as the tool's other
+/// lines end it (1399, 1604): `println!` and `eprintln!` ended it with 101, a Rust panic. A file
+/// is written before its name is told, so a file named is a file written.
+#[cfg(unix)]
+#[test]
+fn fmt_into_an_output_closed_early() {
+    use std::os::unix::process::ExitStatusExt;
+    let dir = work("fmt_into_an_output_closed_early");
+    let messy = "void main(){\n  var x=1+2\n    print( x )\n}\n";
+    let tidy = "void main() {\n    var x = 1 + 2\n    print(x)\n}\n";
+    let misnamed = "int read_line() {\n    return 1\n}\n\nvoid main() {\n    print(read_line())\n}\n";
+    write(&dir, "a.sg", messy);
+    write(&dir, "b.sg", misnamed);
+    // The output (or the standard error) is a pipe whose reader is gone before the tool starts.
+    let ended = |words: &[&str], error_closed: bool| {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sg"));
+        command.args(words).current_dir(&dir).stdin(Stdio::null());
+        let out = match error_closed {
+            true => command.stdout(Stdio::piped()).stderr(writer).output().unwrap(),
+            false => command.stdout(writer).stderr(Stdio::piped()).output().unwrap(),
+        };
+        let shown = text(if error_closed { &out.stdout } else { &out.stderr });
+        (shown, out.status.code(), out.status.signal())
+    };
+    let by_the_signal = (String::new(), None, Some(13));
+    assert_eq!(ended(&["fmt", "--settings-used", "a.sg"], false), by_the_signal);
+    assert_eq!(ended(&["fmt", "a.sg"], false), by_the_signal);
+    assert_eq!(std::fs::read_to_string(dir.join("a.sg")).unwrap(), tidy);
+    assert_eq!(ended(&["fmt", "--check", "b.sg"], true), by_the_signal);
+    assert_eq!(ended(&["fmt", "--init"], false), by_the_signal);
+    assert!(dir.join("sg.format").exists());
 }
 
 /// The naming rule (choices 2470-2475): `sg fmt` tells of each name written against it, with its
