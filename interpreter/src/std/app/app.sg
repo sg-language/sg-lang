@@ -301,8 +301,10 @@ public struct AppHost {
         SignalListener? signals = Signals.listen(List<Signal> { Signal.Interrupt, Signal.Terminate })
         var group = TaskGroup()
         host.startWorks(group)
-        host.serve()
+        // Told before `serve()` lets the work that waits for the start go on, so that the log of
+        // the start comes before what the work tells.
         Log.info($"started ({host.environment})".toString())
+        host.serve()
         await host.stoppedAsync(signals)
         await host.endWorksAsync(settings.milliseconds())
         await group.whenAll()
