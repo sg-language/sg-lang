@@ -105,23 +105,22 @@ with [choice 3586](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)'s
 
 | | Place | Links of `std` | ASP.NET Core |
 |---|---|---|---|
-| 0 | Around everything | The answers of errors, as problems; development's page of the error | `UseExceptionHandler`, `UseDeveloperExceptionPage`, first |
+| 0 | Around everything | The log of requests, one line after the answer ([choice 3813](../../decisions/2026-12-19.md#the-log-health-and-the-defaults)); inside it the answers of errors, as problems, and development's page of the error | `UseHttpLogging`, early; `UseExceptionHandler`, `UseDeveloperExceptionPage`, first |
 | 1 | Before the endpoint is found | Forwarded headers, the host, the path taken off in front | `UseForwardedHeaders`, `UseHostFiltering`, `UsePathBase`, before `UseRouting` |
 | | *The endpoint is found* | | `UseRouting` |
 | 2 | In front | HTTPS and HSTS, the headers of security, the networks taken, a route's over the server's ([choice 3801](../../decisions/2026-12-19.md#the-middleware-gone-over)) | `UseHsts`, `UseHttpsRedirection` |
-| 3 | The log of requests | One line after the answer | `UseHttpLogging`, early |
-| 4 | Cross-origin | CORS, answering a preflight | `UseCors`, after `UseRouting`, before authentication |
-| 5 | Authentication | Sets `ctx.user` | `UseAuthentication` |
-| 6 | The language of the request | After the preview ([localization](localization.md)) | `UseRequestLocalization` |
-| 7 | Protection against other sites | `Sec-Fetch-Site` and `Origin` | `UseAntiforgery`, after authentication and authorization |
-| 8 | Authorization | Policies read from the endpoint | `UseAuthorization` |
-| 9 | Sessions | Read when first asked for | `UseSession`, after authorization |
-| 10 | Limits on rate | Partitions by user, address or the program's key | `UseRateLimiter`, after `UseRouting` |
-| 11 | Timeouts | The route's time | `UseRequestTimeouts`, after `UseRouting` |
-| 12 | Caching | Answers kept for the next client, conditional requests | `UseOutputCache`, after CORS |
-| 13 | Compression | The filter of the answer | `UseResponseCompression`, before what writes the answer |
-| 14 | The program's links | Where the program writes them, after the links of `std` it names | Anywhere |
-| 15 | The groups' links, then the endpoint's filters, then the endpoint | Outer group first | Endpoint filters, then the handler |
+| 3 | Cross-origin | CORS, answering a preflight | `UseCors`, after `UseRouting`, before authentication |
+| 4 | Authentication | Sets `ctx.user` | `UseAuthentication` |
+| 5 | The language of the request | After the preview ([localization](localization.md)) | `UseRequestLocalization` |
+| 6 | Protection against other sites | `Sec-Fetch-Site` and `Origin` | `UseAntiforgery`, after authentication and authorization |
+| 7 | Authorization | Policies read from the endpoint | `UseAuthorization` |
+| 8 | Sessions | Read when first asked for | `UseSession`, after authorization |
+| 9 | Limits on rate | Partitions by user, address or the program's key | `UseRateLimiter`, after `UseRouting` |
+| 10 | Timeouts | The route's time | `UseRequestTimeouts`, after `UseRouting` |
+| 11 | Caching | Answers kept for the next client, conditional requests | `UseOutputCache`, after CORS |
+| 12 | Compression | The filter of the answer | `UseResponseCompression`, before what writes the answer |
+| 13 | The program's links | Where the program writes them, after the links of `std` it names | Anywhere |
+| 14 | The groups' links, then the endpoint's filters, then the endpoint | Outer group first | Endpoint filters, then the handler |
 
 Two places differ from ASP.NET Core, each on purpose. Limits on rate run after authorization, so that a limit by
 the user knows the user; a flood that should be stopped before a token is checked is stopped by a limit of the
@@ -313,7 +312,7 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 
 | ASP.NET Core | SG | Where |
 |---|---|---|
-| `AddHealthChecks`, `MapHealthChecks`, tags for live and ready | **Takes:** `/health/live` and `/health/ready`, checks run together within 5 s, the result kept a second | Part 8, proposal 19 |
+| `AddHealthChecks`, `MapHealthChecks`, tags for live and ready | **Takes:** `/health/live` and `/health/ready`, checks run together within 5 s, the result kept a second; a check `IHealthCheck` of two states, added to `Health` by name (choice 3814), `Degraded` left. *Built* | Part 8, proposal 19 |
 | `IHealthCheckPublisher` | **Leaves:** the platform asks | - |
 | A probe only on an inner port | **New,** with groups of a listener | [choice 3592](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
 
@@ -322,7 +321,7 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 | ASP.NET Core | SG | Where |
 |---|---|---|
 | `ILogger`, categories, scopes, structured fields, providers | **Later** ([observability](observability.md), choice 3584); until then the framework writes through `Log` | Part 6 |
-| `UseHttpLogging`, W3C's log | **Takes** the line of a request, without the values of a route unless named (choice 3145); **leaves** W3C's format | Part 8, proposal 20 |
+| `UseHttpLogging`, W3C's log | **Takes** the line of a request, without the values of a route unless named (choice 3145), what else it writes named in `HttpLogging` and its body not yet (choice 3812), around every link (choice 3813); **leaves** W3C's format. *Built* | Part 8, proposal 20 |
 | Metrics (`http.server.request.duration`), `ActivitySource` | **Later** (choice 3584); the `traceId` is made now | Part 6, proposal 13 |
 
 ## Sessions and cookies

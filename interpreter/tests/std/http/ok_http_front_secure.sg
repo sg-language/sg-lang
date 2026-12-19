@@ -354,7 +354,7 @@ async Result<void, AppError> main() {
     })
 
     print("-- the port of the settings, and of the options over it")
-    try await serve(settled, "settled.log", List<string> { "--server.httpsPort=443" }, false, false, List<string> {
+    try await serve(settled, "front_secure_settled.log", List<string> { "--server.httpsPort=443" }, false, false, List<string> {
         get("/who?a=b", "shop.example:80", ""),
         get("/who", "[2001:db8::1]:80", "")
     })
@@ -365,7 +365,7 @@ async Result<void, AppError> main() {
 
     print("-- a unix socket")
     _ = await File.deleteAsync("front_secure.sock")
-    try await serve(unix, "unix.log", List<string> { "--server.allowNetworks=203.0.113.0/24; 2001:db8::/32" }, true, false, List<string> {
+    try await serve(unix, "front_secure_unix.log", List<string> { "--server.allowNetworks=203.0.113.0/24; 2001:db8::/32" }, true, false, List<string> {
         get("/who", "shop.example", "x-forwarded-for: 203.0.113.7\r\nx-forwarded-proto: https\r\n"),
         get("/who", "shop.example", "x-forwarded-for: 203.0.113.7, 2001:db8::9\r\n"),
         get("/who", "shop.example", "x-forwarded-for: 198.51.100.1, 203.0.113.7\r\n"),

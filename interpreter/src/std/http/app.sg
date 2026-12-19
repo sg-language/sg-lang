@@ -248,8 +248,16 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     IEndpoint* endpoint
     // The links of the pipeline, those before routing first.
     List<IMiddleware*> links
+    // The place of each of `links` that is of `std`, -1 for the program's: where `useDefaults` puts
+    // its own once `start` has added the rest.
+    List<nint> places = List<nint>()
     // How many of `links`, from the first, run before routing.
     nint beforeRouting
+    // The log of requests, around the pipeline (choice 3813); `null` without it.
+    HttpLogLink? logging = null
+    // Whether `useDefaults` was called, whose links `runAsync` adds once `start` has added the rest
+    // (choice 3815).
+    bool defaults = false
     // Whether `useBeforeRouting` came after `use`, which the start refuses (choice 3663).
     bool misordered
     // The links of `std` added (choice 3106), by the name of their method, and the furthest place
@@ -311,6 +319,7 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     // development is added under an `if`: the pipeline is made as the program starts.
     public void use(ref this, IMiddleware* link) {
         this.links.add(link)
+        this.places.add(-1)
     }
 
     // Adds a link that runs before the endpoint is found, for what changes the request it is found
@@ -322,7 +331,33 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
             this.misordered = true
         }
         this.links.insert(this.beforeRouting, link)
+        this.places.insert(this.beforeRouting, -1)
         this.beforeRouting += 1
+    }
+
+    // Adds the links a server on the internet should have (part 8, proposal 2, choices 3815 and
+    // 3816), each in its place, as ASP.NET Core's `WebApplication` adds links of its own: the log of
+    // requests; the forwarded headers when the settings' `server.proxies` names proxies or the
+    // program listens at a unix socket, whose peer is a proxy (choice 3811); the host when the
+    // settings' `server.hosts` names hosts, and in production the log says at the start that every
+    // host is taken when it names none; and the headers of security. A link the program adds
+    // itself, with options of its own, is added in place of the default one, written before
+    // `useDefaults` or after it. HSTS and HTTPS are not among them: a proxy in front often holds
+    // the certificate.
+    public void useDefaults(ref this) {
+        if this.defaults {
+            this.mistakes.add("`app.useDefaults()` was called twice: each link of `std` runs once")
+        }
+        this.defaults = true
+    }
+
+    // Adds the log of requests (part 8, proposal 20, choices 3145, 3812 and 3813), the first of the
+    // links of `std`, around the rest and the answer of an error, as ASP.NET Core's
+    // `UseHttpLogging`: a line for each request once it is answered, which writes of its values only
+    // what `options` names.
+    public void useHttpLogging(ref this, HttpLogging options = HttpLogging {}) {
+        this.placing("useHttpLogging", HttpPlaceLog, true)
+        this.logging = HttpLogLink.made(options, ref this.mistakes)
     }
 
     // Adds the link of forwarded headers (part 8, proposal 3; choices 3807 and 3810), the first of
@@ -337,7 +372,7 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         this.placing("useForwardedHeaders", HttpPlaceForwarded, true)
         var link = HttpForwardedLink.made(options, this.proxies, ref this.mistakes)
         this.forwardedNone = options.proxies.isEmpty() && this.proxies.isEmpty()
-        this.addBeforeRouting(new link)
+        this.addBeforeRouting(new link, HttpPlaceForwarded)
     }
 
     // Adds the link of hosts (part 8, proposal 4), after the forwarded headers and before the
@@ -348,7 +383,7 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         this.placing("useHostFiltering", HttpPlaceHost, true)
         var link = HttpHostLink.made(options, this.hosts, ref this.mistakes)
         this.everyHost = link.every
-        this.addBeforeRouting(new link)
+        this.addBeforeRouting(new link, HttpPlaceHost)
     }
 
     // Adds the link that takes `base` off the front of the path (part 8, choice 3808), after the
@@ -361,7 +396,7 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         if !httpPathBaseGood(base) {
             this.mistakes.add($"`app.usePathBase(\"{base}\")`: a base is segments of a path, `/shop` or `/eu/shop`, with no `/` at its end, no segment empty, `.` or `..`, and no `?`, `#` or `%`".toString())
         }
-        this.addBeforeRouting(new HttpPathBaseLink { base = base.clone() })
+        this.addBeforeRouting(new HttpPathBaseLink { base = base.clone() }, HttpPlacePathBase)
     }
 
     // Adds the link of HSTS (part 8, proposal 5), the first once the endpoint is found, as ASP.NET
@@ -370,7 +405,7 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     public void useHsts(ref this, Hsts options = Hsts {}) {
         this.placing("useHsts", HttpPlaceHsts, false)
         var link = HttpHstsLink.made(options, ref this.mistakes)
-        this.links.add(new link)
+        this.addAfterRouting(new link, HttpPlaceHsts)
     }
 
     // Adds the link of HTTPS (part 8, proposal 5), after HSTS, as ASP.NET Core's
@@ -387,7 +422,7 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         }
         var cell = new shared HttpsPortCell { port = atomic port }
         this.httpsCell = share cell
-        this.links.add(new HttpsRedirectLink { cell = cell })
+        this.addAfterRouting(new HttpsRedirectLink { cell = cell }, HttpPlaceHttps)
     }
 
     // Adds the link of the headers of security (part 8, proposal 6), after HTTPS: each header
@@ -396,7 +431,7 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     public void useSecurityHeaders(ref this, SecurityHeaders options = SecurityHeaders {}) {
         this.placing("useSecurityHeaders", HttpPlaceSecurityHeaders, false)
         var link = HttpSecurityHeadersLink.made(options, ref this.mistakes)
-        this.links.add(new link)
+        this.addAfterRouting(new link, HttpPlaceSecurityHeaders)
     }
 
     // Adds the link of networks (part 8, proposal 4, choice 3801), after the headers of security:
@@ -409,7 +444,7 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         this.placing("useNetworkFiltering", HttpPlaceNetworks, false)
         var link = HttpNetworksLink.made(options, this.allowNetworks, this.denyNetworks, ref this.mistakes)
         this.networks = true
-        this.links.add(new link)
+        this.addAfterRouting(new link, HttpPlaceNetworks)
     }
 
     // Puts a link of `std` in its place (choice 3106): one added twice, after a link of a later
@@ -434,10 +469,71 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         }
     }
 
-    // Adds a link of `std` to those that run before routing, after those added before.
-    void addBeforeRouting(ref this, IMiddleware* link) {
+    // Adds a link of `std` of `place` to those that run before routing, after those added before.
+    void addBeforeRouting(ref this, IMiddleware* link, nint place) {
         this.links.insert(this.beforeRouting, link)
+        this.places.insert(this.beforeRouting, place)
         this.beforeRouting += 1
+    }
+
+    // Adds a link of `std` of `place` once the endpoint is found, after the links added before.
+    void addAfterRouting(ref this, IMiddleware* link, nint place) {
+        this.links.add(link)
+        this.places.add(place)
+    }
+
+    // Puts a link of `useDefaults` of `place` in its place (choice 3815): right after the link of
+    // `std` before it in the order, among those before routing or after it, or first among them when
+    // there is none.
+    void addInPlace(ref this, IMiddleware* link, nint place, bool beforeRouting) {
+        nint from = beforeRouting ? 0 : this.beforeRouting
+        nint to = beforeRouting ? this.beforeRouting : this.links.length()
+        nint at = from
+        for i in from..to {
+            if this.places[i] >= 0 && this.places[i] < place {
+                at = i + 1
+            }
+        }
+        this.links.insert(at, link)
+        this.places.insert(at, place)
+        if beforeRouting {
+            this.beforeRouting += 1
+        }
+    }
+
+    // Adds the links of `useDefaults` the program did not add itself (choices 3815 and 3816);
+    // `unix`: it listens at a unix socket.
+    void addDefaults(ref this, bool unix) {
+        if this.logging is null {
+            this.logging = HttpLogLink.made(HttpLogging {}, ref this.mistakes)
+        }
+        if !this.added("useForwardedHeaders") && (unix || !this.proxies.isEmpty()) {
+            var forwarded = HttpForwardedLink.made(ForwardedHeaders {}, this.proxies, ref this.mistakes)
+            this.addInPlace(new forwarded, HttpPlaceForwarded, true)
+        }
+        if !this.added("useHostFiltering") {
+            if this.hosts.isEmpty() {
+                this.everyHost = true
+            } else {
+                var host = HttpHostLink.made(HostFiltering {}, this.hosts, ref this.mistakes)
+                this.everyHost = host.every
+                this.addInPlace(new host, HttpPlaceHost, true)
+            }
+        }
+        if !this.added("useSecurityHeaders") {
+            var headers = HttpSecurityHeadersLink.made(SecurityHeaders {}, ref this.mistakes)
+            this.addInPlace(new headers, HttpPlaceSecurityHeaders, false)
+        }
+    }
+
+    // Whether the program added the link of `std` its method `name` adds.
+    bool added(read this, read string name) {
+        for one in read this.placed {
+            if one == name {
+                return true
+            }
+        }
+        return false
     }
 
     // Adds a shaper of problems (choices 3596 and 3675), run on every problem the application writes,
@@ -460,6 +556,18 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     // error of a client that has gone, or of a connection a limit closed, is given to the server,
     // which answers nothing. Once an answer has begun, the connection is cut.
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var logging = read this.logging
+        if logging is null {
+            return await this.answerAsync(ref ctx)
+        }
+        var began = Instant.now()
+        var done = await this.answerAsync(ref ctx)
+        logging.write(ctx, done, began)
+        return done
+    }
+
+    // Runs the pipeline and answers its error, as `handleAsync` says, without the log of requests.
+    async Result<void, IoError> answerAsync(read this, ref HttpContext ctx) {
         // What the links in front set for the request before (part 8).
         ctx.connection.forwarded = null
         ctx.links.base = null
@@ -500,6 +608,7 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         // The listeners for TCP, and those of HTTPS among them: with none asked for, those of the
         // settings' `server.urls`, of HTTP.
         var overTcp = app.listens.isEmpty()
+        var unix = false
         var secure = 0
         for at in read app.listens {
             if !at.unix {
@@ -507,7 +616,12 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
                 if at.options.tls is not null {
                     secure += 1
                 }
+            } else {
+                unix = true
             }
+        }
+        if app.defaults {
+            app.addDefaults(unix)
         }
         if app.forwardedNone && overTcp {
             app.mistakes.add("`app.useForwardedHeaders()` names no proxy: the headers of anyone else would let a client say it is anyone, so the proxies are named, in the settings' `server.proxies` (\"10.0.0.0/8;192.168.1.5\") or in `ForwardedHeaders { proxies = ... }`; the peer of a unix socket alone is a proxy without being named")

@@ -181,7 +181,9 @@ The last large work before the preview comes after them ([choices 3581 to
    the order of the inventory, HTTPS in the first slice, and nothing measured while it is built. The links in
    front built ([3807 to 3810](../../decisions/2026-12-19.md#the-links-in-front)): forwarded headers, the hosts
    and the path base, each added by a method of its own in a place the start checks; then HSTS, HTTPS, the
-   headers of security and the networks ([3811](../../decisions/2026-12-19.md#https-and-the-networks)).
+   headers of security and the networks ([3811](../../decisions/2026-12-19.md#https-and-the-networks)); then
+   the log of requests around them all, the probes of health and `useDefaults`
+   ([3812 to 3817](../../decisions/2026-12-19.md#the-log-health-and-the-defaults)), which ends the first slice.
 
 Then each module of the library is measured ([choice
 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), the server's memory of a connection,

@@ -75,9 +75,9 @@ GET /who HTTP/1.1 | host: shop.example
     -> 403, a problem
 -- what ends the run before it serves
 wrong: `app.useSecurityHeaders()`: `frameOptions` is not the value of a header, which has no line break and no other byte of control
-`app.useHsts()` was called after `app.useSecurityHeaders()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders` and `useNetworkFiltering`, in that order; the program's own links run where `start` adds them
+`app.useHsts()` was called after `app.useSecurityHeaders()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders` and `useNetworkFiltering`, in that order; the program's own links run where `start` adds them
 `app.useHsts()`: `maxAge` is -1s, and the time a browser keeps it is not negative
-`app.useHttpsRedirection()` was called after `app.useSecurityHeaders()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders` and `useNetworkFiltering`, in that order; the program's own links run where `start` adds them
+`app.useHttpsRedirection()` was called after `app.useSecurityHeaders()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders` and `useNetworkFiltering`, in that order; the program's own links run where `start` adds them
 `app.useHttpsRedirection()`: `httpsPort` is 0, and a port is from 1 to 65535
 `app.useNetworkFiltering()`: `allowNetworks` holds `10.0.0.1/8`, which is not an address or a network, `10.0.0.5` or `10.0.0.0/8`
 `app.useNetworkFiltering()`: `denyNetworks` holds `nowhere`, which is not an address or a network, `10.0.0.5` or `10.0.0.0/8`

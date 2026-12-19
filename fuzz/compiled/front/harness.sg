@@ -1,12 +1,14 @@
-// The links in front of `std.http`'s `HttpApp` fuzzed compiled (part 8, choices 3807 to 3811): the
-// forwarded headers, the hosts and the path base, and once the endpoint is found HSTS, HTTPS, the
-// headers of security and the networks, through a stream in memory that
+// The links in front of `std.http`'s `HttpApp` fuzzed compiled (part 8, choices 3807 to 3817): the
+// log of requests around them, the forwarded headers, the hosts and the path base, and once the
+// endpoint is found HSTS, HTTPS, the headers of security and the networks, the probes of health and
+// `useDefaults`, through a stream in memory that
 // `serveConnectionAsync` serves as a listener with `proxyProtocol`, whose header names the address the
 // connection comes from, a proxy or not. The input after its first two bytes is that header and the
 // requests after it, with whatever forwarded headers they carry, until the input ends. A connection
 // ends answered or closed, never with a panic, and what an endpoint sees holds: the scheme is `http`
 // or `https`; a proxy is one of the proxies named, and the client it named reads back as itself; a
-// host taken is one the link of hosts names, or none, and of the bytes RFC 3986 gives a host; the
+// host taken is one the link of hosts names, the address the connection reached, or none, and of
+// the bytes RFC 3986 gives a host; the log writes a line of every request, to nowhere; the
 // path base is empty or segments of a path, and the path starts with `/`; an answer over HTTPS says
 // HSTS and the headers of security, one over HTTP no HSTS; a redirect to HTTPS goes to the host of
 // the request at its port, with a path; no request over HTTP reaches the endpoint past the link of
@@ -23,6 +25,8 @@
 //   bit 0      the links of HSTS and of the headers of security
 //   bit 1      the link of HTTPS, to the port 8443
 //   bit 2      the link of networks, refusing `198.51.100.0/24`
+//   bit 3      the log of requests with every option, routes of values and the probes of health
+//   bit 4      `useDefaults`, its links where the others leave them room
 
 extern {
     void sgFuzzInput(raw byte target)
@@ -130,7 +134,7 @@ struct Look : IEndpoint {
         if !host.isEmpty() && !hostReads(host) {
             panic($"the host `{host}` does not read")
         }
-        if this.hosts && !hostTaken(host) {
+        if this.hosts && !hostTaken(host) && !reached(host, ctx.connection.local()) {
             panic($"the host `{host}` was taken")
         }
         var base = ctx.request.pathBase()
@@ -236,6 +240,48 @@ bool hostReads(read string host) {
     return true
 }
 
+// Whether `host` is the address the connection reached, `local`, as the link of hosts takes it: its
+// bytes, read apart from `IpNetwork`, with any port.
+bool reached(read string host, SocketAddress? local) {
+    if local is null {
+        return false
+    }
+    var bare = host
+    var close = host.lastIndexOf("]") ?? -1
+    var colon = host.lastIndexOf(":") ?? -1
+    if host.startsWith("[") {
+        if close < 0 {
+            return false
+        }
+        bare = host[..close + 1]
+    } else if colon >= 0 && host.indexOf(":") == colon {
+        bare = host[..colon]
+    }
+    match SocketAddress.parse($"{bare}:0".toString()) {
+        Ok(address) => {
+            var mine = address.hostBytes()
+            var theirs = local.hostBytes()
+            if local.isV6() && !address.isV6() {
+                return sameBytes(mine[..], theirs[12..])
+            }
+            return sameBytes(mine[..], theirs[..])
+        }
+        Error(_) => return false
+    }
+}
+
+bool sameBytes(read byte[] a, read byte[] b) {
+    if a.length() != b.length() {
+        return false
+    }
+    for i in 0..a.length() {
+        if a[i] != b[i] {
+            return false
+        }
+    }
+    return true
+}
+
 // Whether the link of hosts takes `host`: none, `shop.example`, a name under it or `10.0.0.2`, its
 // port left out and its letters in any case.
 bool hostTaken(read string host) {
@@ -267,6 +313,16 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
     var secured = (after & 1) != 0
     var redirects = (after & 2) != 0
     var networks = (after & 4) != 0
+    var logged = (after & 8) != 0
+    if logged || (after & 16) != 0 {
+        _ = await Log.toFileAsync("/dev/null")
+    }
+    if logged {
+        app.useHttpLogging(HttpLogging { values = List<string> { "id", "path" }, path = true, headers = List<string> { "user-agent", "x-note" }, client = true })
+    }
+    if (after & 16) != 0 {
+        app.useDefaults()
+    }
     if secured {
         app.useHsts()
     }
@@ -280,6 +336,11 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
         app.useNetworkFiltering(NetworkFiltering { denyNetworks = List<string> { "198.51.100.0/24" } })
     }
     app.fallback(new Look { hosts = hosts, secured = secured, redirects = redirects, networks = networks })
+    if logged {
+        app.routes.add("GET", "/items/{id}", new Look { hosts = hosts, secured = secured, redirects = redirects, networks = networks })
+        app.routes.add("GET", "/files/{*path}", new Look { hosts = hosts, secured = secured, redirects = redirects, networks = networks })
+        app.routes.health("/health")
+    }
     var options = ListenOptions { proxyProtocol = true }
     if (how & 8) != 0 {
         options.protocols = HttpProtocols.Http1 | HttpProtocols.Http2

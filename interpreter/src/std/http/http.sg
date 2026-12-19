@@ -1485,6 +1485,9 @@ struct HttpWriting {
     // `minAnswerRate` is held to (choice 3426).
     long sentBytes
     long sentWaited
+    // The bytes of the body of this answer written so far, after its filters, for the log of
+    // requests (part 8, proposal 20).
+    long bodyBytes = 0
     // The time limits of the calls made without a token (1785).
     CancellationSource limit
     // `HttpServer`'s stop, once it has begun: each answer then says `connection: close` (choice
@@ -1739,6 +1742,9 @@ struct HttpWriting {
             this.out.addAll("\r\n".asBytes())
         }
         this.endHead()
+        if !this.isHead {
+            this.bodyBytes = body.length()
+        }
         if !this.direct(body) && !this.isHead {
             this.out.addAll(body)
         }
@@ -1799,6 +1805,9 @@ struct HttpWriting {
             }
             this.owed -= part.length()
         }
+        if !this.isHead {
+            this.bodyBytes += part.length()
+        }
     }
 
     void writePart(ref this, read byte[] part) {
@@ -1850,6 +1859,7 @@ struct HttpWriting {
         this.status = status
         this.sentBytes = 0
         this.sentWaited = 0
+        this.bodyBytes = 0
         var type = contentType.asBytes()
         for c in type {
             if (c < ' ' && c != '\t') || c == 0x7f {
