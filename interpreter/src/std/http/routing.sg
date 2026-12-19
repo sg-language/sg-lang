@@ -43,6 +43,10 @@ public struct RouterOptions {
 // state of the application with what it asks for.
 public struct Routes<S> where S : ISendable {
     public RouterOptions options = RouterOptions {}
+    // How the versions of the API a request asks for are read (proposal 21, choices 3787 to 3790),
+    // for the routes that `Route { versions = ... }` gives versions: read when `HttpApp.runAsync`
+    // starts.
+    public ApiVersioning versioning = ApiVersioning {}
     HttpRouteTable table = HttpRouteTable {}
     shared S state
 
@@ -266,6 +270,12 @@ struct HttpRouteTable {
     nint calls = 0
     // The name of each endpoint (choice 3775), and the first of its routes.
     HashMap<string, nint> byName = HashMap<string, nint>()
+    // Whether a route serves versions, which finding one then reads (proposal 21).
+    bool versioned = false
+    // How the versions a request asks for are read, as `HttpApp.runAsync` gives it, and the
+    // version of a request of none, read.
+    ApiVersioning versioning = ApiVersioning {}
+    ApiVersion? assumed = null
 
     // Makes a group inside `parent`, -1 for none, as `Routes.group`, `host` and `listener` say, and
     // gives its place in `groups`. One that does not read is kept, its mistake in `mistakes`, so that
@@ -326,6 +336,9 @@ struct HttpRouteTable {
                 made.wrong = true
             } else {
                 var wrong = httpRouteWrong(route)
+                if wrong is null && parent >= 0 {
+                    wrong = httpRouteVersionsWithin(route, this.groups[parent].route)
+                }
                 if wrong is not null {
                     this.mistakes.add($"{title}: {wrong}".toString())
                     made.wrong = true
@@ -362,7 +375,8 @@ struct HttpRouteTable {
         if own is not null {
             name = own.clone()
         }
-        var route = HttpRoute { method = named.clone(), template = full.clone(), routed = routed, parts = List<HttpRoutePart>(), names = List<string>(), group = group, host = "", listener = "", call = this.calls, function = null, endpoint = new shared Endpoint { name = name.clone(), method = named, template = full.clone(), route = said } }
+        var versions = httpRouteVersionList(said)
+        var route = HttpRoute { method = named.clone(), template = full.clone(), routed = routed, parts = List<HttpRoutePart>(), names = List<string>(), group = group, host = "", listener = "", call = this.calls, function = null, versions = versions, versionAt = -1, endpoint = new shared Endpoint { name = name.clone(), method = named, template = full.clone(), route = said } }
         if function is not null {
             route.function = function.clone()
         }
@@ -378,13 +392,23 @@ struct HttpRouteTable {
         if wrong is null {
             wrong = httpRouteWrong(given)
         }
+        if wrong is null && group >= 0 {
+            wrong = httpRouteVersionsWithin(given, this.groups[group].route)
+        }
+        if wrong is null {
+            wrong = httpRouteVersionSegment(ref route)
+        }
         if wrong is not null {
             this.mistakes.add($"the route `{route.method} {route.template}`: {wrong}".toString())
             return -1
         }
         for other in read this.list {
-            if other.method != route.method || !httpRoutesTie(other.parts, route.parts) || !httpRouteWheresMeet(other, route) {
+            if other.method != route.method || !httpRoutesTie(other.parts, route.parts) || !httpRouteWheresMeet(other, route) || httpRouteVersionsApart(other, route) {
                 continue
+            }
+            if !other.versions.isEmpty() && !route.versions.isEmpty() {
+                this.mistakes.add($"the routes {httpRouteTitle(other)} and {httpRouteTitle(route)} both take some requests of the version `{httpRouteVersionShared(other, route)}`, and neither is more specific than the other: a request would not know which to go to".toString())
+                return -1
             }
             var same = httpRouteWithin(other.parts, route.parts)
             if same {
@@ -417,6 +441,9 @@ struct HttpRouteTable {
         }
         if !route.host.isEmpty() || !route.listener.isEmpty() {
             this.placed = true
+        }
+        if !route.versions.isEmpty() {
+            this.versioned = true
         }
         if this.nodes.isEmpty() {
             this.nodes.add(httpRouteNode(List<byte>()))
@@ -476,13 +503,15 @@ struct HttpRouteTable {
                 continue
             }
             var unnamed = route.endpoint.route.name is null
+            var versioned = route.versionAt >= 0
             if !functions.contains(function) {
-                functions.add(function.clone(), HttpLinkTo { template = route.template.clone(), unnamed = unnamed, several = false, unnamedSeveral = false })
+                functions.add(function.clone(), HttpLinkTo { template = route.template.clone(), unnamed = unnamed, several = false, unnamedSeveral = false, versioned = versioned })
                 continue
             }
-            var slot = functions.getOrAdd(function, HttpLinkTo { template = "", unnamed = false, several = false, unnamedSeveral = false })
+            var slot = functions.getOrAdd(function, HttpLinkTo { template = "", unnamed = false, several = false, unnamedSeveral = false, versioned = false })
             if slot.template == route.template {
                 slot.unnamed = slot.unnamed || unnamed
+                slot.versioned = slot.versioned || versioned
                 continue
             }
             slot.several = true
@@ -492,6 +521,7 @@ struct HttpRouteTable {
                 } else {
                     slot.template = route.template.clone()
                     slot.unnamed = true
+                    slot.versioned = versioned
                 }
             }
         }
@@ -526,7 +556,7 @@ struct HttpRouteTable {
         if full is null {
             return
         }
-        var plan = this.argsPlan<T>(group, method, full)
+        var plan = this.argsPlan<T>(group, method, full, this.versionsGiven(group, given))
         if plan is not null {
             var function = endpoint.name()
             _ = this.addWhole(group, method, full, new HttpShaped<T, S, A> { endpoint = endpoint, state = state, plan = plan }, given, function)
@@ -539,14 +569,14 @@ struct HttpRouteTable {
         if full is null {
             return
         }
-        var plan = this.argsPlan<T>(group, method, full)
+        var plan = this.argsPlan<T>(group, method, full, this.versionsGiven(group, given))
         if plan is null {
             return
         }
         // A body a form cannot give, one that holds a struct or is none, is read from JSON alone.
         var formTaken = false
         var form = HttpArgsPlan { names = List<string>(), route = List<bool>(), list = List<bool>() }
-        match httpArgsPlan<B>(List<string>()) {
+        match httpArgsPlan<B>(List<string>(), false) {
             Ok(fields) => {
                 formTaken = true
                 form = fields
@@ -557,9 +587,15 @@ struct HttpRouteTable {
         _ = this.addWhole(group, method, full, new HttpBodied<T, B, S, A> { endpoint = endpoint, state = state, plan = plan, formTaken = formTaken, form = form, accepts = accepts.clone() }, given, function)
     }
 
+    // Whether a route of `group` that says `given` of itself serves versions.
+    bool versionsGiven(read this, nint group, read Route given) {
+        return given.versions is not null || (group >= 0 && this.groups[group].route.versions is not null)
+    }
+
     // The plan of `T` for the route `method full`; `null` when the template does not read or `T`
-    // is not what the route and the query give, the mistake kept for the start.
-    HttpArgsPlan? argsPlan<T>(ref this, nint group, read string method, read string full) where T : IDecodable {
+    // is not what the route and the query give, the mistake kept for the start. The segment
+    // `{version}` of a route of versions is read by the routes, and `T` has a field of it or none.
+    HttpArgsPlan? argsPlan<T>(ref this, nint group, read string method, read string full, bool versioned) where T : IDecodable {
         var parts = List<HttpRoutePart>()
         var values = List<string>()
         if httpRouteParse(full, ref parts, ref values) is not null {
@@ -567,7 +603,7 @@ struct HttpRouteTable {
             _ = this.addWhole(group, method, full, new HttpPlainRouted { endpoint = new HttpNotFound {} }, Route {}, null)
             return null
         }
-        match httpArgsPlan<T>(values) {
+        match httpArgsPlan<T>(values, versioned) {
             Ok(plan) => return plan
             Error(wrong) => {
                 this.mistakes.add($"the route `{httpRouteMethod(method)} {full}`: {wrong}".toString())
@@ -595,6 +631,8 @@ struct HttpRouteTable {
     void look(read this, ref HttpContext ctx, read RouterOptions options) {
         ctx.request.routed = HttpNotRouted
         ctx.endpoint = null
+        ctx.apiVersion = null
+        ctx.links.version = null
         ctx.request.routeMarks.clear()
         ctx.request.routeBytes.clear()
         if this.list.isEmpty() {
@@ -618,11 +656,23 @@ struct HttpRouteTable {
         var host = httpRouteHostOf(ctx.request.reading.host())
         var listener = ctx.connection.listener()
         var method = block[ctx.request.reading.start..ctx.request.reading.marks[0]]
-        var found = this.find(path, 0, first, method, host, listener, ref ctx.request.routeMarks)
+        var asked = List<string>()
+        if this.versioned {
+            this.versionsAsked(ctx.request, ref asked)
+        }
+        var found = this.find(path, 0, first, method, host, listener, ref ctx.request.routeMarks, asked, false)
         if found < 0 && httpSameName(method, "head".asBytes()) {
-            found = this.find(path, 0, first, "GET".asBytes(), host, listener, ref ctx.request.routeMarks)
+            found = this.find(path, 0, first, "GET".asBytes(), host, listener, ref ctx.request.routeMarks, asked, false)
         }
         if found >= 0 {
+            if !this.list[found].versions.isEmpty() {
+                ApiVersion? picked = null
+                _ = this.versionKind(found, path, ctx.request.routeMarks, asked, ref picked)
+                if picked is not null {
+                    ctx.links.version = picked.clone()
+                    ctx.apiVersion = picked
+                }
+            }
             ctx.request.routed = found
             ctx.endpoint = share this.list[found].endpoint
             for at in 0..ctx.request.routeMarks.length() {
@@ -634,16 +684,34 @@ struct HttpRouteTable {
             }
             return
         }
-        if this.takes(path, 0, first, host, listener) {
+        if this.versioned {
+            // A route of the method whose versions the request does not ask for: answered 400, or
+            // 404 as a path no route has when only the path says versions, as in `Asp.Versioning`.
+            var marks = List<nint>()
+            var any = this.find(path, 0, first, method, host, listener, ref marks, asked, true)
+            if any < 0 && httpSameName(method, "head".asBytes()) {
+                any = this.find(path, 0, first, "GET".asBytes(), host, listener, ref marks, asked, true)
+            }
+            if any >= 0 {
+                ApiVersion? picked = null
+                var kind = this.versionKind(any, path, marks, asked, ref picked)
+                if !this.versionHidden(any, kind, asked) {
+                    ctx.request.routed = HttpRoutedVersion
+                }
+                return
+            }
+        }
+        var places = List<nint>()
+        if this.takes(path, 0, first, host, listener, ref places) {
             ctx.request.routed = httpSameName(method, "options".asBytes()) ? HttpRoutedOptions : HttpRoutedMethod
             return
         }
         if options.redirectSlash && path.length() > 1 {
             var other = httpRouteOtherSlash(path)
             var marks = List<nint>()
-            var target = this.find(other[..], 0, 1, method, host, listener, ref marks)
+            var target = this.find(other[..], 0, 1, method, host, listener, ref marks, asked, false)
             if target < 0 && httpSameName(method, "head".asBytes()) {
-                target = this.find(other[..], 0, 1, "GET".asBytes(), host, listener, ref marks)
+                target = this.find(other[..], 0, 1, "GET".asBytes(), host, listener, ref marks, asked, false)
             }
             if target >= 0 {
                 ctx.request.routed = HttpRoutedSlash
@@ -675,6 +743,9 @@ struct HttpRouteTable {
         }
         if routed == HttpRoutedDots {
             return Error(HttpError.problem(400, httpReason(400), "A segment of the path is `.` or `..`."))
+        }
+        if routed == HttpRoutedVersion {
+            return Error(HttpError.Problem(this.versionProblem(ctx)))
         }
         if routed == HttpRoutedMethod || routed == HttpRoutedOptions {
             var allowed = this.allow(ctx)
@@ -746,11 +817,178 @@ struct HttpRouteTable {
         }
     }
 
+    // Adds to `asked` the versions the request asks for besides the segment of a route, as
+    // `versioning` reads them, two texts of one version once.
+    void versionsAsked(read this, read HttpServerRequest request, ref List<string> asked) {
+        var found = List<string>()
+        apiVersionsAsked(this.versioning, request, ref found)
+        for text in read found {
+            var same = false
+            for other in read asked {
+                if apiVersionSame(other, text) {
+                    same = true
+                    break
+                }
+            }
+            if !same {
+                asked.add(text.clone())
+            }
+        }
+    }
+
+    // What the request asks of `route`, a route of versions, as `ending` finds it with `marks`
+    // (proposal 21): `HttpVersionTaken` when it serves the version asked for, put in `picked`;
+    // `HttpVersionUnwritten` when its segment `{version}` is not a `v` and a version (choice 3788),
+    // which takes no path; else why it does not take the request. The versions `asked` and the
+    // segment are one when they are the same; none is `ApiVersioning.assumed` when there is one.
+    int versionKind(read this, nint route, read byte[] path, read List<nint> marks, read List<string> asked, ref ApiVersion? picked) {
+        var it = read this.list[route]
+        var count = asked.length()
+        var fromPath = false
+        nint start = 0
+        nint end = 0
+        if it.versionAt >= 0 {
+            if !this.written(route, path, marks) {
+                return HttpVersionUnwritten
+            }
+            start = marks[2 * it.versionAt] + 1
+            end = marks[2 * it.versionAt + 1]
+            var same = false
+            for text in read asked {
+                if apiVersionSame(text, httpText(path[start..end])) {
+                    same = true
+                    break
+                }
+            }
+            if !same {
+                count += 1
+                fromPath = true
+            }
+        }
+        if count > 1 {
+            return HttpVersionAmbiguous
+        }
+        ApiVersion? version = null
+        if count == 0 {
+            var assumed = read this.assumed
+            if assumed is null {
+                return HttpVersionUnspecified
+            }
+            version = assumed.clone()
+        } else if fromPath {
+            version = ApiVersion.parse(httpText(path[start..end]))
+        } else {
+            version = ApiVersion.parse(asked[0])
+        }
+        if version is null {
+            return HttpVersionInvalid
+        }
+        var served = false
+        for one in read it.versions {
+            if one == version {
+                served = true
+                break
+            }
+        }
+        picked = version
+        return served ? HttpVersionTaken : HttpVersionUnsupported
+    }
+
+    // Whether a request `kind` says `route` does not take is answered as a path no route has, 404,
+    // as `Asp.Versioning` answers one whose version only the path says: a version no route of the
+    // path serves read from the path alone, or one that is not a version when nothing but the path
+    // is read.
+    bool versionHidden(read this, nint route, int kind, read List<string> asked) {
+        if this.list[route].versionAt < 0 {
+            return false
+        }
+        if kind == HttpVersionUnsupported {
+            return asked.isEmpty()
+        }
+        return kind == HttpVersionInvalid && this.pathOnly()
+    }
+
+    // Whether only the segment `{version}` is read for a version.
+    bool pathOnly(read this) {
+        return this.versioning.query is null && this.versioning.header is null && this.versioning.mediaType is null && this.versioning.readers.isEmpty()
+    }
+
+    // The problem of a request `look` found a route of versions for, none of them the one it asks
+    // for (proposal 21): 400, its `type` a page of the site that says which, and the versions the
+    // routes of the path serve.
+    Problem versionProblem(read this, read HttpContext ctx) {
+        var block = read ctx.request.reading.block
+        var path = block[ctx.request.pathStart..ctx.request.pathEnd]
+        var host = httpRouteHostOf(ctx.request.reading.host())
+        var listener = ctx.connection.listener()
+        var method = block[ctx.request.reading.start..ctx.request.reading.marks[0]]
+        var asked = List<string>()
+        this.versionsAsked(ctx.request, ref asked)
+        var marks = List<nint>()
+        var any = this.find(path, 0, 1, method, host, listener, ref marks, asked, true)
+        if any < 0 && httpSameName(method, "head".asBytes()) {
+            any = this.find(path, 0, 1, "GET".asBytes(), host, listener, ref marks, asked, true)
+        }
+        var kind = HttpVersionUnspecified
+        var served = List<ApiVersion>()
+        if any >= 0 {
+            ApiVersion? picked = null
+            kind = this.versionKind(any, path, marks, asked, ref picked)
+            var template = read this.list[any].template
+            for route in read this.list {
+                if route.template != template || (this.placed && !httpRouteSeen(route, host, listener)) {
+                    continue
+                }
+                for version in read route.versions {
+                    if !served.contains(version) {
+                        served.add(version.clone())
+                    }
+                }
+            }
+            served.sort()
+        }
+        var them = httpVersionsText(served)
+        var problem = Problem.create(400, "The request asks for no version of the API.", $"The path is served in {them}: a request asks for one of them.".toString())
+        problem.type = "https://sg-lang.org/problems/unspecified-api-version"
+        if kind == HttpVersionInvalid {
+            problem = Problem.create(400, "The version of the API the request asks for is not one.", $"A version is written `1`, `1.0`, `2026-12-16` or `1.0-beta`, and the path is served in {them}.".toString())
+            problem.type = "https://sg-lang.org/problems/invalid-api-version"
+        } else if kind == HttpVersionUnsupported {
+            problem = Problem.create(400, "The path is not served in the version of the API the request asks for.", $"The path is served in {them}.".toString())
+            problem.type = "https://sg-lang.org/problems/unsupported-api-version"
+        } else if kind == HttpVersionAmbiguous {
+            problem = Problem.create(400, "The request asks for more than one version of the API.", $"The path is served in {them}: a request asks for one of them, the same wherever it is written.".toString())
+            problem.type = "https://sg-lang.org/problems/ambiguous-api-version"
+        }
+        return problem
+    }
+
+    // Takes how versions are read (proposal 21), as `HttpApp.runAsync` gives it once the routes are
+    // added: a version `assumed` that is not one, and a route of versions a request could ask none
+    // of, with no `{version}`, nothing else read and none assumed, are mistakes of the start.
+    void setVersioning(ref this, ApiVersioning versioning) {
+        var assumed = read versioning.assumed
+        if assumed is not null {
+            this.assumed = ApiVersion.parse(assumed)
+            if this.assumed is null {
+                this.mistakes.add($"`app.routes.versioning`: `assumed` is `{assumed}`, which is no version of an API: `1`, `1.0`, `2026-12-16`, `1.0-beta`".toString())
+            }
+        }
+        this.versioning = versioning
+        if this.assumed is null && this.pathOnly() {
+            for route in read this.list {
+                if !route.versions.isEmpty() && route.versionAt < 0 {
+                    this.mistakes.add($"the route `{route.method} {route.template}` serves versions of the API, and has no segment `{{version}}`, and `app.routes.versioning` reads none elsewhere and assumes none: no request could ask for one".toString())
+                }
+            }
+        }
+    }
+
     // The route of `method` that the path finds from the segment that starts at `at`, below `node`:
     // the most specific, so a word first, then `{name}`, then `{*name}`, going back when one finds
     // none further on. The places of its values are added to `marks`, two for each, from where the
     // path starts. -1 for none.
-    nint find(read this, read byte[] path, nint node, nint at, read byte[] method, read byte[] host, read string listener, ref List<nint> marks) {
+    nint find(read this, read byte[] path, nint node, nint at, read byte[] method, read byte[] host, read string listener, ref List<nint> marks, read List<string> asked, bool anyVersion) {
         var end = at
         while end < path.length() && path[end] != '/' {
             end += 1
@@ -759,7 +997,7 @@ struct HttpRouteTable {
         var here = read this.nodes[node]
         for child in read here.words {
             if httpRouteWord(path[at..end], this.nodes[child].word) {
-                var found = last ? this.ending(this.nodes[child].ends, method, host, listener) : this.find(path, child, end + 1, method, host, listener, ref marks)
+                var found = last ? this.ending(this.nodes[child].ends, method, host, listener, path, marks, asked, anyVersion) : this.find(path, child, end + 1, method, host, listener, ref marks, asked, anyVersion)
                 if found >= 0 {
                     return found
                 }
@@ -770,14 +1008,14 @@ struct HttpRouteTable {
         if here.value >= 0 && end > at {
             marks.add(at)
             marks.add(end)
-            var found = last ? this.ending(this.nodes[here.value].ends, method, host, listener) : this.find(path, here.value, end + 1, method, host, listener, ref marks)
+            var found = last ? this.ending(this.nodes[here.value].ends, method, host, listener, path, marks, asked, anyVersion) : this.find(path, here.value, end + 1, method, host, listener, ref marks, asked, anyVersion)
             if found >= 0 {
                 return found
             }
             _ = marks.removeLast()
             _ = marks.removeLast()
         }
-        var rest = this.ending(here.rests, method, host, listener)
+        var rest = this.ending(here.rests, method, host, listener, path, marks, asked, anyVersion)
         if rest >= 0 {
             marks.add(at)
             marks.add(path.length())
@@ -788,37 +1026,61 @@ struct HttpRouteTable {
     // The route of `method` among `routes` that the request's host and listener see, -1 for none:
     // of those, the one of a listener before one of none, then the one of a host before one of
     // `*.` and a name, the longer name first, before one of none (choice 3765). Each two the start
-    // let in are in that order.
-    nint ending(read this, read List<nint> routes, read byte[] method, read byte[] host, read string listener) {
+    // let in are in that order. A route of versions is one of them when it serves the version the
+    // request asks for (proposal 21), or, for `anyVersion`, whatever version it asks for; its
+    // segment `{version}` is a `v` and a version (choice 3788) or it takes no path.
+    nint ending(read this, read List<nint> routes, read byte[] method, read byte[] host, read string listener, read byte[] path, read List<nint> marks, read List<string> asked, bool anyVersion) {
         nint best = -1
         for route in read routes {
             var it = read this.list[route]
             if !httpSameName(method, it.method.asBytes()) {
                 continue
             }
+            if !it.versions.isEmpty() {
+                ApiVersion? picked = null
+                var kind = this.versionKind(route, path, marks, asked, ref picked)
+                if kind == HttpVersionUnwritten || (!anyVersion && kind != HttpVersionTaken) {
+                    continue
+                }
+            }
             if !this.placed {
                 return route
             }
-            if httpRouteSeen(it, host, listener) && (best < 0 || httpRouteWhereCovers(it, this.list[best])) {
+            // Of two as specific, the one added first: routes of versions apart share a node.
+            if httpRouteSeen(it, host, listener) && (best < 0 || (httpRouteWhereCovers(it, this.list[best]) && !httpRouteWhereCovers(this.list[best], it))) {
                 best = route
             }
         }
         return best
     }
 
-    // Whether a route among `routes` that the request's host and listener see is there.
-    bool seen(read this, read List<nint> routes, read byte[] host, read string listener) {
+    // Whether a route among `routes` that the request's host and listener see takes the path, as
+    // `takes` finds it with `marks`.
+    bool seen(read this, read List<nint> routes, read byte[] host, read string listener, read byte[] path, read List<nint> marks) {
         for route in read routes {
-            if !this.placed || httpRouteSeen(this.list[route], host, listener) {
+            if (!this.placed || httpRouteSeen(this.list[route], host, listener)) && this.written(route, path, marks) {
                 return true
             }
         }
         return false
     }
 
+    // Whether the segment `{version}` of `route`, a route of versions, is a `v` and more as the
+    // path has it, found with `marks` (choice 3788): a route of another path, and one of no
+    // `{version}`, takes it.
+    bool written(read this, nint route, read byte[] path, read List<nint> marks) {
+        var at = this.list[route].versionAt
+        if at < 0 {
+            return true
+        }
+        var start = marks[2 * at]
+        var end = marks[2 * at + 1]
+        return end - start >= 2 && (path[start] == 'v' || path[start] == 'V')
+    }
+
     // Whether a route of any method that the request sees takes the path from the segment that
-    // starts at `at`.
-    bool takes(read this, read byte[] path, nint node, nint at, read byte[] host, read string listener) {
+    // starts at `at`, the places of the values before it in `marks`.
+    bool takes(read this, read byte[] path, nint node, nint at, read byte[] host, read string listener, ref List<nint> marks) {
         var end = at
         while end < path.length() && path[end] != '/' {
             end += 1
@@ -827,23 +1089,27 @@ struct HttpRouteTable {
         var here = read this.nodes[node]
         for child in read here.words {
             if httpRouteWord(path[at..end], this.nodes[child].word) {
-                if last ? this.seen(this.nodes[child].ends, host, listener) : this.takes(path, child, end + 1, host, listener) {
+                if last ? this.seen(this.nodes[child].ends, host, listener, path, marks) : this.takes(path, child, end + 1, host, listener, ref marks) {
                     return true
                 }
                 break
             }
         }
         if here.value >= 0 && end > at {
-            if last ? this.seen(this.nodes[here.value].ends, host, listener) : this.takes(path, here.value, end + 1, host, listener) {
+            marks.add(at)
+            marks.add(end)
+            if last ? this.seen(this.nodes[here.value].ends, host, listener, path, marks) : this.takes(path, here.value, end + 1, host, listener, ref marks) {
                 return true
             }
+            _ = marks.removeLast()
+            _ = marks.removeLast()
         }
-        return this.seen(here.rests, host, listener)
+        return this.seen(here.rests, host, listener, path, marks)
     }
 
     // The methods of every route the request sees that takes the path from the segment that starts
-    // at `at`, added to `methods` once each.
-    void methods(read this, read byte[] path, nint node, nint at, read byte[] host, read string listener, ref List<string> methods) {
+    // at `at`, added to `methods` once each; the places of the values before it in `marks`.
+    void methods(read this, read byte[] path, nint node, nint at, read byte[] host, read string listener, ref List<nint> marks, ref List<string> methods) {
         var end = at
         while end < path.length() && path[end] != '/' {
             end += 1
@@ -853,27 +1119,31 @@ struct HttpRouteTable {
         for child in read here.words {
             if httpRouteWord(path[at..end], this.nodes[child].word) {
                 if last {
-                    this.methodsOf(this.nodes[child].ends, host, listener, ref methods)
+                    this.methodsOf(this.nodes[child].ends, host, listener, path, marks, ref methods)
                 } else {
-                    this.methods(path, child, end + 1, host, listener, ref methods)
+                    this.methods(path, child, end + 1, host, listener, ref marks, ref methods)
                 }
                 break
             }
         }
         if here.value >= 0 && end > at {
+            marks.add(at)
+            marks.add(end)
             if last {
-                this.methodsOf(this.nodes[here.value].ends, host, listener, ref methods)
+                this.methodsOf(this.nodes[here.value].ends, host, listener, path, marks, ref methods)
             } else {
-                this.methods(path, here.value, end + 1, host, listener, ref methods)
+                this.methods(path, here.value, end + 1, host, listener, ref marks, ref methods)
             }
+            _ = marks.removeLast()
+            _ = marks.removeLast()
         }
-        this.methodsOf(here.rests, host, listener, ref methods)
+        this.methodsOf(here.rests, host, listener, path, marks, ref methods)
     }
 
-    void methodsOf(read this, read List<nint> routes, read byte[] host, read string listener, ref List<string> methods) {
+    void methodsOf(read this, read List<nint> routes, read byte[] host, read string listener, read byte[] path, read List<nint> marks, ref List<string> methods) {
         for route in read routes {
             var it = read this.list[route]
-            if (!this.placed || httpRouteSeen(it, host, listener)) && !methods.contains(it.method) {
+            if (!this.placed || httpRouteSeen(it, host, listener)) && this.written(route, path, marks) && !methods.contains(it.method) {
                 methods.add(it.method.clone())
             }
         }
@@ -884,7 +1154,8 @@ struct HttpRouteTable {
     string allow(read this, read HttpContext ctx) {
         var path = ctx.request.reading.block[ctx.request.pathStart..ctx.request.pathEnd]
         var methods = List<string>()
-        this.methods(path, 0, path.length() > 0 ? 1 : 0, httpRouteHostOf(ctx.request.reading.host()), ctx.connection.listener(), ref methods)
+        var marks = List<nint>()
+        this.methods(path, 0, path.length() > 0 ? 1 : 0, httpRouteHostOf(ctx.request.reading.host()), ctx.connection.listener(), ref marks, ref methods)
         if methods.contains("GET") && !methods.contains("HEAD") {
             methods.add("HEAD")
         }
@@ -924,9 +1195,24 @@ struct HttpRoute {
     nint call
     // The name of the function of its endpoint, `null` for an `IEndpoint`.
     string? function
+    // The versions of the API it serves, as `Route` gives them, in their order; none for a route
+    // of no versions (proposal 21).
+    List<ApiVersion> versions
+    // The place of `{version}` among its values, -1 for none.
+    nint versionAt
     // What `ctx.endpoint` is given when a request finds it.
     shared Endpoint endpoint
 }
+
+// Why a route of versions does not take a request (proposal 21), as `versionKind` says: it does;
+// its segment `{version}` is not a `v` and a version, so the path is not its; the request asks for
+// no version; for one that is not a version; for one the route does not serve; for two.
+const int HttpVersionTaken = 0
+const int HttpVersionUnwritten = 1
+const int HttpVersionUnspecified = 2
+const int HttpVersionInvalid = 3
+const int HttpVersionUnsupported = 4
+const int HttpVersionAmbiguous = 5
 
 // A group of routes as `Routes.group`, `host` and `listener` make it.
 struct HttpRouteGroup {
@@ -1403,8 +1689,18 @@ Route httpRouteOver(read Route own, read Route? under) {
     if name is not null {
         made.name = name.clone()
     }
-    if under is not null && made.maxBodyBytes is null {
-        made.maxBodyBytes = under.maxBodyBytes
+    var versions = read own.versions
+    if versions is not null {
+        made.versions = versions.clone()
+    }
+    if under is not null {
+        if made.maxBodyBytes is null {
+            made.maxBodyBytes = under.maxBodyBytes
+        }
+        var below = read under.versions
+        if made.versions is null && below is not null {
+            made.versions = below.clone()
+        }
     }
     return made
 }
@@ -1419,7 +1715,121 @@ string? httpRouteWrong(read Route route) {
     if most is not null && most < 0 {
         return $"`maxBodyBytes` is {most}: a limit is not negative".toString()
     }
+    var versions = read route.versions
+    if versions is not null {
+        if versions.isEmpty() {
+            return "`versions` is empty: a route of versions serves one at least, and one of none has `null`"
+        }
+        var seen = List<ApiVersion>()
+        for text in read versions {
+            var version = ApiVersion.parse(text) ?? return $"`{text}` is no version of an API: `1`, `1.0`, `2026-12-16`, `1.0-beta`".toString()
+            if seen.contains(version) {
+                return $"the version `{version}` is given twice".toString()
+            }
+            seen.add(version)
+        }
+    }
     return null
+}
+
+// What is wrong with the versions `own` gives, of a route or a group, that are not among those of
+// the group it is in, which `under` says (choice 3787), as `Asp.Versioning`'s `MapToApiVersion`
+// takes one of the versions of the group; `null` when nothing is.
+string? httpRouteVersionsWithin(read Route own, read Route under) {
+    var versions = read own.versions
+    var outer = read under.versions
+    if versions is null || outer is null {
+        return null
+    }
+    var theirs = httpRouteVersionList(under)
+    for text in read versions {
+        var version = ApiVersion.parse(text)
+        if version is not null && !theirs.contains(version) {
+            return $"the version `{version}` is not one of its group, {httpVersionsText(theirs)}".toString()
+        }
+    }
+    return null
+}
+
+// The versions `route` gives, each read; none for `null` and for one that does not read, which
+// `httpRouteWrong` says.
+List<ApiVersion> httpRouteVersionList(read Route route) {
+    var list = List<ApiVersion>()
+    var versions = read route.versions
+    if versions is not null {
+        for text in read versions {
+            var version = ApiVersion.parse(text)
+            if version is not null {
+                list.add(version)
+            }
+        }
+    }
+    return list
+}
+
+// Sets where the segment `{version}` of a route of versions is among its values; what is wrong
+// with it, or `null`: a route of versions reads its version from one segment, not `{*version}`.
+string? httpRouteVersionSegment(ref HttpRoute route) {
+    if route.versions.isEmpty() {
+        return null
+    }
+    nint value = 0
+    for part in read route.parts {
+        if part.kind == HttpRouteWord {
+            continue
+        }
+        if httpSameName(route.names[value].asBytes(), "version".asBytes()) {
+            if part.kind == HttpRouteRest {
+                return "`{*version}` takes the rest of the path, and a route of versions reads its version from one segment, `{version}`"
+            }
+            route.versionAt = value
+        }
+        value += 1
+    }
+    return null
+}
+
+// Whether `a` and `b` are both routes of versions and serve none of the same.
+bool httpRouteVersionsApart(read HttpRoute a, read HttpRoute b) {
+    if a.versions.isEmpty() || b.versions.isEmpty() {
+        return false
+    }
+    for version in read a.versions {
+        if b.versions.contains(version) {
+            return false
+        }
+    }
+    return true
+}
+
+// The first version of `a` that `b` serves as well.
+string httpRouteVersionShared(read HttpRoute a, read HttpRoute b) {
+    for version in read a.versions {
+        if b.versions.contains(version) {
+            return $"{version}".toString()
+        }
+    }
+    return ""
+}
+
+// `versions` in words: `the version 1.0`, `the versions 1.0 and 2.0`, `the versions 1.0, 2.0 and
+// 3.0`; `no version` for none.
+string httpVersionsText(read List<ApiVersion> versions) {
+    if versions.isEmpty() {
+        return "no version"
+    }
+    if versions.length() == 1 {
+        return $"the version {versions[0]}".toString()
+    }
+    var text = string.withCapacity(16 * versions.length())
+    text.write("the versions ")
+    for i in 0..versions.length() {
+        if i > 0 {
+            text.write(i == versions.length() - 1 ? " and " : ", ")
+        }
+        text.write($"{versions[i]}")
+    }
+    return text
 }
 
 // ---- links (proposal 14)
@@ -1430,6 +1840,9 @@ string? httpRouteWrong(read Route route) {
 // it reads back as the same struct.
 public struct Links {
     shared HttpLinks? table = null
+    // The version of the API of the request, for the segment `{version}` of a link (proposal 21);
+    // `null` outside a request of a route of versions.
+    ApiVersion? version = null
 
     // The path of the route of `endpoint`, a function given to `get`, `delete` or `map` (choice
     // 3778), with `values`, the struct it would be given: `ctx.links.path(getOrder, OrderKey { id =
@@ -1489,6 +1902,17 @@ public struct Links {
                 }
             }
             var name = httpText(key)
+            if field < 0 && to.versioned && httpSameName(key, "version".asBytes()) {
+                // The version of the request, as `Asp.Versioning` writes it (proposal 21).
+                var version = read this.version
+                if version is null {
+                    panic($"the link to `{function}` has no version of the API for `{{version}}`: a link made in a request of a route of versions is of its version, and one made elsewhere is given it in a field `version`, `\"v2\"`".toString())
+                }
+                var text = $"v{version}".toString()
+                httpLinkEscape(ref out, text.asBytes(), false)
+                at = end + 1
+                continue
+            }
             if field < 0 || writer.starts[field + 1] == writer.starts[field] {
                 panic($"the link to `{function}` has no value of `{{{name}}}`: a field that holds nothing has no segment of the path".toString())
             }
@@ -1539,6 +1963,9 @@ struct HttpLinkTo {
     bool several
     // Whether `Route` gives no name to routes of more than one of them.
     bool unnamedSeveral
+    // Whether a route of the template serves versions, its segment `{version}` the request's when
+    // the struct has no field of it (proposal 21).
+    bool versioned
 }
 
 // The struct of a link written as texts (choice 3776): the name of each field, in the order of

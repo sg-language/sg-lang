@@ -1,0 +1,8 @@
+panic: the link to `getTenant` has no version of the API for `{version}`: a link made in a request of a route of versions is of its version, and one made elsewhere is given it in a field `version`, `"v2"`
+  --> http/panic_http_link_no_version.sg:16:12
+ 16 |     return links.path(getTenant, Key { id = "1" })
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `link` started here:
+  --> http/panic_http_link_no_version.sg:24:17
+ 24 |     print(await Task.run(link, app.routes.links()))
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

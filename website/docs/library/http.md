@@ -348,6 +348,7 @@ the route `GET /v{n}`: a segment is a value or a word, not both: `v{n}`
 | Field | What it is |
 |---|---|
 | `RouterOptions options` | How the routes are found |
+| `ApiVersioning versioning` | How the [versions of the API](#versions-of-an-api) a request asks for are read, read when `HttpApp.runAsync` starts |
 
 `RouterOptions` has one field: `bool redirectSlash = true`, whether a request is sent with 308 to the path with
 the slash at its end added or taken away.
@@ -1133,6 +1134,144 @@ of a segment that holds nothing, is empty, or is `.` or `..`, which a request is
 panic: the link to `getFile` has a segment `.` or `..` in `{*path}`, `a/../b`: a request with one is answered 400
 ```
 
+## Versions of an API
+
+A route serves versions of an API when `Route` names them, `Route { versions = List<string> { "1.0", "2.0" } }`:
+given to a group, for each of its routes, and to a route for some of its group's, as `Asp.Versioning`'s
+`HasApiVersion` and `MapToApiVersion`. A version is a major and a minor, `1.0`, or a major alone, `1`, which is
+the same version; a date, `2026-12-16`, alone or before numbers, `2026-12-16.1.0`; and a status after them,
+`1.0-beta`.
+
+A request asks for a version in the segment `{version}` of the template, a `v` and the version
+(`/api/v2/tenants`), or in the query, `/orders?api-version=2.0`. `app.routes.versioning`, an
+[`ApiVersioning`](#apiversioning), names a header and a parameter of the media type to read as well, turns the
+query off, adds readers of the program's own, and names the version a request of none is of. Routes of one
+template and method that serve versions apart are two routes, and a request goes to the one of its version,
+which `ctx.apiVersion` holds; a route of a word that does not serve it leaves the request to a route of a value
+that does. A route of no versions takes a request whatever it asks for.
+
+A route of the method of other versions answers the request 400 with a problem of RFC 9457, which says the
+versions the path is served in: one asks for [no version](../problems/unspecified-api-version.md), for one that
+[is not a version](../problems/invalid-api-version.md), for one [no route of the path
+serves](../problems/unsupported-api-version.md), or for [two](../problems/ambiguous-api-version.md). A version no
+route serves that only the path says, and one that is not a version when nothing but the path is read, are
+answered as a path no route has, 404, as `Asp.Versioning` answers them; so is a segment `{version}` that is not a
+`v` and more.
+
+A link made in a request of a version is of that version: `{version}` is `v` and the version, unless the struct
+of the link has a field `version`, which a link made outside a request needs.
+
+```sg
+struct Shop {}
+
+struct TenantKey : IDecodable, IEncodable {
+    string id
+}
+
+// The version of the request, or `none`.
+string shown(read ApiVersion? version) {
+    return version is not null ? $"{version}".toString() : "none"
+}
+
+Result<TextAnswer, HttpError> getTenantV1(TenantKey key, read Shop state, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = $"tenant {key.id}, as 1.0 has it".toString() })
+}
+
+Result<TextAnswer, HttpError> getTenant(TenantKey key, read Shop state, ref HttpContext ctx) {
+    var link = ctx.links.path(getTenant, TenantKey { id = key.id.clone() })
+    return Ok(TextAnswer { text = $"tenant {key.id} in {shown(ctx.apiVersion)}, at {link}".toString() })
+}
+
+Result<TextAnswer, HttpError> listOrders(NoArgs args, read Shop state, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = $"the orders in {shown(ctx.apiVersion)}".toString() })
+}
+
+Result<TextAnswer, HttpError> health(NoArgs args, read Shop state, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = $"well, in {shown(ctx.apiVersion)}".toString() })
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var shop = new shared Shop {}
+    var app = HttpApp(host, share shop)
+    app.server.stopOnSignals = false
+    app.listenUnix("versions.sock")
+    // The version in the path: the group's routes serve 1.0 and 2.0, a route one of them.
+    var tenants = app.routes.group("/api/{version}/tenants", share shop, Route { versions = List<string> { "1.0", "2.0" } })
+    tenants.get("/{id}", getTenantV1, Route { versions = List<string> { "1.0" } })
+    tenants.get("/{id}", getTenant, Route { versions = List<string> { "2.0" } })
+    // The version in the query.
+    app.routes.get("/orders", listOrders, Route { versions = List<string> { "1.0", "2.0" } })
+    // No versions.
+    app.routes.get("/health", health)
+    return Ok(app)
+}
+
+// The connection, once the server listens.
+async Result<UnixStream, IoError> connect() {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync("versions.sock")
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// The status and the body of the answer to `GET target`, a problem as a line of text.
+async Result<string, IoError> answer(read string target) {
+    var conn = try await connect()
+    try await conn.writeBytesAsync($"GET {target} HTTP/1.1\r\nhost: here\r\naccept: text/plain\r\nconnection: close\r\n\r\n".toString().asBytes())
+    var got = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        got.addAll(buffer[0..n])
+    }
+    var text = string.fromUtf8(got[..]) ?? ""
+    return Ok($"{text[9..12]} {(text.after("\r\n\r\n") ?? "").trim()}".toString())
+}
+
+// A client in the same program, so that the example ends.
+async Result<void, IoError> ask(CancellationSource stop) {
+    for target in (List<string> { "/api/v1/tenants/7", "/api/v2/tenants/7", "/api/v3/tenants/7", "/orders?api-version=2", "/orders?api-version=3", "/orders", "/health?api-version=x" }) {
+        print($"{target}: {try await answer(target)}".toString())
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, AppError> main(List<string> args) {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = ask(stop)
+    try await HttpApp.runAsync(start, "SHOP", args, token)
+    _ = await client
+    return Ok()
+}
+```
+
+It prints, with the log's line on the standard error:
+
+```text
+/api/v1/tenants/7: 200 tenant 7, as 1.0 has it
+/api/v2/tenants/7: 200 tenant 7 in 2, at /api/v2/tenants/7
+/api/v3/tenants/7: 404 Not Found
+/orders?api-version=2: 200 the orders in 2
+/orders?api-version=3: 400 The path is not served in the version of the API the request asks for. The path is served in the versions 1.0 and 2.0.
+/orders: 400 The request asks for no version of the API. The path is served in the versions 1.0 and 2.0: a request asks for one of them.
+/health?api-version=x: 200 well, in none
+```
+
+What does not read is an error of the start, which `HttpApp.runAsync` gives back before it listens: a version
+that is not one, none, or one given twice; a version of a route that its group does not serve; two routes of one
+template and method that serve a version both; a route of versions beside one of none that takes the same
+requests; `{*version}` in a route of versions; an `assumed` that is not a version; and a route of versions with no
+`{version}` when nothing else is read and no version is assumed, which no request could ask one of.
+
 ## `RouteGroup`
 
 A group of routes, `RouteGroup<S>`, of the state `S` its endpoints are given, lent from the routes it was made
@@ -1157,6 +1296,7 @@ What a route says of itself, given after its endpoint or a group's state; `Route
 |---|---|
 | `string? name = null` | The name of the endpoint in place of the one it is given, `Endpoint.name`, in place of the method and the template: the routes of one name have one template, of any method; not empty, and not given to a group |
 | `long? maxBodyBytes = null` | The most bytes of a request's body, in place of the server's `maxBodyBytes`; `null` for the server's. Set when the route is found; not negative |
+| `List<string>? versions = null` | The [versions of the API](#versions-of-an-api) the route serves, `List<string> { "1.0", "2.0" }`, each as `ApiVersion.parse` reads it; `null` for a route of no versions. A route's are among its group's |
 
 ## `Endpoint`
 
@@ -1176,7 +1316,51 @@ The [links](#links-made-from-a-route) to the routes of an application: `ctx.link
 
 | Signature | What it does |
 |---|---|
-| `string path<T, S, A>(read this, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read T values) where T : IEncodable` | The path of the route of `endpoint`, a function given to `get`, `delete` or `map`, with `values`: the fields its template names in their segments, the others in the query. A panic for a function no route has, for one of several templates that has not one given no name, for a value of a segment that is `null`, empty, `.` or `..`, and for a context of a server not run by `HttpApp.runAsync` |
+| `string path<T, S, A>(read this, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read T values) where T : IEncodable` | The path of the route of `endpoint`, a function given to `get`, `delete` or `map`, with `values`: the fields its template names in their segments, the others in the query. A panic for a function no route has, for one of several templates that has not one given no name, for a value of a segment that is `null`, empty, `.` or `..`, for a route of versions whose `{version}` has no value, outside a request of a version and with no field `version`, and for a context of a server not run by `HttpApp.runAsync` |
+
+## `ApiVersioning`
+
+How the [versions of the API](#versions-of-an-api) a request asks for are read, `app.routes.versioning`, as
+`Asp.Versioning`'s `ApiVersioningOptions`; read when `HttpApp.runAsync` starts. The segment `{version}` of a route
+of versions is read whatever it says. A request in which two places say versions that are not the same is answered
+400.
+
+| Field | What it is |
+|---|---|
+| `string? query = "api-version"` | The name of the version in the query, each time it is there; `null` for none |
+| `string? header = null` | The header of the version, each line of it: `"x-api-version"`; `null` for none |
+| `string? mediaType = null` | The parameter of the version in the media type of `content-type` and of each type of `accept`, `application/json; v=2.0`: `"v"`; `null` for none |
+| `List<IApiVersionReader*> readers` | The program's own readers, after these; none by default |
+| `string? assumed = null` | The version a request of none is of, `"1.0"`; `null` answers such a request 400. One that is not a version is an error of the start |
+
+## `ApiVersion`
+
+A version of an API: a major and a minor, `1.0`, or a major alone, `1`, the same version; a date, `2026-12-16`,
+alone or before numbers, `2026-12-16.1.0`; and a status after them, `1.0-beta`, of letters and digits, two
+statuses the same whatever the case of their letters. In order by the date, none first, then the numbers, and a
+version with a status before the same without one. It is equal, compared and written as text.
+
+| Field | What it is |
+|---|---|
+| `DateTime? date = null` | The date, at midnight in UTC; `null` for a version of numbers alone |
+| `int? major = null` | The major |
+| `int? minor = null` | The minor; `null` when it is not written, which is `0` |
+| `string? status = null` | What comes after `-`; `null` for none |
+
+| Signature | What it does |
+|---|---|
+| `ApiVersion? parse(read string text)` | The version `text` writes, or `null` when it is not one: `v2` is not, the `v` of a segment `{version}` being the route's |
+| `int compare(read this, read ApiVersion other)` | The order of the two versions |
+| `ApiVersion clone(read this)` | A copy |
+
+## `IApiVersionReader`
+
+What reads the versions a request asks for from a place `ApiVersioning` does not name, a reader of the program's
+own: it adds each text it finds, as the request wrote it, and nothing when the request says none.
+
+| Signature | What it does |
+|---|---|
+| `void versionsOf(read this, read HttpServerRequest request, ref List<string> found)` | Adds the versions the request asks for to `found` |
 
 ## `IEndpointFilter`
 
@@ -2524,6 +2708,7 @@ and writes the answer at once; a program does not make one, the server gives it.
 | `CancellationToken stopping` | Cancelled when the server begins to stop: an answer that goes on for as long as its client stays ends then |
 | `TraceId traceId` | The [trace](#traceid) of the request: the client's `traceparent` when it is in the form of version `00`, else a new one |
 | `shared Endpoint? endpoint` | The [endpoint](#what-a-route-says-of-itself) the routes of `HttpApp` found for the request, and what its route says of itself; `null` before they look, and for a request no route takes |
+| `ApiVersion? apiVersion` | The [version of the API](#versions-of-an-api) the request asked for, when the route found serves versions; `null` before the routes look, and for a route of no versions |
 | `Links links` | The [links](#links-made-from-a-route) to the routes of `HttpApp`: `ctx.links.path(getOrder, OrderKey { id = 7 })` |
 | `Items items` | [What the request carries](#the-items-of-a-request) from one part of the program to another, each value under a key: empty when the request comes, let go when it has been served |
 
