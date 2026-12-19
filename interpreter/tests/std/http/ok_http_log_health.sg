@@ -1,0 +1,496 @@
+// The log of requests, the probes of health and the defaults (part 8, slice 1; choices 3145 and
+// 3812 to 3817). A line is written for each request once it is answered: the template of its route
+// and not its path, a value of the route only when the program names it, `(no route)` and the path
+// only when asked, the headers and the client named, the bytes each way and the name its `Route`
+// gives; a 5xx as an error. The log is the first of the links of `std`, so a request the link of
+// hosts refuses, or the link of networks, is written too. A host that is the address the client
+// reached is taken (choice 3817). `useDefaults` adds the log, the host when the settings name hosts,
+// the forwarded headers from a unix socket and the headers of security, each in its place, a link
+// the program adds itself in place of the default one, before or after it. The probes: `live`
+// answers while the process does, `ready` while every check passes, a result kept a second, a check
+// that does not end in 5 s failing, and 503 once the server begins to stop; the detailed answer
+// names each check. Links out of their place, names that are not ones, and checks of one name end
+// the run before it listens.
+
+struct Shop {
+    // Whether the database the check looks at is down, and how many times the counting check ran.
+    atomic bool down
+    atomic int runs
+}
+
+shared Shop shopOf() {
+    return new shared Shop { down = atomic false, runs = atomic 0 }
+}
+
+struct Note : IDecodable, IEncodable {
+    string text = ""
+}
+
+struct OrderKey : IDecodable, IEncodable {
+    long id = 0
+}
+
+struct EmailKey : IDecodable, IEncodable {
+    string email = ""
+}
+
+struct PathKey : IDecodable, IEncodable {
+    string path = ""
+}
+
+TextAnswer text(string said) {
+    return TextAnswer { text = said }
+}
+
+async Result<TextAnswer, HttpError> order(OrderKey key, read Shop shop, ref HttpContext ctx) {
+    return Ok(text($"order {key.id}\n".toString()))
+}
+
+async Result<TextAnswer, HttpError> customer(EmailKey key, read Shop shop, ref HttpContext ctx) {
+    return Ok(text($"customer {key.email}\n".toString()))
+}
+
+async Result<TextAnswer, HttpError> file(PathKey key, read Shop shop, ref HttpContext ctx) {
+    return Ok(text($"file {key.path}\n".toString()))
+}
+
+async Result<TextAnswer, HttpError> addNote(NoArgs none, Note note, read Shop shop, ref HttpContext ctx) {
+    return Ok(text($"noted {note.text}\n".toString()))
+}
+
+async Result<TextAnswer, HttpError> boom(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    return Error(HttpError.status(502))
+}
+
+async Result<TextAnswer, HttpError> down(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    shop.down.store(true)
+    return Ok(text("down\n"))
+}
+
+async Result<TextAnswer, HttpError> runs(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    return Ok(text($"runs {shop.runs.load()}\n".toString()))
+}
+
+// The client as the links in front left it.
+async Result<TextAnswer, HttpError> who(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    var remote = ctx.connection.remote()
+    var client = "none"
+    if remote is not null {
+        client = remote.host()
+    }
+    return Ok(text($"client {client}, {ctx.request.scheme()}\n".toString()))
+}
+
+// A check that fails while the database is down.
+struct Database : IHealthCheck {
+    shared Shop shop
+
+    public async Result<void, string> checkAsync(read this, read CancellationToken token) {
+        if this.shop.down.load() {
+            return Error("connection refused")
+        }
+        return Ok()
+    }
+}
+
+// A check that passes, counted.
+struct Counted : IHealthCheck {
+    shared Shop shop
+
+    public async Result<void, string> checkAsync(read this, read CancellationToken token) {
+        _ = this.shop.runs.fetchAdd(1)
+        return Ok()
+    }
+}
+
+// A check that waits for what never comes, until its token is cancelled.
+struct Slow : IHealthCheck {
+    public async Result<void, string> checkAsync(read this, read CancellationToken token) {
+        _ = await Task.delay(60000, token)
+        return Ok()
+    }
+}
+
+struct Nothing : IMiddleware {
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        return await next.runAsync(ref ctx)
+    }
+}
+
+// The log with every option, the host and the networks.
+async Result<HttpApp<Shop>, AppError> logged(ref AppHost host) {
+    var app = HttpApp(host, shopOf())
+    app.server.stopOnSignals = false
+    app.useHttpLogging(HttpLogging { values = List<string> { "id", "PATH" }, path = true, headers = List<string> { "User-Agent", "x-note" }, client = true })
+    app.useHostFiltering(HostFiltering { hosts = List<string> { "shop.example" } })
+    app.useNetworkFiltering()
+    app.listen("127.0.0.1:0")
+    app.routes.get("/orders/{id}", order)
+    app.routes.get("/customers/{email}", customer)
+    app.routes.get("/files/{*path}", file)
+    app.routes.post("/notes", addNote, Route { name = "addNote" })
+    app.routes.get("/boom", boom)
+    app.routes.get("/admin", who, Route { denyNetworks = List<string> { "127.0.0.0/8" } })
+    return Ok(app)
+}
+
+// The defaults, the headers of security the program's own, given after them, with HSTS and a link
+// of the program before them.
+async Result<HttpApp<Shop>, AppError> defaults(ref AppHost host) {
+    var app = HttpApp(host, shopOf())
+    app.server.stopOnSignals = false
+    app.use(new Nothing {})
+    app.useDefaults()
+    app.useHsts()
+    app.useSecurityHeaders(SecurityHeaders { referrerPolicy = "no-referrer" })
+    app.listen("127.0.0.1:0")
+    app.routes.get("/orders/{id}", order)
+    app.routes.get("/who", who)
+    return Ok(app)
+}
+
+// The defaults at a unix socket alone: its peer is a proxy, whose forwarded headers are taken.
+async Result<HttpApp<Shop>, AppError> unixDefaults(ref AppHost host) {
+    var app = HttpApp(host, shopOf())
+    app.server.stopOnSignals = false
+    app.useDefaults()
+    app.listenUnix("log_health.sock")
+    app.routes.get("/who", who)
+    return Ok(app)
+}
+
+// The probes, plain and detailed in a group, and a time to drain once the server is told to stop.
+async Result<HttpApp<Shop>, AppError> probed(ref AppHost host) {
+    var shop = shopOf()
+    var app = HttpApp(host, share shop)
+    app.server.stopOnSignals = false
+    app.server.drainDelay = 1500
+    app.listen("127.0.0.1:0")
+    var health = Health()
+    health.check("database", new Database { shop = share shop })
+    health.check("counted", new Counted { shop = share shop })
+    app.routes.health("/health", health)
+    var inner = Health()
+    inner.detailed = true
+    inner.check("database", new Database { shop = share shop })
+    inner.check("slow.one", new Slow {})
+    var group = app.routes.group("/inner", share shop)
+    group.health("/health", inner)
+    app.routes.get("/down", down)
+    app.routes.get("/runs", runs)
+    return Ok(app)
+}
+
+// Links out of their place, twice, after `use`, and names that are not ones.
+async Result<HttpApp<Shop>, AppError> misplaced(ref AppHost host) {
+    var app = HttpApp(host, shopOf())
+    app.useHsts()
+    app.useHttpLogging(HttpLogging { values = List<string> { "", "{id}", "a/b" }, headers = List<string> { "bad header", "" } })
+    app.useHttpLogging()
+    app.useDefaults()
+    app.useDefaults()
+    return Ok(app)
+}
+
+// Checks whose names are not ones, and two of one name.
+async Result<HttpApp<Shop>, AppError> badChecks(ref AppHost host) {
+    var app = HttpApp(host, shopOf())
+    var health = Health()
+    health.check("data base", new Slow {})
+    health.check("twice", new Slow {})
+    health.check("twice", new Slow {})
+    health.check("", new Slow {})
+    app.routes.health("/health", health)
+    app.routes.health("/probes")
+    app.routes.health("/probes")
+    return Ok(app)
+}
+
+async Result<HttpApp<Shop>, AppError> logAfterUse(ref AppHost host) {
+    var app = HttpApp(host, shopOf())
+    app.use(new Nothing {})
+    app.useHttpLogging()
+    return Ok(app)
+}
+
+// The headers of an answer the test shows.
+const string Shown = "location strict-transport-security x-content-type-options x-frame-options referrer-policy cross-origin-opener-policy content-security-policy cache-control content-type"
+
+// What a request written as `head` is answered over `stream`, on one line: the status, the headers
+// of `Shown` it has, and the body, `a problem` for one, whose trace is new on each run.
+async Result<string, IoError> answer<T>(T stream, read string head) where T : IStream {
+    var conn = stream
+    try await conn.writeBytesAsync(head.asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer)
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    var got = (string.fromUtf8(all[..]) ?? "?").clone()
+    if got.length() < 12 {
+        return Ok("(closed)")
+    }
+    var shown = got[9..12].clone()
+    var end = got.indexOf("\r\n\r\n") ?? got.length()
+    for line in got[..end].split("\r\n") {
+        var colon = line.indexOf(':') ?? -1
+        if colon <= 0 {
+            continue
+        }
+        for name in Shown.split(" ") {
+            if name == line[..colon] {
+                shown = $"{shown}, {line}".toString()
+            }
+        }
+    }
+    if end + 4 <= got.length() {
+        var body = got[end + 4..].trim()
+        if body.startsWith("{\"type\":") {
+            shown = $"{shown}, a problem".toString()
+        } else if !body.isEmpty() {
+            shown = $"{shown}, {body}".toString()
+        }
+    }
+    return Ok(shown)
+}
+
+async Result<string, IoError> ask(int port, read string head) {
+    return await answer(try await TcpStream.connectAsync($"127.0.0.1:{port}".toString()), head)
+}
+
+// `ask`, as a task of its own.
+async Result<string, IoError> askOwned(int port, string head) {
+    return await ask(port, head)
+}
+
+// A request for `path` of `host` with `headers`, each ending in `\r\n`.
+string get(read string path, read string host, read string headers) {
+    return $"GET {path} HTTP/1.1\r\nhost: {host}\r\n{headers}connection: close\r\n\r\n".toString()
+}
+
+// The request written on one line, without `connection: close`.
+string shown(read string request) {
+    var shown = ""
+    for line in request.split("\r\n") {
+        if !line.isEmpty() && !line.startsWith("connection:") {
+            if !shown.isEmpty() {
+                shown.write(" | ")
+            }
+            shown.write(line)
+        }
+    }
+    return shown
+}
+
+// The port in the log in `file`, once it says it; 0 for a log that says the unix socket.
+async Result<int, IoError> portOf(read string file) {
+    var said = "listening on http://127.0.0.1:"
+    for _ in 0..1000 {
+        var text = await File.readTextAsync(file)
+        if text is Ok(log) {
+            for line in log.split("\n") {
+                var at = line.indexOf(said) ?? -1
+                if at >= 0 {
+                    var rest = line[at + said.length()..]
+                    var end = rest.indexOf(' ') ?? rest.length()
+                    return Ok(int.parse(rest[..end]) ?? 0)
+                }
+                if line.contains("listening on http+unix:") {
+                    return Ok(0)
+                }
+            }
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+async Result<UnixStream, IoError> connectUnix() {
+    for _ in 0..200 {
+        var tried = await UnixStream.connectAsync("log_health.sock")
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// Asks `requests` in turn, over the unix socket when the log says it, then stops the application.
+async Result<void, IoError> asking(string file, List<string> requests, CancellationSource stop) {
+    var done = await askAll(file, requests)
+    stop.cancel()
+    return done
+}
+
+async Result<void, IoError> askAll(read string file, read List<string> requests) {
+    var port = try await portOf(file)
+    for i in 0..requests.length() {
+        var request = read requests[i]
+        var got = ""
+        if port == 0 {
+            got = try await answer(try await connectUnix(), request)
+        } else {
+            got = try await ask(port, request)
+        }
+        print($"{shown(request)}\n    -> {got}".toString())
+    }
+    return Ok()
+}
+
+// Asks the probes: kept a second, a check that fails, one that does not end, two at once, and the
+// probes once the server is told to stop.
+async Result<void, IoError> probing(string file, CancellationSource stop) {
+    var done = await probeAll(file, stop)
+    stop.cancel()
+    return done
+}
+
+async Result<void, IoError> probeAll(read string file, read CancellationSource stop) {
+    var port = try await portOf(file)
+    var said = List<string> {
+        get("/health/live", "shop.example", ""),
+        get("/health/ready", "shop.example", ""),
+        get("/health/ready", "shop.example", ""),
+        get("/runs", "shop.example", ""),
+        get("/down", "shop.example", ""),
+        get("/health/ready", "shop.example", "")
+    }
+    for request in read said {
+        print($"{shown(request)}\n    -> {try await ask(port, request)}".toString())
+    }
+    print("(a second later)")
+    await Task.delay(1100)
+    for request in (List<string> { get("/health/ready", "shop.example", ""), get("/runs", "shop.example", ""), get("/inner/health/live", "shop.example", "") }) {
+        print($"{shown(request)}\n    -> {try await ask(port, request)}".toString())
+    }
+    print("(two probes at once, a check that does not end in 5 s)")
+    var slow = get("/inner/health/ready", "shop.example", "")
+    var first = askOwned(port, slow.clone())
+    var second = askOwned(port, slow.clone())
+    var one = try await first
+    var two = try await second
+    print($"{shown(slow)}\n    -> {one}\n    -> {two}".toString())
+    print("(told to stop)")
+    stop.cancel()
+    for request in (List<string> { get("/health/ready", "shop.example", ""), get("/health/live", "shop.example", "") }) {
+        print($"{shown(request)}\n    -> {try await ask(port, request)}".toString())
+    }
+    return Ok()
+}
+
+// A line of the log without its time, and the time and the trace of a request written `T`.
+string normalized(read string line) {
+    var at = line.indexOf(" INFO ") ?? line.indexOf(" WARN ") ?? line.indexOf(" ERROR ") ?? 0
+    var rest = line[at + 1..].clone()
+    var out = ""
+    for word in rest.split(" ") {
+        if !out.isEmpty() {
+            out.write(" ")
+        }
+        if word.startsWith("time=") && word.endsWith("ms") {
+            out.write("time=T")
+        } else if word.startsWith("trace=") {
+            out.write("trace=T")
+        } else {
+            out.write(word)
+        }
+    }
+    return out
+}
+
+// Runs `start` with its log in `file` and `args` on its command line, while `client` asks; then
+// writes the lines of the log of requests and its warnings.
+async Result<void, AppError> serve(Func<ref AppHost, async Result<HttpApp<Shop>, AppError>> start, read string file, List<string> args, List<string> requests) {
+    _ = await File.deleteAsync(file)
+    _ = await Log.toFileAsync(file)
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(file.clone(), requests, stop)
+    var ran = await HttpApp.runAsync(start, "LOGGED", args, token)
+    if await client is Error(e) {
+        print($"client: {e}".toString())
+    }
+    await written(file)
+    return ran
+}
+
+async Result<void, AppError> serveProbes(read string file) {
+    _ = await File.deleteAsync(file)
+    _ = await Log.toFileAsync(file)
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = probing(file.clone(), stop)
+    var ran = await HttpApp.runAsync(probed, "LOGGED", List<string>(), token)
+    if await client is Error(e) {
+        print($"client: {e}".toString())
+    }
+    await written(file)
+    return ran
+}
+
+// The lines of the log in `file` of requests and warnings, then the file deleted.
+async void written(read string file) {
+    Log.toStandardError()
+    var text = await File.readTextAsync(file)
+    if text is Ok(log) {
+        for line in log.split("\n") {
+            if line.contains(" in=") || line.contains(" WARN ") {
+                print($"log: {normalized(line)}".toString())
+            }
+        }
+    }
+    _ = await File.deleteAsync(file)
+}
+
+// The error a run ended with.
+string outcome(Result<void, AppError> ran) {
+    if ran is Error(e) {
+        return $"{e}".toString()
+    }
+    return "ran"
+}
+
+async Result<void, AppError> main() {
+    print("-- the log of requests")
+    try await serve(logged, "log_health_logged.log", List<string>(), List<string> {
+        get("/orders/42", "shop.example", "user-agent: curl/8.7\r\n"),
+        get("/customers/ada%40example.com", "shop.example", "x-note: say \"hi\" \\ there\r\n"),
+        get("/files/a/b%20c.txt", "shop.example", ""),
+        "POST /notes HTTP/1.1\r\nhost: shop.example\r\ncontent-type: application/json\r\ncontent-length: 13\r\nconnection: close\r\n\r\n{\"text\":\"hi\"}",
+        get("/boom", "shop.example", ""),
+        get("/admin", "shop.example", ""),
+        get("/wp-login.php?x=1", "shop.example", ""),
+        get("/orders/7", "other.example", ""),
+        get("/orders/8", "127.0.0.1:1", ""),
+        get("/orders/9", "127.0.0.2", ""),
+        get("/orders/10", "[::1]", "")
+    })
+
+    print("-- the defaults")
+    try await serve(defaults, "log_health_defaults.log", List<string> { "--server.hosts=shop.example" }, List<string> {
+        get("/orders/42", "shop.example", ""),
+        get("/orders/42", "other.example", ""),
+        get("/who", "shop.example", "x-forwarded-for: 203.0.113.7\r\n")
+    })
+    print("-- the defaults, no host named")
+    try await serve(defaults, "log_health_defaults.log", List<string>(), List<string> {
+        get("/orders/42", "other.example", "")
+    })
+    print("-- the defaults at a unix socket")
+    try await serve(unixDefaults, "log_health_unix.log", List<string>(), List<string> {
+        get("/who", "shop.example", "x-forwarded-for: 203.0.113.7\r\nx-forwarded-proto: https\r\n")
+    })
+
+    print("-- the probes of health")
+    try await serveProbes("log_health_probes.log")
+
+    print($"misplaced: {outcome(await HttpApp.runAsync(misplaced, "LOGGED"))}".toString())
+    print($"the log after `use`: {outcome(await HttpApp.runAsync(logAfterUse, "LOGGED"))}".toString())
+    print($"checks of no name: {outcome(await HttpApp.runAsync(badChecks, "LOGGED"))}".toString())
+    return Ok()
+}

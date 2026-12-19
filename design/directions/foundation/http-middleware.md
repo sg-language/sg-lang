@@ -40,9 +40,10 @@ program starts, so that authorization never runs before authentication.
 
 - The pipeline of part 6 and the router of part 7 are built: `IMiddleware` and `Next`, the links before routing
   and after it, the filter of an answer, `ctx.endpoint` with what its `Route` says, groups of a prefix, a host and
-  a listener. The links in front are built (19 December 2026): `useForwardedHeaders`, `useHostFiltering` and
-  `usePathBase`, each in its place, the order checked at the start, and `IpNetwork` in `std.net`; the rest of the
-  first slice and the slices after it are not, and a program writes those links by hand.
+  a listener. The first slice is built (19 December 2026): `useForwardedHeaders`, `useHostFiltering` and
+  `usePathBase`, `useHsts`, `useHttpsRedirection`, `useSecurityHeaders` and `useNetworkFiltering`, each in its
+  place, the order checked at the start, `IpNetwork` in `std.net`, the log of requests around them, the probes of
+  health and `useDefaults`; the slices after it are not, and a program writes those links by hand.
 - `std` has what the links are made of: `Gzip`, `Deflate` and `Zlib` that read with a limit on what comes out
   ([compression](../../../website/docs/library/compression.md)), and the server's compression of answers
   (`HttpServerOptions.compressAnswers`); `Directory.openRoot`, a folder that no path from outside leads out of,
@@ -71,9 +72,10 @@ which needs no token.
    before the part started ([choice
    3106](../../decisions/2026-12-08.md#authorization-compression-and-the-order-of-the-links)).* The places,
    in order, as [the inventory](aspnetcore-inventory.md#the-order-of-the-middleware) writes them beside ASP.NET
-   Core's ([choice 3799](../../decisions/2026-12-19.md#the-middleware-gone-over)): before the endpoint is found
-   (`useBeforeRouting`), the forwarded headers and the host; after it, HTTPS and HSTS with the headers of
-   security, the networks taken (choice 3801), the log of requests, cross-origin rules, authentication, the
+   Core's ([choice 3799](../../decisions/2026-12-19.md#the-middleware-gone-over)): the log of requests around
+   everything ([choice 3813](../../decisions/2026-12-19.md#the-log-health-and-the-defaults)); before the endpoint
+   is found (`useBeforeRouting`), the forwarded headers and the host; after it, HTTPS and HSTS with the headers of
+   security, the networks taken (choice 3801), cross-origin rules, authentication, the
    language of the request ([`localization.md`](localization.md#the-language-of-a-request), after the preview),
    protection against other sites, authorization, sessions, limits on rate, timeouts, caching, compression, the
    program's links, and then the groups' links, the filters and the endpoint. *Choice 3586:* files are a route
@@ -88,6 +90,11 @@ which needs no token.
 2. **`app.useDefaults()` adds the links a server on the internet should have, in their places:** forwarded headers
    when the settings name proxies, the host when they name hosts, the headers of security, the log of requests.
    Nothing is added without it but part 6's answers of errors, so a program pays only for what it asks for.
+   *Built on 19 December 2026 ([choices 3815 and 3816](../../decisions/2026-12-19.md#the-log-health-and-the-defaults)):*
+   the links are added when the run starts, each after the link of `std` before it in the order, as ASP.NET
+   Core's `WebApplication` adds its own; one the program adds with options of its own is taken in place of the
+   default, written before `useDefaults()` or after it; the forwarded headers are added too when the program
+   listens at a unix socket, whose peer is a proxy (choice 3811).
 
 ## In front
 
@@ -314,7 +321,12 @@ which needs no token.
 
 ## Health
 
-19. **Two probes, for the platform.** `routes.health("/health")` adds `/health/live`, which answers 200 while the
+19. **Two probes, for the platform.** *Built on 19 December 2026 ([choice
+    3814](../../decisions/2026-12-19.md#the-log-health-and-the-defaults)): `routes.health("/health", health)`, a check
+    an `IHealthCheck` of two states, `async Result<void, string> checkAsync(read this, read CancellationToken token)`,
+    added to `Health()` by name; why it failed goes to the log. The link of hosts takes the address the client
+    reached ([choice 3817](../../decisions/2026-12-19.md#the-log-health-and-the-defaults)), which a platform's probe
+    asks for.* `routes.health("/health")` adds `/health/live`, which answers 200 while the
     process can answer at all, and `/health/ready`, which answers 200 when the program is ready: not while it
     starts, not once it begins to stop (the `drainDelay` of [part 5](http-server.md#stopping-gracefully)), and
     not while a check of the program fails. A check names `IHealthCheck`, an async method with a token; the checks
@@ -327,7 +339,10 @@ which needs no token.
 
 ## The log of requests
 
-20. **A line for each request, after its answer:** the method, the template of the route and not its path, the
+20. **A line for each request, after its answer:** *Built on 19 December 2026, `app.useHttpLogging(HttpLogging
+    {...})` ([choices 3812 and 3813](../../decisions/2026-12-19.md#the-log-health-and-the-defaults)): what it
+    writes of a request's values named in `HttpLogging`, its body not yet; the first of the links of `std`, so a
+    request the links in front answer is written too.* The method, the template of the route and not its path, the
     status, the bytes each way, the time, the trace ([part 6, proposal
     13](http-framework.md#the-context-of-a-request)), and the endpoint's name: `GET /customers/{email} 200`. *Its
     path was decided before the part started ([choice
@@ -392,8 +407,8 @@ take up before the preview. That a link allocates nothing on a request it does n
 1. **The order and the front:** the places of the links and their check, `useDefaults`, forwarded headers, the
    host and the networks, the path base (choice 3808), HTTPS and HSTS (choice 3800), the headers of security, the
    log of requests, health. *The places and their check, the forwarded headers, the host, the path base, the
-   networks, HTTPS and HSTS and the headers of security built on 19 December 2026; the log of requests, health
-   and `useDefaults` next.*
+   networks, HTTPS and HSTS, the headers of security, the log of requests, health and `useDefaults` built on 19
+   December 2026: the slice is done.*
 2. **Files.**
 3. **Cross-origin:** CORS, and the protection against requests from other sites.
 4. **Limits:** limits on rate, timeouts, compressed bodies.

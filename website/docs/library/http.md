@@ -203,7 +203,9 @@ It prints, with the log's line on the standard error:
 | `void listenUnix(ref this, read string path, ListenOptions options = ListenOptions {})` | Listens at a path of the machine once the application runs |
 | `void use(ref this, IMiddleware* link)` | Adds a [link](#the-pipeline) after those added before it |
 | `void useBeforeRouting(ref this, IMiddleware* link)` | Adds a link that runs before the endpoint is found, before every link of `use`; `start` adds these first, and one added after a link of `use` ends the run before it serves |
-| `void useForwardedHeaders(ref this, ForwardedHeaders options = ForwardedHeaders {})` | Adds the link of [forwarded headers](#the-links-in-front), the first link of `std`, as ASP.NET Core's `UseForwardedHeaders` |
+| `void useDefaults(ref this)` | Adds the links a server on the internet should have, [each in its place](#the-defaults) when the run starts: the log of requests, the forwarded headers and the hosts when the settings name them, and the headers of security; one the program adds itself is taken in place of the default |
+| `void useHttpLogging(ref this, HttpLogging options = HttpLogging {})` | Adds the [log of requests](#the-log-of-requests), the first link of `std`, around the rest, as ASP.NET Core's `UseHttpLogging` |
+| `void useForwardedHeaders(ref this, ForwardedHeaders options = ForwardedHeaders {})` | Adds the link of [forwarded headers](#the-links-in-front), after the log, as ASP.NET Core's `UseForwardedHeaders` |
 | `void useHostFiltering(ref this, HostFiltering options = HostFiltering {})` | Adds the link of [hosts](#the-links-in-front), after the forwarded headers, as ASP.NET Core's `UseHostFiltering` |
 | `void usePathBase(ref this, read string base)` | Adds the link that takes `base` off the front of the path, after the host, as ASP.NET Core's `UsePathBase` |
 | `void useHsts(ref this, Hsts options = Hsts {})` | Adds the link of [HSTS](#once-the-endpoint-is-found), the first once the endpoint is found, as ASP.NET Core's `UseHsts` |
@@ -349,6 +351,7 @@ the route `GET /v{n}`: a segment is a value or a word, not both: `v{n}`
 | `void filter(ref this, IEndpointFilter* filter)` | Gives the endpoint of every route a [filter](#filters-of-an-endpoint), the routes added before and after; the first given runs first |
 | `RouteGroup<T> group<T>(ref this, read string prefix, shared T state, read Route route = Route {}) from this where T : ISendable` | A [group](#groups-of-routes) of routes whose templates start with `prefix`, its endpoints given `state` |
 | `RouteGroup<T> host<T>(ref this, read string host, shared T state, read Route route = Route {}) from this where T : ISendable` | A group whose routes a request to `host` alone sees, its port aside: `api.example.com`, or `*.example.com` for every name below it |
+| `void health(ref this, read string prefix, Health? health = null, read Route route = Route {})` | Adds the [probes of health](#the-probes-of-health) under `prefix`, `GET {prefix}/live` and `GET {prefix}/ready`, as ASP.NET Core's `MapHealthChecks` |
 | `RouteGroup<T> listener<T>(ref this, read string name, shared T state, read Route route = Route {}) from this where T : ISendable` | A group whose routes a request through the listener `name` alone sees (`ListenOptions.name`) |
 | `Links links(read this)` | The [links](#links-made-from-a-route) to the routes added so far, as `ctx.links` gives them in a request: for links made outside one |
 
@@ -1410,6 +1413,7 @@ from.
 | `RouteGroup<T> group<T>(ref this, read string prefix, shared T state, read Route route = Route {}) from this where T : ISendable` | A group inside this one, its prefix after this one's |
 | `RouteGroup<T> host<T>(ref this, read string host, shared T state, read Route route = Route {}) from this where T : ISendable` | A group inside this one whose routes a request to `host` alone sees |
 | `RouteGroup<T> listener<T>(ref this, read string name, shared T state, read Route route = Route {}) from this where T : ISendable` | A group inside this one whose routes a request through the listener `name` alone sees |
+| `void health(ref this, read string prefix, Health? health = null, read Route route = Route {})` | Adds the [probes of health](#the-probes-of-health) under `prefix`, after the prefix of the group: on a group of a listener, for the platform alone |
 
 ## `Route`
 
@@ -1803,18 +1807,18 @@ The links run in the order `start` adds them. Those of `useBeforeRouting` run fi
 for what changes the request it is found by: a rewrite, the scheme and the host a proxy forwarded, the path taken
 off in front. A link of `useBeforeRouting` added after one of `use` ends the run before it serves, with the order
 written in the error. Each link of `std` is added by a method of its own, `app.useForwardedHeaders()`, which puts
-it in its place: one added after a link of `std` whose place is after its own, one added twice, and one of
+it in its place, or by [`app.useDefaults()`](#the-defaults): one added after a link of `std` whose place is after its own, one added twice, and one of
 those before routing added after a link of `use` end the run before it serves, the error naming the two links
 and writing their order, so that a program never runs in an order it does not say. A link of the program's own
 runs where `start` adds it, and one that does one of these things takes its place:
 
 | | Links | ASP.NET Core |
 |---|---|---|
-| 1 | The answers of errors | `UseExceptionHandler`, first |
-| 2 | `useForwardedHeaders`, `useHostFiltering`, `usePathBase`, in that order, and the links of `useBeforeRouting` | `UseForwardedHeaders`, `UseHostFiltering`, `UsePathBase` |
+| 1 | `useHttpLogging`, around the rest and the answers of errors | `UseHttpLogging`, early |
+| 2 | The answers of errors | `UseExceptionHandler`, first |
+| 3 | `useForwardedHeaders`, `useHostFiltering`, `usePathBase`, in that order, and the links of `useBeforeRouting` | `UseForwardedHeaders`, `UseHostFiltering`, `UsePathBase` |
 | | *The endpoint is found* | `UseRouting` |
-| 3 | `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, in that order | `UseHsts`, `UseHttpsRedirection` |
-| 4 | The log of requests | `UseHttpLogging` |
+| 4 | `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, in that order | `UseHsts`, `UseHttpsRedirection` |
 | 5 | CORS | `UseCors` |
 | 6 | Authentication | `UseAuthentication` |
 | 7 | The protection against other sites | `UseAntiforgery` |
@@ -1852,8 +1856,10 @@ The links of `std` that run before the endpoint is found:
 - **The hosts** (`useHostFiltering`): a request for a host [`HostFiltering`](#hostfiltering) or the settings'
   `server.hosts` does not name is answered 400, so that a name someone else points at the server (DNS rebinding)
   reaches nothing; a host is found whatever its port and the case of its letters, `*.shop.example` takes every
-  name under `shop.example`, and `*` every host. With none named, every host is taken, and in production the log
-  says so at the start.
+  name under `shop.example`, and `*` every host. A request for the address the client reached the server at is
+  taken too, as a platform's probe asks for the pod's address (`Host: 10.1.2.3:8080`): a link made from it leads
+  to the server itself; any other address is refused. With none named, every host is taken, and in production the
+  log says so at the start.
 - **The path base** (`usePathBase("/shop")`): a request whose path starts with `/shop`, whatever the case of its
   letters and however they are escaped, has it taken off in front, so that the program's routes are those it has
   at `/`; `ctx.request.pathBase()` is `/shop`, after a prefix a proxy forwarded, and every
@@ -1897,7 +1903,7 @@ A link of `std` given what is wrong ends the run before it serves, every mistake
 
 ```text
 `app.useHostFiltering()`: the host `shop.example:80` has a port: a host is taken at every port
-`app.useForwardedHeaders()` was called after `app.useHostFiltering()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders` and `useNetworkFiltering`, in that order; the program's own links run where `start` adds them
+`app.useForwardedHeaders()` was called after `app.useHostFiltering()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders` and `useNetworkFiltering`, in that order; the program's own links run where `start` adds them
 `app.useForwardedHeaders()`: the proxy `10.0.0.1/8` is not an address or a network, `10.0.0.5` or `10.0.0.0/8`
 `app.usePathBase()` was called twice: each link of `std` runs once
 ```
@@ -1958,6 +1964,120 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
 `https://shop.example/`; with `x-forwarded-proto: https`, `200` with `strict-transport-security` and the headers
 of security; `GET /admin/` from a client the proxy names `203.0.113.7`, `403`, and from `10.1.2.3`, `200`.
 
+### The log of requests
+
+`app.useHttpLogging()` writes a line in the [log](./log.md) for each request once it is answered: the method, the
+template of the route and not its path, the status, the bytes of the body read and written, the time, the
+[trace](#traceid), and the name of the endpoint when its [`Route`](#route) gives one.
+
+```text
+2026-12-19T20:15:03.123Z INFO  GET /customers/{email} 200 in=0 out=25 time=1.2ms trace=4bf92f3577b34da6a3ce929d0e0e4736
+2026-12-19T20:15:03.130Z INFO  POST /notes 200 in=13 out=9 time=0.8ms trace=0af7651916cd43dd8448eb211c80319c endpoint=addNote
+2026-12-19T20:15:03.141Z INFO  GET (no route) 404 in=0 out=127 time=0.1ms trace=b7ad6b7169203331b7ad6b7169203331
+```
+
+A path holds values, an email or the token of a link that resets a password, so nothing of a request's values is
+written unless [`HttpLogging`](#httplogging) names it: a value of the route, written in its template in place of
+its name (`GET /orders/42`); the path of a request no route takes (`GET (no route) /wp-login.php 404`); a header,
+`user-agent="curl/8.7"`; the client's address. The body is not written. A 5xx is written as an error, the rest as
+information, and a line of a level that is off is not made; `aborted` stands in place of the status of a client
+gone before it was answered. The log is the first of the links of `std`, around the rest and the answers of
+errors, so a request a link in front answers, 400 for its host, 308 to HTTPS, 403 for its network, is written
+too, with the client the forwarded headers named.
+
+### The probes of health
+
+`app.routes.health("/health", health)` adds the two probes a platform asks, as ASP.NET Core's
+`MapHealthChecks`: `GET /health/live` answers 200 while the process can answer at all, and `GET /health/ready`
+200 while every check passes, 503 while one fails and once the server begins to stop, through its `drainDelay`,
+so that the platform sends no new client. A check is an [`IHealthCheck`](#ihealthcheck), given to
+[`Health`](#health) by its name.
+
+```sg nocheck
+struct Shop {
+    shared Pool pool
+}
+
+struct DatabaseCheck : IHealthCheck {
+    shared Pool pool
+
+    public async Result<void, string> checkAsync(read this, read CancellationToken token) {
+        if await this.pool.pingAsync(token) is Error(e) {
+            return Error($"the database: {e}".toString())
+        }
+        return Ok()
+    }
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var shop = new shared Shop { pool = Pool.open(host) }
+    var app = HttpApp(host, share shop)
+    var health = Health()
+    health.check("database", new DatabaseCheck { pool = share shop.pool })
+    app.routes.health("/health", health)
+    return Ok(app)
+}
+```
+
+The checks run together, each given a token cancelled after 5 s; one that ends after it fails. Their result is
+kept a second, and a probe that comes while they run waits for it, so that probes cannot drive a database. The
+answer is `ok` or `failing`, `cache-control: no-store, no-cache`; why a check failed is written in the log, never
+in the answer, since a probe that answers anyone tells them what the program depends on. With `health.detailed`,
+the answer names each check, `{"status":"failing","checks":{"database":"failing"}}`, for probes only the platform
+reaches: on a [group of a listener](#groups-of-routes) of its own, `app.routes.listener("inner",
+share shop).health("/health", health)`. A check of no name or two of one name end the run before it serves.
+
+### The defaults
+
+`app.useDefaults()` adds the links a server on the internet should have, each in its place, when the run starts:
+the log of requests; the forwarded headers when the settings' `server.proxies` names proxies or the program
+listens at a unix socket, whose peer is a proxy; the hosts when the settings' `server.hosts` names hosts, and with
+none named the log says at the start in production that every host is taken; and the headers of security. HSTS
+and HTTPS are not among them, since a proxy in front often holds the certificate. A link the program adds itself,
+with options of its own, is taken in place of the default one, written before `useDefaults()` or after it, as
+ASP.NET Core's `WebApplication` leaves out a link of its own the program adds:
+
+```sg nocheck
+app.useDefaults()
+app.useHsts()
+app.useSecurityHeaders(SecurityHeaders { contentSecurityPolicy = "default-src 'self'" })
+```
+
+The defaults' links go each right after the link of `std` before it in the order, or first: the headers of
+security after HSTS here.
+
+## `HttpLogging`
+
+What the [log of requests](#the-log-of-requests) writes of a request besides its shape, as ASP.NET Core's
+`HttpLoggingOptions` names what it writes.
+
+| Field | Default | What it is |
+|---|---|---|
+| `List<string> values` | empty | The values of the route written in its template in place of their names, escaped as a link escapes them: with `id`, `GET /orders/42` for the route `/orders/{id}`, and with `path`, `/files/a/b%20c.txt` for `/files/{*path}`. A name that is not one ends the run before it serves |
+| `bool path` | `false` | Whether a request no route takes is written with its path as the client wrote it, `GET (no route) /wp-login.php 404` |
+| `List<string> headers` | empty | The headers of the request written at the end of its line, each `name="value"`, its `"` and `\` escaped; one the request lacks is left out |
+| `bool client` | `false` | Whether the client's address is written without its port, as the forwarded headers left it, `client=203.0.113.9`; `client=-` for a client of a unix socket no proxy named |
+
+## `Health`
+
+The checks of the [probe `ready`](#the-probes-of-health), made with `Health()`.
+
+| Signature | What it does |
+|---|---|
+| `Health Health()` | No checks: `ready` answers 200 while the server serves |
+| `void check(ref this, read string name, IHealthCheck* check)` | Adds a check of `name`: letters, digits, `-`, `_` and `.`, one name for each check |
+
+| Field | Default | What it is |
+|---|---|---|
+| `bool detailed` | `false` | Whether the answer names each check, `{"status":"ok","checks":{"database":"ok"}}`, in place of `ok` or `failing` alone |
+
+## `IHealthCheck`
+
+`public interface IHealthCheck : ISendable { async Result<void, string> checkAsync(read this, read
+CancellationToken token) }`: a check of what the program needs to serve, as ASP.NET Core's `IHealthCheck`. `Ok()`
+when it serves; an error that says why when it does not, which the log writes. One value for every probe, lent
+`read` to several at once. Its token is cancelled 5 s after it starts, and a check that ends after it fails.
+
 ## `ForwardedHeaders`
 
 What the link of forwarded headers takes, and from whom, as ASP.NET Core's `ForwardedHeadersOptions`.
@@ -1977,7 +2097,8 @@ path. A `Forwarded` whose quote does not end gives nothing.
 
 ## `HostFiltering`
 
-The hosts the link of hosts takes requests for, as ASP.NET Core's `HostFilteringOptions`.
+The hosts the link of hosts takes requests for, as ASP.NET Core's `HostFilteringOptions`. A request for the
+address the client reached the server at is taken besides them, as a platform's probe asks for it.
 
 | Field | Default | What it is |
 |---|---|---|

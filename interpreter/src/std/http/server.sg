@@ -1867,6 +1867,15 @@ public struct HttpServerResponse {
         return status != 0 ? status : this.redirected
     }
 
+    // The bytes of the body of the answer written so far, after its filters (part 8, proposal 20).
+    long bodyBytes(read this) {
+        long bytes = 0
+        ref this.cell as c {
+            bytes = c.writing.bodyBytes
+        }
+        return bytes
+    }
+
     // Whether the answer has begun, so that its status and headers are set.
     public bool hasStarted(read this) {
         var started = false

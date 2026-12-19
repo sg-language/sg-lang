@@ -39,7 +39,14 @@ The types are seen from every file of a program, with no `require` line and no `
   once the listeners are bound), the headers of security, and the networks of the route's `Endpoint` (read by
   `routing.sg` as the route is added) over the server's. `ForwardedHeaders`, `HostFiltering`, `Hsts`,
   `HttpsRedirection`, `SecurityHeaders` and `NetworkFiltering` are their options, and `HttpStdOrder` the order a
-  link out of its place is told.
+  link out of its place is told. Around them all the log of requests (choices 3812 and 3813), `HttpLogLink`,
+  which `app.useHttpLogging()` keeps in the application and `handleAsync` runs once the request is answered, its
+  options `HttpLogging`: the bytes of the body written are counted by `HttpWriting.bodyBytes` of `http.sg`, those
+  read are the reading's `given`. `useDefaults()` (choices 3815 and 3816) adds its links when the run starts,
+  each after the link of `std` before it in the order, by the places `app.sg` keeps beside the links.
+- `health.sg`: the probes of health (part 8, choice 3814) that `routes.health(prefix, health)` of `routing.sg`
+  adds: `IHealthCheck`, `Health`, and the result of the checks kept a second under a lock, a probe that comes
+  while they run waiting for it with `await lock ... when`, the checks run together in a `TaskGroup`.
 - `routing.sg`: the routes of `HttpApp` (choices 3726 to 3729): `Routes<S>`, `app.routes`, each a method, a template
   and what answers it, an `IHttpRouted` of `endpoints.sg`, made into a tree of segments as `add` adds them, with the ties and the templates that do not
   read kept for `runAsync` to name; a request's route found once, where the links of `useBeforeRouting` end, and

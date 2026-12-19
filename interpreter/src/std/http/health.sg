@@ -1,0 +1,230 @@
+// The probes of health a platform asks (part 8, proposal 19, choice 3814), as ASP.NET Core's
+// `MapHealthChecks` with tags for live and ready:
+//
+//     var health = Health()
+//     health.check("database", new DatabaseCheck { pool = share state.pool })
+//     app.routes.health("/health", health)
+//
+// `/health/live` answers 200 while the process can answer at all; `/health/ready` answers 200 while
+// every check passes, and 503 once the server begins to stop (its `drainDelay`, part 5) or while a
+// check fails. The checks run together, each given a token cancelled after 5 s, and their result is
+// kept for a second, so that probes cannot drive a database; a probe that comes while they run waits
+// for their result. The answer says `ok` or `failing` and nothing more unless `Health.detailed` asks
+// for each check by name, since a probe that answers anyone tells them what the program depends
+// on; why a check failed is written in the log, never in the answer. A program that serves the
+// probes to the platform alone puts them on a listener of its own, `app.routes.listener("inner",
+// state).health("/health", health)`.
+
+// A check of what the program needs to serve, which `/health/ready` runs (choice 3814), as ASP.NET
+// Core's `IHealthCheck`: `Ok()` when it serves, an error that says why when it does not, which the
+// log writes. One value for every probe, lent `read` to several at once: what it keeps between
+// them is `atomic` or `locked`. A check that ends after its token is cancelled, 5 s after it
+// started, fails.
+public interface IHealthCheck : ISendable {
+    async Result<void, string> checkAsync(read this, read CancellationToken token)
+}
+
+// The checks of `/health/ready`, and how it answers (choice 3814): `Health()`, then
+// `health.check(name, check)` for each.
+public struct Health {
+    // Whether the answer names each check, `{"status":"failing","checks":{"database":"failing"}}`, in
+    // place of `ok` or `failing` alone: for probes only the platform reaches.
+    public bool detailed = false
+    List<string> names
+    List<IHealthCheck*> checks
+
+    // No checks: `ready` answers 200 while the server serves.
+    public Health create() {
+        return Health { names = List<string>(), checks = List<IHealthCheck*>() }
+    }
+
+    // Adds a check of `name`: letters, digits, `-`, `_` and `.`, one name for each check.
+    public void check(ref this, read string name, IHealthCheck* check) {
+        this.names.add(name.clone())
+        this.checks.add(check)
+    }
+}
+
+// How long a check is given before its token is cancelled, and how long a result is kept, in
+// milliseconds.
+const int HttpHealthTime = 5000
+const long HttpHealthKept = 1000
+
+// The probes and what they share: the checks, and their last result.
+struct HttpHealth {
+    List<string> names
+    List<IHealthCheck*> checks
+    bool detailed
+    shared locked HttpHealthResult last
+}
+
+// The last result of the checks, one for each, and whether they run now.
+struct HttpHealthResult {
+    bool running = false
+    // When the last run ended; `null` before the first.
+    Instant? at = null
+    List<bool> each = List<bool>()
+}
+
+// What one run of the checks found, written by each as it ends.
+struct HttpHealthRun {
+    List<bool> each
+}
+
+// The probes of `health`, its names checked: one that is not a name, or one twice, is added to
+// `mistakes`, for the start to give back.
+shared HttpHealth httpHealthOf(Health health, ref List<string> mistakes) {
+    for i in 0..health.names.length() {
+        var name = read health.names[i]
+        var good = !name.isEmpty()
+        for c in name.asBytes() {
+            if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.') {
+                good = false
+            }
+        }
+        if !good {
+            mistakes.add($"`Health.check(\"{name}\", ...)`: the name of a check is letters, digits, `-`, `_` and `.`".toString())
+        }
+        for j in 0..i {
+            if health.names[j] == name {
+                mistakes.add($"`Health.check(\"{name}\", ...)`: two checks have this name, which the answer tells them apart by".toString())
+            }
+        }
+    }
+    return new shared HttpHealth { names = health.names, checks = health.checks, detailed = health.detailed, last = new shared locked HttpHealthResult {} }
+}
+
+// The probe of `live`: 200 while the process answers.
+struct HttpHealthLive : IEndpoint {
+    bool detailed
+
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        _ = ctx.response.headers.set("cache-control", "no-store, no-cache")
+        if this.detailed {
+            try await ctx.response.respondAsync(200, "application/json", "{\"status\":\"ok\"}".asBytes())
+        } else {
+            try await ctx.response.respondAsync(200, "text/plain; charset=utf-8", "ok".asBytes())
+        }
+        return Ok()
+    }
+}
+
+// The probe of `ready`: 200 while the server serves and every check passes, else 503.
+struct HttpHealthReady : IEndpoint {
+    shared HttpHealth health
+
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        List<bool>? each = null
+        if !ctx.stopping.isCancelled() {
+            each = await httpHealthResults(share this.health)
+        }
+        var ok = each is not null
+        if each is not null {
+            for one in read each {
+                ok = ok && one
+            }
+        }
+        var status = ok ? 200 : 503
+        var word = ok ? "ok" : "failing"
+        _ = ctx.response.headers.set("cache-control", "no-store, no-cache")
+        if !this.health.detailed {
+            try await ctx.response.respondAsync(status, "text/plain; charset=utf-8", word.asBytes())
+            return Ok()
+        }
+        var body = List<byte>()
+        body.addAll("{\"status\":\"".asBytes())
+        body.addAll(word.asBytes())
+        body.addAll("\",\"checks\":{".asBytes())
+        for i in 0..this.health.names.length() {
+            if i > 0 {
+                body.add(',')
+            }
+            body.add('"')
+            body.addAll(this.health.names[i].asBytes())
+            body.addAll("\":\"".asBytes())
+            var passed = false
+            if each is not null {
+                passed = each[i]
+            }
+            body.addAll((passed ? "ok" : "failing").asBytes())
+            body.add('"')
+        }
+        body.addAll("}}".asBytes())
+        try await ctx.response.respondAsync(status, "application/json", body[..])
+        return Ok()
+    }
+}
+
+// The result of the checks of `health`, one for each: the last one when it is under a second old,
+// else that of a run, this request's or another's it waits for; `null` when another's has not ended
+// in the time a check is given and a second.
+async List<bool>? httpHealthResults(shared HttpHealth health) {
+    if health.checks.isEmpty() {
+        return List<bool>()
+    }
+    List<bool>? kept = null
+    var run = false
+    lock health.last as last {
+        var at = last.at
+        if at is not null && at.elapsed().milliseconds() < HttpHealthKept {
+            kept = last.each.clone()
+        } else if !last.running {
+            last.running = true
+            run = true
+        }
+    }
+    if kept is not null {
+        return kept
+    }
+    if run {
+        var each = await httpHealthCheckAll(share health)
+        lock health.last as last {
+            last.running = false
+            last.at = Instant.now()
+            last.each = each.clone()
+        }
+        return each
+    }
+    var limit = CancellationSource.after(HttpHealthTime + 1000)
+    List<bool>? got = null
+    await lock (limit.token()) health.last as last when !last.running {
+        got = last.each.clone()
+    } cancelled {
+    }
+    return got
+}
+
+// Runs every check of `health` together, and gives what each found.
+async List<bool> httpHealthCheckAll(shared HttpHealth health) {
+    var results = new shared locked HttpHealthRun { each = List<bool>.repeat(false, health.checks.length()) }
+    var limit = CancellationSource.after(HttpHealthTime)
+    var group = TaskGroup()
+    for i in 0..health.checks.length() {
+        group.add(httpHealthCheckOne(share health, i, share results, limit.token()))
+    }
+    await group.whenAll()
+    var each = List<bool>()
+    lock results as found {
+        each = found.each.clone()
+    }
+    return each
+}
+
+// Runs the check `at` of `health`, and writes in `results` whether it passed; why it failed goes to
+// the log.
+async void httpHealthCheckOne(shared HttpHealth health, nint at, shared locked HttpHealthRun results, CancellationToken token) {
+    var outcome = await health.checks[at].checkAsync(token)
+    var name = read health.names[at]
+    match outcome {
+        Ok => {
+            if token.isCancelled() {
+                Log.warn($"health: the check \"{name}\" fails: it did not end in {HttpHealthTime / 1000} s".toString())
+            } else {
+                lock results as found {
+                    found.each[at] = true
+                }
+            }
+        }
+        Error(why) => Log.warn($"health: the check \"{name}\" fails: {why}".toString())
+    }
+}

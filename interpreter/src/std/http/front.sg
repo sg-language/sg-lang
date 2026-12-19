@@ -1,12 +1,40 @@
-// The links of `std` in front of a program's (part 8, slice 1): the headers a proxy forwards, the
-// hosts the program serves, and the part of the path taken off in front, before the endpoint is
-// found; HSTS, HTTPS, the headers of security and the networks taken, once it is. Each is added by
-// a method of `HttpApp` (choice 3807), `app.useForwardedHeaders()`, `app.useHostFiltering()`,
-// `app.usePathBase("/shop")`, `app.useHsts()`, `app.useHttpsRedirection()`,
-// `app.useSecurityHeaders()` and `app.useNetworkFiltering()`, which puts it in its place; a link of
+// The links of `std` in front of a program's (part 8, slice 1): the log of requests, around the
+// rest; the headers a proxy forwards, the hosts the program serves, and the part of the path taken
+// off in front, before the endpoint is found; HSTS, HTTPS, the headers of security and the networks
+// taken, once it is. Each is added by a method of `HttpApp` (choice 3807), `app.useHttpLogging()`,
+// `app.useForwardedHeaders()`, `app.useHostFiltering()`, `app.usePathBase("/shop")`,
+// `app.useHsts()`, `app.useHttpsRedirection()`, `app.useSecurityHeaders()` and
+// `app.useNetworkFiltering()`, which puts it in its place, or by `app.useDefaults()`; a link of
 // `std` added out of its place, or twice, is an error of the start (choice 3106). Those before the
 // endpoint is found run before every link of `use`, and each costs a request it does not touch a
 // call and a test.
+
+// What the log of requests writes of a request besides its shape (proposal 20, choices 3145 and
+// 3812), as ASP.NET Core's `HttpLoggingOptions` names what it writes:
+//
+//     app.useHttpLogging(HttpLogging { values = List<string> { "id" }, headers = List<string> { "user-agent" } })
+//
+// A line is written for each request once it is answered, `GET /customers/{email} 200 in=0
+// out=1840 time=4.1ms trace=4bf92f3577b34da6a3ce929d0e0e4736`: the method, the template of the
+// route and not its path, the status, the bytes of the body read and written, the time, the trace,
+// and the name of the endpoint when its `Route` gives one; `aborted` in place of the status for a
+// client gone before it was answered. A 5xx is written as an error, the rest as information. A
+// path holds values, an email or the token of a link that resets a password, so nothing of a
+// request's values is written unless it is named here. The body is not written.
+public struct HttpLogging {
+    // The values of the route written in its template in place of their names: with `id`,
+    // `GET /orders/42 200` for the route `/orders/{id}`, escaped as a link escapes it.
+    public List<string> values = List<string>()
+    // Whether a request no route takes is written with its path as the client wrote it, `GET (no
+    // route) /wp-login.php 404`, where it is `GET (no route) 404` without.
+    public bool path = false
+    // The headers of the request written at the end of its line, each as `name="value"`, one it
+    // lacks left out: `user-agent`, `referer`.
+    public List<string> headers = List<string>()
+    // Whether the client's address is written, without its port, as the forwarded headers left it:
+    // `client=203.0.113.9`, `client=-` for a client of a unix socket no proxy named.
+    public bool client = false
+}
 
 // What the link of forwarded headers takes, and from whom (choice 3810), as ASP.NET Core's
 // `ForwardedHeadersOptions`:
@@ -44,7 +72,9 @@ public struct ForwardedHeaders {
 
 // The hosts the link of hosts takes requests for (proposal 4), as ASP.NET Core's
 // `HostFilteringOptions`: a request for another is answered 400 before the endpoint is found, so
-// that a name someone else points at the server (DNS rebinding) reaches nothing.
+// that a name someone else points at the server (DNS rebinding) reaches nothing. A request for the
+// address the client reached the server at is taken too (choice 3817), as a platform's probe asks
+// for it.
 public struct HostFiltering {
     // The hosts, without a port: `shop.example`, `*.shop.example` for every name under it (not the
     // name itself), `[::1]`, `127.0.0.1`; `*` for every host. Empty for those of the settings'
@@ -115,16 +145,182 @@ public struct NetworkFiltering {
 
 // The places of the links of `std` (choice 3106), in the order they run; `HttpApp` refuses a link
 // added before one of a place after its own.
-const nint HttpPlaceForwarded = 0
-const nint HttpPlaceHost = 1
-const nint HttpPlacePathBase = 2
-const nint HttpPlaceHsts = 3
-const nint HttpPlaceHttps = 4
-const nint HttpPlaceSecurityHeaders = 5
-const nint HttpPlaceNetworks = 6
+const nint HttpPlaceLog = 0
+const nint HttpPlaceForwarded = 1
+const nint HttpPlaceHost = 2
+const nint HttpPlacePathBase = 3
+const nint HttpPlaceHsts = 4
+const nint HttpPlaceHttps = 5
+const nint HttpPlaceSecurityHeaders = 6
+const nint HttpPlaceNetworks = 7
 
 // The order of the links of `std`, as a link out of its place is told it.
-const string HttpStdOrder = "`useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders` and `useNetworkFiltering`, in that order; the program's own links run where `start` adds them"
+const string HttpStdOrder = "`useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders` and `useNetworkFiltering`, in that order; the program's own links run where `start` adds them"
+
+// ---- the log of requests
+
+// The log of requests (proposal 20, choices 3145, 3812 and 3813), as `HttpLogging` says: the first
+// of the links of `std`, around the rest and the answer of an error, so that a request a link in
+// front answers, 400 for its host, 308 to HTTPS or 403 for its network, is written too, and its
+// line, written once the application has answered, sees what the links set: the client the
+// forwarded headers named, the route the endpoint was found by, the problem an error was answered
+// with. `HttpApp.handleAsync` runs it.
+struct HttpLogLink {
+    List<string> values
+    bool path
+    // In lower case.
+    List<string> headers
+    bool client
+
+    // The link `options` says; a name that is not one is added to `mistakes`.
+    HttpLogLink made(read HttpLogging options, ref List<string> mistakes) {
+        var link = HttpLogLink { values = List<string>(), path = options.path, headers = List<string>(), client = options.client }
+        for name in read options.values {
+            var value = name.trim()
+            if value.isEmpty() || value.contains("{") || value.contains("}") || value.contains("/") || value.contains("*") {
+                mistakes.add($"`app.useHttpLogging()`: `values` holds `{name}`, which is not the name of a value of a route: `id` for `{{id}}`, `path` for `{{*path}}`".toString())
+                continue
+            }
+            link.values.add(value.clone())
+        }
+        for name in read options.headers {
+            var header = name.trim()
+            var good = !header.isEmpty()
+            for c in header.asBytes() {
+                if !httpTokenByte(c) {
+                    good = false
+                }
+            }
+            if !good {
+                mistakes.add($"`app.useHttpLogging()`: `headers` holds `{name}`, which is not the name of a header".toString())
+                continue
+            }
+            link.headers.add(header.toLower())
+        }
+        return link
+    }
+
+    // Writes the line of a request answered: `done` is what the application gave back, `began` when
+    // it was given the request.
+    void write(read this, read HttpContext ctx, read Result<void, IoError> done, Instant began) {
+        var status = ctx.response.answeredWith()
+        if status == 0 && done is Ok {
+            // The server answers 200 with no body.
+            status = 200
+        }
+        if !Log.isOn(status >= 500 ? LogLevel.Error : LogLevel.Info) {
+            return
+        }
+        var line = List<byte>()
+        var request = read ctx.request
+        var block = read request.reading.block
+        line.addAll(block[request.reading.start..request.reading.marks[0]])
+        line.add(' ')
+        var endpoint = read ctx.endpoint
+        if endpoint is not null {
+            this.template(ref line, request, endpoint.template)
+        } else {
+            line.addAll("(no route)".asBytes())
+            if this.path {
+                line.add(' ')
+                line.addAll(block[request.baseStart..request.pathEnd])
+            }
+        }
+        line.add(' ')
+        if status == 0 {
+            line.addAll("aborted".asBytes())
+        } else {
+            httpDecimal(ref line, status)
+        }
+        line.addAll(" in=".asBytes())
+        httpDecimal(ref line, request.reading.given)
+        line.addAll(" out=".asBytes())
+        httpDecimal(ref line, ctx.response.bodyBytes())
+        var micros = began.elapsed().microseconds()
+        line.addAll(" time=".asBytes())
+        httpDecimal(ref line, micros / 1000)
+        line.add('.')
+        httpDecimal(ref line, micros % 1000 / 100)
+        line.addAll("ms trace=".asBytes())
+        line.addAll($"{ctx.traceId}".toString().asBytes())
+        if endpoint is not null && !httpLogNamedSo(endpoint) {
+            line.addAll(" endpoint=".asBytes())
+            line.addAll(endpoint.name.asBytes())
+        }
+        if this.client {
+            line.addAll(" client=".asBytes())
+            var remote = ctx.connection.remote()
+            if remote is not null {
+                line.addAll(remote.host().asBytes())
+            } else {
+                line.add('-')
+            }
+        }
+        for name in read this.headers {
+            var value = request.header(name)
+            if value is not null {
+                line.add(' ')
+                line.addAll(name.asBytes())
+                line.addAll("=\"".asBytes())
+                for c in value {
+                    if c == '"' || c == '\\' {
+                        line.add('\\')
+                    }
+                    line.add(c)
+                }
+                line.add('"')
+            }
+        }
+        if status >= 500 {
+            Log.error(httpText(line[..]))
+        } else {
+            Log.info(httpText(line[..]))
+        }
+    }
+
+    // Writes `template` into `line`, each value of the route this link names in place of its name.
+    void template(read this, ref List<byte> line, read HttpServerRequest request, read string template) {
+        if this.values.isEmpty() {
+            line.addAll(template.asBytes())
+            return
+        }
+        var bytes = template.asBytes()
+        nint at = 0
+        while at < bytes.length() {
+            if bytes[at] != '{' {
+                line.add(bytes[at])
+                at += 1
+                continue
+            }
+            var close = at
+            while close < bytes.length() && bytes[close] != '}' {
+                close += 1
+            }
+            var rest = at + 1 < close && bytes[at + 1] == '*'
+            var name = httpText(bytes[(rest ? at + 2 : at + 1)..close])
+            var named = false
+            for value in read this.values {
+                if httpSameName(value.asBytes(), name.asBytes()) {
+                    named = true
+                }
+            }
+            var value = named ? request.routeValue(name) : null
+            if value is not null {
+                httpLinkEscape(ref line, value.asBytes(), rest)
+            } else {
+                line.addAll(bytes[at..(close < bytes.length() ? close + 1 : close)])
+            }
+            at = close + 1
+        }
+    }
+}
+
+// Whether the name of `endpoint` is the one routing gives it, its method and template, so that the
+// line does not write it twice.
+bool httpLogNamedSo(read Endpoint endpoint) {
+    var name = read endpoint.name
+    return name.length() == endpoint.method.length() + 1 + endpoint.template.length() && name.startsWith(endpoint.method) && name.asBytes()[endpoint.method.length()] == ' ' && name.endsWith(endpoint.template)
+}
 
 // ---- forwarded headers
 
@@ -581,8 +777,11 @@ struct HttpHostLink : IMiddleware {
     }
 
     public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
-        if !this.every && !this.takes(httpRouteHostOf(ctx.request.reading.host())) {
-            return Error(HttpError.status(400))
+        if !this.every {
+            var host = httpRouteHostOf(ctx.request.reading.host())
+            if !this.takes(host) && !httpHostIsLocal(host, ctx.connection.local()) {
+                return Error(HttpError.status(400))
+            }
         }
         return await next.runAsync(ref ctx)
     }
@@ -603,6 +802,31 @@ struct HttpHostLink : IMiddleware {
             }
         }
         return false
+    }
+}
+
+// Whether `host`, without its port, is the address the client reached the server at, `local` (choice
+// 3817): a platform's probe asks for the address of the server it reaches, `Host: 10.1.2.3:8080`,
+// and a link made from it leads to the server itself, which no one else can point a name at. Any
+// other address is refused, since a link a program makes of the host of a request, to reset a
+// password, would lead to the address the client wrote.
+bool httpHostIsLocal(read byte[] host, SocketAddress? local) {
+    if local is null || host.isEmpty() {
+        return false
+    }
+    var text = httpText(host)
+    if host[0] == '[' {
+        if host[host.length() - 1] != ']' {
+            return false
+        }
+        text = httpText(host[1..host.length() - 1])
+    }
+    if text.contains("/") {
+        return false
+    }
+    match IpNetwork.parse(text) {
+        Ok(network) => return network.contains(local)
+        Error(_) => return false
     }
 }
 

@@ -177,6 +177,7 @@ Func	library type	Types of the library	the type of a function as a value: Func<i
 Gzip	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression
 HashMap	library type	Types of the library	a type of the library, in Collections		https://sg-lang.org/library/collections#hashmapk-v
 HashSet	library type	Types of the library	a type of the library, in Collections		https://sg-lang.org/library/collections#hashsett
+Health	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#health
 Hex	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#hex
 Hkdf	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash#keys-made-from-a-secret
 Hmac	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash
@@ -204,6 +205,7 @@ HttpFormContent	library type	Types of the library	a type of the library, in HTTP
 HttpFormOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpformoptions
 HttpHeaderError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpheadererror
 HttpHeaders	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpheaders
+HttpLogging	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httplogging
 HttpMethod	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpmethod
 HttpMultipartContent	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpmultipartcontent
 HttpMultipartReader	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpmultipartreader
@@ -234,6 +236,7 @@ IDriver	library type	Types of the library	a type of the library, in Databases		h
 IEncoder	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#iencoder
 IEndpoint	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iendpoint
 IEndpointFilter	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iendpointfilter
+IHealthCheck	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ihealthcheck
 IHttpApplication	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ihttpapplication
 IHttpBodyStream	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httprequestmessage
 IHttpClientHandler	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#handlers-and-connectors

@@ -157,6 +157,14 @@ public struct Routes<S> where S : ISendable {
         var index = this.table.group(-1, "", "", name, route)
         return RouteGroup<T> { table = ref this.table, index = index, state = state }
     }
+
+    // Adds the two probes of health under `prefix` (part 8, proposal 19, choice 3814), as ASP.NET
+    // Core's `MapHealthChecks`: `GET {prefix}/live`, 200 while the process answers, and `GET
+    // {prefix}/ready`, 200 while the server serves and every check of `health` passes, else 503.
+    public void health(ref this, read string prefix, Health? health = null, read Route route = Route {}) {
+        this.table.calls += 1
+        this.table.addHealth(-1, prefix, health, route)
+    }
 }
 
 // A group of routes (proposals 12, 18 and 19, choices 3764 to 3767): what `app.routes.group`,
@@ -250,6 +258,13 @@ public struct RouteGroup<from routes, S> where S : ISendable {
     public RouteGroup<T> listener<T>(ref this, read string name, shared T state, read Route route = Route {}) from this where T : ISendable {
         var index = this.table.group(this.index, "", "", name, route)
         return RouteGroup<T> { table = ref this.table, index = index, state = state }
+    }
+
+    // Adds the two probes of health under `prefix`, after the prefix of the group, as
+    // `app.routes.health` does: on a group of a listener, for the platform alone.
+    public void health(ref this, read string prefix, Health? health = null, read Route route = Route {}) {
+        this.table.calls += 1
+        this.table.addHealth(this.index, prefix, health, route)
     }
 }
 
@@ -355,6 +370,15 @@ struct HttpRouteTable {
         made.chain.add(this.groups.length())
         this.groups.add(made)
         return this.groups.length() - 1
+    }
+
+    // Adds the probes of `health` under `prefix`, in `group`, -1 for none, as `Routes.health` says.
+    void addHealth(ref this, nint group, read string prefix, Health? given, read Route route) {
+        var health = given ?? Health()
+        var detailed = health.detailed
+        var probes = httpHealthOf(health, ref this.mistakes)
+        _ = this.add(group, "GET", $"{prefix}/live".toString(), new HttpPlainRouted { endpoint = new HttpHealthLive { detailed = detailed } }, route)
+        _ = this.add(group, "GET", $"{prefix}/ready".toString(), new HttpPlainRouted { endpoint = new HttpHealthReady { health = probes } }, route)
     }
 
     // Adds a route as `Routes.add` says, in `group`, -1 for none, and gives its place in `list`; -1
