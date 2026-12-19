@@ -58,12 +58,15 @@ typedef struct sg_fw {
     char* real;
     int64_t real_len;
     bool stopped;
-    /* The names under the folder as the watcher last knew them, each with its node: FSEvents
-       gathers the flags of a file over several seconds, before the watch too, so what changed is
-       told by these and the disk, and the flags only tell a file written. Used on the queue of
-       the stream alone. */
+    /* The names under the folder as the watcher last knew them, each with its node and the time
+       of its last change it has seen: FSEvents gathers the flags of a file over several seconds,
+       before the watch too, and tells a change made just before the stream started after it, so
+       what changed is told by these and the disk, and the flags only tell a file written. Used
+       on the queue of the stream alone. */
     struct sg_fse_known** known;
     int64_t known_slots, known_count;
+    /* The time the scan under way began, which the names it finds are seen at. */
+    int64_t scanned;
 #endif
 } sg_fw;
 #if SG_FW_ASYNC
@@ -587,8 +590,20 @@ extern void dispatch_release(void* object);
 #define SG_FSE_RENAMED 0x800u
 /* Written: the data, the node, the information of the Finder, the owner, the extended attributes. */
 #define SG_FSE_WRITTEN 0xF400u
-/* A name the watcher knows, in a list of its slot. */
-typedef struct sg_fse_known { struct sg_fse_known* next; uint64_t node; int64_t len; bool folder; char name[]; } sg_fse_known;
+/* A name the watcher knows, in a list of its slot: its node, whether it is a folder, and the time
+   of its last change the watcher has seen, in nanoseconds since 1970: the change the disk says,
+   or for a name found by a scan the time the scan began. A file is told changed only when the
+   disk says a later time (choice 3785). */
+typedef struct sg_fse_known { struct sg_fse_known* next; uint64_t node; int64_t seen; int64_t len; bool folder; char name[]; } sg_fse_known;
+/* The time now, and the time of the last change of what `info` names, as the disk writes it. */
+static int64_t sg_fse_now(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_REALTIME, &now);
+    return (int64_t)now.tv_sec * 1000000000 + now.tv_nsec;
+}
+static int64_t sg_fse_changed(const struct stat* info) {
+    return (int64_t)info->st_ctimespec.tv_sec * 1000000000 + info->st_ctimespec.tv_nsec;
+}
 static uint64_t sg_fse_hash(const char* name, int64_t len) {
     uint64_t h = UINT64_C(1469598103934665603);
     for (int64_t i = 0; i < len; i++) h = (h ^ (uint8_t)name[i]) * UINT64_C(1099511628211);
@@ -601,7 +616,7 @@ static sg_fse_known** sg_fse_link(sg_fw* w, const char* name, int64_t len) {
     while (*at && !((*at)->len == len && memcmp((*at)->name, name, (size_t)len) == 0)) at = &(*at)->next;
     return at;
 }
-static void sg_fse_know(sg_fw* w, const char* name, int64_t len, uint64_t node, bool folder) {
+static void sg_fse_know(sg_fw* w, const char* name, int64_t len, uint64_t node, bool folder, int64_t seen) {
     if (w->known_count >= w->known_slots) {
         int64_t old = w->known_slots;
         sg_fse_known** table = w->known;
@@ -623,12 +638,14 @@ static void sg_fse_know(sg_fw* w, const char* name, int64_t len, uint64_t node, 
     if (*at) {
         (*at)->node = node;
         (*at)->folder = folder;
+        (*at)->seen = seen;
         return;
     }
     sg_fse_known* k = malloc(sizeof *k + (size_t)len + 1);
     if (!k) abort();
     k->next = NULL;
     k->node = node;
+    k->seen = seen;
     k->len = len;
     k->folder = folder;
     memcpy(k->name, name, (size_t)len);
@@ -659,13 +676,13 @@ static void sg_fse_forget(sg_fw* w, const char* name, int64_t len, bool under) {
         }
     }
 }
-static void sg_fse_learn(sg_fw* w, const char* rel, int64_t len, uint64_t node, bool folder) { sg_fse_know(w, rel, len, node, folder); }
+static void sg_fse_learn(sg_fw* w, const char* rel, int64_t len, uint64_t node, bool folder) { sg_fse_know(w, rel, len, node, folder, w->scanned); }
 /* A name that came in with a folder: told as made unless it is known already. */
 static void sg_fse_made(sg_fw* w, const char* rel, int64_t len, uint64_t node, bool folder) {
     sg_fse_known** at = sg_fse_link(w, rel, len);
     if (at && *at && (*at)->node == node) return;
     sg_fw_push(w, 0, rel, len);
-    sg_fse_know(w, rel, len, node, folder);
+    sg_fse_know(w, rel, len, node, folder, w->scanned);
 }
 /* What the system says of the name of an event, `rel` under the watched folder, at the path
    FSEvents gave: a link at its end is told as itself, and none on the way is followed, so a name
@@ -707,6 +724,7 @@ static void sg_fse_event(sg_fw* w, const char* path, uint32_t flags) {
            told (choice 2428). Told first, a name the program made on it could be learnt here
            and its event then taken for no change: what is made after the program took it is told. */
         sg_fse_forget(w, rel, len, true);
+        w->scanned = sg_fse_now();
         (void)sg_fw_scan(w, rel, len, sg_fse_learn, w->all, NULL);
         sg_fw_push(w, 3, rel, len);
         return;
@@ -725,7 +743,11 @@ static void sg_fse_event(sg_fw* w, const char* path, uint32_t flags) {
     }
     bool folder = S_ISDIR(info.st_mode);
     if (k && k->node == (uint64_t)info.st_ino) {
-        if (!folder && (flags & SG_FSE_WRITTEN)) sg_fw_push(w, 2, rel, len);
+        /* A change the watcher saw already, or one made before it knew the file, is none. */
+        if (!folder && (flags & SG_FSE_WRITTEN) && sg_fse_changed(&info) > k->seen) {
+            sg_fw_push(w, 2, rel, len);
+            k->seen = sg_fse_changed(&info);
+        }
         return;
     }
     /* Another file at the name: the one before went. */
@@ -735,8 +757,11 @@ static void sg_fse_event(sg_fw* w, const char* path, uint32_t flags) {
         sg_fse_forget(w, rel, len, was);
     }
     sg_fw_push(w, 0, rel, len);
-    sg_fse_know(w, rel, len, (uint64_t)info.st_ino, folder);
-    if (folder && w->all) (void)sg_fw_scan(w, rel, len, sg_fse_made, true, NULL);
+    sg_fse_know(w, rel, len, (uint64_t)info.st_ino, folder, sg_fse_changed(&info));
+    if (folder && w->all) {
+        w->scanned = sg_fse_now();
+        (void)sg_fw_scan(w, rel, len, sg_fse_made, true, NULL);
+    }
 }
 static void sg_fse_told(const void* stream, void* info, size_t count, void* paths, const uint32_t* flags, const uint64_t* ids) {
     (void)stream;
@@ -760,6 +785,7 @@ static int sg_fw_system(sg_fw* w) {
     /* What is there now is known before the stream starts: an event of it is no change. */
     pthread_once(&sg_fse_once, sg_fse_load);
     if (!sg_fse.loaded) { free(w->real); return ENOTSUP; }
+    w->scanned = sg_fse_now();
     (void)sg_fw_scan(w, "", 0, sg_fse_learn, w->all, NULL);
     const void* name = sg_fse.string(NULL, w->real);
     const void* paths = sg_fse.array(NULL, &name, 1, sg_fse.callbacks);
