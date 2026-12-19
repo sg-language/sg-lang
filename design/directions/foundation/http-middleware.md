@@ -12,7 +12,7 @@ the order checked at the start (proposal 1, choice 3106), authorization open unt
 route in the log of requests, not its path (proposal 20, choice 3145). It sets out the links of the pipeline that
 `std` gives, written on the contracts of [the framework](http-framework.md) (part 6) and of
 [routing](http-routing.md) (part 7). The answers of errors are part 6's own; TLS is part 12, compression beyond gzip
-and deflate part 16, the log's format part 17. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 22 to 25 on 16 December 2026 and changed the places of proposal 1 (choices 3586 and 3588 to 3592, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The links in front were built on 19 December 2026 ([choices 3807 to 3810](../../decisions/2026-12-19.md#the-links-in-front)): each link of `std` added by a method of its own (3807), the path base in the first slice (3808), no port for HTTPS an error at the start (3809), and the forwarded headers a proxy writes taken alone (3810). HTTPS and the networks were built the same day ([choice 3811](../../decisions/2026-12-19.md#https-and-the-networks)): HSTS, the redirect to HTTPS, the headers of security and the networks taken, and the peer of a unix socket a proxy without a name (3811). The files were built on 20 December 2026 ([choices 3818 to 3820](../../decisions/2026-12-20.md#the-files)): the system's sending of a file with the measurements (3818), how long a client keeps them said by the program (3819), and the page of an application of one page sent for the paths it reads itself (3820).*
+and deflate part 16, the log's format part 17. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 22 to 25 on 16 December 2026 and changed the places of proposal 1 (choices 3586 and 3588 to 3592, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The links in front were built on 19 December 2026 ([choices 3807 to 3810](../../decisions/2026-12-19.md#the-links-in-front)): each link of `std` added by a method of its own (3807), the path base in the first slice (3808), no port for HTTPS an error at the start (3809), and the forwarded headers a proxy writes taken alone (3810). HTTPS and the networks were built the same day ([choice 3811](../../decisions/2026-12-19.md#https-and-the-networks)): HSTS, the redirect to HTTPS, the headers of security and the networks taken, and the peer of a unix socket a proxy without a name (3811). The files were built on 20 December 2026 ([choices 3818 to 3820](../../decisions/2026-12-20.md#the-files)): the system's sending of a file with the measurements (3818), how long a client keeps them said by the program (3819), and the page of an application of one page sent for the paths it reads itself (3820). The requests from other origins were built the same day ([choices 3823 to 3826](../../decisions/2026-12-20.md#requests-from-other-origins)): a policy of CORS takes `null` when it names it (3823), the protection takes the origins the policy of a route takes (3824), `useDefaults` adds the protection (3825), and a route gets out of it with `Route { crossOriginProtection = false }` (3826).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The order](#the-order) · [In front](#in-front) · [Files](#files) ·
@@ -43,7 +43,8 @@ program starts, so that authorization never runs before authentication.
   a listener. The first slice is built (19 December 2026): `useForwardedHeaders`, `useHostFiltering` and
   `usePathBase`, `useHsts`, `useHttpsRedirection`, `useSecurityHeaders` and `useNetworkFiltering`, each in its
   place, the order checked at the start, `IpNetwork` in `std.net`, the log of requests around them, the probes of
-  health and `useDefaults`; the slices after it are not, and a program writes those links by hand.
+  health and `useDefaults`; then the files (20 December 2026), and `useCors` and `useCrossOriginProtection` (the
+  same day). The slices after them are not, and a program writes those links by hand.
 - `std` has what the links are made of: `Gzip`, `Deflate` and `Zlib` that read with a limit on what comes out
   ([compression](../../../website/docs/library/compression.md)), and the server's compression of answers
   (`HttpServerOptions.compressAnswers`); `Directory.openRoot`, a folder that no path from outside leads out of,
@@ -88,8 +89,10 @@ which needs no token.
    the program's own runs where it is written.
 
 2. **`app.useDefaults()` adds the links a server on the internet should have, in their places:** forwarded headers
-   when the settings name proxies, the host when they name hosts, the headers of security, the log of requests.
-   Nothing is added without it but part 6's answers of errors, so a program pays only for what it asks for.
+   when the settings name proxies, the host when they name hosts, the headers of security, the log of requests,
+   and the protection against requests from other sites ([choice
+   3825](../../decisions/2026-12-20.md#requests-from-other-origins)). Nothing is added without it but part 6's
+   answers of errors, so a program pays only for what it asks for.
    *Built on 19 December 2026 ([choices 3815 and 3816](../../decisions/2026-12-19.md#the-log-health-and-the-defaults)):*
    the links are added when the run starts, each after the link of `std` before it in the order, as ASP.NET
    Core's `WebApplication` adds its own; one the program adds with options of its own is taken in place of the
@@ -167,20 +170,29 @@ which needs no token.
 
 ## Cross-origin requests
 
-9. **CORS by policies, read from the endpoint.** A policy names the origins (exact, `https://*.shop.example`, or
-   any), the methods, the headers asked for and shown, credentials, and how long a browser keeps a preflight
-   (`max-age`); a route names its policy (`Route { cors = "app" }`, [part
-   7](http-routing.md#groups-and-what-a-route-says)), and a preflight is answered for the route the request would
-   reach. An origin is checked by its scheme, host and port, never as a text inside another; any origin together
-   with credentials is an error when the policy is made, since a browser would then send the user's cookies to any
-   site that asks; an answer says `vary: origin`. A request with no `Origin` passes untouched.
+9. **CORS by policies, read from the endpoint.** *Built on 20 December 2026, `app.useCors(Cors { policies = ...,
+   defaultPolicy = ... })` ([choice 3823](../../decisions/2026-12-20.md#requests-from-other-origins)).* A policy
+   names the origins (exact, `https://*.shop.example`, `null` taken only when named, or any), the methods, the
+   headers asked for and shown, credentials, and how long a browser keeps a preflight (`max-age`); a route names its
+   policy (`Route { cors = "app" }`, [part 7](http-routing.md#groups-and-what-a-route-says)), one that names none
+   takes the default policy, and a preflight is answered 204 for the route a request of the method it asks for would
+   reach, whose endpoint never runs. An origin is checked by its scheme, host and port, never as a text inside
+   another; any origin together with credentials is an error when the policy is made, since a browser would then
+   send the user's cookies to any site that asks; an answer of a policy that does not take any origin says
+   `vary: origin`, a request with no `Origin` too, so that a cache in front does not give a page the answer kept
+   for it. A request with no `Origin` is otherwise untouched.
 
-10. **Requests from other sites, refused without a token.** A request of a method that changes something (`POST`,
-    `PUT`, `PATCH`, `DELETE`) that a browser marks as from another site (`sec-fetch-site: cross-site`), or whose
-    `Origin` is not the host's, is answered 403 unless its origin is trusted or its route is let through: Go 1.25's
-    `CrossOriginProtection`. Every browser has sent `Sec-Fetch-Site` since 2023, so the hidden tokens of forms
-    (ASP.NET Core's antiforgery) are not needed; a request with neither header comes from no browser and passes. On
-    by default when the app authenticates with cookies.
+10. **Requests from other sites, refused without a token.** *Built on 20 December 2026,
+    `app.useCrossOriginProtection()` ([choices 3824 to
+    3826](../../decisions/2026-12-20.md#requests-from-other-origins)).* A request of a method that changes
+    something (any but `GET`, `HEAD` and `OPTIONS`) that a browser marks as from another origin (`sec-fetch-site`
+    neither `same-origin` nor `none`, `same-site` among them), or, without that header, whose `Origin` names another
+    host than the request's, is answered 403 unless its origin is trusted, by `trustedOrigins` or by the policy of
+    CORS of its route (3824), or its route is let through, `Route { crossOriginProtection = false }` (3826): Go
+    1.25's `CrossOriginProtection`. Every browser has sent `Sec-Fetch-Site` since 2023, so the hidden tokens of
+    forms (ASP.NET Core's antiforgery) are not needed; a request with neither header comes from no browser and
+    passes. `useDefaults` adds it (3825), so a program that writes its own cookies is protected before the scheme
+    of cookies comes.
 
 ## Who asks, and may they
 
@@ -422,7 +434,8 @@ take up before the preview. That a link allocates nothing on a request it does n
 2. **Files.** *Built on 20 December 2026: the slice is done, `sendfile` with the measurements (choice 3818); the
    fuzzers take the folders of `files` with the library of tests, as they serve a connection without the start of
    a run that opens them (choice 3822).*
-3. **Cross-origin:** CORS, and the protection against requests from other sites.
+3. **Cross-origin:** CORS, and the protection against requests from other sites. *Built on 20 December 2026: the
+   slice is done (choices 3823 to 3826); the fuzzer of the links in front takes both.*
 4. **Limits:** limits on rate, timeouts, compressed bodies.
 5. **Caching and compression:** the cache of answers, conditional requests, compression of answers.
 6. **Authorization,** of a route and of a resource, and authentication by a key of an API, with several schemes,

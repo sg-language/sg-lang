@@ -161,7 +161,7 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 | The slash at the end | **Otherwise:** two paths, and a 308 to the one that has a route (choice 3100) | Part 7, proposal 3 |
 | `MapGroup`, `RequireHost` | **Takes:** groups of a prefix and of a host, each with a state, links and filters of its own; of one template, a host before `*.` and a name before none, and the rest refused at the start (choices 3764 to 3767) | Part 7, proposal 12 |
 | `RequireHost("*:8081")`, an endpoint on one port only | **New:** a group of a listener, for routes of administration that only an inner port or a Unix socket reaches; built (choice 3765) | [choice 3592](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
-| Metadata: `WithName`, `WithTags`, `RequireAuthorization`, `RequireCors`, `RequireRateLimiting`, `CacheOutput`, `WithRequestTimeout`, `DisableAntiforgery` | **Takes:** `Route { ... }`, one struct of options, a group's under a route's own; `name` and `maxBodyBytes` built (3768 to 3772), the others with what reads them; `GetEndpoint()` is `ctx.endpoint` | Part 7, proposal 13 |
+| Metadata: `WithName`, `WithTags`, `RequireAuthorization`, `RequireCors`, `RequireRateLimiting`, `CacheOutput`, `WithRequestTimeout`, `DisableAntiforgery` | **Takes:** `Route { ... }`, one struct of options, a group's under a route's own; `name` and `maxBodyBytes` built (3768 to 3772), `cors` and `crossOriginProtection` (`DisableAntiforgery`, choice 3826) with their links, the others with what reads them; `GetEndpoint()` is `ctx.endpoint` | Part 7, proposal 13 |
 | `LinkGenerator`, `CreatedAtRoute` | **Otherwise:** made from the function, its values checked by the compiler: `ctx.links.path(getTenant, TenantKey { id = 7 })` | Choice 3599 |
 | Routes added while serving (`EndpointDataSource`) | **Leaves:** the tree is made once and read without a lock | Part 7, "Not taken" |
 | Attribute routing (`[HttpGet("...")]`) | **Leaves:** routes are added in one place | Part 7, "Not taken" |
@@ -261,8 +261,8 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 
 | ASP.NET Core | SG | Where |
 |---|---|---|
-| CORS by policies | **Takes;** any origin with credentials is an error when the policy is made | Part 8, proposal 9 |
-| Antiforgery (hidden tokens, required for forms of minimal APIs since .NET 8) | **Otherwise:** `Sec-Fetch-Site` and `Origin`, Go 1.25's `CrossOriginProtection`, on by default with cookies | Part 8, proposal 10 |
+| CORS by policies | **Takes;** any origin with credentials is an error when the policy is made, `null` taken when named (choice 3823), `vary: origin` on every answer of a policy and not only to an `Origin`. *Built* | Part 8, proposal 9 |
+| Antiforgery (hidden tokens, required for forms of minimal APIs since .NET 8) | **Otherwise:** `Sec-Fetch-Site` and `Origin`, Go 1.25's `CrossOriginProtection`, trusting the origins the route's policy of CORS takes (choice 3824), added by `useDefaults` (choice 3825). *Built* | Part 8, proposal 10 |
 | `CookiePolicy` (consent, the least `SameSite`) | **Otherwise:** cookies safe by default; consent is the program's page | Part 6, proposal 9 |
 
 ## In front

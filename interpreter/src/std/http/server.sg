@@ -956,6 +956,13 @@ public struct Route {
     // The networks whose clients the route refuses, 403, as `allowNetworks`: a client of one of them
     // is refused even when `allowNetworks` takes it.
     public List<string>? denyNetworks = null
+    // The name of the policy of CORS of the route (part 8, proposal 9), one of those
+    // `app.useCors(...)` is given; `null` for its group's, or the default policy of the link.
+    public string? cors = null
+    // `false` for a route the link of protection against other sites lets through (part 8,
+    // proposal 10, choice 3826): one that takes requests that change something from pages of other
+    // sites, as a provider of payments sends its client back; `null` for its group's, protected.
+    public bool? crossOriginProtection = null
 }
 
 // The endpoint the routes found for a request (proposal 13, choice 3769), in `ctx.endpoint` from
@@ -1090,6 +1097,9 @@ public struct HttpServerRequest {
     int forwardedScheme = 0
     string? based = null
     nint baseStart = 0
+    // Whether the policy of CORS of the request's route takes its origin (part 8, proposal 9), which
+    // the protection against other sites takes too (choice 3824).
+    bool corsTaken = false
 
     // The method: `Get`, `Post`, or `Other` with the token as written (choice 3408).
     public HttpMethod method(read this) {
@@ -1499,6 +1509,7 @@ public struct HttpServerRequest {
         this.reading.forwardedHost = null
         this.forwardedScheme = 0
         this.based = null
+        this.corsTaken = false
         this.routed = HttpNotRouted
         this.routeBytes.clear()
         this.routeMarks.clear()
