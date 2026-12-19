@@ -106,9 +106,9 @@ with [choice 3586](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)'s
 | | Place | Links of `std` | ASP.NET Core |
 |---|---|---|---|
 | 0 | Around everything | The answers of errors, as problems; development's page of the error | `UseExceptionHandler`, `UseDeveloperExceptionPage`, first |
-| 1 | Before the endpoint is found | Forwarded headers, the host, the networks taken, the path taken off in front | `UseForwardedHeaders`, `UseHostFiltering`, `UsePathBase`, before `UseRouting` |
+| 1 | Before the endpoint is found | Forwarded headers, the host, the path taken off in front | `UseForwardedHeaders`, `UseHostFiltering`, `UsePathBase`, before `UseRouting` |
 | | *The endpoint is found* | | `UseRouting` |
-| 2 | In front | HTTPS and HSTS, the headers of security | `UseHsts`, `UseHttpsRedirection` |
+| 2 | In front | HTTPS and HSTS, the headers of security, the networks taken, a route's over the server's ([choice 3801](../../decisions/2026-12-19.md#the-middleware-gone-over)) | `UseHsts`, `UseHttpsRedirection` |
 | 3 | The log of requests | One line after the answer | `UseHttpLogging`, early |
 | 4 | Cross-origin | CORS, answering a preflight | `UseCors`, after `UseRouting`, before authentication |
 | 5 | Authentication | Sets `ctx.user` | `UseAuthentication` |
@@ -230,7 +230,7 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 | A key of an API | **Takes** (ASP.NET Core has none of its own) | Part 8, proposal 11 |
 | OpenID Connect | **Takes,** with PKCE, and `email_verified` | Part 8, proposal 11 |
 | OAuth 2.0 of a provider that is not OpenID Connect (GitHub, and the `AspNet.Security.OAuth.Providers` beside it) | **New:** a login through such a site, its user read from its own address | [choice 3588](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
-| A certificate of a client (`Certificate`) | **New:** the scheme that takes the certificate TLS checked ([part 12, proposal 11](tls.md)) | [choice 3588](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
+| A certificate of a client (`Certificate`) | **New:** the scheme that takes the certificate TLS checked ([part 12, proposal 11](tls.md)), after the preview with TLS's slice 5 ([choice 3802](../../decisions/2026-12-19.md#the-middleware-gone-over)) | [choice 3588](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
 | `Negotiate` (Kerberos, NTLM), WS-Federation | **Leaves:** a domain of Windows and a protocol of the past | - |
 | `BearerToken` of .NET 8 (opaque tokens of Identity) | **Leaves:** a cookie for a browser, JWT or a key of an API for a program | - |
 | Passkeys (WebAuthn, Identity of .NET 10) | **Later** | [choice 3597](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
@@ -250,7 +250,7 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 | ASP.NET Core | SG | Where |
 |---|---|---|
 | ASP.NET Core Identity: a store of users, its tables, its pages, `MapIdentityApi` | **New:** the parts an account is made of, without the store, the tables or the pages | [choice 3590](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
-| The hash of a password (PBKDF2 in Identity) | **Takes:** [part 11](crypto.md#passwords) (choice 3116) | Part 11 |
+| The hash of a password (PBKDF2 in Identity) | **Takes:** [part 11](crypto.md#passwords) (choice 3116), after the preview ([choice 3803](../../decisions/2026-12-19.md#the-middleware-gone-over)) | Part 11 |
 | Lockout after failures | **New:** counted for the account, as limits on rate partition by it | [choice 3590](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
 | Tokens of a purpose that run out (a reset of a password, a confirmed email) | **New** | [choice 3590](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
 | Two factors by TOTP | **New** | [choice 3590](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
