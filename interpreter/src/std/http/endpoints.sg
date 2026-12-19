@@ -947,8 +947,9 @@ struct HttpArgsProbe : IDecoder {
 }
 
 // The plan of the struct `T` for a route whose template has the values `values`, or what is
-// wrong with it, said for the route `route`.
-Result<HttpArgsPlan, string> httpArgsPlan<T>(read List<string> values) where T : IDecodable {
+// wrong with it, said for the route `route`. Of a route of versions, `versioned`, `T` has a field
+// of the segment `{version}` or none.
+Result<HttpArgsPlan, string> httpArgsPlan<T>(read List<string> values, bool versioned) where T : IDecodable {
     var probe = HttpArgsProbe {}
     _ = T.decode(ref probe)
     var names = probe.names ?? return Error("the type its endpoint asks for is not a struct: the values of the route and the query are read into the fields of a struct, `NoArgs` when it asks for none")
@@ -975,7 +976,8 @@ Result<HttpArgsPlan, string> httpArgsPlan<T>(read List<string> values) where T :
                 found = true
             }
         }
-        if !found {
+        // The segment `{version}` of a route of versions is read by the routes (proposal 21).
+        if !found && !(versioned && httpSameName(value.asBytes(), "version".asBytes())) {
             return Error($"`{{{value}}}` is not a field of `{probe.typeName}`, which its endpoint asks for".toString())
         }
     }

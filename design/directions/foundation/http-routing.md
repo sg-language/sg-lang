@@ -510,36 +510,43 @@ function in an endpoint and give it to `add`.
 
 ## Versions of an API
 
-21. **Versions, as `Asp.Versioning` gives them.** *Choice 3603; the shape is gone over when the part starts.*
+21. **Versions, as `Asp.Versioning` gives them.** *Choice 3603; the shape gone over when the part started, on
+    19 December 2026 (choices 3787 to 3790, [the record](../../decisions/2026-12-19.md#versions-of-an-api)); its
+    routes, readers and problems built the same day.*
 
     ```sg
-    var api = app.routes.group("/api", share shop.tenants).versioned(ApiVersioning {
-        readers = [VersionIn.query("api-version"), VersionIn.segment()],
-    })
-    var both = api.versions(1, 2)
-    both.get("/{version}/tenants", listTenants)             // one route, two versions
-    var one = api.versions(1, Version { deprecated = Date(2027, 1, 1), sunset = Date(2027, 7, 1),
-                                        link = "https://shop.example/api/v1-ends" })
-    one.get("/{version}/tenants/{id}", tenantsV1.getTenant)
-    api.versions(2).get("/{version}/tenants/{id}", getTenant)
+    app.routes.versioning = ApiVersioning { header = "x-api-version" }
+    var tenants = app.routes.group("/api/{version}/tenants", share shop.tenants, Route { versions = List<string> { "1.0", "2.0" } })
+    tenants.get("", listTenants)                                                     // 1.0 and 2.0: one route
+    tenants.get("/{id}", tenantsV1.getTenant, Route { versions = List<string> { "1.0" } })
+    tenants.get("/{id}", getTenant, Route { versions = List<string> { "2.0" } })
     ```
 
-    - **A version** is `ApiVersion`: a major and a minor, or a date (`2026-12-16`), written `1`, `1.0`, `v1` or
-      the date.
-    - **Where it is read** is said by readers that name `IApiVersionReader`: `std` reads the query, a segment of
-      the path (`{version}` in the template, a whole segment as every value is, so `/api/v2/tenants`), a header, and a parameter of the media type; by default the query
-      `api-version` and the segment, as `Asp.Versioning` reads by default. Two readers that read two versions in one
-      request are answered 400.
-    - **A route of several versions** is one route and one endpoint, so its name and its links are one
-      (proposals 14 and 20); a route outside every group of versions (health, files) is neutral.
-    - **A request of no version** is answered 400, unless the program names a default
-      (`ApiVersioning { default = ApiVersion(1) }`); one of a version no route of the path serves, 400 with a
-      problem whose `type` is a page of `sg-lang.org` and which lists the versions there are. The tree of routes
-      finds the path first and the version after, so a version costs a look in a short list.
-    - **What an answer says:** `api-supported-versions` and `api-deprecated-versions` on every answer of a route of
-      versions; for a version the program marks, `deprecation` (RFC 9745) and `sunset` (RFC 8594), and a `link`
-      to its page with `rel="deprecation"` and `rel="sunset"`.
-    - `ctx.apiVersion` is the version of the request, and a link made in it is of that version.
+    - **A version** is `ApiVersion`: a major and a minor, a major alone (`1` is `1.0`), a date (`2026-12-16`),
+      a date before numbers, and a status after `-`, as `Asp.Versioning`'s parser reads them.
+    - **The versions of a route** are given in `Route`, as text read at the start (choice 3787): a group's for
+      each of its routes, `HasApiVersion`, and a route's among its group's, `MapToApiVersion`. A route of several
+      versions is one route and one endpoint, so its name and its links are one (proposals 14 and 20); a route of
+      none (health, files) takes a request whatever it asks for. Routes of one template and method that serve
+      versions apart are two routes.
+    - **Where it is read:** the segment `{version}` of the template, a `v` and the version, `/api/v2/tenants`
+      (choice 3788: a template has whole segments, where `Asp.Versioning` writes `v{version:apiVersion}`); and as
+      `app.routes.versioning`, an `ApiVersioning`, says: the query `api-version` by default, a header and a
+      parameter of the media type when it names them, and readers of the program's own, `IApiVersionReader`.
+      Two places that say versions that are not the same are answered 400.
+    - **A request of no version** is answered 400, unless `ApiVersioning.assumed` names one. A request of a version
+      no route of the path serves, of one that is not a version, or of two, is answered 400 with a problem whose
+      `type` is a page of `sg-lang.org` and which says the versions the path is served in; a version no route
+      serves that only the path says, and one that is not a version when only the path is read, are a path no
+      route has, 404, as in `Asp.Versioning`. The tree of routes finds the path first and the version after, in
+      the short list of the routes of a node.
+    - `ctx.apiVersion` is the version of the request, and a link made in it is of that version, unless its struct
+      has a field `version`.
+    - **What an answer says,** when `ApiVersioning.report` says so (choice 3789, off by default as
+      `ReportApiVersions`): `api-supported-versions` and `api-deprecated-versions`, and for a version of a policy
+      `deprecation` (RFC 9745), `sunset` (RFC 8594) and a `link` to its page with `rel="deprecation"` and
+      `rel="sunset"`. The policies are the application's, one for each version, in `ApiVersioning.policies`
+      (choice 3790), as `options.Policies`.
     - **A document of OpenAPI for each version** (proposal 15), the operations of a deprecated version marked
       `deprecated`.
 
@@ -634,7 +641,8 @@ function in an endpoint and give it to `add`.
    page of a program of many endpoints shows both. *Built on 19 December 2026: `handler.name()` (choice 3773),
    then `Endpoint.name`, `ctx.links.path` and `app.routes.links()` (choices 3774 to 3783; the name of the
    function went back to the links alone, 3783).*
-5. **Versions of an API.**
+5. **Versions of an API.** *Its routes, readers and problems built on 19 December 2026 (choices 3787 and 3788);
+   what an answer says and the policies (choices 3789 and 3790) come next.*
 6. **A description of the API,** with the description of a type, the doc comments, a document for each version and
    the transformers, the last slice of the part.
 

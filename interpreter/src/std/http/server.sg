@@ -630,6 +630,7 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
             ctx.items.clear()
         }
         ctx.endpoint = null
+        ctx.apiVersion = null
         if gone.isCancelled() {
             httpCountAborted(share core, ref ctx)
         }
@@ -938,6 +939,15 @@ public struct Route {
     // found, before the links after the finding run: one of them may set another with
     // `ctx.request.setMaxBodyBytes`, `null` for none. It is not negative.
     public long? maxBodyBytes = null
+    // The versions of the API the route serves (proposal 21, choice 3787), as `Asp.Versioning`'s
+    // `HasApiVersion` on a group and `MapToApiVersion` on an endpoint: `List<string> { "1.0", "2.0"
+    // }`, each as `ApiVersion.parse` reads it; `null` for a route of no versions, which a request
+    // finds whatever version it asks for. A route's are among its group's. A request of a route of
+    // versions asks for one of them, in the segment `{version}` of its template (`/api/v2/tenants`,
+    // choice 3788) or as `app.routes.versioning` says. Routes of one template and method that serve
+    // versions apart are two routes; a version that is not one, one given twice, none, and a version
+    // not among the group's are errors of the start.
+    public List<string>? versions = null
 }
 
 // The endpoint the routes found for a request (proposal 13, choice 3769), in `ctx.endpoint` from
@@ -980,6 +990,10 @@ public struct HttpContext {
     // The endpoint the routes of `HttpApp` found for the request, what its route says of itself
     // (choice 3769): `null` before they look, and for a request no route takes.
     public shared Endpoint? endpoint
+    // The version of the API the request asked for, when the route found serves versions (proposal
+    // 21): as the segment `{version}`, the query or a header said it, or `ApiVersioning.assumed` for
+    // a request of none. `null` before the routes look, and for a route of no versions.
+    public ApiVersion? apiVersion = null
     // The links to the routes of `HttpApp` (proposal 14, choice 3776): `ctx.links.path(getOrder,
     // OrderKey { id = 7 })` is the path of the route of `getOrder` with those values,
     // `/orders/7`. It has none when the application is not one of `HttpApp.runAsync`.
@@ -1448,12 +1462,15 @@ public struct HttpServerRequest {
 
 // What routing found of a request, when it is no route (choices 3726 and 3728): not looked for,
 // or nothing found; a path with a segment `.` or `..`; a path with routes of other methods only;
-// `OPTIONS` to a path with routes; a path whose slash at the end, added or taken away, finds one.
+// `OPTIONS` to a path with routes; a path whose slash at the end, added or taken away, finds one;
+// a route of versions, none the one asked for.
 const nint HttpNotRouted = -1
 const nint HttpRoutedDots = -2
 const nint HttpRoutedMethod = -3
 const nint HttpRoutedOptions = -4
 const nint HttpRoutedSlash = -5
+// A path with a route of the method, of versions none of which the request asks for (proposal 21).
+const nint HttpRoutedVersion = -6
 
 // The body of a request as a stream: what `ctx.request.bodyReader()` gives, lent from the request,
 // so that the answer is written while it is read and `ctx.aborted` given to its reads.

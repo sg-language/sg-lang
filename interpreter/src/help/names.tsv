@@ -111,6 +111,8 @@ Adler32	library type	Types of the library	a type of the library, in CRC-32 and A
 Aes128Gcm	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
 Aes256Gcm	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
 AnswerHead	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#answerhead
+ApiVersion	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apiversion
+ApiVersioning	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apiversioning
 AppError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apperror
 AppHost	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apphost
 AppLifetime	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#applifetime
@@ -215,6 +217,7 @@ HttpWeighed	library type	Types of the library	a type of the library, in HTTP		ht
 IAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ianswer
 IAnswerFilter	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ianswerfilter
 IAnswerSink	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ianswersink
+IApiVersionReader	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iapiversionreader
 IAsyncReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IAsyncWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IBackgroundService	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ibackgroundservice

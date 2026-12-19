@@ -354,6 +354,10 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         if app.misordered {
             return Error(AppError.Text("`useBeforeRouting` was called after `use`: a link before routing runs before every link of `use`, so `start` adds them in that order, `app.useBeforeRouting(...)` for each and then `app.use(...)` for each"))
         }
+        // How versions are read (proposal 21), taken by the routes once they are all added.
+        var versioning = app.routes.versioning
+        app.routes.versioning = ApiVersioning {}
+        app.routes.table.setVersioning(versioning)
         if !app.routes.table.mistakes.isEmpty() {
             var text = List<byte>()
             for mistake in app.routes.table.mistakes {

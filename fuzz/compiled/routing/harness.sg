@@ -19,6 +19,12 @@
 // request to it, the case of its letters ignored, `*.x` for every name below `x`, and of routes of
 // one template the one of a host before one of `*.` and a name, the longer first, before one of
 // none. A host this file does not read goes to the application that serves nothing.
+// A route line that ends with ` =` and versions between commas, `GET /api/{version}/a =1.0,2`, is a
+// route of those versions (proposal 21, choices 3787 and 3788); a request asks for one in the query
+// `api-version` and the segment `{version}`, a `v` and the version. The matcher finds which route
+// takes the request of its version, the most specific, and else whether a route of the method takes
+// the path of another version: 400, or 404 as no route when only the path says a version no route
+// serves, as `Asp.Versioning` answers; a segment `{version}` that is not a `v` and more takes no path.
 // The first byte chooses how:
 //   bit 0      `RouterOptions.redirectSlash`, or not
 
@@ -93,7 +99,7 @@ struct Part {
 }
 
 // A route of the input, as this file reads it.
-struct Route {
+struct RouteRead {
     // In capitals.
     string method
     // In small letters, `*.` first for every name below one; empty for any.
@@ -102,11 +108,15 @@ struct Route {
     List<Part>? parts
     // Whether it stands, as this file finds.
     bool stands
+    // The versions it serves; none for a route of no versions.
+    List<ApiVersion> versions
+    // The place of `{version}` among its segments, -1 for none.
+    nint versionAt
 }
 
 // What every request is checked against.
 struct Expected {
-    List<Route> routes
+    List<RouteRead> routes
     bool redirect
 }
 
@@ -425,19 +435,124 @@ bool narrower(read List<Part> a, read List<Part> b) {
     panic("two routes that stand take one path with the same kinds of segments")
 }
 
+// The versions the request asks for in the query, two texts of one version once.
+List<string> askedOf(read HttpContext ctx) {
+    var asked = List<string>()
+    for text in ctx.request.queryAll("api-version") {
+        if text.isEmpty() {
+            continue
+        }
+        var same = false
+        for other in read asked {
+            same = same || sameVersion(other, text)
+        }
+        if !same {
+            asked.add(text)
+        }
+    }
+    return asked
+}
+
+// Whether two texts are one version: the same letters in any case, or the same version read.
+bool sameVersion(read string a, read string b) {
+    if sameSmall(a.asBytes(), b.asBytes()) {
+        return true
+    }
+    var first = ApiVersion.parse(a)
+    var second = ApiVersion.parse(b)
+    return first is not null && second is not null && first == second
+}
+
+// Whether the segment `{version}` of a route, as the path sends it, is a `v` and more.
+bool written(read RouteRead route, read List<List<byte>> sent) {
+    if route.versionAt < 0 {
+        return true
+    }
+    var segment = read sent[route.versionAt]
+    return segment.length() >= 2 && (segment[0] == 'v' || segment[0] == 'V')
+}
+
+// What a route of versions makes of a request: 0 it takes it, the version in `picked`; 2 it asks
+// for none; 3 for one that is not one; 4 for one the route does not serve; 5 for two.
+int kindOf(read RouteRead route, read List<List<byte>> sent, read List<string> asked, ref ApiVersion? picked) {
+    var count = asked.length()
+    var fromPath = false
+    var text = ""
+    if route.versionAt >= 0 {
+        text = (string.fromUtf8(sent[route.versionAt][1..]) ?? "").clone()
+        var same = false
+        for other in read asked {
+            same = same || sameVersion(other, text)
+        }
+        if !same {
+            count += 1
+            fromPath = true
+        }
+    }
+    if count == 0 {
+        return 2
+    }
+    if count > 1 {
+        return 5
+    }
+    ApiVersion? version = null
+    if fromPath {
+        version = ApiVersion.parse(text)
+    } else {
+        version = ApiVersion.parse(asked[0])
+    }
+    if version is null {
+        return 3
+    }
+    var served = route.versions.contains(version)
+    picked = version
+    return served ? 0 : 4
+}
+
 // The routes that stand, that a request to `host` sees, and that take the path, of `method` or of
-// any when `null`.
-List<nint> taking(read Expected expected, read List<List<byte>> segments, read string? method, read byte[] host) {
+// any when `null`: those of versions whose segment `{version}` is a `v` and more, and, when
+// `versioned`, which take the version the request asks for, `asked` and the path.
+List<nint> taking(read Expected expected, read List<List<byte>> segments, read List<List<byte>> sent, read string? method, read byte[] host, read List<string> asked, bool versioned) {
     var found = List<nint>()
     for i in 0..expected.routes.length() {
         var route = read expected.routes[i]
         if route.stands && (method is null || route.method == method) && hostTakes(route.host, host) {
-            if takes(read route.parts ?? panic("a route stands that does not read"), segments) {
-                found.add(i)
+            if takes(read route.parts ?? panic("a route stands that does not read"), segments) && written(route, sent) {
+                ApiVersion? picked = null
+                if !versioned || route.versions.isEmpty() || kindOf(route, sent, asked, ref picked) == 0 {
+                    found.add(i)
+                }
             }
         }
     }
     return found
+}
+
+// Of `routes`, which all take one path, the one the routes find: at the first segment where their
+// kinds differ, a word before a value before the rest; of the same kinds, the narrower host; of
+// the same host too, routes of versions apart, the one added first.
+nint mostSpecific(read Expected expected, read List<nint> routes) {
+    nint chosen = -1
+    for index in read routes {
+        if chosen < 0 || before(expected.routes[index], expected.routes[chosen]) {
+            chosen = index
+        }
+    }
+    return chosen
+}
+
+// Whether the routes find `a` before `b`, added before it, of two routes that take one path.
+bool before(read RouteRead a, read RouteRead b) {
+    var mine = read a.parts ?? panic("a route")
+    var theirs = read b.parts ?? panic("a route")
+    var i = 0
+    while i < mine.length() && i < theirs.length() {
+        if mine[i].kind != theirs[i].kind {
+            return mine[i].kind < theirs[i].kind
+        }
+        i += 1
+    }
+    return hostNarrower(a.host, b.host)
 }
 
 // The endpoint of a route: it says which in the items of the request.
@@ -514,15 +629,31 @@ struct Check : IMiddleware {
             }
             return result
         }
-        var ofMethod = taking(this.expected, segments, methodText, host[..])
+        var asked = askedOf(ctx)
+        var ofMethod = taking(this.expected, segments, sent, methodText, host[..], asked, true)
         if ofMethod.isEmpty() && methodText == "HEAD" {
-            ofMethod = taking(this.expected, segments, "GET", host[..])
+            ofMethod = taking(this.expected, segments, sent, "GET", host[..], asked, true)
         }
-        var any = taking(this.expected, segments, null, host[..])
+        var anyVersion = taking(this.expected, segments, sent, methodText, host[..], asked, false)
+        if anyVersion.isEmpty() && methodText == "HEAD" {
+            anyVersion = taking(this.expected, segments, sent, "GET", host[..], asked, false)
+        }
+        var any = taking(this.expected, segments, sent, null, host[..], asked, false)
         if hit is not null && hit >= 0 {
             var index = (nint)hit
             if !ofMethod.contains(index) {
                 panic($"the route {index} took a request it does not take: {methodText} {string.fromUtf8(path) ?? "?"}")
+            }
+            var taken = read this.expected.routes[index]
+            ApiVersion? picked = null
+            if !taken.versions.isEmpty() {
+                _ = kindOf(taken, sent, asked, ref picked)
+            }
+            var given = read ctx.apiVersion
+            if (picked is null) != (given is null) || (picked is not null && given is not null && picked != given) {
+                var said = given is not null ? $"{given}".toString() : "none"
+                var wanted = picked is not null ? $"{picked}".toString() : "none"
+                panic($"the version of the request is {said}, where it asks for {wanted}")
             }
             var chosen = read this.expected.routes[index].parts ?? panic("a route")
             for other in read ofMethod {
@@ -569,6 +700,23 @@ struct Check : IMiddleware {
         if !ofMethod.isEmpty() {
             panic($"a route of the method takes {string.fromUtf8(path) ?? "?"}, and the request did not go to it")
         }
+        if !anyVersion.isEmpty() {
+            // A route of the method of another version: 400, or no route when only the path says
+            // a version no route serves.
+            var chosen = mostSpecific(this.expected, anyVersion)
+            var route = read this.expected.routes[chosen]
+            ApiVersion? picked = null
+            var kind = kindOf(route, sent, asked, ref picked)
+            var hidden = route.versionAt >= 0 && kind == 4 && asked.isEmpty()
+            if hidden {
+                if status != 0 || hit is null || hit != -1 {
+                    panic($"a version no route of {string.fromUtf8(path) ?? "?"} serves, said by the path alone, is not a path no route has")
+                }
+            } else if status != 400 || hit is not null {
+                panic($"a request of a version no route of {string.fromUtf8(path) ?? "?"} serves is answered {status}, not 400")
+            }
+            return result
+        }
         var allow = ctx.response.headers.get("allow")
         if status == 405 || (methodText == "OPTIONS" && allow is not null && hit is null) {
             if any.isEmpty() || allow is null {
@@ -608,9 +756,10 @@ struct Check : IMiddleware {
                 otherSegments.add(decoded(segment[..]))
             }
         }
-        var there = toggled && !taking(this.expected, otherSegments, methodText, host[..]).isEmpty()
+        var otherSent = toggled ? segmentsOf(other[..]) : List<List<byte>>()
+        var there = toggled && !taking(this.expected, otherSegments, otherSent, methodText, host[..], asked, true).isEmpty()
         if toggled && methodText == "HEAD" && !there {
-            there = !taking(this.expected, otherSegments, "GET", host[..]).isEmpty()
+            there = !taking(this.expected, otherSegments, otherSent, "GET", host[..], asked, true).isEmpty()
         }
         var location = ctx.response.headers.get("location")
         if location is not null {
@@ -646,7 +795,7 @@ async Result<HttpApp<Expected>, AppError> start(ref AppHost host) {
         input.add((byte)(hex(word[at]) * 16 + hex(word[at + 1])))
         at += 2
     }
-    var expected = Expected { routes = List<Route>(), redirect = (input[0] & 1) == 0 }
+    var expected = Expected { routes = List<RouteRead>(), redirect = (input[0] & 1) == 0 }
     var requests = List<byte>()
     var lines = List<List<byte>>()
     var line = List<byte>()
@@ -659,6 +808,8 @@ async Result<HttpApp<Expected>, AppError> start(ref AppHost host) {
     }
     lines.add(line)
     var inRoutes = true
+    // The versions each route line gives, as it writes them; none for a route of no versions.
+    var given = List<List<string>>()
     var templates = List<string>()
     var methods = List<string>()
     var hosts = List<string>()
@@ -701,9 +852,32 @@ async Result<HttpApp<Expected>, AppError> start(ref AppHost host) {
             if string.fromUtf8(each[..]) is not Ok(_) {
                 continue
             }
-            var text = (string.fromUtf8(each[space + 1..]) ?? "").clone()
+            // ` =` and versions after the template.
+            var templateEnd = each.length()
+            for i in space + 1..each.length() - 1 {
+                if each[i] == ' ' && each[i + 1] == '=' {
+                    templateEnd = i
+                    break
+                }
+            }
+            var versionTexts = List<string>()
+            var versions = List<ApiVersion>()
+            var versionsRead = true
+            if templateEnd < each.length() {
+                var csv = (string.fromUtf8(each[templateEnd + 2..]) ?? "").clone()
+                for piece in csv.split(",") {
+                    versionTexts.add(piece.clone())
+                    var version = ApiVersion.parse(piece)
+                    if version is null || versions.contains(version) {
+                        versionsRead = false
+                    } else {
+                        versions.add(version)
+                    }
+                }
+            }
+            var text = (string.fromUtf8(each[space + 1..templateEnd]) ?? "").clone()
             var method = (string.fromUtf8(each[..space]) ?? "").clone()
-            var parts = partsOf(each[space + 1..])
+            var parts = partsOf(each[space + 1..templateEnd])
             var token = true
             for c in method.asBytes() {
                 token = token && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
@@ -717,12 +891,31 @@ async Result<HttpApp<Expected>, AppError> start(ref AppHost host) {
                 hostRead = hostOf(hostText[..])
             }
             if parts is null || parts.length() > 4 || !token || upper == "FUZZ" || hostRead is null {
-                expected.routes.add(Route { method = "FUZZ", host = List<byte>(), parts = null, stands = false })
+                expected.routes.add(RouteRead { method = "FUZZ", host = List<byte>(), parts = null, stands = false, versions = List<ApiVersion>(), versionAt = -1 })
             } else {
-                var stands = true
+                var stands = versionsRead
+                nint versionAt = -1
+                if !versions.isEmpty() {
+                    for i in 0..parts.length() {
+                        if parts[i].kind != 0 && sameSmall(parts[i].text[..], "version".asBytes()) {
+                            stands = stands && parts[i].kind == 1
+                            versionAt = i
+                        }
+                    }
+                }
                 for other in read expected.routes {
                     if !other.stands || other.method != upper || !hostsMeet(other.host, hostRead) {
                         continue
+                    }
+                    // Routes of versions apart do not tie.
+                    if !other.versions.isEmpty() && !versions.isEmpty() {
+                        var common = false
+                        for version in read versions {
+                            common = common || other.versions.contains(version)
+                        }
+                        if !common {
+                            continue
+                        }
                     }
                     var kind = tie(read other.parts ?? panic("a route"), parts)
                     // One template of hosts of which one is narrower stands.
@@ -730,8 +923,9 @@ async Result<HttpApp<Expected>, AppError> start(ref AppHost host) {
                         stands = false
                     }
                 }
-                expected.routes.add(Route { method = upper.clone(), host = hostRead, parts = parts, stands = stands })
+                expected.routes.add(RouteRead { method = upper.clone(), host = hostRead, parts = parts, stands = stands, versions = versions, versionAt = versionAt })
             }
+            given.add(versionTexts)
             templates.add(text.clone())
             methods.add(method.clone())
             hosts.add((string.fromUtf8(hostText[..]) ?? "").clone())
@@ -786,11 +980,17 @@ async Result<HttpApp<Expected>, AppError> start(ref AppHost host) {
                 var group = unread.routes.host(hosts[i], share state)
                 group.add(methods[i], templates[i], new Endpoint { index = (long)i })
             }
-        } else if hosts[i].isEmpty() {
-            app.routes.add(state.routes[i].method, templates[i], new Endpoint { index = (long)i })
         } else {
-            var group = app.routes.host(hosts[i], share state)
-            group.add(state.routes[i].method, templates[i], new Endpoint { index = (long)i })
+            var said = Route {}
+            if !given[i].isEmpty() {
+                said.versions = given[i].clone()
+            }
+            if hosts[i].isEmpty() {
+                app.routes.add(state.routes[i].method, templates[i], new Endpoint { index = (long)i }, said)
+            } else {
+                var group = app.routes.host(hosts[i], share state)
+                group.add(state.routes[i].method, templates[i], new Endpoint { index = (long)i }, said)
+            }
         }
     }
     app.use(new Check { expected = share state })
