@@ -288,6 +288,8 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     shared HttpsPortCell? httpsCell = null
     // Whether the link of networks is added, which a route that names networks needs.
     bool networks
+    // The names of the policies of the link of CORS, once it is added, which `Route.cors` gives.
+    List<string>? corsNames = null
     // What changes every problem before it is written, in the order given.
     List<IProblemShaper*> shapers
     // The links of the routes (choice 3776), made once `runAsync` has them all; `null` before.
@@ -343,10 +345,10 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     // requests; the forwarded headers when the settings' `server.proxies` names proxies or the
     // program listens at a unix socket, whose peer is a proxy (choice 3811); the host when the
     // settings' `server.hosts` names hosts, and in production the log says at the start that every
-    // host is taken when it names none; and the headers of security. A link the program adds
-    // itself, with options of its own, is added in place of the default one, written before
-    // `useDefaults` or after it. HSTS and HTTPS are not among them: a proxy in front often holds
-    // the certificate.
+    // host is taken when it names none; the headers of security; and the protection against
+    // requests from other sites (choice 3825). A link the program adds itself, with options of its
+    // own, is added in place of the default one, written before `useDefaults` or after it. HSTS and
+    // HTTPS are not among them: a proxy in front often holds the certificate.
     public void useDefaults(ref this) {
         if this.defaults {
             this.mistakes.add("`app.useDefaults()` was called twice: each link of `std` runs once")
@@ -450,6 +452,33 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         this.addAfterRouting(new link, HttpPlaceNetworks)
     }
 
+    // Adds the link of CORS (part 8, proposal 9), after the networks, as ASP.NET Core's `UseCors`:
+    // the page of an origin the policy of a request's route takes, `Route.cors`, else the default
+    // one, is let read the answer, and a preflight is answered 204 by the policy of the route the
+    // request it asks about would reach. A policy that takes any origin with credentials, and a
+    // route that names a policy `options` does not have, are errors of the start.
+    public void useCors(ref this, Cors options) {
+        this.placing("useCors", HttpPlaceCors, false)
+        var link = HttpCorsLink.made(options, ref this.mistakes)
+        var names = List<string>()
+        for rule in read link.rules {
+            names.add(rule.name.clone())
+        }
+        this.corsNames = names
+        this.addAfterRouting(new link, HttpPlaceCors)
+    }
+
+    // Adds the link of protection against requests from other sites (part 8, proposal 10, choices
+    // 3824 to 3826), after CORS, as Go's `CrossOriginProtection`: a request of a method that changes
+    // something that a browser marks as from another origin, or whose `Origin` names another host,
+    // is answered 403, unless its origin is trusted, by `options` or by the policy of CORS of its
+    // route, or its route says `Route { crossOriginProtection = false }`. `useDefaults` adds it too.
+    public void useCrossOriginProtection(ref this, CrossOriginProtection options = CrossOriginProtection {}) {
+        this.placing("useCrossOriginProtection", HttpPlaceProtection, false)
+        var link = HttpProtectionLink.made(options, ref this.mistakes)
+        this.addAfterRouting(new link, HttpPlaceProtection)
+    }
+
     // Puts a link of `std` in its place (choice 3106): one added twice, after a link of a later
     // place, or before routing after a link of `use`, is a mistake of the start, which names the
     // two and writes the order.
@@ -526,6 +555,10 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         if !this.added("useSecurityHeaders") {
             var headers = HttpSecurityHeadersLink.made(SecurityHeaders {}, ref this.mistakes)
             this.addInPlace(new headers, HttpPlaceSecurityHeaders, false)
+        }
+        if !this.added("useCrossOriginProtection") {
+            var protection = HttpProtectionLink.made(CrossOriginProtection {}, ref this.mistakes)
+            this.addInPlace(new protection, HttpPlaceProtection, false)
         }
     }
 
@@ -636,6 +669,10 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         }
         if !app.networks && app.routes.table.namesNetworks() {
             app.mistakes.add("a route names networks in `Route.allowNetworks` or `Route.denyNetworks`, and they are taken by the link of networks, which `app.useNetworkFiltering()` adds")
+        }
+        var cors = app.routes.table.corsWrong(app.corsNames)
+        if cors is not null {
+            app.mistakes.add(cors)
         }
         if !app.mistakes.isEmpty() {
             var text = List<byte>()

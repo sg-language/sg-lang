@@ -203,7 +203,7 @@ It prints, with the log's line on the standard error:
 | `void listenUnix(ref this, read string path, ListenOptions options = ListenOptions {})` | Listens at a path of the machine once the application runs |
 | `void use(ref this, IMiddleware* link)` | Adds a [link](#the-pipeline) after those added before it |
 | `void useBeforeRouting(ref this, IMiddleware* link)` | Adds a link that runs before the endpoint is found, before every link of `use`; `start` adds these first, and one added after a link of `use` ends the run before it serves |
-| `void useDefaults(ref this)` | Adds the links a server on the internet should have, [each in its place](#the-defaults) when the run starts: the log of requests, the forwarded headers and the hosts when the settings name them, and the headers of security; one the program adds itself is taken in place of the default |
+| `void useDefaults(ref this)` | Adds the links a server on the internet should have, [each in its place](#the-defaults) when the run starts: the log of requests, the forwarded headers and the hosts when the settings name them, the headers of security, and the protection against requests from other sites; one the program adds itself is taken in place of the default |
 | `void useHttpLogging(ref this, HttpLogging options = HttpLogging {})` | Adds the [log of requests](#the-log-of-requests), the first link of `std`, around the rest, as ASP.NET Core's `UseHttpLogging` |
 | `void useForwardedHeaders(ref this, ForwardedHeaders options = ForwardedHeaders {})` | Adds the link of [forwarded headers](#the-links-in-front), after the log, as ASP.NET Core's `UseForwardedHeaders` |
 | `void useHostFiltering(ref this, HostFiltering options = HostFiltering {})` | Adds the link of [hosts](#the-links-in-front), after the forwarded headers, as ASP.NET Core's `UseHostFiltering` |
@@ -212,6 +212,8 @@ It prints, with the log's line on the standard error:
 | `void useHttpsRedirection(ref this, HttpsRedirection options = HttpsRedirection {})` | Adds the link that sends a request over HTTP to [HTTPS](#once-the-endpoint-is-found), after HSTS, as ASP.NET Core's `UseHttpsRedirection` |
 | `void useSecurityHeaders(ref this, SecurityHeaders options = SecurityHeaders {})` | Adds the link of the [headers of security](#once-the-endpoint-is-found), after HTTPS |
 | `void useNetworkFiltering(ref this, NetworkFiltering options = NetworkFiltering {})` | Adds the link of the [networks](#once-the-endpoint-is-found) taken, after the headers of security |
+| `void useCors(ref this, Cors options)` | Adds the link of [CORS](#requests-from-other-origins), after the networks, as ASP.NET Core's `UseCors` |
+| `void useCrossOriginProtection(ref this, CrossOriginProtection options = CrossOriginProtection {})` | Adds the [protection against requests from other sites](#requests-from-other-origins), after CORS, as Go's `CrossOriginProtection` |
 | `void shapeProblems(ref this, IProblemShaper* shaper)` | Adds a [shaper](#iproblemshaper) run on every problem the application writes, after those added before it |
 | `void fallback(ref this, IEndpoint* endpoint)` | The endpoint of a request that no [route](#routes) takes, as ASP.NET Core's `MapFallback`: a page that a script in the browser routes itself; with none, such a request is answered 404 |
 | `async Result<void, IoError> handleAsync(read this, ref HttpContext ctx)` | Runs the links and the endpoint, and answers the error one of them gives back, as [`HttpError`](#httperror) says |
@@ -1428,6 +1430,8 @@ What a route says of itself, given after its endpoint or a group's state; `Route
 | `List<string>? versions = null` | The [versions of the API](#versions-of-an-api) the route serves, `List<string> { "1.0", "2.0" }`, each as `ApiVersion.parse` reads it; `null` for a route of no versions. A route's are among its group's |
 | `List<string>? allowNetworks = null` | The networks whose clients the route takes, in place of the server's, each as [`IpNetwork.parse`](./network.md#ipnetwork) reads it: a client of none of them is answered 403 by the [link of networks](#once-the-endpoint-is-found), which a route that names networks needs. `null` for its group's, or the server's; an empty list restricts nothing |
 | `List<string>? denyNetworks = null` | The networks whose clients the route refuses, 403, as `allowNetworks`; a client of one of them is refused even when `allowNetworks` takes it |
+| `string? cors = null` | The name of the route's [policy of CORS](#requests-from-other-origins), one of those `app.useCors(...)` is given; `null` for its group's, or the default policy. A name the link does not have, and any with no link, end the run before it serves |
+| `bool? crossOriginProtection = null` | `false` for a route the [protection against requests from other sites](#requests-from-other-origins) lets through, one that takes forms from other sites; `null` for its group's, protected |
 
 ## `Endpoint`
 
@@ -1866,9 +1870,9 @@ runs where `start` adds it, and one that does one of these things takes its plac
 | 3 | `useForwardedHeaders`, `useHostFiltering`, `usePathBase`, in that order, and the links of `useBeforeRouting` | `UseForwardedHeaders`, `UseHostFiltering`, `UsePathBase` |
 | | *The endpoint is found* | `UseRouting` |
 | 4 | `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, in that order | `UseHsts`, `UseHttpsRedirection` |
-| 5 | CORS | `UseCors` |
+| 5 | `useCors` | `UseCors` |
 | 6 | Authentication | `UseAuthentication` |
-| 7 | The protection against other sites | `UseAntiforgery` |
+| 7 | `useCrossOriginProtection` | `UseAntiforgery` |
 | 8 | Authorization | `UseAuthorization` |
 | 9 | Sessions | `UseSession` |
 | 10 | Limits on rate | `UseRateLimiter` |
@@ -1950,7 +1954,7 @@ A link of `std` given what is wrong ends the run before it serves, every mistake
 
 ```text
 `app.useHostFiltering()`: the host `shop.example:80` has a port: a host is taken at every port
-`app.useForwardedHeaders()` was called after `app.useHostFiltering()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders` and `useNetworkFiltering`, in that order; the program's own links run where `start` adds them
+`app.useForwardedHeaders()` was called after `app.useHostFiltering()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, `useCors` and `useCrossOriginProtection`, in that order; the program's own links run where `start` adds them
 `app.useForwardedHeaders()`: the proxy `10.0.0.1/8` is not an address or a network, `10.0.0.5` or `10.0.0.0/8`
 `app.usePathBase()` was called twice: each link of `std` runs once
 ```
@@ -2010,6 +2014,77 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
 `GET /` for `shop.example` from the proxy without `x-forwarded-proto` is answered `308` to
 `https://shop.example/`; with `x-forwarded-proto: https`, `200` with `strict-transport-security` and the headers
 of security; `GET /admin/` from a client the proxy names `203.0.113.7`, `403`, and from `10.1.2.3`, `200`.
+
+### Requests from other origins
+
+A page of one origin (a scheme, a host and a port) may send a request to another, and the browser keeps the
+answer from the page unless the server says the page may read it: that is CORS. `app.useCors(...)` says it by
+policies, as ASP.NET Core's `UseCors`, each named by the routes it is for in [`Route`](#route)`.cors`, a
+[group's](#groups-of-routes) for its routes, a route's own over it; a route that names none takes the default
+policy, and so does a request no route takes.
+
+- A request whose `Origin` the policy takes is answered with `access-control-allow-origin` (its origin, or `*` for
+  a policy of any origin without credentials), `access-control-allow-credentials: true` when the policy says
+  `credentials`, and the headers the page may read in `access-control-expose-headers`. They are set before the
+  rest runs, so the answer of an error has them too. A request of another origin is answered as if the link were
+  not there, and the browser keeps the answer from the page; CORS lets pages read, it refuses nothing.
+- An origin is taken by its scheme, its host and its port, whatever the case of their letters:
+  `https://app.shop.example`, `http://localhost:5173`; `https://*.shop.example` for every name under
+  `shop.example`, not the name itself; `null`, which a browser sends from a frame in a sandbox or a file, only
+  when the policy names it; any origin for `*`, which `credentials` does not go with, since every site could then
+  read the answers to the user's cookies.
+- A preflight, `OPTIONS` with `access-control-request-method`, which a browser sends before a request a form could
+  not send (JSON, a `PUT`, a header of its own), is answered 204 by the policy of the route a request of that
+  method would reach, whose endpoint does not run: with `access-control-allow-methods`, `-headers` and
+  `-max-age` when the policy takes its origin, its method and every header it asks for, without them when not.
+  With no policy, the routes answer it as any `OPTIONS`.
+- Every answer of a policy that does not take any origin says `vary: origin`, with an `Origin` or without one, so
+  that a cache in front does not give a page the answer it kept for another.
+
+A form, unlike JSON, is sent to another site with no preflight, with the user's cookies, and changes something
+before CORS has a word to say. `app.useCrossOriginProtection()` refuses it, as Go's `CrossOriginProtection`, with
+no token hidden in the form: a request of any method but `GET`, `HEAD` and `OPTIONS` is answered 403 when the
+browser marks it as from another origin (`sec-fetch-site` neither `same-origin` nor `none`; `same-site` too, since
+a name under the program's own may be another's), or, from a browser too old to say it, when its `Origin` names
+another host than the request's. A request with neither header comes from no browser, and passes. It is taken
+when its origin is one of [`CrossOriginProtection`](#crossoriginprotection)'s `trustedOrigins`, or one the policy
+of CORS of its route takes; a route or a group that takes forms from other sites, as a provider of payments sends
+its client back, says `Route { crossOriginProtection = false }`. [`useDefaults()`](#the-defaults) adds it.
+
+```sg nocheck
+struct Shop {}
+
+struct NewOrder : IDecodable {
+    string item
+}
+
+async Result<TextAnswer, HttpError> order(NoArgs none, NewOrder body, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = $"ordered {body.item}\n".toString() })
+}
+
+async Result<TextAnswer, HttpError> paid(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = "paid\n" })
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.useDefaults()
+    app.useCors(Cors { policies = List<CorsPolicy> {
+        CorsPolicy { name = "app", origins = List<string> { "https://app.shop.example" }, headers = List<string> { "content-type" }, credentials = true }
+    } })
+    app.routes.post("/api/orders", order, Route { cors = "app" })
+    app.routes.map(List<string> { "POST" }, "/payments/back", paid, Route { crossOriginProtection = false })
+    app.listen("127.0.0.1:8080")
+    return Ok(app)
+}
+```
+
+A preflight from `https://app.shop.example` for `POST /api/orders` with `content-type` is answered 204 with
+`access-control-allow-origin: https://app.shop.example`, `access-control-allow-credentials: true`,
+`access-control-allow-methods: POST` and `access-control-allow-headers: content-type`; the `POST` after it, 200
+with the first two. The same from `https://evil.example`, 204 and 403 without them; a form of `evil.example`
+posted to `/payments/back`, 200. A policy of any origin with credentials, an origin that is not one, two policies
+of one name and a route that names a policy the link does not have end the run before it serves.
 
 ### The log of requests
 
@@ -2079,8 +2154,9 @@ share shop).health("/health", health)`. A check of no name or two of one name en
 `app.useDefaults()` adds the links a server on the internet should have, each in its place, when the run starts:
 the log of requests; the forwarded headers when the settings' `server.proxies` names proxies or the program
 listens at a unix socket, whose peer is a proxy; the hosts when the settings' `server.hosts` names hosts, and with
-none named the log says at the start in production that every host is taken; and the headers of security. HSTS
-and HTTPS are not among them, since a proxy in front often holds the certificate. A link the program adds itself,
+none named the log says at the start in production that every host is taken; the headers of security; and the
+[protection against requests from other sites](#requests-from-other-origins), with no origin trusted. HSTS and
+HTTPS are not among them, since a proxy in front often holds the certificate. A link the program adds itself,
 with options of its own, is taken in place of the default one, written before `useDefaults()` or after it, as
 ASP.NET Core's `WebApplication` leaves out a link of its own the program adds:
 
@@ -2192,6 +2268,39 @@ The networks the link of networks takes requests from, for every route that name
 |---|---|---|
 | `List<string> allowNetworks` | empty | The networks whose clients are taken, each an address or a network as [`IpNetwork.parse`](./network.md#ipnetwork) reads it; a client of none of them is answered 403. Empty for the settings' `server.allowNetworks`; with none there either, every client is taken |
 | `List<string> denyNetworks` | empty | The networks whose clients are refused, 403, even when `allowNetworks` takes them; empty for the settings' `server.denyNetworks` |
+
+## `Cors`
+
+The policies of the link of [CORS](#requests-from-other-origins), as ASP.NET Core's `CorsOptions`. A policy with no
+name, two of one name, and a default no policy is named end the run before it serves.
+
+| Field | Default | What it is |
+|---|---|---|
+| `List<CorsPolicy> policies` | empty | The policies, each of a name of its own |
+| `string? defaultPolicy` | `null` | The name of the policy of a route that names none, and of a request no route takes; `null` for none, so that such a request passes as if the link were not there |
+
+## `CorsPolicy`
+
+The origins whose pages may read the answers of the routes that name it, and what they may send and read. What is
+wrong with one ends the run before it serves.
+
+| Field | Default | What it is |
+|---|---|---|
+| `string name` | `""` | Its name, which `Route.cors` and `Cors.defaultPolicy` give |
+| `List<string> origins` | empty | The origins taken, each a scheme, a host and a port as a browser writes them in `Origin`: `https://app.shop.example`, `http://localhost:5173`; `https://*.shop.example` for every name under it; `null` for a page of no origin; `*` for any, which `credentials` does not go with. One at least |
+| `List<string> methods` | empty | The methods a preflight may ask for, as a browser writes them, `PUT`; empty for any, since a preflight is answered by the route of the method it asks for |
+| `List<string> headers` | empty | The headers a request may send besides those always safe (`accept`, `accept-language`, `content-language`, and a `content-type` of a form or of text): `content-type` for JSON, `authorization` for a bearer token; `*` for any |
+| `List<string> exposedHeaders` | empty | The headers of an answer a page may read besides those it always may: `location`, `etag`; `*` for every one, which `credentials` does not go with |
+| `bool credentials` | `false` | Whether a page may send the user's cookies and read the answer to them |
+| `Duration? maxAge` | `null` | How long a browser keeps the answer of a preflight, in whole seconds, not negative; `null` for the browser's own time |
+
+## `CrossOriginProtection`
+
+What the [protection against requests from other sites](#requests-from-other-origins) takes from them.
+
+| Field | Default | What it is |
+|---|---|---|
+| `List<string> trustedOrigins` | empty | The origins whose requests are taken, as `CorsPolicy.origins` writes them but `*`; the origins the policy of CORS of a request's route takes are taken besides. One that is not an origin ends the run before it serves |
 
 ## `IMiddleware`
 

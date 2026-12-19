@@ -228,7 +228,7 @@ function in an endpoint and give it to `add`.
    naming what the route takes, and a request with no body 400, as ASP.NET Core answers a body that is required; an
    endpoint of a method that sends none is written with `map`. A form may come from a page of another site with no
    preflight of CORS: the requests a browser marks as from another site are refused by [part 8, proposal
-   10](http-middleware.md), on by default where users sign in with cookies.
+   10](http-middleware.md#cross-origin-requests), which `useDefaults` adds.
 
 9. **The shapes, each a method of its own name.** *Decided before the part started ([choice
    3096](../../decisions/2026-12-08.md#the-shapes-of-an-endpoint)); `get`, `delete` and `map` built on 18 December
@@ -385,7 +385,8 @@ function in an endpoint and give it to `add`.
     authorization ([part 8, proposal 12](http-middleware.md#who-asks-and-may-they)), `cors`, `rateLimit`,
     `maxBodyBytes` (this route's limit on a body, [part 5, proposal
     15](http-server.md#what-the-application-is-given)), `timeout`, `cache` and `compress` ([part 8, proposals 16
-    and 18](http-middleware.md#caching-and-compression)), `tags` and a `summary` for the description of the API; a
+    and 18](http-middleware.md#caching-and-compression)), `crossOriginProtection` ([part 8, proposal
+    10](http-middleware.md#cross-origin-requests)), `tags` and a `summary` for the description of the API; a
     group gives its own to its routes, a route's own over them. A link reads them in
     `ctx.endpoint` before the endpoint runs ([part 6, proposal 16](http-framework.md#the-pipeline)), and with them
     the template, the method and the name. A value of a type of the program, for a link of the program, is kept
@@ -394,8 +395,10 @@ function in an endpoint and give it to `add`.
     `maxBodyBytes` (choices 3768 to 3772): `Route` is the last parameter of `get` and the others, and of `group`,
     `host` and `listener` for their routes; `ctx.endpoint` holds `Endpoint { method, template, route }`, and a
     filter has `call.endpoint()`; a name is one endpoint's, the routes of one `map` together (since choice 3782 the
-    routes of one name have one template, of any method, as ASP.NET Core's attribute routes). The other fields
-    come with the parts that read them.*
+    routes of one name have one template, of any method, as ASP.NET Core's attribute routes). `versions` came with
+    the versions of an API, `allowNetworks` and `denyNetworks` with the link of networks, and `cors` and
+    `crossOriginProtection` with the links of requests from other origins (20 December 2026, choice 3826). The
+    other fields come with the parts that read them.*
 
 18. **Groups of a listener.** *Choice 3592.* `app.routes.listener("admin")` is a group whose routes are found
     only for a request that came through the listener of that name

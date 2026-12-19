@@ -143,8 +143,11 @@ Compressor	library type	Types of the library	a type of the library, in Compressi
 ConnectionContext	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#connectioncontext
 ConnectionNext	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#connectionnext
 CookieOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#cookieoptions
+Cors	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#cors
+CorsPolicy	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#corspolicy
 Crc32	library type	Types of the library	a type of the library, in CRC-32 and Adler-32		https://sg-lang.org/library/checksum
 Created	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#jsonanswer-created-and-accepted
+CrossOriginProtection	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#crossoriginprotection
 CryptoError	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
 CString	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#cstring
 DateError	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#dateerror

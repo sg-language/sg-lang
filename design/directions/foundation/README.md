@@ -186,7 +186,10 @@ The last large work before the preview comes after them ([choices 3581 to
    ([3812 to 3817](../../decisions/2026-12-19.md#the-log-health-and-the-defaults)), which ends the first slice.
    The files, its second slice ([3818 to 3820](../../decisions/2026-12-20.md#the-files)): a route of a folder
    that takes a path only when the folder has a file there, how long a client keeps them said by the program, and
-   the page of an application of one page; the system's sending of a file comes with the measurements.
+   the page of an application of one page; the system's sending of a file comes with the measurements. The
+   requests from other origins, its third ([3823 to 3826](../../decisions/2026-12-20.md#requests-from-other-origins)):
+   CORS by policies a route names, and the protection against requests from other sites, which trusts the origins
+   a route's policy takes and which `useDefaults` adds.
 
 Then each module of the library is measured ([choice
 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), the server's memory of a connection,

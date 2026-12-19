@@ -53,6 +53,13 @@ The types are seen from every file of a program, with no `require` line and no `
   compressed beforehand beside it, and the table of types. The folders are opened as the run starts
   (`openFoldersAsync`), and once a route of files is found, `settleAsync` of `routing.sg` looks at the folder and
   finds the request again without the route when the file is not there.
+- `origins.sg`: the links of requests from other origins (part 8, choices 3823 to 3826), which `app.useCors(...)`
+  and `app.useCrossOriginProtection()` of `app.sg` add after the networks: CORS by the policy of the route's
+  `Endpoint`, else the default one, a preflight answered by the policy of the route that `preflighted` of
+  `routing.sg` finds for the method it asks for, without the request's own finding changed; and the protection
+  against requests from other sites, which takes the origins the policy of CORS took (`corsTaken` of the request
+  in `server.sg`). `Cors`, `CorsPolicy` and `CrossOriginProtection` are their options; `HttpOrigins` reads and
+  compares the origins of both.
 - `routing.sg`: the routes of `HttpApp` (choices 3726 to 3729): `Routes<S>`, `app.routes`, each a method, a template
   and what answers it, an `IHttpRouted` of `endpoints.sg`, made into a tree of segments as `add` adds them, with the ties and the templates that do not
   read kept for `runAsync` to name; a request's route found once, where the links of `useBeforeRouting` end, and

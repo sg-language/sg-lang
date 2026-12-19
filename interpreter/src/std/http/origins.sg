@@ -1,0 +1,567 @@
+// The links of `std` for requests from other origins (part 8, slice 3): CORS, which lets the pages
+// of the origins a policy names read the answers of its routes, and the protection against requests
+// from other sites, which refuses those that change something from a page of a site the program
+// does not name, with no token. Each is added by a method of `HttpApp`, `app.useCors(...)` and
+// `app.useCrossOriginProtection()`, in its place after the networks; the protection by
+// `app.useDefaults()` too (choice 3825). A request with no `Origin` costs the link of CORS a look at
+// a header, and a `GET` costs the protection a test of its method.
+
+// The policies of CORS (proposal 9), as ASP.NET Core's `CorsOptions`:
+//
+//     app.useCors(Cors { policies = List<CorsPolicy> {
+//         CorsPolicy { name = "app", origins = List<string> { "https://app.shop.example" }, headers = List<string> { "content-type" }, credentials = true }
+//     } })
+//     app.routes.post("/api/orders", order, Route { cors = "app" })
+//
+// A route names its policy in `Route.cors`, a group's for its routes, a route's own over it; a
+// route that names none takes `defaultPolicy`, and so does a request no route takes. A request
+// whose `Origin` its policy takes is answered with the headers that let the page read the answer;
+// another is answered as if the link were not there, and the browser keeps the answer from the
+// page. A preflight, `OPTIONS` with `access-control-request-method`, is answered 204 by the policy
+// of the route the request it asks about would reach, whose endpoint does not run: with the headers
+// when the policy takes what it asks, without them when not.
+public struct Cors {
+    // The policies, each of a name of its own.
+    public List<CorsPolicy> policies = List<CorsPolicy>()
+    // The name of the policy of a route that names none, and of a request no route takes; `null`
+    // for none, so that such a request passes as if the link were not there.
+    public string? defaultPolicy = null
+}
+
+// A policy of CORS: the origins whose pages may read the answers of its routes, and what they may
+// send and read.
+public struct CorsPolicy {
+    // Its name, which `Route.cors` and `Cors.defaultPolicy` give.
+    public string name = ""
+    // The origins taken, each a scheme, a host and a port as a browser writes them in `Origin`:
+    // `https://app.shop.example`, `http://localhost:5173`; `https://*.shop.example` for every name
+    // under `shop.example`, not the name itself; `null` for a page of no origin (a frame in a
+    // sandbox, a file), taken only when named, as ASP.NET Core takes it (choice 3823); `*` for any,
+    // which `credentials` does not go with. One at least.
+    public List<string> origins = List<string>()
+    // The methods a preflight may ask for, as a browser writes them, `PUT`; empty for any, since a
+    // preflight is answered for the route of the method it asks for, and one of a method no route
+    // has finds no policy of a route.
+    public List<string> methods = List<string>()
+    // The headers a request may send besides those always safe (`accept`, `accept-language`,
+    // `content-language`, and a `content-type` of a form or of text), as a preflight asks for them:
+    // `content-type` for JSON, `authorization` for a bearer token; `*` for any.
+    public List<string> headers = List<string>()
+    // The headers of an answer a page may read besides those it always may (`cache-control`,
+    // `content-language`, `content-length`, `content-type`, `expires`, `last-modified`, `pragma`):
+    // `location`, `etag`; `*` for every one, which `credentials` does not go with.
+    public List<string> exposedHeaders = List<string>()
+    // Whether a page may send the user's cookies and read the answer to them.
+    public bool credentials = false
+    // How long a browser keeps the answer of a preflight, in whole seconds; `null` for the browser's
+    // own time, 5 seconds in most.
+    public Duration? maxAge = null
+}
+
+// What the link of protection against other sites takes from them (proposal 10, choices 3824 to
+// 3826), as Go's `CrossOriginProtection`:
+//
+//     app.useCrossOriginProtection(CrossOriginProtection { trustedOrigins = List<string> { "https://pay.example" } })
+//     app.routes.post("/payments/back", paid, Route { crossOriginProtection = false })
+//
+// A request of a method that changes something, any but `GET`, `HEAD` and `OPTIONS`, is answered
+// 403 when a browser marks it as from another origin (`sec-fetch-site` neither `same-origin` nor
+// `none`, so `same-site` too, as Go refuses it), or, without that header, when its `Origin` names
+// another host than the request's; unless its origin is one of `trustedOrigins` or one the policy of
+// CORS of its route takes (choice 3824), or its route says `Route { crossOriginProtection = false }`
+// (choice 3826). A request with neither header comes from no browser, and passes. Every browser has
+// sent `sec-fetch-site` since 2023, so no token is hidden in a form, as ASP.NET Core's antiforgery
+// hides one.
+public struct CrossOriginProtection {
+    // The origins whose requests are taken, as `CorsPolicy.origins` writes them, but `*`.
+    public List<string> trustedOrigins = List<string>()
+}
+
+// ---- origins
+
+// The origins a policy or the protection takes, read.
+struct HttpOrigins {
+    bool any
+    // Whole origins in small letters, the port of their scheme left out, `null` among them.
+    List<string> exact
+    // The origins of `*.`: the scheme with its `://`, the name under which every name is taken with
+    // the `.` before it, and the port with its `:`, empty for that of the scheme.
+    List<string> schemes
+    List<string> under
+    List<string> ports
+
+    HttpOrigins none() {
+        return HttpOrigins { any = false, exact = List<string>(), schemes = List<string>(), under = List<string>(), ports = List<string>() }
+    }
+
+    // Adds the origin `text` writes; `false` when it writes none.
+    bool add(ref this, read string text) {
+        var origin = text.trim()
+        if origin == "*" {
+            this.any = true
+            return true
+        }
+        if origin == "null" {
+            this.exact.add("null")
+            return true
+        }
+        var mark = origin.indexOf("://") ?? return false
+        var scheme = origin[..mark].toLower()
+        if !httpOriginScheme(scheme) {
+            return false
+        }
+        var rest = origin[mark + 3..]
+        var close = rest.lastIndexOf("]") ?? -1
+        var colon = rest.lastIndexOf(":") ?? -1
+        var host = rest[..]
+        var port = ""
+        if colon > close {
+            host = rest[..colon]
+            var number = rest[colon + 1..]
+            if !httpUrlPort(number) {
+                return false
+            }
+            var value = int.parse(number) ?? 0
+            if value == 0 {
+                return false
+            }
+            if !(value == 80 && scheme == "http") && !(value == 443 && scheme == "https") {
+                port = $":{value}".toString()
+            }
+        }
+        if host.isEmpty() || httpHostWrong(host) is not null {
+            return false
+        }
+        if host.startsWith("*.") {
+            this.schemes.add($"{scheme}://".toString())
+            this.under.add(host[1..].toLower())
+            this.ports.add(port)
+            return true
+        }
+        this.exact.add($"{scheme}://{host.toLower()}{port}".toString())
+        return true
+    }
+
+    // Whether `origin`, as a request's `Origin` writes it, is one of these.
+    bool takes(read this, read byte[] origin) {
+        if this.any {
+            return true
+        }
+        for one in read this.exact {
+            if httpSameName(origin, one.asBytes()) {
+                return true
+            }
+        }
+        for i in 0..this.under.length() {
+            var scheme = this.schemes[i].asBytes()
+            var port = this.ports[i].asBytes()
+            var name = this.under[i].asBytes()
+            if origin.length() <= scheme.length() + port.length() + name.length() || !httpSameName(origin[..scheme.length()], scheme) {
+                continue
+            }
+            var rest = origin[scheme.length()..]
+            if !httpSame(rest[rest.length() - port.length()..], this.ports[i]) {
+                continue
+            }
+            var host = rest[..rest.length() - port.length()]
+            if !httpSameName(host[host.length() - name.length()..], name) {
+                continue
+            }
+            // What comes before the name is a name of letters, digits, `-` and `.`, so that no port,
+            // path or other host hides there.
+            var below = true
+            for c in host[..host.length() - name.length()] {
+                if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.') {
+                    below = false
+                    break
+                }
+            }
+            if below {
+                return true
+            }
+        }
+        return false
+    }
+}
+
+// Whether `scheme` is a scheme of RFC 3986: a letter, then letters, digits, `+`, `-` and `.`.
+bool httpOriginScheme(read string scheme) {
+    if scheme.isEmpty() {
+        return false
+    }
+    var bytes = scheme.asBytes()
+    if !(bytes[0] >= 'a' && bytes[0] <= 'z') {
+        return false
+    }
+    for c in bytes {
+        if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.') {
+            return false
+        }
+    }
+    return true
+}
+
+// What an origin is, for a mistake of the start.
+const string HttpOriginForms = "a scheme, a host and a port as a browser writes them, `https://shop.example`, `http://localhost:5173`, `https://*.shop.example` for every name under it, `null` for a page of no origin"
+
+// ---- CORS
+
+// A policy of CORS, read.
+struct HttpCorsRule {
+    string name
+    HttpOrigins origins
+    List<string> methods
+    bool anyHeader
+    // In small letters.
+    List<string> headers
+    // The value of `access-control-expose-headers`, empty for none.
+    string exposed
+    bool credentials
+    // The value of `access-control-max-age`, empty for none.
+    string maxAge
+}
+
+// The link of CORS (proposal 9), as `Cors` says.
+struct HttpCorsLink : IMiddleware {
+    List<HttpCorsRule> rules
+    // The place in `rules` of the default policy, -1 for none.
+    nint fallback
+
+    // The link of `options`; what is wrong with them is added to `mistakes`.
+    HttpCorsLink made(read Cors options, ref List<string> mistakes) {
+        var link = HttpCorsLink { rules = List<HttpCorsRule>(), fallback = -1 }
+        for policy in read options.policies {
+            var rule = httpCorsRule(policy, ref mistakes)
+            if rule.name.isEmpty() {
+                mistakes.add("`app.useCors()`: a policy has no name, which `Route.cors` gives")
+            } else if link.ruleNamed(rule.name) >= 0 {
+                mistakes.add($"`app.useCors()`: two policies are named `{rule.name}`".toString())
+            }
+            link.rules.add(rule)
+        }
+        var named = read options.defaultPolicy
+        if named is not null {
+            link.fallback = link.ruleNamed(named)
+            if link.fallback < 0 {
+                mistakes.add($"`app.useCors()`: `defaultPolicy` is `{named}`, which no policy is named".toString())
+            }
+        }
+        return link
+    }
+
+    // The place in `rules` of the policy named `name`, -1 for none.
+    nint ruleNamed(read this, read string name) {
+        for i in 0..this.rules.length() {
+            if this.rules[i].name == name {
+                return i
+            }
+        }
+        return -1
+    }
+
+    // The place in `rules` of the policy of `route`, the default one when it names none, -1 for
+    // none.
+    nint ruleOf(read this, read Route route) {
+        var name = read route.cors
+        if name is not null {
+            return this.ruleNamed(name)
+        }
+        return this.fallback
+    }
+
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        if this.rules.isEmpty() {
+            return await next.runAsync(ref ctx)
+        }
+        if httpMethodIs(ctx.request, "OPTIONS") && ctx.request.header("origin") is not null && ctx.request.header("access-control-request-method") is not null {
+            return await this.preflightAsync(ref ctx, next)
+        }
+        var at = this.fallback
+        var endpoint = read ctx.endpoint
+        if endpoint is not null {
+            at = this.ruleOf(endpoint.route)
+        }
+        if at < 0 {
+            return await next.runAsync(ref ctx)
+        }
+        var rule = read this.rules[at]
+        string? allowed = null
+        var origin = ctx.request.header("origin")
+        if origin is not null && rule.origins.takes(origin) {
+            allowed = httpCorsOrigin(rule, origin)
+        }
+        // An answer that depends on the origin says so to a cache in front, whether or not this
+        // request names one, so that an answer kept for a request of no origin is not given to a
+        // page.
+        if !rule.origins.any {
+            _ = ctx.response.headers.add("vary", "origin")
+        }
+        if allowed is not null {
+            ctx.request.corsTaken = true
+            httpCorsAllow(rule, ref ctx.response.headers, allowed)
+            if !rule.exposed.isEmpty() {
+                _ = ctx.response.headers.set("access-control-expose-headers", rule.exposed)
+            }
+        }
+        return await next.runAsync(ref ctx)
+    }
+
+    // Answers a preflight 204, by the policy of the route the request it asks about would reach:
+    // with the headers when the policy takes its origin, its method and its headers, without them
+    // when not. With no policy, the request goes on, to the answer the routes give `OPTIONS`.
+    async Result<void, HttpError> preflightAsync(read this, ref HttpContext ctx, read Next next) {
+        var at = this.fallback
+        string? allowed = null
+        var method = ""
+        var headers = ""
+        var asked = ctx.request.header("access-control-request-method") ?? "".asBytes()
+        var found = next.routes.preflighted(ctx, asked)
+        if found >= 0 {
+            at = this.ruleOf(next.routes.list[found].endpoint.route)
+        }
+        if at >= 0 {
+            var rule = read this.rules[at]
+            var origin = ctx.request.header("origin") ?? "".asBytes()
+            var named = ctx.request.header("access-control-request-headers")
+            if rule.origins.takes(origin) && httpCorsMethod(rule, asked) && (named is null || httpCorsHeaders(rule, named)) {
+                allowed = httpCorsOrigin(rule, origin)
+                method = httpText(asked).clone()
+                if named is not null && !httpCorsBlank(named) {
+                    headers = httpText(named).clone()
+                }
+            }
+        }
+        if at < 0 {
+            return await next.runAsync(ref ctx)
+        }
+        var rule = read this.rules[at]
+        if !rule.origins.any {
+            _ = ctx.response.headers.add("vary", "origin")
+        }
+        if allowed is not null {
+            httpCorsAllow(rule, ref ctx.response.headers, allowed)
+            _ = ctx.response.headers.set("access-control-allow-methods", method)
+            if !headers.isEmpty() {
+                _ = ctx.response.headers.set("access-control-allow-headers", headers)
+            }
+            if !rule.maxAge.isEmpty() {
+                _ = ctx.response.headers.set("access-control-max-age", rule.maxAge)
+            }
+        }
+        match await ctx.response.respondAsync(204, "", List<byte>()) {
+            Ok => return Ok()
+            Error(e) => return Error(HttpError.Io(e))
+        }
+    }
+}
+
+// The policy `policy` says, read; what is wrong with it is added to `mistakes`.
+HttpCorsRule httpCorsRule(read CorsPolicy policy, ref List<string> mistakes) {
+    var rule = HttpCorsRule { name = policy.name.clone(), origins = HttpOrigins.none(), methods = List<string>(), anyHeader = false, headers = List<string>(), exposed = "", credentials = policy.credentials, maxAge = "" }
+    var named = $"`app.useCors()`: the policy `{policy.name}`".toString()
+    for text in read policy.origins {
+        if !rule.origins.add(text) {
+            mistakes.add($"{named} names the origin `{text}`, which is not one: {HttpOriginForms}, `*` for any".toString())
+        }
+    }
+    if policy.origins.isEmpty() {
+        mistakes.add($"{named} names no origin, so it takes none: `origins` names those it takes, `*` for any".toString())
+    }
+    if rule.origins.any && policy.credentials {
+        mistakes.add($"{named} takes any origin with `credentials`, which would let every site read the answers to the user's cookies: `origins` names those it takes".toString())
+    }
+    for method in read policy.methods {
+        if !httpToken(method.trim()) {
+            mistakes.add($"{named} names the method `{method}`, which is not one: `PUT`, `DELETE`".toString())
+        }
+        rule.methods.add(method.trim().clone())
+    }
+    for header in read policy.headers {
+        var name = header.trim()
+        if name == "*" {
+            rule.anyHeader = true
+        } else if !httpToken(name) {
+            mistakes.add($"{named} names the header `{header}`, which is not the name of one".toString())
+        } else {
+            rule.headers.add(name.toLower())
+        }
+    }
+    for header in read policy.exposedHeaders {
+        var name = header.trim()
+        if name == "*" && policy.credentials {
+            mistakes.add($"{named} shows every header, `*`, with `credentials`, where a browser reads `*` as the name of one: `exposedHeaders` names them".toString())
+        } else if name != "*" && !httpToken(name) {
+            mistakes.add($"{named} shows the header `{header}`, which is not the name of one".toString())
+            continue
+        }
+        if !rule.exposed.isEmpty() {
+            rule.exposed.write(", ")
+        }
+        rule.exposed.write(name.toLower())
+    }
+    var age = policy.maxAge
+    if age is not null {
+        if age.nanoseconds() < 0 {
+            mistakes.add($"{named} has a `maxAge` of {age}, and the time a browser keeps a preflight is not negative".toString())
+        } else {
+            rule.maxAge = $"{age.seconds()}".toString()
+        }
+    }
+    return rule
+}
+
+// What `access-control-allow-origin` says to the page of `origin`: `*` for a policy of any origin
+// without credentials, else the origin as the request wrote it.
+string httpCorsOrigin(read HttpCorsRule rule, read byte[] origin) {
+    if rule.origins.any && !rule.credentials {
+        return "*"
+    }
+    return httpText(origin).clone()
+}
+
+// Writes the headers that let a page read the answer: the origin `allowed`, and the credentials.
+void httpCorsAllow(read HttpCorsRule rule, ref HttpHeaders headers, read string allowed) {
+    _ = headers.set("access-control-allow-origin", allowed)
+    if rule.credentials {
+        _ = headers.set("access-control-allow-credentials", "true")
+    }
+}
+
+// Whether the policy takes the method a preflight asks for.
+bool httpCorsMethod(read HttpCorsRule rule, read byte[] asked) {
+    if rule.methods.isEmpty() {
+        return true
+    }
+    for method in read rule.methods {
+        if httpSame(asked, method) {
+            return true
+        }
+    }
+    return false
+}
+
+// Whether the policy takes every header of `asked`, the names of a preflight's
+// `access-control-request-headers` with commas between.
+bool httpCorsHeaders(read HttpCorsRule rule, read byte[] asked) {
+    if rule.anyHeader {
+        return true
+    }
+    nint i = 0
+    while i < asked.length() {
+        while i < asked.length() && (asked[i] == ' ' || asked[i] == '\t' || asked[i] == ',') {
+            i += 1
+        }
+        var start = i
+        while i < asked.length() && asked[i] != ',' {
+            i += 1
+        }
+        var end = i
+        while end > start && (asked[end - 1] == ' ' || asked[end - 1] == '\t') {
+            end -= 1
+        }
+        if end == start {
+            continue
+        }
+        var known = false
+        for header in read rule.headers {
+            if httpSameName(asked[start..end], header.asBytes()) {
+                known = true
+                break
+            }
+        }
+        if !known {
+            return false
+        }
+    }
+    return true
+}
+
+// Whether a list of names is empty, or blanks and commas.
+bool httpCorsBlank(read byte[] names) {
+    for c in names {
+        if c != ' ' && c != '\t' && c != ',' {
+            return false
+        }
+    }
+    return true
+}
+
+// ---- the protection against other sites
+
+// The link of protection against other sites (proposal 10), as `CrossOriginProtection` says.
+struct HttpProtectionLink : IMiddleware {
+    HttpOrigins trusted
+
+    // The link of `options`; what is wrong with them is added to `mistakes`.
+    HttpProtectionLink made(read CrossOriginProtection options, ref List<string> mistakes) {
+        var link = HttpProtectionLink { trusted = HttpOrigins.none() }
+        for text in read options.trustedOrigins {
+            if text.trim() == "*" {
+                mistakes.add("`app.useCrossOriginProtection()`: `trustedOrigins` holds `*`, which would take every site: a route that takes them says `Route { crossOriginProtection = false }`")
+            } else if !link.trusted.add(text) {
+                mistakes.add($"`app.useCrossOriginProtection()`: `trustedOrigins` holds `{text}`, which is not an origin: {HttpOriginForms}".toString())
+            }
+        }
+        return link
+    }
+
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        if !httpMethodIs(ctx.request, "GET") && !httpMethodIs(ctx.request, "HEAD") && !httpMethodIs(ctx.request, "OPTIONS") && !this.takes(ctx) {
+            return Error(HttpError.problem(403, httpReason(403), "A request that changes something comes from a page of another site."))
+        }
+        return await next.runAsync(ref ctx)
+    }
+
+    // Whether a request of a method that changes something is taken.
+    bool takes(read this, read HttpContext ctx) {
+        var endpoint = read ctx.endpoint
+        if endpoint is not null {
+            var protection = endpoint.route.crossOriginProtection
+            if protection is not null {
+                if !protection {
+                    return true
+                }
+            }
+        }
+        var origin = ctx.request.header("origin")
+        var site = ctx.request.header("sec-fetch-site")
+        if site is not null {
+            if httpSameName(site, "same-origin".asBytes()) || httpSameName(site, "none".asBytes()) {
+                return true
+            }
+        } else {
+            if origin is null {
+                return true
+            }
+            if httpOriginOfHost(origin, ctx.request.reading.host()) {
+                return true
+            }
+        }
+        return origin is not null && (ctx.request.corsTaken || this.trusted.takes(origin))
+    }
+}
+
+// Whether `origin` names `host`, the host of a request with its port as written, as Go compares
+// them: a scheme of RFC 3986, whichever it is, then `://` and the host.
+bool httpOriginOfHost(read byte[] origin, read byte[] host) {
+    for i in 0..origin.length() {
+        var c = origin[i]
+        if c == ':' {
+            if i == 0 || i + 3 > origin.length() || origin[i + 1] != '/' || origin[i + 2] != '/' {
+                return false
+            }
+            return !host.isEmpty() && httpSameName(origin[i + 3..], host)
+        }
+        var letter = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+        if !letter && (i == 0 || !(c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.')) {
+            return false
+        }
+    }
+    return false
+}
+
+// Whether the method of `request` is `method`, as written: a method is the same only in the same
+// case.
+bool httpMethodIs(read HttpServerRequest request, read string method) {
+    return httpSame(request.reading.block[request.reading.start..request.reading.marks[0]], method)
+}

@@ -12,8 +12,11 @@
 // path base is empty or segments of a path, and the path starts with `/`; an answer over HTTPS says
 // HSTS and the headers of security, one over HTTP no HSTS; a redirect to HTTPS goes to the host of
 // the request at its port, with a path; no request over HTTP reaches the endpoint past the link of
-// HTTPS, and no client of a network refused past the link of networks. The first two bytes choose
-// how; the first:
+// HTTPS, and no client of a network refused past the link of networks; with CORS (choices 3823 to
+// 3826), an answer lets a page read it only for an origin the policy takes, as the harness reads
+// it apart from the link, every origin it takes is let, no preflight reaches an endpoint, and no
+// request that changes something from another origin passes the protection unless its origin is
+// trusted or its route lets it through. The first two bytes choose how; the first:
 //   bit 0      the link of hosts
 //   bits 1-2   the most a read of the stream gives: all there is room for, 1, 7 or 64 bytes
 //   bit 3      HTTP/1.1 alone, or HTTP/2 beside it, told apart by the first bytes after the header
@@ -26,7 +29,9 @@
 //   bit 1      the link of HTTPS, to the port 8443
 //   bit 2      the link of networks, refusing `198.51.100.0/24`
 //   bit 3      the log of requests with every option, routes of values and the probes of health
-//   bits 4-7   nothing: `serveConnectionAsync` takes none of the steps of the start of
+//   bit 4      the links of CORS, its policy the default and named by `POST /orders`, and of
+//              protection, which `DELETE /open` gets out of
+//   bits 5-7   nothing: `serveConnectionAsync` takes none of the steps of the start of
 //              `HttpApp.runAsync`, which add the links of `useDefaults` and open the folders of
 //              `files`; they come with the library of tests (choice 3822)
 
@@ -110,11 +115,14 @@ struct Given : IStream {
 }
 
 // What every request ends in: it looks at what the links in front left, and answers.
-struct Look : IEndpoint {
+struct Look : IEndpoint, IClonable {
     bool hosts
     bool secured
     bool redirects
     bool networks
+    bool crossing
+    // The route says `crossOriginProtection = false`.
+    bool open
 
     public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
         var scheme = ctx.request.scheme()
@@ -165,9 +173,78 @@ struct Look : IEndpoint {
         if this.networks && client is not null && refused(client) {
             panic($"{client} of a network refused passed the link of networks")
         }
+        if this.crossing {
+            crossingHolds(ctx, this.open)
+        }
         try await ctx.response.respondAsync(200, "text/plain", "seen".asBytes())
         return Ok()
     }
+}
+
+// What the links of CORS and of protection left holds for a request that reached an endpoint.
+void crossingHolds(read HttpContext ctx, bool open) {
+    var method = ctx.request.method()
+    var origin = ""
+    var named = ctx.request.header("origin")
+    if named is not null {
+        origin = (string.fromUtf8(named) ?? "\u{fffd}").clone()
+    }
+    if method == HttpMethod.Options && named is not null && ctx.request.header("access-control-request-method") is not null {
+        panic($"a preflight from `{origin}` reached an endpoint")
+    }
+    var allowed = ctx.response.headers.get("access-control-allow-origin")
+    if allowed is not null {
+        if named is null || allowed != origin || !corsTakes(origin) {
+            panic($"`{allowed}` was let read the answer to `{origin}`")
+        }
+    } else if named is not null && corsTakes(origin) {
+        panic($"`{origin}`, which the policy takes, was not let read")
+    }
+    if method == HttpMethod.Get || method == HttpMethod.Head || method == HttpMethod.Options || open {
+        return
+    }
+    var site = ctx.request.header("sec-fetch-site")
+    if site is not null {
+        var said = (string.fromUtf8(site) ?? "").toLower()
+        if said == "same-origin" || said == "none" {
+            return
+        }
+    } else {
+        if named is null {
+            return
+        }
+        var mark = origin.indexOf("://")
+        var host = ctx.request.host()
+        if mark is not null && !host.isEmpty() && origin[mark + 3..].toLower() == host.toLower() {
+            return
+        }
+    }
+    if named is null || !(corsTakes(origin) || origin.toLower() == "https://pay.example") {
+        panic($"a request of {method} from `{origin}` passed the protection")
+    }
+}
+
+// Whether the policy of the harness takes `origin`, read apart from the link: `null`,
+// `https://app.shop.example`, and `https://` with a name under `shop.example` and no port, in any
+// case.
+bool corsTakes(read string origin) {
+    var lower = origin.toLower()
+    if lower == "null" || lower == "https://app.shop.example" {
+        return true
+    }
+    if !lower.startsWith("https://") || !lower.endsWith(".shop.example") {
+        return false
+    }
+    var below = lower["https://".length()..lower.length() - ".shop.example".length()]
+    if below.isEmpty() {
+        return false
+    }
+    for c in below.asBytes() {
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.') {
+            return false
+        }
+    }
+    return true
 }
 
 // Whether `address` is in `10.0.0.0/8` or `2001:db8::/32`, as the harness reads them apart from
@@ -316,6 +393,7 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
     var redirects = (after & 2) != 0
     var networks = (after & 4) != 0
     var logged = (after & 8) != 0
+    var crossing = (after & 16) != 0
     if logged {
         _ = await Log.toFileAsync("/dev/null")
     }
@@ -334,11 +412,23 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
     if networks {
         app.useNetworkFiltering(NetworkFiltering { denyNetworks = List<string> { "198.51.100.0/24" } })
     }
-    app.fallback(new Look { hosts = hosts, secured = secured, redirects = redirects, networks = networks })
+    if crossing {
+        app.useCors(Cors { policies = List<CorsPolicy> {
+            CorsPolicy { name = "app", origins = List<string> { "https://app.shop.example", "https://*.shop.example", "null" }, headers = List<string> { "content-type" }, exposedHeaders = List<string> { "location" }, credentials = true, maxAge = Duration.fromSeconds(60) }
+        }, defaultPolicy = "app" })
+        app.useCrossOriginProtection(CrossOriginProtection { trustedOrigins = List<string> { "https://pay.example" } })
+    }
+    var look = Look { hosts = hosts, secured = secured, redirects = redirects, networks = networks, crossing = crossing, open = false }
+    app.fallback(new look.clone())
     if logged {
-        app.routes.add("GET", "/items/{id}", new Look { hosts = hosts, secured = secured, redirects = redirects, networks = networks })
-        app.routes.add("GET", "/files/{*path}", new Look { hosts = hosts, secured = secured, redirects = redirects, networks = networks })
+        app.routes.add("GET", "/items/{id}", new look.clone())
+        app.routes.add("GET", "/files/{*path}", new look.clone())
         app.routes.health("/health")
+    }
+    if crossing {
+        app.routes.add("POST", "/orders", new look.clone(), Route { cors = "app" })
+        look.open = true
+        app.routes.add("DELETE", "/open", new look, Route { crossOriginProtection = false })
     }
     var options = ListenOptions { proxyProtocol = true }
     if (how & 8) != 0 {

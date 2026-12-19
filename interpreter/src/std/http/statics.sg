@@ -177,7 +177,7 @@ async Result<void, HttpError> httpFilesAnswerAsync(ref HttpContext ctx, read Htt
     var sent = path.clone()
     var coding = ""
     if brotli || gzip {
-        try ctx.response.headers.set("vary", "accept-encoding")
+        try ctx.response.headers.add("vary", "accept-encoding")
         var weights = httpFileCodings(ctx.request)
         var brotliWeight = brotli ? weights.brotli : 0
         var gzipWeight = gzip ? weights.gzip : 0

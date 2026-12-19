@@ -153,9 +153,13 @@ const nint HttpPlaceHsts = 4
 const nint HttpPlaceHttps = 5
 const nint HttpPlaceSecurityHeaders = 6
 const nint HttpPlaceNetworks = 7
+const nint HttpPlaceCors = 8
+// Authentication comes between CORS and the protection, as the inventory writes the order, once it
+// is built.
+const nint HttpPlaceProtection = 9
 
 // The order of the links of `std`, as a link out of its place is told it.
-const string HttpStdOrder = "`useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders` and `useNetworkFiltering`, in that order; the program's own links run where `start` adds them"
+const string HttpStdOrder = "`useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, `useCors` and `useCrossOriginProtection`, in that order; the program's own links run where `start` adds them"
 
 // ---- the log of requests
 
