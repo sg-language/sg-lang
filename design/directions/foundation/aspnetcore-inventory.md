@@ -385,16 +385,6 @@ Each layer is open through an interface, as .NET opens it, so a package adds wha
 | Routes | A group, passed to a function of the package ([choice 3596](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)) | The routes of a feature |
 | Versions | `IApiVersionReader` ([choice 3603](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)) | A version read from where a company keeps it |
 
-## What was decided on 8 December
-
-The inventory finds no reason against what was decided before the parts started, so each stands: the checks of
-what was read (3092), the answers as problems (3093), the state and items (3094), the shapes of an endpoint
-(3096), templates, the case of a path and the slash (3098 to 3100), the names in the
-environment (3101), the description of a type (3102, 3103), authorization's fallback, compression over HTTPS and
-the order checked (3104 to 3106), the log's path (3145), `HttpError` open (3148) and a setting left unset (3155).
-[choice 3586](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) changes the list of places that the page of middleware proposes, not choice 3106,
-which checks whatever list is decided.
-
 ## A program of many endpoints
 
 ASP.NET Core keeps the endpoints of a feature in a controller, `TenantController.cs`: the file holds the feature,
@@ -467,82 +457,9 @@ what was read (3092), the answers as problems (3093), the state and items (3094)
 (3096), templates, the case of a path and the slash (3098 to 3100), the names in the
 environment (3101), the description of a type (3102, 3103), authorization's fallback, compression over HTTPS and
 the order checked (3104 to 3106), the log's path (3145), `HttpError` open (3148) and a setting left unset (3155).
-[choice 3586](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) changes the list of places that the page of middleware proposes, not choice 3106,
-which checks whatever list is decided.
-
-## A program of many endpoints
-
-ASP.NET Core keeps the endpoints of a feature in a controller, `TenantController.cs`: the file holds the feature,
-`[Route("api/[controller]")]` gives the prefix, the action's name (`GetById`) names the endpoint in the log, the
-controller's name is the tag of OpenAPI, and the constructor is given what the feature needs. In SG a folder is a
-module ([modules](../../rules/modules.md#module)), and the folder of a feature takes the controller's place
-(choices 3598 to 3602):
-
-```
-shop/
-  main.sg              // start and main
-  tenants/             // the module shop.tenants, in place of TenantController.cs
-    types.sg           // TenantKey, NewTenant, Tenant
-    state.sg           // struct Tenants: what this feature needs, and nothing else
-    endpoints.sg       // getTenant, listTenants, createTenant
-    routes.sg          // public void addRoutes(ref RouteGroup<Tenants> group)
-  orders/
-```
-
-```sg
-// tenants/routes.sg
-public void addRoutes(ref RouteGroup<Tenants> group) {
-    group.get("/{id}", getTenant)
-    group.get("/", listTenants)
-    group.post("/", createTenant)
-}
-
-// main.sg, in start
-tenants.addRoutes(ref app.routes.group("/api/tenants", share shop.tenants))
-```
-
-| What a controller gives | In SG |
-|---|---|
-| The file of a feature | The folder, a module (3598) |
-| The prefix, `[Route("api/[controller]")]` | The group the feature's routes are added to |
-| The name of an endpoint in the log and in errors | The module and the function, `tenants.getTenant`, with nothing written (3598) |
-| The tag of OpenAPI | The module's last name, `tenants`, unless the group gives one (3598) |
-| `operationId` | The endpoint's name (3598) |
-| `CreatedAtAction`, `Url.Action` | A link made from the function, checked by the compiler (3599) |
-| What the constructor is given | The state of the group, a `share` of a `shared` field of the program's state, `read Tenants state` (3600) |
-| A test that calls the action | `TestContext`, a type of a library after the preview, the endpoint called as a function, its answer a value of its type (3601, 3711) |
-| Areas | A group inside a group |
-
-The site says this on a page of its own (3602).
-
-## Versions of an API
-
-ASP.NET Core's versions come from `Asp.Versioning`, a library of Microsoft's beside it. The user took them
-(choice 3603); the shape below is proposed, and gone over when part 7 starts:
-
-| `Asp.Versioning` | Proposed for SG |
-|---|---|
-| `ApiVersion`: a major and a minor, or a date (`2026-12-16`) | `ApiVersion`, either; written `1`, `1.0`, `v1` or a date |
-| Readers: the query (`api-version`), a segment of the path, a header, a parameter of the media type; several combined | `IApiVersionReader`; `std` has the four; by default the query `api-version` and the segment, as `Asp.Versioning` reads by default. Two readers that read two versions in one request are answered 400 |
-| `NewApiVersionSet`, `HasApiVersion`, `MapToApiVersion`, `HasDeprecatedApiVersion` | `api.versions(1, 2)`, a group of the versions it serves; a route of several versions is one route and one endpoint, so its name and its links stay one (3598, 3599) |
-| `IsApiVersionNeutral` | A route outside every group of versions (health, files) |
-| `AssumeDefaultVersionWhenUnspecified`, `DefaultApiVersion` | Off by default, as there: a request of no version is answered 400; on, the default the program names |
-| An unknown version: 400, `UnsupportedApiVersion` | 400, a problem whose `type` is a page of `sg-lang.org` |
-| `ReportApiVersions`: `api-supported-versions`, `api-deprecated-versions` | Both, on every answer of a route of versions |
-| Policies of deprecation and sunset | `deprecation` (RFC 9745) and `sunset` (RFC 8594), with a `link` to the program's page, for a version the program marks |
-| The version in the request | `ctx.apiVersion` |
-| Links in the version of the request | A link made in a request of version 2 is a link of version 2 |
-| A document of OpenAPI for each version | One for each, its deprecated operations marked `deprecated` |
-
-## What was decided on 8 December
-
-The inventory finds no reason against what was decided before the parts started, so each stands: the checks of
-what was read (3092), the answers as problems (3093), the state and items (3094), the shapes of an endpoint
-(3096), templates, the case of a path and the slash (3098 to 3100), the names in the
-environment (3101), the description of a type (3102, 3103), authorization's fallback, compression over HTTPS and
-the order checked (3104 to 3106), the log's path (3145), `HttpError` open (3148) and a setting left unset (3155).
-Choice 3586 changes the list of places that the page of middleware proposed, not choice 3106, which checks
-whatever list is decided. Choice 3599 changes how routing's proposal 14 makes a link, which was not decided before.
+[Choice 3586](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) changes the list of places that the page
+of middleware proposes, not choice 3106, which checks whatever list is decided. Choice 3599 changes how routing's
+proposal 14 makes a link, which was not decided before.
 
 ## The choices
 
