@@ -22,6 +22,10 @@ struct Waiter : IHttpApplication {
             }
             return await ctx.response.respondAsync(200, "text/plain", "never".asBytes())
         }
+        if path == "/stops" {
+            _ = await Task.delay(60000, ctx.stopping)
+            return await ctx.response.respondAsync(200, "text/plain", "the stop is seen".asBytes())
+        }
         if path == "/during" {
             return await ctx.response.respondAsync(200, "text/plain", $"served while draining, stopping {ctx.stopping.isCancelled()}".toString().asBytes())
         }
@@ -93,6 +97,15 @@ async Result<void, IoError> stopping(int port, CancellationSource stop, Channel<
 
 async Result<void, IoError> draining(int port, CancellationSource stop) {
     stop.cancel()
+    // The server takes the stop in by a task of its own: `/during` is sent once a request that waits
+    // for `ctx.stopping` has been answered.
+    var stops = try await send(port, $"GET /stops{Get}".toString())
+    var seen = try await readUntil(ref stops, "seen")
+    if seen.endsWith(", , the stop is seen") {
+        print("the stop is seen")
+    } else {
+        print(seen)
+    }
     var during = try await send(port, $"GET /during{Get}".toString())
     var answer = try await readUntil(ref during, "true")
     // Whether it says `connection: close` depends on how long the request took to come.

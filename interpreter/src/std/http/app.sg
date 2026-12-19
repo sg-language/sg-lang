@@ -435,8 +435,11 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         var since = Instant.now()
         // The server stops first: a request still served may need what a work holds.
         var served = await serving
-        // One time holds the whole end (choice 3708): the work has what the server left of it.
-        await host.endWorksAsync((long)options.drainDelay + options.shutdownTimeout - since.elapsed().milliseconds())
+        // One time holds the whole end (choice 3708): the work has what the server left of it. The
+        // server may have begun its `drainDelay` a little before `since` was taken, and it serves on
+        // for all of it, so what it left is never more than `shutdownTimeout`.
+        var left = ((long)options.drainDelay + options.shutdownTimeout - since.elapsed().milliseconds()).min(options.shutdownTimeout)
+        await host.endWorksAsync(left)
         await group.whenAll()
         try served
         // `server` holds the application and its state, which go as this returns: after the work.

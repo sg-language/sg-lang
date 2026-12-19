@@ -5,5 +5,6 @@ the idle connection: ``
 HTTP/1.1 200 OK, content-type: text/plain, connection: close, content-length: 13, , slow answered
 HTTP/1.1 200 OK, content-type: text/plain, connection: close, content-length: 22, , aborted, stopping true
 stopped
+the stop is seen
 served while draining, stopping true
 drained
