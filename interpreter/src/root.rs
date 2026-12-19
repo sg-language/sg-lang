@@ -308,6 +308,9 @@ mod unix {
         nanos: i64,
         device: u64,
         number: u64,
+        /// The time of the last change of the name or of what it holds, its status included, in
+        /// nanoseconds since 1970.
+        changed: i128,
     }
 
     /// `kind`, size, time of the last write in nanoseconds and permissions of the name in
@@ -332,8 +335,8 @@ mod unix {
         } else {
             291
         };
-        // STATX_TYPE | STATX_MODE | STATX_MTIME | STATX_INO | STATX_SIZE
-        const MASK: c_uint = 0x1 | 0x2 | 0x40 | 0x100 | 0x200;
+        // STATX_TYPE | STATX_MODE | STATX_MTIME | STATX_CTIME | STATX_INO | STATX_SIZE
+        const MASK: c_uint = 0x1 | 0x2 | 0x40 | 0x80 | 0x100 | 0x200;
         let mut info = [0u64; 32];
         // SAFETY: `struct statx` is 256 bytes on every machine.
         let done = unsafe { syscall(STATX, dir, name.as_ptr(), AT_SYMLINK_NOFOLLOW, MASK, info.as_mut_ptr()) };
@@ -348,7 +351,8 @@ mod unix {
         let number = u64::from_ne_bytes(bytes[32..40].try_into().expect("eight bytes"));
         // The two halves of the number of the device.
         let device = u64::from_ne_bytes(bytes[136..144].try_into().expect("eight bytes"));
-        Ok(Raw { mode: u32::from(mode), size, seconds, nanos: i64::from(nanos), device, number })
+        let changed = nanoseconds(&bytes[96..104], u32::from_ne_bytes(bytes[104..108].try_into().expect("four bytes")).into());
+        Ok(Raw { mode: u32::from(mode), size, seconds, nanos: i64::from(nanos), device, number, changed })
     }
 
     #[cfg(target_os = "macos")]
@@ -372,7 +376,13 @@ mod unix {
         let size = i64::from_ne_bytes(bytes[96..104].try_into().expect("eight bytes"));
         let device = u64::from(u32::from_ne_bytes(bytes[0..4].try_into().expect("four bytes")));
         let number = u64::from_ne_bytes(bytes[8..16].try_into().expect("eight bytes"));
-        Ok(Raw { mode: u32::from(mode), size: size.max(0) as u64, seconds, nanos, device, number })
+        let changed = nanoseconds(&bytes[64..72], i64::from_ne_bytes(bytes[72..80].try_into().expect("eight bytes")));
+        Ok(Raw { mode: u32::from(mode), size: size.max(0) as u64, seconds, nanos, device, number, changed })
+    }
+
+    /// A time the system gives as its seconds, eight bytes, and its nanoseconds, in nanoseconds.
+    fn nanoseconds(seconds: &[u8], nanos: i64) -> i128 {
+        i128::from(i64::from_ne_bytes(seconds.try_into().expect("eight bytes"))) * 1_000_000_000 + i128::from(nanos)
     }
 
     fn fields(mode: u32, size: u64, seconds: i64, nanos: i64) -> [i128; 4] {
@@ -594,11 +604,11 @@ mod unix {
             identity(self.fd)
         }
 
-        /// The file number of that name in it and whether it is a folder; a link is told as
-        /// itself.
-        pub(crate) fn named(&self, name: &[u8]) -> io::Result<(u64, bool)> {
+        /// The file number of that name in it, whether it is a folder, and the time it last
+        /// changed (`Raw::changed`); a link is told as itself.
+        pub(crate) fn named(&self, name: &[u8]) -> io::Result<(u64, bool, i128)> {
             let raw = raw_at(self.fd, &name_of(name)?)?;
-            Ok((raw.number, raw.mode & 0o170000 == 0o040000))
+            Ok((raw.number, raw.mode & 0o170000 == 0o040000, raw.changed))
         }
 
         /// The names in it, each with its file number and whether it is a folder and no link.
@@ -630,7 +640,7 @@ mod unix {
                 let folder = match kind {
                     4 => true,
                     // A file system that does not say: the name is asked.
-                    0 => self.named(&name).is_ok_and(|(_, folder)| folder),
+                    0 => self.named(&name).is_ok_and(|(_, folder, _)| folder),
                     _ => false,
                 };
                 found.push((name, number, folder));
@@ -653,13 +663,14 @@ mod unix {
         }
     }
 
-    /// The file number of what is at the path and whether it is a folder, when no part of the
-    /// path is a link but its last, which is told as itself (`AT_SYMLINK_NOFOLLOW_ANY`). A link
-    /// on the way is `ELOOP`; a macOS that does not know the flag says `EINVAL`.
+    /// The file number of what is at the path, whether it is a folder, and the time it last
+    /// changed (`Raw::changed`), when no part of the path is a link but its last, which is told
+    /// as itself (`AT_SYMLINK_NOFOLLOW_ANY`). A link on the way is `ELOOP`; a macOS that does
+    /// not know the flag says `EINVAL`.
     #[cfg(target_os = "macos")]
-    pub(crate) fn unlinked(path: &[u8]) -> io::Result<(u64, bool)> {
+    pub(crate) fn unlinked(path: &[u8]) -> io::Result<(u64, bool, i128)> {
         const AT_SYMLINK_NOFOLLOW_ANY: c_int = 0x800;
         let raw = raw_with(AT_FDCWD, &name_of(path)?, AT_SYMLINK_NOFOLLOW_ANY)?;
-        Ok((raw.number, raw.mode & 0o170000 == 0o040000))
+        Ok((raw.number, raw.mode & 0o170000 == 0o040000, raw.changed))
     }
 }

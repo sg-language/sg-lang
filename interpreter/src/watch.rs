@@ -773,11 +773,27 @@ mod system {
         all: bool,
         /// Set before the stream stops: nothing more is kept.
         stopped: Mutex<bool>,
-        /// The names under the folder as the watcher last knew them, each with its node and
-        /// whether it is a folder: FSEvents gathers the flags of a file over several seconds,
-        /// before the watch too, so what changed is told by these and the disk, and the flags
-        /// only tell a file written. Used on the queue of the stream alone.
-        known: Mutex<HashMap<Vec<u8>, (u64, bool)>>,
+        /// The names under the folder as the watcher last knew them: FSEvents gathers the flags
+        /// of a file over several seconds, before the watch too, and tells a change made just
+        /// before the stream started after it, so what changed is told by these and the disk,
+        /// and the flags only tell a file written. Used on the queue of the stream alone.
+        known: Mutex<HashMap<Vec<u8>, Known>>,
+    }
+
+    /// A name the watcher knows: its node, whether it is a folder, and the time of its last change
+    /// the watcher has seen, in nanoseconds since 1970: the change the disk says, or for a name
+    /// found by a scan the time the scan began. A file is told changed only when the disk says a
+    /// later time (choice 3785).
+    #[derive(Clone, Copy)]
+    struct Known {
+        node: u64,
+        folder: bool,
+        seen: i128,
+    }
+
+    /// The time now as the disk writes the time of a change.
+    fn now() -> i128 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos() as i128)
     }
 
     fn node_of(path: &std::path::Path) -> Option<(u64, u64)> {
@@ -786,7 +802,7 @@ mod system {
     }
 
     /// The name is no longer known; with `under`, nor any under it (`""`: every name).
-    fn forget(known: &mut HashMap<Vec<u8>, (u64, bool)>, rel: &[u8], under: bool) {
+    fn forget(known: &mut HashMap<Vec<u8>, Known>, rel: &[u8], under: bool) {
         known.remove(rel);
         if under {
             known.retain(|name, _| !(rel.is_empty() || (name.len() > rel.len() && name[rel.len()] == b'/' && name.starts_with(rel))));
@@ -794,18 +810,19 @@ mod system {
     }
 
     impl Watch {
-        fn learn(&self, known: &mut HashMap<Vec<u8>, (u64, bool)>, rel: &[u8]) {
+        fn learn(&self, known: &mut HashMap<Vec<u8>, Known>, rel: &[u8]) {
+            let seen = now();
             let _ = scan(&self.walk, rel, self.all, &self.shared, &mut |child, node, folder| {
-                known.insert(child.to_vec(), (node, folder));
+                known.insert(child.to_vec(), Known { node, folder, seen });
             }, &mut |_, _| Ok(true));
         }
 
         /// The node of the name of an event, `rel` under the watched folder, at the path
-        /// FSEvents gave, and whether it is a folder: a link at its end is told as itself, and
-        /// none on the way is followed, so a name whose folder became a link is not there. A
-        /// system that does not know the flag, and a path longer than it takes in one piece,
-        /// have the folder that holds the name walked to.
-        fn look(&self, path: &[u8], rel: &[u8]) -> Option<(u64, bool)> {
+        /// FSEvents gave, whether it is a folder, and the time of its last change: a link at its
+        /// end is told as itself, and none on the way is followed, so a name whose folder became
+        /// a link is not there. A system that does not know the flag, and a path longer than it
+        /// takes in one piece, have the folder that holds the name walked to.
+        fn look(&self, path: &[u8], rel: &[u8]) -> Option<(u64, bool, i128)> {
             const EINVAL: i32 = 22;
             const ENAMETOOLONG: i32 = 63;
             match crate::root::unlinked(path) {
@@ -850,34 +867,37 @@ mod system {
                 return;
             }
             let was = known.get(rel).copied();
-            let Some((number, folder)) = self.look(path, rel) else {
-                if let Some((_, folder)) = was {
+            let Some((number, folder, changed)) = self.look(path, rel) else {
+                if let Some(was) = was {
                     self.shared.push(DELETED, rel);
-                    forget(&mut known, rel, folder);
+                    forget(&mut known, rel, was.folder);
                 }
                 return;
             };
-            if was.is_some_and(|(node, _)| node == number) {
-                if !folder && flags & (MODIFIED | INODE_META | FINDER_INFO | OWNER | XATTR) != 0 {
+            if let Some(was) = was.filter(|was| was.node == number) {
+                // A change the watcher saw already, or one made before it knew the file, is none.
+                if !folder && flags & (MODIFIED | INODE_META | FINDER_INFO | OWNER | XATTR) != 0 && changed > was.seen {
                     self.shared.push(CHANGED, rel);
+                    known.insert(rel.to_vec(), Known { seen: changed, ..was });
                 }
                 return;
             }
             // Another file at the name: the one before went.
-            if let Some((_, before)) = was {
+            if let Some(was) = was {
                 self.shared.push(DELETED, rel);
-                forget(&mut known, rel, before);
+                forget(&mut known, rel, was.folder);
             }
             self.shared.push(CREATED, rel);
-            known.insert(rel.to_vec(), (number, folder));
+            known.insert(rel.to_vec(), Known { node: number, folder, seen: changed });
             if folder && self.all {
                 let shared = &self.shared;
+                let seen = now();
                 let _ = scan(&self.walk, rel, true, shared, &mut |child, node, folder| {
-                    if known.get(child).is_some_and(|(n, _)| *n == node) {
+                    if known.get(child).is_some_and(|was| was.node == node) {
                         return;
                     }
                     shared.push(CREATED, child);
-                    known.insert(child.to_vec(), (node, folder));
+                    known.insert(child.to_vec(), Known { node, folder, seen });
                 }, &mut |_, _| Ok(true));
             }
         }
