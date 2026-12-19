@@ -1,0 +1,10 @@
+error: this is not the `describe` that `IKind` asks for
+  its `D` is asked to be other interfaces than the `D` of the one `IKind` declares
+  --> error_interface_function_type_parameter_asked.sg:13:10
+ 13 |     void describe<D>(ref D to) where D : IFormattable {
+    |          ^^^^^^^^
+  `IKind` declares it here:
+  --> error_interface_function_type_parameter_asked.sg:7:10
+ 7 |     void describe<D>(ref D to) where D : ITell
+   |          ^^^^^^^^
+  hint: `void describe<D>(ref D to) where D : ITell`

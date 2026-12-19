@@ -191,6 +191,10 @@ pub struct Index {
     /// their symbols: those it names and every interface they are over. For an interface, the
     /// interfaces it is over, near or far.
     pub own_interfaces: HashMap<usize, Vec<usize>>,
+    /// The interfaces of the program's own that the `where` of a type parameter asks for, by
+    /// their full names, keyed by the symbol of the parameter: after `T.` the functions of the
+    /// type they declare are offered (choice 3794).
+    pub param_bounds: HashMap<usize, Vec<String>>,
     /// The casts that change nothing (choice 3287), in the order they are written. Their
     /// places are those of the whole program, as the checker gives them, not of a file.
     pub idle_casts: Vec<crate::check::CastSeen>,
@@ -355,6 +359,12 @@ impl<'a> Builder<'a> {
             // `T.decode(ref from)` of an `IDecodable` one (choice 3212).
             if param.bounds.iter().any(|(name, _)| name == "IDecodable") {
                 self.index.symbols[param_id].made = vec!["decode"];
+            }
+            // The interfaces of the program's own it is asked for, whose functions of the type
+            // are called on it (choice 3794).
+            let own: Vec<String> = param.bounds.iter().filter_map(|(name, at)| self.decls.sees(name, at.start)).collect();
+            if !own.is_empty() {
+                self.index.param_bounds.insert(param_id, own);
             }
             self.locals.insert(param.span.start, param_id);
             if let Some(at) = param.asked.filter(|at| self.text(*at) == Some(param.name.as_str())) {

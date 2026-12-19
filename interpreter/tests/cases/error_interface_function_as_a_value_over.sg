@@ -1,0 +1,14 @@
+// An interface over one that declares a function of the type is not the type of a value either (choice 3794).
+interface IKind {
+    string kind()
+}
+
+interface IShape : IKind {
+    double area(read this)
+}
+
+void keep(IShape* shape) {
+}
+
+void main() {
+}

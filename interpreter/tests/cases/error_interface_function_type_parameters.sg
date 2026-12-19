@@ -1,0 +1,18 @@
+// A function of the type has the type parameters of its own the interface declares (choice 3794).
+interface ITell {
+    void tell(ref this, read string text)
+}
+
+interface IKind {
+    void describe<D>(ref D to) where D : ITell
+}
+
+struct Circle : IKind {
+    double radius
+
+    void describe<D, E>(ref D to) where D : ITell {
+    }
+}
+
+void main() {
+}

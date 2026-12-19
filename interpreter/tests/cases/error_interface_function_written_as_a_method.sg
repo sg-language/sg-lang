@@ -1,0 +1,15 @@
+// A function of the type an interface declares is written with no `this` (choice 3794).
+interface IKind {
+    string kind()
+}
+
+struct Circle : IKind {
+    double radius
+
+    string kind(read this) {
+        return "circle"
+    }
+}
+
+void main() {
+}

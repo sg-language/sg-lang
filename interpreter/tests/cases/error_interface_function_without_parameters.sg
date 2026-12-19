@@ -1,7 +1,0 @@
-// An interface holds no functions of the type (choice 2906).
-interface IShape {
-    int count()
-}
-
-void main() {
-}

@@ -1,0 +1,6 @@
+error: `kind` is a function of the type `T`, which `IKind` declares, not a method of a value
+  `shape` is a `T`
+  --> error_interface_function_on_a_value.sg:7:18
+ 7 |     return shape.kind()
+   |                  ^^^^
+  hint: call it on the type: `T.kind(...)`

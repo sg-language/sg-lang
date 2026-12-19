@@ -463,6 +463,10 @@ struct Interface {
     /// The first method of its own that names `Self` outside `this`, and where (choice 2918):
     /// such an interface is asked of a type parameter, and is not the type of a value.
     selfish: Option<(String, Span)>,
+    /// The first function of the type it declares, with no `this`, and where (choice 3794): such
+    /// an interface is asked of a type parameter, whose type the function is called on, and is
+    /// not the type of a value.
+    typed: Option<(String, Span)>,
     /// The name in `interface ILendingDecoder<from source>` (choices 3214, 3222): its methods
     /// lend from what the type that has it borrows, and that type names its source so too. Such
     /// an interface is asked of a type parameter, and is not the type of a value (choice 3223).
@@ -2715,7 +2719,8 @@ fn declare_interfaces(prog: &Program, names: &mut Names) -> Res<()> {
                     .note("for now a type that carries borrows has one source for all of them, and so has an interface"));
             }
         };
-        names.interfaces.insert(decl.name.clone(), Interface { selfish, source, ..Interface::default() });
+        let typed = decl.methods.iter().find(|method| method.this.is_none()).map(|method| (method.name.clone(), method.name_span));
+        names.interfaces.insert(decl.name.clone(), Interface { selfish, typed, source, ..Interface::default() });
     }
     for decl in &prog.interfaces {
         let short = short_name(&decl.name);
@@ -2904,7 +2909,15 @@ fn interface_methods(prog: &Program, names: &mut Names, src: &str) -> Res<()> {
                 return Err(Diag::error(item.span, format!("`{}` is not a borrowed parameter of `{}`, and `{short}` names no source", item.name, method.name))
                     .hint(format!("an interface whose methods lend from what the type that has it borrows names its source: `interface {short}<from {}>`", item.name)));
             }
-            let sig = with_type_params(vec![(SELF.to_string(), this.clone(), decl.name_span.start)], || func_sig_of(method, names, None, lent_from))?;
+            // A function of the type has type parameters of its own (choice 3794), as a function
+            // of a struct has: read with `Self`, each as what its `where` asks.
+            let generics = type_params(&method.generics, names, true)?;
+            let seen = std::iter::once((SELF.to_string(), this.clone(), decl.name_span.start)).chain(generics.iter().map(|param| (param.name.clone(), param.ty.clone(), param.at))).collect();
+            let mut sig = with_type_params(seen, || func_sig_of(method, names, None, lent_from))?;
+            sig.generics = generics;
+            for generic in &mut sig.generics {
+                generic.lent = lent_only(&generic.name, &sig.params, &sig.ret);
+            }
             let written = prog.extents.get(&method.name_span.start).map_or_else(String::new, |extent| src[extent.start..extent.end].split_whitespace().collect::<Vec<_>>().join(" "));
             own.push(Declared { name: method.name.clone(), name_span: method.name_span, written, sig });
         }
@@ -2957,9 +2970,34 @@ fn differs(have: &FuncSig, want: &FuncSig, who: &str) -> Option<String> {
     if have.holder.is_some() {
         return Some(format!("its `this` is written with a type, and `{who}` declares {}", this(want.this)));
     }
-    if !have.generics.is_empty() {
-        return Some(format!("it has type parameters of its own, and the one `{who}` declares has none"));
+    // A function of the type has type parameters of its own as the interface declares them
+    // (choice 3794), each asked for the same, whatever it is named; a method has none.
+    let count = |count: usize| if count == 1 { "1 type parameter".to_string() } else { format!("{count} type parameters") };
+    match (have.generics.len(), want.generics.len()) {
+        (0, 0) => {}
+        (_, 0) => return Some(format!("it has type parameters of its own, and the one `{who}` declares has none")),
+        (0, _) => return Some(format!("it has no type parameters of its own, and the one `{who}` declares has {}", count(want.generics.len()))),
+        (have_count, want_count) if have_count != want_count => return Some(format!("it has {}, and the one `{who}` declares has {}", count(have_count), count(want_count))),
+        _ => {}
     }
+    let own = |ty: &Ty| match ty {
+        Ty::Param(_, bounds) => Some(bounds.clone()),
+        _ => None,
+    };
+    for (given, wanted) in have.generics.iter().zip(&want.generics) {
+        if own(&given.ty) != own(&wanted.ty) {
+            return Some(format!("its `{}` is asked to be other interfaces than the `{}` of the one `{who}` declares", given.name, wanted.name));
+        }
+    }
+    // The type parameters of the one declared, by the names of those written.
+    let renamed;
+    let want = match want.generics.is_empty() {
+        true => want,
+        false => {
+            renamed = want.instanced(&|param| want.generics.iter().position(|generic| generic.name == param).map(|place| have.generics[place].ty.clone()));
+            &renamed
+        }
+    };
     if have.is_async != want.is_async {
         return Some(match have.is_async {
             true => format!("it is async, and the one `{who}` declares is not"),
@@ -3019,7 +3057,8 @@ fn interfaces_written(prog: &Program, names: &Names, structs: &Structs, enums: &
                 let method = &declared.name;
                 let Some(have) = methods.get(method) else {
                     let more: Vec<String> = names.interfaces[&full].methods.iter().map(|(of, place)| &names.interfaces[of].own[*place].name).filter(|other| *other != method && !methods.contains_key(*other)).map(|other| format!("`{other}`")).collect();
-                    let diag = Diag::error(*at, format!("`{short}` is `{}`, so it needs {} `{method}` method", short_name(&full), if method.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" }))
+                    let kind = if declared.sig.this.is_some() { "method" } else { "function" };
+                    let diag = Diag::error(*at, format!("`{short}` is `{}`, so it needs {} `{method}` {kind}", short_name(&full), if method.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" }))
                         .related(declared.name_span, format!("`{who}` declares it here"))
                         .hint(format!("`{to_write} {{ ... }}`"));
                     // The editor writes every method the type lacks at once, each with a body
@@ -3278,6 +3317,7 @@ fn declare(prog: &mut Program, src: &str, tests: bool, record: Option<Recorder>)
     PARAM_BOXES.with(|found| found.borrow_mut().clear());
     PARAM_UNBOXED.with(|found| found.borrow_mut().clear());
     PARAM_DECODES.with(|found| found.borrow_mut().clear());
+    PARAM_FUNCTIONS.with(|found| found.borrow_mut().clear());
     COPY.with(|found| *found.borrow_mut() = None);
     COPY_TYPES.with(|found| found.borrow_mut().clear());
     crate::erase::clear();
@@ -3765,7 +3805,10 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
     interfaces_asked(prog, names, &structs, &enums)?;
     for decl in &mut prog.interfaces {
         let known = &names.interfaces[&decl.name];
-        (decl.under, decl.table) = (known.all[1..].to_vec(), known.methods.clone());
+        // The table of a value of the interface holds its methods; a function of the type is
+        // called on the type (choice 3794), and an interface that declares one has no values.
+        let table = known.methods.iter().filter(|(of, place)| names.interfaces[of].own[*place].sig.this.is_some()).cloned().collect();
+        (decl.under, decl.table) = (known.all[1..].to_vec(), table);
     }
 
     // A type that holds a borrow, or a value that carries one, names its source; and a type
@@ -6781,6 +6824,15 @@ fn interface_type(ty: &TypeExpr, full: String, names: &Names) -> Res<Ty> {
             .note("behind an interface the type of a value is not known, so two values of it cannot be told to be of one type")
             .hint(format!("`where T : {short}` after the parameters, and `T` where the type is written")));
     }
+    // A function of the type (choice 3794) is called on the type in the place of a type
+    // parameter: behind a value the type is not known.
+    if let Some((of, (function, at))) = known.all.iter().find_map(|under| names.interfaces[under].typed.as_ref().map(|typed| (under, typed))) {
+        let through = if *of == full { String::new() } else { format!(" of `{}`", short_name(of)) };
+        return Err(Diag::error(ty.span, format!("`{short}` is asked of a type parameter, and is not the type of a value: its `{function}`{through} is a function of the type"))
+            .related(*at, "declared here")
+            .note("a function of the type is called on the type, which behind an interface is not known")
+            .hint(format!("`where T : {short}` after the parameters, and `T` where the type is written")));
+    }
     // An interface whose methods lend from a source (choice 3223): what they lend is followed
     // to the source of the type in its place, which a value of the interface does not name.
     if let Some((of, source)) = known.all.iter().find_map(|under| names.interfaces[under].source.as_ref().map(|(source, _)| (under, source))) {
@@ -7516,11 +7568,29 @@ thread_local! {
     /// read as they are written, and which of the type parameters of its function `T` is: their
     /// copies read the call there as the `decode` of the type in its place (`decode_made`).
     static PARAM_DECODES: std::cell::RefCell<HashMap<usize, usize>> = std::cell::RefCell::new(HashMap::new());
+    /// Where each function of the type an interface declares (choice 3794) is called on a type
+    /// parameter, `A.describe(ref to)`, in the generic functions read as they are written, and
+    /// which of the type parameters of its function `A` is: their copies read the call there as
+    /// the function of the type in its place (`param_function_made`).
+    static PARAM_FUNCTIONS: std::cell::RefCell<HashMap<usize, usize>> = std::cell::RefCell::new(HashMap::new());
     /// The copy whose body is being read, when it is one: its name, and how many copies deep
     /// it is from a call written outside every generic function.
     static COPY: std::cell::RefCell<Option<(String, usize)>> = const { std::cell::RefCell::new(None) };
     /// The types that copy was made with, in the order of the type parameters of its function.
     static COPY_TYPES: std::cell::RefCell<Vec<Ty>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// `A.describe(ref to)` where `A` is a type parameter, in a copy of its generic function (choice
+/// 3794): the call of the function of the type in its place, written on that type, to be read in
+/// its place. `None` for any other call, and for one in a function read as it is written.
+fn param_function_made(expr: &Expr) -> Option<Expr> {
+    let ExprKind::Method { recv, name, name_span, args, callee } = &expr.kind else { return None };
+    let ExprKind::Var(_) = &recv.kind else { return None };
+    let place = PARAM_FUNCTIONS.with(|functions| functions.borrow().get(&name_span.start).copied())?;
+    let ty = COPY_TYPES.with(|types| types.borrow().get(place).cloned())?;
+    let owner = Expr { kind: ExprKind::Collection { ty: written_type(&ty, recv.span), args: Vec::new(), items: None }, span: recv.span, ty: Ty::Void, moved: false };
+    let kind = ExprKind::Method { recv: Box::new(owner), name: name.clone(), name_span: *name_span, args: args.clone(), callee: callee.clone() };
+    Some(Expr { kind, span: expr.span, ty: Ty::Void, moved: false })
 }
 
 /// How many copies deep a copy of a generic function may be from a call written outside every
@@ -18476,6 +18546,12 @@ impl<'a> Checker<'a> {
             self.names.forget_since(mark, name_span);
             return found;
         }
+        // `A.describe(ref to)` in a copy of a generic function (choice 3794): the function of
+        // the type in the place of `A`, read as if that type were written in front of the dot.
+        if let Some(made) = param_function_made(expr) {
+            *expr = made;
+            return self.expr_untyped(expr, expected);
+        }
         // A number written in the program takes a distinct type where one is expected (choice
         // 2707): `UserId id = 5`, `id + 1`, `-1`. It is read as a number of the base, which says
         // whether it fits.
@@ -26510,6 +26586,58 @@ impl<'a> Checker<'a> {
                 PARAM_DECODES.with(|decodes| decodes.borrow_mut().insert(name_span.start, place));
                 return Ok(Ty::Result(Box::new(ty), Box::new(Ty::Enum(DECODE_ERROR.to_string()))));
             }
+            // `A.describe(ref to)`: a function of the type that an interface of the program's
+            // own declares (choice 3794), called on a type parameter whose `where` asks for the
+            // interface. Read here as it is written, against what the interface declares; each
+            // copy reads it again as the function of the type in the place of the parameter
+            // (`param_function_made`).
+            if let (Some(place), None, Some(target @ Ty::Param(..))) = (place, self.find(param), type_param(param)) {
+                let Ty::Param(_, bounds) = &target else { unreachable!("matched") };
+                if let Some((of, declared)) = self.names.own_method(bounds.own(), name) {
+                    let of = of.to_string();
+                    let sig = declared.sig.instanced(&|seen| (seen == SELF).then(|| target.clone()));
+                    self.names.note(name_span, || Meant::Member { owner: of.clone(), name: name.to_string() });
+                    if sig.this.is_some() {
+                        return Err(Diag::error(name_span, format!("`{name}` is a method of `{}`: it works on a value of `{param}`, not on the type", short_name(&of)))
+                            .hint(format!("call it on a `{param}` value: `value.{name}(...)`")));
+                    }
+                    let written = match std::mem::replace(callee, Callee::Plain) {
+                        Callee::Typed(types) => Some(types),
+                        _ => None,
+                    };
+                    let sig = match sig.generics.is_empty() {
+                        true => {
+                            if let Some(types) = written {
+                                return Err(self.no_types_taken(name, &types, name_span));
+                            }
+                            self.fill_defaults(name, &sig, args, span)?;
+                            self.args(name, args, &sig.params, span)?;
+                            sig
+                        }
+                        false => {
+                            let (types, _) = self.generic_args(name, name, name_span, &sig, written, args, span)?;
+                            let mut made = sig.instanced(&|seen| sig.generics.iter().position(|generic| generic.name == seen).map(|at| types[at].clone()));
+                            made.generics = Vec::new();
+                            made
+                        }
+                    };
+                    self.lent_twice(None, args, &sig.params)?;
+                    PARAM_FUNCTIONS.with(|functions| functions.borrow_mut().insert(name_span.start, place));
+                    return self.method_gives(name, &sig, None, args, span, awaited);
+                }
+                // What the interfaces asked of it declare as functions of the type, for a name
+                // that is none of them.
+                if !bounds.own().is_empty() {
+                    let known: Vec<&str> = bounds.own().iter().filter_map(|full| self.names.interfaces.get(full)).flat_map(|known| &known.methods).map(|(of, at)| &self.names.interfaces[of].own[*at]).filter(|declared| declared.sig.this.is_none()).map(|declared| declared.name.as_str()).collect();
+                    let asked = bounds.own().iter().map(|full| format!("`{}`", short_name(full))).collect::<Vec<_>>().join(", ");
+                    let diag = Diag::error(name_span, format!("type `{param}` has no function `{name}`: none of the interfaces it is asked for declares it"));
+                    return Err(match nearest(name, known.iter().copied()) {
+                        Some(close) => diag.meant(close),
+                        None if known.is_empty() => diag.note(format!("`{param}` is asked to be {asked}, which declare no function of the type")),
+                        None => diag.note(format!("`{param}` is asked to be {asked}: {}", known.iter().map(|known| format!("`{known}`")).collect::<Vec<_>>().join(", "))),
+                    });
+                }
+            }
         }
         // A type name in front of the dot: `Stack.create()`. `std.File.readText(path)`: the
         // language's type, also beside a type of the program with its name (choice 2251).
@@ -27027,7 +27155,14 @@ impl<'a> Checker<'a> {
             if let Some((of, declared)) = self.names.own_method(bounds.own(), name) {
                 let sig = declared.sig.instanced(&|seen| (seen == SELF).then(|| target.clone()));
                 self.names.note(name_span, || Meant::Member { owner: of.to_string(), name: name.to_string() });
-                let this = sig.this.expect("a method of an interface takes `this`");
+                // A function of the type (choice 3794) is called on the type, not on a value.
+                let Some(this) = sig.this else {
+                    let written = &self.src[recv.span.start..recv.span.end];
+                    return Err(Diag::error(name_span, format!("`{name}` is a function of the type `{param}`, which `{}` declares, not a method of a value", short_name(of)))
+                        .hint(format!("call it on the type: `{param}.{name}(...)`"))
+                        .fix(recv.span, param.to_string())
+                        .note(format!("`{written}` is a `{param}`")));
+                };
                 self.takes_this(recv, &recv_ty, target, this, name, writable, borrowed, is_place)?;
                 self.fill_defaults(name, &sig, args, span)?;
                 self.args(name, args, &sig.params, span)?;

@@ -1,0 +1,4 @@
+error: expected `int`, found `string`
+  --> error_interface_function_arguments.sg:7:19
+ 7 |     return T.kind("twice")
+   |                   ^^^^^^^

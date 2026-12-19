@@ -540,7 +540,9 @@ Through an interface a value has the methods the interface declares and nothing 
 not printed or compared through it. When an `IShape*` ends, the value behind it ends as any value of its
 type does.
 
-An interface holds signatures and nothing else: no fields, no bodies, no functions without `this`. Its name
+An interface holds signatures and nothing else: no fields and no bodies. A line with no `this`, `string
+kind()`, is a function of the type, which a body that asks `where T : IKind` calls on the type, `T.kind()`; such
+an interface is asked of a type parameter and is not the type of a value. Its name
 starts with `I` and a capital letter, as every interface's does. It can be over others,
 `interface ISolid : IShape`, and a type that names `ISolid` then writes the methods of both; over one of the
 language too, `interface IShape : IFormattable`, and the type that names it is `IFormattable` by that.

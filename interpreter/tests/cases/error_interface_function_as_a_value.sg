@@ -1,0 +1,11 @@
+// An interface that declares a function of the type is asked of a type parameter, and is not the type of a value (choice 3794).
+interface IKind {
+    string kind()
+}
+
+double size(read IKind shape) {
+    return 1.0
+}
+
+void main() {
+}
