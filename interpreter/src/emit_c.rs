@@ -4662,7 +4662,7 @@ impl<'a> Emitter<'a> {
                 let named: String = takes.iter().enumerate().map(|(index, param)| format!(", {param} a{index}")).collect();
                 let passed: String = (0..takes.len()).map(|index| format!(", a{index}")).collect();
                 let _ = writeln!(self.types, "typedef const struct sg_R_{name}* sg_{name};");
-                let _ = writeln!(self.late_types, "struct sg_R_{name} {{ size_t s; size_t a; void (*m)(void*, sg_ichunk**, const char*{taken}); bool (*p)(void*{out}); const char* name; }};");
+                let _ = writeln!(self.late_types, "struct sg_R_{name} {{ size_t s; size_t a; void (*m)(void*, sg_ichunk**, const char*{taken}); bool (*p)(void*{out}); sg_string name; }};");
                 let (starter, runner) = (format!("sg_ra_{name}"), format!("sg_rp_{name}"));
                 let _ = writeln!(self.glue_protos, "static inline void {starter}(sg_islot* room, sg_{name} f, const char* at{named});\nstatic inline bool {runner}(sg_islot* room{out_named});");
                 let _ = writeln!(
@@ -5348,7 +5348,8 @@ impl<'a> Emitter<'a> {
             let passed: String = (0..takes.len()).map(|index| format!(", a{index}")).collect();
             let (starts, runs) = (format!("sg_rm_{of}_{machine}"), format!("sg_rr_{of}_{machine}"));
             let record = record_name(&name, &ty);
-            let shown = c_string(&name);
+            // The whole name, as `handler.name()` gives it (choice 3773): a `string` of the program.
+            let shown = format!("{{ (uint8_t*){}, {}, 0 }}", c_string(&name), name.len());
             // A function that does not wait (choice 3605): its frame is what it gives, which
             // the start calls it for, and the run hands over, ended.
             if !self.asyncs.contains(name.as_str()) {
@@ -17499,6 +17500,16 @@ impl<'a> Emitter<'a> {
                     Ok(format!("sg_any_{name}({list}, sg_group_park_any({list}->group, {loc}))"))
                 }
                 Callee::WhenAll | Callee::WhenAny => unreachable!("the checker has them awaited or waited for where they are written"),
+                // `handler.name()` (choice 3773): the name its record keeps.
+                Callee::FuncName => {
+                    let value = self.first(recv, head)?;
+                    // A borrowed value, the item of a `for` over a list or what `?.` holds, is
+                    // where the value lies.
+                    match recv.ty.is_borrow() {
+                        true => Ok(format!("(*{value})->name")),
+                        false => Ok(format!("({value})->name")),
+                    }
+                }
                 Callee::Wait => {
                     let task = self.first(recv, head)?;
                     let loc = self.loc(expr.span);

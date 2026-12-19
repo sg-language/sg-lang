@@ -1,0 +1,6 @@
+error: a `Func<int, int>` has no name: it is the address of its function, and nothing more
+  the name of a function is kept by an async function value, `Func<int, async int>`, which holds a function that does not wait too
+  --> error_func_name_not_waiting.sg:7:11
+ 7 |     print(f.name())
+   |           ^^^^^^^^
+  hint: keep the function in a `Func<int, async int>`, awaited where it is called, and `f.name()` gives its name

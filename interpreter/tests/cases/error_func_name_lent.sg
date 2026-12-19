@@ -1,0 +1,11 @@
+async int later(int x) {
+    return x
+}
+
+async string nameOf(read Func<int, async int> work) {
+    return work.name()
+}
+
+async void main() {
+    print(await nameOf(later))
+}

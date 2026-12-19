@@ -1,0 +1,4 @@
+// A module inside a module: its folders, from the root, in front of the function.
+public async int getLines(int id) {
+    return id * 100
+}

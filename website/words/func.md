@@ -19,6 +19,7 @@ learn: ../docs/learn/book/04-functions.md#functions-as-values
 | `int count(read List<int> xs, read Func<read int, bool> keep)` | a parameter lent a function for the call: a lambda or a named one |
 | `async int retry(int times, read Func<int, async int?> attempt)` | a parameter of an async function lent one that may wait, called as `await attempt(i)` |
 | `Func<int, async int> step = twice`, `await step(4)` | a function kept as a value that may wait, awaited where it is called |
+| `step.name()` | the whole name of the function one that may wait holds, its module in front: `orders.getOrder` |
 | `Func<int, async int> pick(bool fast)` | a function that gives one that may wait |
 | `async Func<int, async int> pickLater()` | an async function that waits, then gives one that may wait |
 | `keep(4)`, `rule.check(x)` | a call through the variable or the field that holds it |
@@ -73,6 +74,13 @@ gives one as it gives any value, `Func<int, async int> pick(bool fast)`. `async`
 function async, and the word inside the `Func` is the value's own: `async Func<int, async int> pick(int id)` waits and
 gives a function that may wait, `async Func<int, int> pick(int id)` waits and gives one that does not. `async` in
 front of the type, `async Func<int, int> step`, is refused, and so is `async` in front of any other type.
+
+Such a value keeps the whole name of the function it holds, and `step.name()` gives it: its module from the root
+of the program in front, `orders.getOrder`, and a function of the root folder by its own name, `getOrder`, a text
+of the program with nothing allocated. A name is one function's in a program, so two values are told apart by
+their names: a table of handlers, the routes of a server among them, is kept by them. A `Func` that does not wait
+has no name, since it is the address of its function alone, and neither has a lent `read Func<..., async R>`,
+which may hold a lambda.
 
 Compiled, a call given a lambda runs a copy of the function it calls, made for that call: the copy calls the
 lambda's body by its name, and the body reaches the variables around it by their addresses, kept on the stack,

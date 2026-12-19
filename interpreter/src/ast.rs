@@ -1005,6 +1005,9 @@ pub enum Callee {
     /// parameter, which may hold a lambda and is compiled as a copy for what it is lent (choice
     /// 3039); otherwise through a value of the program, awaited through its record (choice 3607).
     Value { is_async: bool, lent: bool },
+    /// `handler.name()`: the whole name of the function an async function value holds, which its
+    /// record keeps (choice 3773).
+    FuncName,
     /// A call through a function value kept in a field: `this.test(order)`; the field's position,
     /// and whether it is an async function value, awaited through its record (choice 3607).
     FieldValue(usize, bool),

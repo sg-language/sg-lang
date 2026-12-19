@@ -1,0 +1,19 @@
+orders.getOrder
+orders.lines.getLines
+orders.countOrders
+health
+/orders/{id} orders.getOrder 30
+/orders/{id}/lines orders.lines.getLines 300
+/count/{id} orders.countOrders 4
+/health health 0
+/orders/{id}
+true
+true
+false
+health
+orders.countOrders
+none
+health
+orders.getOrder!
+orders.getOrder
+orders.lines.getLines

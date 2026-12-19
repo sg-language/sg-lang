@@ -569,7 +569,9 @@ function in an endpoint and give it to `add`.
   JSON Schema), for every type that names `IEncodable` or `IDecodable`, and left out of a program that never calls
   it; [`fields.md`, proposal 14](fields.md#a-description-of-a-type) sets it out. For the last slice.
 - **The name of a function in its record, and two records told apart** (proposals 14 and 20), which
-  [part 3](async-function-values.md#routing-with-it) gives.
+  [part 3](async-function-values.md#routing-with-it) gives. *Built on 19 December 2026 as `handler.name()` of an
+  async function value, two told apart by their names ([choice
+  3773](../../decisions/2026-12-19.md#the-name-of-a-function-value)).*
 - Nothing else: the router is code of `std` over an async function kept as a value (part 3), the code made from
   fields (part 2) and the framework (part 6).
 

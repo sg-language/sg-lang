@@ -1,0 +1,17 @@
+// Functions of a module: their values are named from the root of the program.
+public async int getOrder(int id) {
+    return id * 10
+}
+
+// A function that does not wait is named the same way, kept as an async function value.
+public int countOrders(int id) {
+    return id + 1
+}
+
+// What gives a value of one of its functions gives its name with it.
+public Func<int, async int> pick(bool counting) {
+    if counting {
+        return countOrders
+    }
+    return getOrder
+}

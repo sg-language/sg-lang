@@ -1,0 +1,73 @@
+// The whole name of the function an async function value holds (choice 3773): its module from
+// the root of the program in front, and a function of the root folder by its own name. One
+// name is one function, so a table of handlers is kept by it.
+use orders
+use orders.lines
+
+async int health(int id) {
+    return 0
+}
+
+struct Route {
+    string template
+    Func<int, async int> handler
+}
+
+// A value given to a task: the name goes with it to the thread of the task.
+async string nameOn(Func<int, async int> handler) {
+    return handler.name()
+}
+
+async void main() {
+    Func<int, async int> one = orders.getOrder
+    print(one.name())
+    var two = orders.lines.getLines
+    print(two.name())
+    print(orders.pick(true).name())
+    Func<int, async int> root = health
+    print(root.name())
+
+    // Kept in a field and in a list.
+    var routes = List<Route>()
+    routes.add(Route { template = "/orders/{id}", handler = orders.getOrder })
+    routes.add(Route { template = "/orders/{id}/lines", handler = orders.lines.getLines })
+    routes.add(Route { template = "/count/{id}", handler = orders.countOrders })
+    routes.add(Route { template = "/health", handler = health })
+    for route in read routes {
+        print($"{route.template} {route.handler.name()} {await route.handler(3)}")
+    }
+
+    // A table by the name: two values of one function find one entry.
+    var byName = HashMap<string, string>()
+    for route in routes {
+        byName.add(route.handler.name(), route.template.clone())
+    }
+    print(byName[orders.pick(false).name()])
+    print(byName.contains(one.name()))
+    print(one.name() == orders.pick(false).name())
+    print(one.name() == two.name())
+
+    // Lent by a `for`.
+    var kept = List<Func<int, async int>>()
+    kept.add(health)
+    kept.add(orders.countOrders)
+    for each in read kept {
+        print(each.name())
+    }
+
+    // A value that may be missing.
+    Func<int, async int>? maybe = null
+    print(maybe?.name() ?? "none")
+    maybe = health
+    print(maybe?.name() ?? "none")
+
+    // The name is a text of the program: changed, it is a copy.
+    var text = one.name()
+    text.write("!")
+    print(text)
+    print(one.name())
+
+    // On the thread of a task.
+    var task = nameOn(orders.lines.getLines)
+    print(await task)
+}
