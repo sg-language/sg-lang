@@ -425,7 +425,7 @@ async void httpTakeUnixUntil<A>(shared HttpServerCore<A> core, HttpUnixListening
                     continue
                 }
                 var slot = HttpSlot { core = share core }
-                var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.setup.name.clone(), remoteAt = null, localAt = null, secured = null }
+                var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.setup.name.clone(), remoteAt = null, localAt = null, secured = null, unix = true }
                 var aborted = CancellationSource.linked(core.cut.token())
                 System.unixHangUpCancels(stream, aborted)
                 if !at.setup.plain() {
@@ -948,6 +948,14 @@ public struct Route {
     // versions apart are two routes; a version that is not one, one given twice, none, and a version
     // not among the group's are errors of the start.
     public List<string>? versions = null
+    // The networks whose clients the route takes (part 8, proposal 4, choice 3801), each an address
+    // or a network as `IpNetwork.parse` reads it, in place of the server's: a client of none of them
+    // is answered 403 by `app.useNetworkFiltering()`, which a route that names networks needs.
+    // `null` for its group's, or the server's; an empty list restricts nothing.
+    public List<string>? allowNetworks = null
+    // The networks whose clients the route refuses, 403, as `allowNetworks`: a client of one of them
+    // is refused even when `allowNetworks` takes it.
+    public List<string>? denyNetworks = null
 }
 
 // The endpoint the routes found for a request (proposal 13, choice 3769), in `ctx.endpoint` from
@@ -967,6 +975,9 @@ public struct Endpoint {
     public string template
     // What the route says of itself, its groups' under its own.
     public Route route
+    // The networks of `route`, read: `null` where it names none.
+    List<IpNetwork>? allowed = null
+    List<IpNetwork>? denied = null
 }
 
 // A request and its answer, with the connection and two tokens (choice 3423): the parts are
@@ -2085,6 +2096,9 @@ public struct HttpConnectionInfo {
     // The client a proxy named, once the link of forwarded headers has taken it (part 8), for one
     // request; `null` for none.
     SocketAddress? forwarded = null
+    // The connection came to a listener of a unix socket, whose peer the link of forwarded headers
+    // takes for a proxy without its being named (choice 3811).
+    bool unix = false
 
     // The number of the connection, from 1, in the order the server took them.
     public long id(read this) {

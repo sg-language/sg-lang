@@ -1,0 +1,91 @@
+-- HSTS, HTTPS, the headers of security, the networks
+GET /shop/who HTTP/1.1 | host: shop.example
+    -> 308, location: https://shop.example:TLS/shop/who
+GET /shop/who?x=1&y=%41 HTTP/1.1 | host: shop.example:8080
+    -> 308, location: https://shop.example:TLS/shop/who?x=1&y=%41
+GET /shop/a%20b/who?q HTTP/1.1 | host: shop.example
+    -> 308, location: https://shop.example:TLS/shop/a%20b/who?q
+GET /SHOP/who HTTP/1.1 | host: shop.example | x-forwarded-prefix: /api
+    -> 308, location: https://shop.example:TLS/api/SHOP/who
+GET /elsewhere HTTP/1.1 | host: shop.example
+    -> 308, location: https://shop.example:TLS/elsewhere
+GET / HTTP/1.1 | host: [::1]:8080
+    -> 308, location: https://[::1]:TLS/
+GET http://shop.example HTTP/1.1 | host: shop.example
+    -> 308, location: https://shop.example:TLS/
+POST /shop/who HTTP/1.1 | host: shop.example | content-length: 2 | hi
+    -> 308, location: https://shop.example:TLS/shop/who
+GET /shop/who HTTP/1.0
+    -> 400, a problem
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-proto: http
+    -> 308, location: https://shop.example:TLS/shop/who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-proto: https
+    -> 200, strict-transport-security: max-age=31536000, x-content-type-options: nosniff, x-frame-options: DENY, referrer-policy: strict-origin-when-cross-origin, cross-origin-opener-policy: same-origin, content-security-policy: frame-ancestors 'none', client 127.0.0.1, proxy none, https://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: localhost:8080 | x-forwarded-proto: https
+    -> 200, x-content-type-options: nosniff, x-frame-options: DENY, referrer-policy: strict-origin-when-cross-origin, cross-origin-opener-policy: same-origin, content-security-policy: frame-ancestors 'none', client 127.0.0.1, proxy none, https://localhost:8080, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: 127.0.0.1 | x-forwarded-proto: https
+    -> 200, x-content-type-options: nosniff, x-frame-options: DENY, referrer-policy: strict-origin-when-cross-origin, cross-origin-opener-policy: same-origin, content-security-policy: frame-ancestors 'none', client 127.0.0.1, proxy none, https://127.0.0.1, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: [::1] | x-forwarded-proto: https
+    -> 200, x-content-type-options: nosniff, x-frame-options: DENY, referrer-policy: strict-origin-when-cross-origin, cross-origin-opener-policy: same-origin, content-security-policy: frame-ancestors 'none', client 127.0.0.1, proxy none, https://[::1], base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: LocalHost | x-forwarded-proto: https
+    -> 200, x-content-type-options: nosniff, x-frame-options: DENY, referrer-policy: strict-origin-when-cross-origin, cross-origin-opener-policy: same-origin, content-security-policy: frame-ancestors 'none', client 127.0.0.1, proxy none, https://LocalHost, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-for: 203.0.113.5 | x-forwarded-proto: https
+    -> 403, strict-transport-security: max-age=31536000, x-content-type-options: nosniff, x-frame-options: DENY, referrer-policy: strict-origin-when-cross-origin, cross-origin-opener-policy: same-origin, content-security-policy: frame-ancestors 'none', a problem
+GET /shop/page HTTP/1.1 | host: shop.example | x-forwarded-proto: https
+    -> 200, strict-transport-security: max-age=31536000, x-content-type-options: nosniff, x-frame-options: SAMEORIGIN, referrer-policy: strict-origin-when-cross-origin, cross-origin-opener-policy: same-origin, content-security-policy: default-src 'self', page
+GET /shop/open HTTP/1.1 | host: shop.example | x-forwarded-for: 203.0.113.5 | x-forwarded-proto: https
+    -> 200, strict-transport-security: max-age=31536000, x-content-type-options: nosniff, x-frame-options: DENY, referrer-policy: strict-origin-when-cross-origin, cross-origin-opener-policy: same-origin, content-security-policy: frame-ancestors 'none', client 203.0.113.5, proxy 127.0.0.1, https://shop.example, base `/shop`, path /open
+GET /shop/admin/who HTTP/1.1 | host: shop.example | x-forwarded-proto: https
+    -> 403, strict-transport-security: max-age=31536000, x-content-type-options: nosniff, x-frame-options: DENY, referrer-policy: strict-origin-when-cross-origin, cross-origin-opener-policy: same-origin, content-security-policy: frame-ancestors 'none', a problem
+GET /shop/admin/who HTTP/1.1 | host: shop.example | x-forwarded-for: 10.1.2.3 | x-forwarded-proto: https
+    -> 200, strict-transport-security: max-age=31536000, x-content-type-options: nosniff, x-frame-options: DENY, referrer-policy: strict-origin-when-cross-origin, cross-origin-opener-policy: same-origin, content-security-policy: frame-ancestors 'none', client 10.1.2.3, proxy 127.0.0.1, https://shop.example, base `/shop`, path /admin/who
+GET /shop/admin/who HTTP/1.1 | host: shop.example | x-forwarded-for: [2001:db8::7] | x-forwarded-proto: https
+    -> 200, strict-transport-security: max-age=31536000, x-content-type-options: nosniff, x-frame-options: DENY, referrer-policy: strict-origin-when-cross-origin, cross-origin-opener-policy: same-origin, content-security-policy: frame-ancestors 'none', client 2001:db8::7, proxy 127.0.0.1, https://shop.example, base `/shop`, path /admin/who
+GET /shop/admin/who HTTP/1.1 | host: shop.example | x-forwarded-for: 192.0.2.1 | x-forwarded-proto: https
+    -> 403, strict-transport-security: max-age=31536000, x-content-type-options: nosniff, x-frame-options: DENY, referrer-policy: strict-origin-when-cross-origin, cross-origin-opener-policy: same-origin, content-security-policy: frame-ancestors 'none', a problem
+GET /shop/admin/near HTTP/1.1 | host: shop.example | x-forwarded-for: 192.0.2.1 | x-forwarded-proto: https
+    -> 200, strict-transport-security: max-age=31536000, x-content-type-options: nosniff, x-frame-options: DENY, referrer-policy: strict-origin-when-cross-origin, cross-origin-opener-policy: same-origin, content-security-policy: frame-ancestors 'none', client 192.0.2.1, proxy 127.0.0.1, https://shop.example, base `/shop`, path /admin/near
+GET /shop/admin/near HTTP/1.1 | host: shop.example | x-forwarded-for: 10.1.2.3 | x-forwarded-proto: https
+    -> 403, strict-transport-security: max-age=31536000, x-content-type-options: nosniff, x-frame-options: DENY, referrer-policy: strict-origin-when-cross-origin, cross-origin-opener-policy: same-origin, content-security-policy: frame-ancestors 'none', a problem
+GET /shop/admin/near HTTP/1.1 | host: shop.example | x-forwarded-for: 203.0.113.5 | x-forwarded-proto: https
+    -> 403, strict-transport-security: max-age=31536000, x-content-type-options: nosniff, x-frame-options: DENY, referrer-policy: strict-origin-when-cross-origin, cross-origin-opener-policy: same-origin, content-security-policy: frame-ancestors 'none', a problem
+GET /shop/nothing HTTP/1.1 | host: shop.example | x-forwarded-for: 203.0.113.5 | x-forwarded-proto: https
+    -> 403, strict-transport-security: max-age=31536000, x-content-type-options: nosniff, x-frame-options: DENY, referrer-policy: strict-origin-when-cross-origin, cross-origin-opener-policy: same-origin, content-security-policy: frame-ancestors 'none', a problem
+GET /shop/nothing HTTP/1.1 | host: shop.example | x-forwarded-proto: https
+    -> 404, strict-transport-security: max-age=31536000, x-content-type-options: nosniff, x-frame-options: DENY, referrer-policy: strict-origin-when-cross-origin, cross-origin-opener-policy: same-origin, content-security-policy: frame-ancestors 'none', a problem
+-- the port of the settings, and of the options over it
+GET /who?a=b HTTP/1.1 | host: shop.example:80
+    -> 308, location: https://shop.example/who?a=b
+GET /who HTTP/1.1 | host: [2001:db8::1]:80
+    -> 308, location: https://[2001:db8::1]/who
+GET /who HTTP/1.1 | host: shop.example
+    -> 308, location: https://shop.example:8443/who
+GET /who HTTP/1.1 | host: shop.example | x-forwarded-proto: https
+    -> 200, strict-transport-security: max-age=600; includeSubDomains; preload, x-content-type-options: nosniff, referrer-policy: no-referrer, cross-origin-opener-policy: same-origin, client 127.0.0.1, proxy none, https://shop.example, base ``, path /who
+-- a unix socket
+GET /who HTTP/1.1 | host: shop.example | x-forwarded-for: 203.0.113.7 | x-forwarded-proto: https
+    -> 200, client 203.0.113.7, proxy none, https://shop.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | x-forwarded-for: 203.0.113.7, 2001:db8::9
+    -> 200, client 2001:db8::9, proxy none, http://shop.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | x-forwarded-for: 198.51.100.1, 203.0.113.7
+    -> 200, client 203.0.113.7, proxy none, http://shop.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | x-forwarded-for: 198.51.100.1
+    -> 403, a problem
+GET /who HTTP/1.1 | host: shop.example
+    -> 403, a problem
+-- what ends the run before it serves
+wrong: `app.useSecurityHeaders()`: `frameOptions` is not the value of a header, which has no line break and no other byte of control
+`app.useHsts()` was called after `app.useSecurityHeaders()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders` and `useNetworkFiltering`, in that order; the program's own links run where `start` adds them
+`app.useHsts()`: `maxAge` is -1s, and the time a browser keeps it is not negative
+`app.useHttpsRedirection()` was called after `app.useSecurityHeaders()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders` and `useNetworkFiltering`, in that order; the program's own links run where `start` adds them
+`app.useHttpsRedirection()`: `httpsPort` is 0, and a port is from 1 to 65535
+`app.useNetworkFiltering()`: `allowNetworks` holds `10.0.0.1/8`, which is not an address or a network, `10.0.0.5` or `10.0.0.0/8`
+`app.useNetworkFiltering()`: `denyNetworks` holds `nowhere`, which is not an address or a network, `10.0.0.5` or `10.0.0.0/8`
+`app.useNetworkFiltering()` was called twice: each link of `std` runs once
+no port: `app.useForwardedHeaders()` names no proxy: the headers of anyone else would let a client say it is anyone, so the proxies are named, in the settings' `server.proxies` ("10.0.0.0/8;192.168.1.5") or in `ForwardedHeaders { proxies = ... }`; the peer of a unix socket alone is a proxy without being named
+`app.useHttpsRedirection()` has no port to send to: it names no `httpsPort`, nor do the settings' `server.httpsPort`, and the program has no listener of HTTPS; behind a proxy of HTTPS it is the proxy's, `HttpsRedirection { httpsPort = 443 }`
+a route names networks in `Route.allowNetworks` or `Route.denyNetworks`, and they are taken by the link of networks, which `app.useNetworkFiltering()` adds
+two listeners of HTTPS: `app.useHttpsRedirection()` has no port to send to: it names no `httpsPort`, nor do the settings' `server.httpsPort`, and the program has 2 listeners of HTTPS; behind a proxy of HTTPS it is the proxy's, `HttpsRedirection { httpsPort = 443 }`
+a network of a route that does not read: the route `GET /who`: `allowNetworks` holds `10.0.0.0/33`, which is not an address or a network: `10.0.0.5`, `10.0.0.0/8`, `2001:db8::/32`
+settings that do not read: command line --server.denyNetworks: holds `10.0.0.1/8`, which is not an address or a network: "10.0.0.0/8;192.168.1.5"
+command line --server.httpsPort: is 70000, and a port is from 1 to 65535

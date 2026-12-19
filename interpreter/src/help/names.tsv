@@ -181,6 +181,7 @@ Hex	library type	Types of the library	a type of the library, in Hex, Base64 and 
 Hkdf	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash#keys-made-from-a-secret
 Hmac	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash
 HostFiltering	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#hostfiltering
+Hsts	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#hsts
 Http2Options	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#http2options
 HttpAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpanswer
 HttpAnswerHead	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpanswerhead
@@ -215,6 +216,7 @@ HttpServerCounters	library type	Types of the library	a type of the library, in H
 HttpServerOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpserveroptions
 HttpServerRequest	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpserverrequest
 HttpServerResponse	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpserverresponse
+HttpsRedirection	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpsredirection
 HttpValueError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpvalueerror
 HttpWeighed	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpweighed
 IAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ianswer
@@ -273,6 +275,7 @@ MemoryReader	library type	Types of the library	a type of the library, in Files a
 MemoryWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#bytes-in-memory
 Multicast	library type	Types of the library	a type of the library, in Socket options		https://sg-lang.org/library/netoptions#multicast
 NameCase	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#typenames-and-namecase
+NetworkFiltering	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#networkfiltering
 Next	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#next
 NextHandler	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#handlers-and-connectors
 NoArgs	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#noargs
@@ -310,6 +313,7 @@ Routes	library type	Types of the library	a type of the library, in HTTP		https:/
 SameSite	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#samesite
 Secret	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#secret
 SecureRandom	library type	Types of the library	a type of the library, in Random numbers		https://sg-lang.org/library/random#securerandom
+SecurityHeaders	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#securityheaders
 SeekFrom	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#one-file-read-and-written
 Sender	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#channelt-and-sendert
 SettingsError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#settingserror

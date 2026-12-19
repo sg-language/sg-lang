@@ -1,12 +1,17 @@
-// The links in front of `std.http`'s `HttpApp` fuzzed compiled (part 8, choices 3807 to 3810): the
-// forwarded headers, the hosts and the path base, through a stream in memory that
+// The links in front of `std.http`'s `HttpApp` fuzzed compiled (part 8, choices 3807 to 3811): the
+// forwarded headers, the hosts and the path base, and once the endpoint is found HSTS, HTTPS, the
+// headers of security and the networks, through a stream in memory that
 // `serveConnectionAsync` serves as a listener with `proxyProtocol`, whose header names the address the
-// connection comes from, a proxy or not. The input after its first byte is that header and the
+// connection comes from, a proxy or not. The input after its first two bytes is that header and the
 // requests after it, with whatever forwarded headers they carry, until the input ends. A connection
 // ends answered or closed, never with a panic, and what an endpoint sees holds: the scheme is `http`
 // or `https`; a proxy is one of the proxies named, and the client it named reads back as itself; a
 // host taken is one the link of hosts names, or none, and of the bytes RFC 3986 gives a host; the
-// path base is empty or segments of a path, and the path starts with `/`. The first byte chooses how:
+// path base is empty or segments of a path, and the path starts with `/`; an answer over HTTPS says
+// HSTS and the headers of security, one over HTTP no HSTS; a redirect to HTTPS goes to the host of
+// the request at its port, with a path; no request over HTTP reaches the endpoint past the link of
+// HTTPS, and no client of a network refused past the link of networks. The first two bytes choose
+// how; the first:
 //   bit 0      the link of hosts
 //   bits 1-2   the most a read of the stream gives: all there is room for, 1, 7 or 64 bytes
 //   bit 3      HTTP/1.1 alone, or HTTP/2 beside it, told apart by the first bytes after the header
@@ -14,6 +19,10 @@
 //   bit 5      `X-Forwarded-Prefix` taken, or with bit 6 nothing more
 //   bit 6      RFC 7239's `Forwarded` read in place of `X-Forwarded-*`
 //   bit 7      a limit of 3 proxies, else 1
+// and the second:
+//   bit 0      the links of HSTS and of the headers of security
+//   bit 1      the link of HTTPS, to the port 8443
+//   bit 2      the link of networks, refusing `198.51.100.0/24`
 
 extern {
     void sgFuzzInput(raw byte target)
@@ -40,16 +49,18 @@ struct Given : IStream {
     }
 
     public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        redirectsHold(bytes)
         return this.wrote(bytes.length())
     }
 
     public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
-        return this.wrote(bytes.length())
+        return this.writeBytes(bytes)
     }
 
     public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
         nint count = 0
         for piece in pieces {
+            redirectsHold(piece)
             count += piece.length()
         }
         return this.wrote(count)
@@ -95,6 +106,9 @@ struct Given : IStream {
 // What every request ends in: it looks at what the links in front left, and answers.
 struct Look : IEndpoint {
     bool hosts
+    bool secured
+    bool redirects
+    bool networks
 
     public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
         var scheme = ctx.request.scheme()
@@ -127,6 +141,24 @@ struct Look : IEndpoint {
         if !path.isEmpty() && !path.startsWith("/") {
             panic($"the path `{path}`")
         }
+        if this.redirects && scheme != "https" {
+            panic("a request over HTTP passed the link of HTTPS")
+        }
+        if this.secured {
+            var said = ctx.response.headers.get("strict-transport-security")
+            var bare = host.toLower()
+            var local = bare == "localhost" || bare.startsWith("localhost:") || bare == "127.0.0.1" || bare.startsWith("127.0.0.1:") || bare == "[::1]" || bare.startsWith("[::1]:")
+            if (said is not null) != (scheme == "https" && !local) {
+                panic($"HSTS over {scheme} for `{host}`")
+            }
+            if ctx.response.headers.get("x-content-type-options") is null {
+                panic("no headers of security")
+            }
+        }
+        var client = ctx.connection.remote()
+        if this.networks && client is not null && refused(client) {
+            panic($"{client} of a network refused passed the link of networks")
+        }
         try await ctx.response.respondAsync(200, "text/plain", "seen".asBytes())
         return Ok()
     }
@@ -143,6 +175,39 @@ bool proxied(SocketAddress address) {
         return bytes[12] == 10
     }
     return bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x0d && bytes[3] == 0xb8
+}
+
+// Whether `address` is in `198.51.100.0/24`, as v4 or as v4 in v6, read apart from `IpNetwork`.
+bool refused(SocketAddress address) {
+    var bytes = address.hostBytes()
+    if !address.isV6() {
+        return bytes[0] == 198 && bytes[1] == 51 && bytes[2] == 100
+    }
+    return bytes[0..10].all(b => b == 0) && bytes[10] == 0xff && bytes[11] == 0xff && bytes[12] == 198 && bytes[13] == 51 && bytes[14] == 100
+}
+
+// Each `location` of HTTPS in `bytes`, an answer's head of HTTP/1.1, goes to a host at the port 8443
+// with a path: `https://`, a host with no `/`, `?`, `#`, `@` or `\`, `:8443`, then `/`.
+void redirectsHold(read byte[] bytes) {
+    var text = string.fromUtf8(bytes) ?? return
+    nint at = 0
+    while true {
+        var found = text[at..].indexOf("\r\nlocation: https://") ?? return
+        var start = at + found + "\r\nlocation: https://".length()
+        var end = (text[start..].indexOf("\r\n") ?? (text.length() - start)) + start
+        var line = text[start..end]
+        var slash = line.indexOf('/') ?? panic($"the redirect `{line}` has no path")
+        var authority = line[..slash]
+        for c in authority.asBytes() {
+            if c == '?' || c == '#' || c == '@' || c == '\\' || c < 33 || c > 126 {
+                panic($"the redirect `{line}`")
+            }
+        }
+        if !authority.endsWith(":8443") {
+            panic($"the redirect `{line}` is not to the port 8443")
+        }
+        at = end
+    }
 }
 
 // An address the link gave reads back as itself.
@@ -191,6 +256,7 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
         step = input.length()
     }
     var standard = (how & 64) != 0
+    var after = input.length() > 1 ? input[1] : (byte)0
     var app = HttpApp(host, new shared Shop {})
     app.useForwardedHeaders(ForwardedHeaders { proxies = List<string> { "10.0.0.0/8", "2001:db8::/32" }, limit = (how & 128) != 0 ? 3 : 1, host = (how & 16) != 0, prefix = !standard && (how & 32) != 0, standard = standard })
     var hosts = (how & 1) != 0
@@ -198,13 +264,30 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
         app.useHostFiltering(HostFiltering { hosts = List<string> { "shop.example", "*.shop.example", "10.0.0.2" } })
     }
     app.usePathBase("/shop")
-    app.fallback(new Look { hosts = hosts })
+    var secured = (after & 1) != 0
+    var redirects = (after & 2) != 0
+    var networks = (after & 4) != 0
+    if secured {
+        app.useHsts()
+    }
+    if redirects {
+        app.useHttpsRedirection(HttpsRedirection { httpsPort = 8443 })
+    }
+    if secured {
+        app.useSecurityHeaders()
+    }
+    if networks {
+        app.useNetworkFiltering(NetworkFiltering { denyNetworks = List<string> { "198.51.100.0/24" } })
+    }
+    app.fallback(new Look { hosts = hosts, secured = secured, redirects = redirects, networks = networks })
     var options = ListenOptions { proxyProtocol = true }
     if (how & 8) != 0 {
         options.protocols = HttpProtocols.Http1 | HttpProtocols.Http2
     }
     var server = HttpServer(app, HttpServerOptions { connection = HttpOptions { headTimeout = 2000, idleTimeout = 2000 }, stopOnSignals = false })
-    await server.serveConnectionAsync(Given { input = input, at = 1, step = step, written = 0, failAfter = -1 }, options)
+    // An input of one byte has nothing after its bytes of how.
+    var first = input.length().min(2)
+    await server.serveConnectionAsync(Given { input = input, at = first, step = step, written = 0, failAfter = -1 }, options)
     return Error(AppError.Text("served"))
 }
 

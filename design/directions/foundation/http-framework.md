@@ -493,8 +493,8 @@ server, which `TestServer` does not.
     (choice 3106), from the first link of `std`, in part 8 (choice 3664); until then the page of the framework
     writes the order, and the start refuses a link of `useBeforeRouting` added after one of `use` (choice 3663). The places, beside the place ASP.NET Core's documentation gives each, are those of [the
     inventory](aspnetcore-inventory.md#the-order-of-the-middleware): the answers of errors around everything; before the endpoint
-    is found, forwarded headers, the host and the path taken off in front; then HTTPS and HSTS and the headers of
-    security, the log of requests, CORS, authentication, the language of the request, the protection against
+    is found, forwarded headers, the host and the path taken off in front; then HSTS, HTTPS, the headers of
+    security and the networks taken, the log of requests, CORS, authentication, the language of the request, the protection against
     other sites, authorization, sessions, limits on rate, timeouts, caching, compression, the program's links,
     the links of the groups, the filters of the endpoint (part 7) and the endpoint. Files are a route, so they
     pass every link. The site writes the order on the page of the framework, as .NET writes it.

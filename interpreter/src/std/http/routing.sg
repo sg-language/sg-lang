@@ -383,7 +383,7 @@ struct HttpRouteTable {
             name = own.clone()
         }
         var versions = httpRouteVersionList(said)
-        var route = HttpRoute { method = named.clone(), template = full.clone(), routed = routed, parts = List<HttpRoutePart>(), names = List<string>(), group = group, host = "", listener = "", call = this.calls, function = null, versions = versions, versionAt = -1, endpoint = new shared Endpoint { name = name.clone(), method = named, template = full.clone(), route = said } }
+        var route = HttpRoute { method = named.clone(), template = full.clone(), routed = routed, parts = List<HttpRoutePart>(), names = List<string>(), group = group, host = "", listener = "", call = this.calls, function = null, versions = versions, versionAt = -1, endpoint = new shared Endpoint { name = name.clone(), method = named, template = full.clone(), allowed = httpRouteNetworks(said.allowNetworks), denied = httpRouteNetworks(said.denyNetworks), route = said } }
         if function is not null {
             route.function = function.clone()
         }
@@ -632,6 +632,21 @@ struct HttpRouteTable {
                 ctx.request.setMaxBodyBytes(most)
             }
         }
+    }
+
+    // Whether a route or a group names networks (choice 3801), which the link of networks reads.
+    bool namesNetworks(read this) {
+        for group in read this.groups {
+            if group.route.allowNetworks is not null || group.route.denyNetworks is not null {
+                return true
+            }
+        }
+        for route in read this.list {
+            if route.endpoint.route.allowNetworks is not null || route.endpoint.route.denyNetworks is not null {
+                return true
+            }
+        }
+        return false
     }
 
     // Finds the route of the request for `route`, and its endpoint.
@@ -2072,6 +2087,14 @@ Route httpRouteOver(read Route own, read Route? under) {
     if versions is not null {
         made.versions = versions.clone()
     }
+    var allow = read own.allowNetworks
+    if allow is not null {
+        made.allowNetworks = allow.clone()
+    }
+    var deny = read own.denyNetworks
+    if deny is not null {
+        made.denyNetworks = deny.clone()
+    }
     if under is not null {
         if made.maxBodyBytes is null {
             made.maxBodyBytes = under.maxBodyBytes
@@ -2080,8 +2103,44 @@ Route httpRouteOver(read Route own, read Route? under) {
         if made.versions is null && below is not null {
             made.versions = below.clone()
         }
+        var allowBelow = read under.allowNetworks
+        if made.allowNetworks is null && allowBelow is not null {
+            made.allowNetworks = allowBelow.clone()
+        }
+        var denyBelow = read under.denyNetworks
+        if made.denyNetworks is null && denyBelow is not null {
+            made.denyNetworks = denyBelow.clone()
+        }
     }
     return made
+}
+
+// The networks of `texts`, each read; `null` for `null`, and none for one that does not read,
+// which `httpRouteWrong` says.
+List<IpNetwork>? httpRouteNetworks(read List<string>? texts) {
+    if texts is null {
+        return null
+    }
+    var networks = List<IpNetwork>()
+    for text in read texts {
+        if IpNetwork.parse(text.trim()) is Ok(network) {
+            networks.add(network)
+        }
+    }
+    return networks
+}
+
+// What is wrong with the networks a route names in `field`; `null` when nothing is.
+string? httpRouteNetworksWrong(read string field, read List<string>? texts) {
+    if texts is null {
+        return null
+    }
+    for text in read texts {
+        if IpNetwork.parse(text.trim()) is Error(_) {
+            return $"`{field}` holds `{text}`, which is not an address or a network: `10.0.0.5`, `10.0.0.0/8`, `2001:db8::/32`".toString()
+        }
+    }
+    return null
 }
 
 // What is wrong with what a route or a group says of itself; `null` when nothing is.
@@ -2093,6 +2152,14 @@ string? httpRouteWrong(read Route route) {
     var most = route.maxBodyBytes
     if most is not null && most < 0 {
         return $"`maxBodyBytes` is {most}: a limit is not negative".toString()
+    }
+    var allow = httpRouteNetworksWrong("allowNetworks", route.allowNetworks)
+    if allow is not null {
+        return allow
+    }
+    var deny = httpRouteNetworksWrong("denyNetworks", route.denyNetworks)
+    if deny is not null {
+        return deny
     }
     var versions = read route.versions
     if versions is not null {
