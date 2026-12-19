@@ -5,7 +5,7 @@
 # hosts (0xb1); 1 byte at a read, the hosts, the host and `Forwarded` (0x53); 7 bytes at a read with
 # HTTP/2 beside and the prefix (0x2c); 64 bytes at a read, the host, `Forwarded` and a limit of 3 (0xd6);
 # and three second bytes: none of the links once the endpoint is found (0), all of them (7), and all of
-# them with the log of requests, its routes and probes, and `useDefaults` (0x1f).  bash seeds.sh <repository> <corpus>
+# them with the log of requests, its routes and probes (0x0f).  bash seeds.sh <repository> <corpus>
 set -euo pipefail
 xf='GET /shop/who HTTP/1.1\r\nHost: shop.example\r\nX-Forwarded-For: 198.51.100.4, 10.0.0.7\r\nX-Forwarded-Proto: https, http\r\nX-Forwarded-Host: a.shop.example:8443\r\nX-Forwarded-Prefix: /api\r\n\r\nGET /SHOP/%77ho HTTP/1.1\r\nHost: evil.example\r\nX-Forwarded-For: [2001:db8::9]:4711\r\nX-Forwarded-Proto: ftp\r\n\r\nGET /shopping HTTP/1.1\r\nHost: 10.0.0.2:80\r\nX-Forwarded-For: unknown\r\nX-Forwarded-Host: a b\r\nX-Forwarded-Prefix: /a/../b\r\nConnection: close\r\n\r\n'
 standard='GET /shop/ HTTP/1.1\r\nHost: shop.example\r\nForwarded: for="[2001:db8::7]:4711";proto=https;host=b.shop.example, for=10.0.0.3\r\nForwarded: for=_hidden;by=10.0.0.1\r\n\r\nGET /shop HTTP/1.1\r\nHost: shop.example\r\nForwarded: for="198.51.100.1:_port", FOR=unknown;PROTO=HTTP\r\n\r\nGET / HTTP/1.1\r\nForwarded: for="1.2.3.4\r\nConnection: close\r\n\r\n'
@@ -16,7 +16,7 @@ for header in \
   'PROXY TCP6 2001:db8::1 2001:db8::2 40000 80\r\n' \
   'PROXY TCP4 203.0.113.9 10.0.0.2 40000 80\r\n'; do
   for how in '\0000' '\0261' '\0123' '\0054' '\0326'; do
-    for after in '\0000' '\0007' '\0037'; do
+    for after in '\0000' '\0007' '\0017'; do
       for requests in "$xf" "$standard" "$logged"; do
         i=$((i + 1)); printf "%b%b%b%b" "$how" "$after" "$header" "$requests" > "$2/seed-$i"
       done

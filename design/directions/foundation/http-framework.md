@@ -994,7 +994,9 @@ a bottleneck too large to pass.*
    preview (choice 3623).
 6. **The server in memory:** *After the preview, if it is asked for, as a library with nothing of the compiler
    ([choice 3711](../../decisions/2026-12-17.md#nothing-of-the-language-for-a-test)).* `MemoryPipe`, `TestServer` and its
-   client, `TestContext`, and the clock a test moves.
+   client, `TestContext`, and the clock a test moves. `TestServer` takes the steps of the start of a run, the links
+   of `useDefaults` and the folders of `files`, and the fuzzers of `std.http` serve through it then
+   ([choice 3822](../../decisions/2026-12-20.md#beside-the-files)).
 7. **The rest of the request and the answer:** *As ASP.NET Core has them (choice 3712), in two pull requests;
    the first, every value of the query, the cookies of a request and of an answer, `deleteCookie` and the
    redirects (choices 3713 to 3717), built on 17 December 2026; the second, items under the keys a program gives

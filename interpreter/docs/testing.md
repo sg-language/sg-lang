@@ -9,9 +9,12 @@ of its own to write files into (it is written back as `{dir}` in the output); a 
 
 The tests of `tests/golden.rs` build and run their programs several at a time: together they keep as many
 programs going as the machine has threads, and a report lists what differs in the order of the files, as a run
-one by one would. Each program is built and run in a folder of its own, and a program that listens takes a port
-the system chooses (`127.0.0.1:0`), so two programs never meet. On a machine of 16 threads the file takes about
-seven minutes; the longest tests are `compiled` and `golden`.
+one by one would. Each program is given a folder of its own (`{dir}`), and a program that listens takes a port
+the system chooses (`127.0.0.1:0`), so two programs never meet. They all run in the folder the tests run in, where
+a program interpreted inside the process of the tests and the same program compiled would meet in a file of a name
+the program chose, a socket or a log: the runs of one program take turns, held by the name of its file (choice
+3821). On a machine of 16 threads the file takes about seven minutes; the longest tests are `compiled` and
+`golden`.
 
 On CI the tests are built once, by `cargo nextest archive`, and run in parts on several machines at once
 (`.github/workflows/linux.yml` and `windows.yml`). The programs of `compiled` and `golden` are shared out among
