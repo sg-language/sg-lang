@@ -6,14 +6,17 @@
 // zeros and under a random one; zeros and a random text sealed under one key; a sealed
 // message refused for the first byte of its tag and for the last; a message signed by ECDSA over
 // P-256 under the key 1 and under a random one, which times the nonce SG makes from the key (RFC
-// 6979) with the arithmetic of HACL*; the same over P-384, whose points are SG's own; and the
-// public key of P-384 of the key 1 and of a random one, where SG's points multiply the key itself:
-// the key 1 takes the point at infinity from the tables for all its places of four bits but the
-// last, and adds it; and a message signed by RSA-2048 with PKCS #1 v1.5 under one key and under
-// another, made for the test, which times the two halves of a signature by HACL*'s exponentiation
-// with SG's blinding and the sum SG makes of them (choice 3371). Built with `-DSG_NO_HARDWARE`
-// the AES and the GHASH are the ones without tables. It is a release build that is measured
-// (choice 3334); the count of measurements may be given as the first word of the command line.
+// 6979) with the arithmetic of HACL*; the same over P-384, whose points are SG's own, under one
+// key of random bytes and under a random one; and the public key of P-384 of the two, where SG's
+// points multiply the key itself, each of its places of four bits taken from the tables by
+// reading every entry (choice 3786: the key 1 would add the point at infinity at all its places
+// but the last, zeros, and a processor of x86-64 runs faster where its data draw less power,
+// which no branch or read of the code makes); and a message signed by RSA-2048 with PKCS #1 v1.5
+// under one key and under another, made for the test, which times the two halves of a signature
+// by HACL*'s exponentiation with SG's blinding and the sum SG makes of them (choice 3371). Built
+// with `-DSG_NO_HARDWARE` the AES and the GHASH are the ones without tables. It is a release build
+// that is measured (choice 3334); the count of measurements may be given as the first word of the
+// command line.
 //
 // A test of statistics has to see a leak that is there before it is trusted: the first thing
 // measured is a sum of bytes that stops at the first one that differs, and the program fails
@@ -263,6 +266,10 @@ void signed(nint count, ref Random random, ref List<long> times, ref List<byte> 
 // Times `sign` of ECDSA over P-384 (`publicKey` where `ofPublic`): class 0 under the key 1, class
 // 1 under a random one, a tenth as often as the others.
 void signed384(bool ofPublic, nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
+    // The fixed key, drawn once for the measurement: random bytes, which a processor does not
+    // work on faster than on others.
+    var fixed = byte[48]
+    random.fill(ref fixed)
     var drawn = byte[48]
     var secret = byte[48]
     var message = "a message".asBytes()
@@ -271,9 +278,8 @@ void signed384(bool ofPublic, nint count, ref Random random, ref List<long> time
         random.fill(ref drawn)
         byte kept = class * 255
         for i in 0..48 {
-            secret[i] = drawn[i] & kept
+            secret[i] = (drawn[i] & kept) | (fixed[i] & ~kept)
         }
-        secret[47] = secret[47] | (1 - class)
         var key = PrivateKey.ecdsaP384(secret) ?? panic("a random key of P-384 is one but once in 2^190 draws")
         settle(ref random)
         var start = Instant.now()
