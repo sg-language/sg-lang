@@ -8291,7 +8291,9 @@ impl<'a, 'e> Interp<'a, 'e> {
         if let ExprKind::Method { recv, name, args, callee: Callee::Interface { this, is_async: true, .. }, .. } = &inner.kind {
             return self.method_call(inner, recv, None, name, *this, false, args, frame, true);
         }
-        if let ExprKind::Call { args, callee: Callee::Static { owner, name }, .. } = &inner.kind {
+        // And a function of a type, `await Shop.loadAsync(...)` written with its type in front as
+        // well: none of these is a task of its own.
+        if let ExprKind::Call { args, callee: Callee::Static { owner, name }, .. } | ExprKind::Method { args, callee: Callee::Static { owner, name }, .. } = &inner.kind {
             let func = self.methods[owner.as_str()][name.as_str()];
             if func.is_async {
                 let values = self.values(args, frame)?;

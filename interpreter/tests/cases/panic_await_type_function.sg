@@ -1,0 +1,26 @@
+// A function of a type, awaited with its type in front, runs in the task that awaits it, as an
+// async function awaited by its name does: a panic in it names no task of its own, after it
+// waited and when it is given a function to await in turn.
+struct Store {
+    int count
+
+    async int load(int at) {
+        await Task.delay(1)
+        var items = List<int> { 1, 2 }
+        return items[at]
+    }
+
+    async int through(read Func<int, async int> f, int at) {
+        return await f(at)
+    }
+}
+
+async int first(int at) {
+    return await Store.load(at)
+}
+
+async void main() {
+    print(await Store.load(1))
+    print(await Store.through(first, 0))
+    print(await Store.through(first, 2))
+}
