@@ -37,7 +37,10 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
     var app = HttpApp(host, new shared Shop {})
     app.routes.get("/items/{id}", getItem)
     var server = HttpServer(app, HttpServerOptions { stopOnSignals = false })
-    _ = server.listenUnix("none.sock")
+    // A socket a run that was stopped left behind says so, and not that the client found no one.
+    if server.listenUnix("none.sock") is Error(cause) {
+        return Error(AppError.Text($"the server does not listen: {cause}".toString()))
+    }
     var stop = CancellationSource()
     var token = stop.token()
     var client = ask(stop)
