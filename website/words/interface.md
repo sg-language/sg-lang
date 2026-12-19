@@ -111,14 +111,9 @@ that is not `IFormattable` is a method like any other, and `print` does not use 
 
 `interface IShape { ... }`, at the top level of a file, declares an interface of the program. It holds the
 signatures of methods and nothing else: each is a method without its body, one on a line, and says how it takes
-the value it is called on, `read this`, `ref this` or `this`. An interface has no fields, no bodies and no type
-parameters, and its methods have none of their own. An iterator function is not in an interface yet.
-
-A line with no `this` is a function of the type: `string kind()`, `Self unit()`, or one with type parameters of
-its own, `void describe<D>(ref D to) where D : ITell`. A type that names the interface writes it as a function of
-its own, with no `this`, and a body that asks for the interface calls it on the type, `T.kind()`, each copy on the
-type in the place of `T`. Such an interface is asked of a type parameter and is not the type of a value: behind
-`read IKind` the type is not known, so there is no type to call the function on.
+the value it is called on, `read this`, `ref this` or `this`. An interface has no fields, no bodies, no functions
+of the type (a `create` is called on a type that is known) and no type parameters, and its methods have none of
+their own. An iterator function is not in an interface yet.
 
 A method of an interface is `async` as a method of a type is: `async int next(ref this)`. The type that
 names the interface writes it `async` too. The sync and the async side of one contract are two interfaces,
@@ -152,8 +147,8 @@ what they give. `unsafe` is written by a type, not by an interface: `interface I
 type that names it to be one that goes to another task, and the compiler looks into each.
 
 A function, a struct or a method asks for an interface of the program as for one of the language, with
-`where T : IShape`, and calls its methods on a value of `T` and its functions of the type on `T` itself. It is
-compiled once for each type it is used with, and each call is a plain call of that type's method or function.
+`where T : IShape`, and calls its methods on a value of `T`. It is compiled once for each type it is used
+with, and each call is a plain call of that type's method.
 
 An interface may name a source, `interface ILender<from source>`, as a type that carries a borrow does. Its
 methods lend from it with `from source`: what they give borrows what the type that has the interface borrows, not
@@ -1136,8 +1131,8 @@ error: `area` has a body, and an interface holds only the signature of a method
   hint: `double area(read this)`
 ```
 
-A body, `public` on a method and type parameters of a method are refused the same way, each with its own
-message.
+A body, a function without `this`, `public` on a method and type parameters are refused the same way, each
+with its own message.
 
 ### An async method of an interface that is not awaited
 

@@ -1,5 +1,0 @@
-error: type `T` has no function `knd`: none of the interfaces it is asked for declares it
-  --> error_interface_function_unknown.sg:8:14
- 8 |     return T.knd()
-   |              ^^^
-  hint: `kind`

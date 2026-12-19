@@ -1,5 +1,0 @@
-error: `area` is a method of `IShape`: it works on a value of `T`, not on the type
-  --> error_interface_method_on_the_type.sg:7:14
- 7 |     return T.area()
-   |              ^^^^
-  hint: call it on a `T` value: `value.area(...)`

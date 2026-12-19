@@ -30,6 +30,7 @@ gone over when each part starts.*
 | **Otherwise** | The same need, met another way; the reason is given |
 | **Leaves** | Not taken; the reason is given |
 | **Later** | After the preview ([choices 3584](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview) and [3597](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)) |
+| **Put off** | Taken, then put off with no date ([choice 3798](../../decisions/2026-12-19.md#the-description-of-the-api-put-off)) |
 | **New** | Not on the pages before the inventory, or on them in a way it changed: a choice of [16 December 2026](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core), 3586 to 3603 |
 
 ## The host
@@ -335,11 +336,11 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 
 | ASP.NET Core | SG | Where |
 |---|---|---|
-| `AddOpenApi`, `MapOpenApi` (.NET 9), OpenAPI 3.1 (.NET 10) | **Takes,** from the routes and a description of each type (choices 3102 and 3103) | Part 7, proposal 15 |
-| Transformers of the document, of an operation, of a schema | **New,** as interfaces for a library | [choice 3596](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
-| Descriptions from the comments of the code (.NET 10) | **New:** the doc comment of a type, a field and an endpoint goes into the description | [choice 3596](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
+| `AddOpenApi`, `MapOpenApi` (.NET 9), OpenAPI 3.1 (.NET 10) | **Put off** (3798): from the routes and a description of each type (choices 3102 and 3103) | Part 7, proposal 15 |
+| Transformers of the document, of an operation, of a schema | **New, put off** (3798): as interfaces for a library | [choice 3596](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
+| Descriptions from the comments of the code (.NET 10) | **New, put off** (3798): the doc comment of a type, a field and an endpoint goes into the description | [choice 3596](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
 | Swagger UI | **Leaves:** a page served by a package | - |
-| The document written when the program is built | **Takes** | Part 7, proposal 15 |
+| The document written when the program is built | **Put off** (3798) | Part 7, proposal 15 |
 
 ## Tests
 
@@ -380,7 +381,7 @@ Each layer is open through an interface, as .NET opens it, so a package adds wha
 | Sessions | `ISessionStore` | Sessions in a database |
 | Health | `IHealthCheck` | A check of a queue |
 | Work in the background | `IBackgroundService` | A reader of a queue |
-| OpenAPI | Transformers ([choice 3596](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)) | Examples, security schemes |
+| OpenAPI | Transformers ([choice 3596](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)), put off with the description (3798) | Examples, security schemes |
 | Routes | A group, passed to a function of the package ([choice 3596](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)) | The routes of a feature |
 | Versions | `IApiVersionReader` ([choice 3603](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)) | A version read from where a company keeps it |
 
@@ -430,8 +431,8 @@ tenants.addRoutes(ref app.routes.group("/api/tenants", share shop.tenants))
 | The file of a feature | The folder, a module (3598) |
 | The prefix, `[Route("api/[controller]")]` | The group the feature's routes are added to |
 | The name of an endpoint in the log and in errors | The module and the function, `tenants.getTenant`, with nothing written (3598) |
-| The tag of OpenAPI | The module's last name, `tenants`, unless the group gives one (3598) |
-| `operationId` | The endpoint's name (3598) |
+| The tag of OpenAPI | The module's last name, `tenants`, unless the group gives one (3598); put off with the description (3798) |
+| `operationId` | The endpoint's name (3598); put off with the description (3798) |
 | `CreatedAtAction`, `Url.Action` | A link made from the function, checked by the compiler (3599) |
 | What the constructor is given | The state of the group, a `share` of a `shared` field of the program's state, `read Tenants state` (3600) |
 | A test that calls the action | `TestContext`, a type of a library after the preview, the endpoint called as a function, its answer a value of its type (3601, 3711) |
@@ -443,7 +444,7 @@ The site says this on a page of its own (3602).
 
 ASP.NET Core's versions come from `Asp.Versioning`, a library of Microsoft's beside it. The user took them
 (choice 3603), and the shape on 19 December 2026 (choices 3787 to 3790); the routes, readers and problems are
-built, what an answer says comes next:
+built, and so is what an answer says (choices 3789 to 3793):
 
 | `Asp.Versioning` | SG |
 |---|---|
@@ -457,7 +458,7 @@ built, what an answer says comes next:
 | Policies of deprecation and sunset, `options.Policies` | `ApiVersioning.policies`, an `ApiVersionPolicy` for each version (choice 3790), its moments a date or RFC 3339 read at the start (choice 3791): `deprecation` (RFC 9745), `sunset` (RFC 8594) and a `link` to the program's page, written when `report` is on; a deprecation after the sunset and a policy of a version no route serves are errors of the start (choices 3792, 3793). *Built* |
 | The version in the request | `ctx.apiVersion`. *Built* |
 | Links in the version of the request | A link made in a request of version 2 is a link of version 2, unless its struct has a field `version`. *Built* |
-| A document of OpenAPI for each version | One for each, its deprecated operations marked `deprecated` |
+| A document of OpenAPI for each version | One for each, its deprecated operations marked `deprecated`; put off with the description (3798) |
 
 ## What was decided on 8 December
 

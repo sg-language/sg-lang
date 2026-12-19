@@ -8,7 +8,7 @@ the template, the case of a path and the slash at its end (proposals 1 to 3, cho
 an endpoint (proposal 9, choice 3096), a description of the API as the last slice (proposal 15, choices 3102 and
 3103), and what a query and a link may leave out (proposals 7 and 14, choice 3155). It sets out how a request finds
 its endpoint, what an endpoint asks for and gives, and the links made from a route, inside [the
-framework](http-framework.md) of part 6; middleware ready to use is part 8. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 16 to 22 on 16 December 2026 and changed 13 to 15 (choices 3587, 3592, 3594, 3596 and 3598 to 3603, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The first slice decided proposals 4 to 6 and how a route is added until the second (choices 3726 to 3729, [the record](../../decisions/2026-12-18.md#templates-and-the-tree)). The groups of the third slice decided proposals 12, 18, 19 and 22 (choices 3764 to 3767, [the record](../../decisions/2026-12-19.md#groups-of-routes)).*
+framework](http-framework.md) of part 6; middleware ready to use is part 8. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 16 to 22 on 16 December 2026 and changed 13 to 15 (choices 3587, 3592, 3594, 3596 and 3598 to 3603, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The first slice decided proposals 4 to 6 and how a route is added until the second (choices 3726 to 3729, [the record](../../decisions/2026-12-18.md#templates-and-the-tree)). The groups of the third slice decided proposals 12, 18, 19 and 22 (choices 3764 to 3767, [the record](../../decisions/2026-12-19.md#groups-of-routes)). The description of the API, the last slice, was put off as it began (choice 3798, [the record](../../decisions/2026-12-19.md#the-description-of-the-api-put-off)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [Templates](#templates) · [Finding the endpoint](#finding-the-endpoint) ·
@@ -572,12 +572,9 @@ function in an endpoint and give it to `add`.
     operation and of a schema, run in the order given, as .NET 9's. The checks of
     [`IValidatable`](http-framework.md#errors) are code, so they are not in the schema; a check written as a word
     on a field ([deferred by choice 3084](../../decisions/2026-12-07.md#two-words-on-a-field-again)) would be.
-    *Choices 3794 to 3797, as the slice began ([the
-    record](../../decisions/2026-12-19.md#a-description-of-the-api)):* an answer describes itself through a
-    function of the type that `IAnswer` declares, `A.describe(ref to)`, which an interface may now declare (built
-    the same day); a transformer changes a model of types, as ASP.NET Core's `Microsoft.OpenApi`; an operation
-    says its answer and `default`, a problem of `application/problem+json`; and `sg build app.sg --openapi docs/`
-    writes the documents when the program is built.
+    *Put off on 19 December 2026, as the slice began (choice 3798, [the record](../../decisions/2026-12-19.md#the-description-of-the-api-put-off)):
+    the choices asked then, 3794 to 3797, are in the record and are looked at again when it is taken up; the
+    function of the type in an interface built for it was taken back.*
 
 ## Not taken
 
@@ -605,7 +602,8 @@ function in an endpoint and give it to `add`.
 - **A description of a type** (proposal 15, choices 3102 and 3103): `describe`, a member the compiler makes from
   the fields beside `encode` and `decode`, written into a describer that a format of schemas implements (OpenAPI,
   JSON Schema), for every type that names `IEncodable` or `IDecodable`, and left out of a program that never calls
-  it; [`fields.md`, proposal 14](fields.md#a-description-of-a-type) sets it out. For the last slice.
+  it; [`fields.md`, proposal 14](fields.md#a-description-of-a-type) sets it out. For the last slice, put off with it
+  (choice 3798).
 - **The name of a function in its record, and two records told apart** (proposals 14 and 20), which
   [part 3](async-function-values.md#routing-with-it) gives. *Built on 19 December 2026 as `handler.name()` of an
   async function value, two told apart by their names ([choice
@@ -655,7 +653,7 @@ function in an endpoint and give it to `add`.
 5. **Versions of an API.** *Built on 19 December 2026: its routes, readers and problems (choices 3787 and 3788),
    then what an answer says and the policies (choices 3789 to 3793).*
 6. **A description of the API,** with the description of a type, the doc comments, a document for each version and
-   the transformers, the last slice of the part.
+   the transformers, the last slice of the part. *Put off on 19 December 2026 (choice 3798).*
 
 Each slice is tested interpreted and compiled, under the sanitizers; the reading of a path, a route and a query is
 fuzzed, and so is the making of a tree from templates; each is measured before and after, the two taken in turns.

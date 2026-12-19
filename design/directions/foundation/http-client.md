@@ -238,7 +238,7 @@ open: a bound on connections and on their life, a time on every call, and trying
   of the state.
 - **A store of cookies by default:** a handler of its own, for a program that is a browser of some site.
 - **HTTP/1.1 pipelining:** HTTP/2 does what it meant to do.
-- **Clients made from a description of an API (OpenAPI):** after the description of [part 7](http-routing.md).
+- **Clients made from a description of an API (OpenAPI):** after the description of [part 7](http-routing.md), which is put off (choice 3798).
 - **HTTP/3.**
 
 ## What the language gains

@@ -268,31 +268,6 @@ fn offered_in(file: &str, text: &str, places: &[(&str, &str)]) {
     std::fs::remove_file(&path).unwrap();
 }
 
-/// What is offered after a type parameter and after a value of it, where its `where` asks for an
-/// interface that declares a function of the type (choice 3794): the function after the type,
-/// called on it, and the methods after a value, never the one in the place of the other.
-#[test]
-fn a_function_of_the_type_is_offered_after_the_type() {
-    sg::fetch::fetch_nothing();
-    let text = "interface IKind {\n    double area(read this)\n    string kind()\n}\n\nstring name<T>(read T shape) where T : IKind {\n    return T.kind() + $\"{shape.area()}\"\n}\n\nvoid main() {\n}\n";
-    let path = std::env::temp_dir().join(format!("sg-complete-function-{}.sg", std::process::id()));
-    std::fs::write(&path, text).unwrap();
-    let labels = |before: &str, name: &str| -> Vec<String> {
-        let at = text.find(before).unwrap_or_else(|| panic!("`{before}` is in the program")) + before.len();
-        assert!(text[at..].starts_with(name), "`{name}` follows `{before}`");
-        let written = format!("{}{}", &text[..at], &text[at + name.len()..]);
-        let found = sg::complete::offered(&path, false, HashMap::from([(path.clone(), written)]), &path, &path, at, &[]);
-        found.map_or(Vec::new(), |(_, items)| items.into_iter().map(|item| item.label).collect())
-    };
-    let of_type = labels("return T.", "kind");
-    assert!(of_type.iter().any(|label| label == "kind"), "`kind` after `T.`: {of_type:?}");
-    assert!(!of_type.iter().any(|label| label == "area"), "no method after `T.`: {of_type:?}");
-    let of_value = labels("{shape.", "area");
-    assert!(of_value.iter().any(|label| label == "area"), "`area` after a value: {of_value:?}");
-    assert!(!of_value.iter().any(|label| label == "kind"), "no function of the type after a value: {of_value:?}");
-    std::fs::remove_file(&path).unwrap();
-}
-
 /// What is offered after the box of a value of a type parameter (choice 3230): `equals`,
 /// `compare`, `clone` and `encode` where the `where` of `T` asks for the interface that has
 /// them, as after a `T` itself, and none of them where it does not, since the checker refuses

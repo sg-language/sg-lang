@@ -459,7 +459,8 @@ Not taken, each with its reason:
 
 *Decided on 8 December 2026, before the part started (choices
 [3102 and 3103](../../decisions/2026-12-08.md#a-description-of-a-type-for-openapi)), for the description of an
-API that [routing](http-routing.md#a-description-of-the-api) makes.*
+API that [routing](http-routing.md#a-description-of-the-api) makes. Put off with it on 19 December 2026 (choice
+[3798](../../decisions/2026-12-19.md#the-description-of-the-api-put-off)).*
 
 14. **`describe` says what a type holds, without a value:**
 
@@ -533,7 +534,8 @@ API that [routing](http-routing.md#a-description-of-the-api) makes.*
   3144](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)); a field with `skip` is not
   in that text either (proposal 10).
 - **A description of an API** ([`http-routing.md`](http-routing.md#a-description-of-the-api)): the types an
-  endpoint reads and gives, written into the schemas of an OpenAPI document by `describe` (proposal 14).
+  endpoint reads and gives, written into the schemas of an OpenAPI document by `describe` (proposal 14); put off
+  (choice 3798).
 - **Messages in the language of the reader** ([`localization.md`](localization.md)): the standard
   messages of reading, translated from a catalog.
 - **The command line** could read into a struct too, as clap's derive does; it is not in the order of parts,
@@ -587,7 +589,8 @@ names of the table, in every version.
   `ILendingDecoder<from source>`, and a type parameter only lent with `ref` that may be such a type (choices 3214 and
   3222).
 - `describe`, a third member made from the fields for every type that names one of the two interfaces, which
-  describes the type without a value (proposal 14, choices 3102 and 3103).
+  describes the type without a value (proposal 14, choices 3102 and 3103); put off with the description of the API
+  (choice 3798).
 - A decimal, a uuid and a moment as kinds of the model, which the members the compiler writes give to a format
   (proposal 15).
 
@@ -629,7 +632,8 @@ names of the table, in every version.
    3303](../../decisions/2026-12-11.md#a-value-of-json-read-in-place)):* `JsonInPlace`, which `Json.inPlace(ref
    bytes)` gives, lends a text where it lies and writes one with escapes over its own bytes.
 5. **A description of a type,** `describe` and `IDescriber`, with the last slice of
-   [routing](http-routing.md#the-slices), which writes it into OpenAPI.
+   [routing](http-routing.md#the-slices), which writes it into OpenAPI. *Put off with it on 19 December 2026 (choice
+   3798).*
 
 Each slice is tested interpreted and compiled, under the sanitizers, with the cases a hostile input makes
 (proposal 11); then JSON is built on it, the fourth part.
