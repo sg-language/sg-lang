@@ -1,7 +1,7 @@
 // The links in front of `std.http`'s `HttpApp` fuzzed compiled (part 8, choices 3807 to 3817): the
 // log of requests around them, the forwarded headers, the hosts and the path base, and once the
-// endpoint is found HSTS, HTTPS, the headers of security and the networks, the probes of health and
-// `useDefaults`, through a stream in memory that
+// endpoint is found HSTS, HTTPS, the headers of security and the networks, and the probes of health,
+// through a stream in memory that
 // `serveConnectionAsync` serves as a listener with `proxyProtocol`, whose header names the address the
 // connection comes from, a proxy or not. The input after its first two bytes is that header and the
 // requests after it, with whatever forwarded headers they carry, until the input ends. A connection
@@ -26,7 +26,9 @@
 //   bit 1      the link of HTTPS, to the port 8443
 //   bit 2      the link of networks, refusing `198.51.100.0/24`
 //   bit 3      the log of requests with every option, routes of values and the probes of health
-//   bit 4      `useDefaults`, its links where the others leave them room
+//   bits 4-7   nothing: `serveConnectionAsync` takes none of the steps of the start of
+//              `HttpApp.runAsync`, which add the links of `useDefaults` and open the folders of
+//              `files`; they come with the library of tests (choice 3822)
 
 extern {
     void sgFuzzInput(raw byte target)
@@ -314,14 +316,11 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
     var redirects = (after & 2) != 0
     var networks = (after & 4) != 0
     var logged = (after & 8) != 0
-    if logged || (after & 16) != 0 {
+    if logged {
         _ = await Log.toFileAsync("/dev/null")
     }
     if logged {
         app.useHttpLogging(HttpLogging { values = List<string> { "id", "path" }, path = true, headers = List<string> { "user-agent", "x-note" }, client = true })
-    }
-    if (after & 16) != 0 {
-        app.useDefaults()
     }
     if secured {
         app.useHsts()

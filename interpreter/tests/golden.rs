@@ -584,9 +584,39 @@ fn exit_line(code: Option<i32>) -> String {
 /// where it keeps numbers, truths and characters as their bytes (choice 2662).
 static CELLS_ALONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The programs running now, by the name of their file, and the signal that one has ended. A
+/// program interpreted inside this process and the same program compiled run in the one folder
+/// the tests run in, at the same time when `golden` and `compiled` reach it together: a program
+/// that names a file of its own there, a socket or a log, would find the other run's (choice
+/// 3821). So the runs of one program take turns, and those of different programs do not wait.
+static RUNNING: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+static RUN_ENDED: std::sync::Condvar = std::sync::Condvar::new();
+
+/// A program's turn to run, held until it is dropped.
+struct Turn(String);
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let mut running = RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        running.retain(|name| *name != self.0);
+        RUN_ENDED.notify_all();
+    }
+}
+
+/// Waits until no other run of the program `name` is running, and gives its turn.
+fn turn_of(name: &str) -> Turn {
+    let mut running = RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    while running.iter().any(|other| other == name) {
+        running = RUN_ENDED.wait(running).unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+    running.push(name.to_string());
+    Turn(name.to_string())
+}
+
 fn run_file(path: &Path) -> String {
     let src = std::fs::read_to_string(path).unwrap();
     let name = path.file_name().unwrap().to_string_lossy();
+    let _turn = turn_of(&name);
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let given = given(path, &root.join("target").join("io").join("interpreted"));
     // A signal reaches the whole process, and one no listener is left for ends it: a program
@@ -1433,6 +1463,7 @@ fn compiled() {
         }
         // Each run starts with an empty folder, so a file one run made is not there for the next.
         let run_given = |binary: &Path| {
+            let _turn = turn_of(&name);
             let _ = std::fs::remove_dir_all(&given.dir);
             std::fs::create_dir_all(&given.dir).unwrap();
             // Leaks are looked at on their own below (an address sanitizer that looks for them,
@@ -2237,7 +2268,9 @@ fn compiled_tests() {
             // compiler left the pointer (a value moved into a call that always panics is in no
             // frame), and its report would be added under the `FAIL` line. The look at the end
             // of a run is off here, as in `compiled`; the tests that pass are looked at below.
+            let turn = turn_of(&name);
             let run = output_within(std::process::Command::new(binary).env("ASAN_OPTIONS", "detect_leaks=0"), &name);
+            drop(turn);
             let actual = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
             let actual = with_slashes(&actual);
             let actual = under_tests(&if within.is_empty() { actual } else { actual.replace(within.as_str(), "").replace(&within.replace('\\', "/"), "") });

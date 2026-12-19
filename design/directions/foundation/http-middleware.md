@@ -419,7 +419,9 @@ take up before the preview. That a link allocates nothing on a request it does n
    log of requests, health. *The places and their check, the forwarded headers, the host, the path base, the
    networks, HTTPS and HSTS, the headers of security, the log of requests, health and `useDefaults` built on 19
    December 2026: the slice is done.*
-2. **Files.** *Built on 20 December 2026: the slice is done, `sendfile` with the measurements (choice 3818).*
+2. **Files.** *Built on 20 December 2026: the slice is done, `sendfile` with the measurements (choice 3818); the
+   fuzzers take the folders of `files` with the library of tests, as they serve a connection without the start of
+   a run that opens them (choice 3822).*
 3. **Cross-origin:** CORS, and the protection against requests from other sites.
 4. **Limits:** limits on rate, timeouts, compressed bodies.
 5. **Caching and compression:** the cache of answers, conditional requests, compression of answers.
