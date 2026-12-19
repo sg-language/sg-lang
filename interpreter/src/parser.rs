@@ -2410,10 +2410,8 @@ impl<'a> Parser<'a> {
         }
         let ty = self.type_expr()?;
         let (member, span) = self.member_name("a method name")?;
-        if *self.peek() == Tok::Lt {
-            return Err(Diag::error(self.span(), "a method of an interface has no type parameters of its own").note("a call through an interface goes to one method, and a method with type parameters is one for each list of types"));
-        }
-        if *self.peek() != Tok::LParen {
+        let generic_at = (*self.peek() == Tok::Lt).then(|| self.span());
+        if *self.peek() != Tok::LParen && generic_at.is_none() {
             let written = &self.src[ty.span.start..ty.span.end];
             return Err(Diag::error(span, format!("an interface has no fields, and `{member}` is written as one")).note(holds).hint(format!("a method that gives the value: `{written} {member}(read this)`")));
         }
@@ -2423,15 +2421,11 @@ impl<'a> Parser<'a> {
         self.signature = outer;
         let mut method = method?;
         method.is_async = is_async;
-        if method.this.is_none() {
-            let written = &self.src[method.ret.span.start..self.prev_end()];
-            let with_this = match method.params.is_empty() {
-                true => written.replacen('(', "(read this", 1),
-                false => written.replacen('(', "(read this, ", 1),
-            };
-            return Err(Diag::error(span, format!("`{}` takes no `this`, and an interface holds only methods", method.name))
-                .note("a function of a type, as `create`, is called on a type that is known, so it is not asked for through an interface")
-                .hint(format!("`{with_this}`, or `ref this`, or `this`")));
+        // A function of the type (choice 3794), with no `this`, is asked of a type parameter and
+        // called on the type in its place, `A.describe(ref to)`, so it may have type parameters
+        // of its own; a method is called through the table of a value, which holds one function.
+        if let (Some(at), Some(_)) = (generic_at, method.this) {
+            return Err(Diag::error(at, "a method of an interface has no type parameters of its own").note("a call through an interface goes to one method, and a method with type parameters is one for each list of types"));
         }
         if let Some(written) = &method.this_ty {
             return Err(Diag::error(written.span, "`this` of a method of an interface is written without a type").note("the type is the one that names the interface").hint("`read this`, `ref this` or `this`"));

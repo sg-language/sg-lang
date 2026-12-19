@@ -1,0 +1,9 @@
+error: `Circle` is `IKind`, so it needs a `kind` function
+  --> error_interface_function_missing.sg:6:17
+ 6 | struct Circle : IKind {
+   |                 ^^^^^
+  `IKind` declares it here:
+  --> error_interface_function_missing.sg:3:12
+ 3 |     string kind()
+   |            ^^^^
+  hint: `string kind() { ... }`

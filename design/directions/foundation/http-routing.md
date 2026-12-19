@@ -572,6 +572,12 @@ function in an endpoint and give it to `add`.
     operation and of a schema, run in the order given, as .NET 9's. The checks of
     [`IValidatable`](http-framework.md#errors) are code, so they are not in the schema; a check written as a word
     on a field ([deferred by choice 3084](../../decisions/2026-12-07.md#two-words-on-a-field-again)) would be.
+    *Choices 3794 to 3797, as the slice began ([the
+    record](../../decisions/2026-12-19.md#a-description-of-the-api)):* an answer describes itself through a
+    function of the type that `IAnswer` declares, `A.describe(ref to)`, which an interface may now declare (built
+    the same day); a transformer changes a model of types, as ASP.NET Core's `Microsoft.OpenApi`; an operation
+    says its answer and `default`, a problem of `application/problem+json`; and `sg build app.sg --openapi docs/`
+    writes the documents when the program is built.
 
 ## Not taken
 

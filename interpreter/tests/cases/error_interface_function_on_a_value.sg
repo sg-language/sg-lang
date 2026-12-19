@@ -1,0 +1,11 @@
+// A function of the type is called on the type, not on a value of it (choice 3794).
+interface IKind {
+    string kind()
+}
+
+string name<T>(read T shape) where T : IKind {
+    return shape.kind()
+}
+
+void main() {
+}

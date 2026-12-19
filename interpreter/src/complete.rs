@@ -218,11 +218,12 @@ impl Offer<'_> {
     }
 
     /// The methods of the interfaces of the program a type parameter is asked for, with those of
-    /// the interfaces they are over.
-    fn asked_for(&mut self, bounds: &crate::types::Bounds) {
+    /// the interfaces they are over; or, after the type parameter itself, their functions of the
+    /// type (choice 3794).
+    fn asked_for(&mut self, own: &[String], functions: bool) {
         let index = self.index;
         let mut interfaces: Vec<usize> = Vec::new();
-        for asked in bounds.own().iter().filter_map(|full| index.globals.get(full)) {
+        for asked in own.iter().filter_map(|full| index.globals.get(full)) {
             for id in std::iter::once(asked).chain(index.own_interfaces.get(asked).into_iter().flatten()) {
                 if !interfaces.contains(id) {
                     interfaces.push(*id);
@@ -230,7 +231,7 @@ impl Offer<'_> {
             }
         }
         for (id, symbol) in index.symbols.iter().enumerate() {
-            if symbol.kind == SymbolKind::Method && symbol.container.is_some_and(|owner| interfaces.contains(&owner)) {
+            if symbol.kind == SymbolKind::Method && symbol.is_static == functions && symbol.container.is_some_and(|owner| interfaces.contains(&owner)) {
                 self.symbol(id, "0");
             }
         }
@@ -286,7 +287,7 @@ impl Offer<'_> {
             }
             // And the methods of the interfaces of the program it is asked for, with those of
             // the interfaces they are over (choice 2909).
-            self.asked_for(bounds);
+            self.asked_for(bounds.own(), false);
         } else if let Some(full) = ty.interface().or(match ty {
             Ty::Interface(full) => Some(full.as_str()),
             _ => None,
@@ -350,12 +351,16 @@ impl Offer<'_> {
     }
 
     /// What is written after a dot behind a type parameter: the functions of the type that its
-    /// `where` asks for, `decode` of an `IDecodable` one (choice 3212).
+    /// `where` asks for, `decode` of an `IDecodable` one (choice 3212) and those the interfaces of
+    /// the program's own it names declare (choice 3794).
     fn of_param(&mut self, id: usize) {
         for &name in &self.index.symbols[id].made {
             if let Some((signatures, told)) = crate::lsp::language_member(&format!("type parameter.{name}")) {
                 self.push(Item { label: name.to_string(), kind: METHOD, detail: signatures, doc: told, sort: format!("1{name}") });
             }
+        }
+        if let Some(own) = self.index.param_bounds.get(&id).cloned() {
+            self.asked_for(&own, true);
         }
     }
 

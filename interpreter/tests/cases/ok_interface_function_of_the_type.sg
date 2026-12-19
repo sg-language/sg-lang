@@ -1,0 +1,142 @@
+// A function of the type that an interface declares (choice 3794), with no `this`, is asked of a
+// type parameter and called on the type in its place: on a struct, a generic struct, a union; with
+// type parameters of its own, named as the type likes; async; with a default value; giving `Self`;
+// through a generic function that calls another, and in a method of a generic struct.
+interface ITell {
+    void tell(ref this, read string text)
+}
+
+struct Lines : ITell {
+    int count
+
+    public void tell(ref this, read string text) {
+        this.count += 1
+        print($"{this.count}: {text}")
+    }
+}
+
+interface IKind {
+    double area(read this)
+    string kind(int times = 1)
+    Self unit()
+    void describe<D>(ref D to) where D : ITell
+    async int waited()
+}
+
+struct Square : IKind {
+    double side
+
+    public double area(read this) {
+        return this.side * this.side
+    }
+
+    public string kind(int times = 1) {
+        return "square".repeat(times)
+    }
+
+    public Square unit() {
+        return Square { side = 1.0 }
+    }
+
+    public void describe<T>(ref T to) where T : ITell {
+        to.tell("a square, of one side")
+    }
+
+    public async int waited() {
+        await Task.delay(1)
+        return 4
+    }
+}
+
+struct Pair<A, B> : IKind {
+    A first
+    B second
+
+    public double area(read this) {
+        return 0.0
+    }
+
+    public string kind(int times = 1) {
+        return $"pair x{times}".toString()
+    }
+
+    public Pair<A, B> unit() {
+        return notImplemented()
+    }
+
+    public void describe<D>(ref D to) where D : ITell {
+        to.tell("a pair")
+        to.tell("of two values")
+    }
+
+    public async int waited() {
+        return 2
+    }
+}
+
+union Pet : IKind {
+    Cat
+    Dog(string name)
+
+    public double area(read this) {
+        return 0.5
+    }
+
+    public string kind(int times = 1) {
+        return "pet".repeat(times)
+    }
+
+    public Pet unit() {
+        return Pet.Cat
+    }
+
+    public void describe<D>(ref D to) where D : ITell {
+        to.tell("a cat or a dog")
+    }
+
+    public async int waited() {
+        return 7
+    }
+}
+
+struct Shelf<T> where T : IKind {
+    List<T> items
+
+    public string label(read this) {
+        return $"{T.kind()} ({this.items.length()})".toString()
+    }
+}
+
+string inner<T>() where T : IKind {
+    return T.kind(2)
+}
+
+string outer<T>() where T : IKind {
+    return inner<T>()
+}
+
+void show<S>(read S shape) where S : IKind {
+    var lines = Lines { count = 0 }
+    S.describe(ref lines)
+    print($"{S.kind()}, {shape.area()}, {S.unit().area()}")
+}
+
+async int both<T>() where T : IKind {
+    return await T.waited()
+}
+
+async void mainAsync() {
+    print(await both<Square>())
+    print(await both<Pet>())
+    print(await both<Pair<int, string>>())
+}
+
+void main() {
+    show(Square { side = 2.0 })
+    show(Pet.Dog("Rex"))
+    print(outer<Square>())
+    print(outer<Pair<int, string>>())
+    var shelf = Shelf<Pet> { items = List<Pet> { Pet.Cat, Pet.Dog("Rex") } }
+    print(shelf.label())
+    mainAsync().wait()
+}

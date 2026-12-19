@@ -1,0 +1,10 @@
+error: this is not the `describe` that `IKind` asks for
+  it has 2 type parameters, and the one `IKind` declares has 1 type parameter
+  --> error_interface_function_type_parameters.sg:13:10
+ 13 |     void describe<D, E>(ref D to) where D : ITell {
+    |          ^^^^^^^^
+  `IKind` declares it here:
+  --> error_interface_function_type_parameters.sg:7:10
+ 7 |     void describe<D>(ref D to) where D : ITell
+   |          ^^^^^^^^
+  hint: `void describe<D>(ref D to) where D : ITell`
