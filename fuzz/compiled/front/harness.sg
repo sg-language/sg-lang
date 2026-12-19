@@ -1,0 +1,255 @@
+// The links in front of `std.http`'s `HttpApp` fuzzed compiled (part 8, choices 3807 to 3810): the
+// forwarded headers, the hosts and the path base, through a stream in memory that
+// `serveConnectionAsync` serves as a listener with `proxyProtocol`, whose header names the address the
+// connection comes from, a proxy or not. The input after its first byte is that header and the
+// requests after it, with whatever forwarded headers they carry, until the input ends. A connection
+// ends answered or closed, never with a panic, and what an endpoint sees holds: the scheme is `http`
+// or `https`; a proxy is one of the proxies named, and the client it named reads back as itself; a
+// host taken is one the link of hosts names, or none, and of the bytes RFC 3986 gives a host; the
+// path base is empty or segments of a path, and the path starts with `/`. The first byte chooses how:
+//   bit 0      the link of hosts
+//   bits 1-2   the most a read of the stream gives: all there is room for, 1, 7 or 64 bytes
+//   bit 3      HTTP/1.1 alone, or HTTP/2 beside it, told apart by the first bytes after the header
+//   bit 4      `X-Forwarded-Host` taken
+//   bit 5      `X-Forwarded-Prefix` taken, or with bit 6 nothing more
+//   bit 6      RFC 7239's `Forwarded` read in place of `X-Forwarded-*`
+//   bit 7      a limit of 3 proxies, else 1
+
+extern {
+    void sgFuzzInput(raw byte target)
+}
+
+// The client's side of the connection: the input, a read giving `step` bytes at most, and an end
+// when it ends; writes are counted, and fail once they would pass `failAfter` bytes (-1: never).
+struct Given : IStream {
+    List<byte> input
+    nint at
+    nint step
+    nint written
+    nint failAfter
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        nint count = buffer.length().min(this.step).min(this.input.length() - this.at)
+        buffer[0..count].copyFrom(this.input[this.at..this.at + count])
+        this.at += count
+        return Ok(count)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        return this.wrote(bytes.length())
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return this.wrote(bytes.length())
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        nint count = 0
+        for piece in pieces {
+            count += piece.length()
+        }
+        return this.wrote(count)
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        return this.writePieces(pieces)
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+
+    Result<void, IoError> wrote(ref this, nint count) {
+        if this.failAfter >= 0 && this.written + count > this.failAfter {
+            return Error(IoError.ConnectionReset)
+        }
+        this.written += count
+        return Ok()
+    }
+}
+
+// What every request ends in: it looks at what the links in front left, and answers.
+struct Look : IEndpoint {
+    bool hosts
+
+    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+        var scheme = ctx.request.scheme()
+        if scheme != "http" && scheme != "https" {
+            panic($"the scheme {scheme}")
+        }
+        var proxy = ctx.connection.proxy()
+        if proxy is not null {
+            if !proxied(proxy) {
+                panic($"{proxy} is no proxy")
+            }
+            var remote = ctx.connection.remote()
+            if remote is null {
+                panic("a proxy with no client")
+            }
+            sameWhenRead(remote)
+        }
+        var host = ctx.request.host()
+        if !host.isEmpty() && !hostReads(host) {
+            panic($"the host `{host}` does not read")
+        }
+        if this.hosts && !hostTaken(host) {
+            panic($"the host `{host}` was taken")
+        }
+        var base = ctx.request.pathBase()
+        if !base.isEmpty() && (!base.startsWith("/") || base.endsWith("/") || base.contains("//")) {
+            panic($"the base `{base}`")
+        }
+        var path = ctx.request.path()
+        if !path.isEmpty() && !path.startsWith("/") {
+            panic($"the path `{path}`")
+        }
+        try await ctx.response.respondAsync(200, "text/plain", "seen".asBytes())
+        return Ok()
+    }
+}
+
+// Whether `address` is in `10.0.0.0/8` or `2001:db8::/32`, as the harness reads them apart from
+// `IpNetwork`.
+bool proxied(SocketAddress address) {
+    var bytes = address.hostBytes()
+    if !address.isV6() {
+        return bytes[0] == 10
+    }
+    if bytes[0..10].all(b => b == 0) && bytes[10] == 0xff && bytes[11] == 0xff {
+        return bytes[12] == 10
+    }
+    return bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0x0d && bytes[3] == 0xb8
+}
+
+// An address the link gave reads back as itself.
+void sameWhenRead(SocketAddress address) {
+    var text = $"{address}".toString()
+    match SocketAddress.parse(text) {
+        Ok(again) => {
+            if again != address {
+                panic($"{text} reads back as {again}")
+            }
+        }
+        Error(_) => panic($"{text} does not read")
+    }
+}
+
+// Whether a host is of the bytes RFC 3986 gives a host and its port: letters, digits, `-._~`,
+// `!$&'()*+,;=`, `%`, and `:`, `[` and `]` of an address of v6 and a port. The request's own host is
+// read as the server reads it; one a proxy named is held to less by this, more by the link.
+bool hostReads(read string host) {
+    for c in host.asBytes() {
+        var good = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+        if !good && "-._~!$&'()*+,;=%:[]".indexOf(c) is null {
+            return false
+        }
+    }
+    return true
+}
+
+// Whether the link of hosts takes `host`: none, `shop.example`, a name under it or `10.0.0.2`, its
+// port left out and its letters in any case.
+bool hostTaken(read string host) {
+    var name = host.toLower()
+    if name.startsWith("[") {
+        return false
+    }
+    var colon = name.indexOf(':') ?? name.length()
+    var bare = name[..colon]
+    return bare.isEmpty() || bare == "shop.example" || bare == "10.0.0.2" || (bare.endsWith(".shop.example") && bare.length() > ".shop.example".length())
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var input = unhex(host.args[1].asBytes())
+    var how = input[0]
+    var step = Steps[(nint)((how >> 1) & 3)]
+    if step == 0 {
+        step = input.length()
+    }
+    var standard = (how & 64) != 0
+    var app = HttpApp(host, new shared Shop {})
+    app.useForwardedHeaders(ForwardedHeaders { proxies = List<string> { "10.0.0.0/8", "2001:db8::/32" }, limit = (how & 128) != 0 ? 3 : 1, host = (how & 16) != 0, prefix = !standard && (how & 32) != 0, standard = standard })
+    var hosts = (how & 1) != 0
+    if hosts {
+        app.useHostFiltering(HostFiltering { hosts = List<string> { "shop.example", "*.shop.example", "10.0.0.2" } })
+    }
+    app.usePathBase("/shop")
+    app.fallback(new Look { hosts = hosts })
+    var options = ListenOptions { proxyProtocol = true }
+    if (how & 8) != 0 {
+        options.protocols = HttpProtocols.Http1 | HttpProtocols.Http2
+    }
+    var server = HttpServer(app, HttpServerOptions { connection = HttpOptions { headTimeout = 2000, idleTimeout = 2000 }, stopOnSignals = false })
+    await server.serveConnectionAsync(Given { input = input, at = 1, step = step, written = 0, failAfter = -1 }, options)
+    return Error(AppError.Text("served"))
+}
+
+struct Shop {}
+
+const nint[4] Steps = { 0, 1, 7, 64 }
+
+// The bytes of a text of hex digits.
+List<byte> unhex(read byte[] text) {
+    var bytes = List<byte>()
+    var at = 0
+    while at + 1 < text.length() {
+        bytes.add((byte)(digit(text[at]) * 16 + digit(text[at + 1])))
+        at += 2
+    }
+    return bytes
+}
+
+int digit(byte c) {
+    if c >= '0' && c <= '9' {
+        return c - '0'
+    }
+    if c >= 'a' && c <= 'f' {
+        return c - 'a' + 10
+    }
+    return 0
+}
+
+export int sgFuzz(nint length) {
+    if length == 0 {
+        return 0
+    }
+    var bytes = List<byte>.repeat(0, length)
+    unsafe sgFuzzInput(bytes.pointer())
+    var word = List<byte>()
+    var digits = "0123456789abcdef".asBytes()
+    for b in bytes {
+        word.add(digits[(nint)(b >> 4)])
+        word.add(digits[(nint)(b & 15)])
+    }
+    var args = List<string> { "--", (string.fromUtf8(word[..]) ?? panic("hex")).clone() }
+    run(args).wait()
+    return 0
+}
+
+async void run(List<string> args) {
+    _ = await HttpApp.runAsync(start, "FUZZ", args)
+}

@@ -270,12 +270,12 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 
 | ASP.NET Core | SG | Where |
 |---|---|---|
-| `UseForwardedHeaders`, `KnownProxies`, `ForwardLimit` | **Takes,** only from the proxies named, one hop by default | Part 8, proposal 3 |
+| `UseForwardedHeaders`, `KnownProxies`, `ForwardLimit` | **Takes,** only from the proxies named, one hop by default; `X-Forwarded-For` and `-Proto` alone unless the program names the host, the prefix or RFC 7239's `Forwarded` (choice 3810). *Built* | Part 8, proposal 3 |
 | The PROXY protocol | **Takes** (Kestrel has none of its own) | Part 5, slice 4 |
-| `UseHostFiltering` | **Takes,** and networks taken or refused | Part 8, proposal 4 |
+| `UseHostFiltering` | **Takes,** and networks taken or refused. *The host built* | Part 8, proposal 4 |
 | `UseHttpsRedirection`, `UseHsts` | **Takes:** 308, a year, never on `localhost` | Part 8, proposal 5 |
 | Headers of security | **Takes** (ASP.NET Core sets none) | Part 8, proposal 6 |
-| `UsePathBase` | **Takes:** `pathBase` | Part 6, proposal 6 |
+| `UsePathBase` | **Takes:** `app.usePathBase("/shop")`, `ctx.request.pathBase()` (choice 3808). *Built* | Part 8, proposal 1 |
 | URL rewriting | **Leaves:** a link before routing, in code | Part 8, "Not taken" |
 
 ## Limits

@@ -12,7 +12,7 @@ the order checked at the start (proposal 1, choice 3106), authorization open unt
 route in the log of requests, not its path (proposal 20, choice 3145). It sets out the links of the pipeline that
 `std` gives, written on the contracts of [the framework](http-framework.md) (part 6) and of
 [routing](http-routing.md) (part 7). The answers of errors are part 6's own; TLS is part 12, compression beyond gzip
-and deflate part 16, the log's format part 17. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 22 to 25 on 16 December 2026 and changed the places of proposal 1 (choices 3586 and 3588 to 3592, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)).*
+and deflate part 16, the log's format part 17. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 22 to 25 on 16 December 2026 and changed the places of proposal 1 (choices 3586 and 3588 to 3592, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The links in front were built on 19 December 2026 ([choices 3807 to 3810](../../decisions/2026-12-19.md#the-links-in-front)): each link of `std` added by a method of its own (3807), the path base in the first slice (3808), no port for HTTPS an error at the start (3809), and the forwarded headers a proxy writes taken alone (3810).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The order](#the-order) · [In front](#in-front) · [Files](#files) ·
@@ -40,7 +40,9 @@ program starts, so that authorization never runs before authentication.
 
 - The pipeline of part 6 and the router of part 7 are built: `IMiddleware` and `Next`, the links before routing
   and after it, the filter of an answer, `ctx.endpoint` with what its `Route` says, groups of a prefix, a host and
-  a listener. No link of `std` is built; a program writes each by hand.
+  a listener. The links in front are built (19 December 2026): `useForwardedHeaders`, `useHostFiltering` and
+  `usePathBase`, each in its place, the order checked at the start, and `IpNetwork` in `std.net`; the rest of the
+  first slice and the slices after it are not, and a program writes those links by hand.
 - `std` has what the links are made of: `Gzip`, `Deflate` and `Zlib` that read with a limit on what comes out
   ([compression](../../../website/docs/library/compression.md)), and the server's compression of answers
   (`HttpServerOptions.compressAnswers`); `Directory.openRoot`, a folder that no path from outside leads out of,
@@ -76,7 +78,8 @@ which needs no token.
    protection against other sites, authorization, sessions, limits on rate, timeouts, caching, compression, the
    program's links, and then the groups' links, the filters and the endpoint. *Choice 3586:* files are a route
    and have no place, sessions take theirs after authorization ([part 6, proposal
-   35](http-framework.md#the-pipeline)). `app.use(Authorization {})` before `app.use(Authentication {...})` is an error when the program
+   35](http-framework.md#the-pipeline)). *Choice 3807:* each link of `std` is added by a method of its own, as ASP.NET Core's `UseX`, which knows its place;
+   `app.use` cannot ask a value its type. `app.useAuthorization(...)` before `app.useAuthentication(...)` is an error when the program
    starts, which names the two links and writes the whole order of the links of `std`, so that the program is
    mended at once; the links are never put in order quietly, since a program then runs in an order it does not
    say. ASP.NET Core gives an order in its documentation and finds a wrong one at a request, or never. A link of
@@ -88,16 +91,21 @@ which needs no token.
 
 ## In front
 
-3. **Forwarded headers, from the proxies the program names only.** `X-Forwarded-For`, `X-Forwarded-Proto`,
-   `X-Forwarded-Host` and RFC 7239's `Forwarded` set the client's address, the scheme and the host of the request
-   ([part 6, proposal 6](http-framework.md#the-context-of-a-request)) when the connection comes from an address or
-   a network listed in `server.proxies`; from anyone else they are passed over, since a header that anyone sends
-   would let a client say it is anyone. One hop by default, the last, as ASP.NET Core's `ForwardLimit`; the values
-   sent are kept beside, for a log. It runs before the endpoint is found, so that the host and the scheme it sets
-   are those the routes see. A balancer of TCP uses the PROXY protocol of [part
-   5](http-server.md#middleware-of-a-connection) instead.
+3. **Forwarded headers, from the proxies the program names only.** *Built on 19 December 2026
+   (`app.useForwardedHeaders()`, [choice 3810](../../decisions/2026-12-19.md#the-links-in-front)).*
+   `X-Forwarded-For` and `X-Forwarded-Proto` set the client's address and the scheme of the request ([part 6,
+   proposal 6](http-framework.md#the-context-of-a-request)) when the connection comes from an address or a network
+   listed in `ForwardedHeaders.proxies` or the settings' `server.proxies`; from anyone else they are passed over,
+   since a header that anyone sends would let a client say it is anyone, and a link that names no proxy is an
+   error at the start. `X-Forwarded-Host` and `X-Forwarded-Prefix` are taken only when the program says its proxy
+   writes them, and RFC 7239's `Forwarded` only in place of `X-Forwarded-*`: a proxy writes over the headers it sets
+   and passes the others on as the client sent them. One hop by default, the last, as ASP.NET Core's
+   `ForwardLimit`; the proxy is kept beside, `ctx.connection.proxy()`, and the headers as they came. It runs before
+   the endpoint is found, so that the host and the scheme it sets are those the routes see. A balancer of TCP uses
+   the PROXY protocol of [part 5](http-server.md#middleware-of-a-connection) instead.
 
-4. **The host is one of the program's, and the client of a network it takes.** With `server.hosts` set
+4. **The host is one of the program's, and the client of a network it takes.** *The host built on 19 December
+   2026 (`app.useHostFiltering()`).* With `server.hosts` set
    (`shop.example`, `*.shop.example`), a request for another host is answered 400 before anything else runs, so
    that a name pointed at the server by someone else (DNS rebinding) reaches nothing; without it, every host is
    taken, and in production the log says so at the start. A list of networks taken or refused
@@ -106,7 +114,7 @@ which needs no token.
    own in its `Route`, over the server's. *Choice 3801:* one link, after the endpoint is found, so that a group's
    lists can be read; a request no route takes is looked at by the server's.
 
-5. **HTTPS, and HSTS,** in the first slice ([choice 3800](../../decisions/2026-12-19.md#the-middleware-gone-over)). A request over HTTP is sent to HTTPS with 308, its path and query kept, and an answer
+5. **HTTPS, and HSTS,** in the first slice ([choice 3800](../../decisions/2026-12-19.md#the-middleware-gone-over)). A request over HTTP is sent to HTTPS with 308, its path and query kept, at the port of `httpsPort`, else of the one listener of HTTPS, and with neither the program does not start ([choice 3809](../../decisions/2026-12-19.md#the-links-in-front)); an answer
    over HTTPS says `strict-transport-security: max-age=31536000`, a year, never on `localhost`; `includeSubDomains`
    and `preload` when the program asks, since they bind other names than the program's. The scheme is the
    connection's ([part 12](tls.md)), or a proxy's through the forwarded headers.
@@ -376,7 +384,9 @@ take up before the preview. That a link allocates nothing on a request it does n
 *Before the preview ([choices 3581 and 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice but the scheme of a client's certificate ([choice 3802](../../decisions/2026-12-19.md#the-middleware-gone-over)).*
 
 1. **The order and the front:** the places of the links and their check, `useDefaults`, forwarded headers, the
-   host and the networks, HTTPS and HSTS (choice 3800), the headers of security, the log of requests, health.
+   host and the networks, the path base (choice 3808), HTTPS and HSTS (choice 3800), the headers of security, the
+   log of requests, health. *The places and their check, the forwarded headers, the host and the path base built
+   on 19 December 2026; the rest next.*
 2. **Files.**
 3. **Cross-origin:** CORS, and the protection against requests from other sites.
 4. **Limits:** limits on rate, timeouts, compressed bodies.

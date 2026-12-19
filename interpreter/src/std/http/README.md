@@ -29,6 +29,12 @@ The types are seen from every file of a program, with no `require` line and no `
   server (choices 3705 to 3710): started once the listeners are bound, told to end after the server has
   stopped, in what the server left of `drainDelay` and `shutdownTimeout`; the host listens for the signals, and
   the server stops by the host's token.
+- `front.sg`: the links of `std` in front (part 8, choices 3807 to 3810), which `app.useForwardedHeaders()`,
+  `app.useHostFiltering()` and `app.usePathBase(base)` of `app.sg` add before routing, each in its place: the
+  client, scheme, host and prefix a proxy named, set in the request, the reading and the connection of
+  `server.sg`; the hosts a request may be for; the base taken off the front of the path by `takeBase` of
+  `server.sg`. `ForwardedHeaders` and `HostFiltering` are their options, and `HttpStdOrder` the order a link out
+  of its place is told.
 - `routing.sg`: the routes of `HttpApp` (choices 3726 to 3729): `Routes<S>`, `app.routes`, each a method, a template
   and what answers it, an `IHttpRouted` of `endpoints.sg`, made into a tree of segments as `add` adds them, with the ties and the templates that do not
   read kept for `runAsync` to name; a request's route found once, where the links of `useBeforeRouting` end, and

@@ -779,6 +779,14 @@ struct HttpRouteTable {
         if routed == HttpRoutedSlash {
             var block = read ctx.request.reading.block
             var target = httpRouteOtherSlash(block[ctx.request.pathStart..ctx.request.pathEnd])
+            // The part the links in front took off goes before it again (part 8).
+            var based = read ctx.request.based
+            if based is not null {
+                var whole = List<byte>()
+                httpLinkEscape(ref whole, based.asBytes(), true)
+                whole.addAll(target[..])
+                target = whole
+            }
             if ctx.request.queryStart > ctx.request.pathEnd {
                 target.add('?')
                 target.addAll(block[ctx.request.queryStart..ctx.request.queryEnd])
@@ -2214,11 +2222,14 @@ public struct Links {
     // The version of the API of the request, for the segment `{version}` of a link (proposal 21);
     // `null` outside a request of a route of versions.
     ApiVersion? version = null
+    // The request's `pathBase()`, which every link starts with (part 8); `null` for none.
+    string? base = null
 
     // The path of the route of `endpoint`, a function given to `get`, `delete` or `map` (choice
     // 3778), with `values`, the struct it would be given: `ctx.links.path(getOrder, OrderKey { id =
     // 7, lines = true })` is `/orders/7?lines=true` for the route `/orders/{id}`, and
-    // `/shop/orders/7?lines=true` in a group of the prefix `/shop`. A field the template names fills
+    // `/shop/orders/7?lines=true` in a group of the prefix `/shop`; in a request, the request's
+    // `pathBase()` before it, as the links in front took it off (part 8). A field the template names fills
     // its segment; the others go to the query in the order of the struct, each item of a list under
     // the name again, a `T?` that holds nothing left out and a field at its default written (choice
     // 3777). Each value is escaped where it goes: in a segment a byte that is not a letter, a digit
@@ -2250,6 +2261,10 @@ public struct Links {
             panic($"the struct of `{function}` holds {wrong}, which a link does not write".toString())
         }
         var out = List<byte>()
+        var base = read this.base
+        if base is not null {
+            httpLinkEscape(ref out, base.asBytes(), true)
+        }
         var used = List<bool>.repeat(false, writer.names.length())
         var template = to.template.asBytes()
         nint at = 0

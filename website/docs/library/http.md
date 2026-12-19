@@ -203,6 +203,9 @@ It prints, with the log's line on the standard error:
 | `void listenUnix(ref this, read string path, ListenOptions options = ListenOptions {})` | Listens at a path of the machine once the application runs |
 | `void use(ref this, IMiddleware* link)` | Adds a [link](#the-pipeline) after those added before it |
 | `void useBeforeRouting(ref this, IMiddleware* link)` | Adds a link that runs before the endpoint is found, before every link of `use`; `start` adds these first, and one added after a link of `use` ends the run before it serves |
+| `void useForwardedHeaders(ref this, ForwardedHeaders options = ForwardedHeaders {})` | Adds the link of [forwarded headers](#the-links-in-front), the first link of `std`, as ASP.NET Core's `UseForwardedHeaders` |
+| `void useHostFiltering(ref this, HostFiltering options = HostFiltering {})` | Adds the link of [hosts](#the-links-in-front), after the forwarded headers, as ASP.NET Core's `UseHostFiltering` |
+| `void usePathBase(ref this, read string base)` | Adds the link that takes `base` off the front of the path, after the host, as ASP.NET Core's `UsePathBase` |
 | `void shapeProblems(ref this, IProblemShaper* shaper)` | Adds a [shaper](#iproblemshaper) run on every problem the application writes, after those added before it |
 | `void fallback(ref this, IEndpoint* endpoint)` | The endpoint of a request that no [route](#routes) takes, as ASP.NET Core's `MapFallback`: a page that a script in the browser routes itself; with none, such a request is answered 404 |
 | `async Result<void, IoError> handleAsync(read this, ref HttpContext ctx)` | Runs the links and the endpoint, and answers the error one of them gives back, as [`HttpError`](#httperror) says |
@@ -1790,16 +1793,19 @@ HTTP/1.1 200 OK: hello, request 2 / -- the shop
 
 ### The order of the links
 
-The links run in the order `start` adds them, and the order is the program's to get right, as in ASP.NET Core.
-Those of `useBeforeRouting` run first, before the endpoint is found, for what changes the request it is found by:
-the path taken off in front, a rewrite, the scheme and the host a proxy forwarded. A link of `useBeforeRouting`
-added after one of `use` ends the run before it serves, with the order written in the error. The rest go in the
-order ASP.NET Core writes for its own, and a link of the program that does one of these things takes its place:
+The links run in the order `start` adds them. Those of `useBeforeRouting` run first, before the endpoint is found,
+for what changes the request it is found by: a rewrite, the scheme and the host a proxy forwarded, the path taken
+off in front. A link of `useBeforeRouting` added after one of `use` ends the run before it serves, with the order
+written in the error. Each link of `std` is added by a method of its own, `app.useForwardedHeaders()`, which puts
+it in its place: one added after a link of `std` whose place is after its own, one added twice, and one of
+those before routing added after a link of `use` end the run before it serves, the error naming the two links
+and writing their order, so that a program never runs in an order it does not say. A link of the program's own
+runs where `start` adds it, and one that does one of these things takes its place:
 
 | | Links | ASP.NET Core |
 |---|---|---|
 | 1 | The answers of errors | `UseExceptionHandler`, first |
-| 2 | Forwarded headers, the host, the path taken off in front, with `useBeforeRouting` | `UseForwardedHeaders`, `UseHostFiltering`, `UsePathBase` |
+| 2 | `useForwardedHeaders`, `useHostFiltering`, `usePathBase`, in that order, and the links of `useBeforeRouting` | `UseForwardedHeaders`, `UseHostFiltering`, `UsePathBase` |
 | | *The endpoint is found* | `UseRouting` |
 | 3 | HTTPS and HSTS, the headers of security | `UseHsts`, `UseHttpsRedirection` |
 | 4 | The log of requests | `UseHttpLogging` |
@@ -1819,6 +1825,100 @@ order ASP.NET Core writes for its own, and a link of the program that does one o
 A link that answers the request itself goes after those that must see every request (the log, the answers of
 errors) and before what it saves the rest from. A link only for development is added under an `if` in `start`:
 the pipeline is made as the program starts.
+
+### The links in front
+
+The links of `std` that run before the endpoint is found:
+
+- **Forwarded headers** (`useForwardedHeaders`), from the proxies the program names alone: for a request that
+  comes from one, `ctx.connection.remote()` is the client of `X-Forwarded-For`, `ctx.connection.proxy()` the
+  proxy, and `ctx.request.scheme()` the scheme of `X-Forwarded-Proto`. A proxy writes over the headers it sets and
+  passes on the others as the client sent them, so the host (`X-Forwarded-Host`) and the prefix of the path
+  (`X-Forwarded-Prefix`) are taken only when [`ForwardedHeaders`](#forwardedheaders) says the proxy sets them, and
+  RFC 7239's `Forwarded` only in place of the others. The proxies are named in `ForwardedHeaders` or in the
+  settings' [`server.proxies`](#the-settings-of-the-server), and a link that names none ends the run before it
+  serves: even a proxy on `localhost` is named. One proxy is taken by default, the last; with `limit`, as many as
+  pass, each named. A set of values a proxy wrote that does not read ends the taking, and what came before it is
+  kept. The host and the scheme it sets are those the routes find a request by, and a scheme of `https` keeps
+  the answer from being compressed until the application allows it, as over TLS.
+- **The hosts** (`useHostFiltering`): a request for a host [`HostFiltering`](#hostfiltering) or the settings'
+  `server.hosts` does not name is answered 400, so that a name someone else points at the server (DNS rebinding)
+  reaches nothing; a host is found whatever its port and the case of its letters, `*.shop.example` takes every
+  name under `shop.example`, and `*` every host. With none named, every host is taken, and in production the log
+  says so at the start.
+- **The path base** (`usePathBase("/shop")`): a request whose path starts with `/shop`, whatever the case of its
+  letters and however they are escaped, has it taken off in front, so that the program's routes are those it has
+  at `/`; `ctx.request.pathBase()` is `/shop`, after a prefix a proxy forwarded, and every
+  [link](#links-made-from-a-route) and the redirect of a slash start with it. A request whose path does not start
+  with it, `/shopping`, is passed on as it came.
+
+```sg nocheck
+struct Shop {}
+
+struct Who : IDecodable, IEncodable {
+    int page = 1
+}
+
+async Result<TextAnswer, HttpError> who(Who key, read Shop shop, ref HttpContext ctx) {
+    var proxy = ctx.connection.proxy()
+    var by = proxy is not null ? proxy.host() : "none"
+    var client = ctx.connection.remote()
+    var from = proxy is not null && client is not null ? client.host() : "the socket"
+    var link = ctx.links.path(who, key)
+    return Ok(TextAnswer { text = $"{from} by {by}, {ctx.request.scheme()}://{ctx.request.host()}, base {ctx.request.pathBase()}, {ctx.request.path()}, {link}\n".toString() })
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.server.stopOnSignals = false
+    app.useForwardedHeaders(ForwardedHeaders { proxies = List<string> { "127.0.0.1" } })
+    app.useHostFiltering(HostFiltering { hosts = List<string> { "shop.example", "*.shop.example" } })
+    app.usePathBase("/shop")
+    app.routes.get("/who", who)
+    app.listen("127.0.0.1:8080")
+    return Ok(app)
+}
+```
+
+A proxy at `127.0.0.1` that sends `GET /shop/who` for `shop.example` with `x-forwarded-for: 203.0.113.7` and
+`x-forwarded-proto: https` is answered `203.0.113.7 by 127.0.0.1, https://shop.example, base /shop, /who,
+/shop/who?page=1`; the same request without the headers, `the socket by none, http://shop.example, base /shop,
+/who, /shop/who?page=1`; one for `evil.example`, 400.
+
+A link of `std` given what is wrong ends the run before it serves, every mistake told at once:
+
+```text
+`app.useHostFiltering()`: the host `shop.example:80` has a port: a host is taken at every port
+`app.useForwardedHeaders()` was called after `app.useHostFiltering()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; the program's own links run where `start` adds them
+`app.useForwardedHeaders()`: the proxy `10.0.0.1/8` is not an address or a network, `10.0.0.5` or `10.0.0.0/8`
+`app.usePathBase()` was called twice: each link of `std` runs once
+```
+
+## `ForwardedHeaders`
+
+What the link of forwarded headers takes, and from whom, as ASP.NET Core's `ForwardedHeadersOptions`.
+
+| Field | Default | What it is |
+|---|---|---|
+| `List<string> proxies` | empty | The proxies whose headers are taken, each an address or a network as [`IpNetwork.parse`](./network.md#ipnetwork) reads it (`10.0.0.5`, `10.0.0.0/8`, `::1`); empty for those of the settings' `server.proxies`, and a link with none there either ends the run before it serves |
+| `int limit` | 1 | How many proxies a request passes whose headers are taken, from the last, as ASP.NET Core's `ForwardLimit`: past the first, each only when the address the one after it named is a proxy of `proxies`; 1 at least |
+| `bool host` | `false` | `X-Forwarded-Host` taken too, for a proxy that writes it over what the client sent |
+| `bool prefix` | `false` | `X-Forwarded-Prefix` taken too, the part of the path the proxy took off in front, which `ctx.request.pathBase()` gives |
+| `bool standard` | `false` | RFC 7239's `Forwarded` read in place of `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host`, its `for`, `proto` and `host`, for a proxy that writes it; it names no prefix, so `prefix` with it ends the run before it serves |
+
+A client is an address of v4 or v6, with its port or without (`203.0.113.7`, `[2001:db8::1]:4711`), its port 0
+when it has none; `unknown`, a name RFC 7239 hides (`_x`), a zone and a port past 65535 do not read. A scheme is
+`http` or `https` in any case, a host a name or an address with its port or without, and a prefix segments of a
+path. A `Forwarded` whose quote does not end gives nothing.
+
+## `HostFiltering`
+
+The hosts the link of hosts takes requests for, as ASP.NET Core's `HostFilteringOptions`.
+
+| Field | Default | What it is |
+|---|---|---|
+| `List<string> hosts` | empty | The hosts, without a port: `shop.example`, `*.shop.example` for every name under it (not the name itself), `127.0.0.1`, `[::1]`, and `*` for every host; empty for those of the settings' `server.hosts`. A host with a port, a `*` elsewhere than `*.` at its start, and one not in ASCII (written as its DNS writes it, `xn--...`) end the run before it serves |
+| `bool allowEmpty` | `true` | Whether a request with no host is taken, as HTTP/1.0 may send one |
 
 ## `IMiddleware`
 
@@ -2233,6 +2333,8 @@ from it: what `start` sets is over the settings field by field, and `start` read
 | `shutdownTimeout` | The time the requests being served are given to end, `app.server.shutdownTimeout`, and the [work in the background](#beside-a-server) what they left of it |
 | `drainDelay` | The time the server goes on serving after it is told to stop, `app.server.drainDelay` |
 | `maxConnections` | The most connections open at once, `app.server.maxConnections` |
+| `proxies` | The proxies whose forwarded headers [`useForwardedHeaders`](#the-links-in-front) takes, addresses and networks with `;` between two: `10.0.0.0/8;192.168.1.5` |
+| `hosts` | The hosts [`useHostFiltering`](#the-links-in-front) takes requests for, with `;` between two, as ASP.NET Core's `AllowedHosts`: `shop.example;*.shop.example`, `*` for every one |
 
 A setting no source gives, or one that is `null`, leaves the option as [`HttpServerOptions`](#httpserveroptions)
 writes it. `stopOnSignals` and `compressAnswers` are set by the program alone.
@@ -2855,8 +2957,9 @@ As [`HttpRequest`](#httprequest): `method()`, `target()`, `minorVersion()`, `hea
 
 | Signature | What it does |
 |---|---|
-| `read string host(read this)` | The host the request is for, with its port when it has one, as written: that of the target when it is a whole URL, of `:authority` over HTTP/2, else of `Host`; empty for HTTP/1.0 without one |
-| `read string scheme(read this)` | `https` over TLS, else `http` |
+| `read string host(read this)` | The host the request is for, with its port when it has one, as written: that of the target when it is a whole URL, of `:authority` over HTTP/2, else of `Host`; empty for HTTP/1.0 without one. A proxy's, once [`useForwardedHeaders`](#the-links-in-front) has taken it |
+| `read string scheme(read this)` | `https` over TLS, else `http`; a proxy's, once `useForwardedHeaders` has taken it |
+| `read string pathBase(read this)` | The part of the path the [links in front](#the-links-in-front) took off it, a proxy's prefix and then what `usePathBase` took, as the request wrote it, decoded; empty when none was |
 | `read string? contentType(read this)` | The type of the body as its `content-type` says it, parameters included; `null` with none |
 | `long? contentLength(read this)` | The length of the body as its `content-length` says it; `null` with none, as for a body in chunks |
 | `bool accepts(read this, read string mediaType)` | Whether the request's `Accept` takes `mediaType`: with no `Accept`, every type; else the range that names it most nearly decides (`type/sub`, then `type/*`, then `*/*`), and a weight of 0 refuses it. Parameters of a range other than `q` are not looked at |
@@ -3378,7 +3481,8 @@ async Result<void, IoError> serve(CancellationToken token) {
 |---|---|
 | `long id(read this)` | The number of the connection, from 1, in the order the server took them |
 | `read string listener(read this)` | The listener's name; for `serveConnectionAsync` the name its options give, empty by default |
-| `SocketAddress? remote(read this)`, `SocketAddress? local(read this)` | The addresses of the client and of the server, for TCP, as the [PROXY header](#before-http-the-proxy-protocol-and-the-links-of-a-connection) gave them on a listener that reads it; `null` otherwise |
+| `SocketAddress? remote(read this)`, `SocketAddress? local(read this)` | The addresses of the client and of the server, for TCP, as the [PROXY header](#before-http-the-proxy-protocol-and-the-links-of-a-connection) gave them on a listener that reads it; `null` otherwise. The client a proxy named, once [`useForwardedHeaders`](#the-links-in-front) has taken it, its port 0 when the proxy named none |
+| `SocketAddress? proxy(read this)` | The address of the proxy the request came from, once `useForwardedHeaders` has taken from it the client it named; `null` otherwise |
 | `read TlsInfo? tls(read this)` | What TLS agreed on, over [HTTPS](#https): its [`version()`, `cipher()`, `protocol()` and `serverName()`](./tls.md#the-servers-side); `null` over HTTP |
 
 ## `HttpServerCounters`

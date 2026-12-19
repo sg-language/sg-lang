@@ -1067,6 +1067,12 @@ public struct HttpServerRequest {
     nint routed = HttpNotRouted
     List<byte> routeBytes = List<byte>()
     List<nint> routeMarks = List<nint>()
+    // What the links in front set (part 8): the scheme a proxy named, 1 for `http` and 2 for
+    // `https`, 0 for the connection's; the part of the path taken off in front, decoded, and where
+    // the path began in the block before it was. The host a proxy named is the reading's.
+    int forwardedScheme = 0
+    string? based = null
+    nint baseStart = 0
 
     // The method: `Get`, `Post`, or `Other` with the token as written (choice 3408).
     public HttpMethod method(read this) {
@@ -1157,13 +1163,78 @@ public struct HttpServerRequest {
     // The host the request is for, with its port when it has one, as written (`shop.example:8080`):
     // that of the target when it is a whole URL, of `:authority` over HTTP/2, else of `Host`; empty
     // for HTTP/1.0 without one. Checked as the head is read, so it is ASCII (choice 3648).
+    // A proxy's, once the link of forwarded headers has taken it from one the program names.
     public read string host(read this) from this {
         return httpText(this.reading.host())
     }
 
-    // `https` over TLS, else `http`.
+    // `https` over TLS, else `http`; a proxy's, once the link of forwarded headers has taken it from
+    // one the program names.
     public read string scheme(read this) {
+        if this.forwardedScheme != 0 {
+            return this.forwardedScheme == 2 ? "https" : "http"
+        }
         return this.secured ? "https" : "http"
+    }
+
+    // The part of the path the links in front took off it (part 8): a proxy's prefix
+    // (`X-Forwarded-Prefix`), then what `app.usePathBase("/shop")` took, as the request wrote it,
+    // decoded; empty when none was. `path()` is the rest, and the links of `ctx.links` start with it,
+    // as ASP.NET Core's `PathBase`.
+    public read string pathBase(read this) from this {
+        var based = read this.based
+        if based is not null {
+            return based
+        }
+        return ""
+    }
+
+    // Takes `base`, segments of a path (`/shop`), off the front of the path when the path starts
+    // with it and goes on with `/` or ends, whatever the case of its letters of ASCII and however
+    // its letters are escaped, as ASP.NET Core's `UsePathBase`: `/shop` and `/shop/orders`, not
+    // `/shopping`, nor `/shop%2Forders`. What it took is added to `pathBase()`, as the request wrote
+    // it, decoded. False, and nothing changed, when the path does not start with it.
+    bool takeBase(ref this, read string base) {
+        var block = read this.reading.block
+        var want = base.asBytes()
+        var at = this.pathStart
+        for c in want {
+            if at >= this.pathEnd {
+                return false
+            }
+            var got = block[at]
+            var step = 1
+            if got == '%' && at + 2 < this.pathEnd {
+                var hi = httpHexValue(block[at + 1])
+                var lo = httpHexValue(block[at + 2])
+                if hi >= 0 && lo >= 0 {
+                    got = (byte)(hi * 16 + lo)
+                    step = 3
+                    if got == '/' {
+                        return false
+                    }
+                }
+            }
+            if httpLowerByte(got) != httpLowerByte(c) {
+                return false
+            }
+            at += step
+        }
+        if at < this.pathEnd && block[at] != '/' {
+            return false
+        }
+        var taken = httpDecodePath(block[this.pathStart..at]) ?? httpText(block[this.pathStart..at]).clone()
+        var before = read this.based
+        if before is not null {
+            this.based = $"{before}{taken}".toString()
+        } else {
+            this.based = taken
+        }
+        if this.decoded is not null {
+            this.decoded = httpDecodePath(block[at..this.pathEnd])
+        }
+        this.pathStart = at
+        return true
     }
 
     // The type of the body as its `content-type` says it, parameters included; `null` with none, or
@@ -1408,6 +1479,9 @@ public struct HttpServerRequest {
     // Where the path and the query lie, found as the head is read.
     void found(ref this) {
         this.decoded = null
+        this.reading.forwardedHost = null
+        this.forwardedScheme = 0
+        this.based = null
         this.routed = HttpNotRouted
         this.routeBytes.clear()
         this.routeMarks.clear()
@@ -1419,6 +1493,7 @@ public struct HttpServerRequest {
         var block = read this.reading.block
         if end - start == 1 && block[start] == '*' {
             this.pathStart = start
+            this.baseStart = start
             this.pathEnd = start
             this.queryStart = end
             this.queryEnd = end
@@ -1441,6 +1516,7 @@ public struct HttpServerRequest {
             mark += 1
         }
         this.pathStart = start
+        this.baseStart = start
         this.pathEnd = mark
         this.queryStart = end
         if mark < end {
@@ -2006,6 +2082,9 @@ public struct HttpConnectionInfo {
     SocketAddress? remoteAt
     SocketAddress? localAt
     TlsInfo? secured
+    // The client a proxy named, once the link of forwarded headers has taken it (part 8), for one
+    // request; `null` for none.
+    SocketAddress? forwarded = null
 
     // The number of the connection, from 1, in the order the server took them.
     public long id(read this) {
@@ -2017,9 +2096,23 @@ public struct HttpConnectionInfo {
         return this.name
     }
 
-    // The address of the client, for TCP; `null` otherwise.
+    // The address of the client, for TCP; `null` otherwise. The client a proxy named, once the link
+    // of forwarded headers has taken it from one the program names, its port 0 when the proxy
+    // named none, as ASP.NET Core's `RemoteIpAddress`.
     public SocketAddress? remote(read this) {
+        if this.forwarded is not null {
+            return this.forwarded
+        }
         return this.remoteAt
+    }
+
+    // The address of the proxy the connection came from, once the link of forwarded headers has
+    // taken from it the client it named; `null` otherwise.
+    public SocketAddress? proxy(read this) {
+        if this.forwarded is not null {
+            return this.remoteAt
+        }
+        return null
     }
 
     // The address the client reached, for TCP; `null` otherwise.
@@ -2242,6 +2335,14 @@ int httpQuality(read byte[] value, nint from, nint to) {
         scale /= 10
     }
     return weight
+}
+
+// A letter of ASCII in lower case; any other byte as it is.
+byte httpLowerByte(byte c) {
+    if c >= 'A' && c <= 'Z' {
+        return c + 32
+    }
+    return c
 }
 
 // A path with its escapes decoded but `%2F`, or `null` when what it decodes to is not UTF-8 or an

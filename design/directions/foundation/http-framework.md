@@ -229,7 +229,8 @@ server, which `TestServer` does not.
 
 6. **The request,** read where it lies, each part found when it is first asked for. *Built on 16 December 2026
    but `pathBase` ([choices 3648 and 3649](../../decisions/2026-12-16.md#the-context-of-a-request-built)), which
-   comes with the link that takes the path off in front (part 8), with nothing to fill it before; every value of
+   came with the link that takes the path off in front, part 8's `usePathBase`, on 19 December 2026 ([choice
+   3808](../../decisions/2026-12-19.md#the-links-in-front)), the scheme and the host a proxy names with it; every value of
    the query and the cookies on 17 December 2026, as ASP.NET Core reads them ([choices 3713 and
    3714](../../decisions/2026-12-17.md#the-rest-of-the-request-and-the-answer)).*
 
@@ -237,7 +238,7 @@ server, which `TestServer` does not.
    |---|---|
    | `read string method(read this)` | As `HttpRequest` gives it today |
    | `read string path(read this)` | The path, `%` escapes decoded but `%2F`, which stays, as ASP.NET Core keeps it, so that a decoded `/` never makes two segments of one; lent from the block, or from the context's own room when it had escapes |
-   | `read string pathBase(read this)` | The part of the path a link took off in front (a program served under `/shop`); with the link of part 8 |
+   | `read string pathBase(read this)` | The part of the path a link took off in front (a program served under `/shop`): a proxy's prefix, then what `usePathBase` took |
    | `string? query(read this, read string name)`, `yield string queryAll(read this, read string name)` | A value of the query, decoded, `+` a space; the first, or every one in the order written. A name is found whatever the case of its letters of ASCII |
    | `read byte[]? header(read this, read string name)`, `headerCount`, `headerName`, `headerValue` | As today; the headers asked for most are found as the head is read ([part 5, proposal 19](http-server.md#what-the-application-is-given)) |
    | `string? cookie(read this, read string name)` | A cookie of the request, every `cookie` header read when one is asked for: its escapes decoded, the name found whatever the case of its letters of ASCII, the last of that name |
