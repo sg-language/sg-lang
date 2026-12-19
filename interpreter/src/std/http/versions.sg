@@ -192,6 +192,42 @@ public struct ApiVersioning {
     // and `DefaultApiVersion`: `"1.0"`. With none, `null`, a request of a route of versions that asks
     // for none is answered 400. One that is not a version is an error of the start.
     public string? assumed = null
+    // Whether the answer of a route of versions says them (choice 3789), as `Asp.Versioning`'s
+    // `ReportApiVersions`: `api-supported-versions` and `api-deprecated-versions`, the versions the
+    // routes of its path serve, and what the policy of the request's version says. Off by default,
+    // as there: what versions an API has is the API's to say, and off, the policies are not written
+    // either.
+    public bool report = false
+    // When versions are deprecated and when they go (choice 3790), a policy for each version, for
+    // every route of it at once, as `Asp.Versioning`'s `options.Policies`.
+    public List<ApiVersionPolicy> policies = List<ApiVersionPolicy>()
+}
+
+// When a version of the API is deprecated and when it goes (choices 3790 to 3793), as
+// `Asp.Versioning`'s policies of deprecation and of sunset, read when `HttpApp.runAsync` starts.
+// From `deprecated` on, the version is in `api-deprecated-versions` and no longer in
+// `api-supported-versions`; an answer of it says `deprecation` (RFC 9745) and `sunset` (RFC 8594)
+// before their time and after, and `link` with `rel="deprecation"` and `rel="sunset"`, for each of
+// the two it has. A moment is a date, `2027-01-01`, at midnight in UTC, or a moment of RFC 3339,
+// `2027-01-01T09:00:00+03:00`. A version that is not one, that no route serves, or that has two
+// policies; a policy of neither moment; a moment that does not read; a deprecation after the
+// sunset; and a link that is neither a path of the site, `/api/v1`, nor an address of `http` or
+// `https`, are errors of the start.
+//
+//     app.routes.versioning = ApiVersioning {
+//         report = true,
+//         policies = List<ApiVersionPolicy> {
+//             ApiVersionPolicy { version = "1.0", deprecated = "2027-01-01", sunset = "2027-07-01", link = "https://example.com/api/v1" }
+//         }
+//     }
+public struct ApiVersionPolicy {
+    public string version
+    // The moment the version is deprecated; `null` for none.
+    public string? deprecated = null
+    // The moment it goes; `null` for none.
+    public string? sunset = null
+    // The page that says why and what comes in its place; `null` for none.
+    public string? link = null
 }
 
 // What reads the versions a request asks for (proposal 21), as `Asp.Versioning`'s

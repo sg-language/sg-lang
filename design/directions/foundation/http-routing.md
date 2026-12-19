@@ -512,7 +512,8 @@ function in an endpoint and give it to `add`.
 
 21. **Versions, as `Asp.Versioning` gives them.** *Choice 3603; the shape gone over when the part started, on
     19 December 2026 (choices 3787 to 3790, [the record](../../decisions/2026-12-19.md#versions-of-an-api)); its
-    routes, readers and problems built the same day.*
+    routes, readers and problems built the same day, and what an answer says and the policies after them
+    (choices 3791 to 3793, [the record](../../decisions/2026-12-19.md#what-an-answer-says-of-its-versions)).*
 
     ```sg
     app.routes.versioning = ApiVersioning { header = "x-api-version" }
@@ -546,7 +547,11 @@ function in an endpoint and give it to `add`.
       `ReportApiVersions`): `api-supported-versions` and `api-deprecated-versions`, and for a version of a policy
       `deprecation` (RFC 9745), `sunset` (RFC 8594) and a `link` to its page with `rel="deprecation"` and
       `rel="sunset"`. The policies are the application's, one for each version, in `ApiVersioning.policies`
-      (choice 3790), as `options.Policies`.
+      (choice 3790), as `options.Policies`; their moments are text read at the start, a date or a moment of
+      RFC 3339 (choice 3791), and a deprecation after the sunset (choice 3792) and a policy of a version no route
+      serves (choice 3793) are errors of the start. The answer of the endpoint says them, and the 400 of a version
+      the path is not served in says the two lists, as `Asp.Versioning`'s; a version is deprecated from the moment
+      of its policy on, by the application's clock.
     - **A document of OpenAPI for each version** (proposal 15), the operations of a deprecated version marked
       `deprecated`.
 
@@ -641,8 +646,8 @@ function in an endpoint and give it to `add`.
    page of a program of many endpoints shows both. *Built on 19 December 2026: `handler.name()` (choice 3773),
    then `Endpoint.name`, `ctx.links.path` and `app.routes.links()` (choices 3774 to 3783; the name of the
    function went back to the links alone, 3783).*
-5. **Versions of an API.** *Its routes, readers and problems built on 19 December 2026 (choices 3787 and 3788);
-   what an answer says and the policies (choices 3789 and 3790) come next.*
+5. **Versions of an API.** *Built on 19 December 2026: its routes, readers and problems (choices 3787 and 3788),
+   then what an answer says and the policies (choices 3789 to 3793).*
 6. **A description of the API,** with the description of a type, the doc comments, a document for each version and
    the transformers, the last slice of the part.
 

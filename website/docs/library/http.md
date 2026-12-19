@@ -1272,6 +1272,122 @@ template and method that serve a version both; a route of versions beside one of
 requests; `{*version}` in a route of versions; an `assumed` that is not a version; and a route of versions with no
 `{version}` when nothing else is read and no version is assumed, which no request could ask one of.
 
+### What an answer says of its versions
+
+With `ApiVersioning { report = true }`, as `Asp.Versioning`'s `ReportApiVersions`, an answer of a route of versions
+says the versions its path is served in: `api-supported-versions`, and `api-deprecated-versions` for those a policy
+has deprecated by now, each version in one of the two. The answer of the endpoint says them, an error it gives back
+too, and so does the 400 of a version the path is not served in; a link that answers before the endpoint does not,
+nor does a 404. Of routes of one template found only for a host or a listener, an answer says the versions of those
+its request sees. A header of them that the endpoint sets itself is its own.
+
+`ApiVersioning.policies` says when versions are deprecated and when they go, an
+[`ApiVersionPolicy`](#apiversionpolicy) for each version, for every route of it at once, as `Asp.Versioning`'s
+`options.Policies`. An answer of a request of the version says `deprecation`, the moment as RFC 9745 writes it, `@`
+and the seconds since 1970; `sunset`, as RFC 8594 writes it, a date of HTTP; and the `link` of each, with
+`rel="deprecation"` and `rel="sunset"`; before their moment and after. A moment is a date, `2027-01-01`, at midnight
+in UTC, or a moment of RFC 3339, `2027-01-01T09:00:00+03:00`, and the time is the application's clock, `app.clock`.
+With `report` off, the default, an answer says nothing of the versions, nor of the policies.
+
+```sg
+struct Shop {}
+
+Result<TextAnswer, HttpError> listOrders(NoArgs args, read Shop state, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = "the orders" })
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.server.stopOnSignals = false
+    app.listenUnix("report.sock")
+    app.routes.versioning = ApiVersioning {
+        report = true,
+        policies = List<ApiVersionPolicy> {
+            ApiVersionPolicy { version = "1.0", deprecated = "2026-01-01", sunset = "2027-07-01", link = "https://example.com/api/v1" }
+        }
+    }
+    app.routes.get("/orders", listOrders, Route { versions = List<string> { "1.0", "2.0" } })
+    return Ok(app)
+}
+
+// The connection, once the server listens.
+async Result<UnixStream, IoError> connect() {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync("report.sock")
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// The status of the answer to `GET target`, and the headers it says of the versions.
+async Result<string, IoError> answer(read string target) {
+    var conn = try await connect()
+    try await conn.writeBytesAsync($"GET {target} HTTP/1.1\r\nhost: here\r\naccept: text/plain\r\nconnection: close\r\n\r\n".toString().asBytes())
+    var got = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        got.addAll(buffer[0..n])
+    }
+    var text = string.fromUtf8(got[..]) ?? ""
+    var said = string.withCapacity(256)
+    said.write(text[9..12])
+    for line in (text.before("\r\n\r\n") ?? "").split("\r\n") {
+        if line.startsWith("api-") || line.startsWith("deprecation") || line.startsWith("sunset") || line.startsWith("link") {
+            said.write($"\n  {line}")
+        }
+    }
+    return Ok(said)
+}
+
+// A client in the same program, so that the example ends.
+async Result<void, IoError> ask(CancellationSource stop) {
+    for target in (List<string> { "/orders?api-version=1", "/orders?api-version=2", "/orders?api-version=3" }) {
+        print($"{target}: {try await answer(target)}".toString())
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, AppError> main(List<string> args) {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = ask(stop)
+    try await HttpApp.runAsync(start, "SHOP", args, token)
+    _ = await client
+    return Ok()
+}
+```
+
+It prints, with the log's line on the standard error:
+
+```text
+/orders?api-version=1: 200
+  api-supported-versions: 2.0
+  api-deprecated-versions: 1.0
+  sunset: Thu, 01 Jul 2027 00:00:00 GMT
+  link: <https://example.com/api/v1>; rel="sunset"
+  deprecation: @1767225600
+  link: <https://example.com/api/v1>; rel="deprecation"
+/orders?api-version=2: 200
+  api-supported-versions: 2.0
+  api-deprecated-versions: 1.0
+/orders?api-version=3: 400
+  api-supported-versions: 2.0
+  api-deprecated-versions: 1.0
+```
+
+A policy that does not read is an error of the start: of a version that is not one, that no route serves, or that
+has two policies; of neither moment; of a moment that does not read; of a deprecation after the sunset, since a
+version is deprecated before it goes or as it goes; and of a link that is neither a path of the site, `/api/v1`, nor
+an address of `http` or `https`, or that has a space, `<`, `>` or `"`.
+
 ## `RouteGroup`
 
 A group of routes, `RouteGroup<S>`, of the state `S` its endpoints are given, lent from the routes it was made
@@ -1332,6 +1448,22 @@ of versions is read whatever it says. A request in which two places say versions
 | `string? mediaType = null` | The parameter of the version in the media type of `content-type` and of each type of `accept`, `application/json; v=2.0`: `"v"`; `null` for none |
 | `List<IApiVersionReader*> readers` | The program's own readers, after these; none by default |
 | `string? assumed = null` | The version a request of none is of, `"1.0"`; `null` answers such a request 400. One that is not a version is an error of the start |
+| `bool report = false` | Whether an answer of a route of versions [says them](#what-an-answer-says-of-its-versions), `api-supported-versions` and `api-deprecated-versions`, and what the policy of its version says |
+| `List<ApiVersionPolicy> policies` | When versions are deprecated and when they go, an [`ApiVersionPolicy`](#apiversionpolicy) for each version; none by default |
+
+## `ApiVersionPolicy`
+
+When a version of the API is deprecated and when it goes, for every route of it, as `Asp.Versioning`'s policies of
+deprecation and of sunset; read when `HttpApp.runAsync` starts, and written in an answer when `ApiVersioning.report`
+is on. A moment is a date, `2027-01-01`, at midnight in UTC, or a moment of RFC 3339, `2027-01-01T09:00:00+03:00`,
+of the years 1677 to 2262; a policy says one of the two moments at least.
+
+| Field | What it is |
+|---|---|
+| `string version` | The version, as `ApiVersion.parse` reads it, which a route serves |
+| `string? deprecated = null` | The moment the version is deprecated: from it on, it is in `api-deprecated-versions` and no longer in `api-supported-versions`; `deprecation` says it before and after. Not after `sunset` |
+| `string? sunset = null` | The moment the version goes, which `sunset` says; the routes still serve it after, until the program no longer gives them the version |
+| `string? link = null` | The page that says why and what comes in its place, a path of the site, `/docs/v1`, or an address of `http` or `https`: a `link` for each of the two moments the policy has |
 
 ## `ApiVersion`
 
