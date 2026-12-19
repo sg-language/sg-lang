@@ -958,7 +958,8 @@ fn allowed(project: &Project, entry: &Locked) -> bool {
 }
 
 /// What changed between the old lock and the new, and what of the new uses `unsafe` that the
-/// program does not allow yet (choice 1564).
+/// program does not allow yet (choice 1564). Told once the lock is saved: an output closed while
+/// it is told ends the tool with the lock written.
 fn report(old: &[Locked], new: &[Locked], project: &Project) {
     for entry in new {
         let what = match old.iter().find(|before| before.same_package(entry)) {
@@ -974,14 +975,14 @@ fn report(old: &[Locked], new: &[Locked], project: &Project) {
         if !entry.libraries.is_empty() {
             uses.push_str(&format!(", links the C libraries {}", entry.libraries.join(", ")));
         }
-        println!("{} {} ({what}{uses})", entry.address, entry.version);
+        say_line!("{} {} ({what}{uses})", entry.address, entry.version);
         if entry.uses_unsafe && !allowed(project, entry) {
-            println!("    the program builds with it once a `require` line of it ends in `unsafe`: `require {} {} {} unsafe`", line_name(&entry.address), entry.address, entry.version);
+            say_line!("    the program builds with it once a `require` line of it ends in `unsafe`: `require {} {} {} unsafe`", line_name(&entry.address), entry.address, entry.version);
         }
     }
     for before in old {
         if !new.iter().any(|entry| entry.same_package(before)) {
-            println!("{} {} (taken away)", before.address, before.version);
+            say_line!("{} {} (taken away)", before.address, before.version);
         }
     }
 }
@@ -1031,8 +1032,8 @@ fn lock() -> Result<(), Failure> {
     let project = parsed(&text)?;
     let old = read_lock(Path::new(""))?;
     let new = resolve(&project, &old)?;
-    report(&old, &new, &project);
     save(&text, &text, &new)?;
+    report(&old, &new, &project);
     Ok(())
 }
 
@@ -1087,8 +1088,8 @@ fn add(spec: &str) -> Result<(), Failure> {
     let new_project = parsed(&new_text)?;
     let old = read_lock(Path::new(""))?;
     let new = resolve(&new_project, &old)?;
-    report(&old, &new, &new_project);
     save(&text, &new_text, &new)?;
+    report(&old, &new, &new_project);
     Ok(())
 }
 
@@ -1135,11 +1136,11 @@ fn update(name: Option<&str>) -> Result<(), Failure> {
         }
     }
     if new == old && new_text == text {
-        println!("every package is at its newest version");
+        say_line!("every package is at its newest version");
         return Ok(());
     }
-    report(&old, &new, &new_project);
     save(&text, &new_text, &new)?;
+    report(&old, &new, &new_project);
     Ok(())
 }
 
@@ -1160,8 +1161,8 @@ fn remove(name: &str) -> Result<(), Failure> {
     let new_project = parsed(&new_text)?;
     let old = read_lock(Path::new(""))?;
     let new = resolve(&new_project, &old)?;
-    report(&old, &new, &new_project);
     save(&text, &new_text, &new)?;
+    report(&old, &new, &new_project);
     Ok(())
 }
 

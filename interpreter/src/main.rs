@@ -3,7 +3,7 @@ use std::process::ExitCode;
 
 use std::path::{Path, PathBuf};
 
-use sg::Stop;
+use sg::{end_if_closed, Stop};
 
 /// A line of the tool's own on the standard error: a check's error, what it could not do. What
 /// it holds of a name or a path is written plain (`plain::message`): nothing of it drives the
@@ -12,22 +12,14 @@ use sg::Stop;
 /// line, and the tool ends with the code it would have, 1 or 2.
 macro_rules! tell {
     ($($arg:tt)*) => {
-        told(writeln!(std::io::stderr(), "{}", sg::plain::message(&format!($($arg)*))))
+        end_if_closed(writeln!(std::io::stderr(), "{}", sg::plain::message(&format!($($arg)*))))
     };
 }
 
 /// A text that is written already as it is to be read: the mistakes of a check as they are
 /// rendered, the usage.
 fn tell_whole(text: &str) {
-    told(std::io::stderr().write_all(text.as_bytes()));
-}
-
-fn told(written: std::io::Result<()>) {
-    if let Err(error) = written {
-        if error.kind() == std::io::ErrorKind::BrokenPipe {
-            sg::signals::end_by_closed_output();
-        }
-    }
+    end_if_closed(std::io::stderr().write_all(text.as_bytes()));
 }
 
 /// Takes the folders `-L` names out of the words (`-L folder` or `-Lfolder`), each checked and
@@ -257,7 +249,7 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
     let ran = cc.output();
     let said = match &ran {
         Ok(output) => {
-            told(std::io::stderr().write_all(&output.stderr));
+            end_if_closed(std::io::stderr().write_all(&output.stderr));
             String::from_utf8_lossy(&output.stderr).into_owned()
         }
         Err(_) => String::new(),
@@ -679,7 +671,7 @@ fn main() -> ExitCode {
     // `sg --help` and `sg <command> --help` (or `-h`) print the page of the command (choice 2088); what follows
     // `--` is C's, and the words after a program are the program's own.
     if let Some(command) = help_asked(&args, lead) {
-        told(std::io::stdout().lock().write_all(sg::help::of_command(command).as_bytes()));
+        end_if_closed(std::io::stdout().lock().write_all(sg::help::of_command(command).as_bytes()));
         return ExitCode::SUCCESS;
     }
     // The commands of packages, on the `sg.project` of the current folder (choices 1564, 1580).
@@ -697,7 +689,7 @@ fn main() -> ExitCode {
     if args.first().is_some_and(|word| word == "help") {
         return match sg::help::text(&args[1..]) {
             Ok(text) => {
-                told(std::io::stdout().lock().write_all(text.as_bytes()));
+                end_if_closed(std::io::stdout().lock().write_all(text.as_bytes()));
                 ExitCode::SUCCESS
             }
             Err(sg::help::Refusal::Usage) => usage(),

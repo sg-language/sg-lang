@@ -2,6 +2,22 @@
 //!
 //! Written as a library; the language server will later reuse the same parsing and checking code.
 
+/// A line of the tool's own on the output, as `println!` writes it; a pipe whose reader is gone
+/// ends the tool as [`end_if_closed`] says, where `println!` would panic.
+macro_rules! say_line {
+    ($($arg:tt)*) => {
+        $crate::end_if_closed(::std::io::Write::write_fmt(&mut ::std::io::stdout(), format_args!("{}\n", format_args!($($arg)*))))
+    };
+}
+
+/// A line of the tool's own on the standard error, as `eprintln!` writes it; a pipe whose reader
+/// is gone ends the tool as [`end_if_closed`] says.
+macro_rules! tell_line {
+    ($($arg:tt)*) => {
+        $crate::end_if_closed(::std::io::Write::write_fmt(&mut ::std::io::stderr(), format_args!("{}\n", format_args!($($arg)*))))
+    };
+}
+
 pub mod ast;
 pub mod calls;
 pub mod cc;
@@ -394,6 +410,18 @@ pub fn colour_console() -> bool {
 /// its code; its lines stay, each after the first deeper in (choice 2649).
 pub fn failed_line(text: &str) -> String {
     format!("error: {}\n", plain::message(text))
+}
+
+/// What the tool writes of its own on the output or the standard error, as the write gives it
+/// back: a pipe whose reader is gone ends the tool by `SIGPIPE` on Linux and macOS, as a
+/// program's output does (1330, 1604); any other failure loses the text, and the tool ends with
+/// the code it would have.
+pub fn end_if_closed(written: std::io::Result<()>) {
+    if let Err(error) = written {
+        if error.kind() == std::io::ErrorKind::BrokenPipe {
+            signals::end_by_closed_output();
+        }
+    }
 }
 
 /// What the tool or a program tells on the standard error as it ends: a check's error, a panic,
