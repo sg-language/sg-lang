@@ -1,0 +1,6 @@
+error: `work` is lent, and may hold a lambda, which has no name
+  a `read Func<..., async R>` parameter is given a lambda that awaits or a named function; only a value of the program, without `read`, holds a named function alone
+  --> error_func_name_lent.sg:6:12
+ 6 |     return work.name()
+   |            ^^^^^^^^^^^
+  hint: take `work` without `read`, given a named function alone, and `work.name()` gives its name

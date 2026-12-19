@@ -1,6 +1,6 @@
 ---
 title: What every type has
-description: The methods the language gives a struct, a union, an enum, a T?, a bool, a shared T and any value, the variants of Result, and the functions of the language.
+description: The methods the language gives a struct, a union, an enum, a T?, a bool, a shared T, an async function value and any value, the variants of Result, and the functions of the language.
 sidebar_position: 15
 ---
 
@@ -177,6 +177,42 @@ Where a value of such a template stands, given to the struct's `value` and `join
 | `string letter(read this)` | The letter written after a colon, with its number: `F2`, `x`; empty when none is written |
 | `TemplateText template(read this)` | The template the place is in |
 | `string format<T>(read this, read T value)` | The text `$"..."` writes of `value` at this place, with its width and its letter; as `print` writes it when neither is written |
+
+## `Func<A, async R>`
+
+A value of a function that may wait, [`Func<..., async R>`](../../words/func.md), keeps the whole name of the function it holds:
+
+| Signature | What it does |
+|---|---|
+| `string name(read this)` | The name of the function, its module from the root of the program in front, `orders.getOrder`; a function of the root folder by its own name, `getOrder`. A text of the program: nothing is allocated |
+
+A name is one function's in a program, so two values are told apart by their names, a table of them kept by
+it. A `Func` that does not wait is the address of its function and has no name; nor has a lent `read Func<...,
+async R>`, which may hold a lambda.
+
+```sg
+async int getOrder(int id) {
+    return id * 10
+}
+
+int countOrders(int id) {
+    return 3
+}
+
+async void main() {
+    var handlers = List<Func<int, async int>>()
+    handlers.add(getOrder)
+    handlers.add(countOrders)
+    for handler in read handlers {
+        print($"{handler.name()}: {await handler(4)}")
+    }
+}
+```
+
+```text
+getOrder: 40
+countOrders: 3
+```
 
 ## Functions of the language
 

@@ -1,0 +1,8 @@
+int twice(int x) {
+    return x * 2
+}
+
+void main() {
+    Func<int, int> f = twice
+    print(f.name())
+}

@@ -30,6 +30,10 @@ SYNOPSIS
             a function kept as a value that may wait, awaited where it is
             called
 
+     step.name()
+            the whole name of the function one that may wait holds, its module
+            in front: orders.getOrder
+
      Func<int, async int> pick(bool fast)
             a function that gives one that may wait
 
@@ -113,6 +117,16 @@ DESCRIPTION
      wait, async Func<int, int> pick(int id) waits and gives one that does
      not. async in front of the type, async Func<int, int> step, is refused,
      and so is async in front of any other type.
+
+     Such a value keeps the whole name of the function it holds, and
+     step.name() gives it: its module from the root of the program in front,
+     orders.getOrder, and a function of the root folder by its own name,
+     getOrder, a text of the program with nothing allocated. A name is one
+     function's in a program, so two values are told apart by their names: a
+     table of handlers, the routes of a server among them, is kept by them. A
+     Func that does not wait has no name, since it is the address of its
+     function alone, and neither has a lent read Func<..., async R>, which may
+     hold a lambda.
 
      Compiled, a call given a lambda runs a copy of the function it calls,
      made for that call: the copy calls the lambda's body by its name, and the

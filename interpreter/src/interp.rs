@@ -8790,6 +8790,11 @@ impl<'a, 'e> Interp<'a, 'e> {
                 let value = self.stream_call(*call, stream, recv, &args[..given], token, true, expr.span, frame)?;
                 Ok(self.ended_task(value, expr.span))
             }
+            // `handler.name()` (choice 3773): the value carries the whole name of its function.
+            Callee::FuncName => {
+                let Value::Func(name) = strip(self.expr(recv, frame)?) else { unreachable!("the checker lets only an async function value be named") };
+                Ok(Value::Str(Rc::new(name.to_string())))
+            }
             Callee::Wait => {
                 let Value::Task(task) = strip(self.expr(recv, frame)?) else { unreachable!("the checker lets only a task be waited for") };
                 self.await_task(&task, expr.span)

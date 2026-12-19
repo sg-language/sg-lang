@@ -624,6 +624,7 @@ Place	width	method	int width(read this)	The width written after a comma, negativ
 Place	letter	method	string letter(read this)	The letter written after a colon, with its number: F2, x; empty when none is written	https://sg-lang.org/library/types#place
 Place	template	method	TemplateText template(read this)	The template the place is in	https://sg-lang.org/library/types#place
 Place	format	method	string format<T>(read this, read T value)	The text $"..." writes of value at this place, with its width and its letter; as print writes it when neither is written	https://sg-lang.org/library/types#place
+Func	name	method	string name(read this)	The name of the function, its module from the root of the program in front, orders.getOrder; a function of the root folder by its own name, getOrder. A text of the program: nothing is allocated	https://sg-lang.org/library/types#funca-async-r
 	print	method	void print(x)	Writes whatever a $"..." takes to the standard output, with a line end	https://sg-lang.org/library/types#functions-of-the-language
 	printError	method	void printError(x)	The same to the standard error	https://sg-lang.org/library/types#functions-of-the-language
 	assert	method	void assert(bool condition)	Stops the program, or fails the test, when the condition is false, with the condition as its message	https://sg-lang.org/library/types#functions-of-the-language

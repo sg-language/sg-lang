@@ -49,6 +49,8 @@ fn values(owner: &str) -> &'static [&'static str] {
         // The records of a template (choice 3398), given to `begin` and `value`.
         "TemplateText" => &["TemplateText"],
         "Place" => &["Place"],
+        // An async function value, whose name its record keeps (choice 3773).
+        "Func" => &["Func<int, async int>"],
         _ => &[],
     }
 }

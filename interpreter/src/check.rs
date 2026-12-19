@@ -1390,6 +1390,8 @@ pub fn language_type(ty: &Ty) -> Option<String> {
         Ty::Shared(inner, _) => return language_type(inner),
         Ty::Weak(..) => "weak",
         Ty::Result(..) => "Result",
+        // `name` of an async function value (choice 3773); a `Func` that does not wait has none.
+        Ty::Func(_, _, true) => "Func",
         // What a `where` gives a value of a type parameter by name (choices 2820, 2842).
         Ty::Param(..) => "type parameter",
         Ty::Listener(_) | Ty::Socket(_) | Ty::CString => return Some(ty.to_string()),
@@ -26334,6 +26336,37 @@ impl<'a> Checker<'a> {
         Ok(ret)
     }
 
+    /// `handler.name()` (choice 3773): the whole name of the function an async function value
+    /// holds, its module from the root of the program in front (`orders.getOrder`), which its
+    /// record keeps (choice 3606). A `string` of the program's own, so nothing is allocated. Not of
+    /// a lent `read Func<..., async R>` parameter, which may hold a lambda, nor of a `Func` that
+    /// does not wait, which is C's address of the function and keeps no record.
+    #[allow(clippy::too_many_arguments)]
+    fn func_name(&mut self, recv: &Expr, params: &[Ty], ret: &Ty, waits: bool, args: &[Expr], callee: &mut Callee, span: Span) -> Res<Ty> {
+        let text = &self.src[recv.span.start..recv.span.end];
+        if !waits {
+            let shown = Ty::Func(params.to_vec().into(), Box::new(ret.clone()), false);
+            let held = Ty::Func(params.to_vec().into(), Box::new(ret.clone()), true);
+            return Err(Diag::error(span, format!("a `{shown}` has no name: it is the address of its function, and nothing more"))
+                .note(format!("the name of a function is kept by an async function value, `{held}`, which holds a function that does not wait too"))
+                .hint(format!("keep the function in a `{held}`, awaited where it is called, and `{text}.name()` gives its name")));
+        }
+        let lent = match &recv.kind {
+            ExprKind::Var(var) => self.find(var).is_some_and(|var| var.param && matches!(&var.declared, Ty::Read(inner) if matches!(**inner, Ty::Func(_, _, true)))),
+            _ => false,
+        };
+        if lent {
+            return Err(Diag::error(span, format!("`{text}` is lent, and may hold a lambda, which has no name"))
+                .note("a `read Func<..., async R>` parameter is given a lambda that awaits or a named function; only a value of the program, without `read`, holds a named function alone")
+                .hint(format!("take `{text}` without `read`, given a named function alone, and `{text}.name()` gives its name")));
+        }
+        if !args.is_empty() {
+            return Err(Diag::error(span, format!("`name` takes no arguments, {} given", args.len())));
+        }
+        *callee = Callee::FuncName;
+        Ok(Ty::Str)
+    }
+
     /// `conn.reader()`, `conn.reader(limit)`: a `StreamReader` that reads the connection
     /// through a block of its own and borrows it (`Ty::Reader(true)`). Making it does not wait,
     /// so it has no async version and is called in an async function as it is. Not through a
@@ -26731,6 +26764,12 @@ impl<'a> Checker<'a> {
             },
         };
         let recv_ty = self.param_unboxed(recv, recv_ty, name, name_span);
+        // `handler.name()`: the whole name of the function an async function value holds.
+        if name == "name" {
+            if let Ty::Func(params, ret, waits) = recv_ty.strip_borrow() {
+                return self.func_name(recv, params, ret, *waits, args, callee, span);
+            }
+        }
         // A method of a struct or an array is lent its receiver, and a place in raw memory is
         // not lent.
         if is_place && matches!(recv_ty, Ty::Struct(_) | Ty::Array(..)) {
