@@ -1272,6 +1272,7 @@ fn std_makers(short: &str) -> &'static str {
         "HttpServer" => "`HttpServer(app, HttpServerOptions {})`, then `server.listen(\":8080\")` and `await server.runAsync(token)`",
         "Routes" => "nothing: an application has its routes, `app.routes.get(\"/orders/{id}\", getOrder)`",
         "RouteGroup" => "`app.routes.group(\"/api\", share state)`, `app.routes.host(\"api.example.com\", share state)` or `app.routes.listener(\"admin\", share state)`, lent from the routes",
+        "Links" => "nothing: a request has them, `ctx.links`, and `app.routes.links()` makes them of the routes added so far",
         "HttpValueError" => "nothing: a route gives them, in an `HttpError.Values` for the values of its route and query that do not read, and in an `HttpError.Form` for those of a form",
         "HttpContext" | "HttpServerRequest" | "HttpServerResponse" | "HttpConnectionInfo" | "HttpServerCounters" => "nothing: the server gives a context to `handleAsync`, with its parts",
         "HttpBodyReader" => "`ctx.request.bodyReader()`, lent from the request",

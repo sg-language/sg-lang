@@ -1,0 +1,47 @@
+outside a request: /orders/2?lines=false&tags=p&tags=q&sort=Newest
+/orders/7?lines=false&sort=Newest
+  200 GET /orders/{id}: id 7, lines false, tags [], note -, sort Newest, weight -, mark - -> /orders/7?lines=false&sort=Newest
+  the same link: true
+/orders/-3?lines=true&tags=a%20b&tags=c%26d&tags=%C3%A9%2F%C3%BC&tags=&note=%3D%3F%23%2B%25&sort=Oldest&weight=1e%2B300&mark=%26
+  200 GET /orders/{id}: id -3, lines true, tags ["a b", "c&d", "é/ü", ""], note =?#+%, sort Oldest, weight 1e+300, mark & -> /orders/-3?lines=true&tags=a%20b&tags=c%26d&tags=%C3%A9%2F%C3%BC&tags=&note=%3D%3F%23%2B%25&sort=Oldest&weight=1e%2B300&mark=%26
+  the same link: true
+/orders/9223372036854775807?lines=false&sort=Newest&weight=0.1&mark=%C3%BC
+  200 GET /orders/{id}: id 9223372036854775807, lines false, tags [], note -, sort Newest, weight 0.1, mark ü -> /orders/9223372036854775807?lines=false&sort=Newest&weight=0.1&mark=%C3%BC
+  the same link: true
+/files/docs/a%20b/c%252F.txt
+  200 GET /files/{*path}: path "docs/a b/c%2F.txt" -> /files/docs/a%20b/c%252F.txt
+  the same link: true
+/files/
+  200 GET /files/{*path}: path "" -> /files/
+  the same link: true
+/files/x//y/
+  200 GET /files/{*path}: path "x//y/" -> /files/x//y/
+  the same link: true
+/files//etc/.hidden/a..b
+  200 GET /files/{*path}: path "/etc/.hidden/a..b" -> /files//etc/.hidden/a..b
+  the same link: true
+/t/a%2Fb%3Fc/orders?page=1
+  200 GET /t/{tenant}/orders: tenant "a/b?c", page 1 -> /t/a%2Fb%3Fc/orders?page=1
+  the same link: true
+/t/north/orders?page=3
+  200 GET /t/{tenant}/orders: tenant "north", page 3 -> /t/north/orders?page=3
+  the same link: true
+/notes/1?lines=false&tags=x&sort=Newest
+  200 GET /notes/{id}: GET id 1, lines false, tags ["x"], note -, sort Newest, weight -, mark - -> /notes/1?lines=false&tags=x&sort=Newest
+  the same link: true
+/items/a%20b
+  200 item: item "a b", dropped at -> /items/a%20b
+  the same link: true
+GET /old/orders/5
+  200 oldOrder: id 5, lines false, tags [], note -, sort Newest, weight -, mark - -> /orders/5?lines=false&sort=Newest
+GET /health
+  200 GET /health: healthy
+DELETE /notes/4
+  200 DELETE /notes/{id}: DELETE id 4, lines false, tags [], note -, sort Newest, weight -, mark - -> /notes/4?lines=false&sort=Newest
+PATCH /notes/4?lines=true
+  200 PATCH /notes/{id}: PATCH id 4, lines true, tags [], note -, sort Newest, weight -, mark - -> /notes/4?lines=true&sort=Newest
+DELETE /items/a%20b
+  200 item: item "a b" dropped, seen at -> /items/a%20b
+stopped
+mistaken: the routes `GET /f` and `DELETE /g/f` are both named `f`, and the routes of one name have one template
+<time> INFO  listening on http+unix:links.sock (production)

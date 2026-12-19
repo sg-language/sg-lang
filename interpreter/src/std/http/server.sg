@@ -573,7 +573,7 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         request = HttpServerRequest { reading = reading, cell = share cell, major = overHttp2 ? 2 : 1, secured = secured, pathStart = 0, pathEnd = 0, queryStart = 0, queryEnd = 0, decoded = null, formBytes = List<byte>(), formMarks = List<nint>(), formRead = false },
         response = HttpServerResponse { cell = share cell, headers = HttpHeaders(), trailers = HttpHeaders(), filters = List<IAnswerFilter*>() },
         connection = info, server = HttpServerCounters { counts = share core.counts }, aborted = given, stopping = core.stopping.token(),
-        traceId = TraceId { high = 0, low = 0 }, endpoint = null
+        traceId = TraceId { high = 0, low = 0 }, endpoint = null, links = Links {}
     }
     nint served = 0
     while true {
@@ -927,9 +927,11 @@ struct HttpCell : IDisposable {
 // The links read it in `ctx.endpoint` once the route is found. One that does not read is an error
 // of the start: the route, or the group and its routes, is not added.
 public struct Route {
-    // The name of the endpoint (choice 3771), for the log of requests and the links that read
-    // `ctx.endpoint`: one endpoint's, the routes of one `map` together. A name given to two, an
-    // empty one, and one given to a group, are errors of the start.
+    // The name of the endpoint (choice 3771) in place of its method and template (choices 3774 and
+    // 3783), `Endpoint.name`. The routes of one name have one template, of any method (choice
+    // 3782): a name given to two templates, an empty one, and one given to a group, are errors of
+    // the start. A function given to several templates links to those given no name here (choice
+    // 3776).
     public string? name = null
     // The most bytes of a request's body (choice 3770), in place of the server's `maxBodyBytes`, as
     // an endpoint that takes uploads wants; `null` for the server's. It is set when the route is
@@ -944,6 +946,11 @@ public struct Route {
 // before the finding and for a request no route takes, those answered 405, 308, 204 to `OPTIONS`
 // and the fallback among them.
 public struct Endpoint {
+    // The name of the endpoint (proposal 20, choices 3774 and 3783), for the log of requests and
+    // the links that read `ctx.endpoint`: the one `Route` gives, else the method and the template of
+    // the route, `GET /orders/{id}`, as ASP.NET Core names none of itself. The routes of a name
+    // `Route` gives have one template, of any method (choice 3782).
+    public string name
     // The method of the route, in capitals, `GET`: that of `GET` for a request of `HEAD` it answers.
     public string method
     // The template of the route, the prefixes of its groups before its own: `/api/tenants/{id}`.
@@ -973,6 +980,10 @@ public struct HttpContext {
     // The endpoint the routes of `HttpApp` found for the request, what its route says of itself
     // (choice 3769): `null` before they look, and for a request no route takes.
     public shared Endpoint? endpoint
+    // The links to the routes of `HttpApp` (proposal 14, choice 3776): `ctx.links.path(getOrder,
+    // OrderKey { id = 7 })` is the path of the route of `getOrder` with those values,
+    // `/orders/7`. It has none when the application is not one of `HttpApp.runAsync`.
+    public Links links
     // What the parts of a program that serve one request hand to each other, each under a key
     // (choices 3718 and 3725), as ASP.NET Core's `HttpContext.Items`: a link of the chain keeps a
     // value, `ctx.items.set("tenant", tenant)`, and what runs after it reads it by the key and its

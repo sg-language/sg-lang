@@ -10,7 +10,10 @@
 // not of its type, a field given twice that is not a list, one left out that has no default), all of
 // them while the errors are fewer than the 100 a reading keeps. A filter of the endpoints (choices
 // 3750 to 3754) is given what the endpoint is then called with, runs for no request whose values do
-// not read, and is given none of them once the endpoint has been called.
+// not read, and is given none of them once the endpoint has been called. Each target is asked as
+// `GET /l/<line>` too, of a group whose endpoint makes the link of the struct it is given to the
+// route of `/s/{id}`, with the links of `app.routes.links()` (choices 3776 to 3780); once all are
+// served, each link is asked for, and the endpoint of `/s/{id}` is given the same struct again.
 
 extern {
     void sgFuzzInput(raw byte target)
@@ -74,13 +77,13 @@ struct Given : IStream {
     }
 }
 
-enum Color : IDecodable, ICopyable, IFormattable {
+enum Color : IDecodable, IEncodable, ICopyable, IFormattable {
     Red
     Green
     Blue
 }
 
-struct Args : IDecodable {
+struct Args : IDecodable, IEncodable {
     long id
     string name
     string? q
@@ -111,8 +114,60 @@ string shown(read Args a) {
 struct State {}
 
 async Result<Written, HttpError> endpoint(Args args, read State state, ref HttpContext ctx) {
-    ctx.items.set("seen", shown(args))
+    var text = shown(args)
+    // A link asked for: what it was made of, in hex.
+    var made = ctx.request.header("x-made")
+    if made is not null && made != hexOf(text.asBytes()).asBytes() {
+        panic($"{ctx.request.target()}: the link was made of {(string.fromUtf8(unhex(made)[..]) ?? "?")}, and gives {text}")
+    }
+    ctx.items.set("seen", text)
     return Ok(Written {})
+}
+
+// The links made, and what each was made of.
+struct Made {
+    List<string> targets
+    List<string> shown
+}
+
+// The state of the group of `/l`: the links of the routes, and those made.
+struct Linking {
+    Links links
+    shared locked Made made
+}
+
+// Makes the link of the struct it is given to the route of `/s/{id}`.
+async Result<Written, HttpError> linked(Args args, read Linking state, ref HttpContext ctx) {
+    var text = shown(args)
+    var target = state.links.path(endpoint, args)
+    lock state.made as m {
+        m.targets.add(target)
+        m.shown.add(text.clone())
+    }
+    ctx.items.set("seen", text)
+    return Ok(Written {})
+}
+
+// `bytes` in hex, small letters.
+string hexOf(read byte[] bytes) {
+    var digits = "0123456789abcdef".asBytes()
+    var out = List<byte>()
+    for b in bytes {
+        out.add(digits[(nint)(b >> 4)])
+        out.add(digits[(nint)(b & 15)])
+    }
+    return (string.fromUtf8(out[..]) ?? panic("hex")).clone()
+}
+
+// The bytes of a text in hex.
+List<byte> unhex(read byte[] word) {
+    var out = List<byte>()
+    var at = 0
+    while at + 1 < word.length() {
+        out.add((byte)(hex(word[at]) * 16 + hex(word[at + 1])))
+        at += 2
+    }
+    return out
 }
 
 async Result<Written, HttpError> bodyEndpoint(NoArgs args, Args body, read State state, ref HttpContext ctx) {
@@ -388,13 +443,7 @@ int hex(byte c) {
 }
 
 async Result<HttpApp<State>, AppError> start(ref AppHost host) {
-    var input = List<byte>()
-    var word = host.args[1].asBytes()
-    var at = 0
-    while at + 1 < word.length() {
-        input.add((byte)(hex(word[at]) * 16 + hex(word[at + 1])))
-        at += 2
-    }
+    var input = unhex(host.args[1].asBytes())
     var requests = List<byte>()
     var forms = List<List<byte>>()
     var line = List<byte>()
@@ -410,9 +459,11 @@ async Result<HttpApp<State>, AppError> start(ref AppHost host) {
             good = good && b > 0x20 && b < 0x7F
         }
         if good {
-            requests.addAll("GET /s/".asBytes())
-            requests.addAll(line[..])
-            requests.addAll(" HTTP/1.1\r\nhost: x\r\naccept: text/plain\r\n\r\n".asBytes())
+            for route in (List<string> { "/s/", "/l/" }) {
+                requests.addAll($"GET {route}".toString().asBytes())
+                requests.addAll(line[..])
+                requests.addAll(" HTTP/1.1\r\nhost: x\r\naccept: text/plain\r\n\r\n".asBytes())
+            }
         }
         // The same values as a form: the path is the value of `id`, the query the rest.
         var body = List<byte>()
@@ -431,12 +482,24 @@ async Result<HttpApp<State>, AppError> start(ref AppHost host) {
     app.routes.filter(new Agree {})
     app.routes.get("/s/{id}", endpoint)
     app.routes.post("/p", bodyEndpoint)
+    var links = app.routes.links()
+    var made = new shared locked Made { targets = List<string>(), shown = List<string>() }
+    var linking = app.routes.group("/l", new shared Linking { links = links, made = share made })
+    linking.get("/{id}", linked)
     var server = HttpServer(app, HttpServerOptions { connection = HttpOptions { headTimeout = 2000, idleTimeout = 2000 }, stopOnSignals = false })
     await server.serveConnectionAsync(Given { input = requests, at = 0 })
     // A form the server refuses closes its connection: each goes on one of its own.
     for form in forms {
         await server.serveConnectionAsync(Given { input = form, at = 0 })
     }
+    // Each link made, asked for with what it was made of.
+    var again = List<byte>()
+    lock made as m {
+        for i in 0..m.targets.length() {
+            again.addAll($"GET {m.targets[i]} HTTP/1.1\r\nhost: x\r\naccept: text/plain\r\nx-made: {hexOf(m.shown[i].asBytes())}\r\n\r\n".toString().asBytes())
+        }
+    }
+    await server.serveConnectionAsync(Given { input = again, at = 0 })
     return Error(AppError.Text("served"))
 }
 

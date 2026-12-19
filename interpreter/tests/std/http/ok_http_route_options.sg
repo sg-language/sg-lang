@@ -6,9 +6,9 @@
 // the finding, and for a request no route takes, those answered 405, 308, 204 to `OPTIONS` and the
 // fallback among them, and the next request of a connection finds none of the one before. `HEAD`
 // finds the endpoint of `GET`. `maxBodyBytes` is the limit of a body of the route's requests, set
-// when the route is found, over the server's: above the server's, or below it. A name is one
-// endpoint's, the routes of one `map` together; two names that are one, an empty name, a negative
-// limit and a name given to a group end the run before it listens. Over HTTP/2 the same.
+// when the route is found, over the server's: above the server's, or below it. The routes of one
+// name have one template; a name given to two templates, an empty name, a negative limit and a
+// name given to a group end the run before it listens. Over HTTP/2 the same.
 
 struct Shop {
     string name
@@ -133,9 +133,11 @@ async Result<HttpApp<State>, AppError> mistaken(ref AppHost host) {
     hosted.get("/f", nothing)
     var bare = app.routes.group("", share state, Route { name = "bare" })
     bare.get("/g", nothing)
-    // These read: one name for the routes of one `map`, and a name given again after a route that
-    // did not read.
+    // These read: one name for the routes of one `map`, one for `get` and `delete` of one template
+    // (choice 3782), and a name given again after a route that did not read.
     app.routes.map(List<string> { "GET", "DELETE" }, "/h", nothing, Route { name = "h" })
+    app.routes.get("/j", nothing, Route { name = "j" })
+    app.routes.delete("/j", nothing, Route { name = "j" })
     app.routes.get("/i", nothing, Route { name = "group" })
     return Ok(app)
 }

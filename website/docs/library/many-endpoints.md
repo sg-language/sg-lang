@@ -1,6 +1,6 @@
 ---
 title: A program of many endpoints
-description: A program of HTTP past one file, kept by feature: each feature a folder with its state and its endpoints, and a public function that adds its routes to a group the program hands it; the links a feature gives its group, what its routes say of themselves, and the routes of the inner network.
+description: A program of HTTP past one file, kept by feature: each feature a folder with its state and its endpoints, and a public function that adds its routes to a group the program hands it; the links a feature gives its group, the links made to its endpoints, what its routes say of themselves, and the routes of the inner network.
 sidebar_position: 20.5
 guide: true
 ---
@@ -25,7 +25,7 @@ shop/
     routes.sg      its routes and its endpoints
   orders/
     book.sg        the state of the feature: the orders taken
-    routes.sg      its routes, its link and its endpoints
+    routes.sg      its routes, its link, its endpoints and a link made to one
 ```
 
 ## The program
@@ -189,7 +189,7 @@ public void addAdminRoutes(ref RouteGroup<OrderBook> group) {
     group.get("/orders", countOrders, Route { name = "count-orders" })
 }
 
-struct OrderKey : IDecodable {
+struct OrderKey : IDecodable, IEncodable {
     long id
 }
 
@@ -221,7 +221,7 @@ Result<Created<Order>, HttpError> placeOrder(NoArgs args, NewOrder asked, read O
     lock book.orders as orders {
         orders.add(order.clone())
     }
-    return Ok(Created { location = $"/api/orders/{id}".toString(), value = order })
+    return Ok(Created { location = ctx.links.path(getOrder, OrderKey { id = id }), value = order })
 }
 
 Result<JsonAnswer<Order>, HttpError> getOrder(OrderKey key, read OrderBook book, ref HttpContext ctx) {
@@ -247,15 +247,23 @@ the routes of the group alone: after the links of the application, `Logged` here
 are not marked. A feature can give its routes to more than one group: `addAdminRoutes` adds those of the inner
 network to the one the program hands it for them.
 
+## A link made to an endpoint
+
+`placeOrder` answers `201 Created` with the place of the new order, a link made from the endpoint that gives it:
+`ctx.links.path(getOrder, OrderKey { id = id })` is `/api/orders/1`. The link is made from the route as the program
+added it, the prefix of the group in front, so the feature writes no path of its own, and a group moved elsewhere
+moves its links with it. `getOrder` reads an `OrderKey`, so the link is made of one: a struct of another type is an
+error of the compiler, and the link [reads back](./http.md#links-made-from-a-route) as the same struct.
+
 ## What a route says of itself
 
 Each route can say what the links before its endpoint need to know of it, with a [`Route`](./http.md#route) given
-after the endpoint: `Route { name = "place-order" }`. A group given one, after its state, gives it to each of its
-routes: `/api/orders` is given `Route { maxBodyBytes = 16_000 }`, the most bytes of the body of a request for its
-routes in place of the server's limit, and a route's own is over its group's. `Logged`, a link of the whole
-application, reads them in `ctx.endpoint` once the route is found: the method, the template with the prefix of its
-group, and what the route says. A request no route takes, as `/orders` through the socket of every client, finds
-no endpoint.
+after the endpoint: `Route { name = "place-order" }`, the name of the endpoint in place of its method and template.
+A group given one, after its state, gives it to each of its routes: `/api/orders` is given
+`Route { maxBodyBytes = 16_000 }`, the most bytes of the body of a request for its routes in place of the server's
+limit, and a route's own is over its group's. `Logged`, a link of the whole application, reads them in
+`ctx.endpoint` once the route is found: the method, the template with the prefix of its group, and what the route
+says. A request no route takes, as `/orders` through the socket of every client, finds no endpoint.
 
 ## The routes of the inner network
 
@@ -269,8 +277,8 @@ orders gives these routes too, so what it keeps stays in its folder.
 
 ```sg title="shop/client.sg"
 // A client in the same program, so that the example ends: it asks through the socket of every client, and
-// through that of the inner network, and writes the status of each answer, a `cache-control` it has, and the
-// body of one that went well.
+// through that of the inner network, and writes the status of each answer, a `cache-control` and a `location`
+// it has, and the body of one that went well.
 async Result<void, IoError> ask(CancellationSource stop) {
     var asked = List<string> {
         "shop.sock", "GET /api/products",
@@ -302,7 +310,7 @@ async Result<void, IoError> ask(CancellationSource stop) {
         var head = text.before("\r\n\r\n") ?? ""
         var said = $"{request} through {asked[i]}: {head.before("\r\n") ?? head}".toString()
         for line in head.split("\r\n") {
-            if line.startsWith("cache-control: ") {
+            if line.startsWith("cache-control: ") || line.startsWith("location: ") {
                 said = $"{said} ({line})".toString()
             }
         }
@@ -338,7 +346,7 @@ GET /api/products through shop.sock: HTTP/1.1 200 OK, [{"id":1,"name":"pen","pri
   GET /api/products/{id}, named product
 GET /api/products/2 through shop.sock: HTTP/1.1 200 OK, {"id":2,"name":"ink","price":400}
   POST /api/orders, named place-order, a body of at most 16000 bytes
-POST /api/orders through shop.sock: HTTP/1.1 201 Created (cache-control: no-store), {"id":1,"customer":"ada","product":2,"count":3}
+POST /api/orders through shop.sock: HTTP/1.1 201 Created (cache-control: no-store) (location: /api/orders/1), {"id":1,"customer":"ada","product":2,"count":3}
   GET /api/orders/{id}, a body of at most 16000 bytes
 GET /api/orders/1 through shop.sock: HTTP/1.1 200 OK (cache-control: no-store), {"id":1,"customer":"ada","product":2,"count":3}
   /orders: no endpoint

@@ -94,11 +94,11 @@ HTTP/2 POST /small, a name of 10 letters:
   after the finding: POST /small, named -, limit 20
   413, Content Too Large
 stopped
-mistaken: the routes `GET /a` and `GET /b` are both named `same`: a name is one endpoint's, the routes of one `map` together
+mistaken: the routes `GET /a` and `GET /b` are both named `same`, and the routes of one name have one template
 the route `GET /c`: a name is not empty
 the route `POST /d`: `maxBodyBytes` is -1: a limit is not negative
-the group `/named`: a group gives its routes no name, which is one endpoint's: `Route { name = ... }` is given to a route
+the group `/named`: a group gives its routes no name, as the routes of one name have one template: `Route { name = ... }` is given to a route
 the group of the host `api.example.com`: `maxBodyBytes` is -5: a limit is not negative
-a group of no prefix: a group gives its routes no name, which is one endpoint's: `Route { name = ... }` is given to a route
+a group of no prefix: a group gives its routes no name, as the routes of one name have one template: `Route { name = ... }` is given to a route
 <time> INFO  listening on http+unix:route.sock (production)
 <time> INFO  listening on http+unix:route2.sock (production)
