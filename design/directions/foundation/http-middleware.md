@@ -1,9 +1,12 @@
 # Middleware ready to use
 
-*Part 8 of [the foundation](README.md). Written on 8 December 2026, before any of it is built. Nothing here is
-decided until the part starts and this page is gone over together (choice
-[3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page,
-and get the numbers of choices then. Some were decided before, on 8 December 2026, each marked where it stands:
+*Part 8 of [the foundation](README.md). Written on 8 December 2026, before any of it is built, and gone over
+with the user on 19 December 2026 (choice [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation);
+[choices 3799 to 3806](../../decisions/2026-12-19.md#the-middleware-gone-over)): the order of the links as the
+inventory writes it (3799), HTTPS and HSTS in the first slice (3800), the networks of a route read once the
+endpoint is found (3801), the scheme of a client's certificate after the preview (3802), the passwords after it
+as before (3803), SHA-1 and JWK with the eighth slice (3804), nothing measured while it is built (3805), and the
+rest as written (3806). Some were decided before, on 8 December 2026, each marked where it stands:
 the order checked at the start (proposal 1, choice 3106), authorization open until a fallback closes it (proposal
 12, choice 3104), compression over HTTPS asked for by a route (proposal 18, choice 3105), and the template of a
 route in the log of requests, not its path (proposal 20, choice 3145). It sets out the links of the pipeline that
@@ -35,14 +38,17 @@ program starts, so that authorization never runs before authentication.
 
 ## Where SG stands
 
-- There is no link of any kind: part 6 sets out the pipeline, part 7 the router. What a program does today around
-  `HttpConnection` it writes by hand.
-- `std` has what several links are made of: `Gzip`, `Deflate` and `Zlib` that read with a limit on what comes out
-  ([compression](../../../website/docs/library/compression.md)); `Directory.openRoot`, a folder that no path from
-  outside leads out of, through `..` or a link (choices 2066 to 2077); hashes and HMAC
-  ([hash](../../../website/docs/library/hash.md)). It has no ciphers and no signatures yet:
-  [`crypto.md`](crypto.md) (part 11) brings them, and the links that need them, cookies of
-  authentication and tokens, come after it.
+- The pipeline of part 6 and the router of part 7 are built: `IMiddleware` and `Next`, the links before routing
+  and after it, the filter of an answer, `ctx.endpoint` with what its `Route` says, groups of a prefix, a host and
+  a listener. No link of `std` is built; a program writes each by hand.
+- `std` has what the links are made of: `Gzip`, `Deflate` and `Zlib` that read with a limit on what comes out
+  ([compression](../../../website/docs/library/compression.md)), and the server's compression of answers
+  (`HttpServerOptions.compressAnswers`); `Directory.openRoot`, a folder that no path from outside leads out of,
+  through `..` or a link (choices 2066 to 2077); an endpoint's answer of a file, with its tag, its time, the
+  conditions of a request and a range; hashes, HMAC and HKDF ([hash](../../../website/docs/library/hash.md));
+  the ciphers and the signatures of [part 11](crypto.md), its four slices; the server of TLS (part 12) and the
+  client of HTTP (part 14). Nothing of the page waits for another part but the certificates of clients (TLS's
+  slice 5) and the passwords (part 11's slice 5), both after the preview.
 
 ## How others do it
 
@@ -62,12 +68,15 @@ which needs no token.
 1. **Each link of `std` has its place, and a program that adds one out of it is told at the start.** *Decided
    before the part started ([choice
    3106](../../decisions/2026-12-08.md#authorization-compression-and-the-order-of-the-links)).* The places,
-   in order: in front (forwarded headers, the host, HTTPS), the log of requests, cross-origin rules,
-   authentication, the language of the request ([`localization.md`](localization.md#the-language-of-a-request)),
-   protection against other sites, authorization, sessions, limits on rate, timeouts, caching, compression,
-   the endpoint. *Choice 3586:* files are a route and have no place, sessions take theirs after authorization,
-   and the order is written beside ASP.NET Core's ([the inventory](aspnetcore-inventory.md#the-order-of-the-middleware), [part 6,
-   proposal 35](http-framework.md#the-pipeline)). `app.use(Authorization {})` before `app.use(Authentication {...})` is an error when the program
+   in order, as [the inventory](aspnetcore-inventory.md#the-order-of-the-middleware) writes them beside ASP.NET
+   Core's ([choice 3799](../../decisions/2026-12-19.md#the-middleware-gone-over)): before the endpoint is found
+   (`useBeforeRouting`), the forwarded headers and the host; after it, HTTPS and HSTS with the headers of
+   security, the networks taken (choice 3801), the log of requests, cross-origin rules, authentication, the
+   language of the request ([`localization.md`](localization.md#the-language-of-a-request), after the preview),
+   protection against other sites, authorization, sessions, limits on rate, timeouts, caching, compression, the
+   program's links, and then the groups' links, the filters and the endpoint. *Choice 3586:* files are a route
+   and have no place, sessions take theirs after authorization ([part 6, proposal
+   35](http-framework.md#the-pipeline)). `app.use(Authorization {})` before `app.use(Authentication {...})` is an error when the program
    starts, which names the two links and writes the whole order of the links of `std`, so that the program is
    mended at once; the links are never put in order quietly, since a program then runs in an order it does not
    say. ASP.NET Core gives an order in its documentation and finds a wrong one at a request, or never. A link of
@@ -94,9 +103,10 @@ which needs no token.
    taken, and in production the log says so at the start. A list of networks taken or refused
    (`server.allowNetworks`, `server.denyNetworks`), looked at once the forwarded headers have set the client's
    address, answers 403 to the rest: a group of routes for administration reached from an office alone names its
-   own.
+   own in its `Route`, over the server's. *Choice 3801:* one link, after the endpoint is found, so that a group's
+   lists can be read; a request no route takes is looked at by the server's.
 
-5. **HTTPS, and HSTS.** A request over HTTP is sent to HTTPS with 308, its path and query kept, and an answer
+5. **HTTPS, and HSTS,** in the first slice ([choice 3800](../../decisions/2026-12-19.md#the-middleware-gone-over)). A request over HTTP is sent to HTTPS with 308, its path and query kept, and an answer
    over HTTPS says `strict-transport-security: max-age=31536000`, a year, never on `localhost`; `includeSubDomains`
    and `preload` when the program asks, since they bind other names than the program's. The scheme is the
    connection's ([part 12](tls.md)), or a proxy's through the forwarded headers.
@@ -153,16 +163,15 @@ which needs no token.
       absolute life (14 days) besides the sliding one (a day); `HttpOnly`, `Secure`, `SameSite=Lax`. A cookie
       cannot be taken back, so every 5 minutes it is checked against a stamp the program keeps for each user
       (ASP.NET Core Identity's security stamp), and a change of password or a log out everywhere changes the stamp.
-      After part 11.
     - **A bearer token (JWT):** its algorithm fixed by the key that checks it, never taken from the token (`none`
       and a key of one kind read as another are refused); the issuer, the audience, the time it is valid with a
       minute of skew; the keys of an issuer fetched from its JWKS and kept, refreshed when a token names a key not
-      known. After parts 11 and 14.
+      known, read as JWK (choice 3804).
     - **A key of an API:** a header, its value looked up in the program's store by its hash, compared in time that
       does not depend on where it differs.
     - **OpenID Connect,** a login through another site, with PKCE and the checks of its token; it gives the user's
       email only with the provider's word that it is verified (`email_verified`), and a program that links such a
-      login to an account of its own links only on that. After [part 14](http-client.md).
+      login to an account of its own links only on that, through [the client of HTTP](http-client.md).
 
 12. **Authorization by policies, read from the endpoint.** *Decided before the part started ([choice
     3104](../../decisions/2026-12-08.md#authorization-compression-and-the-order-of-the-links)).* A policy is a
@@ -200,11 +209,11 @@ which needs no token.
     The schemes of `std` gain two:
     - **OAuth 2.0 of a provider that is not OpenID Connect** (GitHub's login): the code with PKCE and a `state`
       checked, the token taken from the provider, the user read from the provider's own address of the user, which
-      the program names, an email taken only when the provider says it is the primary one and verified. After
-      [part 14](http-client.md).
+      the program names, an email taken only when the provider says it is the primary one and verified.
     - **The certificate of a client:** the certificate TLS checked against the roots the listener names
-      ([part 12, proposal 11](tls.md)) gives the user: its subject, its names, the hash of its key. After part 12's
-      proposal 11.
+      ([part 12, proposal 11](tls.md)) gives the user: its subject, its names, the hash of its key. *After the
+      preview, with TLS's slice 5, which brings the certificates of clients ([choice
+      3802](../../decisions/2026-12-19.md#the-middleware-gone-over)).*
 
 23. **Authorization of a resource.** *Choice 3589.* An endpoint asks a policy about the value it read:
 
@@ -223,13 +232,17 @@ which needs no token.
     - **A token of a purpose that runs out:** `protector.seal(purpose, value, life)`, through proposal 25, for a
       reset of a password, an email to confirm, a link to unsubscribe; opened only for its purpose and within its
       life, and bound to the user's stamp, so that a change of password takes back every reset sent before it.
-    - **TOTP** (RFC 6238): a secret made, its address for an app of authentication (`otpauth://`), a code checked
+    - **TOTP** (RFC 6238), over HMAC with SHA-1, the default every app of authentication reads (choice 3804): a secret made, its address for an app of authentication (`otpauth://`), a code checked
       within one step either way, a code used once not taken again.
     - **Failures counted for the account,** a partition of the limits of proposal 13 keyed by the account the
       request names, with a lock after them that ends by itself, and the same answer and the same time for an
       account that does not exist, so that no one learns which do.
     - **The stamp,** a value the program keeps for each user and changes at a change of password or a log out
       everywhere, which the scheme of cookies checks (proposal 11) and the tokens above are bound to.
+
+    The hash of a password is [part 11](crypto.md#passwords)'s fifth slice, after the preview ([choice
+    3803](../../decisions/2026-12-19.md#the-middleware-gone-over)); until then a program keeps its passwords as it
+    chooses, and a login through another site or a key of an API needs none.
 
 25. **Data protection.** *Choice 3591.* A protector seals a value for a purpose and opens it, with a time, by a
     ring of keys, as ASP.NET Core's Data Protection: ChaCha20-Poly1305 ([`crypto.md`](crypto.md#encryption)), a
@@ -337,10 +350,14 @@ which needs no token.
 ## What the language gains
 
 Nothing. The links are code of `std` over the pipeline (part 6), the router and its `Route` (part 7), the types
-of a request read by `fields.md`, and the compression and the folders of `std`; the ones that sign and encrypt
-wait for part 11.
+of a request read by `fields.md`, the compression and the folders of `std`, and the ciphers and signatures of
+part 11.
 
 ## What it costs, and how it is measured
+
+*Nothing is measured while it is built ([choice 3805](../../decisions/2026-12-19.md#the-middleware-gone-over),
+as [3622](../../decisions/2026-12-16.md#the-framework-gone-over)): this is what the measurements of the modules
+take up before the preview. That a link allocates nothing on a request it does not touch is a test.*
 
 - **A link on a request it does not touch** costs its call through the table of the pipeline (6.8 ns, [part 6,
   proposal 17](http-framework.md#the-pipeline)) and its test: the forwarded headers on a connection from no
@@ -356,10 +373,10 @@ wait for part 11.
 
 ## The slices
 
-*Before the preview ([choices 3581 and 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice, after the inventory of ASP.NET Core, which may write this page again.*
+*Before the preview ([choices 3581 and 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice but the scheme of a client's certificate ([choice 3802](../../decisions/2026-12-19.md#the-middleware-gone-over)).*
 
 1. **The order and the front:** the places of the links and their check, `useDefaults`, forwarded headers, the
-   host, the headers of security, the log of requests, health.
+   host and the networks, HTTPS and HSTS (choice 3800), the headers of security, the log of requests, health.
 2. **Files.**
 3. **Cross-origin:** CORS, and the protection against requests from other sites.
 4. **Limits:** limits on rate, timeouts, compressed bodies.
@@ -367,11 +384,12 @@ wait for part 11.
 6. **Authorization,** of a route and of a resource, and authentication by a key of an API, with several schemes,
    signing in and out, the challenge and the refusal.
 7. **Sessions.**
-8. **After part 11:** data protection and its ring, cookies of a login, bearer tokens with keys of the program, the
-   parts of an account, HTTPS and HSTS with part 12, the certificate of a client after part 12's proposal 11;
-   **after [part 14](http-client.md):** keys fetched from an issuer, OpenID Connect, OAuth 2.0.
+8. **What signs and seals:** data protection and its ring, cookies of a login, bearer tokens with keys of the
+   program and keys fetched from an issuer (JWK), OpenID Connect, OAuth 2.0, and the parts of an account, TOTP
+   with SHA-1 among them (choice 3804). **After the preview,** with TLS's slice 5: the scheme of a client's
+   certificate.
 
 Each slice is tested interpreted and compiled, under the sanitizers, with a test for every way a client can
 misbehave against it (a forged forwarded header, a path out of the folder, an origin inside another, a token with
-`none`, a flood from one `/64`, a body that decompresses past its limit); what reads input from outside is fuzzed;
-each is measured before and after, the two taken in turns.
+`none`, a flood from one `/64`, a body that decompresses past its limit); what reads input from outside is fuzzed.
+Nothing is measured while it is built (choice 3805).
