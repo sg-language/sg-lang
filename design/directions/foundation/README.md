@@ -174,7 +174,8 @@ The last large work before the preview comes after them ([choices 3581 to
    The third slice decided ([3665 to 3676](../../decisions/2026-12-16.md#the-errors-of-the-framework)) and built:
    `IValidatable`, its checks and the JSON Pointer of an error, then the answers of RFC 9457, the shaper of
    problems and development's 500 ([3677](../../decisions/2026-12-17.md#the-answers-of-the-framework-as-problems)).
-4. [Routing](http-routing.md), part 7, every slice.
+4. [Routing](http-routing.md), part 7, every slice but the last, the description of the API, put off on 19 December
+   2026 ([3798](../../decisions/2026-12-19.md#the-description-of-the-api-put-off)).
 5. [The middleware](http-middleware.md), part 8, every slice.
 
 Then each module of the library is measured ([choice
@@ -190,7 +191,8 @@ one that would serve `std` alone is done without (3306, as
 language](#what-the-pages-ask-of-the-language), that leaves the barrier of cryptography, which only `std` calls
 and which is built (3316), the template that `Url` takes, whose first slice is built (3392), the async function
 kept as a value (3582), and what the framework and routing ask (a record of a type, built under `Items` (3724),
-`IValidatable`, a description of a type, the name of a function in its record), as the inventory left them;
+`IValidatable`, a description of a type, put off with the description of the API (3798), the name of a function
+in its record), as the inventory left them;
 a `test` that awaits and a context that only a test makes were taken back (3711). The wipe was there already (`Memory.zeroSecurely`, 1240).
 
 | | Page | What it sets out |
@@ -226,7 +228,7 @@ once, with a page and choices of its own (3068):
 | A template | [`localization.md`](localization.md#what-the-language-gains) (`Message`), [`sql.md`](sql.md#what-the-language-gains) (`SqlText`), [`http-client.md`](http-client.md#addresses) (`Url`), [`observability.md`](observability.md#the-log) (`LogText`), [`benchmarks.md`](benchmarks.md#the-cases) (`HtmlText`) | A `$"..."` given to a type that names `IFromTemplate` becomes calls of that type, its template and its values apart, each value with its type, the text it was written by and its format: a message translated, a command whose values cannot become SQL, an address whose values cannot change its shape, a line whose values become fields, a page whose values are escaped for their place. One feature with [a page of its own](template.md), written before the first slice that takes it, which programs can name too (3137); `Message` (3107), `SqlText` (3110, 3111), `Url` (3126) and `HtmlText` (3143) are decided |
 | `Items`, and a record of a type | [`http-framework.md`](http-framework.md#what-the-language-gains), for the items of a request | A collection any program makes, which keeps values of any type under the keys it is given (3718); under it the record of a type, its size, its alignment and how a value of it ends; not reflection. Built on 17 December 2026 ([3719 to 3724](../../decisions/2026-12-17.md#items)) |
 | `IValidatable` | [`http-framework.md`](http-framework.md#what-the-language-gains) | A check the decoding the compiler makes calls, once every field has read (3092) |
-| A description of a type | [`fields.md`](fields.md#a-description-of-a-type), for OpenAPI, the last slice of [routing](http-routing.md#a-description-of-the-api) | `describe`, a third member made from the fields of every type that names `IEncodable` or `IDecodable`, written into a describer, and left out of a program that never calls it (3102, 3103) |
+| A description of a type | [`fields.md`](fields.md#a-description-of-a-type), for OpenAPI, the last slice of [routing](http-routing.md#a-description-of-the-api) | `describe`, a third member made from the fields of every type that names `IEncodable` or `IDecodable`, written into a describer, and left out of a program that never calls it (3102, 3103); put off with the description of the API (3798) |
 | A barrier for constant time | [`crypto.md`](crypto.md#what-the-language-gains) | `System.barrier`, a call only `std` makes, which the C compiler cannot turn into a branch; built (3316). `System.timingBegin` and `System.timingEnd`, calls only `std` makes, set the bit of ARM64 for time that does not depend on data around an operation on a secret; built (3363). The wipe the page asked for is `Memory.zeroSecurely`, there since choice 1240 |
 | A union or an enum that will grow | [This page](#how-the-work-is-done), for the errors of `std`, [`HttpError`](http-framework.md#errors), [`DbError` and `DbValue`](sql.md#errors) | `open union`: a `match` outside the package of the type ends with `_`, so a variant a new version adds breaks no program, while inside it every variant is checked as today (3153). Built on 8 December 2026, and on the errors of `std` and its lists that grow ([3181 to 3183](../../decisions/2026-12-08.md#open-unions-and-enums-as-built)) |
 | The zero value of a type | [This page](#how-the-work-is-done), for options; [`fields.md`](fields.md#reading) | A field a literal leaves out takes the zero value of its type, `0`, `false`, `null`, `""`, an empty collection, unless its default is written; input from outside never makes one up (3154, 3155). Built for a literal and for `T[N]` alone on 8 December 2026, with the zero of each type ([3164 to 3171](../../decisions/2026-12-08.md#the-zero-value-of-each-type)); the reading of input comes with its part |
