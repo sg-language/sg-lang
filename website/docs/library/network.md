@@ -1,6 +1,6 @@
 ---
 title: The network
-description: TcpListener and TcpStream, UnixListener and UnixStream for sockets of the machine, UdpSocket for datagrams, and SocketAddress.
+description: TcpListener and TcpStream, UnixListener and UnixStream for sockets of the machine, UdpSocket for datagrams, SocketAddress and IpNetwork.
 sidebar_position: 12
 ---
 
@@ -8,9 +8,9 @@ sidebar_position: 12
 
 `TcpListener` takes connections at a port and `TcpStream` is one connection, a stream of bytes that is read and written.
 `UnixListener` and `UnixStream` are the same at a path of the machine, for a server that nothing reaches over
-the network. `UdpSocket` sends and receives datagrams, each a message of its own, and `SocketAddress` is where a
-socket is. The four types of a connection are built into the language; `UdpSocket`, `Received` and
-`SocketAddress` are written in SG in `std.net`, inside the module `std`.
+the network. `UdpSocket` sends and receives datagrams, each a message of its own, `SocketAddress` is where a
+socket is, and `IpNetwork` a network of addresses. The four types of a connection are built into the language;
+`UdpSocket`, `Received`, `SocketAddress` and `IpNetwork` are written in SG in `std.net`, inside the module `std`.
 
 A socket has no `close`: it is closed where it ends, as a file is. Each call gives a `Result` with an `IoError`;
 those of the network are `ConnectionRefused`, `ConnectionReset`, `AddressInUse`, `AddressNotAvailable`,
@@ -285,6 +285,39 @@ It prints:
 5 bytes, from the client: true
 hello
 [::1]:53 ::1 53 true 16
+```
+
+## `IpNetwork`
+
+A network of addresses, as .NET's `IPNetwork`: an address and how many of its first bits name the network,
+`10.0.0.0/8`, `2001:db8::/32`. The proxies whose forwarded headers a server of HTTP takes are named so
+([`useForwardedHeaders`](./http.md#the-links-in-front)).
+
+| Signature | What it does |
+|---|---|
+| `Result<IpNetwork, IoError> IpNetwork.parse(read string text)` | A network written `address/bits`, or an address alone, the network of it alone: `10.0.0.0/8`, `192.168.1.5` (`/32`), `2001:db8::/32`, `::1` (`/128`). The bits of the address past the first `bits` are 0, so `10.0.0.1/8` is not one; anything else, a port, brackets and a zone among it, is `InvalidInput` |
+| `bool contains(read this, SocketAddress address)` | Whether the host of `address` is in the network; its port and zone are not looked at. A v4 address in a v6 one (`::ffff:1.2.3.4`) is the v4 address it is, as a socket gives it |
+| `int prefixLength(read this)` | How many of the first bits of an address name the network |
+
+An `IpNetwork` is `ICopyable`, `IEquatable` and `IHashable`, and prints as `parse` reads it, with its bits.
+
+```sg
+Result<void, IoError> main() {
+    var office = try IpNetwork.parse("10.20.0.0/16")
+    var client = try SocketAddress.parse("10.20.3.4:51000")
+    print($"{office} holds {client}: {office.contains(client)}")
+    print($"{try IpNetwork.parse("2001:db8::/32")} {try IpNetwork.parse("192.168.1.5")}")
+    print($"{IpNetwork.parse("10.0.0.1/8") is Error(_)}")
+    return Ok()
+}
+```
+
+It prints:
+
+```text
+10.20.0.0/16 holds 10.20.3.4:51000: true
+2001:db8::/32 192.168.1.5/32
+true
 ```
 
 ## How it waits

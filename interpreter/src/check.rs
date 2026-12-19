@@ -1240,6 +1240,7 @@ fn std_makers(short: &str) -> &'static str {
         "DirectoryEntry" => "`Directory.list(path)` gives one for each name in the folder",
         "DirectoryRoot" => "`Directory.openRoot(path)`, and `root.openRoot(path)` for a folder inside",
         "SocketAddress" => "`SocketAddress.parse(\"127.0.0.1:53\")`, `SocketAddress.lookup(\"example.com:53\")`, `socket.localAddress()`",
+        "IpNetwork" => "`IpNetwork.parse(\"10.0.0.0/8\")`",
         "UdpSocket" => "`UdpSocket.bind(\":0\")`",
         "Command" => "`Command(\"ls\")`, then `cmd.arg(word)`",
         "Process" => "`cmd.start()`",

@@ -201,8 +201,9 @@ pub static STD_MODULES: &[StdModule] = &[
             ("http/endpoints.sg", include_str!("std/http/endpoints.sg"), HTTP_APP),
             ("http/answers.sg", include_str!("std/http/answers.sg"), HTTP_APP),
             ("http/versions.sg", include_str!("std/http/versions.sg"), HTTP_APP),
+            ("http/front.sg", include_str!("std/http/front.sg"), HTTP_APP),
         ],
-        types: &["HttpConnection", "HttpRequest", "HttpConnectionBodyReader", "HttpOptions", "Http2Options", "HttpProtocols", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext", "TraceId", "CookieOptions", "SameSite", "HttpWeighed", "AnswerHead", "IAnswerSink", "IAnswerFilter", "HttpEvents", "HttpApp", "IEndpoint", "HttpError", "Problem", "IProblemShaper", "IMiddleware", "Next", "Routes", "RouteGroup", "Route", "Endpoint", "Links", "RouterOptions", "IEndpointFilter", "EndpointCall", "NoArgs", "IAnswer", "JsonAnswer", "Created", "Accepted", "NoContent", "TextAnswer", "BytesAnswer", "FileAnswer", "StreamAnswer", "Redirect", "Written", "Status", "HttpValueError", "ApiVersion", "ApiVersioning", "ApiVersionPolicy", "IApiVersionReader"],
+        types: &["HttpConnection", "HttpRequest", "HttpConnectionBodyReader", "HttpOptions", "Http2Options", "HttpProtocols", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext", "TraceId", "CookieOptions", "SameSite", "HttpWeighed", "AnswerHead", "IAnswerSink", "IAnswerFilter", "HttpEvents", "HttpApp", "IEndpoint", "HttpError", "Problem", "IProblemShaper", "IMiddleware", "Next", "Routes", "RouteGroup", "Route", "Endpoint", "Links", "RouterOptions", "IEndpointFilter", "EndpointCall", "NoArgs", "IAnswer", "JsonAnswer", "Created", "Accepted", "NoContent", "TextAnswer", "BytesAnswer", "FileAnswer", "StreamAnswer", "Redirect", "Written", "Status", "HttpValueError", "ApiVersion", "ApiVersioning", "ApiVersionPolicy", "IApiVersionReader", "ForwardedHeaders", "HostFiltering"],
     },
     StdModule {
         name: "app",
@@ -235,10 +236,10 @@ pub static STD_MODULES: &[StdModule] = &[
         name: "net",
         module: "std.net",
         files: &[
-            ("net/net.sg", include_str!("std/net/net.sg"), &["SocketAddress", "UdpSocket", "Received"]),
+            ("net/net.sg", include_str!("std/net/net.sg"), &["SocketAddress", "UdpSocket", "Received", "IpNetwork"]),
             ("net/options.sg", include_str!("std/net/options.sg"), &["UdpOptions", "Multicast"]),
         ],
-        types: &["SocketAddress", "UdpSocket", "Received", "UdpOptions", "Multicast"],
+        types: &["SocketAddress", "UdpSocket", "Received", "IpNetwork", "UdpOptions", "Multicast"],
     },
     StdModule { name: "sql", module: "std.sql", files: &[("sql/sql.sg", include_str!("std/sql/sql.sg"), SQL)], types: SQL },
     StdModule {
@@ -331,7 +332,7 @@ const HTTP_SERVER: &[&str] = &["HttpServer", "HttpServerOptions", "ListenOptions
 /// (`Created`, `Status`, `Redirect`) brings nothing: other files of `std` name such a word (the
 /// variant `Created` of `FileChange`), which would bring the framework into every program that
 /// reads them; a program that gives one names `HttpError` beside it.
-const HTTP_APP: &[&str] = &["HttpApp", "IEndpoint", "HttpError", "Problem", "IProblemShaper", "IMiddleware", "Next", "Routes", "RouteGroup", "Links", "RouterOptions", "IEndpointFilter", "EndpointCall", "NoArgs", "IAnswer", "JsonAnswer", "NoContent", "TextAnswer", "BytesAnswer", "FileAnswer", "StreamAnswer", "HttpValueError", "ApiVersion", "ApiVersioning", "ApiVersionPolicy", "IApiVersionReader"];
+const HTTP_APP: &[&str] = &["HttpApp", "IEndpoint", "HttpError", "Problem", "IProblemShaper", "IMiddleware", "Next", "Routes", "RouteGroup", "Links", "RouterOptions", "IEndpointFilter", "EndpointCall", "NoArgs", "IAnswer", "JsonAnswer", "NoContent", "TextAnswer", "BytesAnswer", "FileAnswer", "StreamAnswer", "HttpValueError", "ApiVersion", "ApiVersioning", "ApiVersionPolicy", "IApiVersionReader", "ForwardedHeaders", "HostFiltering"];
 /// The frames of HTTP/2, HPACK and the streams, which the server and the client both speak.
 const HTTP2: &[&str] = &["HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent"];
 const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "EncodingError"];

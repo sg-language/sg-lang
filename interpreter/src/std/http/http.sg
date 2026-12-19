@@ -400,6 +400,9 @@ struct HttpReading {
     // request is given, so that a connection with no request begun closes when the server stops
     // (choice 3427); set again for each such wait. `null` for `HttpConnection`.
     CancellationSource? idle
+    // The host a proxy named, which `host()` gives in place of the request's once the link of
+    // forwarded headers of `HttpApp` has taken it (part 8); `null` for none.
+    string? forwardedHost = null
 
     HttpReading create(HttpOptions options) {
         return HttpReading {
@@ -421,6 +424,10 @@ struct HttpReading {
     }
 
     read byte[] host(read this) {
+        var forwarded = read this.forwardedHost
+        if forwarded is not null {
+            return forwarded.asBytes()
+        }
         return this.block[this.hostStart..this.hostEnd]
     }
 

@@ -314,6 +314,128 @@ public struct SocketAddress : ICopyable, IEquatable, IHashable, IFormattable {
     }
 }
 
+// A network of addresses, as .NET's `IPNetwork`: an address and how many of its first bits name
+// the network, `10.0.0.0/8`, `2001:db8::/32`; an address alone is the network of that address
+// alone. The proxies whose forwarded headers a server takes are named so, and the networks it
+// takes requests from.
+public struct IpNetwork : ICopyable, IEquatable, IHashable, IFormattable {
+    // The address of the network, its bits past `bits` 0, as `SocketAddress` keeps one.
+    ulong high
+    ulong low
+    bool v6
+    // How many of the first bits of an address name the network: up to 32 for v4, 128 for v6.
+    byte bits
+
+    // A network written `address/bits`, or an address alone: `10.0.0.0/8`, `192.168.1.5` (`/32`),
+    // `2001:db8::/32`, `::1` (`/128`). The bits of the address past the first `bits` are 0, so
+    // `10.0.0.1/8` is not one, as .NET's `IPNetwork.Parse` says; anything else, a port, brackets and
+    // a zone among it, is `InvalidInput`.
+    public Result<IpNetwork, IoError> parse(read string text) {
+        var slash = text.indexOf('/') ?? -1
+        var host = text[..]
+        var bits = -1
+        if slash >= 0 {
+            host = text[..slash]
+            var digits = text[slash + 1..]
+            if digits.isEmpty() || digits.length() > 3 || (digits.length() > 1 && digits[0] == '0') {
+                return Error(IoError.InvalidInput)
+            }
+            bits = 0
+            for c in digits.asBytes() {
+                if c < '0' || c > '9' {
+                    return Error(IoError.InvalidInput)
+                }
+                bits = bits * 10 + (c - '0')
+            }
+        }
+        var v4 = v4Of(host)
+        if v4 >= 0 {
+            if bits < 0 {
+                bits = 32
+            }
+            if bits > 32 {
+                return Error(IoError.InvalidInput)
+            }
+            var low = (ulong)v4
+            if bits < 32 && low & ((1 << (ulong)(32 - bits)) - 1) != 0 {
+                return Error(IoError.InvalidInput)
+            }
+            return Ok(IpNetwork { high = 0, low = low, v6 = false, bits = (byte)bits })
+        }
+        var groups = int[8]
+        if !v6Of(host, ref groups) {
+            return Error(IoError.InvalidInput)
+        }
+        if bits < 0 {
+            bits = 128
+        }
+        if bits > 128 {
+            return Error(IoError.InvalidInput)
+        }
+        ulong high = 0
+        ulong low = 0
+        for at in 0..4 {
+            high = high << 16 | (ulong)groups[at]
+            low = low << 16 | (ulong)groups[at + 4]
+        }
+        var past = false
+        if bits == 0 {
+            past = high != 0 || low != 0
+        } else if bits <= 64 {
+            past = low != 0 || (bits < 64 && high & ((1 << (ulong)(64 - bits)) - 1) != 0)
+        } else if bits < 128 {
+            past = low & ((1 << (ulong)(128 - bits)) - 1) != 0
+        }
+        if past {
+            return Error(IoError.InvalidInput)
+        }
+        return Ok(IpNetwork { high = high, low = low, v6 = true, bits = (byte)bits })
+    }
+
+    // Whether the host of `address` is in the network; its port and its zone are not looked at. A
+    // v4 address in a v6 one (`::ffff:1.2.3.4`) is the v4 address it is, as a socket gives it.
+    public bool contains(read this, SocketAddress address) {
+        var high = address.high
+        var low = address.low
+        var v6 = address.v6
+        if v6 && high == 0 && low >> 32 == 0xffff {
+            v6 = false
+            low = low & 0xffffffff
+        }
+        if v6 != this.v6 {
+            return false
+        }
+        if this.bits == 0 {
+            return true
+        }
+        if !v6 {
+            var shift = (ulong)(32 - this.bits)
+            return low >> shift == this.low >> shift
+        }
+        if this.bits <= 64 {
+            var shift = (ulong)(64 - this.bits)
+            return high >> shift == this.high >> shift
+        }
+        var shift = (ulong)(128 - this.bits)
+        return high == this.high && low >> shift == this.low >> shift
+    }
+
+    // How many of the first bits of an address name the network.
+    public int prefixLength(read this) {
+        return this.bits
+    }
+
+    // The address, `/` and its bits: `10.0.0.0/8`, `2001:db8::/32`.
+    public void format(read this, ref Formatter f) {
+        if this.v6 {
+            SocketAddress { high = this.high, low = this.low, v6 = true, number = 0, zone = 0 }.writeV6(ref f)
+        } else {
+            writeDotted(this.low, ref f)
+        }
+        f.write($"/{this.bits}")
+    }
+}
+
 // What one receive of a datagram gave: how many bytes it put into the buffer, and who sent it.
 public struct Received : ICopyable, IEquatable, IFormattable {
     public readonly nint count

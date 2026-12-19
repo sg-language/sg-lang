@@ -252,6 +252,18 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     nint beforeRouting
     // Whether `useBeforeRouting` came after `use`, which the start refuses (choice 3663).
     bool misordered
+    // The links of `std` added (choice 3106), by the name of their method, and the place of the
+    // last, -1 before the first.
+    List<string> placed
+    nint place
+    // What the links of `std` were given that is wrong, and links out of their place: errors of the
+    // start, which `runAsync` gives back before it listens.
+    List<string> mistakes
+    // The settings' `server.proxies` and `server.hosts`, each item apart.
+    List<string> proxies
+    List<string> hosts
+    // Whether the link of hosts takes every host, which in production the log says at the start.
+    bool everyHost
     // What changes every problem before it is written, in the order given.
     List<IProblemShaper*> shapers
     // The links of the routes (choice 3776), made once `runAsync` has them all; `null` before.
@@ -265,7 +277,7 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         var routes = Routes<S> { state = share state }
         return HttpApp<S> {
             state = state, routes = routes, environment = host.environment.clone(), clock = host.clock.clone(), server = settings.options(), listens = List<HttpAppListen>(), urls = settings.addresses(), endpoint = new HttpNotFound {},
-            links = List<IMiddleware*>(), beforeRouting = 0, misordered = false, shapers = List<IProblemShaper*>()
+            links = List<IMiddleware*>(), beforeRouting = 0, misordered = false, placed = List<string>(), place = -1, mistakes = List<string>(), proxies = httpItems(settings.proxies), hosts = httpItems(settings.hosts), everyHost = false, shapers = List<IProblemShaper*>()
         }
     }
 
@@ -300,6 +312,70 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         this.beforeRouting += 1
     }
 
+    // Adds the link of forwarded headers (part 8, proposal 3; choices 3807 and 3810), the first of
+    // the links of `std`, before the endpoint is found, as ASP.NET Core's `UseForwardedHeaders`: from
+    // a connection of a proxy `options` names, or the settings' `server.proxies` when it names
+    // none, `ctx.connection.remote()` is the client of `X-Forwarded-For`, `ctx.request.scheme()`
+    // the scheme of `X-Forwarded-Proto`, and the host and the prefix when `options` takes them; from
+    // anyone else they are passed over.
+    public void useForwardedHeaders(ref this, ForwardedHeaders options = ForwardedHeaders {}) {
+        this.placing("useForwardedHeaders", HttpPlaceForwarded, true)
+        var link = HttpForwardedLink.made(options, this.proxies, ref this.mistakes)
+        this.addBeforeRouting(new link)
+    }
+
+    // Adds the link of hosts (part 8, proposal 4), after the forwarded headers and before the
+    // endpoint is found, as ASP.NET Core's `UseHostFiltering`: a request for a host `options` does
+    // not name, or the settings' `server.hosts` when it names none, is answered 400. With none named
+    // every host is taken, and in production the log says so at the start.
+    public void useHostFiltering(ref this, HostFiltering options = HostFiltering {}) {
+        this.placing("useHostFiltering", HttpPlaceHost, true)
+        var link = HttpHostLink.made(options, this.hosts, ref this.mistakes)
+        this.everyHost = link.every
+        this.addBeforeRouting(new link)
+    }
+
+    // Adds the link that takes `base` off the front of the path (part 8, choice 3808), after the
+    // host and before the endpoint is found, as ASP.NET Core's `UsePathBase`: a program served at
+    // `/shop` by a proxy that passes the path on as it came finds its routes as at `/`, and
+    // `ctx.request.pathBase()` and every link of `ctx.links` start with `/shop`; a request whose path
+    // does not start with it is passed on as it came. `base` is segments of a path, `/shop`, `/eu/shop`.
+    public void usePathBase(ref this, read string base) {
+        this.placing("usePathBase", HttpPlacePathBase, true)
+        if !httpPathBaseGood(base) {
+            this.mistakes.add($"`app.usePathBase(\"{base}\")`: a base is segments of a path, `/shop` or `/eu/shop`, with no `/` at its end, no segment empty, `.` or `..`, and no `?`, `#` or `%`".toString())
+        }
+        this.addBeforeRouting(new HttpPathBaseLink { base = base.clone() })
+    }
+
+    // Puts a link of `std` in its place (choice 3106): one added twice, after a link of a later
+    // place, or before routing after a link of `use`, is a mistake of the start, which names the
+    // two and writes the order.
+    void placing(ref this, read string name, nint place, bool beforeRouting) {
+        for added in read this.placed {
+            if added == name {
+                this.mistakes.add($"`app.{name}()` was called twice: each link of `std` runs once".toString())
+                return
+            }
+        }
+        if place < this.place {
+            var last = read this.placed[this.placed.length() - 1]
+            this.mistakes.add($"`app.{name}()` was called after `app.{last}()`, whose link runs after its own: `start` adds the links of `std` in the order they run, {HttpStdOrder}".toString())
+        } else if beforeRouting && this.links.length() > this.beforeRouting {
+            this.mistakes.add($"`app.{name}()` was called after `app.use(...)`: its link runs before the endpoint is found, so before every link of `use`, and `start` adds it first; the links of `std` run in this order, {HttpStdOrder}".toString())
+        }
+        this.placed.add(name.clone())
+        if place > this.place {
+            this.place = place
+        }
+    }
+
+    // Adds a link of `std` to those that run before routing, after those added before.
+    void addBeforeRouting(ref this, IMiddleware* link) {
+        this.links.insert(this.beforeRouting, link)
+        this.beforeRouting += 1
+    }
+
     // Adds a shaper of problems (choices 3596 and 3675), run on every problem the application writes,
     // after those added before.
     public void shapeProblems(ref this, IProblemShaper* shaper) {
@@ -320,6 +396,9 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     // error of a client that has gone, or of a connection a limit closed, is given to the server,
     // which answers nothing. Once an answer has begun, the connection is cut.
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        // What the links in front set for the request before (part 8).
+        ctx.connection.forwarded = null
+        ctx.links.base = null
         // Once for each connection, whose context serves its requests.
         if ctx.links.table is null {
             var links = read this.routeLinks
@@ -353,6 +432,19 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         try host.checkWorks()
         if app.misordered {
             return Error(AppError.Text("`useBeforeRouting` was called after `use`: a link before routing runs before every link of `use`, so `start` adds them in that order, `app.useBeforeRouting(...)` for each and then `app.use(...)` for each"))
+        }
+        if !app.mistakes.isEmpty() {
+            var text = List<byte>()
+            for mistake in app.mistakes {
+                if !text.isEmpty() {
+                    text.addAll("\n".asBytes())
+                }
+                text.addAll(mistake.asBytes())
+            }
+            return Error(AppError.Text(httpText(text[..]).clone()))
+        }
+        if app.everyHost && app.environment == "production" {
+            Log.warn("every host is taken: the link of hosts names none, so a name someone else points at the server reaches it; the settings' `server.hosts` names those it serves, `*` for every one")
         }
         // How versions are read (proposal 21), taken by the routes once they are all added.
         var versioning = app.routes.versioning
@@ -707,11 +799,31 @@ struct ServerSettings : IDecodable, IValidatable {
     Duration? shutdownTimeout = null
     Duration? drainDelay = null
     long? maxConnections = null
+    // The proxies whose forwarded headers `app.useForwardedHeaders()` takes (part 8, proposal 3),
+    // addresses and networks with `;` between two: "10.0.0.0/8;192.168.1.5".
+    string proxies = ""
+    // The hosts `app.useHostFiltering()` takes requests for (part 8, proposal 4), with `;` between
+    // two, as ASP.NET Core's `AllowedHosts`: "shop.example;*.shop.example", `*` for every one.
+    string hosts = ""
 
     public void validate(read this, ref Checks check) {
         var wrong = httpUrlsWrong(this.urls)
         if wrong is not null {
             check.fail("urls", "urls", wrong)
+        }
+        for proxy in httpItems(this.proxies) {
+            if IpNetwork.parse(proxy) is Error(_) {
+                check.fail("proxies", "proxies", $"holds `{proxy}`, which is not an address or a network: \"10.0.0.0/8;192.168.1.5\"".toString())
+            }
+        }
+        for host in httpItems(this.hosts) {
+            if host == "*" {
+                continue
+            }
+            var hostWrong = httpHostWrong(host)
+            if hostWrong is not null {
+                check.fail("hosts", "hosts", $"holds `{host}`, which {hostWrong}".toString())
+            }
         }
         AppHost.checkTime(ref check, "shutdownTimeout", this.shutdownTimeout)
         AppHost.checkTime(ref check, "drainDelay", this.drainDelay)
@@ -881,6 +993,18 @@ string? httpUrlsWrong(read string urls) {
         }
     }
     return null
+}
+
+// The items of a setting with `;` between two, each trimmed, the empty ones left out.
+List<string> httpItems(read string text) {
+    var items = List<string>()
+    for item in text.split(";") {
+        var one = item.trim()
+        if !one.isEmpty() {
+            items.add(one.clone())
+        }
+    }
+    return items
 }
 
 // Whether `host` is the host of an address of `server.urls`: `*`, an address of IPv6 in `[` and

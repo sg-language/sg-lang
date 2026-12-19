@@ -172,6 +172,7 @@ FileAnswer	library type	Types of the library	a type of the library, in HTTP		htt
 FileChange	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#watching-a-folder
 FileInfo	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#whole-files
 FileKind	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#directory
+ForwardedHeaders	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#forwardedheaders
 Func	library type	Types of the library	the type of a function as a value: Func<int, bool> holds the address of a named function that takes an int and returns a bool	func	https://sg-lang.org/reference/func
 Gzip	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression
 HashMap	library type	Types of the library	a type of the library, in Collections		https://sg-lang.org/library/collections#hashmapk-v
@@ -179,6 +180,7 @@ HashSet	library type	Types of the library	a type of the library, in Collections	
 Hex	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#hex
 Hkdf	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash#keys-made-from-a-secret
 Hmac	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash
+HostFiltering	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#hostfiltering
 Http2Options	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#http2options
 HttpAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpanswer
 HttpAnswerHead	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpanswerhead
@@ -237,6 +239,7 @@ ILendingDecoder	library type	Types of the library	a type of the library, in Hex,
 IMiddleware	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#imiddleware
 Instant	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#instant
 IoError	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#ioerror
+IpNetwork	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#ipnetwork
 IProblemShaper	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iproblemshaper
 IReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IRows	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#irows
@@ -388,7 +391,7 @@ Socket options	module	Modules of the library	UdpOptions and Multicast, broadcast
 Tasks	module	Modules of the library	Task, TaskGroup, Channel and Sender, shared locked values, atomics and cancellation, with their signatures		https://sg-lang.org/library/tasks
 Text	module	Modules of the library	string, read string and char, with every method they have		https://sg-lang.org/library/string
 The command line	module	Modules of the library	CommandLine and CommandLineArguments, the flags, options and words a program takes, read the GNU way		https://sg-lang.org/library/commandline
-The network	module	Modules of the library	TcpListener and TcpStream, UnixListener and UnixStream for sockets of the machine, UdpSocket for datagrams, and SocketAddress		https://sg-lang.org/library/network
+The network	module	Modules of the library	TcpListener and TcpStream, UnixListener and UnixStream for sockets of the machine, UdpSocket for datagrams, SocketAddress and IpNetwork		https://sg-lang.org/library/network
 Time	module	Modules of the library	Duration, Instant, DateTime and DateTimeOffset, and the clocks under them		https://sg-lang.org/library/time
 TLS	module	Modules of the library	TlsStream, TlsClientOptions and TlsServerOptions, a client's connection of TLS 1.3 or 1.2 over any stream, the server checked by the system, by the roots a program trusts or by a key it pins, a server of TLS 1.3 or 1.2 with a certificate for each name, and TlsError and TlsAlert		https://sg-lang.org/library/tls
 What every type has	module	Modules of the library	the methods the language gives a struct, a union, an enum, a T?, a bool, a shared T, an async function value and any value, the variants of Result, and the functions of the language		https://sg-lang.org/library/types
