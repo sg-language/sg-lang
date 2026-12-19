@@ -352,6 +352,7 @@ the route `GET /v{n}`: a segment is a value or a word, not both: `v{n}`
 | `RouteGroup<T> group<T>(ref this, read string prefix, shared T state, read Route route = Route {}) from this where T : ISendable` | A [group](#groups-of-routes) of routes whose templates start with `prefix`, its endpoints given `state` |
 | `RouteGroup<T> host<T>(ref this, read string host, shared T state, read Route route = Route {}) from this where T : ISendable` | A group whose routes a request to `host` alone sees, its port aside: `api.example.com`, or `*.example.com` for every name below it |
 | `void health(ref this, read string prefix, Health? health = null, read Route route = Route {})` | Adds the [probes of health](#the-probes-of-health) under `prefix`, `GET {prefix}/live` and `GET {prefix}/ready`, as ASP.NET Core's `MapHealthChecks` |
+| `void files(ref this, read string prefix, read string folder, read StaticFiles options = StaticFiles {}, read Route route = Route {})` | Adds the [files](#files) of `folder` under `prefix`, `GET` and `HEAD` of `{prefix}/{*path}`, `/` for the whole site, as ASP.NET Core's `MapStaticAssets` |
 | `RouteGroup<T> listener<T>(ref this, read string name, shared T state, read Route route = Route {}) from this where T : ISendable` | A group whose routes a request through the listener `name` alone sees (`ListenOptions.name`) |
 | `Links links(read this)` | The [links](#links-made-from-a-route) to the routes added so far, as `ctx.links` gives them in a request: for links made outside one |
 
@@ -1414,6 +1415,7 @@ from.
 | `RouteGroup<T> host<T>(ref this, read string host, shared T state, read Route route = Route {}) from this where T : ISendable` | A group inside this one whose routes a request to `host` alone sees |
 | `RouteGroup<T> listener<T>(ref this, read string name, shared T state, read Route route = Route {}) from this where T : ISendable` | A group inside this one whose routes a request through the listener `name` alone sees |
 | `void health(ref this, read string prefix, Health? health = null, read Route route = Route {})` | Adds the [probes of health](#the-probes-of-health) under `prefix`, after the prefix of the group: on a group of a listener, for the platform alone |
+| `void files(ref this, read string prefix, read string folder, read StaticFiles options = StaticFiles {}, read Route route = Route {})` | Adds the [files](#files) of `folder` under `prefix`, after the prefix of the group: behind the group's links, a folder only some may read |
 
 ## `Route`
 
@@ -1597,6 +1599,51 @@ async Result<FileAnswer, HttpError> report(ReportKey key, read Shop shop, ref Ht
   empty file, and an `if-range` that no longer names the file (its tag, compared strongly, or its time) get the
   whole file.
 - A `HEAD` reads none of the file. The bytes are copied in pieces of 64 KB.
+
+## Files
+
+`app.routes.files(prefix, folder)` serves the files of a folder as a route, as ASP.NET Core's `MapStaticAssets`
+does: `GET` and `HEAD` of `{prefix}/{*path}`, from the folder `Directory.openRoot` opens as the run starts, so that
+no path leads out of it, `..`, a link or a name of the system. A path not whole is from the folder the program runs
+in; a folder that does not open ends the run before it listens.
+
+```sg nocheck
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.routes.get("/api/orders/{id}", order)
+    // A build of Vite: the page, and the scripts whose names hold a hash of what they hold.
+    app.routes.files("/", "dist", StaticFiles { fallback = "index.html" })
+    app.routes.files("/assets", "dist/assets", StaticFiles { cacheControl = "public, max-age=31536000, immutable" })
+    return Ok(app)
+}
+```
+
+- The route takes a path only when the folder has a file there: a request for one it does not have goes on as if
+  the route were not there, to another route, 405, 308, the fallback of the application or 404. A `POST` of a
+  path with no file is 404, and of a file there is 405. Being a route, it passes every link, and an endpoint of the
+  program wins over it by the rule of the most specific: `/api/orders/7` above goes to `order`.
+- A folder is its `index.html`; a path to it without the slash at its end is sent there with 308, its query kept.
+  No list of a folder is given. A name that starts with `.`, of a file or of a folder on the way (`.env`,
+  `.git/config`), is not there.
+- A file is sent as [`FileAnswer`](#fileanswer) sends one: `etag`, `last-modified`, 304, 412, one range,
+  `x-content-type-options: nosniff`. Its type is told by its extension, whatever its case: `text/html`, `text/css`,
+  `text/javascript`, `application/json`, `image/svg+xml`, `font/woff2`, `application/wasm` and the other common
+  types of the web, without a charset; `application/octet-stream` for an extension the table does not have, never
+  guessed from the bytes.
+- A file compressed beforehand beside it, `app.js.br` or `app.js.gz`, is sent in its place to a client whose
+  `accept-encoding` takes it, the greater weight first and brotli on a tie, with `content-encoding`, a tag of its
+  own, and `vary: accept-encoding` with every answer of the file. One written before the file it was made from is
+  not sent.
+- The files of a group pass its links, `app.routes.group("/reports", share shop, Route {...}).files("", "reports")`.
+
+## `StaticFiles`
+
+How a [route of files](#files) answers.
+
+| Field | Default | What it is |
+|---|---|---|
+| `string cacheControl` | `"no-cache"` | The `cache-control` of each file and of its 304; none when empty. `no-cache` has the client ask each time, which `etag` answers with 304; a folder whose names hold a hash of what they hold is given `public, max-age=31536000, immutable`. No name is guessed from. A value with a line break or another byte of control ends the run before it serves |
+| `string fallback` | `""` | A file of the folder sent, with `cache-control: no-cache`, to a `GET` or a `HEAD` of a path of the route that has no file and whose last segment has no `.`, as ASP.NET Core's `MapFallbackToFile`: `index.html`, for an application of one page that reads its paths itself. A missing `app.js` is still 404. One that is not a file of the folder ends the run before it serves |
 
 ## `StreamAnswer`
 

@@ -165,6 +165,16 @@ public struct Routes<S> where S : ISendable {
         this.table.calls += 1
         this.table.addHealth(-1, prefix, health, route)
     }
+
+    // Adds the files of `folder` under `prefix` (part 8, proposals 7 and 8), as ASP.NET Core's
+    // `MapStaticAssets`: `GET` and `HEAD` of `{prefix}/{*path}`, `/` or `""` for the whole site,
+    // which take a path only when the folder has a file there. The folder is opened as the run
+    // starts, from the folder the program runs in when its path is not whole; one that does not open
+    // is an error of the start.
+    public void files(ref this, read string prefix, read string folder, read StaticFiles options = StaticFiles {}, read Route route = Route {}) {
+        this.table.calls += 1
+        this.table.addFiles(-1, prefix, folder, options, route)
+    }
 }
 
 // A group of routes (proposals 12, 18 and 19, choices 3764 to 3767): what `app.routes.group`,
@@ -266,6 +276,13 @@ public struct RouteGroup<from routes, S> where S : ISendable {
         this.table.calls += 1
         this.table.addHealth(this.index, prefix, health, route)
     }
+
+    // Adds the files of `folder` under `prefix`, after the prefix of the group, as
+    // `app.routes.files` does: behind the group's links, a folder only some may read.
+    public void files(ref this, read string prefix, read string folder, read StaticFiles options = StaticFiles {}, read Route route = Route {}) {
+        this.table.calls += 1
+        this.table.addFiles(this.index, prefix, folder, options, route)
+    }
 }
 
 // The routes as the pipeline reads them: the list, and the tree they are found by.
@@ -298,6 +315,10 @@ struct HttpRouteTable {
     List<HttpVersionPolicy> policies = List<HttpVersionPolicy>()
     List<HttpVersionReport> reports = List<HttpVersionReport>()
     Clock? clock = null
+    // The folders of the routes of files (part 8, proposal 7), each a route's `folder`: as the
+    // routes name them, and opened as the run starts.
+    List<HttpFolderPlan> plans = List<HttpFolderPlan>()
+    List<HttpFolder> folders = List<HttpFolder>()
 
     // Makes a group inside `parent`, -1 for none, as `Routes.group`, `host` and `listener` say, and
     // gives its place in `groups`. One that does not read is kept, its mistake in `mistakes`, so that
@@ -379,6 +400,45 @@ struct HttpRouteTable {
         var probes = httpHealthOf(health, ref this.mistakes)
         _ = this.add(group, "GET", $"{prefix}/live".toString(), new HttpPlainRouted { endpoint = new HttpHealthLive { detailed = detailed } }, route)
         _ = this.add(group, "GET", $"{prefix}/ready".toString(), new HttpPlainRouted { endpoint = new HttpHealthReady { health = probes } }, route)
+    }
+
+    // Adds the route of the files of `folder` under `prefix`, in `group`, -1 for none, as
+    // `Routes.files` says; the folder is opened as the run starts (`openFoldersAsync`).
+    void addFiles(ref this, nint group, read string prefix, read string folder, read StaticFiles options, read Route route) {
+        var template = prefix == "/" ? "" : prefix.clone()
+        template.write("/{*path}")
+        var named = this.template(group, "GET", template)
+        if named is null {
+            return
+        }
+        if headerValue(options.cacheControl) is Error(_) {
+            this.mistakes.add($"the files of `{named}`: `cacheControl` is not the value of a header, which has no line break and no other byte of control".toString())
+            return
+        }
+        var at = this.addWhole(group, "GET", named, new HttpFilesRouted { folder = this.plans.length() }, route, null)
+        if at >= 0 {
+            this.list[at].folder = this.plans.length()
+            this.plans.add(HttpFolderPlan { path = folder.clone(), template = named.clone(), cacheControl = options.cacheControl.clone(), fallback = options.fallback.clone() })
+        }
+    }
+
+    // Opens the folders of the routes of files (part 8, proposal 7), as the run starts: one that
+    // does not open, and a fallback that is not a file of its folder, is a mistake of the start.
+    async void openFoldersAsync(ref this, read CancellationToken token) {
+        for at in 0..this.plans.length() {
+            var path = this.plans[at].path.clone()
+            var template = this.plans[at].template.clone()
+            var fallback = this.plans[at].fallback.clone()
+            match await Directory.openRootAsync(path, token) {
+                Ok(root) => {
+                    if !fallback.isEmpty() && (httpFileHidden(fallback) || !await httpRootRegular(root, fallback, token)) {
+                        this.mistakes.add($"the files of `{template}`: the fallback `{fallback}` is not a file of the folder `{path}`".toString())
+                    }
+                    this.folders.add(HttpFolder { root = root, cacheControl = this.plans[at].cacheControl.clone(), fallback = fallback })
+                }
+                Error(e) => this.mistakes.add($"the files of `{template}`: the folder `{path}` does not open: {e}".toString())
+            }
+        }
     }
 
     // Adds a route as `Routes.add` says, in `group`, -1 for none, and gives its place in `list`; -1
@@ -658,6 +718,82 @@ struct HttpRouteTable {
         }
     }
 
+    // For a request whose route is one of files, or whose answer 405, 204 to `OPTIONS` or 308 is
+    // one a route of files gives, whether its folder has the file (part 8, proposal 7): a route of
+    // files takes a path only when it does, so a request for one it does not have is found again as
+    // if the route were not there. What the path is, a file, a folder or the fallback, is kept for
+    // the endpoint.
+    async void settleAsync(read this, ref HttpContext ctx, read RouterOptions options) {
+        while true {
+            var routed = ctx.request.routed
+            nint files = -1
+            var rest = ""
+            var other = routed == HttpRoutedSlash
+            if routed >= 0 {
+                files = routed
+                if this.list[files].folder >= 0 {
+                    var marks = read ctx.request.routeMarks
+                    rest = httpDecoded(ctx.request.reading.block[marks[marks.length() - 2]..marks[marks.length() - 1]], false)
+                }
+            } else if routed == HttpRoutedMethod || routed == HttpRoutedOptions || other {
+                files = this.filesOf(ctx, other, ref rest)
+            }
+            if files < 0 || this.list[files].folder < 0 {
+                return
+            }
+            // Only a `GET` or a `HEAD` is sent the fallback; a 405 to another method is not given
+            // by it. A folder not opened, by a server given the application without `runAsync`,
+            // has no file.
+            var folder = this.list[files].folder
+            var pick = HttpFilePick { kind = HttpFileNone, path = "" }
+            if folder < this.folders.length() {
+                pick = await httpFilePick(this.folders[folder], rest, routed >= 0 || other, ctx.aborted)
+            }
+            if pick.kind != HttpFileNone {
+                if routed >= 0 {
+                    ctx.request.fileKind = pick.kind
+                    ctx.request.filePath = pick.path
+                }
+                return
+            }
+            if other {
+                // The path with the slash at its end added or taken away has no file either.
+                ctx.request.routed = HttpNotRouted
+                return
+            }
+            ctx.request.routeUnseen.add(files)
+            this.route(ref ctx, options)
+        }
+    }
+
+    // The route of files that a `GET` of the request's path finds, or of the path with the slash at
+    // its end added or taken away when `other` (for a `GET` or a `HEAD` alone), as `look` finds
+    // them; -1 for none, and for a route of another kind. The rest of the path the route takes, its
+    // `{*path}`, is put in `rest`.
+    nint filesOf(read this, read HttpContext ctx, bool other, ref string rest) {
+        var block = read ctx.request.reading.block
+        var path = block[ctx.request.pathStart..ctx.request.pathEnd]
+        var method = block[ctx.request.reading.start..ctx.request.reading.marks[0]]
+        if other && !httpSameName(method, "get".asBytes()) && !httpSameName(method, "head".asBytes()) {
+            return -1
+        }
+        var turned = other ? httpRouteOtherSlash(path) : List<byte>()
+        if !other {
+            turned.addAll(path)
+        }
+        if turned.isEmpty() || turned[0] != '/' {
+            return -1
+        }
+        var marks = List<nint>()
+        var asked = List<string>()
+        var found = this.find(turned[..], 0, 1, "GET".asBytes(), httpRouteHostOf(ctx.request.reading.host()), ctx.connection.listener(), ctx.request.routeUnseen, ref marks, asked, false)
+        if found < 0 || this.list[found].folder < 0 {
+            return -1
+        }
+        rest = httpDecoded(turned[marks[marks.length() - 2]..marks[marks.length() - 1]], false)
+        return found
+    }
+
     // Whether a route or a group names networks (choice 3801), which the link of networks reads.
     bool namesNetworks(read this) {
         for group in read this.groups {
@@ -706,9 +842,9 @@ struct HttpRouteTable {
         if this.versioned {
             this.versionsAsked(ctx.request, ref asked)
         }
-        var found = this.find(path, 0, first, method, host, listener, ref ctx.request.routeMarks, asked, false)
+        var found = this.find(path, 0, first, method, host, listener, ctx.request.routeUnseen, ref ctx.request.routeMarks, asked, false)
         if found < 0 && httpSameName(method, "head".asBytes()) {
-            found = this.find(path, 0, first, "GET".asBytes(), host, listener, ref ctx.request.routeMarks, asked, false)
+            found = this.find(path, 0, first, "GET".asBytes(), host, listener, ctx.request.routeUnseen, ref ctx.request.routeMarks, asked, false)
         }
         if found >= 0 {
             if !this.list[found].versions.isEmpty() {
@@ -734,9 +870,9 @@ struct HttpRouteTable {
             // A route of the method whose versions the request does not ask for: answered 400, or
             // 404 as a path no route has when only the path says versions, as in `Asp.Versioning`.
             var marks = List<nint>()
-            var any = this.find(path, 0, first, method, host, listener, ref marks, asked, true)
+            var any = this.find(path, 0, first, method, host, listener, ctx.request.routeUnseen, ref marks, asked, true)
             if any < 0 && httpSameName(method, "head".asBytes()) {
-                any = this.find(path, 0, first, "GET".asBytes(), host, listener, ref marks, asked, true)
+                any = this.find(path, 0, first, "GET".asBytes(), host, listener, ctx.request.routeUnseen, ref marks, asked, true)
             }
             if any >= 0 {
                 ApiVersion? picked = null
@@ -748,16 +884,16 @@ struct HttpRouteTable {
             }
         }
         var places = List<nint>()
-        if this.takes(path, 0, first, host, listener, ref places) {
+        if this.takes(path, 0, first, host, listener, ctx.request.routeUnseen, ref places) {
             ctx.request.routed = httpSameName(method, "options".asBytes()) ? HttpRoutedOptions : HttpRoutedMethod
             return
         }
         if options.redirectSlash && path.length() > 1 {
             var other = httpRouteOtherSlash(path)
             var marks = List<nint>()
-            var target = this.find(other[..], 0, 1, method, host, listener, ref marks, asked, false)
+            var target = this.find(other[..], 0, 1, method, host, listener, ctx.request.routeUnseen, ref marks, asked, false)
             if target < 0 && httpSameName(method, "head".asBytes()) {
-                target = this.find(other[..], 0, 1, "GET".asBytes(), host, listener, ref marks, asked, false)
+                target = this.find(other[..], 0, 1, "GET".asBytes(), host, listener, ctx.request.routeUnseen, ref marks, asked, false)
             }
             if target >= 0 {
                 ctx.request.routed = HttpRoutedSlash
@@ -815,25 +951,8 @@ struct HttpRouteTable {
                 Error(e) => return Error(HttpError.Io(e))
             }
         }
-        if routed == HttpRoutedSlash {
-            var block = read ctx.request.reading.block
-            var target = httpRouteOtherSlash(block[ctx.request.pathStart..ctx.request.pathEnd])
-            // The part the links in front took off goes before it again (part 8).
-            var based = read ctx.request.based
-            if based is not null {
-                var whole = List<byte>()
-                httpLinkEscape(ref whole, based.asBytes(), true)
-                whole.addAll(target[..])
-                target = whole
-            }
-            if ctx.request.queryStart > ctx.request.pathEnd {
-                target.add('?')
-                target.addAll(block[ctx.request.queryStart..ctx.request.queryEnd])
-            }
-            // A path the redirect would take off the site, `//host/`, is taken by no route.
-            if ctx.response.redirect(httpText(target[..]), 308) is Ok {
-                return Ok()
-            }
+        if routed == HttpRoutedSlash && httpRedirectOtherSlash(ref ctx) {
+            return Ok()
         }
         return await fallback.handleAsync(ref ctx)
     }
@@ -987,9 +1106,9 @@ struct HttpRouteTable {
         var asked = List<string>()
         this.versionsAsked(ctx.request, ref asked)
         var marks = List<nint>()
-        any = this.find(path, 0, 1, method, host, listener, ref marks, asked, true)
+        any = this.find(path, 0, 1, method, host, listener, ctx.request.routeUnseen, ref marks, asked, true)
         if any < 0 && httpSameName(method, "head".asBytes()) {
-            any = this.find(path, 0, 1, "GET".asBytes(), host, listener, ref marks, asked, true)
+            any = this.find(path, 0, 1, "GET".asBytes(), host, listener, ctx.request.routeUnseen, ref marks, asked, true)
         }
         var kind = HttpVersionUnspecified
         var served = List<ApiVersion>()
@@ -1306,7 +1425,7 @@ struct HttpRouteTable {
     // the most specific, so a word first, then `{name}`, then `{*name}`, going back when one finds
     // none further on. The places of its values are added to `marks`, two for each, from where the
     // path starts. -1 for none.
-    nint find(read this, read byte[] path, nint node, nint at, read byte[] method, read byte[] host, read string listener, ref List<nint> marks, read List<string> asked, bool anyVersion) {
+    nint find(read this, read byte[] path, nint node, nint at, read byte[] method, read byte[] host, read string listener, read List<nint> unseen, ref List<nint> marks, read List<string> asked, bool anyVersion) {
         var end = at
         while end < path.length() && path[end] != '/' {
             end += 1
@@ -1315,7 +1434,7 @@ struct HttpRouteTable {
         var here = read this.nodes[node]
         for child in read here.words {
             if httpRouteWord(path[at..end], this.nodes[child].word) {
-                var found = last ? this.ending(this.nodes[child].ends, method, host, listener, path, marks, asked, anyVersion) : this.find(path, child, end + 1, method, host, listener, ref marks, asked, anyVersion)
+                var found = last ? this.ending(this.nodes[child].ends, method, host, listener, unseen, path, marks, asked, anyVersion) : this.find(path, child, end + 1, method, host, listener, unseen, ref marks, asked, anyVersion)
                 if found >= 0 {
                     return found
                 }
@@ -1326,14 +1445,14 @@ struct HttpRouteTable {
         if here.value >= 0 && end > at {
             marks.add(at)
             marks.add(end)
-            var found = last ? this.ending(this.nodes[here.value].ends, method, host, listener, path, marks, asked, anyVersion) : this.find(path, here.value, end + 1, method, host, listener, ref marks, asked, anyVersion)
+            var found = last ? this.ending(this.nodes[here.value].ends, method, host, listener, unseen, path, marks, asked, anyVersion) : this.find(path, here.value, end + 1, method, host, listener, unseen, ref marks, asked, anyVersion)
             if found >= 0 {
                 return found
             }
             _ = marks.removeLast()
             _ = marks.removeLast()
         }
-        var rest = this.ending(here.rests, method, host, listener, path, marks, asked, anyVersion)
+        var rest = this.ending(here.rests, method, host, listener, unseen, path, marks, asked, anyVersion)
         if rest >= 0 {
             marks.add(at)
             marks.add(path.length())
@@ -1347,11 +1466,11 @@ struct HttpRouteTable {
     // let in are in that order. A route of versions is one of them when it serves the version the
     // request asks for (proposal 21), or, for `anyVersion`, whatever version it asks for; its
     // segment `{version}` is a `v` and a version (choice 3788) or it takes no path.
-    nint ending(read this, read List<nint> routes, read byte[] method, read byte[] host, read string listener, read byte[] path, read List<nint> marks, read List<string> asked, bool anyVersion) {
+    nint ending(read this, read List<nint> routes, read byte[] method, read byte[] host, read string listener, read List<nint> unseen, read byte[] path, read List<nint> marks, read List<string> asked, bool anyVersion) {
         nint best = -1
         for route in read routes {
             var it = read this.list[route]
-            if !httpSameName(method, it.method.asBytes()) {
+            if !httpSameName(method, it.method.asBytes()) || (!unseen.isEmpty() && unseen.contains(route)) {
                 continue
             }
             if !it.versions.isEmpty() {
@@ -1374,9 +1493,9 @@ struct HttpRouteTable {
 
     // Whether a route among `routes` that the request's host and listener see takes the path, as
     // `takes` finds it with `marks`.
-    bool seen(read this, read List<nint> routes, read byte[] host, read string listener, read byte[] path, read List<nint> marks) {
+    bool seen(read this, read List<nint> routes, read byte[] host, read string listener, read List<nint> unseen, read byte[] path, read List<nint> marks) {
         for route in read routes {
-            if (!this.placed || httpRouteSeen(this.list[route], host, listener)) && this.written(route, path, marks) {
+            if (!this.placed || httpRouteSeen(this.list[route], host, listener)) && this.written(route, path, marks) && (unseen.isEmpty() || !unseen.contains(route)) {
                 return true
             }
         }
@@ -1398,7 +1517,7 @@ struct HttpRouteTable {
 
     // Whether a route of any method that the request sees takes the path from the segment that
     // starts at `at`, the places of the values before it in `marks`.
-    bool takes(read this, read byte[] path, nint node, nint at, read byte[] host, read string listener, ref List<nint> marks) {
+    bool takes(read this, read byte[] path, nint node, nint at, read byte[] host, read string listener, read List<nint> unseen, ref List<nint> marks) {
         var end = at
         while end < path.length() && path[end] != '/' {
             end += 1
@@ -1407,7 +1526,7 @@ struct HttpRouteTable {
         var here = read this.nodes[node]
         for child in read here.words {
             if httpRouteWord(path[at..end], this.nodes[child].word) {
-                if last ? this.seen(this.nodes[child].ends, host, listener, path, marks) : this.takes(path, child, end + 1, host, listener, ref marks) {
+                if last ? this.seen(this.nodes[child].ends, host, listener, unseen, path, marks) : this.takes(path, child, end + 1, host, listener, unseen, ref marks) {
                     return true
                 }
                 break
@@ -1416,18 +1535,18 @@ struct HttpRouteTable {
         if here.value >= 0 && end > at {
             marks.add(at)
             marks.add(end)
-            if last ? this.seen(this.nodes[here.value].ends, host, listener, path, marks) : this.takes(path, here.value, end + 1, host, listener, ref marks) {
+            if last ? this.seen(this.nodes[here.value].ends, host, listener, unseen, path, marks) : this.takes(path, here.value, end + 1, host, listener, unseen, ref marks) {
                 return true
             }
             _ = marks.removeLast()
             _ = marks.removeLast()
         }
-        return this.seen(here.rests, host, listener, path, marks)
+        return this.seen(here.rests, host, listener, unseen, path, marks)
     }
 
     // The methods of every route the request sees that takes the path from the segment that starts
     // at `at`, added to `methods` once each; the places of the values before it in `marks`.
-    void methods(read this, read byte[] path, nint node, nint at, read byte[] host, read string listener, ref List<nint> marks, ref List<string> methods) {
+    void methods(read this, read byte[] path, nint node, nint at, read byte[] host, read string listener, read List<nint> unseen, ref List<nint> marks, ref List<string> methods) {
         var end = at
         while end < path.length() && path[end] != '/' {
             end += 1
@@ -1437,9 +1556,9 @@ struct HttpRouteTable {
         for child in read here.words {
             if httpRouteWord(path[at..end], this.nodes[child].word) {
                 if last {
-                    this.methodsOf(this.nodes[child].ends, host, listener, path, marks, ref methods)
+                    this.methodsOf(this.nodes[child].ends, host, listener, unseen, path, marks, ref methods)
                 } else {
-                    this.methods(path, child, end + 1, host, listener, ref marks, ref methods)
+                    this.methods(path, child, end + 1, host, listener, unseen, ref marks, ref methods)
                 }
                 break
             }
@@ -1448,20 +1567,20 @@ struct HttpRouteTable {
             marks.add(at)
             marks.add(end)
             if last {
-                this.methodsOf(this.nodes[here.value].ends, host, listener, path, marks, ref methods)
+                this.methodsOf(this.nodes[here.value].ends, host, listener, unseen, path, marks, ref methods)
             } else {
-                this.methods(path, here.value, end + 1, host, listener, ref marks, ref methods)
+                this.methods(path, here.value, end + 1, host, listener, unseen, ref marks, ref methods)
             }
             _ = marks.removeLast()
             _ = marks.removeLast()
         }
-        this.methodsOf(here.rests, host, listener, path, marks, ref methods)
+        this.methodsOf(here.rests, host, listener, unseen, path, marks, ref methods)
     }
 
-    void methodsOf(read this, read List<nint> routes, read byte[] host, read string listener, read byte[] path, read List<nint> marks, ref List<string> methods) {
+    void methodsOf(read this, read List<nint> routes, read byte[] host, read string listener, read List<nint> unseen, read byte[] path, read List<nint> marks, ref List<string> methods) {
         for route in read routes {
             var it = read this.list[route]
-            if (!this.placed || httpRouteSeen(it, host, listener)) && this.written(route, path, marks) && !methods.contains(it.method) {
+            if (!this.placed || httpRouteSeen(it, host, listener)) && this.written(route, path, marks) && !methods.contains(it.method) && (unseen.isEmpty() || !unseen.contains(route)) {
                 methods.add(it.method.clone())
             }
         }
@@ -1473,7 +1592,7 @@ struct HttpRouteTable {
         var path = ctx.request.reading.block[ctx.request.pathStart..ctx.request.pathEnd]
         var methods = List<string>()
         var marks = List<nint>()
-        this.methods(path, 0, path.length() > 0 ? 1 : 0, httpRouteHostOf(ctx.request.reading.host()), ctx.connection.listener(), ref marks, ref methods)
+        this.methods(path, 0, path.length() > 0 ? 1 : 0, httpRouteHostOf(ctx.request.reading.host()), ctx.connection.listener(), ctx.request.routeUnseen, ref marks, ref methods)
         if methods.contains("GET") && !methods.contains("HEAD") {
             methods.add("HEAD")
         }
@@ -1523,6 +1642,8 @@ struct HttpRoute {
     // (choice 3789). Both are read as the start ends.
     List<nint> policyOf = List<nint>()
     nint report = -1
+    // Its folder of files, a place in the table's `folders`, -1 for a route of another kind.
+    nint folder = -1
     // What `ctx.endpoint` is given when a request finds it.
     shared Endpoint endpoint
 }
@@ -1684,6 +1805,26 @@ HttpRouteNode httpRouteNode(List<byte> word) {
 }
 
 // A method in capitals, as `add` keeps it.
+// Answers 308 to the request's path with the slash at its end added or taken away, the part the
+// links in front took off before it again (part 8) and its query kept; false, and nothing answered,
+// for a path the redirect would take off the site, `//host/`.
+bool httpRedirectOtherSlash(ref HttpContext ctx) {
+    var block = read ctx.request.reading.block
+    var target = httpRouteOtherSlash(block[ctx.request.pathStart..ctx.request.pathEnd])
+    var based = read ctx.request.based
+    if based is not null {
+        var whole = List<byte>()
+        httpLinkEscape(ref whole, based.asBytes(), true)
+        whole.addAll(target[..])
+        target = whole
+    }
+    if ctx.request.queryStart > ctx.request.pathEnd {
+        target.add('?')
+        target.addAll(block[ctx.request.queryStart..ctx.request.queryEnd])
+    }
+    return ctx.response.redirect(httpText(target[..]), 308) is Ok
+}
+
 string httpRouteMethod(read string method) {
     var bytes = List<byte>()
     for c in method.asBytes() {

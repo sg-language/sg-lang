@@ -47,6 +47,12 @@ The types are seen from every file of a program, with no `require` line and no `
 - `health.sg`: the probes of health (part 8, choice 3814) that `routes.health(prefix, health)` of `routing.sg`
   adds: `IHealthCheck`, `Health`, and the result of the checks kept a second under a lock, a probe that comes
   while they run waiting for it with `await lock ... when`, the checks run together in a `TaskGroup`.
+- `statics.sg`: the files (part 8, choices 3818 to 3820) that `routes.files(prefix, folder)` of `routing.sg` adds:
+  `StaticFiles`, what a path of a folder is (`httpFilePick`: a file, a folder of an `index.html`, the fallback or
+  nothing), the endpoint `HttpFilesRouted`, which sends through `httpSendFileAsync` of `answers.sg` the file or one
+  compressed beforehand beside it, and the table of types. The folders are opened as the run starts
+  (`openFoldersAsync`), and once a route of files is found, `settleAsync` of `routing.sg` looks at the folder and
+  finds the request again without the route when the file is not there.
 - `routing.sg`: the routes of `HttpApp` (choices 3726 to 3729): `Routes<S>`, `app.routes`, each a method, a template
   and what answers it, an `IHttpRouted` of `endpoints.sg`, made into a tree of segments as `add` adds them, with the ties and the templates that do not
   read kept for `runAsync` to name; a request's route found once, where the links of `useBeforeRouting` end, and

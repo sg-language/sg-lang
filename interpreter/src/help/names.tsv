@@ -331,6 +331,7 @@ SocketAddress	library type	Types of the library	a type of the library, in The ne
 SpecialKind	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#specialvalue-and-specialkind
 SpecialValue	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#specialvalue-and-specialkind
 Sql	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#a-program
+StaticFiles	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#staticfiles
 Status	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#nocontent-status-and-written
 StreamAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#streamanswer
 StreamReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#streamreader

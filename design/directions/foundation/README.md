@@ -184,6 +184,9 @@ The last large work before the preview comes after them ([choices 3581 to
    headers of security and the networks ([3811](../../decisions/2026-12-19.md#https-and-the-networks)); then
    the log of requests around them all, the probes of health and `useDefaults`
    ([3812 to 3817](../../decisions/2026-12-19.md#the-log-health-and-the-defaults)), which ends the first slice.
+   The files, its second slice ([3818 to 3820](../../decisions/2026-12-20.md#the-files)): a route of a folder
+   that takes a path only when the folder has a file there, how long a client keeps them said by the program, and
+   the page of an application of one page; the system's sending of a file comes with the measurements.
 
 Then each module of the library is measured ([choice
 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), the server's memory of a connection,

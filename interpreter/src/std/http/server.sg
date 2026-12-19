@@ -1078,6 +1078,12 @@ public struct HttpServerRequest {
     nint routed = HttpNotRouted
     List<byte> routeBytes = List<byte>()
     List<nint> routeMarks = List<nint>()
+    // The routes of files found for the request whose folders have no file of its path (part 8,
+    // proposal 7), which routing then does not see; what the path of the route it found is, a file,
+    // a folder or the fallback, and the path of the file in the folder.
+    List<nint> routeUnseen = List<nint>()
+    int fileKind = 0
+    string filePath = ""
     // What the links in front set (part 8): the scheme a proxy named, 1 for `http` and 2 for
     // `https`, 0 for the connection's; the part of the path taken off in front, decoded, and where
     // the path began in the block before it was. The host a proxy named is the reading's.
@@ -1496,6 +1502,9 @@ public struct HttpServerRequest {
         this.routed = HttpNotRouted
         this.routeBytes.clear()
         this.routeMarks.clear()
+        this.routeUnseen.clear()
+        this.fileKind = 0
+        this.filePath = ""
         this.formRead = false
         this.formMarks.clear()
         this.formBytes.clear()
