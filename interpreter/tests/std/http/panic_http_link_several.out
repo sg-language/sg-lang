@@ -1,0 +1,8 @@
+panic: the function `getItem` is the endpoint of several routes, each with a name of its own in `Route`: a link goes to the one of them given none
+  --> http/panic_http_link_several.sg:26:11
+ 26 |     print(app.routes.links().path(getItem, Key { id = "1" }))
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `runAsync` started here:
+  --> http/panic_http_link_several.sg:31:15
+ 31 |     try await HttpApp.runAsync(start, "LINKS")
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

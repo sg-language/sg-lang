@@ -1,0 +1,32 @@
+// An empty value of a segment is no segment of a path, which `{name}` takes (choice 3776).
+
+struct Shop {}
+
+struct Key : IDecodable, IEncodable {
+    string? id
+    List<string> tags = List<string>()
+}
+
+struct FileKey : IDecodable, IEncodable {
+    string path
+}
+
+Result<TextAnswer, HttpError> getItem(Key key, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = "item" })
+}
+
+Result<TextAnswer, HttpError> getFile(FileKey key, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = "file" })
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.routes.get("/items/{id}", getItem)
+    print(app.routes.links().path(getItem, Key { id = "" }))
+    return Ok(app)
+}
+
+async Result<void, AppError> main() {
+    try await HttpApp.runAsync(start, "LINKS")
+    return Ok()
+}

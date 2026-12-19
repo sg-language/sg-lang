@@ -343,6 +343,7 @@ the route `GET /v{n}`: a segment is a value or a word, not both: `v{n}`
 | `RouteGroup<T> group<T>(ref this, read string prefix, shared T state, read Route route = Route {}) from this where T : ISendable` | A [group](#groups-of-routes) of routes whose templates start with `prefix`, its endpoints given `state` |
 | `RouteGroup<T> host<T>(ref this, read string host, shared T state, read Route route = Route {}) from this where T : ISendable` | A group whose routes a request to `host` alone sees, its port aside: `api.example.com`, or `*.example.com` for every name below it |
 | `RouteGroup<T> listener<T>(ref this, read string name, shared T state, read Route route = Route {}) from this where T : ISendable` | A group whose routes a request through the listener `name` alone sees (`ListenOptions.name`) |
+| `Links links(read this)` | The [links](#links-made-from-a-route) to the routes added so far, as `ctx.links` gives them in a request: for links made outside one |
 
 | Field | What it is |
 |---|---|
@@ -875,13 +876,15 @@ handed: [a program of many endpoints](./many-endpoints.md) builds one.
 ## What a route says of itself
 
 A route says what the links before its endpoint need to know of it with a [`Route`](#route), given after the
-endpoint: its `name`, and `maxBodyBytes`, the most bytes of a request's body in place of the server's limit, for an
-endpoint that takes uploads. A group given one, after its state, gives it to each of its routes; a route's own is
-over its group's, and a group's over that of the group it is in.
+endpoint: a `name` of its own, and `maxBodyBytes`, the most bytes of a request's body in place of the server's
+limit, for an endpoint that takes uploads. A group given one, after its state, gives it to each of its routes; a
+route's own is over its group's, and a group's over that of the group it is in.
 
-Once the route of a request is found, `ctx.endpoint` holds its [`Endpoint`](#endpoint): the method, the template
-with the prefixes of its groups, and what its route says, for the links of `use` and the filters, as ASP.NET Core's
-`HttpContext.GetEndpoint()`. A link of `useBeforeRouting` finds `null`, and so does every link for a request no
+Once the route of a request is found, `ctx.endpoint` holds its [`Endpoint`](#endpoint): its name, the method, the
+template with the prefixes of its groups, and what its route says, for the links of `use` and the filters, as
+ASP.NET Core's `HttpContext.GetEndpoint()`. The name is the one `Route` gives, else that of the function of the
+route, its module from the root of the program in front (`orders.getOrder`; a function of the root folder by its
+own name), else the method and the template of a route of an `IEndpoint`, `GET /health`. A link of `useBeforeRouting` finds `null`, and so does every link for a request no
 route takes: those answered 405, 308 and 204 to `OPTIONS`, and the fallback. `HEAD` finds the endpoint of `GET`.
 The limit of a body is set when the route is found, so a link after it may set another with
 [`ctx.request.setMaxBodyBytes`](#httpserverrequest).
@@ -906,8 +909,7 @@ struct Logged : IMiddleware {
         if endpoint is null {
             print("  no endpoint")
         } else {
-            var name = read endpoint.route.name
-            var said = $"  {endpoint.method} {endpoint.template}, named {name ?? "-"}".toString()
+            var said = $"  {endpoint.method} {endpoint.template}, named {endpoint.name}".toString()
             var limit = endpoint.route.maxBodyBytes
             if limit is not null {
                 said = $"{said}, a body of at most {limit} bytes".toString()
@@ -932,7 +934,7 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
     app.server.stopOnSignals = false
     app.listenUnix("said.sock")
     app.use(new Logged {})
-    app.routes.get("/orders/{id}", getOrder, Route { name = "order" })
+    app.routes.get("/orders/{id}", getOrder)
     var files = app.routes.group("/files", share shop, Route { maxBodyBytes = 50_000_000 })
     files.post("", upload, Route { name = "upload" })
     return Ok(app)
@@ -989,7 +991,7 @@ async Result<void, AppError> main(List<string> args) {
 It prints, with the log's line on the standard error:
 
 ```text
-  GET /orders/{id}, named order
+  GET /orders/{id}, named getOrder
 GET /orders/7: HTTP/1.1 200 OK, order 7
   POST /files, named upload, a body of at most 50000000 bytes
 POST /files: HTTP/1.1 200 OK, kept a.txt
@@ -997,13 +999,139 @@ POST /files: HTTP/1.1 200 OK, kept a.txt
 GET /nowhere: HTTP/1.1 404 Not Found, Not Found
 ```
 
-A name is one endpoint's: the routes of one `map` share theirs, and two routes given one name end the run before it
-serves, as an empty name, a negative limit and a name given to a group do:
+A name is one endpoint's: the routes of one `map` share theirs, and two routes of one name end the run before it
+serves, as an empty name, a negative limit and a name given to a group do. A function given to two routes names
+both, so `Route` gives one of them a name of its own, and [links](#links-made-from-a-route) go to the other:
 
 ```text
+the routes `GET /orders/{id}` and `GET /old/orders/{id}` are both of the function `getOrder`, whose name is one endpoint's: `Route { name = "..." }` gives one of them a name of its own, and a link goes to the other
 the routes `GET /a` and `GET /b` are both named `same`: a name is one endpoint's, the routes of one `map` together
 the route `POST /d`: `maxBodyBytes` is -1: a limit is not negative
 the group `/named`: a group gives its routes no name, which is one endpoint's: `Route { name = ... }` is given to a route
+```
+
+## Links made from a route
+
+A link to an endpoint is made from its function and the struct the function is given: `ctx.links.path(getOrder,
+OrderKey { id = 7 })` is the path of the route of `getOrder`, its groups' prefixes in front, with those values,
+as ASP.NET Core's `LinkGenerator` makes one. The function says the struct, so a struct of another type is an
+error of the compiler, and the link reads back as the same struct: each field the template names fills its
+segment, and the others go to the query in the order of the struct, each item of a list under the name again, a
+`T?` that holds nothing left out, and a field at its default written. Each value is escaped where it goes: in a
+segment a byte that is not a letter, a digit or one of `-._~` is `%` and two digits, so a `/` in a value is `%2F`,
+in `{*name}` its slashes kept, and in the query an `&` is `%26`. The struct names `IEncodable` beside `IDecodable`.
+
+`ctx.links` holds the links in a request, and `app.routes.links()` makes them of the routes added so far, for what
+makes links outside one, a work in the background that sends them in a mail. A link goes to a route of `get`,
+`delete` or `map`; a route that takes a body has none yet. A function given to two routes links to the one
+`Route` gives no name.
+
+```sg
+struct Shop {}
+
+struct OrderKey : IDecodable, IEncodable {
+    long id
+    bool lines = false
+    List<string> tags = List<string>()
+}
+
+struct FileKey : IDecodable, IEncodable {
+    string path
+}
+
+Result<TextAnswer, HttpError> getOrder(OrderKey key, read Shop state, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = $"order {key.id}, lines {key.lines}, tags {key.tags}".toString() })
+}
+
+Result<TextAnswer, HttpError> getFile(FileKey key, read Shop state, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = $"the file {key.path}".toString() })
+}
+
+// A page of links to the other endpoints, one on each line.
+Result<TextAnswer, HttpError> index(NoArgs args, read Shop state, ref HttpContext ctx) {
+    var order = ctx.links.path(getOrder, OrderKey { id = 7, tags = List<string> { "new", "a&b" } })
+    var file = ctx.links.path(getFile, FileKey { path = "docs/read me.txt" })
+    return Ok(TextAnswer { text = $"{order}\n{file}".toString() })
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var shop = new shared Shop {}
+    var app = HttpApp(host, share shop)
+    app.server.stopOnSignals = false
+    app.listenUnix("links.sock")
+    app.routes.get("/", index)
+    var orders = app.routes.group("/shop", share shop)
+    orders.get("/orders/{id}", getOrder)
+    app.routes.get("/files/{*path}", getFile)
+    // The same links outside a request, for a work in the background.
+    var links = app.routes.links()
+    print(links.path(getOrder, OrderKey { id = 8, lines = true }))
+    return Ok(app)
+}
+
+// The connection, once the server listens.
+async Result<UnixStream, IoError> connect() {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync("links.sock")
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// The body of the answer to `GET target`.
+async Result<string, IoError> body(read string target) {
+    var conn = try await connect()
+    try await conn.writeBytesAsync($"GET {target} HTTP/1.1\r\nhost: here\r\nconnection: close\r\n\r\n".toString().asBytes())
+    var got = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        got.addAll(buffer[0..n])
+    }
+    var text = string.fromUtf8(got[..]) ?? ""
+    return Ok((text.after("\r\n\r\n") ?? "").clone())
+}
+
+// A client in the same program, so that the example ends: the page of links, then each link.
+async Result<void, IoError> ask(CancellationSource stop) {
+    var page = try await body("/")
+    for link in page.split("\n") {
+        print($"{link}: {try await body(link)}".toString())
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, AppError> main(List<string> args) {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = ask(stop)
+    try await HttpApp.runAsync(start, "SHOP", args, token)
+    _ = await client
+    return Ok()
+}
+```
+
+It prints, with the log's line on the standard error:
+
+```text
+/shop/orders/8?lines=true
+/shop/orders/7?lines=false&tags=new&tags=a%26b: order 7, lines false, tags ["new", "a&b"]
+/files/docs/read%20me.txt: the file docs/read me.txt
+```
+
+A link that no request would take to its route is a mistake of the program, a panic that names the function: a
+function no route has, and a value of a segment that holds nothing, is empty, or is `.` or `..`, which a request
+is answered 400 for.
+
+```text
+panic: the link to `getFile` has a segment `.` or `..` in `{*path}`, `a/../b`: a request with one is answered 400
 ```
 
 ## `RouteGroup`
@@ -1028,7 +1156,7 @@ What a route says of itself, given after its endpoint or a group's state; `Route
 
 | Field | What it is |
 |---|---|
-| `string? name = null` | The name of the endpoint, for the log of requests and the links that read `ctx.endpoint`: one endpoint's, the routes of one `map` together; not empty, and not given to a group |
+| `string? name = null` | The name of the endpoint in place of the one it is given, `Endpoint.name`: one endpoint's, the routes of one `map` together; not empty, and not given to a group |
 | `long? maxBodyBytes = null` | The most bytes of a request's body, in place of the server's `maxBodyBytes`; `null` for the server's. Set when the route is found; not negative |
 
 ## `Endpoint`
@@ -1037,9 +1165,19 @@ The endpoint the routes found for a request, in `ctx.endpoint`.
 
 | Field | What it is |
 |---|---|
+| `string name` | The name of the endpoint, for the log of requests and the links that read `ctx.endpoint`: the one `Route` gives, else that of the function of the route, `orders.getOrder`, else the method and the template, `GET /health` |
 | `string method` | The method of the route, in capitals: that of `GET` for a request of `HEAD` |
 | `string template` | The template of the route, the prefixes of its groups before its own: `/api/tenants/{id}` |
 | `Route route` | What the route says of itself, its groups' under its own |
+
+## `Links`
+
+The [links](#links-made-from-a-route) to the routes of an application: `ctx.links` in a request, and
+`app.routes.links()` outside one.
+
+| Signature | What it does |
+|---|---|
+| `string path<T, S, A>(read this, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read T values) where T : IEncodable` | The path of the route of `endpoint`, a function given to `get`, `delete` or `map`, with `values`: the fields its template names in their segments, the others in the query. A panic for a function no route has, for a value of a segment that is `null`, empty, `.` or `..`, and for a context of a server not run by `HttpApp.runAsync` |
 
 ## `IEndpointFilter`
 
@@ -2387,6 +2525,7 @@ and writes the answer at once; a program does not make one, the server gives it.
 | `CancellationToken stopping` | Cancelled when the server begins to stop: an answer that goes on for as long as its client stays ends then |
 | `TraceId traceId` | The [trace](#traceid) of the request: the client's `traceparent` when it is in the form of version `00`, else a new one |
 | `shared Endpoint? endpoint` | The [endpoint](#what-a-route-says-of-itself) the routes of `HttpApp` found for the request, and what its route says of itself; `null` before they look, and for a request no route takes |
+| `Links links` | The [links](#links-made-from-a-route) to the routes of `HttpApp`: `ctx.links.path(getOrder, OrderKey { id = 7 })` |
 | `Items items` | [What the request carries](#the-items-of-a-request) from one part of the program to another, each value under a key: empty when the request comes, let go when it has been served |
 
 | Signature | What it does |

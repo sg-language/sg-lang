@@ -119,6 +119,13 @@ public struct Routes<S> where S : ISendable {
         this.table.bodied(-1, "PATCH", template, endpoint, share this.state, "accept-patch", route)
     }
 
+    // The links to the routes added so far (proposal 14, choice 3780), as `ctx.links` gives them in
+    // a request: for what makes links outside one, a work in the background that sends them in a
+    // mail, as ASP.NET Core's `LinkGenerator`. Made once: a route added after it is not in it.
+    public Links links(read this) {
+        return Links { table = this.table.links() }
+    }
+
     // A group of routes whose templates start with `prefix` (proposal 12, choice 3764), its
     // endpoints given `state` in place of the application's (proposal 19), lent from the routes for
     // as long as it is used. A route the group adds is found as any other, by the prefix and its own
@@ -257,6 +264,8 @@ struct HttpRouteTable {
     bool placed = false
     // The calls of `add`, `get` and the others so far: each route keeps the one that added it.
     nint calls = 0
+    // The name of each endpoint (choice 3775), and the first of its routes.
+    HashMap<string, nint> byName = HashMap<string, nint>()
 
     // Makes a group inside `parent`, -1 for none, as `Routes.group`, `host` and `listener` say, and
     // gives its place in `groups`. One that does not read is kept, its mistake in `mistakes`, so that
@@ -335,17 +344,30 @@ struct HttpRouteTable {
         if full is null {
             return -1
         }
-        return this.addWhole(group, method, full, routed, given)
+        return this.addWhole(group, method, full, routed, given, null)
     }
 
-    // Adds a route of `group` whose template is whole, the prefix of the group in it, as `add` does.
-    nint addWhole(ref this, nint group, read string method, read string full, IHttpRouted* routed, read Route given) {
+    // Adds a route of `group` whose template is whole, the prefix of the group in it, as `add` does;
+    // `function` is the name of the function of its endpoint, `null` for an `IEndpoint`.
+    nint addWhole(ref this, nint group, read string method, read string full, IHttpRouted* routed, read Route given, read string? function) {
         var named = httpRouteMethod(method)
         var said = httpRouteOver(given, null)
         if group >= 0 {
             said = httpRouteOver(given, this.groups[group].route)
         }
-        var route = HttpRoute { method = named.clone(), template = full.clone(), routed = routed, parts = List<HttpRoutePart>(), names = List<string>(), group = group, host = "", listener = "", call = this.calls, endpoint = new shared Endpoint { method = named, template = full.clone(), route = said } }
+        // The name `Route` gives, else the function's, else the method and the template (choice
+        // 3774).
+        var name = $"{named} {full}".toString()
+        var own = read given.name
+        if own is not null {
+            name = own.clone()
+        } else if function is not null {
+            name = function.clone()
+        }
+        var route = HttpRoute { method = named.clone(), template = full.clone(), routed = routed, parts = List<HttpRoutePart>(), names = List<string>(), group = group, host = "", listener = "", call = this.calls, function = null, endpoint = new shared Endpoint { name = name.clone(), method = named, template = full.clone(), route = said } }
+        if function is not null {
+            route.function = function.clone()
+        }
         if group >= 0 {
             route.host = this.groups[group].host.clone()
             route.listener = this.groups[group].listener.clone()
@@ -362,15 +384,17 @@ struct HttpRouteTable {
             this.mistakes.add($"the route `{route.method} {route.template}`: {wrong}".toString())
             return -1
         }
-        var name = read given.name
-        if name is not null {
-            for other in read this.list {
-                var theirs = read other.endpoint.route.name
-                if theirs is not null && theirs == name && other.call != route.call {
-                    this.mistakes.add($"the routes `{other.method} {other.template}` and `{route.method} {route.template}` are both named `{name}`: a name is one endpoint's, the routes of one `map` together".toString())
-                    return -1
-                }
+        // A name is one endpoint's (choice 3775), the one `Route` gives and the one of a function
+        // alike.
+        var taken = this.byName.get(name)
+        if taken is not null && this.list[taken].call != route.call {
+            var other = read this.list[taken]
+            if own is null && function is not null && other.endpoint.route.name is null {
+                this.mistakes.add($"the routes `{other.method} {other.template}` and `{route.method} {route.template}` are both of the function `{name}`, whose name is one endpoint's: `Route {{ name = \"...\" }}` gives one of them a name of its own, and a link goes to the other".toString())
+            } else {
+                this.mistakes.add($"the routes `{other.method} {other.template}` and `{route.method} {route.template}` are both named `{name}`: a name is one endpoint's, the routes of one `map` together".toString())
             }
+            return -1
         }
         for other in read this.list {
             if other.method != route.method || !httpRoutesTie(other.parts, route.parts) || !httpRouteWheresMeet(other, route) {
@@ -437,8 +461,40 @@ struct HttpRouteTable {
         if node >= 0 {
             this.nodes[node].ends.add(index)
         }
+        if taken is null {
+            this.byName.add(name, index)
+        }
         this.list.add(route)
         return index
+    }
+
+    // The links of the routes as they stand (choice 3776): of each function, the template of the
+    // route a link to it goes to. A function of the routes of one call has the template of that
+    // call, those of `map` sharing one; of several, the template of the route `Route` gives no name.
+    shared HttpLinks links(read this) {
+        var functions = HashMap<string, HttpLinkTo>()
+        for route in read this.list {
+            var function = read route.function
+            if function is null {
+                continue
+            }
+            var unnamed = route.endpoint.route.name is null
+            if !functions.contains(function) {
+                functions.add(function.clone(), HttpLinkTo { template = route.template.clone(), call = route.call, unnamed = unnamed, several = false })
+                continue
+            }
+            var slot = functions.getOrAdd(function, HttpLinkTo { template = "", call = 0, unnamed = false, several = false })
+            if slot.call == route.call {
+                continue
+            }
+            slot.several = true
+            if unnamed {
+                slot.template = route.template.clone()
+                slot.call = route.call
+                slot.unnamed = true
+            }
+        }
+        return new shared HttpLinks { functions = functions }
     }
 
     // The template of a route of `group`: its prefix before `template`, which is `""` or starts
@@ -471,7 +527,8 @@ struct HttpRouteTable {
         }
         var plan = this.argsPlan<T>(group, method, full)
         if plan is not null {
-            _ = this.addWhole(group, method, full, new HttpShaped<T, S, A> { endpoint = endpoint, state = state, plan = plan }, given)
+            var function = endpoint.name()
+            _ = this.addWhole(group, method, full, new HttpShaped<T, S, A> { endpoint = endpoint, state = state, plan = plan }, given, function)
         }
     }
 
@@ -495,7 +552,8 @@ struct HttpRouteTable {
             }
             Error(_) => {}
         }
-        _ = this.addWhole(group, method, full, new HttpBodied<T, B, S, A> { endpoint = endpoint, state = state, plan = plan, formTaken = formTaken, form = form, accepts = accepts.clone() }, given)
+        var function = endpoint.name()
+        _ = this.addWhole(group, method, full, new HttpBodied<T, B, S, A> { endpoint = endpoint, state = state, plan = plan, formTaken = formTaken, form = form, accepts = accepts.clone() }, given, function)
     }
 
     // The plan of `T` for the route `method full`; `null` when the template does not read or `T`
@@ -505,7 +563,7 @@ struct HttpRouteTable {
         var values = List<string>()
         if httpRouteParse(full, ref parts, ref values) is not null {
             // `addWhole` names what is wrong with the template.
-            _ = this.addWhole(group, method, full, new HttpPlainRouted { endpoint = new HttpNotFound {} }, Route {})
+            _ = this.addWhole(group, method, full, new HttpPlainRouted { endpoint = new HttpNotFound {} }, Route {}, null)
             return null
         }
         match httpArgsPlan<T>(values) {
@@ -863,6 +921,8 @@ struct HttpRoute {
     // The call of `add`, `get` or the others that added it: the routes of one `map` share their
     // name.
     nint call
+    // The name of the function of its endpoint, `null` for an `IEndpoint`.
+    string? function
     // What `ctx.endpoint` is given when a request finds it.
     shared Endpoint endpoint
 }
@@ -1359,4 +1419,294 @@ string? httpRouteWrong(read Route route) {
         return $"`maxBodyBytes` is {most}: a limit is not negative".toString()
     }
     return null
+}
+
+// ---- links (proposal 14)
+
+// The links to the routes of an application (proposal 14, choices 3776 to 3780): `ctx.links` in a
+// request, `app.routes.links()` outside one. A link is made from the function of the route, whose
+// type says the struct it is given, so a struct of another type is an error of the compiler, and
+// it reads back as the same struct.
+public struct Links {
+    shared HttpLinks? table = null
+
+    // The path of the route of `endpoint`, a function given to `get`, `delete` or `map` (choice
+    // 3778), with `values`, the struct it would be given: `ctx.links.path(getOrder, OrderKey { id =
+    // 7, lines = true })` is `/orders/7?lines=true` for the route `/orders/{id}`, and
+    // `/shop/orders/7?lines=true` in a group of the prefix `/shop`. A field the template names fills
+    // its segment; the others go to the query in the order of the struct, each item of a list under
+    // the name again, a `T?` that holds nothing left out and a field at its default written (choice
+    // 3777). Each value is escaped where it goes: in a segment a byte that is not a letter, a digit
+    // or one of `-._~` is `%` and two digits, so a `/` is `%2F`, in `{*name}` the slashes kept, and
+    // in the query an `&` is `%26`. A function of several routes links to the one `Route` gives no
+    // name. The struct names `IEncodable` as well as `IDecodable`. A function no route has, and a
+    // value of a segment that is `null`, empty, `.` or `..`, which no request finds the route by,
+    // are panics, mistakes of the program (choices 3776 and 3779); so is a context of a server that
+    // is not run by `HttpApp.runAsync`, which has no links.
+    public string path<T, S, A>(read this, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read T values) where T : IEncodable {
+        var table = read this.table
+        if table is null {
+            panic("there are no links here: `HttpApp.runAsync` gives them to the context of each request, and `app.routes.links()` makes them of the routes added so far")
+        }
+        var function = endpoint.name()
+        var to = read table.functions.get(function) ?? panic($"the function `{function}` is the endpoint of no route, which a link would go to: a link is made to a function given to `get`, `delete` or `map`".toString())
+        if to.several && !to.unnamed {
+            panic($"the function `{function}` is the endpoint of several routes, each with a name of its own in `Route`: a link goes to the one of them given none".toString())
+        }
+        var writer = HttpLinkWriter {}
+        values.encode(ref writer)
+        writer.starts.add(writer.texts.length())
+        var wrong = writer.wrong
+        if wrong is not null {
+            panic($"the struct of `{function}` holds {wrong}, which a link does not write".toString())
+        }
+        var out = List<byte>()
+        var used = List<bool>.repeat(false, writer.names.length())
+        var template = to.template.asBytes()
+        nint at = 0
+        while at < template.length() {
+            var c = template[at]
+            if c != '{' {
+                out.add(c)
+                at += 1
+                continue
+            }
+            var end = at + 1
+            while template[end] != '}' {
+                end += 1
+            }
+            var rest = template[at + 1] == '*'
+            var key = template[(rest ? at + 2 : at + 1)..end]
+            nint field = -1
+            for i in 0..writer.names.length() {
+                if httpSameName(writer.names[i].asBytes(), key) {
+                    field = i
+                }
+            }
+            var name = httpText(key)
+            if field < 0 || writer.starts[field + 1] == writer.starts[field] {
+                panic($"the link to `{function}` has no value of `{{{name}}}`: a field that holds nothing has no segment of the path".toString())
+            }
+            used[field] = true
+            var value = read writer.texts[writer.starts[field]]
+            if rest {
+                if httpLinkDots(value.asBytes()) {
+                    panic($"the link to `{function}` has a segment `.` or `..` in `{{*{name}}}`, `{value}`: a request with one is answered 400".toString())
+                }
+            } else if value.isEmpty() {
+                panic($"the link to `{function}` has `\"\"` for `{{{name}}}`, which takes a segment that is not empty".toString())
+            } else if value == "." || value == ".." {
+                panic($"the link to `{function}` has `\"{value}\"` for `{{{name}}}`, which is no segment a route takes: a request with one is answered 400".toString())
+            }
+            httpLinkEscape(ref out, value.asBytes(), rest)
+            at = end + 1
+        }
+        var first = true
+        for i in 0..writer.names.length() {
+            if used[i] {
+                continue
+            }
+            for j in writer.starts[i]..writer.starts[i + 1] {
+                out.add(first ? '?' : '&')
+                first = false
+                httpLinkEscape(ref out, writer.names[i].asBytes(), false)
+                out.add('=')
+                httpLinkEscape(ref out, writer.texts[j].asBytes(), false)
+            }
+        }
+        return httpText(out[..]).clone()
+    }
+}
+
+// The links of an application as `Links` reads them (choice 3776), made once its routes are added.
+struct HttpLinks {
+    // Of the name of each function given to a route: where a link to it goes.
+    HashMap<string, HttpLinkTo> functions
+}
+
+// Where a link to a function goes.
+struct HttpLinkTo {
+    // The whole template of its route, the prefixes of its groups in it.
+    string template
+    // The call that added the route.
+    nint call
+    // Whether `Route` gives the route no name, so that its name is the function's.
+    bool unnamed
+    // Whether the function has the routes of more than one call.
+    bool several
+}
+
+// The struct of a link written as texts (choice 3776): the name of each field, in the order of
+// the struct, and its texts, `texts[starts[i]..starts[i + 1]]` those of field `i`; none for a `T?`
+// that holds nothing and for an empty list. A field holds a value of a text or a list of them, as
+// the route and the query give them.
+struct HttpLinkWriter : IEncoder {
+    List<string> names = List<string>()
+    List<nint> starts = List<nint>()
+    List<string> texts = List<string>()
+    nint depth = 0
+    bool listing = false
+    // What the struct holds that a link does not write, `null` while it holds none.
+    string? wrong = null
+
+    void refuse(ref this, read string what) {
+        if this.wrong is null {
+            this.wrong = what.clone()
+        }
+    }
+
+    public bool readable(read this) {
+        return true
+    }
+
+    public bool stopped(read this) {
+        return false
+    }
+
+    public void writeNull(ref this) {
+    }
+
+    public void writeNotNull(ref this) {
+    }
+
+    public void writeBool(ref this, bool value) {
+        this.texts.add(value ? "true" : "false")
+    }
+
+    public void writeSbyte(ref this, sbyte value) {
+        this.texts.add($"{value}".toString())
+    }
+
+    public void writeByte(ref this, byte value) {
+        this.texts.add($"{value}".toString())
+    }
+
+    public void writeShort(ref this, short value) {
+        this.texts.add($"{value}".toString())
+    }
+
+    public void writeUshort(ref this, ushort value) {
+        this.texts.add($"{value}".toString())
+    }
+
+    public void writeInt(ref this, int value) {
+        this.texts.add($"{value}".toString())
+    }
+
+    public void writeUint(ref this, uint value) {
+        this.texts.add($"{value}".toString())
+    }
+
+    public void writeLong(ref this, long value) {
+        this.texts.add($"{value}".toString())
+    }
+
+    public void writeUlong(ref this, ulong value) {
+        this.texts.add($"{value}".toString())
+    }
+
+    public void writeFloat(ref this, float value) {
+        this.texts.add($"{value}".toString())
+    }
+
+    public void writeDouble(ref this, double value) {
+        this.texts.add($"{value}".toString())
+    }
+
+    public void writeChar(ref this, char value) {
+        this.texts.add($"{value}".toString())
+    }
+
+    public void writeString(ref this, read string value) {
+        this.texts.add(value.clone())
+    }
+
+    public void writeBytes(ref this, read byte[] value) {
+        this.refuse("bytes")
+    }
+
+    // A time, a date: its text, which the route and the query read it from.
+    public void writeSpecial(ref this, read SpecialValue value) {
+        this.texts.add($"{value}".toString())
+    }
+
+    public void beginList(ref this, nint count) {
+        if this.depth != 1 || this.listing {
+            this.refuse("a list in a list")
+        }
+        this.listing = true
+    }
+
+    public void endList(ref this) {
+        this.listing = false
+    }
+
+    public void beginMap(ref this, nint count) {
+        this.refuse("a map")
+    }
+
+    public void endMap(ref this) {
+    }
+
+    public void beginStruct(ref this, read TypeNames names) {
+        this.depth += 1
+        if this.depth > 1 {
+            this.refuse("a struct")
+        }
+    }
+
+    public void field(ref this, read TypeNames names, nint index) {
+        if this.depth == 1 {
+            this.names.add(names.name(index, NameCase.AsWritten).clone())
+            this.starts.add(this.texts.length())
+        }
+    }
+
+    public void endStruct(ref this) {
+        this.depth -= 1
+    }
+
+    public void writeVariant(ref this, read TypeNames names, nint index) {
+        this.texts.add(names.name(index, NameCase.AsWritten).clone())
+    }
+
+    public void beginVariant(ref this, read TypeNames names, nint index) {
+        this.refuse("a union")
+    }
+
+    public void endVariant(ref this) {
+    }
+}
+
+// Whether a segment of `value`, between its slashes, is `.` or `..` (choice 3779).
+bool httpLinkDots(read byte[] value) {
+    nint start = 0
+    while start <= value.length() {
+        var end = start
+        while end < value.length() && value[end] != '/' {
+            end += 1
+        }
+        var length = end - start
+        if (length == 1 || length == 2) && value[start] == '.' && value[end - 1] == '.' {
+            return true
+        }
+        start = end + 1
+    }
+    return false
+}
+
+// `text` escaped into `out` for a link (choice 3776): a letter and a digit of ASCII and `-._~` as
+// they are, and `/` too when `slashes`; every other byte `%` and two digits in capitals, which a
+// segment and a query decode back.
+void httpLinkEscape(ref List<byte> out, read byte[] text, bool slashes) {
+    var digits = "0123456789ABCDEF".asBytes()
+    for c in text {
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~' || (slashes && c == '/') {
+            out.add(c)
+        } else {
+            out.add('%')
+            out.add(digits[c >> 4])
+            out.add(digits[c & 15])
+        }
+    }
 }

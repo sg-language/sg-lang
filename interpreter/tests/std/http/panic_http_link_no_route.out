@@ -1,0 +1,8 @@
+panic: the function `getItem` is the endpoint of no route, which a link would go to: a link is made to a function given to `get`, `delete` or `map`
+  --> http/panic_http_link_no_route.sg:25:11
+ 25 |     print(app.routes.links().path(getItem, Key { id = "1" }))
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `runAsync` started here:
+  --> http/panic_http_link_no_route.sg:30:15
+ 30 |     try await HttpApp.runAsync(start, "LINKS")
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

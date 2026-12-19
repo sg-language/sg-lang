@@ -440,6 +440,8 @@ function in an endpoint and give it to `add`.
     one (`Route { tags = [...] }`). A function given to two routes, or two names that would be one, are an error at
     the start, unless one says `Route { name = "..." }`; a route of several versions of an API is one route
     (proposal 21). What .NET takes from a controller and an action comes from the module and the function.
+    *Built on 19 December 2026 as `Endpoint.name`, the method and the template of a route of an `IEndpoint`, which
+    has no function (choices 3774 and 3775, [the record](../../decisions/2026-12-19.md#links-made-from-a-route)).*
 
 22. **A feature is a folder.** *Choices 3596 and 3602.* A folder is a module, so the endpoints of a feature that
     .NET keeps in a controller are the functions of a folder, and the folder gives a public function that adds
@@ -466,8 +468,8 @@ function in an endpoint and give it to `add`.
     the tests of an endpoint without a server ([part 6, proposal 39](http-framework.md#what-changes-for-a-program-today)).
     *The page built on 19 December 2026 with what slice 3 built: a shop of two features, each a folder, the links
     and `Route` of a group, `ctx.endpoint` and a group of a listener
-    ([the record](../../decisions/2026-12-19.md#a-program-of-many-endpoints)); the names and the links come to it
-    with slice 4, the tests with the server in memory.*
+    ([the record](../../decisions/2026-12-19.md#a-program-of-many-endpoints)); the names and the links came to it
+    with slice 4, on the same day; the tests come with the server in memory.*
 
 ## Links made from a route
 
@@ -487,6 +489,14 @@ function in an endpoint and give it to `add`.
     than its route. A function that no route has is a panic, a mistake of the program, shown with its name; a test
     that makes each link once finds them all. A program behind a path taken off in front (`pathBase`) gets it in
     front of every link, and a link made in a request of a version of the API is of that version (proposal 21).
+
+    *Built on 19 December 2026 (choices 3776 to 3780, [the record](../../decisions/2026-12-19.md#links-made-from-a-route)):
+    the struct names `IEncodable`; the bytes other than the unreserved ones of RFC 3986 are escaped; a value of a
+    segment that is `null`, empty, `.` or `..` is a panic as well, since no request finds the route by it (a `.`
+    is a `.` once decoded, choice 3099); a field at its default is written, and leaving it out waits for the
+    description of a type (slice 6); a function of several routes links to the one `Route` gives no name; a route
+    that takes a body has no link yet; `app.routes.links()` makes the links outside a request, as ASP.NET Core's
+    `LinkGenerator`. `pathBase` and the versions come with the parts that bring them.*
 
 ## Versions of an API
 
@@ -611,7 +621,8 @@ function in an endpoint and give it to `add`.
    timeouts of part 8, its fourth slice ([limits](http-middleware.md#the-slices)).*
 4. **Links made from a route,** from the function, and the name an endpoint is given by its module and its
    function (proposal 20), with the record of a function that tells two apart, one feature of the language; the
-   page of a program of many endpoints shows both.
+   page of a program of many endpoints shows both. *Built on 19 December 2026: `handler.name()` (choice 3773),
+   then `Endpoint.name`, `ctx.links.path` and `app.routes.links()` (choices 3774 to 3780).*
 5. **Versions of an API.**
 6. **A description of the API,** with the description of a type, the doc comments, a document for each version and
    the transformers, the last slice of the part.

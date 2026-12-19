@@ -255,6 +255,7 @@ JsonValue	library type	Types of the library	a type of the library, in JSON		http
 JsonValueError	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-value-is-not-of-the-type
 JsonValues	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#from-a-stream
 JsonWriter	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#tokens-written-one-by-one
+Links	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#links
 List	library type	Types of the library	a list of items that grows, kept in one block of memory	list	https://sg-lang.org/reference/list
 ListenOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#listenoptions
 LogLevel	library type	Types of the library	a type of the library, in Log		https://sg-lang.org/library/log

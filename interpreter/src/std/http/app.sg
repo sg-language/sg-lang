@@ -254,6 +254,8 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     bool misordered
     // What changes every problem before it is written, in the order given.
     List<IProblemShaper*> shapers
+    // The links of the routes (choice 3776), made once `runAsync` has them all; `null` before.
+    shared HttpLinks? routeLinks = null
 
     // An application of `host` that holds `state`. What it needs of the host, the environment and
     // the clock, is copied, so it keeps no borrow of it.
@@ -318,6 +320,13 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     // error of a client that has gone, or of a connection a limit closed, is given to the server,
     // which answers nothing. Once an answer has begun, the connection is cut.
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        // Once for each connection, whose context serves its requests.
+        if ctx.links.table is null {
+            var links = read this.routeLinks
+            if links is not null {
+                ctx.links.table = share links
+            }
+        }
         var next = Next { links = this.links, at = 0, endpoint = this.endpoint, routes = this.routes.table, options = this.routes.options, routing = this.beforeRouting, level = 0 }
         match await next.runAsync(ref ctx) {
             Ok => return Ok()
@@ -355,6 +364,7 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
             }
             return Error(AppError.Text(httpText(text[..]).clone()))
         }
+        app.routeLinks = app.routes.table.links()
         var listens = app.listens
         app.listens = List<HttpAppListen>()
         if listens.isEmpty() {
