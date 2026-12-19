@@ -1,8 +1,8 @@
 panic: the link to `getItem` has no value of `{id}`: a field that holds nothing has no segment of the path
-  --> http/panic_http_link_null.sg:25:11
- 25 |     print(app.routes.links().path(getItem, Key { id = null }))
-    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  in the task `runAsync` started here:
-  --> http/panic_http_link_null.sg:30:15
- 30 |     try await HttpApp.runAsync(start, "LINKS")
-    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  --> http/panic_http_link_null.sg:24:12
+ 24 |     return links.path(getItem, Key { id = null })
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `link` started here:
+  --> http/panic_http_link_null.sg:30:17
+ 30 |     print(await Task.run(link, app.routes.links()))
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

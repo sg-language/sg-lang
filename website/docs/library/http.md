@@ -882,10 +882,9 @@ route's own is over its group's, and a group's over that of the group it is in.
 
 Once the route of a request is found, `ctx.endpoint` holds its [`Endpoint`](#endpoint): its name, the method, the
 template with the prefixes of its groups, and what its route says, for the links of `use` and the filters, as
-ASP.NET Core's `HttpContext.GetEndpoint()`. The name is the one `Route` gives, else that of the function of the
-route, its module from the root of the program in front (`orders.getOrder`; a function of the root folder by its
-own name), else the method and the template of a route of an `IEndpoint`, `GET /health`. A link of `useBeforeRouting` finds `null`, and so does every link for a request no
-route takes: those answered 405, 308 and 204 to `OPTIONS`, and the fallback. `HEAD` finds the endpoint of `GET`.
+ASP.NET Core's `HttpContext.GetEndpoint()`. The name is the one `Route` gives, else the method and the template,
+`GET /orders/{id}`: as in ASP.NET Core, the function of a route gives it no name, since one function may be given to
+several routes. A link of `useBeforeRouting` finds `null`, and so does every link for a request no route takes: those answered 405, 308 and 204 to `OPTIONS`, and the fallback. `HEAD` finds the endpoint of `GET`.
 The limit of a body is set when the route is found, so a link after it may set another with
 [`ctx.request.setMaxBodyBytes`](#httpserverrequest).
 
@@ -991,7 +990,7 @@ async Result<void, AppError> main(List<string> args) {
 It prints, with the log's line on the standard error:
 
 ```text
-  GET /orders/{id}, named getOrder
+  GET /orders/{id}, named GET /orders/{id}
 GET /orders/7: HTTP/1.1 200 OK, order 7
   POST /files, named upload, a body of at most 50000000 bytes
 POST /files: HTTP/1.1 200 OK, kept a.txt
@@ -999,15 +998,14 @@ POST /files: HTTP/1.1 200 OK, kept a.txt
 GET /nowhere: HTTP/1.1 404 Not Found, Not Found
 ```
 
-A name is one endpoint's: the routes of one `map` share theirs, and two routes of one name end the run before it
-serves, as an empty name, a negative limit and a name given to a group do. A function given to two routes names
-both, so `Route` gives one of them a name of its own, and [links](#links-made-from-a-route) go to the other:
+The routes of one name have one template, of any method, as ASP.NET Core's attribute routes: `get` and `delete`
+of `/orders/{id}` can share one. A name given to two templates ends the run before it serves, as an empty name, a
+negative limit and a name given to a group do:
 
 ```text
-the routes `GET /orders/{id}` and `GET /old/orders/{id}` are both of the function `getOrder`, whose name is one endpoint's: `Route { name = "..." }` gives one of them a name of its own, and a link goes to the other
-the routes `GET /a` and `GET /b` are both named `same`: a name is one endpoint's, the routes of one `map` together
+the routes `GET /a` and `GET /b` are both named `same`, and the routes of one name have one template
 the route `POST /d`: `maxBodyBytes` is -1: a limit is not negative
-the group `/named`: a group gives its routes no name, which is one endpoint's: `Route { name = ... }` is given to a route
+the group `/named`: a group gives its routes no name, as the routes of one name have one template: `Route { name = ... }` is given to a route
 ```
 
 ## Links made from a route
@@ -1023,8 +1021,9 @@ in `{*name}` its slashes kept, and in the query an `&` is `%26`. The struct name
 
 `ctx.links` holds the links in a request, and `app.routes.links()` makes them of the routes added so far, for what
 makes links outside one, a work in the background that sends them in a mail. A link goes to a route of `get`,
-`delete` or `map`; a route that takes a body has none yet. A function given to two routes links to the one
-`Route` gives no name.
+`delete` or `map`; a route that takes a body has none yet. A function given to several templates links to the one
+whose routes `Route` gives no name, and the others are named. A value of a segment that is a word of another route at that place, `new` for
+`/orders/{id}` beside `/orders/new`, leads to that route, as it does in ASP.NET Core: a word is found first.
 
 ```sg
 struct Shop {}
@@ -1127,8 +1126,8 @@ It prints, with the log's line on the standard error:
 ```
 
 A link that no request would take to its route is a mistake of the program, a panic that names the function: a
-function no route has, and a value of a segment that holds nothing, is empty, or is `.` or `..`, which a request
-is answered 400 for.
+function no route has, or one of several templates of which none or more than one are given no name, and a value
+of a segment that holds nothing, is empty, or is `.` or `..`, which a request is answered 400 for.
 
 ```text
 panic: the link to `getFile` has a segment `.` or `..` in `{*path}`, `a/../b`: a request with one is answered 400
@@ -1156,7 +1155,7 @@ What a route says of itself, given after its endpoint or a group's state; `Route
 
 | Field | What it is |
 |---|---|
-| `string? name = null` | The name of the endpoint in place of the one it is given, `Endpoint.name`: one endpoint's, the routes of one `map` together; not empty, and not given to a group |
+| `string? name = null` | The name of the endpoint in place of the one it is given, `Endpoint.name`, in place of the method and the template: the routes of one name have one template, of any method; not empty, and not given to a group |
 | `long? maxBodyBytes = null` | The most bytes of a request's body, in place of the server's `maxBodyBytes`; `null` for the server's. Set when the route is found; not negative |
 
 ## `Endpoint`
@@ -1165,7 +1164,7 @@ The endpoint the routes found for a request, in `ctx.endpoint`.
 
 | Field | What it is |
 |---|---|
-| `string name` | The name of the endpoint, for the log of requests and the links that read `ctx.endpoint`: the one `Route` gives, else that of the function of the route, `orders.getOrder`, else the method and the template, `GET /health` |
+| `string name` | The name of the endpoint, for the log of requests and the links that read `ctx.endpoint`: the one `Route` gives, else the method and the template, `GET /orders/{id}` |
 | `string method` | The method of the route, in capitals: that of `GET` for a request of `HEAD` |
 | `string template` | The template of the route, the prefixes of its groups before its own: `/api/tenants/{id}` |
 | `Route route` | What the route says of itself, its groups' under its own |
@@ -1177,7 +1176,7 @@ The [links](#links-made-from-a-route) to the routes of an application: `ctx.link
 
 | Signature | What it does |
 |---|---|
-| `string path<T, S, A>(read this, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read T values) where T : IEncodable` | The path of the route of `endpoint`, a function given to `get`, `delete` or `map`, with `values`: the fields its template names in their segments, the others in the query. A panic for a function no route has, for a value of a segment that is `null`, empty, `.` or `..`, and for a context of a server not run by `HttpApp.runAsync` |
+| `string path<T, S, A>(read this, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read T values) where T : IEncodable` | The path of the route of `endpoint`, a function given to `get`, `delete` or `map`, with `values`: the fields its template names in their segments, the others in the query. A panic for a function no route has, for one of several templates that has not one given no name, for a value of a segment that is `null`, empty, `.` or `..`, and for a context of a server not run by `HttpApp.runAsync` |
 
 ## `IEndpointFilter`
 

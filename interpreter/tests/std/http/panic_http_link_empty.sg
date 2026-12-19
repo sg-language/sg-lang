@@ -19,10 +19,15 @@ Result<TextAnswer, HttpError> getFile(FileKey key, read Shop shop, ref HttpConte
     return Ok(TextAnswer { text = "file" })
 }
 
+// The link, made in a task of its own, which the panic names.
+string link(Links links) {
+    return links.path(getItem, Key { id = "" })
+}
+
 async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
     var app = HttpApp(host, new shared Shop {})
     app.routes.get("/items/{id}", getItem)
-    print(app.routes.links().path(getItem, Key { id = "" }))
+    print(await Task.run(link, app.routes.links()))
     return Ok(app)
 }
 

@@ -1,8 +1,8 @@
 panic: the link to `getFile` has a segment `.` or `..` in `{*path}`, `a/../b`: a request with one is answered 400
-  --> http/panic_http_link_rest_dots.sg:25:11
- 25 |     print(app.routes.links().path(getFile, FileKey { path = "a/../b" }))
-    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  in the task `runAsync` started here:
-  --> http/panic_http_link_rest_dots.sg:31:15
- 31 |     try await HttpApp.runAsync(start, "LINKS")
-    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  --> http/panic_http_link_rest_dots.sg:24:12
+ 24 |     return links.path(getFile, FileKey { path = "a/../b" })
+    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `link` started here:
+  --> http/panic_http_link_rest_dots.sg:30:17
+ 30 |     print(await Task.run(link, app.routes.links()))
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

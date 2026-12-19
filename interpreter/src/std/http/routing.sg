@@ -322,7 +322,7 @@ struct HttpRouteTable {
                 title = "a group of no prefix"
             }
             if route.name is not null {
-                this.mistakes.add($"{title}: a group gives its routes no name, which is one endpoint's: `Route {{ name = ... }}` is given to a route".toString())
+                this.mistakes.add($"{title}: a group gives its routes no name, as the routes of one name have one template: `Route {{ name = ... }}` is given to a route".toString())
                 made.wrong = true
             } else {
                 var wrong = httpRouteWrong(route)
@@ -355,14 +355,12 @@ struct HttpRouteTable {
         if group >= 0 {
             said = httpRouteOver(given, this.groups[group].route)
         }
-        // The name `Route` gives, else the function's, else the method and the template (choice
-        // 3774).
+        // The name `Route` gives, else the method and the template (choices 3774 and 3783): the
+        // function is no name of the endpoint, only of the links to it.
         var name = $"{named} {full}".toString()
         var own = read given.name
         if own is not null {
             name = own.clone()
-        } else if function is not null {
-            name = function.clone()
         }
         var route = HttpRoute { method = named.clone(), template = full.clone(), routed = routed, parts = List<HttpRoutePart>(), names = List<string>(), group = group, host = "", listener = "", call = this.calls, function = null, endpoint = new shared Endpoint { name = name.clone(), method = named, template = full.clone(), route = said } }
         if function is not null {
@@ -382,18 +380,6 @@ struct HttpRouteTable {
         }
         if wrong is not null {
             this.mistakes.add($"the route `{route.method} {route.template}`: {wrong}".toString())
-            return -1
-        }
-        // A name is one endpoint's (choice 3775), the one `Route` gives and the one of a function
-        // alike.
-        var taken = this.byName.get(name)
-        if taken is not null && this.list[taken].call != route.call {
-            var other = read this.list[taken]
-            if own is null && function is not null && other.endpoint.route.name is null {
-                this.mistakes.add($"the routes `{other.method} {other.template}` and `{route.method} {route.template}` are both of the function `{name}`, whose name is one endpoint's: `Route {{ name = \"...\" }}` gives one of them a name of its own, and a link goes to the other".toString())
-            } else {
-                this.mistakes.add($"the routes `{other.method} {other.template}` and `{route.method} {route.template}` are both named `{name}`: a name is one endpoint's, the routes of one `map` together".toString())
-            }
             return -1
         }
         for other in read this.list {
@@ -416,6 +402,17 @@ struct HttpRouteTable {
             } else {
                 this.mistakes.add($"the routes {httpRouteTitle(other)} and {httpRouteTitle(route)} both take some requests, `{httpRouteShared(other.parts, route.parts)}` among them, and neither is more specific than the other: a request would not know which to go to".toString())
             }
+            return -1
+        }
+        // The routes of a name `Route` gives have one template (choice 3782), of any method, host
+        // and listener, as in ASP.NET Core's attribute routes.
+        nint? taken = null
+        if own is not null {
+            taken = this.byName.get(name)
+        }
+        if taken is not null && this.list[taken].template != route.template {
+            var other = read this.list[taken]
+            this.mistakes.add($"the routes `{other.method} {other.template}` and `{route.method} {route.template}` are both named `{name}`, and the routes of one name have one template".toString())
             return -1
         }
         if !route.host.isEmpty() || !route.listener.isEmpty() {
@@ -461,7 +458,7 @@ struct HttpRouteTable {
         if node >= 0 {
             this.nodes[node].ends.add(index)
         }
-        if taken is null {
+        if own is not null && taken is null {
             this.byName.add(name, index)
         }
         this.list.add(route)
@@ -469,8 +466,8 @@ struct HttpRouteTable {
     }
 
     // The links of the routes as they stand (choice 3776): of each function, the template of the
-    // route a link to it goes to. A function of the routes of one call has the template of that
-    // call, those of `map` sharing one; of several, the template of the route `Route` gives no name.
+    // route a link to it goes to. A function of routes of one template has it; of several, the
+    // template of the routes `Route` gives no name, when they have one (choice 3783).
     shared HttpLinks links(read this) {
         var functions = HashMap<string, HttpLinkTo>()
         for route in read this.list {
@@ -480,18 +477,22 @@ struct HttpRouteTable {
             }
             var unnamed = route.endpoint.route.name is null
             if !functions.contains(function) {
-                functions.add(function.clone(), HttpLinkTo { template = route.template.clone(), call = route.call, unnamed = unnamed, several = false })
+                functions.add(function.clone(), HttpLinkTo { template = route.template.clone(), unnamed = unnamed, several = false, unnamedSeveral = false })
                 continue
             }
-            var slot = functions.getOrAdd(function, HttpLinkTo { template = "", call = 0, unnamed = false, several = false })
-            if slot.call == route.call {
+            var slot = functions.getOrAdd(function, HttpLinkTo { template = "", unnamed = false, several = false, unnamedSeveral = false })
+            if slot.template == route.template {
+                slot.unnamed = slot.unnamed || unnamed
                 continue
             }
             slot.several = true
             if unnamed {
-                slot.template = route.template.clone()
-                slot.call = route.call
-                slot.unnamed = true
+                if slot.unnamed {
+                    slot.unnamedSeveral = true
+                } else {
+                    slot.template = route.template.clone()
+                    slot.unnamed = true
+                }
             }
         }
         return new shared HttpLinks { functions = functions }
@@ -1438,11 +1439,12 @@ public struct Links {
     // the name again, a `T?` that holds nothing left out and a field at its default written (choice
     // 3777). Each value is escaped where it goes: in a segment a byte that is not a letter, a digit
     // or one of `-._~` is `%` and two digits, so a `/` is `%2F`, in `{*name}` the slashes kept, and
-    // in the query an `&` is `%26`. A function of several routes links to the one `Route` gives no
-    // name. The struct names `IEncodable` as well as `IDecodable`. A function no route has, and a
-    // value of a segment that is `null`, empty, `.` or `..`, which no request finds the route by,
-    // are panics, mistakes of the program (choices 3776 and 3779); so is a context of a server that
-    // is not run by `HttpApp.runAsync`, which has no links.
+    // in the query an `&` is `%26`. A function of routes of several templates links to those
+    // `Route` gives no name, of one template. The struct names `IEncodable` as well as `IDecodable`.
+    // A function no route has, or routes of several templates of which none or more than one have
+    // no name, and a value of a segment that is `null`, empty, `.` or `..`, which no request finds
+    // the route by, are panics, mistakes of the program (choices 3776, 3779 and 3783); so is a
+    // context of a server that is not run by `HttpApp.runAsync`, which has no links.
     public string path<T, S, A>(read this, Func<T, read S, ref HttpContext, async Result<A, HttpError>> endpoint, read T values) where T : IEncodable {
         var table = read this.table
         if table is null {
@@ -1451,7 +1453,10 @@ public struct Links {
         var function = endpoint.name()
         var to = read table.functions.get(function) ?? panic($"the function `{function}` is the endpoint of no route, which a link would go to: a link is made to a function given to `get`, `delete` or `map`".toString())
         if to.several && !to.unnamed {
-            panic($"the function `{function}` is the endpoint of several routes, each with a name of its own in `Route`: a link goes to the one of them given none".toString())
+            panic($"the function `{function}` is the endpoint of routes of several templates, each with a name in `Route`: a link goes to the template of the routes given none".toString())
+        }
+        if to.unnamedSeveral {
+            panic($"the function `{function}` is the endpoint of routes of several templates that `Route` gives no name: a link goes to the one template of those given none, and `Route {{ name = \"...\" }}` names the routes of the others".toString())
         }
         var writer = HttpLinkWriter {}
         values.encode(ref writer)
@@ -1528,12 +1533,12 @@ struct HttpLinks {
 struct HttpLinkTo {
     // The whole template of its route, the prefixes of its groups in it.
     string template
-    // The call that added the route.
-    nint call
-    // Whether `Route` gives the route no name, so that its name is the function's.
+    // Whether `Route` gives a route of the template no name.
     bool unnamed
-    // Whether the function has the routes of more than one call.
+    // Whether the routes of the function have more than one template.
     bool several
+    // Whether `Route` gives no name to routes of more than one of them.
+    bool unnamedSeveral
 }
 
 // The struct of a link written as texts (choice 3776): the name of each field, in the order of

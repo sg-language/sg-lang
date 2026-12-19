@@ -1,14 +1,14 @@
-// Links made from a route (part 7, proposals 14 and 20; choices 3774 to 3780). `ctx.links.path`
+// Links made from a route (part 7, proposals 14 and 20; choices 3774 to 3783). `ctx.links.path`
 // makes the path of the route of a function from the struct it is given: the fields the template
 // names fill its segments, escaped so that a `/` is `%2F`, `{*name}` keeping its slashes, and the
 // others go to the query in the order of the struct, each item of a list under the name again, a
 // `T?` that holds nothing left out and a field at its default written. Each link is asked for here,
 // and the endpoint it leads to makes the link of what it was given again, which is the same: a link
 // reads back as the same struct. A group's prefix and its values come in front; the routes of one
-// `map` are one; a function of two routes links to the one `Route` gives no name; `app.routes.links()`
-// makes the same links outside a request. `ctx.endpoint.name` is the name `Route` gives, else the
-// function's, else the method and the template. A function given to two routes that `Route` gives no
-// name, and two names that are one, end the run before it listens.
+// template share a name and a function, of any method; a function of two templates links to the
+// one `Route` gives no name; `app.routes.links()` makes the same links outside a request.
+// `ctx.endpoint.name` is the name `Route` gives, else the method and the template. A name given to
+// two templates ends the run before it listens.
 
 enum Sort : ICopyable, IDecodable, IEncodable, IFormattable {
     Newest
@@ -76,6 +76,18 @@ Result<TextAnswer, HttpError> note(OrderKey key, read Shop shop, ref HttpContext
     return Ok(text(shown(ctx, $"{ctx.request.method()} {orderShown(key)}".toString(), link)))
 }
 
+// Two functions of one template, and the one name `Route` gives them (choice 3782): the link of each
+// is that template's.
+Result<TextAnswer, HttpError> getItem(FileKey key, read Shop shop, ref HttpContext ctx) {
+    var link = ctx.links.path(dropItem, key)
+    return Ok(text(shown(ctx, $"item \"{key.path}\", dropped at".toString(), link)))
+}
+
+Result<TextAnswer, HttpError> dropItem(FileKey key, read Shop shop, ref HttpContext ctx) {
+    var link = ctx.links.path(getItem, key)
+    return Ok(text(shown(ctx, $"item \"{key.path}\" dropped, seen at".toString(), link)))
+}
+
 // The links the client asks for, one on each line.
 Result<TextAnswer, HttpError> make(NoArgs args, read Shop shop, ref HttpContext ctx) {
     var links = List<string> {
@@ -94,8 +106,10 @@ Result<TextAnswer, HttpError> make(NoArgs args, read Shop shop, ref HttpContext 
         // A value of a segment with a `/` and a `?`: `%2F` and `%3F`; a group's value.
         ctx.links.path(tenantOrders, TenantKey { tenant = "a/b?c" }),
         ctx.links.path(tenantOrders, TenantKey { tenant = "north", page = 3 }),
-        // The routes of one `map`.
-        ctx.links.path(note, OrderKey { id = 1, tags = List<string> { "x" } })
+        // The routes of one `map`, and one more of its template.
+        ctx.links.path(note, OrderKey { id = 1, tags = List<string> { "x" } }),
+        // Two functions of one template and one name.
+        ctx.links.path(getItem, FileKey { path = "a b" })
     }
     var all = string.withCapacity(512)
     for link in read links {
@@ -125,6 +139,9 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
     app.routes.get("/old/orders/{id}", getOrder, Route { name = "oldOrder" })
     app.routes.get("/files/{*path}", getFile)
     app.routes.map(List<string> { "GET", "DELETE" }, "/notes/{id}", note)
+    app.routes.map(List<string> { "PATCH" }, "/notes/{id}", note)
+    app.routes.get("/items/{path}", getItem, Route { name = "item" })
+    app.routes.delete("/items/{path}", dropItem, Route { name = "item" })
     app.routes.add("GET", "/health", new Health {})
     var tenants = app.routes.group("/t/{tenant}", share shop)
     tenants.get("/orders", tenantOrders)
@@ -146,18 +163,24 @@ struct Plain : IEndpoint {
     }
 }
 
-// Names that are one.
+// A name given to two templates, the one mistake here (choice 3782). The others read: a function
+// of two templates that `Route` gives no name (choice 3783), whose links are made of its routes
+// given none; a name given that is a function's; and the method and the template of a route of an
+// `IEndpoint` and of a function, the same on two hosts and as a name given, which are not looked at.
 async Result<HttpApp<State>, AppError> mistaken(ref AppHost host) {
     var app = HttpApp(host, new shared State {})
     var state = new shared State {}
-    // A function of two routes, neither named.
     app.routes.get("/a", other)
     var group = app.routes.group("/g", share state)
     group.get("/b", other)
-    // A name given that is a function's, and one that is the name of a route of an `IEndpoint`.
     app.routes.get("/c", other2, Route { name = "other" })
     app.routes.add("GET", "/d", new Plain {})
+    var hosted = app.routes.host("api.example.com", share state)
+    hosted.add("GET", "/d", new Plain {})
+    hosted.get("/a", other)
     app.routes.get("/e", other2, Route { name = "GET /d" })
+    app.routes.get("/f", other2, Route { name = "f" })
+    app.routes.delete("/g/f", other2, Route { name = "f" })
     return Ok(app)
 }
 
@@ -216,8 +239,11 @@ async Result<void, IoError> asking(CancellationSource stop) {
         print($"GET {target}".toString())
         print($"  {try await ask("GET", target)}".toString())
     }
-    print("DELETE /notes/4")
-    print($"  {try await ask("DELETE", "/notes/4")}".toString())
+    for asked in (List<string> { "DELETE /notes/4", "PATCH /notes/4?lines=true", "DELETE /items/a%20b" }) {
+        var at = asked.indexOf(" ") ?? 0
+        print(asked)
+        print($"  {try await ask(asked[..at], asked[at + 1..])}".toString())
+    }
     stop.cancel()
     return Ok()
 }

@@ -927,10 +927,10 @@ struct HttpCell : IDisposable {
 // The links read it in `ctx.endpoint` once the route is found. One that does not read is an error
 // of the start: the route, or the group and its routes, is not added.
 public struct Route {
-    // The name of the endpoint (choice 3771) in place of the one it is given (choice 3774),
-    // `Endpoint.name`: one endpoint's, the routes of one `map` together. A name given to two, an
-    // empty one, and one given to a group, are errors of the start; so is a function given to two
-    // routes, each of which then takes a name of its own here but one, which links lead to (choice
+    // The name of the endpoint (choice 3771) in place of its method and template (choices 3774 and
+    // 3783), `Endpoint.name`. The routes of one name have one template, of any method (choice
+    // 3782): a name given to two templates, an empty one, and one given to a group, are errors of
+    // the start. A function given to several templates links to those given no name here (choice
     // 3776).
     public string? name = null
     // The most bytes of a request's body (choice 3770), in place of the server's `maxBodyBytes`, as
@@ -946,11 +946,10 @@ public struct Route {
 // before the finding and for a request no route takes, those answered 405, 308, 204 to `OPTIONS`
 // and the fallback among them.
 public struct Endpoint {
-    // The name of the endpoint (proposal 20, choice 3774), for the log of requests and the links
-    // that read `ctx.endpoint`: the one `Route` gives, else that of the function of the route,
-    // its module from the root of the program in front, `orders.getOrder`, else the method and the
-    // template of the route, `GET /health`. One endpoint's, those of one `map` together (choice
-    // 3775).
+    // The name of the endpoint (proposal 20, choices 3774 and 3783), for the log of requests and
+    // the links that read `ctx.endpoint`: the one `Route` gives, else the method and the template of
+    // the route, `GET /orders/{id}`, as ASP.NET Core names none of itself. The routes of a name
+    // `Route` gives have one template, of any method (choice 3782).
     public string name
     // The method of the route, in capitals, `GET`: that of `GET` for a request of `HEAD` it answers.
     public string method

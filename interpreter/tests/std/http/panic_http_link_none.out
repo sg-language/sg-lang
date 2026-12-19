@@ -1,8 +1,0 @@
-panic: there are no links here: `HttpApp.runAsync` gives them to the context of each request, and `app.routes.links()` makes them of the routes added so far
-  --> http/panic_http_link_none.sg:12:35
- 12 |     return Ok(TextAnswer { text = ctx.links.path(getItem, key) })
-    |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  in the task `runAsync` started here:
-  --> http/panic_http_link_none.sg:84:15
- 84 |     try await HttpApp.runAsync(start, "LINKS")
-    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

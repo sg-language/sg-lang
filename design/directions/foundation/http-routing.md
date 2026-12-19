@@ -393,7 +393,8 @@ function in an endpoint and give it to `add`.
     [part 6, proposal 11](http-framework.md#the-context-of-a-request)). *Built on 19 December 2026 with `name` and
     `maxBodyBytes` (choices 3768 to 3772): `Route` is the last parameter of `get` and the others, and of `group`,
     `host` and `listener` for their routes; `ctx.endpoint` holds `Endpoint { method, template, route }`, and a
-    filter has `call.endpoint()`; a name is one endpoint's, the routes of one `map` together. The other fields
+    filter has `call.endpoint()`; a name is one endpoint's, the routes of one `map` together (since choice 3782 the
+    routes of one name have one template, of any method, as ASP.NET Core's attribute routes). The other fields
     come with the parts that read them.*
 
 18. **Groups of a listener.** *Choice 3592.* `app.routes.listener("admin")` is a group whose routes are found
@@ -441,7 +442,12 @@ function in an endpoint and give it to `add`.
     the start, unless one says `Route { name = "..." }`; a route of several versions of an API is one route
     (proposal 21). What .NET takes from a controller and an action comes from the module and the function.
     *Built on 19 December 2026 as `Endpoint.name`, the method and the template of a route of an `IEndpoint`, which
-    has no function (choices 3774 and 3775, [the record](../../decisions/2026-12-19.md#links-made-from-a-route)).*
+    has no function (choices 3774 and 3775, [the record](../../decisions/2026-12-19.md#links-made-from-a-route)),
+    and taken back the same day (choice 3783) as ASP.NET Core took it back in .NET 6 RC 2, one name set for
+    different endpoints: `Endpoint.name` is the one `Route` gives, else the method and the template, and the
+    function names the links alone, so a function given to two routes is no error. The routes of one name have
+    one template, of any method (choice 3782). The `operationId` is the name `Route` gives, as ASP.NET Core's
+    `WithName`, and the tag waits for slice 6.*
 
 22. **A feature is a folder.** *Choices 3596 and 3602.* A folder is a module, so the endpoints of a feature that
     .NET keeps in a controller are the functions of a folder, and the folder gives a public function that adds
@@ -490,13 +496,17 @@ function in an endpoint and give it to `add`.
     that makes each link once finds them all. A program behind a path taken off in front (`pathBase`) gets it in
     front of every link, and a link made in a request of a version of the API is of that version (proposal 21).
 
-    *Built on 19 December 2026 (choices 3776 to 3780, [the record](../../decisions/2026-12-19.md#links-made-from-a-route)):
+    *Built on 19 December 2026 (choices 3776 to 3783, [the record](../../decisions/2026-12-19.md#links-made-from-a-route)):
     the struct names `IEncodable`; the bytes other than the unreserved ones of RFC 3986 are escaped; a value of a
     segment that is `null`, empty, `.` or `..` is a panic as well, since no request finds the route by it (a `.`
     is a `.` once decoded, choice 3099); a field at its default is written, and leaving it out waits for the
-    description of a type (slice 6); a function of several routes links to the one `Route` gives no name; a route
+    description of a type (slice 6); a function of routes of several templates links to the one `Route` gives no
+    name, of them none or more than one a panic (choice 3783), and one of a template of several methods, `get` and
+    `delete` of `/orders/{id}`, to it (choice 3782); a route
     that takes a body has no link yet; `app.routes.links()` makes the links outside a request, as ASP.NET Core's
-    `LinkGenerator`. `pathBase` and the versions come with the parts that bring them.*
+    `LinkGenerator`. A value of a segment that is a word of a route at the same place, `new` beside `/orders/new`,
+    leads to that route, as in ASP.NET Core, and is not checked (choice 3781). `pathBase` and the versions come
+    with the parts that bring them.*
 
 ## Versions of an API
 
@@ -622,7 +632,8 @@ function in an endpoint and give it to `add`.
 4. **Links made from a route,** from the function, and the name an endpoint is given by its module and its
    function (proposal 20), with the record of a function that tells two apart, one feature of the language; the
    page of a program of many endpoints shows both. *Built on 19 December 2026: `handler.name()` (choice 3773),
-   then `Endpoint.name`, `ctx.links.path` and `app.routes.links()` (choices 3774 to 3780).*
+   then `Endpoint.name`, `ctx.links.path` and `app.routes.links()` (choices 3774 to 3783; the name of the
+   function went back to the links alone, 3783).*
 5. **Versions of an API.**
 6. **A description of the API,** with the description of a type, the doc comments, a document for each version and
    the transformers, the last slice of the part.
