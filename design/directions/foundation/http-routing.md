@@ -464,6 +464,10 @@ function in an endpoint and give it to `add`.
     A package gives its routes the same way, its group of a state of its own type (proposal 19). The site says this
     on a page of its own, a program of many endpoints, with the names (proposal 20), the links (proposal 14), and
     the tests of an endpoint without a server ([part 6, proposal 39](http-framework.md#what-changes-for-a-program-today)).
+    *The page built on 19 December 2026 with what slice 3 built: a shop of two features, each a folder, the links
+    and `Route` of a group, `ctx.endpoint` and a group of a listener
+    ([the record](../../decisions/2026-12-19.md#a-program-of-many-endpoints)); the names and the links come to it
+    with slice 4, the tests with the server in memory.*
 
 ## Links made from a route
 
@@ -600,11 +604,12 @@ function in an endpoint and give it to `add`.
    their links and filters (a filter of one route as a group of one), `call.endpoint`, the name of an endpoint
    given in `Route`, `Route`, `ctx.endpoint`; the page of the site on a program of many endpoints. *Its groups
    built on 19 December 2026 (choices 3764 to 3767), and its second part on the same day (choices 3768 to 3772):
-   `Route` with `name` and `maxBodyBytes`, `ctx.endpoint` and `call.endpoint`. The page of the site on a program of
-   many endpoints is what is left of it. The timeout of a route, and a route of events that has none, wait for the
+   `Route` with `name` and `maxBodyBytes`, `ctx.endpoint` and `call.endpoint`; and the page of the site on a program
+   of many endpoints on the same day, which ends it. The timeout of a route, and a route of events that has none, wait for the
    timeouts of part 8, its fourth slice ([limits](http-middleware.md#the-slices)).*
 4. **Links made from a route,** from the function, and the name an endpoint is given by its module and its
-   function (proposal 20), with the record of a function that tells two apart, one feature of the language.
+   function (proposal 20), with the record of a function that tells two apart, one feature of the language; the
+   page of a program of many endpoints shows both.
 5. **Versions of an API.**
 6. **A description of the API,** with the description of a type, the doc comments, a document for each version and
    the transformers, the last slice of the part.

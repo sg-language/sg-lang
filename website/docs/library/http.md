@@ -869,6 +869,9 @@ the group of the host `api.example.com:8080`: a host is a name, `api.example.com
 the routes `GET /y` of the host `shop.example.com` and `GET /y` of the listener `admin` both take some requests, those through `admin` to `shop.example.com`, and neither is more specific than the other: a request would not know which to go to
 ```
 
+A program of many endpoints keeps each feature in a folder of its own, which adds its routes to the group it is
+handed: [a program of many endpoints](./many-endpoints.md) builds one.
+
 ## What a route says of itself
 
 A route says what the links before its endpoint need to know of it with a [`Route`](#route), given after the

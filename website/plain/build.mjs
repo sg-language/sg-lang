@@ -104,6 +104,9 @@ function addDoc(src, section, extra = {}) {
     title: meta.title || (h1 ? plainText(h1[1]) : rel),
     description: meta.description || '',
     position: Number(meta.sidebar_position ?? 999),
+    // A page that shows how the parts go together, `guide: true`, and holds no module of its own: in its
+    // section's list, and not in the index that `sg help` reads.
+    guide: meta.guide === 'true',
     section,
     body,
     kind: 'doc',
@@ -238,7 +241,7 @@ function codeParts(page) {
   return parts;
 }
 
-const libraryPages = sectionPages.library.flatMap((entry) => (entry.group ? entry.pages : [entry])).filter((page) => page.url !== 'library/index.html');
+const libraryPages = sectionPages.library.flatMap((entry) => (entry.group ? entry.pages : [entry])).filter((page) => page.url !== 'library/index.html' && !page.guide);
 
 // The types of the library: every type a heading of a library page names in code, as ## `List<T>`, or both of
 // ## `Channel<T>` and `Sender<T>`.
