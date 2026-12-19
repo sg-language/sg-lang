@@ -113,6 +113,7 @@ Aes256Gcm	library type	Types of the library	a type of the library, in Encryption
 AnswerHead	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#answerhead
 ApiVersion	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apiversion
 ApiVersioning	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apiversioning
+ApiVersionPolicy	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apiversionpolicy
 AppError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apperror
 AppHost	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apphost
 AppLifetime	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#applifetime

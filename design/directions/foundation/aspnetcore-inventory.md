@@ -453,8 +453,8 @@ built, what an answer says comes next:
 | `IsApiVersionNeutral` | A route of no versions (health, files). *Built* |
 | `AssumeDefaultVersionWhenUnspecified`, `DefaultApiVersion` | `ApiVersioning.assumed`, `null` by default, as there: a request of no version is answered 400. *Built* |
 | An unknown version: 400, `UnsupportedApiVersion`; 404 when only the path says it | The same, a problem whose `type` is a page of `sg-lang.org`, which names the versions the path is served in. *Built* |
-| `ReportApiVersions`: `api-supported-versions`, `api-deprecated-versions` | `ApiVersioning.report`, off by default as there (choice 3789) |
-| Policies of deprecation and sunset, `options.Policies` | `ApiVersioning.policies`, one for each version (choice 3790): `deprecation` (RFC 9745), `sunset` (RFC 8594) and a `link` to the program's page, written when `report` is on |
+| `ReportApiVersions`: `api-supported-versions`, `api-deprecated-versions` | `ApiVersioning.report`, off by default as there (choice 3789): the versions of the routes of the path, in the answer of the endpoint, its error, and the 400 of a version. *Built* |
+| Policies of deprecation and sunset, `options.Policies` | `ApiVersioning.policies`, an `ApiVersionPolicy` for each version (choice 3790), its moments a date or RFC 3339 read at the start (choice 3791): `deprecation` (RFC 9745), `sunset` (RFC 8594) and a `link` to the program's page, written when `report` is on; a deprecation after the sunset and a policy of a version no route serves are errors of the start (choices 3792, 3793). *Built* |
 | The version in the request | `ctx.apiVersion`. *Built* |
 | Links in the version of the request | A link made in a request of version 2 is a link of version 2, unless its struct has a field `version`. *Built* |
 | A document of OpenAPI for each version | One for each, its deprecated operations marked `deprecated` |

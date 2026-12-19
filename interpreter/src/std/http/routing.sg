@@ -276,6 +276,13 @@ struct HttpRouteTable {
     // version of a request of none, read.
     ApiVersioning versioning = ApiVersioning {}
     ApiVersion? assumed = null
+    // Whether an answer says its versions (choice 3789); the policies, read (choice 3790); what the
+    // answers of the routes of each template of versions say; and the clock of the application,
+    // which says whether a version is deprecated yet, given as the start ends.
+    bool report = false
+    List<HttpVersionPolicy> policies = List<HttpVersionPolicy>()
+    List<HttpVersionReport> reports = List<HttpVersionReport>()
+    Clock? clock = null
 
     // Makes a group inside `parent`, -1 for none, as `Routes.group`, `host` and `listener` say, and
     // gives its place in `groups`. One that does not read is kept, its mistake in `mistakes`, so that
@@ -739,13 +746,21 @@ struct HttpRouteTable {
                     next += 1
                 }
             }
+            if this.report && this.list[routed].report >= 0 {
+                this.reportVersions(ref ctx, routed, true)
+            }
             return await this.list[routed].routed.answerAsync(ref ctx, this, routed)
         }
         if routed == HttpRoutedDots {
             return Error(HttpError.problem(400, httpReason(400), "A segment of the path is `.` or `..`."))
         }
         if routed == HttpRoutedVersion {
-            return Error(HttpError.Problem(this.versionProblem(ctx)))
+            nint any = -1
+            var problem = this.versionProblem(ctx, ref any)
+            if this.report && any >= 0 && this.list[any].report >= 0 {
+                this.reportVersions(ref ctx, any, false)
+            }
+            return Error(HttpError.Problem(problem))
         }
         if routed == HttpRoutedMethod || routed == HttpRoutedOptions {
             var allowed = this.allow(ctx)
@@ -915,8 +930,8 @@ struct HttpRouteTable {
 
     // The problem of a request `look` found a route of versions for, none of them the one it asks
     // for (proposal 21): 400, its `type` a page of the site that says which, and the versions the
-    // routes of the path serve.
-    Problem versionProblem(read this, read HttpContext ctx) {
+    // routes of the path serve. The route found of the path is put in `any`, -1 for none.
+    Problem versionProblem(read this, read HttpContext ctx, ref nint any) {
         var block = read ctx.request.reading.block
         var path = block[ctx.request.pathStart..ctx.request.pathEnd]
         var host = httpRouteHostOf(ctx.request.reading.host())
@@ -925,7 +940,7 @@ struct HttpRouteTable {
         var asked = List<string>()
         this.versionsAsked(ctx.request, ref asked)
         var marks = List<nint>()
-        var any = this.find(path, 0, 1, method, host, listener, ref marks, asked, true)
+        any = this.find(path, 0, 1, method, host, listener, ref marks, asked, true)
         if any < 0 && httpSameName(method, "head".asBytes()) {
             any = this.find(path, 0, 1, "GET".asBytes(), host, listener, ref marks, asked, true)
         }
@@ -964,9 +979,10 @@ struct HttpRouteTable {
     }
 
     // Takes how versions are read (proposal 21), as `HttpApp.runAsync` gives it once the routes are
-    // added: a version `assumed` that is not one, and a route of versions a request could ask none
-    // of, with no `{version}`, nothing else read and none assumed, are mistakes of the start.
-    void setVersioning(ref this, ApiVersioning versioning) {
+    // added, with the clock of the application: a version `assumed` that is not one, a route of
+    // versions a request could ask none of, with no `{version}`, nothing else read and none
+    // assumed, and a policy that does not read (choices 3790 to 3793), are mistakes of the start.
+    void setVersioning(ref this, ApiVersioning versioning, Clock clock) {
         var assumed = read versioning.assumed
         if assumed is not null {
             this.assumed = ApiVersion.parse(assumed)
@@ -974,12 +990,267 @@ struct HttpRouteTable {
                 this.mistakes.add($"`app.routes.versioning`: `assumed` is `{assumed}`, which is no version of an API: `1`, `1.0`, `2026-12-16`, `1.0-beta`".toString())
             }
         }
+        this.readPolicies(versioning.policies)
+        this.report = versioning.report
+        this.clock = clock
         this.versioning = versioning
+        if this.report {
+            this.readReports()
+        }
         if this.assumed is null && this.pathOnly() {
             for route in read this.list {
                 if !route.versions.isEmpty() && route.versionAt < 0 {
                     this.mistakes.add($"the route `{route.method} {route.template}` serves versions of the API, and has no segment `{{version}}`, and `app.routes.versioning` reads none elsewhere and assumes none: no request could ask for one".toString())
                 }
+            }
+        }
+    }
+
+    // Reads the policies of `app.routes.versioning` (choices 3790 to 3793), each mistake of one in
+    // `mistakes`, and gives each route of versions the policies of its versions.
+    void readPolicies(ref this, read List<ApiVersionPolicy> policies) {
+        for policy in read policies {
+            var version = ApiVersion.parse(policy.version)
+            if version is null {
+                this.mistakes.add($"`app.routes.versioning`: a policy is of `{policy.version}`, which is no version of an API: `1`, `1.0`, `2026-12-16`, `1.0-beta`".toString())
+                continue
+            }
+            var named = $"`app.routes.versioning`: the policy of `{policy.version}`".toString()
+            var twice = false
+            for other in read this.policies {
+                if other.version == version {
+                    twice = true
+                }
+            }
+            if twice {
+                this.mistakes.add($"`app.routes.versioning`: the version `{policy.version}` has two policies; a version has one, for every route of it".toString())
+                continue
+            }
+            var served = false
+            for route in read this.list {
+                if route.versions.contains(version) {
+                    served = true
+                }
+            }
+            if !served {
+                this.mistakes.add($"{named} is of a version no route serves; the versions a route serves are given in `Route {{ versions = ... }}`".toString())
+                continue
+            }
+            var deprecatedText = read policy.deprecated
+            var sunsetText = read policy.sunset
+            if deprecatedText is null && sunsetText is null {
+                this.mistakes.add($"{named} says neither when it is deprecated nor when it goes: `deprecated`, `sunset` or both".toString())
+                continue
+            }
+            var made = HttpVersionPolicy { version = version, deprecated = null, sunset = null, deprecation = "", sunsetDate = "", deprecationLink = "", sunsetLink = "" }
+            var wrong = false
+            if deprecatedText is not null {
+                made.deprecated = httpPolicyMoment(deprecatedText)
+                if made.deprecated is null {
+                    this.mistakes.add($"{named}: `deprecated` is `{deprecatedText}`, which is no moment of the years 1677 to 2262: a date, `2027-01-01`, or a moment of RFC 3339, `2027-01-01T09:00:00+03:00`".toString())
+                    wrong = true
+                }
+            }
+            if sunsetText is not null {
+                made.sunset = httpPolicyMoment(sunsetText)
+                if made.sunset is null {
+                    this.mistakes.add($"{named}: `sunset` is `{sunsetText}`, which is no moment of the years 1677 to 2262: a date, `2027-01-01`, or a moment of RFC 3339, `2027-01-01T09:00:00+03:00`".toString())
+                    wrong = true
+                }
+            }
+            var deprecated = made.deprecated
+            var sunset = made.sunset
+            if deprecated is not null && sunset is not null && deprecatedText is not null && sunsetText is not null {
+                if deprecated.compare(sunset) > 0 {
+                    this.mistakes.add($"{named}: it is deprecated at `{deprecatedText}`, after its sunset at `{sunsetText}`; a version is deprecated before it goes, or as it goes".toString())
+                    wrong = true
+                }
+            }
+            string? link = null
+            var linkText = read policy.link
+            if linkText is not null {
+                link = httpPolicyLink(linkText)
+                if link is null {
+                    this.mistakes.add($"{named}: `link` is `{linkText}`, which is neither a path of the site, `/api/v1`, nor an address of `http` or `https`, written with no space, `<`, `>` or `\"`".toString())
+                    wrong = true
+                }
+            }
+            if wrong {
+                continue
+            }
+            if deprecated is not null {
+                made.deprecation = $"@{deprecated.unixSeconds()}".toString()
+            }
+            if sunset is not null {
+                made.sunsetDate = sunset.toHttpDate()
+            }
+            if link is not null {
+                if deprecated is not null {
+                    made.deprecationLink = $"<{link}>; rel=\"deprecation\"".toString()
+                }
+                if sunset is not null {
+                    made.sunsetLink = $"<{link}>; rel=\"sunset\"".toString()
+                }
+            }
+            this.policies.add(made)
+        }
+        for i in 0..this.list.length() {
+            var policyOf = List<nint>()
+            for version in read this.list[i].versions {
+                nint at = -1
+                for j in 0..this.policies.length() {
+                    if this.policies[j].version == version {
+                        at = j
+                    }
+                }
+                policyOf.add(at)
+            }
+            this.list[i].policyOf = policyOf
+        }
+    }
+
+    // Makes what the answers of the routes of each template of versions say of them (choice 3789):
+    // the values of `api-supported-versions` and `api-deprecated-versions` before each moment a
+    // version of them is deprecated and after, unless a route of them is found only for a host or a
+    // listener, when they are made for each request of the routes it sees.
+    void readReports(ref this) {
+        var byTemplate = HashMap<string, nint>()
+        for i in 0..this.list.length() {
+            if this.list[i].versions.isEmpty() {
+                continue
+            }
+            var at = byTemplate.get(this.list[i].template)
+            nint report = -1
+            if at is not null {
+                report = at
+            } else {
+                report = this.reports.length()
+                byTemplate.add(this.list[i].template.clone(), report)
+                this.reports.add(HttpVersionReport { routes = List<nint>(), placed = false, from = List<DateTime>(), supported = List<string>(), deprecated = List<string>() })
+            }
+            this.list[i].report = report
+            this.reports[report].routes.add(i)
+            if !this.list[i].host.isEmpty() || !this.list[i].listener.isEmpty() {
+                this.reports[report].placed = true
+            }
+        }
+        for r in 0..this.reports.length() {
+            if this.reports[r].placed {
+                continue
+            }
+            var from = List<DateTime>()
+            for route in read this.reports[r].routes {
+                for p in read this.list[route].policyOf {
+                    if p >= 0 {
+                        var deprecated = this.policies[p].deprecated
+                        if deprecated is not null && !from.contains(deprecated) {
+                            from.add(deprecated)
+                        }
+                    }
+                }
+            }
+            from.sort()
+            var supported = List<string>()
+            var deprecated = List<string>()
+            for e in 0..from.length() + 1 {
+                DateTime? now = null
+                if e > 0 {
+                    now = from[e - 1]
+                }
+                var made = this.reportText(this.reports[r].routes, now, false, "".asBytes(), "")
+                supported.add(made.supported)
+                deprecated.add(made.deprecated)
+            }
+            this.reports[r].from = from
+            this.reports[r].supported = supported
+            this.reports[r].deprecated = deprecated
+        }
+    }
+
+    // The values of `api-supported-versions` and `api-deprecated-versions` for `routes` at `now`,
+    // `null` for before any version of them is deprecated; with `placed`, of the routes a request to
+    // `host` through `listener` sees.
+    HttpVersionTexts reportText(read this, read List<nint> routes, DateTime? now, bool placed, read byte[] host, read string listener) {
+        var supported = List<ApiVersion>()
+        var deprecated = List<ApiVersion>()
+        for route in read routes {
+            var it = read this.list[route]
+            if placed && !httpRouteSeen(it, host, listener) {
+                continue
+            }
+            for j in 0..it.versions.length() {
+                var version = read it.versions[j]
+                if supported.contains(version) || deprecated.contains(version) {
+                    continue
+                }
+                var gone = false
+                var p = it.policyOf[j]
+                if p >= 0 && now is not null {
+                    var at = this.policies[p].deprecated
+                    gone = at is not null && at.compare(now) <= 0
+                }
+                if gone {
+                    deprecated.add(version.clone())
+                } else {
+                    supported.add(version.clone())
+                }
+            }
+        }
+        supported.sort()
+        deprecated.sort()
+        return HttpVersionTexts { supported = httpVersionsList(supported), deprecated = httpVersionsList(deprecated) }
+    }
+
+    // Writes in the answer of a request of `route`, a route of versions, what it says of them
+    // (choice 3789): `api-supported-versions` and `api-deprecated-versions`, those of an empty list
+    // not; and with `policy`, what the policy of the request's version says, `deprecation`, `sunset`
+    // and their `link`s.
+    void reportVersions(read this, ref HttpContext ctx, nint route, bool policy) {
+        var report = read this.reports[this.list[route].report]
+        var clock = read this.clock
+        var now = clock is not null ? clock.utcNow() : DateTime.now()
+        if report.placed {
+            var host = httpRouteHostOf(ctx.request.reading.host())
+            var made = this.reportText(report.routes, now, true, host, ctx.connection.listener())
+            httpReportHeader(ref ctx.response.headers, "api-supported-versions", made.supported)
+            httpReportHeader(ref ctx.response.headers, "api-deprecated-versions", made.deprecated)
+        } else {
+            nint e = 0
+            while e < report.from.length() && report.from[e].compare(now) <= 0 {
+                e += 1
+            }
+            httpReportHeader(ref ctx.response.headers, "api-supported-versions", report.supported[e])
+            httpReportHeader(ref ctx.response.headers, "api-deprecated-versions", report.deprecated[e])
+        }
+        if !policy {
+            return
+        }
+        nint at = -1
+        var version = read ctx.apiVersion
+        if version is not null {
+            var it = read this.list[route]
+            for j in 0..it.versions.length() {
+                if it.versions[j] == version {
+                    at = it.policyOf[j]
+                    break
+                }
+            }
+        }
+        if at < 0 {
+            return
+        }
+        var it = read this.policies[at]
+        // As `Asp.Versioning` writes them, not again when the answer has them.
+        if !it.sunsetDate.isEmpty() && !ctx.response.headers.has("sunset") {
+            _ = ctx.response.headers.set("sunset", it.sunsetDate)
+            if !it.sunsetLink.isEmpty() {
+                _ = ctx.response.headers.add("link", it.sunsetLink)
+            }
+        }
+        if !it.deprecation.isEmpty() && !ctx.response.headers.has("deprecation") {
+            _ = ctx.response.headers.set("deprecation", it.deprecation)
+            if !it.deprecationLink.isEmpty() {
+                _ = ctx.response.headers.add("link", it.deprecationLink)
             }
         }
     }
@@ -1200,8 +1471,108 @@ struct HttpRoute {
     List<ApiVersion> versions
     // The place of `{version}` among its values, -1 for none.
     nint versionAt
+    // The policy of each of its versions, a place in the table's `policies`, -1 for none (choice
+    // 3790); what its answers say of its versions, a place in the table's `reports`, -1 for none
+    // (choice 3789). Both are read as the start ends.
+    List<nint> policyOf = List<nint>()
+    nint report = -1
     // What `ctx.endpoint` is given when a request finds it.
     shared Endpoint endpoint
+}
+
+// A policy of a version as the start reads it (choice 3790): its moments, and the values of the
+// headers they are written as, empty for none: `deprecation`, `@` and the seconds since 1970 (RFC
+// 9745); `sunset`, a date as HTTP writes it (RFC 8594); and the `link` of each.
+struct HttpVersionPolicy {
+    ApiVersion version
+    DateTime? deprecated
+    DateTime? sunset
+    string deprecation
+    string sunsetDate
+    string deprecationLink
+    string sunsetLink
+}
+
+// What the answers of the routes of a template of versions say of them (choice 3789).
+struct HttpVersionReport {
+    // The routes, in the table.
+    List<nint> routes
+    // Whether one of them is found only for a host or a listener: then what an answer says is of
+    // the routes its request sees, made for it.
+    bool placed
+    // The moments a version of the routes is deprecated, in order; and the values of
+    // `api-supported-versions` and `api-deprecated-versions` before the first and from each on.
+    List<DateTime> from
+    List<string> supported
+    List<string> deprecated
+}
+
+// The values of `api-supported-versions` and `api-deprecated-versions`, empty for none.
+struct HttpVersionTexts {
+    string supported
+    string deprecated
+}
+
+// A moment of a policy (choice 3791): a date, `2027-01-01`, at midnight in UTC, or a moment of RFC
+// 3339; `null` for neither.
+DateTime? httpPolicyMoment(read string text) {
+    var bytes = text.asBytes()
+    if bytes.length() == 10 && apiVersionDateLike(bytes) {
+        var year = apiVersionNumber(bytes[0..4]) ?? return null
+        var month = apiVersionNumber(bytes[5..7]) ?? return null
+        var day = apiVersionNumber(bytes[8..10]) ?? return null
+        match DateTime.utc(year, month, day, 0, 0, 0) {
+            Ok(date) => return date
+            Error(_) => return null
+        }
+    }
+    match DateTime.parse(text) {
+        Ok(moment) => return moment
+        Error(_) => return null
+    }
+}
+
+// The link of a policy as it is written between `<` and `>`: a path of the site, as
+// `ctx.response.redirect` takes one, or an address of `http` or `https` with its host, as
+// `Url.parse` writes it; of visible ASCII with no `<`, `>` or `"`. `null` for neither.
+string? httpPolicyLink(read string text) {
+    var made = text.clone()
+    if !httpSitePath(text) {
+        match Url.parse(text) {
+            Ok(address) => {
+                if !address.isAbsolute() {
+                    return null
+                }
+                made = $"{address}".toString()
+            }
+            Error(_) => return null
+        }
+    }
+    for c in made.asBytes() {
+        if c <= ' ' || c >= 0x7F || c == '<' || c == '>' || c == '"' {
+            return null
+        }
+    }
+    return made
+}
+
+// `versions` as a header lists them: `1.0, 2.0`; empty for none.
+string httpVersionsList(read List<ApiVersion> versions) {
+    var text = string.withCapacity(8 * versions.length())
+    for i in 0..versions.length() {
+        if i > 0 {
+            text.write(", ")
+        }
+        text.write($"{versions[i]}")
+    }
+    return text
+}
+
+// Sets the header `name` of what an answer says of its versions to `value`, unless it is empty.
+void httpReportHeader(ref HttpHeaders headers, read string name, read string value) {
+    if !value.isEmpty() {
+        _ = headers.set(name, value)
+    }
 }
 
 // Why a route of versions does not take a request (proposal 21), as `versionKind` says: it does;

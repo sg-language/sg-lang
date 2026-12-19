@@ -357,7 +357,7 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         // How versions are read (proposal 21), taken by the routes once they are all added.
         var versioning = app.routes.versioning
         app.routes.versioning = ApiVersioning {}
-        app.routes.table.setVersioning(versioning)
+        app.routes.table.setVersioning(versioning, app.clock.clone())
         if !app.routes.table.mistakes.isEmpty() {
             var text = List<byte>()
             for mistake in app.routes.table.mistakes {
