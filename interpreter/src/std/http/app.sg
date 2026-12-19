@@ -78,6 +78,9 @@ public struct Next<from chain> {
     public async Result<void, HttpError> runAsync(read this, ref HttpContext ctx) {
         if this.level == 0 && this.at == this.routing {
             this.routes.route(ref ctx, this.options)
+            if !this.routes.plans.isEmpty() {
+                await this.routes.settleAsync(ref ctx, this.options)
+            }
         }
         var link = this.links.get(this.at)
         if link is null {
@@ -651,6 +654,7 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         var versioning = app.routes.versioning
         app.routes.versioning = ApiVersioning {}
         app.routes.table.setVersioning(versioning, app.clock.clone())
+        await app.routes.table.openFoldersAsync(token)
         if !app.routes.table.mistakes.isEmpty() {
             var text = List<byte>()
             for mistake in app.routes.table.mistakes {

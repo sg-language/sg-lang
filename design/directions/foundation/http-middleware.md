@@ -12,7 +12,7 @@ the order checked at the start (proposal 1, choice 3106), authorization open unt
 route in the log of requests, not its path (proposal 20, choice 3145). It sets out the links of the pipeline that
 `std` gives, written on the contracts of [the framework](http-framework.md) (part 6) and of
 [routing](http-routing.md) (part 7). The answers of errors are part 6's own; TLS is part 12, compression beyond gzip
-and deflate part 16, the log's format part 17. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 22 to 25 on 16 December 2026 and changed the places of proposal 1 (choices 3586 and 3588 to 3592, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The links in front were built on 19 December 2026 ([choices 3807 to 3810](../../decisions/2026-12-19.md#the-links-in-front)): each link of `std` added by a method of its own (3807), the path base in the first slice (3808), no port for HTTPS an error at the start (3809), and the forwarded headers a proxy writes taken alone (3810). HTTPS and the networks were built the same day ([choice 3811](../../decisions/2026-12-19.md#https-and-the-networks)): HSTS, the redirect to HTTPS, the headers of security and the networks taken, and the peer of a unix socket a proxy without a name (3811).*
+and deflate part 16, the log's format part 17. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 22 to 25 on 16 December 2026 and changed the places of proposal 1 (choices 3586 and 3588 to 3592, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The links in front were built on 19 December 2026 ([choices 3807 to 3810](../../decisions/2026-12-19.md#the-links-in-front)): each link of `std` added by a method of its own (3807), the path base in the first slice (3808), no port for HTTPS an error at the start (3809), and the forwarded headers a proxy writes taken alone (3810). HTTPS and the networks were built the same day ([choice 3811](../../decisions/2026-12-19.md#https-and-the-networks)): HSTS, the redirect to HTTPS, the headers of security and the networks taken, and the peer of a unix socket a proxy without a name (3811). The files were built on 20 December 2026 ([choices 3818 to 3820](../../decisions/2026-12-20.md#the-files)): the system's sending of a file with the measurements (3818), how long a client keeps them said by the program (3819), and the page of an application of one page sent for the paths it reads itself (3820).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The order](#the-order) · [In front](#in-front) · [Files](#files) ·
@@ -141,20 +141,29 @@ which needs no token.
 ## Files
 
 7. **Files are a route.** `app.routes.files("/assets", "public/assets")` adds `GET` and `HEAD` of
-   `/assets/{*path}`, served from a folder opened with `Directory.openRoot`, so no `..`, no link out and no name of
-   the system's leads outside it, as tested by choices 2066 to 2077. Being a route, it is found like any other and passes every link, authorization and limits among them (choice
-   3586), as `MapStaticAssets` does since .NET 9, an
-   endpoint of the program wins over it by the rule of the most specific, and `routes.files("/", "public")` is the
-   site whose missing pages go on to the fallback. The links before it run for it too: a folder of files behind
-   authorization is a group with a policy.
+   `/assets/{*path}`, served from a folder opened with `Directory.openRoot` as the run starts, so no `..`, no link
+   out and no name of the system's leads outside it, as tested by choices 2066 to 2077; a folder that does not open
+   ends the run before it listens. Being a route, it is found like any other and passes every link, authorization
+   and limits among them (choice 3586), as `MapStaticAssets` does since .NET 9, an endpoint of the program wins
+   over it by the rule of the most specific, and `routes.files("/", "public")` is the site whose missing pages go
+   on to the fallback. The route takes a path only when the folder has a file there, as `MapStaticAssets` has a
+   route of each file: a request for one it does not have goes on as if the route were not there, so a `POST` of a
+   path no file has is 404 and not 405. The links before it run for it too: a folder of files behind
+   authorization is a group with a policy. *Built on 20 December 2026.*
 
-8. **A file is sent as a server of files sends it:** its type by its extension (a table of the common ones;
-   `application/octet-stream` otherwise, never guessed from the bytes), always with `nosniff`; `etag` and
-   `last-modified`, answered 304 to `if-none-match` and `if-modified-since`; a range of it (`range`, 206, 416),
-   by `sendfile` ([part 5, proposal 18](http-server.md#what-the-application-is-given)); `index.html` for a folder,
-   and no list of a folder ever; names starting with `.` hidden; a file compressed beforehand beside it
-   (`app.js.br`, `app.js.gz`) sent when the client takes it, which costs nothing while serving;
-   `cache-control` from the route's options, `immutable` for names that hold a hash of their content.
+8. **A file is sent as a server of files sends it:** its type by its extension (a table of the common ones,
+   without a charset as ASP.NET Core's; `application/octet-stream` otherwise, never guessed from the bytes),
+   always with `nosniff`; `etag` and `last-modified`, answered 304 to `if-none-match` and `if-modified-since`; a
+   range of it (`range`, 206, 416), as `FileAnswer` sends one (choices 3744 and 3745), in pieces of 64 KB:
+   `sendfile` ([part 5, proposal 18](http-server.md#what-the-application-is-given)) comes with the measurements of
+   the files (choice 3818); `index.html` for a folder, a path to it without its slash sent there with 308, and no
+   list of a folder ever; names starting with `.` hidden; a file compressed beforehand beside it (`app.js.br`,
+   `app.js.gz`) sent when the client takes it, which costs nothing while serving, and not when it is older than
+   the file; `cache-control` from the route's options, `StaticFiles { cacheControl = ... }`, `no-cache` unless
+   said, the program's and never guessed from a name (choice 3819): a folder of hashed names is a route with
+   `public, max-age=31536000, immutable`. `StaticFiles { fallback = "index.html" }` sends that file to a `GET` of
+   a path with no file whose last segment has no `.`, for an application of one page, as `MapFallbackToFile`
+   (choice 3820). *Built on 20 December 2026.*
 
 ## Cross-origin requests
 
@@ -392,7 +401,8 @@ take up before the preview. That a link allocates nothing on a request it does n
   proposal 17](http-framework.md#the-pipeline)) and its test: the forwarded headers on a connection from no
   proxy, CORS without `Origin`, the protection on a `GET`, a limiter's partition found and counted. Each is
   measured on the table of HTTP, alone and with `useDefaults()`; the defaults together at most 2% of an answer.
-- **Files** against nginx and the server of files of the trials, by size, with and without `sendfile`.
+- **Files** against nginx and the server of files of the trials, by size, with and without `sendfile`, which is
+  built then ([choice 3818](../../decisions/2026-12-20.md#the-files)).
 - **Limits on rate** at a million partitions: the memory, the time to find one, and counts that stay exact with
   every thread counting.
 - **The cache** filled by one request while a thousand wait, and its ceiling of memory held.
@@ -409,7 +419,7 @@ take up before the preview. That a link allocates nothing on a request it does n
    log of requests, health. *The places and their check, the forwarded headers, the host, the path base, the
    networks, HTTPS and HSTS, the headers of security, the log of requests, health and `useDefaults` built on 19
    December 2026: the slice is done.*
-2. **Files.**
+2. **Files.** *Built on 20 December 2026: the slice is done, `sendfile` with the measurements (choice 3818).*
 3. **Cross-origin:** CORS, and the protection against requests from other sites.
 4. **Limits:** limits on rate, timeouts, compressed bodies.
 5. **Caching and compression:** the cache of answers, conditional requests, compression of answers.

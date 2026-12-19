@@ -320,7 +320,9 @@ program.
 18. **A file sent by the system** (`sendfile` on Linux and macOS, `TransmitFile` on Windows), a whole file or a
     range, when nothing changes its bytes on the way (no TLS but the kernel's, no compression): Kestrel's
     `SendFileAsync`. The static files of [`http-middleware.md`](http-middleware.md#files) send through it. Files of 1 MB and more are already
-    sent at C's rate; the system's call saves the copy into the program, and the processor's time it costs.
+    sent at C's rate; the system's call saves the copy into the program, and the processor's time it costs. *Built
+    with the measurements of the files before the preview ([choice 3818](../../decisions/2026-12-20.md#the-files)):
+    the static files and `FileAnswer` copy pieces of 64 KB until then.*
 
 19. **The headers every request is asked for are found as the head is read.** `host`, `content-length`,
     `transfer-encoding`, `connection`, `expect`, `content-type`, `accept`, `accept-encoding`, `authorization`,

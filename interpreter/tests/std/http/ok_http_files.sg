@@ -1,0 +1,299 @@
+// Files are a route (part 8, slice 2; proposals 7 and 8, choices 3586 and 3818 to 3820). The route
+// takes a path only when its folder has a file there: a request for one it does not have goes on as
+// if the route were not there, to an endpoint of the program, 405, 308 or 404, so a `POST` of a path
+// with no file is 404 and not 405. A folder is its `index.html`, a path to it without the slash at
+// its end sent there with 308; a name that starts with `.` is not there, and no path leads out of the
+// folder, escaped or not. A file is sent with its type by its extension, `nosniff`, `etag` and
+// `last-modified`, 304 and one range, and the `cache-control` its route gives, `no-cache` unless
+// said. A file compressed beforehand beside it is sent to a client that takes it, with `vary`, and
+// one older than the file is not. The fallback of an application of one page is sent for a path of
+// no file whose last segment has no `.`, to `GET` and `HEAD` alone. A folder that does not open, a
+// fallback that is no file of it and a `cache-control` that is no value of a header end the run
+// before it listens.
+
+struct State {}
+
+TextAnswer text(string said) {
+    return TextAnswer { text = said }
+}
+
+Result<TextAnswer, HttpError> hello(NoArgs args, read State state, ref HttpContext ctx) {
+    return Ok(text("hello from the program"))
+}
+
+// The folder of the test, made in the folder it runs in and named by the process: compiled and
+// interpreted, the test may run twice at once there. It holds the site, a folder of hashed names,
+// the sockets, and a file beside the site that no path of it leads to.
+string base() {
+    return $"files_{Process.currentId()}".toString()
+}
+
+string site() {
+    return $"{base()}/site".toString()
+}
+
+string assets() {
+    return $"{base()}/assets".toString()
+}
+
+async Result<void, IoError> write(read string path, read string text) {
+    try await File.writeTextAsync(path, text)
+    return Ok()
+}
+
+// The files of the site: the file compressed beforehand of `old.css` is written a second before it.
+async Result<void, IoError> makeSite() {
+    var folder = site()
+    _ = await Directory.deleteAllAsync(base())
+    try await Directory.createAllAsync($"{folder}/docs".toString())
+    try await Directory.createAllAsync($"{folder}/empty".toString())
+    try await Directory.createAllAsync($"{folder}/.git".toString())
+    try await Directory.createAllAsync(assets())
+    try await write($"{folder}/old.css.gz".toString(), "gzip of an older old.css")
+    await Task.delay(1100)
+    try await write($"{folder}/index.html".toString(), "<p>home</p>")
+    try await write($"{folder}/app.js".toString(), "console.log('app')")
+    try await write($"{folder}/app.js.br".toString(), "brotli of app.js")
+    try await write($"{folder}/app.js.gz".toString(), "gzip of app.js")
+    try await write($"{folder}/old.css".toString(), "p { color: red }")
+    try await write($"{folder}/docs/index.html".toString(), "<p>docs</p>")
+    try await write($"{folder}/README.TXT".toString(), "read me")
+    try await write($"{folder}/data.bin".toString(), "bytes")
+    try await write($"{folder}/.env".toString(), "SECRET=1")
+    try await write($"{folder}/.git/config".toString(), "[core]")
+    try await write($"{base()}/secret.txt".toString(), "outside the folder")
+    try await write($"{assets()}/logo.svg".toString(), "<svg/>")
+    return Ok()
+}
+
+async void removeSite() {
+    _ = await Directory.deleteAllAsync(base())
+}
+
+async Result<HttpApp<State>, AppError> served(ref AppHost host) {
+    var state = new shared State {}
+    var app = HttpApp(host, share state)
+    app.server.stopOnSignals = false
+    app.listenUnix($"{base()}/site.sock".toString())
+    app.routes.get("/api/hello", hello)
+    app.routes.files("/", site())
+    app.routes.files("/assets", assets(), StaticFiles { cacheControl = "public, max-age=31536000, immutable" })
+    return Ok(app)
+}
+
+// An application of one page: the paths it reads itself are sent `index.html`.
+async Result<HttpApp<State>, AppError> onePage(ref AppHost host) {
+    var state = new shared State {}
+    var app = HttpApp(host, share state)
+    app.server.stopOnSignals = false
+    app.listenUnix($"{base()}/page.sock".toString())
+    app.routes.get("/api/hello", hello)
+    var shop = app.routes.group("/shop", share state)
+    shop.files("", site(), StaticFiles { fallback = "index.html" })
+    return Ok(app)
+}
+
+// Folders that do not open, fallbacks that are no files, a value of no header, and two routes of
+// files of one prefix.
+async Result<HttpApp<State>, AppError> mistaken(ref AppHost host) {
+    var state = new shared State {}
+    var app = HttpApp(host, share state)
+    app.routes.files("/none", $"{base()}/none".toString())
+    app.routes.files("/missing", site(), StaticFiles { fallback = "missing.html" })
+    app.routes.files("/folder", site(), StaticFiles { fallback = "docs" })
+    app.routes.files("/hidden", site(), StaticFiles { fallback = ".env" })
+    app.routes.files("/out", site(), StaticFiles { fallback = "../secret.txt" })
+    app.routes.files("/cache", site(), StaticFiles { cacheControl = "no-cache\r\nset-cookie: a=1" })
+    app.routes.files("/twice", site())
+    app.routes.files("/twice", assets())
+    app.routes.files("no-slash", site())
+    return Ok(app)
+}
+
+// The headers of an answer the test shows.
+const string Shown = "content-type content-encoding vary cache-control location content-range allow x-content-type-options accept-ranges"
+
+// The connection, once the server listens at `path`.
+async Result<UnixStream, IoError> connect(read string path) {
+    for _ in 0..500 {
+        var tried = await UnixStream.connectAsync(path)
+        if tried is Ok(_) {
+            return tried
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// What `request` is answered through the socket `path`, on one line: the status, the headers of
+// `Shown` it has, whether it has `etag` and `last-modified`, and the body.
+async Result<string, IoError> ask(read string path, read string request) {
+    var conn = try await connect(path)
+    try await conn.writeBytesAsync(request.asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var n = await conn.readBytesAsync(ref buffer) ?? 0
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    var got = (string.fromUtf8(all[..]) ?? "?").clone()
+    if got.length() < 12 {
+        return Ok("(closed)")
+    }
+    var shown = got[9..12].clone()
+    var end = got.indexOf("\r\n\r\n") ?? got.length()
+    var tagged = false
+    for line in got[..end].split("\r\n") {
+        var colon = line.indexOf(':') ?? -1
+        if colon <= 0 {
+            continue
+        }
+        if line[..colon] == "etag" {
+            tagged = true
+        }
+        for name in Shown.split(" ") {
+            if name == line[..colon] {
+                shown = $"{shown}, {line}".toString()
+            }
+        }
+    }
+    if tagged {
+        shown = $"{shown}, (etag)".toString()
+    }
+    if end + 4 <= got.length() {
+        var body = got[end + 4..]
+        if body.startsWith("{\"type\":") {
+            shown = $"{shown}, a problem".toString()
+        } else if !body.isEmpty() {
+            shown = $"{shown}, {body}".toString()
+        }
+    }
+    return Ok(shown)
+}
+
+// A request of `method` for `target` with `headers`, each ending in `\r\n`.
+string request(read string method, read string target, read string headers) {
+    return $"{method} {target} HTTP/1.1\r\nhost: shop.example\r\n{headers}connection: close\r\n\r\n".toString()
+}
+
+string get(read string target, read string headers = "") {
+    return request("GET", target, headers)
+}
+
+async Result<void, IoError> asking(string socket, List<string> requests, CancellationSource stop) {
+    var done = await askAll(socket, requests)
+    stop.cancel()
+    return done
+}
+
+async Result<void, IoError> askAll(read string socket, read List<string> requests) {
+    for i in 0..requests.length() {
+        var said = read requests[i]
+        var line = said[..(said.indexOf(" HTTP/1.1") ?? 0)].clone()
+        for header in said.split("\r\n") {
+            if !header.isEmpty() && !header.startsWith("host:") && !header.startsWith("connection:") && !header.contains(" HTTP/1.1") {
+                line = $"{line} | {header}".toString()
+            }
+        }
+        print($"{line}\n    -> {try await ask(socket, said)}".toString())
+    }
+    return Ok()
+}
+
+async Result<void, AppError> serve(Func<ref AppHost, async Result<HttpApp<State>, AppError>> start, string socket, List<string> requests) {
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(socket, requests, stop)
+    var ran = await HttpApp.runAsync(start, "FILES", List<string>(), token)
+    if await client is Error(e) {
+        print($"client: {e}".toString())
+    }
+    return ran
+}
+
+// The error a run ended with, the folder of the test named `files`.
+string outcome(Result<void, AppError> ran) {
+    if ran is Error(e) {
+        return $"{e}".toString().replaceAll(base(), "files")
+    }
+    return "ran"
+}
+
+async Result<void, AppError> main() {
+    // The line that says where a server listens names the folder of the process.
+    Log.setLevel(LogLevel.Warn)
+    if await makeSite() is Error(e) {
+        print($"the site: {e}".toString())
+        return Ok()
+    }
+    print("-- the site")
+    var ran = await serve(served, $"{base()}/site.sock".toString(), List<string> {
+        // A folder is its `index.html`; the program's endpoint is more specific.
+        get("/"),
+        get("/index.html"),
+        get("/api/hello"),
+        get("/api/nothing"),
+        // The file compressed beforehand the client takes, the greater weight first, brotli on a
+        // tie; `vary` whatever is sent.
+        get("/app.js", "accept-encoding: gzip, br\r\n"),
+        get("/app.js", "accept-encoding: gzip\r\n"),
+        get("/app.js", "accept-encoding: br;q=0, gzip;q=0.5\r\n"),
+        get("/app.js", "accept-encoding: *\r\n"),
+        get("/app.js"),
+        // One older than the file is not sent.
+        get("/old.css", "accept-encoding: gzip\r\n"),
+        // The conditions and the range, as `FileAnswer` answers them.
+        get("/app.js", "if-modified-since: Fri, 01 Jan 2100 00:00:00 GMT\r\n"),
+        get("/app.js", "range: bytes=0-6\r\n"),
+        request("HEAD", "/app.js", ""),
+        // The type by the extension, whatever its case; another is bytes.
+        get("/README.TXT"),
+        get("/data.bin"),
+        // A folder without the slash at its end, its query kept; one of no `index.html`.
+        get("/docs?page=2"),
+        get("/docs/"),
+        get("/empty/"),
+        get("/empty"),
+        // What is not there: a missing file, hidden names, paths out of the folder.
+        get("/missing.txt"),
+        get("/.env"),
+        get("/.git/config"),
+        get("/%2e%2e/secret.txt"),
+        get("/docs/..%2F..%2Fsecret.txt"),
+        get("/docs/%2E%2E%5Csecret.txt"),
+        get("/../secret.txt"),
+        get("/app.js/"),
+        // Another method: 405 for a file there is, 404 for one there is not.
+        request("POST", "/app.js", "content-length: 0\r\n"),
+        request("POST", "/missing", "content-length: 0\r\n"),
+        request("OPTIONS", "/app.js", ""),
+        request("OPTIONS", "/missing", ""),
+        // The route of a folder of names with a hash: its own `cache-control`.
+        get("/assets/logo.svg"),
+        get("/assets"),
+        get("/assets/")
+    })
+    print($"the site: {outcome(ran)}".toString())
+
+    print("-- an application of one page")
+    ran = await serve(onePage, $"{base()}/page.sock".toString(), List<string> {
+        get("/shop/orders/12"),
+        get("/shop/orders/12/"),
+        get("/shop/app.js"),
+        get("/shop/missing.js"),
+        get("/shop/docs/"),
+        get("/shop"),
+        request("HEAD", "/shop/orders/12", ""),
+        request("POST", "/shop/orders/12", "content-length: 0\r\n"),
+        get("/shop/.env"),
+        get("/other")
+    })
+    print($"an application of one page: {outcome(ran)}".toString())
+
+    print($"mistaken: {outcome(await HttpApp.runAsync(mistaken, "FILES"))}".toString())
+    await removeSite()
+    return Ok()
+}

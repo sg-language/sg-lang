@@ -157,7 +157,7 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 | Case ignored | **Takes,** for the letters of ASCII alone (choice 3099) | Part 7, proposal 2 |
 | The most specific wins; a tie is a 500 at a request | **Otherwise:** a tie is an error at the start | Part 7, proposal 4 |
 | 405 with `Allow`, `HEAD` from `GET` | **Takes;** `OPTIONS` with `allow` too | Part 7, proposal 5 |
-| `MapFallback`, `MapFallbackToFile` | **Takes:** `routes.fallback(f)`, and the files of the site under `/` | Part 7, proposal 5; part 8, proposal 7 |
+| `MapFallback`, `MapFallbackToFile` | **Takes:** `routes.fallback(f)`, and the files of the site under `/`; `StaticFiles { fallback = "index.html" }` for a path of no file whose last segment has no `.` ([choice 3820](../../decisions/2026-12-20.md#the-files)) | Part 7, proposal 5; part 8, proposal 7 |
 | The slash at the end | **Otherwise:** two paths, and a 308 to the one that has a route (choice 3100) | Part 7, proposal 3 |
 | `MapGroup`, `RequireHost` | **Takes:** groups of a prefix and of a host, each with a state, links and filters of its own; of one template, a host before `*.` and a name before none, and the rest refused at the start (choices 3764 to 3767) | Part 7, proposal 12 |
 | `RequireHost("*:8081")`, an endpoint on one port only | **New:** a group of a listener, for routes of administration that only an inner port or a Unix socket reaches; built (choice 3765) | [choice 3592](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
@@ -302,11 +302,11 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 
 | ASP.NET Core | SG | Where |
 |---|---|---|
-| `UseStaticFiles`, `UseDefaultFiles` | **Otherwise:** a route of files, under every link ([choice 3586](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)) | Part 8, proposal 7 |
-| `MapStaticAssets` (.NET 9): compressed beforehand, `ETag`, `immutable` | **Takes,** without the build step: files compressed beside it, `immutable` for names with a hash | Part 8, proposal 8 |
+| `UseStaticFiles`, `UseDefaultFiles` | **Otherwise:** a route of files, under every link ([choice 3586](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)), `app.routes.files(prefix, folder)`, which takes a path only when the folder has a file there; `index.html` for a folder. *Built* | Part 8, proposal 7 |
+| `MapStaticAssets` (.NET 9): compressed beforehand, `ETag`, `immutable` | **Takes,** without the build step: files compressed beside it, not when older; `cache-control` the route's, `no-cache` unless said, a folder of hashed names given `immutable` by the program and no name guessed from ([choice 3819](../../decisions/2026-12-20.md#the-files)). *Built* | Part 8, proposal 8 |
 | `UseDirectoryBrowser` | **Leaves** | Part 8, "Not taken" |
-| `FileExtensionContentTypeProvider`, `ServeUnknownFileTypes` | **Takes:** a table of types; an unknown one is `application/octet-stream`, never guessed | Part 8, proposal 8 |
-| `PhysicalFileProvider` | **Takes:** `Directory.openRoot`, which no path leads out of | Part 8, proposal 7 |
+| `FileExtensionContentTypeProvider`, `ServeUnknownFileTypes` | **Takes:** a table of types; an unknown one is `application/octet-stream`, never guessed. *Built* | Part 8, proposal 8 |
+| `PhysicalFileProvider` | **Takes:** `Directory.openRoot`, which no path leads out of; names of `.` left out, as its `ExclusionFilters.Sensitive`. *Built* | Part 8, proposal 7 |
 
 ## Health
 

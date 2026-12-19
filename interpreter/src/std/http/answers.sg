@@ -148,8 +148,9 @@ const byte[16] HttpPercentDigits = { '0', '1', '2', '3', '4', '5', '6', '7', '8'
 //
 //     return Ok(FileAnswer { path = "/srv/reports/q4.pdf", type = "application/pdf", name = "q4.pdf" })
 //
-// The bytes are copied in pieces of 64 KB; a file the system sends by itself comes with the server
-// (part 5, proposal 18). A file that cannot be opened is the error of its opening, answered 500.
+// The bytes are copied in pieces of 64 KB; a file the system sends by itself (part 5, proposal 18)
+// comes with the measurements of the files (choice 3818). A file that cannot be opened is the error
+// of its opening, answered 500.
 public struct FileAnswer : IAnswer {
     // The path of the file from the root of the system, `/srv/reports/q4.pdf` (`C:\reports\q4.pdf`
     // on Windows); any other is a panic, as ASP.NET Core refuses it.
@@ -165,66 +166,77 @@ public struct FileAnswer : IAnswer {
             panic($"FileAnswer: the path `{this.path}` does not start at the root of the system, as `/srv/files/a.pdf` does")
         }
         var reader = try await File.openRegularAsync(this.path, ctx.aborted)
-        var info = try reader.info()
-        var size = info.size
-        var seconds = info.modified.unixSeconds()
-        var etag = $"\"{seconds ^ size:x}\"".toString()
-        try ctx.response.headers.set("last-modified", DateTime.fromUnixSeconds(seconds).toHttpDate())
-        try ctx.response.headers.set("etag", etag)
-        var method = ctx.request.method()
-        var reads = method is Get || method is Head
-        var answered = httpPrecondition(ctx.request, etag, seconds, reads)
-        if answered != 0 {
-            try await ctx.response.respondAsync(answered, "", List<byte>())
-            return Ok()
-        }
-        try ctx.response.headers.set("accept-ranges", "bytes")
-        try ctx.response.headers.set("x-content-type-options", "nosniff")
-        if !this.name.isEmpty() {
-            try ctx.response.headers.set("content-disposition", httpAttachment(this.name))
-        }
-        var status = 200
-        long start = 0
-        long count = size
-        var range = ctx.request.header("range")
-        if range is not null && method is Get && size > 0 && httpRangeHolds(ctx.request, etag, seconds) {
-            match httpByteRange(range, size, ref start, ref count) {
-                One => {
-                    status = 206
-                    try ctx.response.headers.set("content-range", $"bytes {start}-{start + count - 1}/{size}".toString())
-                }
-                Outside => {
-                    try ctx.response.headers.set("content-range", $"bytes */{size}".toString())
-                    try await ctx.response.respondAsync(416, "", List<byte>())
-                    return Ok()
-                }
-                Whole => {}
-            }
-        }
-        try await ctx.response.beginAsync(status, this.type, count)
-        if !(method is Head) && count > 0 {
-            if start > 0 {
-                _ = try reader.seek(SeekFrom.Start(start))
-            }
-            var buffer = byte[HttpAnswerPiece](0)
-            var left = count
-            while left > 0 {
-                var room = buffer.length()
-                if left < room {
-                    room = (nint)left
-                }
-                var got = try await reader.readSomeAsync(ref buffer[0..room], ctx.aborted)
-                if got == 0 {
-                    // The file is shorter than it was: the answer, short of its length, is cut.
-                    break
-                }
-                try await ctx.response.writeAsync(buffer[0..got])
-                left -= got
-            }
-        }
-        try await ctx.response.endAsync()
+        return await httpSendFileAsync(ref ctx, ref reader, this.type, this.name, "")
+    }
+}
+
+// Sends the file `reader` reads as `FileAnswer` says, its `type` and the `name` to save it under,
+// none when empty; `coding`, when it is not empty, the `content-encoding` it was compressed in
+// beforehand (part 8, proposal 8), which the conditions and the range are of, as of any other file.
+// The headers set before, `cache-control` and `vary`, go with a 304 too.
+async Result<void, HttpError> httpSendFileAsync(ref HttpContext ctx, ref StreamReader reader, read string type, read string name, read string coding) {
+    var info = try reader.info()
+    var size = info.size
+    var seconds = info.modified.unixSeconds()
+    var etag = $"\"{seconds ^ size:x}\"".toString()
+    try ctx.response.headers.set("last-modified", DateTime.fromUnixSeconds(seconds).toHttpDate())
+    try ctx.response.headers.set("etag", etag)
+    var method = ctx.request.method()
+    var reads = method is Get || method is Head
+    var answered = httpPrecondition(ctx.request, etag, seconds, reads)
+    if answered != 0 {
+        try await ctx.response.respondAsync(answered, "", List<byte>())
         return Ok()
     }
+    try ctx.response.headers.set("accept-ranges", "bytes")
+    try ctx.response.headers.set("x-content-type-options", "nosniff")
+    if !name.isEmpty() {
+        try ctx.response.headers.set("content-disposition", httpAttachment(name))
+    }
+    if !coding.isEmpty() {
+        try ctx.response.headers.set("content-encoding", coding)
+    }
+    var status = 200
+    long start = 0
+    long count = size
+    var range = ctx.request.header("range")
+    if range is not null && method is Get && size > 0 && httpRangeHolds(ctx.request, etag, seconds) {
+        match httpByteRange(range, size, ref start, ref count) {
+            One => {
+                status = 206
+                try ctx.response.headers.set("content-range", $"bytes {start}-{start + count - 1}/{size}".toString())
+            }
+            Outside => {
+                try ctx.response.headers.set("content-range", $"bytes */{size}".toString())
+                try await ctx.response.respondAsync(416, "", List<byte>())
+                return Ok()
+            }
+            Whole => {}
+        }
+    }
+    try await ctx.response.beginAsync(status, type, count)
+    if !(method is Head) && count > 0 {
+        if start > 0 {
+            _ = try reader.seek(SeekFrom.Start(start))
+        }
+        var buffer = byte[HttpAnswerPiece](0)
+        var left = count
+        while left > 0 {
+            var room = buffer.length()
+            if left < room {
+                room = (nint)left
+            }
+            var got = try await reader.readSomeAsync(ref buffer[0..room], ctx.aborted)
+            if got == 0 {
+                // The file is shorter than it was: the answer, short of its length, is cut.
+                break
+            }
+            try await ctx.response.writeAsync(buffer[0..got])
+            left -= got
+        }
+    }
+    try await ctx.response.endAsync()
+    return Ok()
 }
 
 // Whether `path` starts at the root of the system: `/` on Linux and macOS; on Windows a drive and

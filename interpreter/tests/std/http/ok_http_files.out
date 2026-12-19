@@ -1,0 +1,100 @@
+-- the site
+GET /
+    -> 200, content-type: text/html, cache-control: no-cache, accept-ranges: bytes, x-content-type-options: nosniff, (etag), <p>home</p>
+GET /index.html
+    -> 200, content-type: text/html, cache-control: no-cache, accept-ranges: bytes, x-content-type-options: nosniff, (etag), <p>home</p>
+GET /api/hello
+    -> 200, content-type: text/plain; charset=utf-8, hello from the program
+GET /api/nothing
+    -> 404, content-type: application/problem+json, a problem
+GET /app.js | accept-encoding: gzip, br
+    -> 200, content-type: text/javascript, cache-control: no-cache, vary: accept-encoding, accept-ranges: bytes, x-content-type-options: nosniff, content-encoding: br, (etag), brotli of app.js
+GET /app.js | accept-encoding: gzip
+    -> 200, content-type: text/javascript, cache-control: no-cache, vary: accept-encoding, accept-ranges: bytes, x-content-type-options: nosniff, content-encoding: gzip, (etag), gzip of app.js
+GET /app.js | accept-encoding: br;q=0, gzip;q=0.5
+    -> 200, content-type: text/javascript, cache-control: no-cache, vary: accept-encoding, accept-ranges: bytes, x-content-type-options: nosniff, content-encoding: gzip, (etag), gzip of app.js
+GET /app.js | accept-encoding: *
+    -> 200, content-type: text/javascript, cache-control: no-cache, vary: accept-encoding, accept-ranges: bytes, x-content-type-options: nosniff, content-encoding: br, (etag), brotli of app.js
+GET /app.js
+    -> 200, content-type: text/javascript, cache-control: no-cache, vary: accept-encoding, accept-ranges: bytes, x-content-type-options: nosniff, (etag), console.log('app')
+GET /old.css | accept-encoding: gzip
+    -> 200, content-type: text/css, cache-control: no-cache, accept-ranges: bytes, x-content-type-options: nosniff, (etag), p { color: red }
+GET /app.js | if-modified-since: Fri, 01 Jan 2100 00:00:00 GMT
+    -> 304, cache-control: no-cache, vary: accept-encoding, (etag)
+GET /app.js | range: bytes=0-6
+    -> 206, content-type: text/javascript, cache-control: no-cache, vary: accept-encoding, accept-ranges: bytes, x-content-type-options: nosniff, content-range: bytes 0-6/18, (etag), console
+HEAD /app.js
+    -> 200, content-type: text/javascript, cache-control: no-cache, vary: accept-encoding, accept-ranges: bytes, x-content-type-options: nosniff, (etag)
+GET /README.TXT
+    -> 200, content-type: text/plain, cache-control: no-cache, accept-ranges: bytes, x-content-type-options: nosniff, (etag), read me
+GET /data.bin
+    -> 200, content-type: application/octet-stream, cache-control: no-cache, accept-ranges: bytes, x-content-type-options: nosniff, (etag), bytes
+GET /docs?page=2
+    -> 308, location: /docs/?page=2
+GET /docs/
+    -> 200, content-type: text/html, cache-control: no-cache, accept-ranges: bytes, x-content-type-options: nosniff, (etag), <p>docs</p>
+GET /empty/
+    -> 404, content-type: application/problem+json, a problem
+GET /empty
+    -> 404, content-type: application/problem+json, a problem
+GET /missing.txt
+    -> 404, content-type: application/problem+json, a problem
+GET /.env
+    -> 404, content-type: application/problem+json, a problem
+GET /.git/config
+    -> 404, content-type: application/problem+json, a problem
+GET /%2e%2e/secret.txt
+    -> 400, content-type: application/problem+json, a problem
+GET /docs/..%2F..%2Fsecret.txt
+    -> 404, content-type: application/problem+json, a problem
+GET /docs/%2E%2E%5Csecret.txt
+    -> 404, content-type: application/problem+json, a problem
+GET /../secret.txt
+    -> 400, content-type: application/problem+json, a problem
+GET /app.js/
+    -> 404, content-type: application/problem+json, a problem
+POST /app.js | content-length: 0
+    -> 405, content-type: application/problem+json, allow: GET, HEAD, OPTIONS, a problem
+POST /missing | content-length: 0
+    -> 404, content-type: application/problem+json, a problem
+OPTIONS /app.js
+    -> 204, allow: GET, HEAD, OPTIONS
+OPTIONS /missing
+    -> 404, content-type: application/problem+json, a problem
+GET /assets/logo.svg
+    -> 200, content-type: image/svg+xml, cache-control: public, max-age=31536000, immutable, accept-ranges: bytes, x-content-type-options: nosniff, (etag), <svg/>
+GET /assets
+    -> 404, content-type: application/problem+json, a problem
+GET /assets/
+    -> 404, content-type: application/problem+json, a problem
+the site: ran
+-- an application of one page
+GET /shop/orders/12
+    -> 200, content-type: text/html, cache-control: no-cache, accept-ranges: bytes, x-content-type-options: nosniff, (etag), <p>home</p>
+GET /shop/orders/12/
+    -> 200, content-type: text/html, cache-control: no-cache, accept-ranges: bytes, x-content-type-options: nosniff, (etag), <p>home</p>
+GET /shop/app.js
+    -> 200, content-type: text/javascript, cache-control: no-cache, vary: accept-encoding, accept-ranges: bytes, x-content-type-options: nosniff, (etag), console.log('app')
+GET /shop/missing.js
+    -> 404, content-type: application/problem+json, a problem
+GET /shop/docs/
+    -> 200, content-type: text/html, cache-control: no-cache, accept-ranges: bytes, x-content-type-options: nosniff, (etag), <p>docs</p>
+GET /shop
+    -> 308, location: /shop/
+HEAD /shop/orders/12
+    -> 200, content-type: text/html, cache-control: no-cache, accept-ranges: bytes, x-content-type-options: nosniff, (etag)
+POST /shop/orders/12 | content-length: 0
+    -> 404, content-type: application/problem+json, a problem
+GET /shop/.env
+    -> 404, content-type: application/problem+json, a problem
+GET /other
+    -> 404, content-type: application/problem+json, a problem
+an application of one page: ran
+mistaken: the files of `/cache/{*path}`: `cacheControl` is not the value of a header, which has no line break and no other byte of control
+the routes `GET /twice/{*path}` and `GET /twice/{*path}` take the same requests: a request would not know which to go to
+the route `GET no-slash/{*path}`: a template starts with `/`
+the files of `/none/{*path}`: the folder `files/none` does not open: files/none: not found
+the files of `/missing/{*path}`: the fallback `missing.html` is not a file of the folder `files/site`
+the files of `/folder/{*path}`: the fallback `docs` is not a file of the folder `files/site`
+the files of `/hidden/{*path}`: the fallback `.env` is not a file of the folder `files/site`
+the files of `/out/{*path}`: the fallback `../secret.txt` is not a file of the folder `files/site`
