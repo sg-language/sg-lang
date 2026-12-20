@@ -329,7 +329,7 @@ What each type tells the encoder:
 | `string` | `writeString` |
 | `List<byte>`, `byte[]`, `byte[N]` | `writeBytes` |
 | `List<T>`, `T[]`, `T[N]`, `HashSet<T>`, a tuple of 2 to 8 items | `beginList` with the count, each item, `endList` |
-| `HashMap<K, V>`, `K` a text, a whole number, an enum or a distinct type | `beginMap` with the count, each key and its value, `endMap` |
+| `HashMap<K, V>`, `K` a text, a whole number, an enum or a distinct type of a whole number | `beginMap` with the count, each key and its value, `endMap` |
 | `T?` | `writeNull`, or `writeNotNull` and the value |
 | `T*`, `shared T` | The value it points to |
 | A struct | `beginStruct` with the table of its names, `field` and the value of each field, `endStruct` |
@@ -337,6 +337,7 @@ What each type tells the encoder:
 | A `flags enum` | A list of the flags it holds, each by `writeVariant` |
 | A union | `beginVariant`, then `field` and the value of each field the variant carries, `endVariant` |
 | `DateTime`, `DateTimeOffset` | `writeSpecial`, with a [`SpecialValue`](#specialvalue-and-specialkind) |
+| `decimal`, a distinct type of one | `writeSpecial` with `SpecialValue.Decimal`: JSON writes it as a number with its digits, `12.50`, and a format with no decimal of its own as its text |
 | `Duration` | In a format people read (`readable`), `writeString` with its text as `format` writes it, `1.5s`; in another, `writeLong` with its nanoseconds |
 | `SocketAddress` | `writeString` with its text, `127.0.0.1:8080`, in every format |
 
@@ -417,6 +418,7 @@ What each type asks the decoder for:
 | A `flags enum` | A list of the flags it holds, each by `readVariant`; a flag given twice, or one inside another given, is `Twice` |
 | A union | `beginVariant`, then the fields the variant carries as a struct's, by `nextField` with `names.carried(index)` |
 | `DateTime`, `DateTimeOffset` | `readSpecial` with a [`SpecialKind`](#specialvalue-and-specialkind), or `readString` when the format holds it as text |
+| `decimal`, a distinct type of one | `readSpecial` with `SpecialKind.Decimal`, which JSON answers from the digits of a number, never through a `double`; or `readString` and [`decimal.parse`](numbers.md) when the format holds it as text. A number it does not hold is `OutOfRange`, never rounded, and a text where JSON gives a number `WrongKind` |
 | `Duration` | `readSpecial` with [`SpecialKind.Duration`](#specialvalue-and-specialkind) first, which a format with times of its own answers; then, in a format people read, its text as `format` writes it, by [`Duration.parse`](time.md); in another, its nanoseconds by `readLong` |
 | `SocketAddress` | Its text, by `SocketAddress.parse`, in every format |
 
@@ -712,6 +714,7 @@ gives the value, or `null` when it holds the kind as text, which the type then r
 | `DateTime(DateTime value)` | A moment in UTC |
 | `DateTimeOffset(DateTimeOffset value)` | A moment with the offset of its place |
 | `Duration(Duration value)` | A time, for a format with times of its own, which gives one read. No format of `std` has: a `Duration` is written as its text or its nanoseconds, and read, the decoder is asked with `SpecialKind.Duration` first, so a format people read knows that the text it gives next is a time, and tells an error of it as one |
+| `Decimal(decimal value)` | A number of decimal digits, with the zeros at its end. JSON writes it as a number, `12.50`, and reads one exactly; the parameter of a command is a `DbValue.Decimal`; a format with no decimal of its own writes its text |
 
 ## A kind known by its name
 

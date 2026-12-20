@@ -6,12 +6,15 @@
 // `Sql.openAsync` the drivers it has.
 
 // A value of a column, or of a parameter of a command. It is written as what it carries is: `null`,
-// `90000`, `2.5`, `true`, the text itself, `3 bytes` for bytes, a moment in RFC 3339, and the text
-// of a kind of the database's own.
+// `90000`, `2.5`, `12.50`, `true`, the text itself, `3 bytes` for bytes, a moment in RFC 3339, and
+// the text of a kind of the database's own.
 public open union DbValue : IFormattable, IClonable, IEncodable {
     Null
     Integer(long value)
     Real(double value)
+    // A number of decimal digits, as a `decimal` holds it (choice 3902): PostgreSQL's `numeric`, SQL
+    // Server's `decimal`. A database with no such kind, SQLite, keeps it as its text.
+    Decimal(decimal value)
     Text(string value)
     Bytes(List<byte> value)
     Bool(bool value)
@@ -26,6 +29,7 @@ public open union DbValue : IFormattable, IClonable, IEncodable {
             Null => f.write("null")
             Integer(value) => f.write($"{value}")
             Real(value) => f.write($"{value}")
+            Decimal(value) => f.write($"{value}")
             Text(value) => f.write(value)
             Bytes(value) => f.write($"{value.length()} {(value.length() == 1 ? "byte" : "bytes")}")
             Bool(value) => f.write($"{value}")
@@ -41,6 +45,7 @@ public open union DbValue : IFormattable, IClonable, IEncodable {
             Null => to.writeNull()
             Integer(value) => to.writeLong(value)
             Real(value) => to.writeDouble(value)
+            Decimal(value) => to.writeSpecial(SpecialValue.Decimal(value))
             Text(value) => to.writeString(value)
             Bytes(value) => to.writeBytes(value)
             Bool(value) => to.writeBool(value)

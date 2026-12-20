@@ -6,6 +6,7 @@ distinct Money = decimal
 const decimal Fee = 2.50
 const decimal Refund = -2.50
 const decimal Same = Fee
+const Money Charge = 1.25
 
 struct Line {
     string name
@@ -19,6 +20,16 @@ decimal total(read List<Line> lines) {
         sum += line.price * line.count
     }
     return sum
+}
+
+// A distinct type of it as a field with a default, a const among them.
+struct Bill {
+    Money fee = Charge
+    Money paid = 0
+}
+
+decimal owed(read Money paid, read decimal rate) {
+    return (decimal)paid * rate + Fee
 }
 
 decimal? half(decimal value, bool given) {
@@ -157,4 +168,14 @@ void main() {
     Money tip = (Money)1
     var sum = cost + tip
     print($"{sum} {sum > cost} {(decimal)sum} {(double)sum} {cost * 2}")
+
+    // A const in arithmetic, a distinct type lent, as the default of a field, a key and an item
+    // of a set, as its base is (choice 2708).
+    print($"{Fee * 2 + Refund} {-Fee} {(double)Fee} {Fee:F3} {(decimal)(Charge + Charge)} {owed(tip, 0.5)}")
+    var bill = Bill {}
+    print($"{(decimal)bill.fee} {(decimal)bill.paid}")
+    var byCost = HashMap<Money, string>()
+    byCost.add(cost, "cost")
+    var costs = HashSet<Money> { cost, (Money)12.50, tip }
+    print($"{byCost[(Money)12.50]} {costs.length()} {List<Money> { cost } == List<Money> { (Money)12.500 }}")
 }

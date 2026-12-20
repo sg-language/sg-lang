@@ -345,6 +345,40 @@ test "a kind SQLite has not is written as its text" {
     try otherAsText().wait()
 }
 
+async Result<void, DbError> decimalAsText() {
+    var token = CancellationToken.None
+    var db = try await open("sqlite::memory:")
+    // A column declared text keeps the text of a decimal with all its digits; one declared numeric or
+    // decimal(10, 2) turns it into a REAL, or into an INTEGER where it is whole, as SQLite does with a
+    // text that writes a number.
+    _ = try await db.executeAsync($"create table t (kept text, turned numeric, money decimal(10, 2))", token)
+    decimal price = 12.50
+    decimal many = 1234567890.123456789
+    decimal whole = 12.00
+    _ = try await db.executeAsync($"insert into t values ({price}, {price}, {whole})", token)
+    _ = try await db.executeAsync($"insert into t values ({many}, {many}, {many})", token)
+    var rows = db.reader($"select kept, turned, money, typeof(kept), typeof(turned), typeof(money) from t")
+    assert(try await rows.nextAsync(token))
+    assert(rows.value(0) is Text(text) && text == "12.50")
+    assert(rows.value(3) is Text(kind) && kind == "text")
+    assert(rows.value(4) is Text(real) && real == "real")
+    assert(rows.value(1) is Real(half) && half == 12.5)
+    assert(rows.value(5) is Text(integer) && integer == "integer")
+    decimal kept = try rows.get<decimal>(0)
+    decimal turned = try rows.get<decimal>(1)
+    decimal money = try rows.get<decimal>(2)
+    assert(kept.scale() == 2 && turned.scale() == 1 && money == 12 && money.scale() == 0)
+    assert(try await rows.nextAsync(token))
+    assert((try rows.get<decimal>(0)) == many)
+    // A REAL holds 17 digits of it, read back by the rule of the cast.
+    assert($"{try rows.get<decimal>(1)}".toString() == "1234567890.1234567")
+    return Ok()
+}
+
+test "a decimal is its text, which a column declared text keeps, and numeric turns into a fraction" {
+    try decimalAsText().wait()
+}
+
 async Result<void, DbError> statementByStatement() {
     var token = CancellationToken.None
     var db = try await open("sqlite::memory:")

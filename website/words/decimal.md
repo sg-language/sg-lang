@@ -52,6 +52,12 @@ change only how one is written, `12.50`, never with an exponent. `round` names i
 `Rounding`, since a law of one country rounds half away from zero and a bank rounds half to even; there is no default.
 `{d:F2}` rounds a tie to the even digit, and no other letter is taken.
 
+In a format it is a kind of its own: JSON writes it as a number with its digits, `12.50`, and reads a number into it
+exactly, never through a `double`; a number it does not hold is an error at its place, never rounded. A command of a
+database takes it as a decimal parameter, and SQLite, which has none, as its text, so a column of SQLite that keeps
+one is declared `TEXT` ([Encoding](../docs/library/encoding.md#specialvalue-and-specialkind),
+[SQL](../docs/library/sql.md#reading-a-value-as-a-type)).
+
 A `decimal` is not `atomic`, not an item of a `vector`, and not in a signature of C, which has no such type: give C
 `price.toString()`, `(double)price`, or `(long)(price * 100)` in cents. Its arithmetic is a struct of `std` that the
 compiler calls for each operator, the same code interpreted and compiled. The methods are in

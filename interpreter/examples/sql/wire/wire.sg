@@ -546,6 +546,10 @@ struct Writing {
                 this.text(other.type)
                 this.text(other.text)
             }
+            Decimal(number) => {
+                this.byte(8)
+                this.text($"{number}".toString())
+            }
             // A kind of value a later version adds: its text.
             _ => {
                 this.byte(3)
@@ -689,6 +693,12 @@ struct Reading {
             7 => {
                 var type = try this.text()
                 return Ok(DbValue.Other(DbOther { type = type, text = try this.text() }))
+            }
+            8 => {
+                match decimal.parse(try this.text()) {
+                    Ok(number) => return Ok(DbValue.Decimal(number))
+                    Error(_) => return Error(lost("a decimal that is not one"))
+                }
             }
             _ => return Error(lost($"a value of a kind the wire has not: {kind}".toString()))
         }

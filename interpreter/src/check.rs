@@ -9373,6 +9373,8 @@ fn has(ty: &Ty, declared: &Said, collections: bool) -> bool {
     match ty {
         Ty::Int(_) | Ty::Distinct(_, Num::Int(_)) | Ty::Bool | Ty::Char | Ty::Str => true,
         Ty::Float(_) | Ty::Distinct(_, Num::Float(_)) => collections,
+        // A distinct type of a `decimal` has what a `decimal` has (choice 2708).
+        Ty::Distinct(_, Num::Decimal) => declared.contains(DECIMAL),
         Ty::Struct(name) | Ty::Enum(name) => declared.contains(name),
         // A type parameter has what its `where` asks for: `collections` tells the two apart.
         Ty::Param(_, bounds) => bounds.has(if collections { "IEquatable" } else { "IHashable" }),
@@ -9507,6 +9509,7 @@ fn writes_for_the_compiler(name: &str) -> bool {
             | "decodeDateTime"
             | "decodeDateTimeOffset"
             | "decodeDuration"
+            | "decodeDecimal"
             | "decodeSocketAddress"
             | "decodeField"
             | "decodeNullableField"
@@ -9522,9 +9525,19 @@ fn writes_for_the_compiler(name: &str) -> bool {
     writes || reads || tuple.is_some_and(|count| (2..=TUPLE_ITEMS_ENCODED).contains(&count))
 }
 
-/// The types of `std` that are kinds of the model of their own (choices 3199, 3205): a format is
-/// given a value of one as a variant of `SpecialValue`, of the same name.
-pub(crate) const SPECIAL_KINDS: [&str; 2] = ["std.DateTime", "std.DateTimeOffset"];
+/// The types of `std` that are kinds of the model of their own (choices 3199, 3205, 3899): a format
+/// is given a value of one as a variant of `SpecialValue`, of the same name (`special_name`).
+pub(crate) const SPECIAL_KINDS: [&str; 3] = ["std.DateTime", "std.DateTimeOffset", DECIMAL];
+
+/// The name of the variant of `SpecialValue` and of `SpecialKind` a kind of the model of its own is
+/// given by, and of the function of `std.encoding` that reads it: that of its type, but `Decimal`
+/// for `decimal`, whose name is that of a number type of the language.
+fn special_name(full: &str) -> &str {
+    match full {
+        DECIMAL => "Decimal",
+        _ => short_name(full),
+    }
+}
 
 /// The types of `std` the model writes and reads with functions of its own (choices 3216, 3217): a
 /// `Duration`, as its text into a format people read and as its nanoseconds into any other, and a
@@ -9569,6 +9582,8 @@ fn unencodable<'t>(ty: &'t Ty, encodable: &Said) -> Option<(&'t Ty, bool)> {
 /// one too (choice 3212): `said` tells which.
 fn map_key(key: &Ty, said: &Said) -> bool {
     match key {
+        // A `decimal` is no key, nor a distinct type of one (choice 3899).
+        Ty::Distinct(_, Num::Decimal) => false,
         Ty::Str | Ty::Char | Ty::Int(_) | Ty::Distinct(..) => true,
         Ty::Enum(name) => said.all.plain_enums.contains(name),
         Ty::Param(_, bounds) => bounds.has(said.interface),
@@ -9997,7 +10012,9 @@ fn not_encodable_why(diag: Diag, inner: &Ty, key: bool, field: bool) -> Diag {
     match inner {
         // An enum a key cannot be is one of flags or a union.
         Ty::Enum(_) if key => diag.note("a format writes the key of a map as text, and a flags enum is written as a list of its flags, a union as a variant with what it carries"),
-        _ if key => diag.note(format!("a format writes the key of a map as text, and `{inner}` is not a text, a whole number, an enum or a distinct type")),
+        // A `decimal` is written as a number with its digits, which a key is not (choice 3899).
+        _ if key && is_decimal_based(inner) => diag.note(format!("a format writes the key of a map as text, and `{inner}` is a `decimal`, which it writes as a number")),
+        _ if key => diag.note(format!("a format writes the key of a map as text, and `{inner}` is not a text, a whole number, an enum or a distinct type of one")),
         Ty::Tuple(items, _) if items.len() > TUPLE_ITEMS_ENCODED => {
             diag.note(format!("a tuple of up to {TUPLE_ITEMS_ENCODED} items is written, as a list, and this one has {}", items.len())).hint("a struct names what it holds")
         }
@@ -10540,7 +10557,8 @@ impl ConstTable {
     /// array, a struct or an enum is a `read` borrow of the one value, which lasts for the run.
     fn use_type(&self, full: &str) -> Ty {
         match &self.types[full] {
-            ty @ (Ty::Array(..) | Ty::Struct(_) | Ty::Enum(_) | Ty::Tuple(..)) => Ty::Read(Box::new(ty.clone())),
+            // A distinct type of a `decimal` is the struct of its base (choice 3901).
+            ty @ (Ty::Array(..) | Ty::Struct(_) | Ty::Enum(_) | Ty::Tuple(..) | Ty::Distinct(_, Num::Decimal)) => Ty::Read(Box::new(ty.clone())),
             ty => ty.clone(),
         }
     }
@@ -16899,7 +16917,7 @@ impl<'a> Checker<'a> {
             }
             // A distinct type mixes with no other number, its base among them (choice 2707): a
             // cast says the change where it is made (2708).
-            (found, Ty::Distinct(_, Num::Decimal)) | (found @ Ty::Distinct(_, Num::Decimal), _) if is_decimal_based(found) && is_decimal_based(expected) => {
+            (found, Ty::Distinct(_, Num::Decimal)) | (found @ Ty::Distinct(_, Num::Decimal), _) if is_decimal_based(found) && is_decimal_based(expected) && found.strip_borrow() != expected.strip_borrow() => {
                 let cast = cast_of(&expected.to_string(), expr, text);
                 let own = if matches!(expected, Ty::Distinct(..)) { expected } else { found };
                 mismatch(Some(format!("`{own}` is a type of its own, which no other number becomes without a cast: `{cast}`"))).map_err(|diag| diag.fix(expr.span, cast))
@@ -23773,10 +23791,15 @@ impl<'a> Checker<'a> {
             Ty::Shared(_, false) => ("encodeShared".into(), None),
             Ty::Shared(_, true) => ("encodeSharedChecked".into(), None),
             Ty::Tuple(items, _) if (2..=TUPLE_ITEMS_ENCODED).contains(&items.len()) => (format!("encodeTuple{}", items.len()), None),
-            // A kind of the model of its own (choice 3205): its variant of `SpecialValue`.
-            Ty::Struct(full) if SPECIAL_KINDS.contains(&full.as_str()) => {
+            // A kind of the model of its own (choices 3205, 3899): its variant of `SpecialValue`; a
+            // distinct type of a `decimal`, the `decimal` it is.
+            ty @ (Ty::Struct(_) | Ty::Distinct(_, Num::Decimal)) if matches!(ty.based(), Ty::Struct(full) if SPECIAL_KINDS.contains(&full.as_str())) => {
+                let full = match ty.based() {
+                    Ty::Struct(full) => full,
+                    _ => DECIMAL.to_string(),
+                };
                 let special = at(ExprKind::Field { recv: Box::new(at(ExprKind::Var(STD_MODULE.to_string()))), name: "SpecialValue".to_string(), name_span: *name_span, index: 0 });
-                let variant = at(ExprKind::Method { recv: Box::new(special), name: short_name(full).to_string(), name_span: *name_span, args: vec![value()], callee: Callee::Plain });
+                let variant = at(ExprKind::Method { recv: Box::new(special), name: special_name(&full).to_string(), name_span: *name_span, args: vec![base(Ty::Struct(full.clone()), matches!(ty, Ty::Distinct(..)))], callee: Callee::Plain });
                 ("writeSpecial".into(), Some(lent(variant)))
             }
             // A type of `std` the model writes with a function of its own (choices 3216, 3217).
@@ -23903,6 +23926,8 @@ impl<'a> Checker<'a> {
             at(ExprKind::Call { name: format!("std.encoding.{call}"), name_span: *name_span, args: vec![args[0].clone()], callee: Callee::Typed(types) })
         };
         let plain = |ty: &Ty| match ty {
+            // A `decimal`, read exactly, as a kind of its own or its text (choice 3899).
+            Ty::Struct(full) if full == DECIMAL => Some(model("decodeDecimal", &[])),
             Ty::Bool => Some(read("readBool")),
             Ty::Char => Some(read("readChar")),
             Ty::Str => Some(read("readString")),
@@ -23953,7 +23978,7 @@ impl<'a> Checker<'a> {
             Ty::Tuple(items, _) => model(&format!("decodeTuple{}", items.len()), &items.iter().collect::<Vec<_>>()),
             // A kind of the model of its own (choice 3205), or its text; a `Duration` and a
             // `SocketAddress`, by a function of the model (choices 3216, 3217).
-            Ty::Struct(full) if of_the_model(full) => model(&format!("decode{}", short_name(full)), &[]),
+            Ty::Struct(full) if of_the_model(full) => model(&format!("decode{}", special_name(full)), &[]),
             ty => match plain(ty) {
                 Some(made) => made,
                 None => return Ok(None),

@@ -1,5 +1,6 @@
 // `Json.encode<T>` and `Json.encodeTo<T>` (choices 3232, 3235 to 3238, 3257 to 3260): a value of any
-// type that names `IEncodable` written as JSON. Every row of the table of types; the names in each
+// type that names `IEncodable` written as JSON. Every row of the table of types, a `decimal` with its
+// digits among them (choice 3899); the names in each
 // case, with `as` and `skip`; a union with its tag inside; `writeNulls` and `sortKeys`; what JSON
 // cannot write given back as an error; a type written in the middle of a program's own tokens; and
 // the text passed on to a stream in blocks. Each text written is read back as JSON.
@@ -48,6 +49,7 @@ void showBytes(read byte[] bytes) {
 }
 
 distinct UserId = long
+distinct Euros = decimal
 
 enum Status : IEquatable, IHashable, IEncodable {
     Open
@@ -88,6 +90,15 @@ struct Numbers : IEncodable {
     char letter
     bool done
     UserId owner
+}
+
+// A `decimal` is a number with its digits, the zeros at its end too, and a distinct type of one the
+// same (choice 3899).
+struct Priced : IEncodable {
+    decimal price
+    Euros total
+    decimal? off
+    List<decimal> parts
 }
 
 // The collections, a `T?` and the tuples.
@@ -372,6 +383,10 @@ void numbers() {
     show(List<double> { 0.0, -0.0, 1.0, 1e21, 1e-7, 123456789012345680.0, 5e-324, 1.7976931348623157e308, 100.0, 0.1 })
     show(List<float> { 0.0, 1.0, 0.1, 16777216.0, 3.4028235e38, 1e-45, 0.3333333, 1e10 })
     show(List<long> { long.MaxValue, long.MinValue, 0, -1 })
+    show(Priced { price = 12.50, total = (Euros)decimal.MaxValue, off = null, parts = List<decimal> { 0.10, -3, 0.0000000000000000000000000001, decimal.MinValue } })
+    show(Priced { price = 0, total = (Euros)(-0.5), off = 1.000, parts = List<decimal>() }, JsonOptions { indent = 2, writeNulls = false })
+    decimal alone = 79228162514264337593543950.335
+    show(alone)
 }
 
 void collections() {
@@ -582,6 +597,8 @@ void tokens() {
         Status.PaidLate.encode(ref w)
         "text".encode(ref w)
         w.writeLong(5)
+        decimal price = 2.50
+        price.encode(ref w)
         order.note.encode(ref w)
         w.endArray()
         w.name("value")

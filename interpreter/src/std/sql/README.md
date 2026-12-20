@@ -81,6 +81,9 @@ packages; the tests there run the same checks on the three.
 - A kind the database has and `DbValue` has not is `DbValue.Other`, a `DbOther` of the kind's name and its text; the
   driver's package writes the type that reads and writes it by that name (`writeNamed`, `readNamed`). A driver does
   not turn values into other kinds: reading as the type asked for is the work of `std`.
+- A `decimal` is `DbValue.Decimal` (choice 3902): a driver whose database has a decimal of its own gives it so, and
+  one whose database has none, SQLite, binds its text. A row reads a `decimal` from a `Decimal`, an `Integer`, a
+  `Text` that writes a number and a `Real`, never rounded (`read.sg`, `decimalOf`).
 
 ## Tests
 

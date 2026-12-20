@@ -87,6 +87,7 @@ A value is taken by its kind, as the encoders of the program's types take it (`w
 |---|---|
 | A whole number of any size, a `nint` | `DbValue.Integer`; a `ulong` past `long.MaxValue` is a panic at its line |
 | A `double`, a `float` | `DbValue.Real` |
+| A `decimal`, a distinct type of one | `DbValue.Decimal`, which SQLite, with no such kind, keeps as its text |
 | A `bool` | `DbValue.Bool` |
 | A `string`, a `char` | `DbValue.Text` |
 | A `List<byte>`, a `byte[]` | `DbValue.Bytes` |
@@ -210,6 +211,7 @@ back from it, as a format people read gives it.
 |---|---|
 | A whole number of any size | An `Integer` it holds; one it does not is `OutOfRange` |
 | `double`, `float` | A `Real`, and an `Integer` it holds exactly, up to 2^53 for a `double`; a `float` reads only a value it holds exactly |
+| `decimal` | A `Decimal`, an `Integer`, a `Text` that writes a number, as `decimal.parse` reads it, and a `Real` as `(decimal)x` makes one, by its shortest digits. A number a `decimal` does not hold, a digit other than 0 past the 28th after the point among them, is `OutOfRange`, never rounded; a text that writes no number is `InvalidText` |
 | `bool` | A `Bool`, and an `Integer` 0 or 1, as a database with no `bool` of its own keeps one and as Go's `database/sql` reads it; another number is `OutOfRange` |
 | `string`, `char` | A `Text`; a `char` a text of one character |
 | `List<byte>` | `Bytes` |
@@ -265,6 +267,11 @@ What a value could not be read as is the error `Read`, with a [`DbReadFailure`](
 above prints `the column 300 holds 300, which a byte does not hold`, the name SQLite gives the column being its
 text.
 
+SQLite has no decimal of its own: a `decimal` goes to it as its text, `12.50`, and a column that keeps one is
+declared `TEXT`. A column declared `numeric` or `decimal(10, 2)` makes of that text a `REAL`, `12.5`, or an
+`INTEGER` where it is whole, and a number of more than 17 digits loses the rest; the `decimal` read back is then
+that `REAL`'s.
+
 ## `DbValue`
 
 A value of a column, or of a parameter: an open union, so a `match` on it outside `std` ends with `_`.
@@ -274,14 +281,15 @@ A value of a column, or of a parameter: an open union, so a `match` on it outsid
 | `Null` | No value |
 | `Integer(long value)` | A whole number |
 | `Real(double value)` | A number with a fraction |
+| `Decimal(decimal value)` | A number of decimal digits: PostgreSQL's `numeric`, SQL Server's `decimal` |
 | `Text(string value)` | A text |
 | `Bytes(List<byte> value)` | Bytes as they are |
 | `Bool(bool value)` | `true` or `false` |
 | `Time(DateTime value)` | A moment |
 | `Other(DbOther value)` | A value of a kind the database has of its own and no variant here is: PostgreSQL's `inet` or `int4range`, SQL Server's `hierarchyid` |
 
-It is `IClonable`, and `IFormattable`: `print` writes `null`, the number, `true`, the text itself, `3 bytes` for
-bytes, a moment in RFC 3339, and the text of a kind of the database's own. It is `IEncodable` as what it carries:
+It is `IClonable`, and `IFormattable`: `print` writes `null`, the number, a decimal with its digits, `true`, the text
+itself, `3 bytes` for bytes, a moment in RFC 3339, and the text of a kind of the database's own. It is `IEncodable` as what it carries:
 written into a `$"..."` of a `SqlText` it is the parameter it holds, and JSON writes the value itself. A `match`
 reads what it carries:
 

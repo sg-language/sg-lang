@@ -135,6 +135,18 @@ ok Widths { a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0, i = 1.175494
 ok Widths { a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0, i = 0, j = 0, k = 0, l = 0 }
 ok Widths { a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0, i = 7.038531e-26, j = 0.30000000000000004, k = 0, l = 0 }
 ok Widths { a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0, i = 1.2345679e+29, j = 1.2345678901234568e+29, k = 0, l = 0 }
+ok Prices { price = 12.50, total = 79228162514264337593543950335, off = -0.10, parts = [0.1, 0.0000000000000000000000000001, 1500, 0, 1.00, 2.5000000000000000000000000000] }
+ok Prices { price = 0.30000000000000004, total = 9007199254740993, off = null, parts = [-79228162514264337593543950335] }
+error of the value, 7, at line 1, column 10: $.price: must be a number (line 1, column 10), and 6 more
+  WrongKind: $.price: must be a number (line 1, column 10)
+  OutOfRange: $.total: a decimal does not hold it (line 1, column 26)
+  OutOfRange: $.off: a decimal does not hold it (line 1, column 62)
+  OutOfRange: $.parts[0]: a decimal does not hold it (line 1, column 103)
+  WrongKind: $.parts[1]: must be a number (line 1, column 108)
+  Null: $.parts[2]: must not be null (line 1, column 113)
+  OutOfRange: $.parts[3]: a decimal does not hold it (line 1, column 118)
+{"price":12.50,"total":-3.000,"off":0.1,"parts":[1,0.0000000000000000000000000001]}
+ok Prices { price = 12.50, total = -3.000, off = 0.1, parts = [1, 0.0000000000000000000000000001] }
 -- a char, a text, bytes, an enum, flags
 ok Texts { letter = 'é', text = "a\tbA😀", flag = true, bytes = [255, 255, 0, 104], two = [1, 2], status = PaidLate, access = Read | Exec, wait = 2ms, at = 2026-12-10T08:30:00Z }
 ok Texts { letter = 'é', text = "", flag = false, bytes = [255, 255], two = [1, 2], status = null, access = none, wait = null, at = null }

@@ -77,9 +77,12 @@ fn typed(kind: ExprKind, ty: Ty, span: Span) -> Expr {
     Expr { kind, span, ty, moved: false }
 }
 
-/// A call of the function `name` of the struct `decimal`, which gives `gives`.
+/// A call of the function `name` of the struct `decimal`, which gives `gives`. An argument lent,
+/// a const among them, is given as its value, as the checker gives one to a parameter that is
+/// not lent.
 fn call(name: &str, args: Vec<Expr>, gives: Ty, span: Span) -> Expr {
     let callee = Callee::Static { owner: DECIMAL.to_string(), name: name.to_string() };
+    let args = args.into_iter().map(loaded).collect();
     typed(ExprKind::Call { name: name.to_string(), name_span: span, args, callee }, gives, span)
 }
 
@@ -208,7 +211,11 @@ impl Checker<'_> {
         }
         self.decimal_side(left, left_ty, op, &right_shown, span)?;
         self.decimal_side(right, right_ty, op, &left_shown, span)?;
+        // A side lent, a const of a `decimal` among them, stands in for its value, as an argument
+        // does; a side of a distinct type is its `decimal`.
         for side in [&mut *left, &mut *right] {
+            let taken = std::mem::replace(side, typed(ExprKind::Null, Ty::Void, side.span));
+            *side = loaded(taken);
             if !is_decimal(&side.ty) {
                 side.ty = decimal_type();
             }
@@ -219,18 +226,25 @@ impl Checker<'_> {
     /// `(decimal)x`: a number of the program made a decimal, a written one exactly (choice
     /// 3893). `None` when the cast is to another type.
     pub(super) fn decimal_cast(&mut self, target: &mut Ty, operand: &mut Expr, span: Span) -> Res<Option<Ty>> {
-        let Ty::Struct(written) = &*target else { return Ok(None) };
-        let written = written.clone();
-        let close = self.src[span.start..operand.span.start].rfind(')').map_or(operand.span.start, |at| span.start + at + 1);
-        let cast_span = Span::new(span.start, close);
-        let made = match self.names.full(&written, cast_span)? {
-            Some(full) if full == DECIMAL => decimal_type(),
-            // `(Money)12.5`, `(Money)price` of a `distinct Money = decimal` (choice 2708).
-            Some(full) => match self.alias_target(&full, cast_span)? {
-                Some(ty @ Ty::Distinct(_, Num::Decimal)) => ty,
-                _ => return Ok(None),
-            },
-            None => return Ok(None),
+        let made = match &*target {
+            // A cast the compiler makes to a distinct type of a `decimal`, the value read from a
+            // format (choice 3899), names the type it found.
+            ty @ Ty::Distinct(_, Num::Decimal) => ty.clone(),
+            Ty::Struct(written) => {
+                let written = written.clone();
+                let close = self.src[span.start..operand.span.start].rfind(')').map_or(operand.span.start, |at| span.start + at + 1);
+                let cast_span = Span::new(span.start, close);
+                match self.names.full(&written, cast_span)? {
+                    Some(full) if full == DECIMAL => decimal_type(),
+                    // `(Money)12.5`, `(Money)price` of a `distinct Money = decimal` (choice 2708).
+                    Some(full) => match self.alias_target(&full, cast_span)? {
+                        Some(ty @ Ty::Distinct(_, Num::Decimal)) => ty,
+                        _ => return Ok(None),
+                    },
+                    None => return Ok(None),
+                }
+            }
+            _ => return Ok(None),
         };
         *target = made.clone();
         let found = self.operand(operand, Some(&made))?;
@@ -288,6 +302,17 @@ impl Checker<'_> {
         *inner = call("fixed", vec![value, count], Ty::Struct(DECIMAL_FIXED.to_string()), span);
         spec.letter = None;
     }
+}
+
+/// A value lent, a const among them, as the value it lends: what the checker makes of an argument
+/// lent to a parameter that is not.
+fn loaded(mut value: Expr) -> Expr {
+    if let Ty::Read(inner) | Ty::Ref(inner) = &value.ty {
+        let inner = (**inner).clone();
+        wrap(&mut value, ExprKind::Load);
+        value.ty = inner;
+    }
+    value
 }
 
 /// The zero of a `decimal`, 0 (choice 3891).

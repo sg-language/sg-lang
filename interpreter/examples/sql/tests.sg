@@ -849,3 +849,84 @@ async Result<void, DbError> textsComeBack(string address) {
 test "what a command writes as its text comes back as its type, and a moment is read in RFC 3339" {
     try onEach(textsComeBack).wait()
 }
+
+// A sum of money, kept apart from other decimals.
+distinct Euros = decimal
+
+struct Priced : IDecodable {
+    string name
+    decimal price
+    Euros total
+    decimal? discount
+}
+
+async Result<void, DbError> decimalsExactly(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    // SQLite keeps a decimal as its text, which a column declared `text` keeps with all its digits.
+    _ = try await db.executeAsync($"create table t (name text, price text, total text, discount text)", token)
+    decimal price = 12.50
+    var total = (Euros)decimal.MaxValue
+    decimal? none = null
+    _ = try await db.executeAsync($"insert into t values ({"tea"}, {price}, {total}, {none})", token)
+    decimal tiny = 0.0000000000000000000000000001
+    decimal? off = -0.10
+    _ = try await db.executeAsync($"insert into t values ({"tiny"}, {tiny}, {(Euros)(-3)}, {off})", token)
+    var rows = try await db.queryAsync<Priced>($"select * from t", token)
+    assert(rows.length() == 2)
+    assert(rows[0].name == "tea" && rows[0].price == 12.5 && rows[0].price.scale() == 2)
+    assert((decimal)rows[0].total == decimal.MaxValue && rows[0].discount is null)
+    assert(rows[1].price == tiny && rows[1].price.scale() == 28 && (decimal)rows[1].total == -3)
+    assert(rows[1].discount is not null && $"{rows[1].discount ?? 0}".toString() == "-0.10")
+    // A decimal is written as its digits.
+    assert((try await lines(ref db, $"select price, discount from t where name = {"tiny"}"))[0] == "0.0000000000000000000000000001|-0.10")
+    return Ok()
+}
+
+test "a decimal goes in with its digits and comes back exactly" {
+    try onEach(decimalsExactly).wait()
+}
+
+async Result<void, DbError> decimalsFromOtherKinds(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table t (k, v)", token)
+    var values = List<DbValue> {
+        DbValue.Text("whole"), DbValue.Integer(long.MinValue), DbValue.Text("written"), DbValue.Text("-12.50"),
+        DbValue.Text("power"), DbValue.Text("1.5e3"), DbValue.Text("tenth"), DbValue.Real(0.1),
+        DbValue.Text("past"), DbValue.Text("0.12345678901234567890123456789"), DbValue.Text("zeros"), DbValue.Text("2.500000000000000000000000000000"),
+        DbValue.Text("large"), DbValue.Text("79228162514264337593543950336"), DbValue.Text("far"), DbValue.Real(1e30),
+        DbValue.Text("word"), DbValue.Text("twelve"), DbValue.Text("bytes"), DbValue.Bytes(List<byte> { 1 }), DbValue.Text("none"), DbValue.Null
+    }
+    for at in 0..values.length() / 2 {
+        _ = try await db.executeAsync($"insert into t values ({values[2 * at]}, {values[2 * at + 1]})", token)
+    }
+    // A whole number, a text that writes a number, and a fraction by the rule of the cast.
+    decimal whole = try await db.queryValueAsync<decimal>($"select v from t where k = {"whole"}", token)
+    assert(whole == long.MinValue && whole.scale() == 0)
+    decimal written = try await db.queryValueAsync<decimal>($"select v from t where k = {"written"}", token)
+    assert(written == -12.5 && written.scale() == 2)
+    assert((try await db.queryValueAsync<decimal>($"select v from t where k = {"power"}", token)) == 1500)
+    decimal tenth = try await db.queryValueAsync<decimal>($"select v from t where k = {"tenth"}", token)
+    assert(tenth == 0.1 && tenth.scale() == 1)
+    // Zeros past the 28th digit after the point change nothing; another digit there is never rounded.
+    assert((try await db.queryValueAsync<decimal>($"select v from t where k = {"zeros"}", token)) == 2.5)
+    var past = failureOf(await db.queryValueAsync<decimal>($"select v from t where k = {"past"}", token))
+    assert(past.code == DecodeError.OutOfRange && past.message == "the column v holds `0.12345678901234567890123456789`, which a decimal does not hold")
+    var large = failureOf(await db.queryValueAsync<decimal>($"select v from t where k = {"large"}", token))
+    assert(large.code == DecodeError.OutOfRange && large.column == "v")
+    var far = failureOf(await db.queryValueAsync<decimal>($"select v from t where k = {"far"}", token))
+    assert(far.code == DecodeError.OutOfRange && far.message == "the column v holds 1e+30, which a decimal does not hold")
+    var word = failureOf(await db.queryValueAsync<decimal>($"select v from t where k = {"word"}", token))
+    assert(word.code == DecodeError.InvalidText && word.message == "the column v holds `twelve`, which is no number")
+    var bytes = failureOf(await db.queryValueAsync<decimal>($"select v from t where k = {"bytes"}", token))
+    assert(bytes.code == DecodeError.WrongKind && bytes.message == "the column v holds bytes, read as a decimal")
+    var none = failureOf(await db.queryValueAsync<decimal>($"select v from t where k = {"none"}", token))
+    assert(none.code == DecodeError.Null && none.message == "the column v holds null, read as a decimal")
+    assert((try await db.queryValueAsync<decimal?>($"select v from t where k = {"none"}", token)) is null)
+    return Ok()
+}
+
+test "a decimal is read from a whole number, a text and a fraction, and never rounded" {
+    try onEach(decimalsFromOtherKinds).wait()
+}

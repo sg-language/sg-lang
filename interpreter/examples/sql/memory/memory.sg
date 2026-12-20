@@ -285,6 +285,10 @@ bool equal(read DbValue a, read DbValue b) {
             Real(y) => return x == y
             _ => return false
         }
+        Decimal(x) => match b {
+            Decimal(y) => return x == y
+            _ => return false
+        }
         Text(x) => match b {
             Text(y) => return x == y
             _ => return false
