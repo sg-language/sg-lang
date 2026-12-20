@@ -306,8 +306,9 @@ jobs:
           fi
           echo "interpreter/src/help/ is what the build of the site writes"
       # The column Rows of the table of `design/rules/README.md`, how many decisions each page of the
-      # rules holds (choice 3185), which nothing else reads. It runs when the step before it failed
-      # too, so that one failure does not hide the other.
+      # rules holds (choice 3185), and its list from A to Z, which has each row in its order (choice
+      # 3930); nothing else reads them. It runs when the step before it failed too, so that one failure
+      # does not hide the other.
       - name: The rows of the rules
         if: ${{ !cancelled() }}
         run: .github/rule-rows.sh
