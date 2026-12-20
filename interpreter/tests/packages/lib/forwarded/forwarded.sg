@@ -1,0 +1,499 @@
+// The headers a proxy in front of a server writes, taken as ASP.NET Core's
+// `ForwardedHeadersMiddleware` takes them, by a link outside `std` (choices 3840 and 3854): a link
+// is an `IHttpApplication` that holds the next one (choice 3839), and what it writes it writes
+// through the doors of `std.http` (choices 3851 and 3852):
+//
+//     var app = try ForwardedHeaders.wrap(Shop {}, ForwardedOptions { proxies = List<string> { "10.0.0.0/8" } })
+//     var server = HttpServer(app)
+//
+// From a connection of a proxy it names, the client of `X-Forwarded-For` and the scheme of
+// `X-Forwarded-Proto` are taken: `ctx.connection.remote()` is the client and `ctx.request.scheme()`
+// its scheme, while `ctx.connection.peer()` stays the proxy. `X-Forwarded-Host` and
+// `X-Forwarded-Prefix` are taken only when the program says its proxy sets them, and RFC 7239's
+// `Forwarded` only in place of the others.
+
+// What the link takes, and from whom, as ASP.NET Core's `ForwardedHeadersOptions`.
+public struct ForwardedOptions {
+    // The proxies whose headers are taken, each an address or a network (`10.0.0.5`,
+    // `10.0.0.0/8`, `2001:db8::/32`). The peer of a unix socket is one without being named; with
+    // none named, it is the only one.
+    public List<string> proxies = List<string>()
+    // How many proxies the headers are taken through, from the last: 1 takes what the proxy that
+    // reached the server wrote, and no more.
+    public int limit = 1
+    // `X-Forwarded-Host` taken too, the host of the request: for a proxy that writes it over what
+    // the client sent.
+    public bool host = false
+    // `X-Forwarded-Prefix` taken too, the part of the path the proxy took off in front, which
+    // `ctx.request.pathBase()` gives: for a proxy that writes it over what the client sent.
+    public bool prefix = false
+    // RFC 7239's `Forwarded` read in place of `X-Forwarded-For`, `X-Forwarded-Proto` and
+    // `X-Forwarded-Host`, its `for`, `proto` and `host`, for a proxy that writes it; it names no
+    // prefix.
+    public bool standard = false
+}
+
+// The link, around the application `next`.
+public struct ForwardedHeaders<A> : IHttpApplication where A : IHttpApplication {
+    A next
+    List<IpNetwork> proxies
+    int limit
+    bool host
+    bool prefix
+    bool standard
+
+    // The link of `options` around `next`; every mistake of `options` on a line of the error.
+    public Result<ForwardedHeaders<A>, string> wrap(A next, read ForwardedOptions options) {
+        var mistakes = ""
+        var proxies = List<IpNetwork>()
+        for text in read options.proxies {
+            match IpNetwork.parse(text.trim()) {
+                Ok(network) => proxies.add(network)
+                Error(_) => mistakes.write($"the proxy `{text}` is not an address or a network, `10.0.0.5` or `10.0.0.0/8`\n")
+            }
+        }
+        if options.limit < 1 {
+            mistakes.write($"`limit` is {options.limit}, and a request passes 1 proxy at least\n")
+        }
+        if options.prefix && options.standard {
+            mistakes.write("`prefix` takes `X-Forwarded-Prefix`, and `standard` reads RFC 7239's `Forwarded` in place of `X-Forwarded-*`, which names no prefix\n")
+        }
+        if !mistakes.isEmpty() {
+            return Error(mistakes.trim().clone())
+        }
+        return Ok(ForwardedHeaders { next = next, proxies = proxies, limit = options.limit, host = options.host, prefix = options.prefix, standard = options.standard })
+    }
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var socket = ctx.connection.peer()
+        if socket is not null ? this.trusts(socket) : ctx.connection.overUnixSocket() {
+            this.forward(ref ctx, socket)
+        }
+        return await this.next.handleAsync(ref ctx)
+    }
+
+    // Whether `address` is one of the proxies; `null`, the peer of a unix socket, is one only as
+    // the last proxy, which `handleAsync` takes.
+    bool trusts(read this, SocketAddress? address) {
+        if address is null {
+            return false
+        }
+        for network in read this.proxies {
+            if network.contains(address) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // Takes what the proxies named, from the last, as ASP.NET Core's `ForwardedHeadersMiddleware`:
+    // each set of values, of one proxy, is taken when every value of it reads and the address it
+    // came from is a proxy; the first that is not ends the taking, and what was taken before it is
+    // kept.
+    void forward(read this, ref HttpContext ctx, SocketAddress? socket) {
+        var sets = this.standard ? standardSets(ctx.request) : forwardedSets(ctx.request, this.host, this.prefix)
+        var remote = socket
+        SocketAddress? client = null
+        string? scheme = null
+        string? host = null
+        string? prefix = null
+        var taken = 0
+        // The last set is the last proxy's.
+        var at = sets.length()
+        while at > 0 && taken < this.limit {
+            at -= 1
+            if taken > 0 && !this.trusts(remote) {
+                break
+            }
+            var set = read sets[at]
+            SocketAddress? named = null
+            var address = read set.address
+            if address is not null && !address.isEmpty() {
+                named = clientOf(address)
+                if named is null {
+                    break
+                }
+            }
+            string? setScheme = null
+            var proto = read set.proto
+            if proto is not null && !proto.isEmpty() {
+                if proto.equalsIgnoreAsciiCase("https") {
+                    setScheme = "https"
+                } else if proto.equalsIgnoreAsciiCase("http") {
+                    setScheme = "http"
+                } else {
+                    break
+                }
+            }
+            var setHost = read set.host
+            if this.host && setHost is not null && !setHost.isEmpty() && !hostReads(setHost) {
+                break
+            }
+            string? setPrefix = null
+            var written = read set.prefix
+            if this.prefix && written is not null && !written.isEmpty() {
+                setPrefix = prefixOf(written)
+                if setPrefix is null {
+                    break
+                }
+            }
+            if named is not null {
+                remote = named
+                client = named
+            }
+            if setScheme is not null {
+                scheme = setScheme
+            }
+            if this.host && setHost is not null && !setHost.isEmpty() {
+                host = setHost.clone()
+            }
+            if setPrefix is not null {
+                prefix = setPrefix
+            }
+            taken += 1
+        }
+        if client is not null {
+            ctx.connection.setRemote(client)
+        }
+        if scheme is not null {
+            ctx.request.setScheme(scheme)
+        }
+        // Each was read as `std` takes it: neither is refused.
+        if host is not null {
+            _ = ctx.request.setHost(host)
+        }
+        if prefix is not null && prefix != "/" {
+            _ = ctx.request.setPathBase(prefix)
+        }
+    }
+}
+
+// What one proxy named: the client, the scheme, the host and the prefix, each `null` when it named
+// none.
+struct ForwardedSet {
+    string? address
+    string? proto
+    string? host
+    string? prefix
+}
+
+// The sets of `X-Forwarded-For`, `X-Forwarded-Proto`, and of `X-Forwarded-Host` and
+// `X-Forwarded-Prefix` when they are taken, in the order the proxies wrote them, the last proxy's
+// last: the headers' items lined up from the last, as ASP.NET Core lines them up, so that a header
+// one proxy did not write leaves its value of that proxy `null`.
+List<ForwardedSet> forwardedSets(read HttpServerRequest request, bool host, bool prefix) {
+    var fors = itemsOf(request, "x-forwarded-for")
+    var protos = itemsOf(request, "x-forwarded-proto")
+    var hosts = List<string>()
+    if host {
+        hosts = itemsOf(request, "x-forwarded-host")
+    }
+    var prefixes = List<string>()
+    if prefix {
+        prefixes = itemsOf(request, "x-forwarded-prefix")
+    }
+    var count = fors.length().max(protos.length()).max(hosts.length()).max(prefixes.length())
+    var sets = List<ForwardedSet>.withCapacity(count)
+    for i in 0..count {
+        // The `i`-th set from the first: the item of each list as far from its end as the set is
+        // from the last.
+        var back = count - i
+        sets.add(ForwardedSet { address = itemBack(fors, back), proto = itemBack(protos, back), host = itemBack(hosts, back), prefix = itemBack(prefixes, back) })
+    }
+    return sets
+}
+
+// The item `back` places from the end of `items`, 1 for the last; `null` past its start.
+string? itemBack(read List<string> items, nint back) {
+    if back > items.length() {
+        return null
+    }
+    return items[items.length() - back].clone()
+}
+
+// The items of every header named `name`, in the order written, each trimmed: those of
+// `x-forwarded-for: a, b` and of a second `x-forwarded-for: c` are `a`, `b`, `c`.
+List<string> itemsOf(read HttpServerRequest request, read string name) {
+    var items = List<string>()
+    for i in 0..request.headerCount() {
+        if !request.headerName(i).equalsIgnoreAsciiCase(name) {
+            continue
+        }
+        for item in (string.fromUtf8(request.headerValue(i)) ?? "").split(",") {
+            items.add(item.trim().clone())
+        }
+    }
+    return items
+}
+
+// The sets of RFC 7239's `Forwarded`, an element each: `for=192.0.2.60;proto=https;host=shop.example`,
+// with `,` between two and every header of the name one list. A value is a token or in quotes; the
+// names of its pairs are found whatever the case of their letters. A header that does not read,
+// as a quote that does not end, gives no set at all, so that nothing a client wrote is taken for a
+// proxy's.
+List<ForwardedSet> standardSets(read HttpServerRequest request) {
+    var sets = List<ForwardedSet>()
+    for i in 0..request.headerCount() {
+        if !request.headerName(i).equalsIgnoreAsciiCase("forwarded") {
+            continue
+        }
+        var value = request.headerValue(i)
+        var set = ForwardedSet { address = null, proto = null, host = null, prefix = null }
+        // How many pairs the element has: one of none, between two `,`, is no element.
+        var pairs = 0
+        var at = 0
+        while true {
+            while at < value.length() && (value[at] == ' ' || value[at] == '\t') {
+                at += 1
+            }
+            if at == value.length() || value[at] == ',' {
+                if pairs > 0 {
+                    sets.add(set)
+                    set = ForwardedSet { address = null, proto = null, host = null, prefix = null }
+                    pairs = 0
+                }
+                if at == value.length() {
+                    break
+                }
+                at += 1
+                continue
+            }
+            if value[at] == ';' {
+                at += 1
+                continue
+            }
+            var start = at
+            while at < value.length() && tokenByte(value[at]) {
+                at += 1
+            }
+            if at == start || at == value.length() || value[at] != '=' {
+                return List<ForwardedSet>()
+            }
+            var name = (string.fromUtf8(value[start..at]) ?? "").clone()
+            at += 1
+            var text = List<byte>()
+            if at < value.length() && value[at] == '"' {
+                at += 1
+                var closed = false
+                while at < value.length() {
+                    var c = value[at]
+                    if c == '"' {
+                        closed = true
+                        at += 1
+                        break
+                    }
+                    if c == '\\' && at + 1 < value.length() {
+                        at += 1
+                        c = value[at]
+                    }
+                    text.add(c)
+                    at += 1
+                }
+                if !closed {
+                    return List<ForwardedSet>()
+                }
+            } else {
+                var from = at
+                while at < value.length() && tokenByte(value[at]) {
+                    at += 1
+                }
+                if at == from {
+                    return List<ForwardedSet>()
+                }
+                text.addAll(value[from..at])
+            }
+            var got = (string.fromUtf8(text[..]) ?? "").clone()
+            pairs += 1
+            if name.equalsIgnoreAsciiCase("for") {
+                set.address = got
+            } else if name.equalsIgnoreAsciiCase("proto") {
+                set.proto = got
+            } else if name.equalsIgnoreAsciiCase("host") {
+                set.host = got
+            }
+            while at < value.length() && (value[at] == ' ' || value[at] == '\t') {
+                at += 1
+            }
+            if at < value.length() && value[at] != ';' && value[at] != ',' {
+                return List<ForwardedSet>()
+            }
+        }
+    }
+    return sets
+}
+
+// A byte of a token of HTTP (RFC 9110).
+bool tokenByte(byte c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '!' || c == '#' || c == '$' || c == '%' || c == '&' || c == '\'' || c == '*' || c == '+' || c == '-' || c == '.' || c == '^' || c == '_' || c == '`' || c == '|' || c == '~'
+}
+
+// Whether `text` is a port: one to five digits, at most 65535.
+bool isPort(read string text) {
+    if text.isEmpty() || text.length() > 5 {
+        return false
+    }
+    var number = 0
+    for c in text.asBytes() {
+        if c < '0' || c > '9' {
+            return false
+        }
+        number = number * 10 + (c - '0')
+    }
+    return number <= 65535
+}
+
+// The client a proxy named: an address of v4 or v6, with its port or without (`203.0.113.7`,
+// `203.0.113.7:4711`, `2001:db8::1`, `[2001:db8::1]:4711`); a port RFC 7239 hides (`:_x`) is 0, and
+// so is one not named. `null` for anything else, `unknown` and a name RFC 7239 hides (`_x`) among
+// it, and for an address with a zone.
+SocketAddress? clientOf(read string text) {
+    if text.contains("%") || text.isEmpty() {
+        return null
+    }
+    var host = text[..]
+    // Empty for none, which is 0.
+    var port = text[0..0]
+    if text.startsWith("[") {
+        var close = text.indexOf(']') ?? -1
+        if close < 0 {
+            return null
+        }
+        host = text[1..close]
+        var rest = text[close + 1..]
+        if !rest.isEmpty() {
+            if !rest.startsWith(":") {
+                return null
+            }
+            port = rest[1..]
+        }
+        if !host.contains(":") {
+            return null
+        }
+    } else {
+        var colon = text.indexOf(':') ?? -1
+        if colon >= 0 && (text.lastIndexOf(":") ?? -1) == colon {
+            host = text[..colon]
+            port = text[colon + 1..]
+        }
+    }
+    if port.startsWith("_") {
+        port = text[0..0]
+    }
+    if !port.isEmpty() && !isPort(port) {
+        return null
+    }
+    var number = 0
+    for c in port.asBytes() {
+        number = number * 10 + (c - '0')
+    }
+    var written = host.contains(":") ? $"[{host}]:{number}".toString() : $"{host}:{number}".toString()
+    match SocketAddress.parse(written) {
+        Ok(address) => return address
+        Error(_) => return null
+    }
+}
+
+// Whether a host a proxy named reads as a host of an address of `http`: a name, an address of v4,
+// or one of v6 in `[` and `]`, with a port or without; never `*`.
+bool hostReads(read string host) {
+    for c in host.asBytes() {
+        if c == '/' || c == '?' || c == '#' || c == '@' || c == '\\' {
+            return false
+        }
+    }
+    if host == "*" {
+        return false
+    }
+    return Url.parse($"http://{host}/".toString()) is Ok(_)
+}
+
+// The prefix a proxy named, decoded, without a `/` at its end: segments of a path, none of them `.`
+// or `..` or empty, and no `?`, `#` or `%` once decoded, as `setPathBase` takes them; `null` for
+// anything else. `/` alone is the path's start, no prefix.
+string? prefixOf(read string written) {
+    if !written.startsWith("/") || written.contains("?") || written.contains("#") {
+        return null
+    }
+    var decoded = decodePath(written)
+    if decoded is null {
+        return null
+    }
+    var text = decoded[..]
+    if text.length() > 1 && text.endsWith("/") {
+        text = text[..text.length() - 1]
+    }
+    if text == "/" {
+        return text.clone()
+    }
+    if !baseReads(text) {
+        return null
+    }
+    return text.clone()
+}
+
+// Whether `base` is segments of a path, as `setPathBase` takes them: `/shop`, `/eu/shop`.
+bool baseReads(read string base) {
+    if !base.startsWith("/") || base.length() < 2 {
+        return false
+    }
+    for segment in base[1..].split("/") {
+        if segment.isEmpty() || segment == "." || segment == ".." {
+            return false
+        }
+    }
+    for c in base.asBytes() {
+        if c <= ' ' || c == 127 || c == '?' || c == '#' || c == '%' {
+            return false
+        }
+    }
+    return true
+}
+
+// A path with its escapes decoded, `%2F` kept, as `ctx.request.path()` decodes one; `null` when an
+// escape is not two hex digits or what it decodes to is not UTF-8.
+string? decodePath(read string path) {
+    var bytes = path.asBytes()
+    var out = List<byte>.withCapacity(bytes.length())
+    var at = 0
+    while at < bytes.length() {
+        var c = bytes[at]
+        if c == '%' {
+            if at + 2 >= bytes.length() {
+                return null
+            }
+            var high = hexValue(bytes[at + 1])
+            var low = hexValue(bytes[at + 2])
+            if high < 0 || low < 0 {
+                return null
+            }
+            var b = (byte)(high * 16 + low)
+            if b == '/' {
+                out.addAll(bytes[at..at + 3])
+            } else {
+                out.add(b)
+            }
+            at += 3
+        } else {
+            out.add(c)
+            at += 1
+        }
+    }
+    if string.fromUtf8(out[..]) is Ok(text) {
+        return text.clone()
+    }
+    return null
+}
+
+// The value of a hex digit, -1 for another byte.
+int hexValue(byte c) {
+    if c >= '0' && c <= '9' {
+        return c - '0'
+    }
+    if c >= 'a' && c <= 'f' {
+        return c - 'a' + 10
+    }
+    if c >= 'A' && c <= 'F' {
+        return c - 'A' + 10
+    }
+    return -1
+}

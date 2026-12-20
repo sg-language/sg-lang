@@ -1,0 +1,2 @@
+require forwarded example.com/ada/forwarded 1.0.0
+local forwarded ../lib/forwarded

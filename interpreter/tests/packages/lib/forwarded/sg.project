@@ -1,0 +1,3 @@
+// The link of forwarded headers, taken out of `std` with its framework (choice 3838) and built
+// here against the doors `std.http` opens to every package (choices 3840 and 3851 to 3854).
+package example.com/ada/forwarded

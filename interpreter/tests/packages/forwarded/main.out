@@ -1,0 +1,126 @@
+-- X-Forwarded-*, and the path base
+GET /shop/who HTTP/1.1 | host: shop.example
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-for: 203.0.113.7 | x-forwarded-proto: https
+    -> 200, client 203.0.113.7:0, proxy 127.0.0.1, https://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | X-Forwarded-For: 198.51.100.1, 127.0.0.1
+    -> 200, client 198.51.100.1:0, proxy 127.0.0.1, http://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-for: 198.51.100.1, 203.0.113.9
+    -> 200, client 203.0.113.9:0, proxy 127.0.0.1, http://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-for: 192.0.2.1, 127.0.0.1, 127.0.0.1
+    -> 200, client 127.0.0.1:0, proxy 127.0.0.1, http://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-for: 192.0.2.1 | x-forwarded-for: 192.0.2.2,192.0.2.3
+    -> 200, client 192.0.2.3:0, proxy 127.0.0.1, http://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-for: [2001:db8::1]:4711
+    -> 200, client [2001:db8::1]:4711, proxy 127.0.0.1, http://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-for: 2001:db8::2
+    -> 200, client [2001:db8::2]:0, proxy 127.0.0.1, http://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-for: 203.0.113.7:8080
+    -> 200, client 203.0.113.7:8080, proxy 127.0.0.1, http://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-for: not-an-address
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-for: unknown
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-for: [fe80::1%en0]
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-for: 203.0.113.7:99999
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-for: 203.0.113.7 | x-forwarded-proto: ftp
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-proto: HTTPS
+    -> 200, client socket 127.0.0.1, proxy none, https://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-proto: https, http | x-forwarded-for: 192.0.2.1, 127.0.0.1
+    -> 200, client 192.0.2.1:0, proxy 127.0.0.1, https://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-for: 203.0.113.7 | x-forwarded-host: api.shop.example
+    -> 200, client 203.0.113.7:0, proxy 127.0.0.1, http://api.shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-for: 203.0.113.7 | x-forwarded-host: bad host
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-for: 203.0.113.7 | x-forwarded-host: *
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-host: SHOP.example:8443
+    -> 200, client socket 127.0.0.1, proxy none, http://SHOP.example:8443, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-host: [2001:db8::5]:8443
+    -> 200, client socket 127.0.0.1, proxy none, http://[2001:db8::5]:8443, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-prefix: /api
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/api/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-prefix: /api/
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/api/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-prefix: /%C3%A7ar
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/çar/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-prefix: api
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-prefix: /a/../b
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-prefix: /50%25
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | x-forwarded-prefix: /
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/shop`, path /who
+GET /shop/who HTTP/1.1 | host: shop.example | forwarded: for=198.51.100.9
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/shop`, path /who
+GET /shop HTTP/1.1 | host: shop.example
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/shop`, path /
+GET /shop/ HTTP/1.1 | host: shop.example
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/shop`, path /
+GET /SH%4Fp/who HTTP/1.1 | host: shop.example
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/SHOp`, path /who
+GET /shopping/who HTTP/1.1 | host: shop.example
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base ``, path /shopping/who
+GET /shop%2Fwho HTTP/1.1 | host: shop.example
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base ``, path /shop%2Fwho
+GET /who HTTP/1.1 | host: shop.example
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base ``, path /who
+GET /shop/items/a%20b/ HTTP/1.1 | host: shop.example | x-forwarded-prefix: /api
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base `/api/shop`, path /items/a b/
+GET /shop/who HTTP/1.0
+    -> 200, client socket 127.0.0.1, proxy none, http://, base `/shop`, path /who
+one connection -> client 203.0.113.7:0, proxy 127.0.0.1, https://api.shop.example, base `/api/shop`, path /who
+one connection -> client socket 127.0.0.1, proxy none, http://shop.example, base ``, path /who
+-- RFC 7239's Forwarded
+GET /who HTTP/1.1 | host: shop.example | forwarded: for=192.0.2.60;proto=https;host=api.example
+    -> 200, client 192.0.2.60:0, proxy 127.0.0.1, https://api.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | forwarded: for="[2001:db8:cafe::17]:4711"
+    -> 200, client [2001:db8:cafe::17]:4711, proxy 127.0.0.1, http://shop.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | forwarded: for="[::1]:_hidden"
+    -> 200, client [::1]:0, proxy 127.0.0.1, http://shop.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | forwarded: for=unknown
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | forwarded: for=_hidden
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | forwarded: for=1.2.3.4, for=5.6.7.8
+    -> 200, client 5.6.7.8:0, proxy 127.0.0.1, http://shop.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | forwarded: for=1.2.3.4 | forwarded: for=5.6.7.8;proto=http
+    -> 200, client 5.6.7.8:0, proxy 127.0.0.1, http://shop.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | forwarded: for=1.2.3.4, by=10.0.0.1
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | forwarded: FOR=9.9.9.9;PROTO=HTTPS
+    -> 200, client 9.9.9.9:0, proxy 127.0.0.1, https://shop.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | forwarded: for=9.9.9.9 ; proto=https , 
+    -> 200, client 9.9.9.9:0, proxy 127.0.0.1, https://shop.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | forwarded: for="1.2.3.4
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | forwarded: for="1.2.3.4, for=5.6.7.8
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | forwarded: for=1.2.3.4;;proto=https
+    -> 200, client 1.2.3.4:0, proxy 127.0.0.1, https://shop.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | forwarded: for 1.2.3.4
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | forwarded: for=1.2.3.4 x
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | forwarded: for="\"1.2.3.4"
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | forwarded: host="a b";for=1.2.3.4
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base ``, path /who
+GET /who HTTP/1.1 | host: shop.example | x-forwarded-for: 203.0.113.7
+    -> 200, client socket 127.0.0.1, proxy none, http://shop.example, base ``, path /who
+-- a client that is not a proxy
+GET /who HTTP/1.1 | host: anything.example | x-forwarded-for: 203.0.113.7
+    -> 200, client socket 127.0.0.1, proxy none, http://anything.example, base ``, path /who
+-- the peer of a unix socket, with no proxy named
+GET /who HTTP/1.1 | host: shop.example | x-forwarded-for: 203.0.113.7 | x-forwarded-proto: https
+    -> 200, client 203.0.113.7:0, proxy a unix socket, https://shop.example, base ``, path /who
+-- what the options get wrong
+the proxy `10.0.0.1/8` is not an address or a network, `10.0.0.5` or `10.0.0.0/8`
+the proxy `proxy.example` is not an address or a network, `10.0.0.5` or `10.0.0.0/8`
+`limit` is 0, and a request passes 1 proxy at least
+`prefix` takes `X-Forwarded-Prefix`, and `standard` reads RFC 7239's `Forwarded` in place of `X-Forwarded-*`, which names no prefix
+good options: none

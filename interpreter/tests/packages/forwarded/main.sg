@@ -1,0 +1,272 @@
+// The link of forwarded headers as a package outside `std` (choices 3840 and 3854), the proof of
+// the doors of `std.http` (choices 3851 and 3852), with the program's own link of a path base in
+// front of its page. The forwarded headers are taken from a proxy the program names alone: the
+// client of `X-Forwarded-For`, its scheme, and the host and the prefix when the program takes them,
+// from the last proxy back as far as `limit` and each proxy named; a set with a value that does not
+// read ends the taking. RFC 7239's `Forwarded` is read in place of the others when the program
+// asks, a quote that does not end giving nothing. The peer of a unix socket is a proxy without
+// being named. The path base is taken off in front, whatever the case and the escapes of its
+// letters, after the proxy's prefix. What the options of the link get wrong is every mistake said.
+use forwarded
+
+// Moves `base` from the front of the path into the path base, whatever the case of its letters, as
+// ASP.NET Core's `UsePathBase`: `/shop/who` is `/who` under `/shop`, after what a proxy took off.
+struct PathBase<N> : IHttpApplication where N : IHttpApplication {
+    string base
+    N next
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        var length = this.base.length()
+        if path.length() >= length && path[..length].equalsIgnoreAsciiCase(this.base) && (path.length() == length || path[length] == '/') {
+            var under = $"{ctx.request.pathBase()}{path[..length]}".toString()
+            var rest = path.length() == length ? "/" : path[length..].clone()
+            if ctx.request.setPathBase(under) is Ok {
+                _ = ctx.request.setPath(rest)
+            }
+        }
+        return await this.next.handleAsync(ref ctx)
+    }
+}
+
+// What the request looks like after the links in front: the client and its proxy, the scheme,
+// the host, the path base and the path. The socket's port is the system's, so only its host is
+// written.
+struct Who : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var remote = ctx.connection.remote()
+        var peer = ctx.connection.peer()
+        var client = "none"
+        var by = "none"
+        var seen = remote is not null ? $"{remote}".toString() : ""
+        var socket = peer is not null ? $"{peer}".toString() : ""
+        if remote is not null && seen != socket {
+            client = seen
+            by = peer is not null ? peer.host() : "a unix socket"
+        } else if remote is not null {
+            client = $"socket {remote.host()}".toString()
+        }
+        var text = $"client {client}, proxy {by}, {ctx.request.scheme()}://{ctx.request.host()}, base `{ctx.request.pathBase()}`, path {ctx.request.path()}\n".toString()
+        return await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+    }
+}
+
+// What a request written as `head` is answered, on one line: the status and the body.
+async Result<string, IoError> ask(int port, read string head) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await conn.writeBytesAsync(head.asBytes())
+    return Ok(try await whole(ref conn))
+}
+
+// What comes on `conn` until it closes, the status and the body on one line.
+async Result<string, IoError> whole<S>(ref S conn) where S : IStream {
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer)
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    var answer = (string.fromUtf8(all[..]) ?? "?").clone()
+    if answer.length() < 12 {
+        return Ok("(closed)")
+    }
+    var shown = answer[9..12].clone()
+    var end = answer.indexOf("\r\n\r\n") ?? answer.length()
+    if end + 4 <= answer.length() {
+        var text = answer[end + 4..].trim()
+        if !text.isEmpty() {
+            shown = $"{shown}, {text}".toString()
+        }
+    }
+    return Ok(shown)
+}
+
+// Two requests on one connection, the first from a client a proxy names and the second not: the
+// second is the socket's, with the first's path base not kept either.
+async Result<void, IoError> twice(int port) {
+    var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    var first = "GET /shop/who HTTP/1.1\r\nhost: shop.example\r\nx-forwarded-for: 203.0.113.7\r\nx-forwarded-proto: https\r\nx-forwarded-host: api.shop.example\r\nx-forwarded-prefix: /api\r\n\r\n"
+    try await conn.writeBytesAsync($"{first}{get("/who", "shop.example", "")}".toString().asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer)
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    for line in (string.fromUtf8(all[..]) ?? "?").split("\r\n") {
+        if line.startsWith("client ") {
+            print($"one connection -> {line[..(line.indexOf('\n') ?? line.length())]}".toString())
+        }
+    }
+    return Ok()
+}
+
+// A request for `path` of `host` with `headers`, each ending in `\r\n`.
+string get(read string path, read string host, read string headers) {
+    return $"GET {path} HTTP/1.1\r\nhost: {host}\r\n{headers}connection: close\r\n\r\n".toString()
+}
+
+// The request as it is shown: its lines but `connection`, between bars.
+string shown(read string request) {
+    var shown = ""
+    for line in request.split("\r\n") {
+        if !line.isEmpty() && !line.startsWith("connection:") {
+            if !shown.isEmpty() {
+                shown.write(" | ")
+            }
+            shown.write(line)
+        }
+    }
+    return shown
+}
+
+async Result<void, IoError> asking(int port, List<string> requests, bool both, CancellationSource stop) {
+    for i in 0..requests.length() {
+        var request = read requests[i]
+        print($"{shown(request)}\n    -> {try await ask(port, request)}".toString())
+    }
+    if both {
+        try await twice(port)
+    }
+    stop.cancel()
+    return Ok()
+}
+
+// Serves `app` at a port of its own while `requests` are asked.
+async Result<void, IoError> serve<A>(A app, List<string> requests, bool both) where A : IHttpApplication {
+    var server = HttpServer(app, HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(server.ports()[0], requests, both, stop)
+    try await server.runAsync(token)
+    if await client is Error(e) {
+        print($"client: {e}".toString())
+    }
+    return Ok()
+}
+
+// The link of `options` around the path base and the page, or a panic with its mistakes.
+ForwardedHeaders<PathBase<Who>> front(ForwardedOptions options) {
+    match ForwardedHeaders.wrap(PathBase { base = "/shop", next = Who {} }, options) {
+        Ok(link) => return link
+        Error(mistakes) => panic(mistakes)
+    }
+}
+
+// What the link says of `options` that is wrong.
+string mistakesOf(ForwardedOptions options) {
+    match ForwardedHeaders.wrap(Who {}, options) {
+        Ok(_) => return "none"
+        Error(mistakes) => return mistakes
+    }
+}
+
+async Result<void, IoError> overUnix(CancellationSource stop) {
+    for _ in 0..500 {
+        match await UnixStream.connectAsync("forwarded.sock") {
+            Ok(conn) => {
+                var request = get("/who", "shop.example", "x-forwarded-for: 203.0.113.7\r\nx-forwarded-proto: https\r\n")
+                try await conn.writeBytesAsync(request.asBytes())
+                print($"{shown(request)}\n    -> {try await whole(ref conn)}".toString())
+                stop.cancel()
+                return Ok()
+            }
+            Error(_) => await Task.delay(10)
+        }
+    }
+    stop.cancel()
+    return Error(IoError.ConnectionRefused)
+}
+
+async Result<void, IoError> main() {
+    print("-- X-Forwarded-*, and the path base")
+    try await serve(front(ForwardedOptions { proxies = List<string> { "127.0.0.1" }, limit = 2, host = true, prefix = true }), List<string> {
+        get("/shop/who", "shop.example", ""),
+        get("/shop/who", "shop.example", "x-forwarded-for: 203.0.113.7\r\nx-forwarded-proto: https\r\n"),
+        get("/shop/who", "shop.example", "X-Forwarded-For: 198.51.100.1, 127.0.0.1\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-for: 198.51.100.1, 203.0.113.9\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-for: 192.0.2.1, 127.0.0.1, 127.0.0.1\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-for: 192.0.2.1\r\nx-forwarded-for: 192.0.2.2,192.0.2.3\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-for: [2001:db8::1]:4711\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-for: 2001:db8::2\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-for: 203.0.113.7:8080\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-for: not-an-address\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-for: unknown\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-for: [fe80::1%en0]\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-for: 203.0.113.7:99999\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-for: 203.0.113.7\r\nx-forwarded-proto: ftp\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-proto: HTTPS\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-proto: https, http\r\nx-forwarded-for: 192.0.2.1, 127.0.0.1\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-for: 203.0.113.7\r\nx-forwarded-host: api.shop.example\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-for: 203.0.113.7\r\nx-forwarded-host: bad host\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-for: 203.0.113.7\r\nx-forwarded-host: *\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-host: SHOP.example:8443\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-host: [2001:db8::5]:8443\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-prefix: /api\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-prefix: /api/\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-prefix: /%C3%A7ar\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-prefix: api\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-prefix: /a/../b\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-prefix: /50%25\r\n"),
+        get("/shop/who", "shop.example", "x-forwarded-prefix: /\r\n"),
+        get("/shop/who", "shop.example", "forwarded: for=198.51.100.9\r\n"),
+        get("/shop", "shop.example", ""),
+        get("/shop/", "shop.example", ""),
+        get("/SH%4Fp/who", "shop.example", ""),
+        get("/shopping/who", "shop.example", ""),
+        get("/shop%2Fwho", "shop.example", ""),
+        get("/who", "shop.example", ""),
+        get("/shop/items/a%20b/", "shop.example", "x-forwarded-prefix: /api\r\n"),
+        "GET /shop/who HTTP/1.0\r\n\r\n"
+    }, true)
+
+    print("-- RFC 7239's Forwarded")
+    try await serve(front(ForwardedOptions { proxies = List<string> { "::1", "127.0.0.0/8" }, host = true, standard = true }), List<string> {
+        get("/who", "shop.example", "forwarded: for=192.0.2.60;proto=https;host=api.example\r\n"),
+        get("/who", "shop.example", "forwarded: for=\"[2001:db8:cafe::17]:4711\"\r\n"),
+        get("/who", "shop.example", "forwarded: for=\"[::1]:_hidden\"\r\n"),
+        get("/who", "shop.example", "forwarded: for=unknown\r\n"),
+        get("/who", "shop.example", "forwarded: for=_hidden\r\n"),
+        get("/who", "shop.example", "forwarded: for=1.2.3.4, for=5.6.7.8\r\n"),
+        get("/who", "shop.example", "forwarded: for=1.2.3.4\r\nforwarded: for=5.6.7.8;proto=http\r\n"),
+        get("/who", "shop.example", "forwarded: for=1.2.3.4, by=10.0.0.1\r\n"),
+        get("/who", "shop.example", "forwarded: FOR=9.9.9.9;PROTO=HTTPS\r\n"),
+        get("/who", "shop.example", "forwarded: for=9.9.9.9 ; proto=https , \r\n"),
+        get("/who", "shop.example", "forwarded: for=\"1.2.3.4\r\n"),
+        get("/who", "shop.example", "forwarded: for=\"1.2.3.4, for=5.6.7.8\r\n"),
+        get("/who", "shop.example", "forwarded: for=1.2.3.4;;proto=https\r\n"),
+        get("/who", "shop.example", "forwarded: for 1.2.3.4\r\n"),
+        get("/who", "shop.example", "forwarded: for=1.2.3.4 x\r\n"),
+        get("/who", "shop.example", "forwarded: for=\"\\\"1.2.3.4\"\r\n"),
+        get("/who", "shop.example", "forwarded: host=\"a b\";for=1.2.3.4\r\n"),
+        get("/who", "shop.example", "x-forwarded-for: 203.0.113.7\r\n")
+    }, false)
+
+    print("-- a client that is not a proxy")
+    try await serve(front(ForwardedOptions { proxies = List<string> { "10.0.0.0/8", "2001:db8::/32" } }), List<string> {
+        get("/who", "anything.example", "x-forwarded-for: 203.0.113.7\r\n")
+    }, false)
+
+    print("-- the peer of a unix socket, with no proxy named")
+    var server = HttpServer(front(ForwardedOptions {}), HttpServerOptions { stopOnSignals = false })
+    try server.listenUnix("forwarded.sock")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = overUnix(stop)
+    try await server.runAsync(token)
+    if await client is Error(e) {
+        print($"client: {e}".toString())
+    }
+
+    print("-- what the options get wrong")
+    print(mistakesOf(ForwardedOptions { proxies = List<string> { "10.0.0.1/8", "proxy.example", " 10.0.0.0/8 " }, limit = 0, prefix = true, standard = true }))
+    print($"good options: {mistakesOf(ForwardedOptions { proxies = List<string> { "10.0.0.5", "::1" } })}".toString())
+    return Ok()
+}
