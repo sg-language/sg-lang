@@ -1,8 +1,9 @@
 // A driver that keeps its tables in memory and knows four statements: `create table`, `insert into`,
 // `select` and `delete`, the last two with `where column = value`. It stands where a database is not
 // wanted: in a test, or in a program run once. A table keeps the values it is given as they are, whatever
-// type its column was declared with; `not null` after a column is the one rule it holds a value to. Its
-// calls never wait: each runs at once, and a cancelled token is an error at the next.
+// type its column was declared with, a kind of another database among them, as `Inet` writes it; `not
+// null` after a column is the one rule it holds a value to. A query may hold several selects, each a
+// result. Its calls never wait: each runs at once, and a cancelled token is an error at the next.
 
 public struct MemoryDriver : IDriver {
     public MemoryDriver create() {
@@ -21,7 +22,7 @@ public struct MemoryDriver : IDriver {
         if address != "memory:" {
             return Error(DbError.CannotConnect(DbFailure { message = $"{address}: a database in memory has no name".toString(), code = "08001" }))
         }
-        return Ok(new MemoryConnection { tables = List<Table>(), names = List<string>(), rows = List<List<DbValue>>(), at = -1 })
+        return Ok(new MemoryConnection { tables = List<Table>(), names = List<string>(), rows = List<List<DbValue>>(), at = -1, later = List<Answer>() })
     }
 }
 
@@ -45,19 +46,32 @@ struct Table {
     }
 }
 
+// The rows of a select, and the names of their columns.
+struct Answer {
+    List<string> names
+    List<List<DbValue>> rows
+}
+
 struct MemoryConnection : IConnection {
     List<Table> tables
     // The query read now: the names of its columns, its rows, and the one `nextAsync` stopped at.
     List<string> names
     List<List<DbValue>> rows
     nint at
+    // The results of the selects after it, last first, so that the next is taken from the end.
+    List<Answer> later
 
     public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
         if token.isCancelled() {
             return Error(DbError.Cancelled)
         }
         this.leaveRows()
-        match try parse(command) {
+        var statements = try parse(command)
+        if statements.length() != 1 {
+            // PostgreSQL's words for a command of several statements given with its values.
+            return Error(wrong(statements.length() == 0 ? "an empty statement" : "cannot insert multiple commands into a prepared statement"))
+        }
+        match statements.removeLast() ?? return Error(wrong("an empty statement")) {
             Create(name, columns) => {
                 if this.find(name) is not null {
                     return Error(failed("42P07", $"table {name} already exists".toString()))
@@ -107,40 +121,45 @@ struct MemoryConnection : IConnection {
     }
 
     // The rows are copied when the query runs: what the table becomes after it does not reach them.
+    // Each select of the command is a result.
     public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
         if token.isCancelled() {
             return Error(DbError.Cancelled)
         }
         this.leaveRows()
-        match try parse(command) {
-            Select(name, wanted, filter) => {
-                var at = try this.table(name)
-                var table = read this.tables[at]
-                var places = List<nint>()
-                var names = List<string>()
-                if wanted.length() == 0 {
-                    for i in 0..table.columns.length() {
-                        places.add(i)
-                        names.add(table.columns[i].name.clone())
-                    }
-                }
-                for column in wanted {
-                    places.add(try table.column(column))
-                    names.add(column)
-                }
-                var rows = List<List<DbValue>>()
-                for i in try chosen(table, filter) {
-                    var row = List<DbValue>()
-                    for place in read places {
-                        row.add(table.rows[i][place].clone())
-                    }
-                    rows.add(row)
-                }
-                this.names = names
-                this.rows = rows
-                return Ok()
+        var statements = try parse(command)
+        if statements.length() == 0 {
+            return Error(wrong("an empty statement"))
+        }
+        var answers = List<Answer>()
+        for statement in read statements {
+            answers.add(try this.select(statement))
+        }
+        answers.reverse()
+        var first = answers.removeLast() ?? return Error(wrong("an empty statement"))
+        this.names = first.names
+        this.rows = first.rows
+        this.later = answers
+        return Ok()
+    }
+
+    public async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        match this.later.removeLast() {
+            null => {
+                this.names.clear()
+                this.rows.clear()
+                this.at = -1
+                return Ok(false)
             }
-            _ => return Error(failed("42809", "only a select gives rows: run this with executeAsync"))
+            var next => {
+                this.names = next.names
+                this.rows = next.rows
+                this.at = -1
+                return Ok(true)
+            }
         }
     }
 
@@ -176,11 +195,44 @@ struct MemoryConnection : IConnection {
         return Ok()
     }
 
-    // Lets go of the rows of the query before, read to their end or not.
+    // Lets go of the rows of the query before, read to their end or not, and of its results after.
     void leaveRows(ref this) {
         this.names.clear()
         this.rows.clear()
         this.at = -1
+        this.later.clear()
+    }
+
+    // The rows of a select.
+    Result<Answer, DbError> select(read this, read Statement statement) {
+        match statement {
+            Select(name, wanted, filter) => {
+                var at = try this.table(name)
+                var table = read this.tables[at]
+                var places = List<nint>()
+                var names = List<string>()
+                if wanted.length() == 0 {
+                    for i in 0..table.columns.length() {
+                        places.add(i)
+                        names.add(table.columns[i].name.clone())
+                    }
+                }
+                for column in read wanted {
+                    places.add(try table.column(column))
+                    names.add(column.clone())
+                }
+                var rows = List<List<DbValue>>()
+                for i in try chosen(table, filter) {
+                    var row = List<DbValue>()
+                    for place in read places {
+                        row.add(table.rows[i][place].clone())
+                    }
+                    rows.add(row)
+                }
+                return Ok(Answer { names = names, rows = rows })
+            }
+            _ => return Error(failed("42809", "only a select gives rows: run this with executeAsync"))
+        }
     }
 
     nint? find(read this, read string name) {
@@ -249,7 +301,29 @@ bool equal(read DbValue a, read DbValue b) {
             Time(y) => return x == y
             _ => return false
         }
+        Other(x) => match b {
+            Other(y) => return x.type == y.type && x.text == y.text
+            _ => return false
+        }
         // A kind of value a later version adds, which this driver does not know.
         _ => return false
+    }
+}
+
+// An address of a network and the width of its prefix, `10.0.0.0/24`: a kind this driver keeps of its
+// own, as PostgreSQL's `inet`, read and written by its name.
+public struct Inet : IEncodable, IDecodable, IEquatable, IFormattable, IClonable {
+    public string text
+
+    public void encode<E>(read this, ref E to) where E : IEncoder {
+        to.writeNamed("inet", this.text)
+    }
+
+    public Result<Inet, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        return Ok(Inet { text = try from.readNamed("inet") })
+    }
+
+    public void format(read this, ref Formatter f) {
+        f.write(this.text)
     }
 }

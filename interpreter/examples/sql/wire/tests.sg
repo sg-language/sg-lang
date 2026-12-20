@@ -63,19 +63,46 @@ test "a command cancelled while it waits on the wire does not run, and the conne
 async Result<void, DbError> asTheyAre(DbConnection given) {
     var db = given
     var token = CancellationToken.None
-    _ = try await db.executeAsync($"create table t (yes, at, real)", token)
+    _ = try await db.executeAsync($"create table t (yes, at, real, address)", token)
     var moment = DateTime.fromUnixMilliseconds(1766188800250).plus(Duration.fromNanoseconds(7))
-    _ = try await db.executeAsync($"insert into t values ({false}, {moment}, {-0.0})", token)
+    var office = Inet { text = "10.0.0.0/24" }
+    _ = try await db.executeAsync($"insert into t values ({false}, {moment}, {-0.0}, {office})", token)
     var rows = db.reader($"select * from t")
     assert(try await rows.nextAsync(token))
     assert(rows.value(0) is Bool(yes) && !yes)
     assert(rows.value(1) is Time(at) && at == moment)
     assert(rows.value(2) is Real(real) && real.toBits() == (-0.0).toBits())
+    assert(rows.value(3) is Other(other) && other.type == "inet" && other.text == "10.0.0.0/24")
+    assert((try rows.get<Inet>(3)) == office)
     return Ok()
 }
 
-test "a bool, a moment and a fraction cross the wire as they are" {
+test "a bool, a moment, a fraction and a kind of the database's own cross the wire as they are" {
     try served(0, asTheyAre).wait()
+}
+
+async Result<void, DbError> resultsLeft(DbConnection given) {
+    var db = given
+    var token = CancellationToken.None
+    _ = try await db.executeAsync($"create table t (n)", token)
+    for n in 0..3 {
+        _ = try await db.executeAsync($"insert into t values ({n})", token)
+    }
+    // The second result of three, cancelled on its way: what is left of the three is read before the
+    // next command.
+    var gone = CancellationSource()
+    var rows = db.reader($"select n from t; select n from t; select n from t where n = {2}")
+    assert(try await rows.nextAsync(token))
+    assert(try await rows.nextResultAsync(token))
+    gone.cancel()
+    assert(await rows.nextResultAsync(gone.token()) is Error(Cancelled))
+    assert(try await db.executeAsync($"insert into t values ({3})", token) == 1)
+    assert(try await count(ref db) == 4)
+    return Ok()
+}
+
+test "the results a reader left on the wire are read before the next command" {
+    try served(0, resultsLeft).wait()
 }
 
 async Result<void, DbError> failureCrosses(DbConnection given) {

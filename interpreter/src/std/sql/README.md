@@ -3,16 +3,19 @@
 The module `std.sql`, inside the language's own module (see [`std`](../README.md)). What a program uses to reach a
 database, and the two contracts a driver writes, in two layers as Go's `database/sql` over its `driver`: a program
 runs a `SqlText` on a `DbConnection` and reads rows with a `DbReader`, and a driver writes `IDriver` and
-`IConnection`. Every call that reaches the database is async and takes a token. Code written against it runs on
-every driver, and a test gives it a driver that keeps its tables in memory.
+`IConnection`. Every call that reaches the database is async and takes a token. A row is read as the types of the
+program, a column by `get<T>` and a whole row into a struct, through the model of the fields. Code written against
+it runs on every driver, and a test gives it a driver that keeps its tables in memory.
 
-Types: `Sql`, `SqlText`, `DbConnection`, `DbReader`, `DbValue`, `DbFailure`, `DbError`, `IDriver`, `IConnection`.
+Types: `Sql`, `SqlText`, `DbConnection`, `DbReader`, `DbValue`, `DbOther`, `DbFailure`, `DbReadFailure`, `DbError`,
+`IDriver`, `IConnection`.
 Every method, with a program that runs: [Databases](https://sg-lang.org/library/sql) on the site.
 
 | File | What it holds |
 |---|---|
-| `sql.sg` | `DbValue`, `DbFailure`, `DbError`, the two contracts, `DbConnection`, `DbReader` and `Sql.openAsync` |
+| `sql.sg` | `DbValue`, `DbOther`, `DbFailure`, `DbError`, `DbReadFailure`, the two contracts, `DbConnection`, `DbReader` and `Sql.openAsync` |
 | `text.sg` | `SqlText`, a command made from a `$"..."`, and how a value of the program becomes a parameter |
+| `read.sg` | The decoder of a row: a column read as the type asked for, never turned into another kind, and a row into a struct by the names of its columns |
 
 ## Naming its types
 
@@ -39,9 +42,17 @@ async Result<void, DbError> main(List<string> args) {
 
     var rows = db.reader($"select title, salary from jobs")
     while try await rows.nextAsync(token) {
-        print($"{rows.value(0)}: {rows.value(1)}")
+        string job = try rows.get<string>(0)
+        long? salary = try rows.get<long?>(1)
+        print($"{job}: {salary ?? 0}")
     }
+    List<Job> jobs = try await db.queryAsync<Job>($"select title, salary from jobs", token)
     return Ok()
+}
+
+struct Job : IDecodable {
+    string title
+    long? salary
 }
 ```
 
@@ -61,17 +72,21 @@ packages; the tests there run the same checks on the three.
   pieces, `?1` for SQLite, `$1` for PostgreSQL; a place written in the text itself is refused. The command is only
   read: a driver that keeps a value copies it (`value.clone()`).
 - `executeAsync` runs a command that gives no rows; `queryAsync` runs one that gives rows, read by `nextAsync`,
-  `columns`, `name` and `value` until the next command, which lets go of the rows left unread.
+  `columns`, `name` and `value` until the next command, which lets go of the rows left unread. A command that gives
+  several results moves to the next by `nextResultAsync`, whose body gives `false` for a driver of one result.
 - `value(column)` lends a value until the next `nextAsync`, so a driver keeps the values of the row it stands at; it
   panics when there is no row or no such column.
 - A cancelled token gives `DbError.Cancelled`, and a failure of the database a `DbFailure` with its code, `Conflict`
   and `transient` where a second try may work.
+- A kind the database has and `DbValue` has not is `DbValue.Other`, a `DbOther` of the kind's name and its text; the
+  driver's package writes the type that reads and writes it by that name (`writeNamed`, `readNamed`). A driver does
+  not turn values into other kinds: reading as the type asked for is the work of `std`.
 
 ## Tests
 
 `interpreter/tests/std/sql/ok_sql.sg` runs the module with a driver of a few dozen lines, every kind of value a
-command takes and every error; the `error_sql_*` and `panic_sql_*` cases beside it are what the compiler and the
-module refuse. `cargo test` in `interpreter/` runs them interpreted and compiled. What a driver that holds a
+command takes, each read back as a type or as the error that names its column, and every error; the `error_sql_*`
+and `panic_sql_*` cases beside it are what the compiler and the module refuse. `cargo test` in `interpreter/` runs them interpreted and compiled. What a driver that holds a
 database does (every kind of value there and back, the errors with their codes, a reader left early, a connection
-in another task, a token cancelled while a command waits on the wire) is tested on the three drivers by
-`sg test interpreter/examples/sql`.
+in another task, a token cancelled while a command waits on the wire, a column read as each type, rows into
+structs, several results) is tested on the three drivers by `sg test interpreter/examples/sql`.

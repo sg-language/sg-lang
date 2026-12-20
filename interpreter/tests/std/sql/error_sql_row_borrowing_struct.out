@@ -1,0 +1,6 @@
+error: `T` of `row` cannot be `Order`: it is a type that carries a borrow
+  the type in the place of a type parameter is one a value has for itself: the function may keep the value, return it or let go of it
+  a function that only lends a `T` takes one that borrows: each of its parameters that holds a `T` is `ref T`, and its result names no `T`
+  --> sql/error_sql_row_borrowing_struct.sg:10:34
+ 10 |         var order = try rows.row<Order>()
+    |                                  ^^^^^

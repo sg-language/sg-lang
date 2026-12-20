@@ -14,7 +14,9 @@ started, on 8 December 2026, each marked where it stands: the names of the contr
 and the page was gone over then ([choices 3862 to 3870](../../decisions/2026-12-20.md#the-doors-of-a-database)):
 async alone (3862), two layers (3863), the rows read on the connection (3864), a token on every call (3865), the
 command (3866), the errors (3867), bodies of standard SQL (3868), the order (3869) and the proof (3870), each marked
-where it stands. [Slice 1](#the-slices) is built. A driver of PostgreSQL on these contracts is [part 13](postgres.md).*
+where it stands. Reading was decided as it was built ([choices 3876 to
+3890](../../decisions/2026-12-20.md#reading-the-rows-of-a-database)). [Slices 1 and 2](#the-slices) are built. A
+driver of PostgreSQL on these contracts is [part 13](postgres.md).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The contracts](#the-contracts) ·
@@ -238,7 +240,12 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    `Time` for them. *Its being `open` was decided before the part started ([choice
    3148](../../decisions/2026-12-08.md#growing-without-breaking)):* a `match` on a `DbValue` outside `std` ends with
    `_` ([choice 3153](../../decisions/2026-12-08.md#open-unions)), so a kind a later version adds breaks no driver
-   and no program.
+   and no program. *Decided on 20 December 2026 ([choices 3886 and
+   3889](../../decisions/2026-12-20.md#reading-the-rows-of-a-database)):* a kind that the database has of its own,
+   `inet`, `int4range`, `hierarchyid`, is `DbValue.Other`, a `DbOther` of its name and its text, read and written
+   by a type of the driver's package through `writeNamed` and `readNamed` of the model ([`fields.md`, proposal
+   15](fields.md#kinds-of-their-own)); `decimal`, `Uuid`, a day without its time and a time of day come each in a
+   pull request of its own after reading and before transactions.
 
 8. **Prepared by the driver, by itself.** A driver keeps the statements it has prepared on each connection, by
    their text, up to a number (256 by default), the least used let go of; a text run again skips the database's
@@ -260,24 +267,37 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 ## Reading rows
 
 11. **A reader, and a column read as its type, its text lent.** *Where the rows are read was decided when the
-    part started ([choice 3864](../../decisions/2026-12-20.md#the-doors-of-a-database)).* `conn.reader(command)`
-    gives a `DbReader` without waiting, which lends the connection, and its first `nextAsync` sends the command:
+    part started ([choice 3864](../../decisions/2026-12-20.md#the-doors-of-a-database)); how a column is read, as
+    it was built ([choices 3876 to 3879, 3883, 3884, 3888 and
+    3890](../../decisions/2026-12-20.md#reading-the-rows-of-a-database)).* `conn.reader(command)` gives a `DbReader`
+    without waiting, which lends the connection, and its first `nextAsync` sends the command:
 
     ```sg
     var reader = conn.reader($"select id, title, salary from jobs where salary > {min}")
     while try await reader.nextAsync(token) {
-        long id = try reader.getLong(0)
+        long id = try reader.get<long>(0)
         read string title = try reader.getText(1)       // lent until the next row, no copy
+        long? salary = try reader.get<long?>(2)
     }
     ```
 
-    `getLong(i)`, `getDouble(i)`, `getDecimal(i)`, `getBool(i)`, `getText(i)`, `getBytes(i)`, `getUuid(i)`,
-    `getTime(i)`, `isNull(i)`, `ordinal(name)`, `name(i)`, `columns()`, and `value(i)`, a `DbValue`. They are code
-    of `std` over the `value` of the driver, which lends the value of the row it stands at. A column of another type
-    than asked is an error, never a value turned. A reader ended before its last row leaves its rows to the driver,
-    which lets them go before the next command of the connection.
+    One `get<T>(i)` reads a column as any type of the model of the fields (`IDecodable`), a type of the program
+    among them, where ADO.NET has `GetInt64` and the others beside `GetFieldValue<T>`; `getText(i)` and
+    `getBytes(i)` lend; `isNull(i)`, `ordinal(name)` (the name as it is written, then in any case), `name(i)`,
+    `columns()`, and `value(i)`, a `DbValue`. They are code of `std` over the `value` of the driver, which lends the
+    value of the row it stands at. A value is read only by a type that holds it as it is: a whole number by a type
+    of a whole number that holds it, by a `double` up to 2^53 or a `float` that holds it exactly, and, 0 or 1, by a
+    `bool`, as Go's `database/sql` reads it; a fraction is never read as a whole number, nor a text as a number. An
+    enum reads the name of a variant, as written or in snake_case, in any case, or its number; a `DateTimeOffset`
+    reads a moment at `+00:00`. What a command writes as its text, a `Duration` or a `DateTimeOffset`, is read back
+    from it, and a moment from a text in RFC 3339, with a space for the `T` as SQL writes one; a text with no offset
+    is an error, since what it means is not written. What is not read is
+    `DbError.Read`, a `DbReadFailure` of the column, the code of the model and words that tell both. A reader ended
+    before its last row leaves its rows to the driver, which lets them go before the next command of the
+    connection.
 
-12. **Rows read into a struct,** by the names of its columns, as Dapper does:
+12. **Rows read into a struct,** by the names of its columns, as Dapper does. *Decided as it was built ([choices
+    3880 to 3882](../../decisions/2026-12-20.md#reading-the-rows-of-a-database)).*
 
     ```sg
     struct Order : IDecodable {
@@ -292,13 +312,20 @@ as Dapper reads them; and a command that cannot be written with a value inside i
     ```
 
     A row is a format of [`fields.md`](fields.md#what-uses-it): the columns are matched to the fields once for
-    each query, not for each row, with snake_case columns matched to camelCase fields by the table of names; a
-    column with no field is passed over, a field with no column takes its default or is an error. A struct that
-    borrows (`Order<from reader>`) reads its texts lent from the row, read one row at a time from a reader.
-    Parameters may come from a struct the same way, its fields named in the text (`@customer`).
+    each query, not for each row, each column to the field of its name as it is written or in snake_case, whatever
+    the case of its letters, since a database gives a name written without quotes in its own case; a column with no
+    field is passed over, a field with no column takes its default, is `null` when it is a `T?`, and is an error
+    otherwise. A type that is not a struct reads the first column; `queryValueAsync` of a command that gives no row
+    is an error. The three are async and give a `T` back, so `T` is `ISendable` too, as the language asks. A struct
+    that borrows (`Order<from reader>`) is not read so: what a function gives back is a value of its own, and a type
+    parameter is never one that borrows, so a text lent from the row is read with `getText`. Parameters may come from
+    a struct the same way, its fields named in the text (`@customer`).
 
 13. **Several results.** `reader.nextResultAsync(token)` moves to the next result of a command that gives several,
-    ADO.NET's `NextResult`.
+    ADO.NET's `NextResult`. *Decided as it was built ([choice
+    3885](../../decisions/2026-12-20.md#reading-the-rows-of-a-database)):* `IConnection.nextResultAsync` has a body
+    that gives `false`, so a driver whose commands give one result does not write it, and `queryAsync<T>` reads the
+    first result.
 
 ## Transactions
 
@@ -431,16 +458,22 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 ## The slices
 
 *In the order of [choice 3869](../../decisions/2026-12-20.md#the-doors-of-a-database), four pull requests before
-the preview.*
+the preview, with the types of [choice 3889](../../decisions/2026-12-20.md#reading-the-rows-of-a-database) between
+the second and the third.*
 
 1. **The contract, async, and `SqlText`:** `IDriver` and `IConnection`, the reader on the connection, closing,
    tokens, the errors of proposal 16, the values of parameters. *Built on 20 December 2026: the page
    [Databases](../../../website/docs/library/sql.md) shows it, and the driver over a socket is
    `interpreter/examples/sql/wire`.*
-2. **Reading:** columns as their types, `isNull`, `ordinal`, several results, rows into structs.
-3. **Transactions:** isolation, read only, savepoints, the rollback later, and their retry.
-4. **The pool:** `DbSource`, a connection reset in a task of its own, the time of a command.
-5. **Prepared statements and batches,** with the driver of part 13, where they pay.
+2. **Reading:** columns as their types, `isNull`, `ordinal`, several results, rows into structs, and the kinds of
+   a database of its own. *Built on 20 December 2026: the page [Databases](../../../website/docs/library/sql.md)
+   shows it.*
+3. **Types, each a pull request of its own,** before transactions: `decimal` ([choice
+   3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)), `Uuid` ([`uuid.md`](uuid.md)), a day
+   without its time, and a time of day.
+4. **Transactions:** isolation, read only, savepoints, the rollback later, and their retry.
+5. **The pool:** `DbSource`, a connection reset in a task of its own, the time of a command.
+6. **Prepared statements and batches,** with the driver of part 13, where they pay.
 
 Each slice runs its tests on the drivers of the example, SQLite and the one in memory, and on a driver of the
 tests that serves the tables in memory over a socket from a task of its own ([choice

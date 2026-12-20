@@ -53,7 +53,7 @@ async Result<void, DbError> wholeText() {
     assert(await refused(ref db, $"insert into t values (1.2.3, 2)"))
     assert(await refused(ref db, $"insert into t values (1e, 2)"))
     assert(await refused(ref db, $"insert into t values (-, 2)"))
-    assert(await refused(ref db, $"insert into t values (1, 2);"))
+    assert(await refused(ref db, $"insert into t values (1, 2); 3"))
     assert(await refused(ref db, $"insert into t values (1, 'ğ' %)"))
     assert(await refused(ref db, $"insert into t values ({1} {2})"))
     assert(await refused(ref db, $"insert into {"t"} values (1, 2)"))
@@ -144,4 +144,31 @@ async Result<void, DbError> longStatement() {
 
 test "a statement nested a thousand deep is only a long statement" {
     try longStatement().wait()
+}
+
+async Result<void, DbError> kindOfItsOwn() {
+    var token = CancellationToken.None
+    var db = try await opened()
+    _ = try await db.executeAsync($"create table hosts (name text, address inet)", token)
+    var office = Inet { text = "10.0.0.0/24" }
+    _ = try await db.executeAsync($"insert into hosts values ({"office"}, {office})", token)
+    var rows = db.reader($"select address, name from hosts")
+    assert(try await rows.nextAsync(token))
+    assert(rows.value(0) is Other(other) && other.type == "inet" && other.text == "10.0.0.0/24")
+    assert((try rows.get<Inet>(0)) == office)
+    // Read only by the type that asks for it by its name: not as a text, and a text not as it.
+    assert(rows.get<string>(0) is Error(Read(failure)) && failure.code == DecodeError.WrongKind
+        && failure.message == "the column address holds a value of the kind inet, read as a text")
+    assert(rows.get<Inet>(1) is Error(Read(named)) && named.message == "the column name holds a text, read as a value of the kind inet")
+    assert($"{rows.value(0)}".toString() == "10.0.0.0/24")
+    // `where` finds it by its kind and its text.
+    assert(try await db.executeAsync($"delete from hosts where address = {office}", token) == 1)
+    // A format that has no kind of that name, JSON, writes its text.
+    assert((Json.encode(office) ?? "") == "\"10.0.0.0/24\"")
+    assert((Json.encode(DbValue.Other(DbOther { type = "inet", text = "::1" })) ?? "") == "\"::1\"")
+    return Ok()
+}
+
+test "a kind of its own goes in and comes back by its name" {
+    try kindOfItsOwn().wait()
 }

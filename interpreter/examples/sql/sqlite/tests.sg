@@ -293,3 +293,94 @@ async Result<void, DbError> largeBytes() {
 test "bytes of four megabytes" {
     try largeBytes().wait()
 }
+
+async Result<void, DbError> declared() {
+    var token = CancellationToken.None
+    var db = try await open("sqlite::memory:")
+    _ = try await db.executeAsync($"create table t (yes boolean, at datetime, stamp TIMESTAMP, plain, made datetime default CURRENT_TIMESTAMP)", token)
+    var moment = DateTime.fromUnixMilliseconds(1766188800250)
+    _ = try await db.executeAsync($"insert into t (yes, at, stamp, plain) values ({true}, {moment}, {moment}, {1})", token)
+    _ = try await db.executeAsync($"insert into t (yes, at, stamp, plain) values ({2}, {"not a moment"}, {"2025-12-20 10:30:00.5"}, {false})", token)
+    _ = try await db.executeAsync($"insert into t (yes, at, stamp) values ({false}, {"2025-12-20T10:30:00+03:00"}, {"2025-12-20T10:30:00"})", token)
+    var rows = db.reader($"select yes, at, stamp, plain, made, yes + 0 from t")
+    assert(try await rows.nextAsync(token))
+    assert(rows.value(0) is Bool(yes) && yes)
+    assert(rows.value(1) is Time(at) && at == moment)
+    assert(rows.value(2) is Time(stamp) && stamp == moment)
+    assert(rows.value(3) is Integer(plain) && plain == 1)
+    // What `CURRENT_TIMESTAMP` writes, `2025-12-20 10:30:00`, in UTC.
+    assert(rows.value(4) is Time(_))
+    // An expression has no type declared.
+    assert(rows.value(5) is Integer(sum) && sum == 1)
+    assert(try rows.get<bool>(0))
+    // Any other value of theirs is given as it is.
+    assert(try await rows.nextAsync(token))
+    assert(rows.value(0) is Integer(two) && two == 2)
+    assert(rows.value(1) is Text(text) && text == "not a moment")
+    var half = DateTime.utc(2025, 12, 20, 10, 30, 0) ?? panic("a date")
+    assert(rows.value(2) is Time(late) && late == half.plus(Duration.fromMilliseconds(500)))
+    assert(rows.value(3) is Integer(no) && no == 0)
+    assert(try await rows.nextAsync(token))
+    assert(rows.value(0) is Bool(off) && !off)
+    assert(rows.value(1) is Time(east) && east == half.minus(Duration.fromSeconds(3 * 3600)))
+    assert(rows.value(2) is Time(bare) && bare == half)
+    return Ok()
+}
+
+test "a column declared boolean gives a bool, and one declared datetime or timestamp a moment" {
+    try declared().wait()
+}
+
+async Result<void, DbError> otherAsText() {
+    var token = CancellationToken.None
+    var db = try await open("sqlite::memory:")
+    _ = try await db.executeAsync($"create table t (address)", token)
+    _ = try await db.executeAsync($"insert into t values ({DbValue.Other(DbOther { type = "inet", text = "10.0.0.1" })})", token)
+    var found = try await column(ref db, $"select address from t")
+    assert(found.length() == 1 && found[0] is Text(text) && text == "10.0.0.1")
+    return Ok()
+}
+
+test "a kind SQLite has not is written as its text" {
+    try otherAsText().wait()
+}
+
+async Result<void, DbError> statementByStatement() {
+    var token = CancellationToken.None
+    var db = try await open("sqlite::memory:")
+    // A comment after the last statement is nothing.
+    var one = db.reader($"select 1; -- the end")
+    assert(try await one.nextAsync(token))
+    assert(!(try await one.nextResultAsync(token)))
+    // Each statement is given its own values.
+    var two = db.reader($"select {1}; select {2}, {3}")
+    assert(try await two.nextAsync(token))
+    assert((try two.get<long>(0)) == 1)
+    assert(try await two.nextResultAsync(token))
+    assert(try await two.nextAsync(token))
+    assert((try two.get<long>(0)) == 2 && (try two.get<long>(1)) == 3)
+    // A statement is prepared when its result is reached, after the ones before it ran.
+    var later = db.reader($"select 1; select * from nowhere")
+    assert(try await later.nextAsync(token))
+    match await later.nextResultAsync(token) {
+        Error(Statement(failure)) => assert(failure.message == "no such table: nowhere")
+        _ => panic("a table that is not there")
+    }
+    // A value written inside a comment after the last statement is no parameter.
+    var hidden = db.reader($"select 1; -- {7}")
+    assert(try await hidden.nextAsync(token))
+    match await hidden.nextResultAsync(token) {
+        Error(Statement(failure)) => assert(failure.message == "a value inside a comment after the last statement")
+        _ => panic("a value lost in a comment")
+    }
+    // A command that gives no rows runs with executeAsync, alone.
+    match await db.executeAsync($"create table t (n); select 1", token) {
+        Error(Statement(failure)) => assert(failure.message == "more than one statement in the text")
+        _ => panic("two statements")
+    }
+    return Ok()
+}
+
+test "the statements of a reader run one by one, each a result" {
+    try statementByStatement().wait()
+}

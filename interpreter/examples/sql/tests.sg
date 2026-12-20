@@ -65,6 +65,10 @@ bool identical(read DbValue a, read DbValue b) {
             Time(y) => return x == y
             _ => return false
         }
+        Other(x) => match b {
+            Other(y) => return x.type == y.type && x.text == y.text
+            _ => return false
+        }
         // A kind of value a later version adds, which these tests do not know.
         _ => return false
     }
@@ -474,4 +478,374 @@ async Result<void, DbError> chooses() {
 
 test "an address chooses its driver by what stands before the first colon" {
     try chooses().wait()
+}
+
+// ---- reading the rows as the types of the program
+
+enum Status : IEncodable, IDecodable, IEquatable, IFormattable {
+    Open
+    OnHold
+    Closed
+}
+
+struct Person : IDecodable, IFormattable {
+    string email
+    Status status
+    long? age
+    string nickName = "none"
+}
+
+// An amount of money as whole cents: a type of the program, read from a whole number.
+struct Money : IEncodable, IDecodable, IEquatable {
+    long cents
+
+    public void encode<E>(read this, ref E to) where E : IEncoder {
+        to.writeLong(this.cents)
+    }
+
+    public Result<Money, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        return Ok(Money { cents = try from.readLong() })
+    }
+}
+
+// An address of email, which refuses a text without an `@`.
+struct Email : IEncodable, IDecodable, IEquatable {
+    string text
+
+    public void encode<E>(read this, ref E to) where E : IEncoder {
+        to.writeString(this.text)
+    }
+
+    public Result<Email, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        var text = try from.readString()
+        if text.indexOf("@") is null {
+            return Error(from.fail(DecodeError.Failed))
+        }
+        return Ok(Email { text = text })
+    }
+}
+
+struct Account : IDecodable {
+    Email email
+    Money balance
+}
+
+// What reading a value met, or a panic when it was read.
+DbReadFailure failureOf<T>(read Result<T, DbError> result) {
+    match result {
+        Error(Read(failure)) => return failure.clone()
+        _ => panic("a value that was read")
+    }
+}
+
+async Result<void, DbError> asTypes(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table t (id integer, name text, score real, active boolean, born datetime, photo blob, note text)", token)
+    var born = DateTime.fromUnixMilliseconds(1766188800250)
+    var photo = List<byte> { 1, 2, 3 }
+    _ = try await db.executeAsync($"insert into t values ({42}, {"Ada"}, {2.5}, {true}, {born}, {photo}, {DbValue.Null})", token)
+    var rows = db.reader($"select id, name, score, active, born, photo, note from t")
+    assert(try await rows.nextAsync(token))
+    assert((try rows.get<long>(0)) == 42)
+    assert((try rows.get<int>(0)) == 42)
+    assert((try rows.get<byte>(0)) == 42)
+    assert((try rows.get<double>(0)) == 42.0)
+    assert((try rows.get<string>(1)) == "Ada")
+    assert((try rows.get<double>(2)) == 2.5)
+    assert((try rows.get<float>(2)) == 2.5)
+    assert(try rows.get<bool>(3))
+    assert((try rows.get<DateTime>(4)) == born)
+    DateTimeOffset seen = try rows.get<DateTimeOffset>(4)
+    assert(seen.toUtc() == born && seen.offset() == Duration.fromNanoseconds(0))
+    assert((try rows.get<List<byte>>(5)) == photo)
+    long? none = try rows.get<long?>(6)
+    string? noText = try rows.get<string?>(6)
+    long? some = try rows.get<long?>(0)
+    assert(none is null && noText is null && (some ?? -1) == 42)
+    // A text and bytes lent until the next row, with no copy.
+    assert((try rows.getText(1)) == "Ada")
+    var lent = try rows.getBytes(5)
+    assert(lent.length() == 3 && lent[2] == 3)
+    assert(rows.isNull(6) && !rows.isNull(0))
+    assert((rows.ordinal("name") ?? -1) == 1 && (rows.ordinal("NAME") ?? -1) == 1 && rows.ordinal("missing") is null)
+    return Ok()
+}
+
+test "a column is read as the type asked for" {
+    try onEach(asTypes).wait()
+}
+
+async Result<void, DbError> onlyWhatHolds(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table t (k, v)", token)
+    var values = List<DbValue> {
+        DbValue.Text("big"), DbValue.Integer(300), DbValue.Text("huge"), DbValue.Integer(3000000000),
+        DbValue.Text("negative"), DbValue.Integer(-1), DbValue.Text("past"), DbValue.Integer(9007199254740993),
+        DbValue.Text("tenth"), DbValue.Real(0.1), DbValue.Text("half"), DbValue.Real(2.5),
+        DbValue.Text("digits"), DbValue.Text("5"), DbValue.Text("none"), DbValue.Null,
+        DbValue.Text("one"), DbValue.Integer(1), DbValue.Text("word"), DbValue.Text("yesterday")
+    }
+    for at in 0..values.length() / 2 {
+        _ = try await db.executeAsync($"insert into t values ({values[2 * at]}, {values[2 * at + 1]})", token)
+    }
+    var big = failureOf(await db.queryValueAsync<byte>($"select v from t where k = {"big"}", token))
+    assert(big.column == "v" && big.code == DecodeError.OutOfRange && big.message == "the column v holds 300, which a byte does not hold")
+    assert(failureOf(await db.queryValueAsync<int>($"select v from t where k = {"huge"}", token)).code == DecodeError.OutOfRange)
+    assert(failureOf(await db.queryValueAsync<ulong>($"select v from t where k = {"negative"}", token)).code == DecodeError.OutOfRange)
+    var past = failureOf(await db.queryValueAsync<double>($"select v from t where k = {"past"}", token))
+    assert(past.message == "the column v holds 9007199254740993, which a double does not hold exactly")
+    var tenth = failureOf(await db.queryValueAsync<float>($"select v from t where k = {"tenth"}", token))
+    assert(tenth.code == DecodeError.OutOfRange && tenth.message == "the column v holds 0.1, which a float does not hold exactly")
+    var half = failureOf(await db.queryValueAsync<long>($"select v from t where k = {"half"}", token))
+    assert(half.code == DecodeError.WrongKind && half.message == "the column v holds a fraction, read as a long")
+    var digits = failureOf(await db.queryValueAsync<long>($"select v from t where k = {"digits"}", token))
+    assert(digits.message == "the column v holds a text, read as a long")
+    var number = failureOf(await db.queryValueAsync<string>($"select v from t where k = {"one"}", token))
+    assert(number.message == "the column v holds a whole number, read as a text")
+    // A `bool` is 1 or 0 where a database keeps no `bool` of its own, as Go reads it.
+    assert(try await db.queryValueAsync<bool>($"select v from t where k = {"one"}", token))
+    var yes = failureOf(await db.queryValueAsync<bool>($"select v from t where k = {"big"}", token))
+    assert(yes.code == DecodeError.OutOfRange && yes.message == "the column v holds 300, which a bool does not hold")
+    var none = failureOf(await db.queryValueAsync<long>($"select v from t where k = {"none"}", token))
+    assert(none.code == DecodeError.Null && none.message == "the column v holds null, read as a long")
+    var moment = failureOf(await db.queryValueAsync<DateTime>($"select v from t where k = {"word"}", token))
+    assert(moment.code == DecodeError.InvalidText && moment.message == "the column v holds `yesterday`, which is no moment in RFC 3339")
+    var count = failureOf(await db.queryValueAsync<DateTime>($"select v from t where k = {"one"}", token))
+    assert(count.code == DecodeError.WrongKind && count.message == "the column v holds a whole number, read as a DateTime")
+    var named = failureOf(await db.queryValueAsync<Inet>($"select v from t where k = {"word"}", token))
+    assert(named.code == DecodeError.WrongKind && named.message == "the column v holds a text, read as a value of the kind inet")
+    // What a type holds is read.
+    assert((try await db.queryValueAsync<long>($"select v from t where k = {"big"}", token)) == 300)
+    assert((try await db.queryValueAsync<double>($"select v from t where k = {"one"}", token)) == 1.0)
+    assert((try await db.queryValueAsync<float>($"select v from t where k = {"half"}", token)) == 2.5)
+    assert((try await db.queryValueAsync<long?>($"select v from t where k = {"none"}", token)) is null)
+    var rows = db.reader($"select v from t where k = {"one"}")
+    assert(try await rows.nextAsync(token))
+    assert(rows.getText(0) is Error(Read(failure)) && failure.message == "the column v holds a whole number, read as a text")
+    assert(rows.getBytes(0) is Error(Read(_)))
+    return Ok()
+}
+
+test "a value is read only by a type that holds it, never turned into another" {
+    try onEach(onlyWhatHolds).wait()
+}
+
+async Result<void, DbError> enumByName(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table t (k, v)", token)
+    var values = List<DbValue> {
+        DbValue.Text("Open"), DbValue.Text("on_hold"), DbValue.Text("CLOSED"), DbValue.Text("onhold"), DbValue.Integer(1),
+        DbValue.Text("Paid"), DbValue.Integer(7), DbValue.Real(2.5)
+    }
+    for at in 0..values.length() {
+        _ = try await db.executeAsync($"insert into t values ({at}, {values[at]})", token)
+    }
+    var wanted = List<Status> { Status.Open, Status.OnHold, Status.Closed, Status.OnHold, Status.OnHold }
+    for at in 0..wanted.length() {
+        assert((try await db.queryValueAsync<Status>($"select v from t where k = {at}", token)) == wanted[at])
+    }
+    var paid = failureOf(await db.queryValueAsync<Status>($"select v from t where k = {5}", token))
+    assert(paid.code == DecodeError.UnknownVariant && paid.message == "the column v holds `Paid`, which is no variant of Status")
+    var seven = failureOf(await db.queryValueAsync<Status>($"select v from t where k = {6}", token))
+    assert(seven.message == "the column v holds 7, which is the number of no variant of Status")
+    var half = failureOf(await db.queryValueAsync<Status>($"select v from t where k = {7}", token))
+    assert(half.code == DecodeError.WrongKind && half.message == "the column v holds a fraction, read as a Status")
+    // A variant goes in by its name, and comes back.
+    _ = try await db.executeAsync($"insert into t values ({8}, {Status.OnHold})", token)
+    assert((try await db.queryValueAsync<string>($"select v from t where k = {8}", token)) == "OnHold")
+    assert((try await db.queryValueAsync<Status>($"select v from t where k = {8}", token)) == Status.OnHold)
+    return Ok()
+}
+
+test "an enum is read by the name of a variant, in any case and in snake_case, or by its number" {
+    try onEach(enumByName).wait()
+}
+
+async Result<void, DbError> intoStructs(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table people (email text, status text, age integer, nick_name text, joined integer)", token)
+    _ = try await db.executeAsync($"insert into people values ({"ada@example.com"}, {Status.OnHold}, {36}, {"countess"}, {1815})", token)
+    _ = try await db.executeAsync($"insert into people values ({"alan@example.com"}, {Status.Open}, {DbValue.Null}, {"alan"}, {1912})", token)
+
+    // Each column to the field of its name, written in snake_case; a column with no field is passed over.
+    List<Person> people = try await db.queryAsync<Person>($"select email, status, age, nick_name, joined from people", token)
+    assert(people.length() == 2)
+    assert(people[0].email == "ada@example.com" && people[0].status == Status.OnHold && (people[0].age ?? -1) == 36 && people[0].nickName == "countess")
+    assert(people[1].email == "alan@example.com" && people[1].age is null && people[1].nickName == "alan")
+    // Names in another case, in another order; a field with no column takes its default, and a `T?` null.
+    List<Person> others = try await db.queryAsync<Person>($"select Status, EMAIL from people", token)
+    assert(others[0].email == "ada@example.com" && others[0].status == Status.OnHold && others[0].age is null && others[0].nickName == "none")
+    // A field that has no column and no default is an error that names it.
+    var missing = failureOf(await db.queryAsync<Person>($"select status from people", token))
+    assert(missing.column == "email" && missing.code == DecodeError.Missing && missing.message == "the field email of Person has no column")
+
+    Person? alan = try await db.queryFirstAsync<Person>($"select email, status from people where email = {"alan@example.com"}", token)
+    assert(alan is not null && alan.status == Status.Open)
+    Person? nobody = try await db.queryFirstAsync<Person>($"select email, status from people where email = {"nobody"}", token)
+    assert(nobody is null)
+    assert((try await db.queryValueAsync<long>($"select joined from people where email = {"ada@example.com"}", token)) == 1815)
+    var noRow = failureOf(await db.queryValueAsync<long>($"select joined from people where email = {"nobody"}", token))
+    assert(noRow.code == DecodeError.Missing && noRow.message == "the command gave no row")
+    // A type that is not a struct reads the first column.
+    List<string> emails = try await db.queryAsync<string>($"select email, age from people", token)
+    assert(emails.length() == 2 && emails[1] == "alan@example.com")
+    List<long?> ages = try await db.queryAsync<long?>($"select age from people", token)
+    assert((ages[0] ?? -1) == 36 && ages[1] is null)
+
+    // A row of a reader read whole.
+    var rows = db.reader($"select email, status from people")
+    var found = 0
+    while try await rows.nextAsync(token) {
+        Person person = try rows.row<Person>()
+        assert(person.email == (found == 0 ? "ada@example.com" : "alan@example.com"))
+        found += 1
+    }
+    assert(found == 2)
+
+    // A value of a field its column does not hold is an error that names the column.
+    _ = try await db.executeAsync($"create table odd (email, status)", token)
+    _ = try await db.executeAsync($"insert into odd values ({"x@example.com"}, {"Gone"})", token)
+    var gone = failureOf(await db.queryAsync<Person>($"select email, status from odd", token))
+    assert(gone.column == "status" && gone.code == DecodeError.UnknownVariant)
+    return Ok()
+}
+
+test "rows are read into a struct by the names of their columns" {
+    try onEach(intoStructs).wait()
+}
+
+async Result<void, DbError> typesOfTheProgram(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table accounts (email text, balance integer)", token)
+    var ada = Email { text = "ada@example.com" }
+    _ = try await db.executeAsync($"insert into accounts values ({ada}, {Money { cents = 12345 }})", token)
+    _ = try await db.executeAsync($"insert into accounts values ({"nobody"}, {0})", token)
+    Account first = try await db.queryFirstAsync<Account>($"select email, balance from accounts", token) ?? panic("no account")
+    assert(first.email == ada && first.balance == Money { cents = 12345 })
+    assert((try await db.queryValueAsync<Money>($"select balance from accounts where email = {ada}", token)) == Money { cents = 12345 })
+    // A type that refuses what the column holds is an error of that column.
+    var refused = failureOf(await db.queryAsync<Account>($"select email, balance from accounts", token))
+    assert(refused.column == "email" && refused.code == DecodeError.Failed && refused.message == "the column email holds nobody, which its type does not take")
+    return Ok()
+}
+
+test "a type of the program reads itself from a column" {
+    try onEach(typesOfTheProgram).wait()
+}
+
+async Result<void, DbError> severalResults(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table a (id integer, name text)", token)
+    var names = List<string> { "one", "two", "three" }
+    for at in 0..names.length() {
+        _ = try await db.executeAsync($"insert into a values ({at + 1}, {names[at]})", token)
+    }
+    var rows = db.reader($"select name from a where id = {2}; select id, name from a; select name from a where id = {3}")
+    assert(try await rows.nextAsync(token))
+    assert((try rows.get<string>(0)) == "two")
+    assert(!(try await rows.nextAsync(token)))
+    // The second result, one of its rows read and the others left.
+    assert(try await rows.nextResultAsync(token))
+    assert(rows.columns() == 2 && rows.name(1) == "name")
+    assert(try await rows.nextAsync(token))
+    assert((try rows.get<long>(0)) == 1)
+    // The third, whose value is its own.
+    assert(try await rows.nextResultAsync(token))
+    assert(try await rows.nextAsync(token))
+    assert((try rows.get<string>(0)) == "three")
+    assert(!(try await rows.nextAsync(token)))
+    // After the last there is none, however often it is asked.
+    assert(!(try await rows.nextResultAsync(token)))
+    assert(!(try await rows.nextResultAsync(token)))
+    assert(!(try await rows.nextAsync(token)))
+
+    var one = db.reader($"select name from a")
+    assert(try await one.nextAsync(token))
+    assert(!(try await one.nextResultAsync(token)))
+
+    // `queryAsync` reads the first result alone.
+    List<string> first = try await db.queryAsync<string>($"select name from a where id = {1}; select name from a", token)
+    assert(first.length() == 1 && first[0] == "one")
+
+    // A reader of several results left before its last: the next command runs.
+    var left = db.reader($"select name from a; select name from a")
+    assert(try await left.nextAsync(token))
+    assert(try await db.executeAsync($"insert into a values ({4}, {"four"})", token) == 1)
+
+    // A statement that gives no rows among them is an error, and does not run.
+    var mixed = db.reader($"select name from a; insert into a values (5, 'five')")
+    var met = false
+    while !met {
+        match await mixed.nextAsync(token) {
+            Ok(true) => continue
+            Ok(false) => {}
+            Error(Statement(_)) => {
+                met = true
+                continue
+            }
+            Error(e) => return Error(e)
+        }
+        match await mixed.nextResultAsync(token) {
+            Ok(true) => {}
+            Ok(false) => break
+            Error(Statement(_)) => met = true
+            Error(e) => return Error(e)
+        }
+    }
+    assert(met)
+    assert((try await lines(ref db, $"select id from a")).length() == 4)
+    return Ok()
+}
+
+test "a command of several selects gives a result for each" {
+    try onEach(severalResults).wait()
+}
+
+async Result<void, DbError> textsComeBack(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table t (k, v)", token)
+    // What a command writes as its text comes back as its type.
+    var wait = Duration.fromSeconds(90)
+    var east = DateTimeOffset.parse("2025-12-20T10:30:00+03:00") ?? panic("a moment")
+    var moment = DateTime.fromUnixMilliseconds(1766188800250)
+    _ = try await db.executeAsync($"insert into t values ({"wait"}, {wait})", token)
+    _ = try await db.executeAsync($"insert into t values ({"east"}, {east})", token)
+    _ = try await db.executeAsync($"insert into t values ({"moment"}, {moment})", token)
+    assert((try await db.queryValueAsync<Duration>($"select v from t where k = {"wait"}", token)) == wait)
+    DateTimeOffset seen = try await db.queryValueAsync<DateTimeOffset>($"select v from t where k = {"east"}", token)
+    assert($"{seen}".toString() == "2025-12-20T10:30:00+03:00")
+    assert((try await db.queryValueAsync<DateTime>($"select v from t where k = {"east"}", token)) == east.toUtc())
+    assert((try await db.queryValueAsync<DateTime>($"select v from t where k = {"moment"}", token)) == moment)
+
+    // What other programs write: a moment as SQL writes one, with a space for the `T`, is RFC 3339
+    // (its 5.6); one with no offset is not, and is no moment read wrong.
+    var written = List<string> { "spaced", "2025-12-20 10:30:00.25+00:00", "bare", "2025-12-20 10:30:00", "clock", "00:01:30" }
+    for at in 0..written.length() / 2 {
+        _ = try await db.executeAsync($"insert into t values ({written[2 * at]}, {written[2 * at + 1]})", token)
+    }
+    _ = try await db.executeAsync($"insert into t values ({"nanoseconds"}, {90000000000})", token)
+    var half = DateTime.utc(2025, 12, 20, 10, 30, 0) ?? panic("a date")
+    assert((try await db.queryValueAsync<DateTime>($"select v from t where k = {"spaced"}", token)) == half.plus(Duration.fromMilliseconds(250)))
+    DateTimeOffset spaced = try await db.queryValueAsync<DateTimeOffset>($"select v from t where k = {"spaced"}", token)
+    assert(spaced.offset() == Duration.fromSeconds(0))
+    var bare = failureOf(await db.queryValueAsync<DateTime>($"select v from t where k = {"bare"}", token))
+    assert(bare.code == DecodeError.InvalidText
+        && bare.message == "the column v holds `2025-12-20 10:30:00`, a moment with no offset from UTC, which RFC 3339 asks for")
+    // A time written another way, or as a number of no known unit, is not read as a `Duration`.
+    var clock = failureOf(await db.queryValueAsync<Duration>($"select v from t where k = {"clock"}", token))
+    assert(clock.code == DecodeError.InvalidText && clock.message == "the column v holds 00:01:30, which its type does not take")
+    var nanoseconds = failureOf(await db.queryValueAsync<Duration>($"select v from t where k = {"nanoseconds"}", token))
+    assert(nanoseconds.code == DecodeError.WrongKind && nanoseconds.message == "the column v holds a whole number, read as a Duration")
+    return Ok()
+}
+
+test "what a command writes as its text comes back as its type, and a moment is read in RFC 3339" {
+    try onEach(textsComeBack).wait()
 }
