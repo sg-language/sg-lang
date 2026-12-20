@@ -828,3 +828,9 @@ array lent where it stands. The read is 1.4 times: each row is a call through a 
 each value, the UTF-8 of each text is checked, and the text is copied into the value the row keeps, over the
 text of the row before it. Both are in [slower than C](slower-than-c.md#the-library). The module called
 directly reads slower than the driver because it copies a text byte by byte, which the driver does not.
+
+These are the contracts of 6 December 2026, which waited on the thread. Since 20 December 2026 `std.sql` is
+async alone, its rows read on the connection, and the driver opens its connection without SQLite's lock, since
+one task uses it at a time ([choices 3862 to
+3870](../design/decisions/2026-12-20.md#the-doors-of-a-database)); `trials/std/sql` runs that contract now, and
+it is measured again with the other modules before the preview.

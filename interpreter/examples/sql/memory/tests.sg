@@ -1,107 +1,147 @@
-// What only the driver in memory does: the tests of what both drivers do are beside `main.sg`.
+// What only the driver in memory does: the tests of what every driver does are beside `main.sg`. A
+// `test` block does not await, so each waits for an async function with `wait()`.
 
-Result<IConnection*, DbError> opened() {
-    return MemoryDriver().open("memory:")
+async Result<DbConnection, DbError> opened() {
+    var drivers = List<IDriver*> { new MemoryDriver() }
+    return await Sql.openAsync(drivers, "memory:", CancellationToken.None)
 }
 
-bool refused(ref IConnection db, read string text) {
-    return db.execute(text) is Error(Statement(_))
+async bool refused(ref DbConnection db, SqlText command) {
+    return await db.executeAsync(command, CancellationToken.None) is Error(Statement(_))
+}
+
+// The failure of a command the driver refused.
+async DbFailure failureOf(ref DbConnection db, SqlText command) {
+    match await db.executeAsync(command, CancellationToken.None) {
+        Error(Statement(failure)) => return failure
+        _ => panic("a command that ran")
+    }
+}
+
+async Result<void, DbError> anyCase() {
+    var token = CancellationToken.None
+    var db = try await opened()
+    _ = try await db.executeAsync($"CREATE TABLE Jobs (Title TEXT NOT NULL, Salary_2 INTEGER)", token)
+    _ = try await db.executeAsync($"INSERT INTO JOBS VALUES ('a', 1)", token)
+    var rows = db.reader($"SeLeCt TITLE, salary_2 FROM jobs WHERE Title = 'a'")
+    assert(try await rows.nextAsync(token))
+    assert(rows.name(0) == "title" && rows.name(1) == "salary_2")
+    return Ok()
 }
 
 test "the words of a statement in any case, its names as they are written in lower case" {
-    var db = try opened()
-    _ = try db.execute("CREATE TABLE Jobs (Title TEXT NOT NULL, Salary_2 INTEGER)")
-    _ = try db.execute("INSERT INTO JOBS VALUES ('a', 1)")
-    var rows = try db.query("SeLeCt TITLE, salary_2 FROM jobs WHERE Title = 'a'")
-    assert(try rows.next())
-    assert(rows.name(0) == "title" && rows.name(1) == "salary_2")
+    try anyCase().wait()
+}
+
+async Result<void, DbError> wholeText() {
+    var token = CancellationToken.None
+    var db = try await opened()
+    _ = try await db.executeAsync($"create table t (a, b)", token)
+    assert(await refused(ref db, $"create table"))
+    assert(await refused(ref db, $"create table u"))
+    assert(await refused(ref db, $"create table u ()"))
+    assert(await refused(ref db, $"create table u (a,)"))
+    assert(await refused(ref db, $"create table u (a not)"))
+    assert(await refused(ref db, $"create table u (a varchar(20))"))
+    assert(await refused(ref db, $"create table u (a) b"))
+    assert(await refused(ref db, $"insert into t values ()"))
+    assert(await refused(ref db, $"insert into t values (1,)"))
+    assert(await refused(ref db, $"insert into t values (1 2)"))
+    assert(await refused(ref db, $"insert into t values (1, 2) 3"))
+    assert(await refused(ref db, $"insert into t values (a, 2)"))
+    assert(await refused(ref db, $"insert into t values (99999999999999999999, 2)"))
+    assert(await refused(ref db, $"insert into t values (1.2.3, 2)"))
+    assert(await refused(ref db, $"insert into t values (1e, 2)"))
+    assert(await refused(ref db, $"insert into t values (-, 2)"))
+    assert(await refused(ref db, $"insert into t values (1, 2);"))
+    assert(await refused(ref db, $"insert into t values (1, 'ğ' %)"))
+    assert(await refused(ref db, $"insert into t values ({1} {2})"))
+    assert(await refused(ref db, $"insert into {"t"} values (1, 2)"))
+    assert(await refused(ref db, $"delete t"))
+    assert(await refused(ref db, $"delete from t where"))
+    assert(await refused(ref db, $"delete from t where a"))
+    assert(await refused(ref db, $"delete from t where a ="))
+    assert(await refused(ref db, $"delete from t where a = 1 and b = 2"))
+    assert(await refused(ref db, $"update t set a = 1"))
+    var shapes = List<SqlText> { $"select from t", $"select a, from t", $"select a b from t", $"select * from", $"select *, a from t" }
+    for shape in shapes {
+        var rows = db.reader(shape)
+        assert(await rows.nextAsync(token) is Error(Statement(_)))
+    }
+    assert(try await db.executeAsync($"insert into t values (1, 2)", token) == 1)
+    var odd = await failureOf(ref db, $"  insert\n\tinto t\r\nvalues(-1,+2)")
+    assert(odd.message == "a character no statement of this driver has, at byte 28" && odd.code == "42601")
+    var select = await failureOf(ref db, $"select * from t")
+    assert(select.message == "a select gives rows: run it with a reader" && select.code == "42809")
+    var drop = await failureOf(ref db, $"drop table t")
+    assert(drop.message == "expected create, insert, select or delete, found drop")
+    var open = await failureOf(ref db, $"insert into t values (1")
+    assert(open.message == "expected `,` or `)`, found the end of the statement")
+    var placed = await failureOf(ref db, $"insert into {"t"} values (1, 2)")
+    assert(placed.message == "expected the name of a table, found $1")
+    var missing = await failureOf(ref db, $"insert into nowhere values (1, 2)")
+    assert(missing.message == "no such table: nowhere" && missing.code == "42P01")
+    return Ok()
 }
 
 test "the text of a statement, read to its last byte" {
-    var db = try opened()
-    _ = try db.execute("create table t (a, b)")
-    assert(refused(ref db, "create table"))
-    assert(refused(ref db, "create table u"))
-    assert(refused(ref db, "create table u ()"))
-    assert(refused(ref db, "create table u (a,)"))
-    assert(refused(ref db, "create table u (a not)"))
-    assert(refused(ref db, "create table u (a varchar(20))"))
-    assert(refused(ref db, "create table u (a) b"))
-    assert(refused(ref db, "insert into t values ()"))
-    assert(refused(ref db, "insert into t values (1,)"))
-    assert(refused(ref db, "insert into t values (1 2)"))
-    assert(refused(ref db, "insert into t values (1, 2) 3"))
-    assert(refused(ref db, "insert into t values (a, 2)"))
-    assert(refused(ref db, "insert into t values (99999999999999999999, 2)"))
-    assert(refused(ref db, "insert into t values (1.2.3, 2)"))
-    assert(refused(ref db, "insert into t values (1e, 2)"))
-    assert(refused(ref db, "insert into t values (-, 2)"))
-    assert(refused(ref db, "insert into t values (1, 2);"))
-    assert(refused(ref db, "insert into t values (1, 'ğ' %)"))
-    assert(refused(ref db, "delete t"))
-    assert(refused(ref db, "delete from t where"))
-    assert(refused(ref db, "delete from t where a"))
-    assert(refused(ref db, "delete from t where a ="))
-    assert(refused(ref db, "delete from t where a = 1 and b = 2"))
-    assert(refused(ref db, "update t set a = 1"))
-    assert(db.query("select from t") is Error(Statement(_)))
-    assert(db.query("select a, from t") is Error(Statement(_)))
-    assert(db.query("select a b from t") is Error(Statement(_)))
-    assert(db.query("select * from") is Error(Statement(_)))
-    assert(db.query("select *, a from t") is Error(Statement(_)))
-    assert(db.execute("insert into t values (1, 2)") is Ok(n) && n == 1)
-    assert(db.execute("  insert\n\tinto t\r\nvalues(-1,+2)") is Error(Statement(message)) && message == "a character no statement of this driver has, at byte 28")
-    assert(db.execute("select * from t") is Error(Statement(message)) && message == "a select gives rows: run it with query")
-    assert(db.execute("drop table t") is Error(Statement(message)) && message == "expected create, insert, select or delete, found drop")
-    assert(db.execute("insert into t values (1") is Error(Statement(message)) && message == "expected `,` or `)`, found the end of the statement")
+    try wholeText().wait()
+}
+
+async Result<void, DbError> keepsAsGiven() {
+    var token = CancellationToken.None
+    var db = try await opened()
+    _ = try await db.executeAsync($"create table t (n integer, word text, yes, at)", token)
+    var moment = DateTime.fromUnixSeconds(1766188800)
+    _ = try await db.executeAsync($"insert into t values ({"12"}, {7}, {true}, {moment})", token)
+    var rows = db.reader($"select n, word, yes, at from t")
+    assert(try await rows.nextAsync(token))
+    assert(rows.value(0) is Text(n) && n == "12")
+    assert(rows.value(1) is Integer(word) && word == 7)
+    assert(rows.value(2) is Bool(yes) && yes)
+    assert(rows.value(3) is Time(at) && at == moment)
+    // A `bool` and a moment are found by what they are.
+    assert(try await db.executeAsync($"delete from t where at = {moment}", token) == 1)
+    return Ok()
 }
 
 test "a column keeps the value it is given, whatever its type says" {
-    var db = try opened()
-    _ = try db.execute("create table t (n integer, word text)")
-    _ = try db.execute("insert into t values (?, ?)", List<DbValue> { DbValue.Text("12"), DbValue.Integer(7) })
-    var rows = try db.query("select n, word from t")
-    assert(try rows.next())
-    assert(rows.value(0) is Text(n) && n == "12")
-    assert(rows.value(1) is Integer(word) && word == 7)
+    try keepsAsGiven().wait()
+}
+
+async Result<void, DbError> tablesOfItsOwn() {
+    var token = CancellationToken.None
+    var first = try await opened()
+    var second = try await opened()
+    _ = try await first.executeAsync($"create table t (n)", token)
+    assert(await refused(ref second, $"insert into t values (1)"))
+    _ = try await second.executeAsync($"create table t (n)", token)
+    _ = try await second.executeAsync($"insert into t values (1)", token)
+    var rows = first.reader($"select * from t")
+    assert(!(try await rows.nextAsync(token)))
+    return Ok()
 }
 
 test "each connection has tables of its own" {
-    var first = try opened()
-    var second = try opened()
-    _ = try first.execute("create table t (n)")
-    assert(refused(ref second, "insert into t values (1)"))
-    _ = try second.execute("create table t (n)")
-    _ = try second.execute("insert into t values (1)")
-    var rows = try first.query("select * from t")
-    assert(!(try rows.next()))
+    try tablesOfItsOwn().wait()
 }
 
-test "the rows of a query are those the table had when it ran" {
-    var db = try opened()
-    _ = try db.execute("create table t (n)")
-    _ = try db.execute("insert into t values (1)")
-    _ = try db.execute("insert into t values (2)")
-    var rows = try db.query("select n from t")
-    assert(try db.execute("delete from t") == 2)
-    _ = try db.execute("insert into t values (3)")
-    assert(try rows.next())
-    assert(rows.value(0) is Integer(n) && n == 1)
-    assert(try rows.next())
-    assert(!(try rows.next()))
-}
-
-test "a statement nested a thousand deep is only a long statement" {
-    var db = try opened()
+async Result<void, DbError> longStatement() {
+    var db = try await opened()
     var text = string.withCapacity(8192)
     for _ in 0..1000 {
         text.write("((((")
     }
-    assert(refused(ref db, text))
+    assert(await refused(ref db, SqlText.trusted(text)))
     var quotes = string.withCapacity(8192)
     quotes.write("insert into t values ('")
     for _ in 0..100000 {
         quotes.write("''")
     }
-    assert(refused(ref db, quotes))
+    assert(await refused(ref db, SqlText.trusted(quotes)))
+    return Ok()
+}
+
+test "a statement nested a thousand deep is only a long statement" {
+    try longStatement().wait()
 }

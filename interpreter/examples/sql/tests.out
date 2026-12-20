@@ -1,30 +1,37 @@
 ok    every kind of value comes back as it went in
+ok    each value of the program is a parameter of its kind
 ok    values written in the statement
 ok    where chooses the rows, and a null equals nothing
-ok    execute gives the rows changed
+ok    executeAsync gives the rows changed
 ok    a statement that cannot run is an error that says why
-ok    a value for each ?, no more and no fewer
+ok    a value is a parameter, never a part of the text
 ok    one statement in a text
 ok    a column that must hold a value refuses a null
-ok    rows are read after their connection ended
-ok    two queries of one connection are read side by side
+ok    a reader left before its last row: the next command runs
 ok    many rows, and a wide table
 ok    a connection goes to another task
+ok    a cancelled token stops each call
+ok    a connection closes and says how
 ok    an address chooses its driver by what stands before the first colon
 ok    memory: the words of a statement in any case, its names as they are written in lower case
 ok    memory: the text of a statement, read to its last byte
 ok    memory: a column keeps the value it is given, whatever its type says
 ok    memory: each connection has tables of its own
-ok    memory: the rows of a query are those the table had when it ran
 ok    memory: a statement nested a thousand deep is only a long statement
 ok    sqlite: a file keeps what a connection wrote
 ok    sqlite: a path SQLite cannot open is an error of the connection
 ok    sqlite: SQL the driver in memory does not know
 ok    sqlite: a value takes the type of its column, as SQLite has it
-ok    sqlite: a row that breaks a rule of the table is a Constraint
+ok    sqlite: a bool is the whole number 1 or 0, and a moment its text, which the date functions read
+ok    sqlite: a row that breaks a rule of the table is a Constraint, with what SQLite names of it
+ok    sqlite: a database another connection holds is a Conflict that may work again
 ok    sqlite: a text that is not UTF-8 is an error, not a text
-ok    sqlite: rows whose connection ended still say what SQLite met
+ok    sqlite: a row SQLite cannot give ends the rows with what it met
 ok    sqlite: what follows the statement is read: a comment is nothing, a statement is an error
 ok    sqlite: the schema of SQLite cannot be written from SQL
 ok    sqlite: bytes of four megabytes
-29 test(s) passed
+ok    wire: a command cancelled while it waits on the wire does not run, and the connection goes on
+ok    wire: a bool, a moment and a fraction cross the wire as they are
+ok    wire: a failure crosses the wire with what it holds
+ok    wire: a server that goes away leaves its connections lost
+36 test(s) passed

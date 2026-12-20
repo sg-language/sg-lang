@@ -1,0 +1,38 @@
+// An `assert` that compares two values inside an arm of a `match` on what an `await` gave: each value
+// is written on failure, from the frame of the async function.
+struct Failure : IEquatable, IFormattable {
+    string message
+    string? table
+
+    public bool equals(read this, read Failure other) {
+        return this.message == other.message
+    }
+
+    public void format(read this, ref Formatter f) {
+        f.write(this.message)
+    }
+}
+
+async Result<Failure, string> fail(string table) {
+    await Task.delay(1)
+    return Ok(Failure { message = "refused", table = table })
+}
+
+async Result<void, string> check(string table, string expected) {
+    match await fail(table) {
+        Ok(failure) => {
+            assert(failure == Failure { message = "refused", table = null })
+            assert(failure.table is not null && failure.table == expected)
+        }
+        Error(_) => panic("no failure")
+    }
+    return Ok()
+}
+
+test "an assert in an arm holds" {
+    try check("orders", "orders").wait()
+}
+
+test "an assert in an arm fails with both values" {
+    try check("orders", "lines").wait()
+}

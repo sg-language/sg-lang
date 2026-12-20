@@ -1,5 +1,5 @@
-// The contracts of `sql` with a driver of thirty lines: one list of texts, written by `execute` and read
-// by `query`. What a driver that holds a database does is tested with `examples/sql`.
+// The contracts of `sql` with a driver of a few lines: one list of values, written by `executeAsync` and
+// read by a reader. What a driver that holds a database does is tested with `examples/sql`.
 
 struct NotesDriver : IDriver {
     string name
@@ -8,47 +8,55 @@ struct NotesDriver : IDriver {
         return this.name
     }
 
-    public Result<IConnection*, DbError> open(read this, read string address) {
+    public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
         if address.endsWith(":closed") {
-            return Error(DbError.CannotConnect($"{this.name} is closed".toString()))
+            return Error(DbError.CannotConnect(DbFailure { message = $"{this.name} is closed".toString(), code = "08001" }))
         }
-        return Ok(new Notes { driver = this.name.clone(), lines = List<DbValue>() })
+        return Ok(new Notes { driver = this.name.clone(), lines = List<DbValue>(), rows = List<DbValue>(), at = -1 })
     }
 }
 
 struct Notes : IConnection {
     string driver
     List<DbValue> lines
-
-    // Keeps the values given with the statement, and the statement itself when none is.
-    public Result<long, DbError> execute(ref this, read string text, read DbValue[] args = {}) {
-        if text == "fail" {
-            return Error(DbError.Constraint("a note may not fail"))
-        }
-        if args.length() == 0 {
-            this.lines.add(DbValue.Text(text.clone()))
-            return Ok(1)
-        }
-        for value in args {
-            this.lines.add(value.clone())
-        }
-        return Ok((long)args.length())
-    }
-
-    public Result<IRows*, DbError> query(ref this, read string text, read DbValue[] args = {}) {
-        if text != "notes" {
-            return Error(DbError.Statement($"{this.driver} knows only `notes`, not `{text}`".toString()))
-        }
-        return Ok(new NoteRows { lines = this.lines.clone(), at = -1 })
-    }
-}
-
-struct NoteRows : IRows {
-    List<DbValue> lines
+    // The rows of the query, and the one `nextAsync` stopped at.
+    List<DbValue> rows
     nint at
 
-    public Result<bool, DbError> next(ref this) {
-        if this.at + 1 >= this.lines.length() {
+    // Keeps the values of the command, and its text when it has none.
+    public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        this.rows.clear()
+        if command.pieces()[0] == "fail" {
+            return Error(DbError.Constraint(DbFailure { message = "a note may not fail", code = "23514", rule = "no_failing", table = "notes" }))
+        }
+        if command.values().length() == 0 {
+            this.lines.add(DbValue.Text(command.pieces()[0].clone()))
+            return Ok(1)
+        }
+        for value in read command.values() {
+            this.lines.add(value.clone())
+        }
+        return Ok((long)command.values().length())
+    }
+
+    public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        if command.pieces()[0] != "notes" {
+            return Error(DbError.Statement(DbFailure { message = $"{this.driver} knows only `notes`, not `{command}`".toString() }))
+        }
+        this.rows = this.lines.clone()
+        this.at = -1
+        return Ok()
+    }
+
+    public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
+        if this.at + 1 >= this.rows.length() {
+            this.at = this.rows.length()
             return Ok(false)
         }
         this.at += 1
@@ -64,73 +72,133 @@ struct NoteRows : IRows {
     }
 
     public read DbValue value(read this, nint column) {
-        return this.lines[this.at]
+        if this.at < 0 || this.at >= this.rows.length() {
+            panic("no row to read a value of")
+        }
+        return this.rows[this.at]
+    }
+
+    public async Result<void, DbError> closeAsync(this) {
+        print($"{this.driver} closed with {this.lines.length()} notes")
+        return Ok()
     }
 }
 
-// What a task does with a connection it is given.
-Result<long, DbError> elsewhere(IConnection* db) {
-    return db.execute("written by another task")
+enum Status : IEncodable {
+    Open
+    PaidLate
 }
 
-Result<void, DbError> main() {
+// What a task does with a connection it is given: it owns it, so nothing of the task that gave it is
+// lent to it.
+async Result<long, DbError> elsewhere(DbConnection db) {
+    var mine = db
+    return await mine.executeAsync($"written by another task", CancellationToken.None)
+}
+
+async Result<void, DbError> main() {
     var drivers = List<IDriver*> { new NotesDriver { name = "notes" }, new NotesDriver { name = "note" }, new NotesDriver { name = "notes" } }
+    var token = CancellationToken.None
 
     // The driver whose scheme stands before the first colon, the first of them in the list.
-    var db = try Sql.open(drivers, "notes:mine")
-    print(try db.execute("first"))
-    print(try db.execute("several", DbValue[5] {
-        DbValue.Null, DbValue.Integer(-7), DbValue.Real(2.5), DbValue.Text("çay"), DbValue.Bytes(List<byte> { 1, 2, 3 }) }))
-    var kept = List<DbValue> { DbValue.Integer(1), DbValue.Integer(2), DbValue.Integer(3) }
-    print(try db.execute("a part of a list", kept[1..]))
+    var db = try await Sql.openAsync(drivers, "notes:mine", token)
+    print(try await db.executeAsync($"first", token))
 
-    // A value is written as `print` writes what it carries.
-    var rows = try db.query("notes")
-    print($"{rows.columns()} column, {rows.name(0)}")
-    while try rows.next() {
-        print(rows.value(0))
+    // Each value is a parameter of its kind; the text holds a place for it.
+    string? nothing = null
+    int? seven = 7
+    var bytes = List<byte> { 1, 2, 3 }
+    var moment = DateTime.fromUnixSeconds(1766188800)
+    SqlText several = $"insert {nothing} {seven} {-7} {2.5} {(float)0.5} {true} {"çay"} {'x'} {bytes} {Status.PaidLate} {DbValue.Integer(9)} {moment} {Duration.fromSeconds(90)}"
+    print(several)
+    print(several.pieces().length())
+    print(try await db.executeAsync(several, token))
+
+    // A command put together in parts: a `SqlText` written into another joins it, with its values.
+    SqlText query = $"select * from notes where true"
+    long? since = 3
+    if since is not null {
+        query = $"{query} and id > {since}"
     }
-    match rows.value(0) {
-        Integer(n) => print($"the last one is the whole number {n}")
-        _ => print("the last one is no whole number")
+    query = $"{query} and kind = {Status.Open} limit {10}"
+    print($"{query} with {query.values().length()} values: {query.values()[0]}, {query.values()[1]}, {query.values()[2]}")
+    print(SqlText.trusted("select * from notes_2026"))
+
+    // A reader sends its command with its first `nextAsync`, and lends the connection until then.
+    var rows = db.reader($"notes")
+    while try await rows.nextAsync(token) {
+        print($"{rows.name(0)}: {rows.value(0)}")
     }
+    print($"{rows.columns()} column")
+    // After the last row there is none, however often it is asked.
+    print(try await rows.nextAsync(token))
+
+    // A reader left before its last row: the next command runs.
+    var first = db.reader($"notes")
+    if try await first.nextAsync(token) {
+        print($"first: {first.value(0)}")
+    }
+    print(try await db.executeAsync($"after a reader left early", token))
 
     // Each error says what it is.
     var addresses = List<string> { "postgres://host/db", "notes", "note", "not:es", "", ":", "note:closed" }
     for address in read addresses {
-        match Sql.open(drivers, address) {
+        match await Sql.openAsync(drivers, address, token) {
             Ok(_) => print($"`{address}` opened")
             Error(e) => print(e)
         }
     }
-    match db.query("select") {
+    var wrong = db.reader($"select")
+    match await wrong.nextAsync(token) {
         Ok(_) => print("rows")
         Error(e) => print(e)
     }
-    match db.execute("fail") {
-        Error(Constraint(message)) => print($"a constraint: {message}")
+    match await db.executeAsync($"fail", token) {
+        Error(Constraint(failure)) => {
+            var transient = failure.isTransient()
+            print($"refused by {failure.rule ?? "?"}, of {failure.table ?? "?"}, code {failure.code}: {failure.message}; transient: {transient}")
+        }
         _ => print("no constraint")
+    }
+    var cancelled = CancellationSource()
+    cancelled.cancel()
+    match await db.executeAsync($"too late", cancelled.token()) {
+        Error(Cancelled) => print("cancelled")
+        _ => print("ran")
     }
     print(DbError.Io(IoError.NotFound))
     print(DbError.NoDriver(""))
+    print(DbError.Conflict(DbFailure { message = "could not serialize access", code = "40001", transient = true }))
+    print(DbError.Lost(DbFailure { message = "the server closed the connection" }))
+    print(DbError.PoolTimeout)
 
-    // A copy of a value is a value of its own.
-    var bytes = DbValue.Bytes(List<byte> { 9 })
-    var copy = bytes.clone()
-    match ref bytes {
+    // A copy of a value is a value of its own, and a value is written as JSON as what it carries.
+    var kept = DbValue.Bytes(List<byte> { 9 })
+    var copy = kept.clone()
+    match ref kept {
         Bytes(data) => data.add(8)
         _ => {}
     }
-    print($"{bytes} and {copy}")
+    print($"{kept} and {copy}")
+    var values = List<DbValue> { DbValue.Null, DbValue.Integer(1), DbValue.Real(1.5), DbValue.Text("a"), DbValue.Bool(false), DbValue.Time(moment) }
+    match Json.encode(values) {
+        Ok(json) => print(json)
+        Error(e) => print(e)
+    }
 
     // A connection goes to another task, whatever driver made it.
-    var task = Task.run(elsewhere, db)
-    print(try task.wait())
+    var task = elsewhere(db)
+    print(try await task)
 
     // No driver at all.
-    match Sql.open(List<IDriver*>(), "notes:mine") {
+    match await Sql.openAsync(List<IDriver*>(), "notes:mine", token) {
         Ok(_) => print("opened")
         Error(e) => print(e)
     }
+
+    // A connection ended with `closeAsync` says how it ended.
+    var other = try await Sql.openAsync(drivers, "note:other", token)
+    _ = try await other.executeAsync($"one", token)
+    try await other.closeAsync()
     return Ok()
 }

@@ -1,90 +1,223 @@
-// The contracts of a database, and nothing else: a driver is a package of its own with a type for each
-// of the three interfaces, and a program gives `open` the drivers it has. SG has no globals, so there is
-// no list where a driver registers itself. Code written against `IConnection` runs on every driver.
+// The contracts of a database, in two layers, as Go's `database/sql` over its `driver` (choice 3863):
+// a program uses the types of this module, `DbConnection`, `DbReader` and `SqlText`, and a driver
+// writes `IDriver` and `IConnection`, which a program reaches only through them. Every call that
+// reaches the database waits without holding a thread, and takes a token (choices 3862 and 3865). SG
+// has no globals, so there is no list where a driver registers itself: a program gives
+// `Sql.openAsync` the drivers it has.
 
-// A value of a column, or one given for a `?` of a statement. It is written as what it carries is:
-// `null`, `90000`, `2.5`, the text itself, and `3 bytes` for bytes.
-public open union DbValue : IFormattable, IClonable {
+// A value of a column, or of a parameter of a command. It is written as what it carries is: `null`,
+// `90000`, `2.5`, `true`, the text itself, `3 bytes` for bytes, and a moment in RFC 3339.
+public open union DbValue : IFormattable, IClonable, IEncodable {
     Null
     Integer(long value)
     Real(double value)
     Text(string value)
     Bytes(List<byte> value)
+    Bool(bool value)
+    Time(DateTime value)
 
-    void format(read this, ref Formatter f) {
+    public void format(read this, ref Formatter f) {
         match this {
             Null => f.write("null")
             Integer(value) => f.write($"{value}")
             Real(value) => f.write($"{value}")
             Text(value) => f.write(value)
             Bytes(value) => f.write($"{value.length()} {(value.length() == 1 ? "byte" : "bytes")}")
+            Bool(value) => f.write($"{value}")
+            Time(value) => f.write($"{value}")
+        }
+    }
+
+    // What it carries, told to an encoder as a value of that kind: a `DbValue` written into a
+    // `$"..."` made into a `SqlText` is the parameter it holds, and JSON writes the value itself.
+    public void encode<E>(read this, ref E to) where E : IEncoder {
+        match this {
+            Null => to.writeNull()
+            Integer(value) => to.writeLong(value)
+            Real(value) => to.writeDouble(value)
+            Text(value) => to.writeString(value)
+            Bytes(value) => to.writeBytes(value)
+            Bool(value) => to.writeBool(value)
+            Time(value) => to.writeSpecial(SpecialValue.DateTime(value))
         }
     }
 }
 
-// What went wrong, the same for every driver: no driver took the address, the database could not be
-// reached, the statement could not be run (its text, its values, or what it met), a rule of a table
-// refused a row, or the system failed under the driver. The message is the driver's own.
+// What the database said when it refused (choice 3867): its words and its code, and the rule, the
+// table and the column when it names them. A driver writes it as a literal with what its database
+// gives, so a field a later version adds takes its default there.
+public struct DbFailure : IFormattable, IClonable {
+    // The database's own words.
+    public string message
+    // Its code: the SQLSTATE of PostgreSQL and of most others, `23505` for a unique key; the
+    // extended code of SQLite, `2067`. Empty when the database gives none.
+    public string code = ""
+    // The name of the rule that refused a row (a unique key, a foreign key, a check), when the
+    // database names it.
+    public string? rule = null
+    // The table and the column the failure is of, when the database names them.
+    public string? table = null
+    public string? column = null
+    // Whether the database says that the same command may work when it is tried again: a failure
+    // of serialization, a deadlock, a database busy for a moment.
+    public bool transient = false
+
+    // `transient`: whether trying again may work.
+    public bool isTransient(read this) {
+        return this.transient
+    }
+
+    // The database's words.
+    public void format(read this, ref Formatter f) {
+        f.write(this.message)
+    }
+}
+
+// What went wrong, the same for every driver. A failure of the database carries a `DbFailure`, so
+// that what it says grows without breaking a pattern that names the variant (choice 3149).
 public open union DbError : IFormattable {
+    // No driver given to `Sql.openAsync` takes the address.
     NoDriver(string address)
-    CannotConnect(string message)
-    Statement(string message)
-    Constraint(string message)
+    // The database could not be reached, or refused the connection.
+    CannotConnect(DbFailure failure)
+    // The command could not run: its text, a value, or what it met while it ran.
+    Statement(DbFailure failure)
+    // A rule of a table refused a row: a unique key, a foreign key, a `not null`, a check.
+    Constraint(DbFailure failure)
+    // The database ended the command for a conflict with another, which a second try may not meet:
+    // a failure of serialization, a deadlock.
+    Conflict(DbFailure failure)
+    // The token was cancelled while the command ran, or before it.
+    Cancelled
+    // No connection of a pool came free in time.
+    PoolTimeout
+    // The connection broke while it was used.
+    Lost(DbFailure failure)
+    // The system failed under the driver: a full disk, an error of a file.
     Io(IoError cause)
 
-    void format(read this, ref Formatter f) {
+    public void format(read this, ref Formatter f) {
         match this {
             NoDriver(address) => f.write($"no driver for {address}")
-            CannotConnect(message) => f.write($"cannot connect: {message}")
-            Statement(message) => f.write(message)
-            Constraint(message) => f.write(message)
+            CannotConnect(failure) => f.write($"cannot connect: {failure}")
+            Statement(failure) => f.write(failure)
+            Constraint(failure) => f.write(failure)
+            Conflict(failure) => f.write(failure)
+            Cancelled => f.write("cancelled")
+            PoolTimeout => f.write("no connection of the pool came free in time")
+            Lost(failure) => f.write($"the connection was lost: {failure}")
             Io(cause) => f.write($"{cause}")
         }
     }
 }
 
-// A kind of database. `scheme` is what stands before the first `:` of the addresses it takes: `sqlite`
-// for `sqlite:app.db`. `open` is given the whole address.
+// A kind of database. `scheme` is what stands before the first `:` of the addresses it takes:
+// `sqlite` for `sqlite:app.db`. `openAsync` is given the whole address.
 public interface IDriver : ISendable {
     read string scheme(read this)
-    Result<IConnection*, DbError> open(read this, read string address)
+    async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token)
 }
 
-// A database that is open. It ends, and lets go of what it holds, when its owner ends; it may be given
-// to another task.
+// A database that is open, as a driver writes it. It runs one command at a time, and the rows of a
+// query are read on it (choice 3864): `DbConnection` and `DbReader` make sure that no command runs
+// while a reader still reads. It may be given to another task, and lets go of what it holds when its
+// owner ends. A cancelled token gives `DbError.Cancelled`.
 public interface IConnection : ISendable {
-    // Runs one statement that gives no rows, and gives how many rows it changed. `args` holds a value
-    // for each `?` of the text, in their order, no more and no fewer; they are only read, so a driver
-    // that keeps one copies it.
-    Result<long, DbError> execute(ref this, read string text, read DbValue[] args = {})
+    // Runs one command that gives no rows, and gives how many rows it changed. The rows of a query
+    // left unread are let go of first.
+    async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token)
 
-    // Runs one statement that gives rows. The rows own what they need: they are read to their end also
-    // after the connection ended.
-    Result<IRows*, DbError> query(ref this, read string text, read DbValue[] args = {})
-}
-
-// The rows of a query, read one after the other.
-public interface IRows {
-    // Goes to the next row: `false` after the last one, at every call.
-    Result<bool, DbError> next(ref this)
-
-    // How many columns each row has, and the name of one, counted from 0.
+    // Runs one command that gives rows, read by the calls below until the next command. The rows of
+    // a query left unread are let go of first.
+    async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token)
+    // Goes to the next row of the query: `false` after the last one, at every call.
+    async Result<bool, DbError> nextAsync(ref this, read CancellationToken token)
+    // How many columns the rows of the query have, and the name of one, counted from 0.
     nint columns(read this)
     read string name(read this, nint column)
-
-    // A value of the row `next` stopped at, looked at until the next call of `next`; `clone()` keeps
-    // it. A panic when there is no such row, or no such column.
+    // A value of the row `nextAsync` stopped at, lent until the next call; `clone()` keeps it. A
+    // panic when there is no such row, or no such column.
     read DbValue value(read this, nint column)
+
+    // Ends the connection, and says whether it ended cleanly. One that ends without it lets go of
+    // what it holds as well.
+    async Result<void, DbError> closeAsync(this)
+}
+
+// A connection to a database, opened by `Sql.openAsync`. A reader lends it, so the compiler refuses
+// a command run on it while a reader still reads (choice 3864). It may be given to another task;
+// it ends when its owner ends, and `closeAsync` ends it and says how.
+public struct DbConnection {
+    IConnection* connection
+
+    // Runs one command that gives no rows, and gives how many rows it changed.
+    public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
+        return await this.connection.executeAsync(command, token)
+    }
+
+    // A reader of the rows of `command`, made without waiting: its first `nextAsync` sends the
+    // command. It lends the connection until it is last used.
+    public DbReader reader(ref this, SqlText command) from this {
+        return DbReader { connection = ref this.connection, command = command, sent = false }
+    }
+
+    // Ends the connection, and says whether it ended cleanly.
+    public async Result<void, DbError> closeAsync(this) {
+        return await this.connection.closeAsync()
+    }
+}
+
+// The rows of a command, read one after the other on the connection that lends them. One left before
+// its last row leaves its rows to the driver, which lets them go before the next command.
+public struct DbReader<from connection> {
+    ref IConnection connection
+    SqlText command
+    bool sent
+
+    // Goes to the next row: `false` after the last one, at every call. The first call sends the
+    // command.
+    public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
+        if !this.sent {
+            this.sent = true
+            try await this.connection.queryAsync(this.command, token)
+        }
+        return await this.connection.nextAsync(token)
+    }
+
+    // How many columns each row has, known once `nextAsync` has sent the command.
+    public nint columns(read this) {
+        this.mustBeSent()
+        return this.connection.columns()
+    }
+
+    // The name of a column, counted from 0.
+    public read string name(read this, nint column) from this {
+        this.mustBeSent()
+        return this.connection.name(column)
+    }
+
+    // A value of the row `nextAsync` stopped at, lent until the next call; `clone()` keeps it. A
+    // panic when there is no such row, or no such column.
+    public read DbValue value(read this, nint column) from this {
+        this.mustBeSent()
+        return this.connection.value(column)
+    }
+
+    void mustBeSent(read this) {
+        if !this.sent {
+            panic("the command of a reader is sent by its first nextAsync, and its columns are known from then on")
+        }
+    }
 }
 
 public struct Sql {
     // Opens `address` with the first of `drivers` whose scheme stands before its first `:`.
-    public Result<IConnection*, DbError> open(read List<IDriver*> drivers, read string address) {
+    public async Result<DbConnection, DbError> openAsync(read List<IDriver*> drivers, read string address, read CancellationToken token) {
         for driver in read drivers {
             var scheme = driver.scheme()
             nint length = scheme.length()
             if address.length() > length && address[length] == ':' && address.startsWith(scheme) {
-                return driver.open(address)
+                return Ok(DbConnection { connection = try await driver.openAsync(address, token) })
             }
         }
         return Error(DbError.NoDriver(address.clone()))

@@ -1,8 +1,8 @@
 #!/bin/sh
 # A million rows put into SQLite in one transaction and read back, three ways: through the contracts of
 # the package `sql` with the driver of `interpreter/examples/sql`, through the module of
-# `interpreter/examples/sqlite` called directly, and in C, without and with the lock the driver opens its
-# connection with. Each program prints the sum it read and its two times. `sh trials/std/sql/run.sh [rows]`,
+# `interpreter/examples/sqlite` called directly, and in C, without SQLite's own lock, as the driver opens its
+# connection, and with it. Each program prints the sum it read and its two times. `sh trials/std/sql/run.sh [rows]`,
 # with `sg` built for release in `interpreter/target/release` and SQLite where the C compiler looks.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)

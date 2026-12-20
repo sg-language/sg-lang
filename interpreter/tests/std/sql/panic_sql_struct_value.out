@@ -1,0 +1,4 @@
+panic: a value of a `SqlText` is a struct, which a parameter of a command does not take
+  --> sql/panic_sql_struct_value.sg:9:53
+ 9 |     SqlText command = $"insert into orders values ({order})"
+   |                                                     ^^^^^

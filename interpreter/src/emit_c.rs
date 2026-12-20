@@ -15383,7 +15383,7 @@ impl<'a> Emitter<'a> {
                     false => String::new(),
                 };
                 let line = format!(
-                    "{ctype} {l} = {left}; {ctype} {r} = {right}; if (!({not}({same}))) {{ {at}sg_string {l}s = SG_LIT(\"\", 0), {r}s = SG_LIT(\"\", 0); \
+                    "{ctype} {l} = {left}; {ctype} {r} = {right}; if (!({not}({same}))) {{ {at}sg_string {l}s = SG_LIT(\"\", 0); sg_string {r}s = SG_LIT(\"\", 0); \
                      {{ sg_string* out = &{l}s; {show_l} }} {{ sg_string* out = &{r}s; {show_r} }} sg_assert_fail_t({text}, sg_view(&{l}s), sg_view(&{r}s), {loc}); }}"
                 );
                 return Ok((line, Vec::new()));
@@ -15399,7 +15399,7 @@ impl<'a> Emitter<'a> {
                 let (test, shower) = (self.compared(*op, &ty, &l, &r, cond.span)?, self.shower(&ty, cond.span)?);
                 let at = self.show_place(&ty, cond.span)?;
                 let line = format!(
-                    "{ctype} const* {l} = {left}; {ctype} const* {r} = {right}; if (!({test})) {{ sg_string {l}s = SG_LIT(\"\", 0), {r}s = SG_LIT(\"\", 0); \
+                    "{ctype} const* {l} = {left}; {ctype} const* {r} = {right}; if (!({test})) {{ sg_string {l}s = SG_LIT(\"\", 0); sg_string {r}s = SG_LIT(\"\", 0); \
                      {shower}(&{l}s, {l}{at}); {shower}(&{r}s, {r}{at}); sg_assert_fail_t({text}, sg_view(&{l}s), sg_view(&{r}s), {loc}); }}"
                 );
                 return Ok((line, Vec::new()));

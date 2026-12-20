@@ -1,0 +1,125 @@
+// What only the driver over the wire does: a command that waits there, a token that cancels it there,
+// and a server that goes away. The tests of what every driver does are beside `main.sg`. A `test` block
+// does not await, so each waits for an async function with `wait()`.
+use memory
+
+// Runs `work` on a connection to a server of the tables in memory, which waits `wait` milliseconds
+// before each command, and stops the server after.
+async Result<void, DbError> served(int wait, Func<DbConnection, async Result<void, DbError>> work) {
+    var server = match WireServer.bind(new MemoryDriver(), "memory:", wait) {
+        Ok(bound) => bound
+        Error(e) => return Error(DbError.Io(e))
+    }
+    var drivers = List<IDriver*> { new WireDriver() }
+    var address = server.address()
+    var stop = CancellationSource()
+    var serving = server.serveAsync(stop.token())
+    var result = await connected(drivers, address, work)
+    stop.cancel()
+    try await serving
+    return result
+}
+
+async Result<void, DbError> connected(read List<IDriver*> drivers, read string address, read Func<DbConnection, async Result<void, DbError>> work) {
+    var db = try await Sql.openAsync(drivers, address, CancellationToken.None)
+    return await work(db)
+}
+
+async Result<nint, DbError> count(ref DbConnection db) {
+    var rows = db.reader($"select * from t")
+    nint found = 0
+    while try await rows.nextAsync(CancellationToken.None) {
+        found += 1
+    }
+    return Ok(found)
+}
+
+async Result<void, DbError> cancelledOnTheWire(DbConnection given) {
+    var db = given
+    var token = CancellationToken.None
+    _ = try await db.executeAsync($"create table t (n)", token)
+    // The server holds the command for a second; the token ends the wait long before, and the server
+    // is asked to stop it.
+    var soon = CancellationSource.after(30)
+    var started = Instant.now()
+    assert(await db.executeAsync($"insert into t values ({1})", soon.token()) is Error(Cancelled))
+    assert(started.elapsed() < Duration.fromMilliseconds(900))
+    // The command did not run, and the connection goes on: its answer is read before the next.
+    assert(try await db.executeAsync($"insert into t values ({2})", token) == 1)
+    assert(try await count(ref db) == 1)
+    // A reader cancelled while its query waits on the wire.
+    var later = CancellationSource.after(30)
+    var rows = db.reader($"select * from t")
+    assert(await rows.nextAsync(later.token()) is Error(Cancelled))
+    assert(try await count(ref db) == 1)
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a command cancelled while it waits on the wire does not run, and the connection goes on" {
+    try served(1000, cancelledOnTheWire).wait()
+}
+
+async Result<void, DbError> asTheyAre(DbConnection given) {
+    var db = given
+    var token = CancellationToken.None
+    _ = try await db.executeAsync($"create table t (yes, at, real)", token)
+    var moment = DateTime.fromUnixMilliseconds(1766188800250).plus(Duration.fromNanoseconds(7))
+    _ = try await db.executeAsync($"insert into t values ({false}, {moment}, {-0.0})", token)
+    var rows = db.reader($"select * from t")
+    assert(try await rows.nextAsync(token))
+    assert(rows.value(0) is Bool(yes) && !yes)
+    assert(rows.value(1) is Time(at) && at == moment)
+    assert(rows.value(2) is Real(real) && real.toBits() == (-0.0).toBits())
+    return Ok()
+}
+
+test "a bool, a moment and a fraction cross the wire as they are" {
+    try served(0, asTheyAre).wait()
+}
+
+async Result<void, DbError> failureCrosses(DbConnection given) {
+    var db = given
+    var token = CancellationToken.None
+    _ = try await db.executeAsync($"create table t (name not null)", token)
+    match await db.executeAsync($"insert into t values (null)", token) {
+        Error(Constraint(failure)) => {
+            assert(failure.message == "NOT NULL constraint failed: t.name" && failure.code == "23502")
+            assert(failure.table is not null && failure.table == "t" && failure.rule is null)
+        }
+        _ => panic("a null where none may be")
+    }
+    match await db.executeAsync($"insert into nowhere values (1)", token) {
+        Error(Statement(failure)) => assert(failure.code == "42P01")
+        _ => panic("a table that is not there")
+    }
+    return Ok()
+}
+
+test "a failure crosses the wire with what it holds" {
+    try served(0, failureCrosses).wait()
+}
+
+// A server that goes away while a connection to it is open, and the connection after it.
+async Result<void, DbError> serverGone() {
+    var server = match WireServer.bind(new MemoryDriver(), "memory:", 0) {
+        Ok(bound) => bound
+        Error(e) => return Error(DbError.Io(e))
+    }
+    var drivers = List<IDriver*> { new WireDriver() }
+    var db = try await Sql.openAsync(drivers, server.address(), CancellationToken.None)
+    var stop = CancellationSource()
+    var serving = server.serveAsync(stop.token())
+    _ = try await db.executeAsync($"create table t (n)", CancellationToken.None)
+    stop.cancel()
+    try await serving
+    match await db.executeAsync($"insert into t values (1)", CancellationToken.None) {
+        Error(Lost(_)) => {}
+        _ => panic("a command run by a server that is gone")
+    }
+    return Ok()
+}
+
+test "a server that goes away leaves its connections lost" {
+    try serverGone().wait()
+}

@@ -1,0 +1,18 @@
+use stock
+
+// A name that takes a value in a pattern is the program's own, even where a module it uses keeps a
+// function of that name to itself: `stock` has a `secret` that is not public.
+union Outcome {
+    Found(int secret)
+    Missing
+}
+
+void main() {
+    var outcomes = List<Outcome> { Outcome.Found(double(7)), Outcome.Missing }
+    for outcome in outcomes {
+        match outcome {
+            Found(secret) => print(secret)
+            Missing => print("missing")
+        }
+    }
+}

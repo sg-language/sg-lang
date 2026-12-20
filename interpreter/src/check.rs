@@ -956,6 +956,13 @@ impl Names {
     /// `use`, then a type of the language's own module. With a module in front (`billing.Line`)
     /// no `use` is needed.
     fn full(&self, written: &str, at: Span) -> Res<Option<String>> {
+        self.full_where(written, at, |_| true)
+    }
+
+    /// `full`, where only a name that `keep` takes is one: a const looked for where a pattern
+    /// stands takes no private function of another module for itself, and is not refused for it.
+    fn full_where(&self, written: &str, at: Span, keep: impl Fn(&str) -> bool) -> Res<Option<String>> {
+        let known = |full: &str| self.known(full) && keep(full);
         let file = self.file(at);
         let (module, uses) = file.map_or(("", &[][..]), |file| (file.module.as_str(), file.uses.as_slice()));
         let hidden = |name: &str, from: &str, full: &str| {
@@ -966,11 +973,11 @@ impl Names {
             }
         };
         if let Some((from, name)) = written.rsplit_once('.') {
-            if !self.known(written) {
+            if !known(written) {
                 // `std.Json`: a type of a module inside `std` is written as one of the language's own
                 // module is, beside a type of the program with its name (choices 2251, 2965).
                 return match crate::source::std_module_of_type(name).filter(|_| from == STD_MODULE).map(|module| format!("{module}.{name}")) {
-                    Some(kept) if self.known(&kept) && self.public.contains(&kept) => Ok(Some(kept)),
+                    Some(kept) if known(&kept) && self.public.contains(&kept) => Ok(Some(kept)),
                     _ => Ok(None),
                 };
             }
@@ -991,7 +998,7 @@ impl Names {
             };
         }
         let own = if module.is_empty() { written.to_string() } else { format!("{module}.{written}") };
-        if self.known(&own) {
+        if known(&own) {
             return Ok(Some(own));
         }
         let mut found: Vec<String> = Vec::new();
@@ -999,7 +1006,7 @@ impl Names {
         let mut closed = None;
         for (used, use_span) in uses {
             let full = format!("{used}.{written}");
-            match self.known(&full) {
+            match known(&full) {
                 true if self.public.contains(&full) => {
                     found.push(full);
                     through = Some(use_span.start);
@@ -1013,7 +1020,7 @@ impl Names {
         // never taken for one the language adds later (choice 1456); `std.Log` reaches it.
         if found.is_empty() && (std_types().any(|name| name == written) || ERROR_TYPES.contains(&written)) {
             let full = format!("{STD_MODULE}.{written}");
-            if self.known(&full) {
+            if known(&full) {
                 return Ok(Some(full));
             }
         }
@@ -1021,7 +1028,7 @@ impl Names {
         // 2965): what such a module keeps to itself is not seen.
         if found.is_empty() {
             if let Some(full) = crate::source::std_module_of_type_from(module, written).map(|module| format!("{module}.{written}")) {
-                if self.known(&full) && self.public.contains(&full) {
+                if known(&full) && self.public.contains(&full) {
                     return Ok(Some(full));
                 }
             }
@@ -1264,6 +1271,9 @@ fn std_makers(short: &str) -> &'static str {
         "TlsInfo" => "`tls.info()`, or `ctx.connection.tls()` over HTTPS",
         "Url" => "`Url url = $\"https://example.com/users/{id}\"`, each value encoded for its place; or `Url.parse(text)` for a text made while the program runs",
         "HttpHeaders" => "`HttpHeaders.create()`, then `headers.add(name, value)`",
+        "SqlText" => "`SqlText command = $\"select * from orders where customer = {name}\"`, each value a parameter; or `SqlText.trusted(text)` for a text made while the program runs",
+        "DbConnection" => "`await Sql.openAsync(drivers, address, token)`",
+        "DbReader" => "`conn.reader(command)`, lent from the connection",
         "HttpClient" => "`new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })`, made once and shared",
         "HttpAnswer" => "`client.sendAsync(request, token)`; or `HttpAnswer(status, headers, body)`, an answer in memory",
         "NextHandler" => "nothing: the client gives one to each handler",
@@ -11234,7 +11244,7 @@ impl<'a> Checker<'a> {
         if let Some((_, full)) = local {
             return Ok(Some(full.clone()));
         }
-        Ok(self.names.full(written, span)?.filter(|full| self.names.consts.contains(full)))
+        self.names.full_where(written, span, |full| self.names.consts.contains(full))
     }
 
     /// The full name of the static a name written here means: one of a block around here, then
@@ -11244,7 +11254,7 @@ impl<'a> Checker<'a> {
         if let Some((_, full)) = local {
             return Ok(Some(full.clone()));
         }
-        Ok(self.names.full(written, span)?.filter(|full| self.names.statics.contains(full)))
+        self.names.full_where(written, span, |full| self.names.statics.contains(full))
     }
 
     /// What the name of a static gives where it is used: a number, a `bool`, a `char` or a
@@ -16700,6 +16710,18 @@ impl<'a> Checker<'a> {
             let text = &self.src[expr.span.start..expr.span.end];
             return Err(Diag::error(expr.span, format!("`{text}` is a `$\"...\"` kept in a variable, and a `{short}` is made from one written where it is asked for"))
                 .hint(format!("write it as a `{short}`: `{short} {text} = $\"...\"`")));
+        }
+        // A text where a type made from a template is asked for: the template keeps the text and its
+        // values apart, which a text has lost.
+        if let (Ty::Str, Some(owner)) = (found.strip_borrow(), self.template_owner(expected)) {
+            let short = short_name(base_name(&owner)).to_string();
+            let made = match std_makers(&short) {
+                STD_MADE_ON_THE_TYPE => format!("write the `$\"...\"` where the `{short}` is asked for"),
+                hint => hint.to_string(),
+            };
+            return Err(Diag::error(expr.span, format!("expected `{expected}`, found `{found}`"))
+                .note(format!("a `{short}` is made from a `$\"...\"` written where it is asked for, which keeps its text and its values apart; a text has them together"))
+                .hint(made));
         }
         // A tuple with names of its items goes where one without them goes, and back; two that
         // name them otherwise do not (choice 2758).

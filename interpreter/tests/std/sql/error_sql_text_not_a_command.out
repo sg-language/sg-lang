@@ -1,0 +1,6 @@
+error: expected `read SqlText`, found `read string`
+  a `SqlText` is made from a `$"..."` written where it is asked for, which keeps its text and its values apart; a text has them together
+  --> sql/error_sql_text_not_a_command.sg:4:34
+ 4 |     return await db.executeAsync(text, token)
+   |                                  ^^^^
+  hint: `SqlText command = $"select * from orders where customer = {name}"`, each value a parameter; or `SqlText.trusted(text)` for a text made while the program runs
