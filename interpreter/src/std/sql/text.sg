@@ -166,6 +166,10 @@ struct SqlParameter : IEncoder {
         }
     }
 
+    public void writeNamed(ref this, read string kind, read string text) {
+        this.taken = DbValue.Other(DbOther { type = kind.clone(), text = text.clone() })
+    }
+
     public void beginList(ref this, nint count) {
         this.refuse("a list")
     }

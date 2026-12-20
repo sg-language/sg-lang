@@ -6,7 +6,8 @@
 // `Sql.openAsync` the drivers it has.
 
 // A value of a column, or of a parameter of a command. It is written as what it carries is: `null`,
-// `90000`, `2.5`, `true`, the text itself, `3 bytes` for bytes, and a moment in RFC 3339.
+// `90000`, `2.5`, `true`, the text itself, `3 bytes` for bytes, a moment in RFC 3339, and the text
+// of a kind of the database's own.
 public open union DbValue : IFormattable, IClonable, IEncodable {
     Null
     Integer(long value)
@@ -15,6 +16,10 @@ public open union DbValue : IFormattable, IClonable, IEncodable {
     Bytes(List<byte> value)
     Bool(bool value)
     Time(DateTime value)
+    // A kind the database has of its own, which no variant here is: PostgreSQL's `inet` or
+    // `int4range`, SQL Server's `hierarchyid`. Its driver names it as the database does, and a type
+    // of the driver's package reads it and writes it by that name.
+    Other(DbOther value)
 
     public void format(read this, ref Formatter f) {
         match this {
@@ -25,6 +30,7 @@ public open union DbValue : IFormattable, IClonable, IEncodable {
             Bytes(value) => f.write($"{value.length()} {(value.length() == 1 ? "byte" : "bytes")}")
             Bool(value) => f.write($"{value}")
             Time(value) => f.write($"{value}")
+            Other(value) => f.write(value.text)
         }
     }
 
@@ -39,8 +45,19 @@ public open union DbValue : IFormattable, IClonable, IEncodable {
             Bytes(value) => to.writeBytes(value)
             Bool(value) => to.writeBool(value)
             Time(value) => to.writeSpecial(SpecialValue.DateTime(value))
+            Other(value) => to.writeNamed(value.type, value.text)
         }
     }
+}
+
+// A value of a kind the database has of its own: its name, as the database gives it (`inet`), and
+// its text, which every database has for its kinds. A type that reads it, `Inet` of a package of
+// PostgreSQL, asks for it by its name, so that a column of another kind is not read as one.
+public struct DbOther : IClonable {
+    // The name of the kind, as the database names it: `inet`, `int4range`, `hierarchyid`.
+    public string type
+    // The value as the database writes it as a text: `10.0.0.0/24`.
+    public string text
 }
 
 // What the database said when it refused (choice 3867): its words and its code, and the rule, the
@@ -95,6 +112,9 @@ public open union DbError : IFormattable {
     Lost(DbFailure failure)
     // The system failed under the driver: a full disk, an error of a file.
     Io(IoError cause)
+    // A value of a row could not be read as the type asked for: a column of another kind, a null where
+    // the type is not a `T?`, a number its type does not hold, a field of a struct with no column.
+    Read(DbReadFailure failure)
 
     public void format(read this, ref Formatter f) {
         match this {
@@ -107,7 +127,22 @@ public open union DbError : IFormattable {
             PoolTimeout => f.write("no connection of the pool came free in time")
             Lost(failure) => f.write($"the connection was lost: {failure}")
             Io(cause) => f.write($"{cause}")
+            Read(failure) => f.write(failure)
         }
+    }
+}
+
+// What a value of a row could not be read as: the column, or the field of a struct that no column is
+// named for, the code of the model of the fields, and words that tell both: `the column salary holds
+// a text, read as a long`.
+public struct DbReadFailure : IFormattable, IClonable {
+    // The name of the column, or of the field that has no column.
+    public string column
+    public DecodeError code
+    public string message
+
+    public void format(read this, ref Formatter f) {
+        f.write(this.message)
     }
 }
 
@@ -138,6 +173,11 @@ public interface IConnection : ISendable {
     // A value of the row `nextAsync` stopped at, lent until the next call; `clone()` keeps it. A
     // panic when there is no such row, or no such column.
     read DbValue value(read this, nint column)
+    // Goes to the next result of a command that gives several, whose rows `nextAsync` reads from then
+    // on: `false` when there is none. A driver whose commands give one result has this body.
+    async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token) {
+        return Ok(false)
+    }
 
     // Ends the connection, and says whether it ended cleanly. One that ends without it lets go of
     // what it holds as well.
@@ -153,6 +193,39 @@ public struct DbConnection {
     // Runs one command that gives no rows, and gives how many rows it changed.
     public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
         return await this.connection.executeAsync(command, token)
+    }
+
+    // The rows of `command`, each read into a `T`: a struct by the names of its columns, any other type
+    // from the first column.
+    public async Result<List<T>, DbError> queryAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable {
+        try await this.connection.queryAsync(command, token)
+        var rows = List<T>()
+        var fields = List<nint>()
+        while try await this.connection.nextAsync(token) {
+            rows.add(try rowOf<T>(this.connection, ref fields))
+        }
+        return Ok(rows)
+    }
+
+    // The first row of `command` read into a `T`, or `null` when it gives none; the other rows are
+    // left.
+    public async Result<T?, DbError> queryFirstAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable {
+        try await this.connection.queryAsync(command, token)
+        if !try await this.connection.nextAsync(token) {
+            return Ok(null)
+        }
+        var fields = List<nint>()
+        return Ok(try rowOf<T>(this.connection, ref fields))
+    }
+
+    // The first column of the first row of `command`, read as a `T`: `count(*)`. A command that gives
+    // no row is an error.
+    public async Result<T, DbError> queryValueAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable {
+        try await this.connection.queryAsync(command, token)
+        if !try await this.connection.nextAsync(token) {
+            return Error(DbError.Read(DbReadFailure { column = "", code = DecodeError.Missing, message = "the command gave no row" }))
+        }
+        return columnOf<T>(this.connection, 0)
     }
 
     // A reader of the rows of `command`, made without waiting: its first `nextAsync` sends the
@@ -203,6 +276,76 @@ public struct DbReader<from connection> {
         return this.connection.value(column)
     }
 
+    // Whether the value of a column is null.
+    public bool isNull(read this, nint column) {
+        this.mustBeSent()
+        return match this.connection.value(column) {
+            Null => true
+            _ => false
+        }
+    }
+
+    // The place of the column named `name`, written as it is or in another case, or `null` when no
+    // column has it.
+    public nint? ordinal(read this, read string name) {
+        this.mustBeSent()
+        nint count = this.connection.columns()
+        for column in 0..count {
+            if this.connection.name(column) == name {
+                return column
+            }
+        }
+        for column in 0..count {
+            if this.connection.name(column).equalsIgnoreCase(name) {
+                return column
+            }
+        }
+        return null
+    }
+
+    // The value of a column read as a `T`: `long`, `string`, `DateTime`, an enum by the name of its
+    // variant, a `T?` for a null, a type of the program's own. A column of another kind is an error,
+    // never a value turned into another.
+    public Result<T, DbError> get<T>(read this, nint column) where T : IDecodable {
+        this.mustBeSent()
+        return columnOf<T>(this.connection, column)
+    }
+
+    // The text of a column, lent until the next row: read without a copy.
+    public Result<read string, DbError> getText(read this, nint column) from this {
+        this.mustBeSent()
+        match this.connection.value(column) {
+            Text(text) => return Ok(text)
+            _ => {}
+        }
+        return Error(lentFailure(this.connection, column, "a text"))
+    }
+
+    // The bytes of a column, lent until the next row.
+    public Result<read byte[], DbError> getBytes(read this, nint column) from this {
+        this.mustBeSent()
+        match this.connection.value(column) {
+            Bytes(bytes) => return Ok(bytes[..])
+            _ => {}
+        }
+        return Error(lentFailure(this.connection, column, "bytes"))
+    }
+
+    // The row read into a `T`: a struct by the names of its columns, any other type from the first
+    // column.
+    public Result<T, DbError> row<T>(read this) where T : IDecodable {
+        this.mustBeSent()
+        var fields = List<nint>()
+        return rowOf<T>(this.connection, ref fields)
+    }
+
+    // Goes to the next result of a command that gives several: `false` when there is none. The rows
+    // of the result before, read or not, are let go of.
+    public async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token) {
+        this.mustBeSent()
+        return await this.connection.nextResultAsync(token)
+    }
+
     void mustBeSent(read this) {
         if !this.sent {
             panic("the command of a reader is sent by its first nextAsync, and its columns are known from then on")
@@ -222,4 +365,31 @@ public struct Sql {
         }
         return Error(DbError.NoDriver(address.clone()))
     }
+}
+
+// The value of a column read as a `T`.
+Result<T, DbError> columnOf<T>(read IConnection connection, nint column) where T : IDecodable {
+    var fields = List<nint>()
+    var decoder = DbRowReader { connection = connection, at = column, whole = false, state = 0, fields = ref fields, found = null }
+    match T.decode(ref decoder) {
+        Ok(value) => return Ok(value)
+        Error(code) => return Error(DbError.Read(decoder.failure(code)))
+    }
+}
+
+// The row read into a `T`, the field of each column kept in `fields` for the rows after it.
+Result<T, DbError> rowOf<T>(read IConnection connection, ref List<nint> fields) where T : IDecodable {
+    var decoder = DbRowReader { connection = connection, at = 0, whole = true, state = 0, fields = ref fields, found = null }
+    match T.decode(ref decoder) {
+        Ok(value) => return Ok(value)
+        Error(code) => return Error(DbError.Read(decoder.failure(code)))
+    }
+}
+
+// The error of a text or bytes asked for, lent, from a column of another kind.
+DbError lentFailure(read IConnection connection, nint column, read string asked) {
+    var fields = List<nint>()
+    var decoder = DbRowReader { connection = connection, at = column, whole = false, state = 0, fields = ref fields, found = null }
+    var code = decoder.wrong(asked)
+    return DbError.Read(decoder.failure(code))
 }

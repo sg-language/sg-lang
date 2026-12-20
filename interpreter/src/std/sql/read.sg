@@ -1,0 +1,364 @@
+// The values of a row read as the types a program asks for (choice 3876): one column, `get<T>`, or the
+// whole row as a struct whose fields are its columns, `row<T>` and `queryAsync<T>`. It is the model of
+// the fields (`IDecodable`), so a type of the program reads itself from a column as it does from JSON,
+// with nothing written for the database.
+
+// The decoder of a row. It reads the value of one column as its kind is, never turned into another:
+// a whole number is read by a type of a whole number that holds it, and by a `double` or a `float` that
+// holds it exactly; a text by a text, an enum by the name of a variant, a moment by a `DateTime`, a
+// kind of the database's own by the type that asks for it by its name. Whole, it reads the row as a
+// struct: each column given to the field of its name, as the field is written or in snake_case,
+// whatever the case of its letters; a column with no field is passed over, and a field with no column
+// takes its default, is `null` when it is a `T?`, and is an error otherwise. A type that is not a
+// struct reads the first column.
+struct DbRowReader<from source> : IDecoder {
+    read IConnection connection
+    // The column read now.
+    nint at
+    // Whether the row is read as a struct: 0 before it begins, 1 inside it, 2 once it has ended.
+    bool whole
+    int state
+    // The field of each column, found once for a query: `-1` for a column found to have none, and
+    // nothing past the columns found so far.
+    ref List<nint> fields
+    // The first error found, told by `failure()`.
+    DbReadFailure? found
+
+    public bool readable(read this) {
+        return false
+    }
+
+    public Result<ValueKind, DecodeError> nextKind(ref this) {
+        if this.whole && this.state == 0 {
+            return Ok(ValueKind.Map)
+        }
+        return Ok(match this.connection.value(this.at) {
+            Null => ValueKind.Null
+            Integer(_) => ValueKind.Integer
+            Real(_) => ValueKind.Number
+            Text(_) => ValueKind.Text
+            Bytes(_) => ValueKind.Bytes
+            Bool(_) => ValueKind.Bool
+            Time(_) or Other(_) => ValueKind.Special
+        })
+    }
+
+    public Result<bool, DecodeError> readNull(ref this) {
+        return Ok(match this.connection.value(this.at) {
+            Null => true
+            _ => false
+        })
+    }
+
+    public Result<bool, DecodeError> readBool(ref this) {
+        match this.connection.value(this.at) {
+            Bool(value) => return Ok(value)
+            _ => return Error(this.wrong("a bool"))
+        }
+    }
+
+    public Result<sbyte, DecodeError> readSbyte(ref this) {
+        return Ok((sbyte)try this.wholeNumber(-128, 127, "an sbyte"))
+    }
+
+    public Result<byte, DecodeError> readByte(ref this) {
+        return Ok((byte)try this.wholeNumber(0, 255, "a byte"))
+    }
+
+    public Result<short, DecodeError> readShort(ref this) {
+        return Ok((short)try this.wholeNumber(-32768, 32767, "a short"))
+    }
+
+    public Result<ushort, DecodeError> readUshort(ref this) {
+        return Ok((ushort)try this.wholeNumber(0, 65535, "a ushort"))
+    }
+
+    public Result<int, DecodeError> readInt(ref this) {
+        return Ok((int)try this.wholeNumber(-2147483648, 2147483647, "an int"))
+    }
+
+    public Result<uint, DecodeError> readUint(ref this) {
+        return Ok((uint)try this.wholeNumber(0, 4294967295, "a uint"))
+    }
+
+    public Result<long, DecodeError> readLong(ref this) {
+        return this.wholeNumber(long.MinValue, long.MaxValue, "a long")
+    }
+
+    public Result<ulong, DecodeError> readUlong(ref this) {
+        return Ok((ulong)try this.wholeNumber(0, long.MaxValue, "a ulong"))
+    }
+
+    public Result<float, DecodeError> readFloat(ref this) {
+        double value = try this.fraction("a float")
+        if (double)(float)value != value {
+            return Error(this.failed(DecodeError.OutOfRange, $"{value}, which a float does not hold exactly".toString()))
+        }
+        return Ok((float)value)
+    }
+
+    public Result<double, DecodeError> readDouble(ref this) {
+        return this.fraction("a double")
+    }
+
+    public Result<char, DecodeError> readChar(ref this) {
+        match this.connection.value(this.at) {
+            Text(value) => {
+                nint count = 0
+                char first = ' '
+                for c in value.chars() {
+                    if count == 0 {
+                        first = c
+                    }
+                    count += 1
+                }
+                if count == 1 {
+                    return Ok(first)
+                }
+                return Error(this.failed(DecodeError.WrongLength, $"a text of {count} characters, read as a char".toString()))
+            }
+            _ => return Error(this.wrong("a char"))
+        }
+    }
+
+    public Result<string, DecodeError> readString(ref this) {
+        match this.connection.value(this.at) {
+            Text(value) => return Ok(value.clone())
+            _ => return Error(this.wrong("a text"))
+        }
+    }
+
+    public Result<List<byte>, DecodeError> readBytes(ref this) {
+        match this.connection.value(this.at) {
+            Bytes(value) => return Ok(value.clone())
+            _ => return Error(this.wrong("bytes"))
+        }
+    }
+
+    public Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind) {
+        match this.connection.value(this.at) {
+            Time(moment) => {
+                match kind {
+                    DateTime => return Ok(SpecialValue.DateTime(moment))
+                    DateTimeOffset => {
+                        match moment.withOffset(Duration.fromNanoseconds(0)) {
+                            Ok(seen) => return Ok(SpecialValue.DateTimeOffset(seen))
+                            Error(_) => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        return Error(this.wrong($"a {kind}".toString()))
+    }
+
+    public Result<string, DecodeError> readNamed(ref this, read string kind) {
+        match this.connection.value(this.at) {
+            Other(value) => {
+                if value.type == kind {
+                    return Ok(value.text.clone())
+                }
+            }
+            _ => {}
+        }
+        return Error(this.wrong($"a value of the kind {kind}".toString()))
+    }
+
+    public Result<nint, DecodeError> beginList(ref this) {
+        return Error(this.wrong("a list"))
+    }
+
+    public Result<bool, DecodeError> nextItem(ref this) {
+        return Error(this.wrong("a list"))
+    }
+
+    public Result<nint, DecodeError> beginMap(ref this) {
+        return Error(this.wrong("a map"))
+    }
+
+    public Result<bool, DecodeError> nextEntry(ref this) {
+        return Error(this.wrong("a map"))
+    }
+
+    public Result<void, DecodeError> beginStruct(ref this, read TypeNames names) {
+        if this.whole && this.state == 0 {
+            this.state = 1
+            this.at = -1
+            return Ok()
+        }
+        return Error(this.wrong($"a {names.typeName()}".toString()))
+    }
+
+    public Result<nint?, DecodeError> nextField(ref this, read TypeNames names) {
+        if this.state != 1 {
+            return Ok(null)
+        }
+        nint columns = this.connection.columns()
+        while this.at + 1 < columns {
+            this.at += 1
+            if this.at == this.fields.length() {
+                nint hint = this.at == 0 ? 0 : this.fields[this.at - 1] + 1
+                this.fields.add(fieldOf(names, this.connection.name(this.at), hint) ?? -1)
+            }
+            nint field = this.fields[this.at]
+            if field >= 0 {
+                return Ok(field)
+            }
+        }
+        this.state = 2
+        return Ok(null)
+    }
+
+    public Result<nint, DecodeError> readVariant(ref this, read TypeNames names) {
+        match this.connection.value(this.at) {
+            Text(value) => {
+                for index in 0..names.count() {
+                    if value.equalsIgnoreCase(names.name(index, NameCase.AsWritten)) || value.equalsIgnoreCase(names.name(index, NameCase.Snake)) {
+                        return Ok(index)
+                    }
+                }
+                return Error(this.failed(DecodeError.UnknownVariant, $"`{value}`, which is no variant of {names.typeName()}".toString()))
+            }
+            Integer(value) => {
+                for index in 0..names.count() {
+                    if names.number(index) == value {
+                        return Ok(index)
+                    }
+                }
+                return Error(this.failed(DecodeError.UnknownVariant, $"{value}, which is the number of no variant of {names.typeName()}".toString()))
+            }
+            _ => return Error(this.wrong($"a {names.typeName()}".toString()))
+        }
+    }
+
+    public Result<nint, DecodeError> beginVariant(ref this, read TypeNames names) {
+        return Error(this.wrong($"a {names.typeName()}".toString()))
+    }
+
+    public Result<void, DecodeError> skipValue(ref this) {
+        return Ok()
+    }
+
+    public Result<void, DecodeError> reserve(ref this, nint bytes) {
+        return Ok()
+    }
+
+    public DecodeError fail(ref this, DecodeError code) {
+        return this.failed(code, $"{this.connection.value(this.at)}, which its type does not take".toString())
+    }
+
+    public DecodeError missing(ref this, read TypeNames names, nint index) {
+        if this.found is null {
+            var name = names.name(index, NameCase.AsWritten)
+            this.found = DbReadFailure { column = name.clone(), code = DecodeError.Missing, message = $"the field {name} of {names.typeName()} has no column".toString() }
+        }
+        return DecodeError.Missing
+    }
+
+    public DecodeError? check(ref this, read TypeNames names, nint index, read string code, read string message) {
+        if this.found is null {
+            var name = names.name(index, NameCase.AsWritten)
+            this.found = DbReadFailure { column = name.clone(), code = DecodeError.Failed, message = $"the field {name} of {names.typeName()}: {message}".toString() }
+        }
+        return DecodeError.Failed
+    }
+
+    // ---- the errors, each kept with its column
+
+    // What the decoder found first, or what `code` says when it found nothing: a code of a `decode`
+    // written by hand.
+    DbReadFailure failure(read this, DecodeError code) {
+        var found = read this.found
+        if found is not null {
+            return found.clone()
+        }
+        return DbReadFailure { column = this.columnName(), code = code, message = $"the column {this.columnName()}: {code}".toString() }
+    }
+
+    string columnName(read this) {
+        if this.at < 0 || this.at >= this.connection.columns() {
+            return "?"
+        }
+        return this.connection.name(this.at).clone()
+    }
+
+    DecodeError failed(ref this, DecodeError code, read string what) {
+        if this.found is null {
+            var column = this.columnName()
+            this.found = DbReadFailure { column = column.clone(), code = code, message = $"the column {column} holds {what}".toString() }
+        }
+        return code
+    }
+
+    // `Null` for a null, and `WrongKind` for a value of another kind than `asked`.
+    DecodeError wrong(ref this, read string asked) {
+        match this.connection.value(this.at) {
+            Null => return this.failed(DecodeError.Null, $"null, read as {asked}".toString())
+            _ => {}
+        }
+        var held = kindOf(this.connection.value(this.at))
+        return this.failed(DecodeError.WrongKind, $"{held}, read as {asked}".toString())
+    }
+
+    Result<long, DecodeError> wholeNumber(ref this, long least, long most, read string asked) {
+        match this.connection.value(this.at) {
+            Integer(value) => {
+                if value < least || value > most {
+                    return Error(this.failed(DecodeError.OutOfRange, $"{value}, which {asked} does not hold".toString()))
+                }
+                return Ok(value)
+            }
+            _ => return Error(this.wrong(asked))
+        }
+    }
+
+    Result<double, DecodeError> fraction(ref this, read string asked) {
+        match this.connection.value(this.at) {
+            Real(value) => return Ok(value)
+            Integer(value) => {
+                // A whole number is taken where a fraction holds it exactly, up to 2^53.
+                if value >= -9007199254740992 && value <= 9007199254740992 {
+                    return Ok((double)value)
+                }
+                return Error(this.failed(DecodeError.OutOfRange, $"{value}, which {asked} does not hold exactly".toString()))
+            }
+            _ => return Error(this.wrong(asked))
+        }
+    }
+}
+
+// What a value is, said in an error: `a text`, `a value of the kind inet`.
+string kindOf(read DbValue value) {
+    return match value {
+        Null => "null"
+        Integer(_) => "a whole number"
+        Real(_) => "a fraction"
+        Text(_) => "a text"
+        Bytes(_) => "bytes"
+        Bool(_) => "a bool"
+        Time(_) => "a moment"
+        Other(other) => $"a value of the kind {other.type}".toString()
+    }
+}
+
+// The field a column is named for: the field as it is written or in snake_case, whatever the case of
+// the letters, since a database writes a name it was given without quotes in its own case. `hint`,
+// the field after the one found for the column before, is tried first.
+nint? fieldOf(read TypeNames names, read string column, nint hint) {
+    nint count = names.count()
+    if hint >= 0 && hint < count && named(names, hint, column) {
+        return hint
+    }
+    for index in 0..count {
+        if index != hint && named(names, index, column) {
+            return index
+        }
+    }
+    return null
+}
+
+bool named(read TypeNames names, nint index, read string column) {
+    return column.equalsIgnoreCase(names.name(index, NameCase.AsWritten)) || column.equalsIgnoreCase(names.name(index, NameCase.Snake))
+}

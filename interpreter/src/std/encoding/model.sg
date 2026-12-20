@@ -46,6 +46,13 @@ public interface IEncoder {
     // A value of a kind of its own: a format writes the kinds it knows its own way, and one it does
     // not know, in the `_` of its `match`, as its text.
     void writeSpecial(ref this, read SpecialValue value)
+    // A value of a kind a format may know by its name, which no type of `std` is: a kind of a
+    // database, `inet`, written by a type of the package of its driver. A format that does not know
+    // the kind writes its text, as this body does; one that keeps the kinds of its values, the
+    // parameters of a command, keeps its name with it.
+    void writeNamed(ref this, read string kind, read string text) {
+        this.writeString(text)
+    }
 
     // A list of `count` values: a `List`, an array, a `HashSet`, a tuple, the variants a flags enum
     // holds.
@@ -117,6 +124,13 @@ public interface IDecoder {
     // A value of a kind of its own: the value, or `null` when the format keeps the kind as text, which
     // the next call, `readString`, gives, and the type reads.
     Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind)
+    // A value of a kind known by its name, as `writeNamed` writes it: its text. A format that keeps
+    // the kinds of its values, a row of a database, gives it only from a value of that kind and
+    // `WrongKind` from another, so that a text is not read as an `inet`; one that does not, as this
+    // body, gives the text it reads.
+    Result<string, DecodeError> readNamed(ref this, read string kind) {
+        return this.readString()
+    }
 
     // A list: how many items the input says it has, never more than the rest of the input can hold,
     // or 0 when it does not say. Each item comes after `nextItem` gives `true`; `false` reads its end.
