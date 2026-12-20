@@ -1,8 +1,11 @@
 // The links of `std` that limit requests (part 8, slice 4): limits on rate, by partitions, as
-// ASP.NET Core's `UseRateLimiter`. The link is added by a method of `HttpApp`,
-// `app.useRateLimiter(...)`, in its place after the protection against other sites. A request of a
-// route of no policy, with no global one, costs the link a look at its route; one of a policy, a
-// lock of a part of the policy's table, where its partition is found and counted.
+// ASP.NET Core's `UseRateLimiter`, and a time for each request, as its `UseRequestTimeouts`; and
+// what opens a body sent compressed for a route that takes one. Each link is added by a method of
+// `HttpApp`, `app.useRateLimiter(...)` after the protection against other sites, and
+// `app.useRequestTimeouts(...)` after it. A request of a route of no policy, with no global one,
+// costs the link of rate a look at its route; one of a policy, a lock of a part of the policy's
+// table, where its partition is found and counted. A request of no time costs the link of
+// timeouts a look at its route; one of a time, a source of cancelling linked to `ctx.aborted`.
 
 // The limits on rate of an application (proposal 13), as ASP.NET Core's `RateLimiterOptions`:
 //
@@ -627,4 +630,109 @@ struct HttpRateLease : IDisposable {
 struct HttpRateHeld {
     HttpRateLease? first
     HttpRateLease? second
+}
+
+// ---- a time for each request
+
+// The times of the requests of an application (proposal 14), as ASP.NET Core's
+// `RequestTimeoutOptions`:
+//
+//     app.useRequestTimeouts(RequestTimeouts { defaultTimeout = Duration.fromSeconds(10) })
+//     app.routes.post("/reports", report, Route { timeout = Duration.fromSeconds(60) })
+//
+// When the time of a request runs out, its `ctx.aborted` is cancelled, as the client going cancels
+// it, and what the endpoint waits on with it ends with `Cancelled`; an endpoint that gives that
+// error back before its answer has begun is answered 504. One whose answer has begun is cut. A
+// route says its own time in `Route.timeout`, a group's for its routes, `Duration.fromSeconds(0)`
+// for none; an answer of events, which lasts as long as its client stays, lets go of the time of
+// its request as it begins.
+public struct RequestTimeouts {
+    // The time of a request whose route says none; `null` or no time for none, so that only the
+    // routes that say one have one.
+    public Duration? defaultTimeout = null
+}
+
+// The most milliseconds a time of a request is: what a source of cancelling counts.
+const long HttpMostTimeout = 2147483647
+
+// What is wrong with the time `field` says, `null` when nothing is: a time is not negative, nor
+// longer than a source of cancelling counts.
+string? httpTimeoutWrong(read string field, Duration? time) {
+    if time is null {
+        return null
+    }
+    var nanoseconds = time.nanoseconds()
+    if nanoseconds < 0 {
+        return $"`{field}` is {time}: a time is not negative, and no time is `Duration.fromSeconds(0)`".toString()
+    }
+    if (nanoseconds + 999_999) / 1_000_000 > HttpMostTimeout {
+        return $"`{field}` is {time}, longer than the {HttpMostTimeout}ms a time of a request is at most".toString()
+    }
+    return null
+}
+
+// The milliseconds of `time`, a part of one counted as a whole one; 0 for none.
+long httpTimeoutMs(Duration? time) {
+    if time is null {
+        return 0
+    }
+    var nanoseconds = time.nanoseconds()
+    if nanoseconds <= 0 {
+        return 0
+    }
+    long ms = (nanoseconds + 999_999) / 1_000_000
+    return ms > HttpMostTimeout ? HttpMostTimeout : ms
+}
+
+// The link of timeouts (proposal 14), as `RequestTimeouts` says.
+struct HttpTimeoutLink : IMiddleware {
+    // The milliseconds of a request whose route says none, 0 for none.
+    long most
+
+    // The link of `options`; what is wrong with them is added to `mistakes`.
+    HttpTimeoutLink made(RequestTimeouts options, ref List<string> mistakes) {
+        var wrong = httpTimeoutWrong("defaultTimeout", options.defaultTimeout)
+        if wrong is not null {
+            mistakes.add($"`app.useRequestTimeouts()`: {wrong}".toString())
+        }
+        return HttpTimeoutLink { most = httpTimeoutMs(options.defaultTimeout) }
+    }
+
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        long ms = this.most
+        var endpoint = read ctx.endpoint
+        if endpoint is not null && endpoint.route.timeout is not null {
+            ms = httpTimeoutMs(endpoint.route.timeout)
+        }
+        if ms == 0 {
+            return await next.runAsync(ref ctx)
+        }
+        var timer = CancellationSource.linked(ctx.aborted)
+        timer.cancelAfter((int)ms)
+        var given = ctx.aborted.clone()
+        ctx.aborted = timer.token()
+        ctx.response.timer = timer
+        var done = await next.runAsync(ref ctx)
+        ctx.aborted = given
+        var timed = ctx.response.timer.replace(null)
+        if done is Error(e) && timed is not null && timed.isCancelled() && !ctx.aborted.isCancelled() && !ctx.response.hasStarted() && httpErrorCancelled(e) {
+            return Error(HttpError.problem(504, httpReason(504), "The request was not served within the time its route takes."))
+        }
+        return done
+    }
+}
+
+// Whether `error` is a wait that a token ended: what a request's time running out gives.
+bool httpErrorCancelled(read HttpError error) {
+    match read error {
+        Cancelled(_) => return true
+        Io(e) => return e is Cancelled(_)
+        Json(e) => {
+            match read e.kind {
+                Read(cause) => return cause is Cancelled(_)
+                _ => return false
+            }
+        }
+        _ => return false
+    }
 }

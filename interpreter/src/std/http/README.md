@@ -66,7 +66,13 @@ The types are seen from every file of a program, with no `require` line and no `
   them with `rateLimiting = false`); each policy, `HttpRateRule`, keeps its partitions in 64 parts of a table,
   `HttpRateTable`, each `shared locked`, its slots in the order of their use so that a full part lets go of the
   one used least lately; a request of a concurrency holds an `HttpRateLease`, which lets its permit go as it is
-  disposed, also when a panic unwinds it.
+  disposed, also when a panic unwinds it. And the link of timeouts (part 8, proposal 14), which
+  `app.useRequestTimeouts(...)` adds after it: `RequestTimeouts`; `HttpTimeoutLink` gives what runs after it the
+  token of a source linked to `ctx.aborted` that cancels itself at the route's time (`Route.timeout`) or the
+  default, keeps the source in the answer's `timer` for an answer of events to let go of, gives the request its
+  own token back, and answers 504 an error of a cancel (`HttpError.Cancelled`) before the answer has begun. The
+  bodies sent compressed (proposal 15, choice 3829) are read in `server.sg`: `takeCompressed` marks the request
+  when its route says `compressedBodies`, and `HttpOpening` opens what `readPartAsync` reads.
 - `routing.sg`: the routes of `HttpApp` (choices 3726 to 3729): `Routes<S>`, `app.routes`, each a method, a template
   and what answers it, an `IHttpRouted` of `endpoints.sg`, made into a tree of segments as `add` adds them, with the ties and the templates that do not
   read kept for `runAsync` to name; a request's route found once, where the links of `useBeforeRouting` end, and

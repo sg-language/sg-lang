@@ -191,7 +191,10 @@ The last large work before the preview comes after them ([choices 3581 to
    CORS by policies a route names, and the protection against requests from other sites, which trusts the origins
    a route's policy takes and which `useDefaults` adds. The limits on rate, the first of its fourth
    ([3827 to 3829](../../decisions/2026-12-20.md#limits-on-rate)): policies of ASP.NET Core's four kinds, by the
-   client, its `/64` for v6, by a key of the program or all in one, a global one before the route's.
+   client, its `/64` for v6, by a key of the program or all in one, a global one before the route's. The rest of
+   the fourth ([timeouts and bodies sent compressed](../../decisions/2026-12-20.md#timeouts-and-bodies-sent-compressed)):
+   a time for each request, past which its token is cancelled and it is answered 504, and bodies in gzip or
+   deflate a route takes, opened as they are read and held to the limit of the body.
 
 Then each module of the library is measured ([choice
 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), the server's memory of a connection,

@@ -971,6 +971,18 @@ public struct Route {
     // ASP.NET Core's `DisableRateLimiting`: a probe of health under a global limit; `null` for its
     // group's, counted. A route does not both name a policy and say it.
     public bool? rateLimiting = null
+    // The time of a request of the route (part 8, proposal 14), as ASP.NET Core's
+    // `WithRequestTimeout`, kept by `app.useRequestTimeouts(...)`, which a route that says one
+    // needs: when it runs out, `ctx.aborted` is cancelled. `Duration.fromSeconds(0)` for none, over
+    // the default of the link; `null` for its group's, or the default.
+    public Duration? timeout = null
+    // `true` for a route whose requests may send their bodies compressed (part 8, proposal 15,
+    // choice 3829), as ASP.NET Core's `UseRequestDecompression` takes them: a body of
+    // `content-encoding: gzip` or `deflate` is given opened by every read of it, and what it opens
+    // to is held to the limit of the body, as what comes is. A body of another coding, or of
+    // several, is given as it came; the headers stay as the client wrote them. `null` for its
+    // group's, as it came.
+    public bool? compressedBodies = null
 }
 
 // The endpoint the routes found for a request (proposal 13, choice 3769), in `ctx.endpoint` from
@@ -1108,6 +1120,10 @@ public struct HttpServerRequest {
     // Whether the policy of CORS of the request's route takes its origin (part 8, proposal 9), which
     // the protection against other sites takes too (choice 3824).
     bool corsTaken = false
+    // The coding of a body sent compressed that the request's route takes (part 8, proposal 15),
+    // `Plain` for a body given as it came; what opens it, once it is first read.
+    HttpPacking coding = HttpPacking.Plain
+    HttpOpening? opening = null
 
     // The method: `Get`, `Post`, or `Other` with the token as written (choice 3408).
     public HttpMethod method(read this) {
@@ -1490,7 +1506,100 @@ public struct HttpServerRequest {
         }
     }
 
+    // Reads bytes of the body into `buffer`, opened when it came compressed and its route takes it.
     async Result<nint, IoError> readPartAsync(ref this, ref byte[] buffer, read CancellationToken token) {
+        if this.coding == HttpPacking.Plain {
+            return await this.readRawAsync(ref buffer, token)
+        }
+        if buffer.length() == 0 {
+            return Ok(0)
+        }
+        if this.opening is null {
+            this.opening = HttpOpening.made(this.coding, this.reading.bodyMost)
+        }
+        while true {
+            Result<nint, CompressError> given = Ok(0)
+            var packed = List<byte>()
+            var opening = ref this.opening
+            if opening is not null {
+                given = opening.opened(ref buffer)
+                if given is Ok(-1) {
+                    packed = opening.packed.replace(List<byte>())
+                }
+            }
+            match given {
+                Ok(n) => {
+                    if n >= 0 {
+                        return Ok(n)
+                    }
+                }
+                Error(cause) => return Error(await this.refuseOpenedAsync(cause, token))
+            }
+            // The block goes back before an error is given: a read the caller's token ended leaves
+            // the body as it was, to be read again.
+            var got = await this.readRawAsync(ref packed[..], token)
+            var feeding = ref this.opening
+            if feeding is not null {
+                feeding.packed = packed
+                if got is Ok(n) {
+                    feeding.fed(n)
+                }
+            }
+            if got is Error(_) {
+                return got
+            }
+        }
+    }
+
+    // Refuses a body sent compressed that does not open, 400, or that opens past the limit of the
+    // body, 413 (proposal 15), as one that breaks HTTP or comes past it is: answered when no answer
+    // has begun, the connection closed and `ctx.aborted` cancelled.
+    async IoError refuseOpenedAsync(ref this, CompressError cause, read CancellationToken token) {
+        int status = cause is TooLarge ? 413 : 400
+        ref this.cell as c {
+            if c.writing.answer == HttpAnswerState.NotBegun && c.writing.open {
+                _ = await this.reading.refuseAsync(ref c.stream, ref c.writing, status, token)
+            }
+            c.writing.open = false
+            c.cancel(true)
+        }
+        return status == 413 ? IoError.TooLong : IoError.InvalidData
+    }
+
+    // Takes a body sent compressed, for a route that says `compressedBodies` (proposal 15): one of
+    // `content-encoding: gzip` or `deflate`, alone and in one header, is given opened.
+    void takeCompressed(ref this) {
+        if !this.reading.hasBody() {
+            return
+        }
+        var coding = HttpPacking.Plain
+        nint codings = 0
+        for i in 0..this.reading.headerCount() {
+            if httpSameName(this.reading.headerName(i).asBytes(), "content-encoding".asBytes()) {
+                codings += 1
+                var value = this.reading.headerValue(i)
+                nint start = 0
+                nint end = value.length()
+                while start < end && (value[start] == ' ' || value[start] == '\t') {
+                    start += 1
+                }
+                while end > start && (value[end - 1] == ' ' || value[end - 1] == '\t') {
+                    end -= 1
+                }
+                if httpSameName(value[start..end], "gzip".asBytes()) || httpSameName(value[start..end], "x-gzip".asBytes()) {
+                    coding = HttpPacking.Gzip
+                } else if httpSameName(value[start..end], "deflate".asBytes()) {
+                    coding = HttpPacking.Deflate
+                }
+            }
+        }
+        if codings == 1 {
+            this.coding = coding
+        }
+    }
+
+    // Reads bytes of the body as they came.
+    async Result<nint, IoError> readRawAsync(ref this, ref byte[] buffer, read CancellationToken token) {
         ref this.cell as c {
             if c.gone() {
                 return Error(IoError.Cancelled(Cancelled {}))
@@ -1518,6 +1627,8 @@ public struct HttpServerRequest {
         this.forwardedScheme = 0
         this.based = null
         this.corsTaken = false
+        this.coding = HttpPacking.Plain
+        this.opening = null
         this.routed = HttpNotRouted
         this.routeBytes.clear()
         this.routeMarks.clear()
@@ -1575,6 +1686,93 @@ public struct HttpServerRequest {
     }
 }
 
+// ---- bodies sent compressed
+
+// The compressed bytes of a body read at once.
+const nint HttpOpenedPiece = 16384
+
+// What opens a body sent compressed (proposal 15, choice 3829), for a route that says
+// `Route { compressedBodies = true }`: gzip, or deflate in zlib's format as RFC 9110 names it, or
+// bare as some clients send it, which its first bytes tell apart, as the client of `std` tells
+// them apart in an answer. What it opens is held to the limit of the body, as what comes is, so
+// that a body of a megabyte that opens to a gigabyte stops at the limit.
+struct HttpOpening {
+    // What opens it; `null` for deflate until its first bytes say whether it is in zlib's format,
+    // which `sniffing` waits for in `early`.
+    Decompression? opening
+    bool sniffing
+    List<byte> early
+    // The most bytes it opens to, `long.MaxValue` for no limit.
+    long most
+    // Whether a byte of it came, and whether its end came with none: a body that came empty opens
+    // to none.
+    bool came
+    bool empty
+    // The compressed bytes of one read of the body.
+    List<byte> packed
+
+    // What opens a body of `coding`, to `most` bytes at most, -1 for no limit.
+    HttpOpening made(HttpPacking coding, long most) {
+        long limit = most < 0 ? long.MaxValue : most
+        var made = HttpOpening { opening = null, sniffing = coding == HttpPacking.Deflate, early = List<byte>(), most = limit, came = false, empty = false, packed = List<byte>.repeat(0, HttpOpenedPiece) }
+        if coding == HttpPacking.Gzip {
+            made.opening = Gzip.decompression(limit)
+        }
+        return made
+    }
+
+    // What is opened into `buffer`: how many bytes, 0 at the end of the body, -1 when more of it
+    // must be read first; what did not open is the error of the decompressor, `TooLarge` past the
+    // limit.
+    Result<nint, CompressError> opened(ref this, ref byte[] buffer) {
+        if this.empty {
+            return Ok(0)
+        }
+        var opening = ref this.opening
+        if opening is null {
+            return Ok(-1)
+        }
+        var n = try opening.readSome(ref buffer)
+        if n > 0 || opening.isDone() {
+            return Ok(n)
+        }
+        return Ok(-1)
+    }
+
+    // The first `n` bytes of `packed` came, 0 at the end of the body.
+    void fed(ref this, nint n) {
+        if n > 0 {
+            this.came = true
+        } else if !this.came {
+            this.empty = true
+            return
+        }
+        if this.sniffing {
+            this.early.addAll(this.packed[..n])
+            if n > 0 && this.early.length() < 2 {
+                return
+            }
+            var early = read this.early
+            var zlib = early.length() >= 2 && (early[0] & 0x0F) == 8 && ((int)early[0] * 256 + early[1]) % 31 == 0
+            var opening = zlib ? Zlib.decompression(this.most) : Deflate.decompression(this.most)
+            opening.give(early)
+            this.opening = opening
+            this.sniffing = false
+            if n > 0 {
+                return
+            }
+        }
+        var opening = ref this.opening
+        if opening is not null {
+            if n == 0 {
+                opening.end()
+            } else {
+                opening.give(this.packed[..n])
+            }
+        }
+    }
+}
+
 // What routing found of a request, when it is no route (choices 3726 and 3728): not looked for,
 // or nothing found; a path with a segment `.` or `..`; a path with routes of other methods only;
 // `OPTIONS` to a path with routes; a path whose slash at the end, added or taken away, finds one;
@@ -1615,6 +1813,9 @@ public struct HttpServerResponse {
     // The status `redirect` or `redirectAway` asked for, which the answer of no body is sent with
     // when the application returns without one begun; 0 for none.
     int redirected
+    // The source of the request's `ctx.aborted` while the link of timeouts keeps its time (part 8,
+    // proposal 14), which an answer of events lets go of.
+    CancellationSource? timer = null
 
     // Answers with a body of known length; `contentType` empty writes no `content-type`. An answer
     // with filters is begun with the length, written in one part and ended, so that a filter may
@@ -1807,6 +2008,12 @@ public struct HttpServerResponse {
             }
             c.offered = HttpPacking.Plain
             c.allowable = HttpPacking.Plain
+        }
+        // A stream of events lasts as long as its client stays: the time of its request is let go
+        // of (part 8, proposal 14).
+        var timer = read this.timer
+        if timer is not null {
+            timer.cancelAfter(HttpFarOff)
         }
         _ = this.headers.set("cache-control", "no-cache,no-store")
         return HttpEvents { response = ref this }

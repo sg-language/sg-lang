@@ -215,6 +215,7 @@ It prints, with the log's line on the standard error:
 | `void useCors(ref this, Cors options)` | Adds the link of [CORS](#requests-from-other-origins), after the networks, as ASP.NET Core's `UseCors` |
 | `void useCrossOriginProtection(ref this, CrossOriginProtection options = CrossOriginProtection {})` | Adds the [protection against requests from other sites](#requests-from-other-origins), after CORS, as Go's `CrossOriginProtection` |
 | `void useRateLimiter(ref this, RateLimiter options)` | Adds the link of [limits on rate](#limits-on-rate), after the protection, as ASP.NET Core's `UseRateLimiter` |
+| `void useRequestTimeouts(ref this, RequestTimeouts options)` | Adds the link of [timeouts](#the-time-of-a-request), after the limits on rate, as ASP.NET Core's `UseRequestTimeouts` |
 | `void shapeProblems(ref this, IProblemShaper* shaper)` | Adds a [shaper](#iproblemshaper) run on every problem the application writes, after those added before it |
 | `void fallback(ref this, IEndpoint* endpoint)` | The endpoint of a request that no [route](#routes) takes, as ASP.NET Core's `MapFallback`: a page that a script in the browser routes itself; with none, such a request is answered 404 |
 | `async Result<void, IoError> handleAsync(read this, ref HttpContext ctx)` | Runs the links and the endpoint, and answers the error one of them gives back, as [`HttpError`](#httperror) says |
@@ -1435,6 +1436,8 @@ What a route says of itself, given after its endpoint or a group's state; `Route
 | `bool? crossOriginProtection = null` | `false` for a route the [protection against requests from other sites](#requests-from-other-origins) lets through, one that takes forms from other sites; `null` for its group's, protected |
 | `string? rateLimit = null` | The name of the route's [policy of limits on rate](#limits-on-rate), one of those `app.useRateLimiter(...)` is given, which counts its requests after the global one; `null` for its group's, or none. A name the link does not have, and any with no link, end the run before it serves |
 | `bool? rateLimiting = null` | `false` for a route no [policy of limits on rate](#limits-on-rate) counts, the global one too, as ASP.NET Core's `DisableRateLimiting`; `null` for its group's, counted. A route that also names a policy ends the run before it serves |
+| `Duration? timeout = null` | The [time of a request](#the-time-of-a-request) of the route, as ASP.NET Core's `WithRequestTimeout`, kept by `app.useRequestTimeouts(...)`, which a route that says one needs; `Duration.fromSeconds(0)` for none, over the default; `null` for its group's, or the default. A negative one ends the run before it serves |
+| `bool? compressedBodies = null` | `true` for a route whose requests may send their [bodies compressed](#bodies-sent-compressed), in gzip or deflate, given opened by every read; `null` for its group's, as they came |
 
 ## `Endpoint`
 
@@ -1687,7 +1690,8 @@ async Result<Written, HttpError> prices(NoArgs args, read Shop shop, ref HttpCon
 Nothing is sent while there is no event, as in .NET: a client that a proxy cut off for being quiet connects again,
 as a browser's `EventSource` does by itself. A client that has gone makes the next event an error of the
 connection, and the stream ends there; an endpoint that waits on `ctx.stopping` ends as the server stops, its
-last chunk sent. `events()` once the answer has begun is a panic.
+last chunk sent. A stream of events lets go of the [time of its request](#the-time-of-a-request) as it begins.
+`events()` once the answer has begun is a panic.
 
 ## `HttpEvents`
 
@@ -1879,7 +1883,7 @@ runs where `start` adds it, and one that does one of these things takes its plac
 | 8 | Authorization | `UseAuthorization` |
 | 9 | Sessions | `UseSession` |
 | 10 | `useRateLimiter` | `UseRateLimiter` |
-| 11 | Timeouts | `UseRequestTimeouts` |
+| 11 | `useRequestTimeouts` | `UseRequestTimeouts` |
 | 12 | Caching | `UseOutputCache` |
 | 13 | Compression | `UseResponseCompression` |
 | 14 | The program's own links | Anywhere |
@@ -2151,6 +2155,56 @@ reports at once, whoever asks. A policy of a kind given a field it does not read
 missing one it needs, a `global` no policy is named, and a route that names a policy the link does not have end
 the run before it serves.
 
+### The time of a request
+
+`app.useRequestTimeouts(...)` gives each request a time, as ASP.NET Core's `UseRequestTimeouts`: its
+[route's](#route) `timeout`, a [group's](#groups-of-routes) for its routes, or the `defaultTimeout` of
+[`RequestTimeouts`](#requesttimeouts). When it runs out, `ctx.aborted` is cancelled, as the client going cancels
+it: what the endpoint waits on with it ends with `Cancelled`, a delay, a read of the body, a file, a channel, a
+call of the [client](#httpclient). An endpoint that gives that error back before its answer has begun is answered
+504, as a [problem](#httperror); one whose answer has begun is cut. The time does not stop an endpoint where it
+stands: one that waits on no token runs until it ends, and is answered as it says, as is one that turns the cancel
+into an error of its own.
+
+```sg nocheck
+struct Shop {}
+
+async Result<TextAnswer, HttpError> report(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    // Past the route's minute, the delay ends with `Cancelled`, and the request is answered 504.
+    try await Task.delay(5000, ctx.aborted)
+    return Ok(TextAnswer { text = "the report\n" })
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.useRequestTimeouts(RequestTimeouts { defaultTimeout = Duration.fromSeconds(10) })
+    app.routes.get("/reports", report, Route { timeout = Duration.fromSeconds(60) })
+    app.routes.get("/export", report, Route { timeout = Duration.fromSeconds(0) })
+    app.listen("127.0.0.1:8080")
+    return Ok(app)
+}
+```
+
+A route of `Duration.fromSeconds(0)` has no time; with no default, only the routes that say one have one. An
+answer of [events](#a-stream-of-events), which lasts as long as its client stays, lets go of the time of its
+request as it begins. A time that is negative, and a route that says a time with no link, end the run before it
+serves.
+
+### Bodies sent compressed
+
+A route that says `Route { compressedBodies = true }`, or whose group does, takes a body of `content-encoding:
+gzip` (`x-gzip` too) or `deflate`, in zlib's format or bare, as ASP.NET Core's `UseRequestDecompression` takes
+one: every read of the body, as a [stream](#httpbodyreader), JSON, a [form or parts](#forms-and-files), gives it
+opened, over HTTP/1.1 and HTTP/2. What it opens to is held to the limit of the body, the route's `maxBodyBytes`
+or the server's, as what comes is: a body of a hundred bytes that opens to a gigabyte stops at the limit, answered
+413 when no answer has begun. A body that does not open, or ends cut, is answered 400; each closes the
+connection. A body of another coding, of several, or to a route that does not take them, is given as it came.
+The headers stay as the client wrote them: `content-length` is the length of what came.
+
+```sg nocheck
+app.routes.post("/events", ingest, Route { compressedBodies = true, maxBodyBytes = 10000000 })
+```
+
 ### The log of requests
 
 `app.useHttpLogging()` writes a line in the [log](./log.md) for each request once it is answered: the method, the
@@ -2421,6 +2475,14 @@ partition, for a policy of `RatePartition.Key`, as the function of ASP.NET Core'
 a login names, so that its tries are counted for the account and not only for each address; the tenant of a
 route. `null` for a request the policy does not count. It is shared by every connection's task, so it is lent
 `read`, and is called once the route is found, before the endpoint reads the body.
+
+## `RequestTimeouts`
+
+The options of [`app.useRequestTimeouts(...)`](#the-time-of-a-request), as ASP.NET Core's `RequestTimeoutOptions`.
+
+| Field | What it is |
+|---|---|
+| `Duration? defaultTimeout = null` | The time of a request whose route says none; `null` or `Duration.fromSeconds(0)` for none, so that only the routes that say a time have one. A negative one, or one past 2,147,483,647 milliseconds, ends the run before it serves |
 
 ## `IMiddleware`
 
@@ -3004,9 +3066,10 @@ is `atomic` or `locked`; it reaches the state of the program through a `share` o
 
 ## `HttpError`
 
-`public open union HttpError { Problem(Problem problem), Json(JsonError error), Io(IoError error), Header(HttpHeaderError error), Values(List<HttpValueError> errors), Form(List<HttpValueError> errors) }`:
-the error of an endpoint or a link. `try` turns a `JsonError`, an `IoError` and an
-[`HttpHeaderError`](#httpheadererror) into it, so an endpoint writes `try ctx.response.headers.set(name, value)`.
+`public open union HttpError { Problem(Problem problem), Json(JsonError error), Io(IoError error), Header(HttpHeaderError error), Values(List<HttpValueError> errors), Form(List<HttpValueError> errors), Cancelled(Cancelled cause) }`:
+the error of an endpoint or a link. `try` turns a `JsonError`, an `IoError`, an
+[`HttpHeaderError`](#httpheadererror) and a `Cancelled` into it, so an endpoint writes `try ctx.response.headers.set(name, value)`
+and `try await Task.delay(ms, ctx.aborted)`.
 It is `open`: a `match` on it ends with `_`.
 
 The application answers it, when no answer has begun, as a problem of RFC 9457: `application/problem+json`, or
@@ -3024,6 +3087,7 @@ one line of text, its `title` and its `detail`, to a client whose `Accept` takes
 | A `Header` of a redirect that was not taken, `InvalidRedirect` | 400: where a redirect leads is most often what a client asked for (`?next=`) |
 | An `Io`, a `Json` of writing, a `Header` of a header or a cookie that was not taken, or any other | 500, its error written in the log with the trace; in the environment `development` its `detail` is the text of the error. Where the error was given back is not said: a `Result` does not carry it |
 | An `Io` of a client that has gone, or of a connection a limit closed | Nothing: the server counts it |
+| A `Cancelled`, or an `Io` or a `Json` of reading that is `Cancelled`, once the [time of the request](#the-time-of-a-request) ran out | 504; another `Cancelled` is a 500, or nothing when the client has gone |
 
 ```json
 {
@@ -3442,7 +3506,7 @@ and writes the answer at once; a program does not make one, the server gives it.
 | `HttpServerResponse response` | The answer |
 | `HttpConnectionInfo connection` | The connection the request came on |
 | `HttpServerCounters server` | What the server counts, as [`HttpServer`](#httpserver) gives it: an application answers its own `/stats` with it |
-| `CancellationToken aborted` | Cancelled when the request is not to be served any longer: its client went, a limit closed the connection, or the server stopped and its time ran out |
+| `CancellationToken aborted` | Cancelled when the request is not to be served any longer: its client went, a limit closed the connection, the server stopped and its time ran out, or the [time of the request](#the-time-of-a-request) ran out |
 | `CancellationToken stopping` | Cancelled when the server begins to stop: an answer that goes on for as long as its client stays ends then |
 | `TraceId traceId` | The [trace](#traceid) of the request: the client's `traceparent` when it is in the form of version `00`, else a new one |
 | `shared Endpoint? endpoint` | The [endpoint](#what-a-route-says-of-itself) the routes of `HttpApp` found for the request, and what its route says of itself; `null` before they look, and for a request no route takes |
@@ -3575,7 +3639,9 @@ async Result<void, IoError> main() {
 
 A body past its limit gives `IoError.TooLong` and is answered 413 when no answer has begun; chunks that break HTTP
 give `InvalidData` and 400; a body slower than its rate gives `Cancelled` and is answered 408 when no answer has begun, as Kestrel answers it; and a client that closed before its end
-`ConnectionReset`. Each closes the connection and cancels `ctx.aborted`, and the answer then writes nothing. The
+`ConnectionReset`. Each closes the connection and cancels `ctx.aborted`, and the answer then writes nothing. A
+body in gzip or deflate is given opened to a route of `HttpApp` that [takes it](#bodies-sent-compressed), what it
+opens to held to the same limit; one that does not open gives `InvalidData` and 400. The
 first read sends `100 Continue` when the client waits for it and no answer has begun; a body whose `content-length`
 is past the limit is answered 413 instead, before the client sends it, as Kestrel answers it. What a request did not read
 of its body is read and let go of before the next request on the connection, held to the rate; a body with no limit

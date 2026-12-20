@@ -705,8 +705,9 @@ struct HttpRouteTable {
 
     // Finds the route of the request, as the pipeline reaches the links of `use`: what `answerAsync`
     // does with it is kept in the request, its endpoint in `ctx.endpoint` (choice 3769), and the
-    // limit of a body its route gives is set (choice 3770). With no routes, nothing. A route of a
-    // host or a listener other than the request's is not looked at (choice 3765).
+    // limit of a body its route gives is set (choice 3770), and a body sent compressed is taken
+    // when the route takes one (choice 3829). With no routes, nothing. A route of a host or a
+    // listener other than the request's is not looked at (choice 3765).
     void route(read this, ref HttpContext ctx, read RouterOptions options) {
         this.look(ref ctx, options)
         var endpoint = read ctx.endpoint
@@ -714,6 +715,10 @@ struct HttpRouteTable {
             var most = endpoint.route.maxBodyBytes
             if most is not null {
                 ctx.request.setMaxBodyBytes(most)
+            }
+            var compressed = endpoint.route.compressedBodies
+            if compressed is not null && compressed {
+                ctx.request.takeCompressed()
             }
         }
     }
@@ -795,6 +800,22 @@ struct HttpRouteTable {
     }
 
     // Whether a route or a group names networks (choice 3801), which the link of networks reads.
+    // Whether a route or a group says a time (part 8, proposal 14), which the link of timeouts
+    // keeps.
+    bool saysTimeout(read this) {
+        for group in read this.groups {
+            if group.route.timeout is not null {
+                return true
+            }
+        }
+        for route in read this.list {
+            if route.endpoint.route.timeout is not null {
+                return true
+            }
+        }
+        return false
+    }
+
     bool namesNetworks(read this) {
         for group in read this.groups {
             if group.route.allowNetworks is not null || group.route.denyNetworks is not null {
@@ -2343,6 +2364,8 @@ Route httpRouteOver(read Route own, read Route? under) {
         made.rateLimit = rate.clone()
     }
     made.rateLimiting = own.rateLimiting
+    made.timeout = own.timeout
+    made.compressedBodies = own.compressedBodies
     if under is not null {
         if made.maxBodyBytes is null {
             made.maxBodyBytes = under.maxBodyBytes
@@ -2372,6 +2395,12 @@ Route httpRouteOver(read Route own, read Route? under) {
         }
         if made.rateLimiting is null {
             made.rateLimiting = under.rateLimiting
+        }
+        if made.timeout is null {
+            made.timeout = under.timeout
+        }
+        if made.compressedBodies is null {
+            made.compressedBodies = under.compressedBodies
         }
     }
     return made
@@ -2463,6 +2492,10 @@ string? httpRouteWrong(read Route route) {
         if limited is not null && !limited {
             return $"`rateLimit` names the policy `{rate}` and `rateLimiting` is `false`, which says no policy counts the route: one of them is meant".toString()
         }
+    }
+    var timeout = httpTimeoutWrong("timeout", route.timeout)
+    if timeout is not null {
+        return timeout
     }
     var allow = httpRouteNetworksWrong("allowNetworks", route.allowNetworks)
     if allow is not null {

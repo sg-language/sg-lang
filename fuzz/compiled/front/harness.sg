@@ -18,7 +18,9 @@
 // request that changes something from another origin passes the protection unless its origin is
 // trusted or its route lets it through; with limits on rate (choices 3827 and 3828), no client, as
 // the harness puts it in a partition apart from the link, reaches an endpoint more often than its
-// policy lets it. The first two bytes choose how; the first:
+// policy lets it; with a route that takes bodies sent compressed (choice 3829), what its endpoint
+// reads of a body is never past the route's limit, whatever came. The first two bytes choose how;
+// the first:
 //   bit 0      the link of hosts
 //   bits 1-2   the most a read of the stream gives: all there is room for, 1, 7 or 64 bytes
 //   bit 3      HTTP/1.1 alone, or HTTP/2 beside it, told apart by the first bytes after the header
@@ -34,7 +36,9 @@
 //   bit 4      the links of CORS, its policy the default and named by `POST /orders`, and of
 //              protection, which `DELETE /open` gets out of
 //   bit 5      the link of limits on rate, a global policy of 2 requests an hour for each client
-//   bits 6-7   nothing: `serveConnectionAsync` takes none of the steps of the start of
+//   bit 6      the route `POST /packed`, which takes bodies sent compressed, of 1000 bytes at most,
+//              and whose endpoint reads its body as a stream, 100 bytes at a time
+//   bit 7      nothing: `serveConnectionAsync` takes none of the steps of the start of
 //              `HttpApp.runAsync`, which add the links of `useDefaults` and open the folders of
 //              `files`; they come with the library of tests (choice 3822)
 
@@ -127,6 +131,8 @@ struct Look : IEndpoint, IClonable {
     // The route says `crossOriginProtection = false`.
     bool open
     bool limited
+    // The route takes bodies sent compressed: its endpoint reads the body.
+    bool reads
     // The requests of each client that reached an endpoint, by the partition of the harness.
     shared locked Reached reached
 
@@ -195,10 +201,33 @@ struct Look : IEndpoint, IClonable {
                 }
             }
         }
+        if this.reads {
+            var body = ctx.request.bodyReader()
+            var buffer = byte[100](0)
+            long count = 0
+            while true {
+                match await body.readBytesAsync(ref buffer[..]) {
+                    Ok(n) => {
+                        if n == 0 {
+                            break
+                        }
+                        count += n
+                        if count > PackedMost {
+                            panic($"{count} bytes of a body were read, past the route's limit of {PackedMost}")
+                        }
+                    }
+                    // Refused by the server, which answered and closed the connection.
+                    Error(_) => return Ok()
+                }
+            }
+        }
         try await ctx.response.respondAsync(200, "text/plain", "seen".asBytes())
         return Ok()
     }
 }
+
+// The most bytes of a body of the route that takes bodies sent compressed.
+const long PackedMost = 1000
 
 // The requests of a policy of limits on rate in its window.
 const int Permits = 2
@@ -444,6 +473,7 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
     var logged = (after & 8) != 0
     var crossing = (after & 16) != 0
     var limited = (after & 32) != 0
+    var packed = (after & 64) != 0
     if logged {
         _ = await Log.toFileAsync("/dev/null")
     }
@@ -474,12 +504,17 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
             global = "each"
         })
     }
-    var look = Look { hosts = hosts, secured = secured, redirects = redirects, networks = networks, crossing = crossing, open = false, limited = limited, reached = new shared locked Reached { each = HashMap<string, int>() } }
+    var look = Look { hosts = hosts, secured = secured, redirects = redirects, networks = networks, crossing = crossing, open = false, limited = limited, reads = false, reached = new shared locked Reached { each = HashMap<string, int>() } }
     app.fallback(new look.clone())
     if logged {
         app.routes.add("GET", "/items/{id}", new look.clone())
         app.routes.add("GET", "/files/{*path}", new look.clone())
         app.routes.health("/health")
+    }
+    if packed {
+        var reading = look.clone()
+        reading.reads = true
+        app.routes.add("POST", "/packed", new reading, Route { compressedBodies = true, maxBodyBytes = PackedMost })
     }
     if crossing {
         app.routes.add("POST", "/orders", new look.clone(), Route { cors = "app" })
