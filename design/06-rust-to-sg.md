@@ -821,6 +821,16 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `slice.shuffle(&mut rng)`, `slice.choose(&mut rng)` | none yet | designed | Waits for a built-in method; Fisher-Yates is four lines, and a function of your own writes it once for any type: `void shuffle<T>(ref List<T> items, ref Random r)` |
 | `rand_distr::Normal` | none yet | designed | |
 
+## UUIDs
+
+| Rust | SG | Status | Note |
+|---|---|---|---|
+| `uuid::Uuid::now_v7()`, `Uuid::new_v4()` | `Uuid.newV7()`, `Uuid.newV4()` | built | In the language, not a crate (3904, 3905): the 12 bits after the milliseconds of a version 7 hold the fraction of the millisecond, as PostgreSQL 18's `uuidv7()`, where the crate's `now_v7` keeps a counter shared by the process; no `Uuid::new()` of a default version |
+| `Uuid::parse_str(s)`, `id.to_string()`, `id.hyphenated()` | `Uuid.parse(s)` (a `Result<Uuid, UuidError>`), `$"{id}"` | built | RFC 9562's text alone, in either case; the crate also reads braces, `urn:uuid:` and 32 digits without hyphens. Written in small letters |
+| `id.as_bytes()`, `Uuid::from_bytes(b)`, `id.get_version_num()` | `id.bytes()`, `Uuid.fromBytes(b)`, `id.version()` | built | 16 bytes in the order of the text |
+| `Uuid::nil()`, `Uuid::max()`, `Uuid::new_v5(&ns, name)`, `Builder` | none | not in SG | `Uuid?` says there is none; versions 1, 3, 5, 6 and 8 are read, not made |
+| `#[derive(Serialize)]` with the feature `serde`, `sqlx` with the feature `uuid` | a struct that names `IEncodable`, `get<Uuid>(i)` | built | A kind of the model of its own (3911): JSON a string, a database `DbValue.Uuid`, where serde sees it as a text or as bytes. sqlx keeps it in SQLite as 16 bytes, which a row reads; the SQLite of the examples writes its text |
+
 ## Hex and Base64
 
 | Rust | SG | Status | Note |

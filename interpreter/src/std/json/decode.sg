@@ -604,9 +604,21 @@ struct JsonDecoder<from source> : IDecoder {
     }
 
     // A decimal is a number, read from its digits exactly and never through a `double` (choice
-    // 3899): one a `decimal` does not hold is `OutOfRange`, never rounded. JSON has no other kind of
-    // its own: a moment is its text, which the next call reads.
+    // 3899): one a `decimal` does not hold is `OutOfRange`, never rounded. A UUID is a string of
+    // RFC 9562's text, read here so that one that is not says it must be a UUID (choice 3911).
+    // JSON has no other kind of its own: a moment is its text, which the next call reads.
     public Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind) {
+        if kind == SpecialKind.Uuid {
+            var given = this.take()
+            if given != JsonFound.String {
+                return Error(this.other(given, JsonWantUuid))
+            }
+            string text = try this.owned()
+            match Uuid.parse(text) {
+                Ok(id) => return Ok(SpecialValue.Uuid(id))
+                Error(_) => return Error(this.problem(DecodeError.InvalidText, JsonWantUuid))
+            }
+        }
         if kind != SpecialKind.Decimal {
             return Ok(null)
         }

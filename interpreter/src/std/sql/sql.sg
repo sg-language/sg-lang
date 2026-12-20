@@ -15,6 +15,9 @@ public open union DbValue : IFormattable, IClonable, IEncodable {
     // A number of decimal digits, as a `decimal` holds it (choice 3902): PostgreSQL's `numeric`, SQL
     // Server's `decimal`. A database with no such kind, SQLite, keeps it as its text.
     Decimal(decimal value)
+    // A UUID of RFC 9562 (choice 3912): PostgreSQL's `uuid`, SQL Server's `uniqueidentifier`. A
+    // database with no such kind keeps its text, which a row reads back, or its 16 bytes.
+    Uuid(Uuid value)
     Text(string value)
     Bytes(List<byte> value)
     Bool(bool value)
@@ -30,6 +33,7 @@ public open union DbValue : IFormattable, IClonable, IEncodable {
             Integer(value) => f.write($"{value}")
             Real(value) => f.write($"{value}")
             Decimal(value) => f.write($"{value}")
+            Uuid(value) => f.write(value)
             Text(value) => f.write(value)
             Bytes(value) => f.write($"{value.length()} {(value.length() == 1 ? "byte" : "bytes")}")
             Bool(value) => f.write($"{value}")
@@ -46,6 +50,7 @@ public open union DbValue : IFormattable, IClonable, IEncodable {
             Integer(value) => to.writeLong(value)
             Real(value) => to.writeDouble(value)
             Decimal(value) => to.writeSpecial(SpecialValue.Decimal(value))
+            Uuid(value) => to.writeSpecial(SpecialValue.Uuid(value))
             Text(value) => to.writeString(value)
             Bytes(value) => to.writeBytes(value)
             Bool(value) => to.writeBool(value)

@@ -1,0 +1,4 @@
+void main() {
+    var id = Uuid { high = 1, low = 2 }
+    print(id)
+}

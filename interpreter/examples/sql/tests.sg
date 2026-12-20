@@ -930,3 +930,70 @@ async Result<void, DbError> decimalsFromOtherKinds(string address) {
 test "a decimal is read from a whole number, a text and a fraction, and never rounded" {
     try onEach(decimalsFromOtherKinds).wait()
 }
+
+// A row of a table keyed by a UUID.
+struct Keyed : IDecodable {
+    Uuid id
+    string name
+    Uuid? parent
+}
+
+async Result<void, DbError> uuidsBack(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    // SQLite keeps a UUID as its text in small letters, which a column declared `text` keeps.
+    _ = try await db.executeAsync($"create table t (id text, name text, parent text)", token)
+    var first = Uuid.newV7()
+    var second = Uuid.newV4()
+    Uuid? none = null
+    Uuid? parent = first
+    _ = try await db.executeAsync($"insert into t values ({first}, {"first"}, {none})", token)
+    _ = try await db.executeAsync($"insert into t values ({second}, {"second"}, {parent})", token)
+    var rows = try await db.queryAsync<Keyed>($"select * from t", token)
+    assert(rows.length() == 2)
+    assert(rows[0].id == first && rows[0].name == "first" && rows[0].parent is null)
+    assert(rows[1].id == second && rows[1].parent is not null && (rows[1].parent ?? second) == first)
+    // A row is found by its UUID, and a UUID is written as its text in small letters.
+    assert((try await db.queryValueAsync<string>($"select name from t where id = {second}", token)) == "second")
+    assert((try await db.queryValueAsync<Uuid>($"select id from t where name = {"first"}", token)) == first)
+    assert((try await lines(ref db, $"select id, parent from t where name = {"second"}"))[0] == $"{second}|{first}".toString())
+    return Ok()
+}
+
+test "a UUID goes in as itself and comes back the same" {
+    try onEach(uuidsBack).wait()
+}
+
+async Result<void, DbError> uuidsFromOtherKinds(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table t (k, v)", token)
+    var rfc = Uuid.parse("017f22e2-79b0-7cc3-98c4-dc0c0c07398f") ?? panic("not read")
+    var bytes = List<byte>()
+    bytes.addAll(rfc.bytes()[..])
+    var values = List<DbValue> {
+        DbValue.Text("capitals"), DbValue.Text("017F22E2-79B0-7CC3-98C4-DC0C0C07398F"), DbValue.Text("bytes"), DbValue.Bytes(bytes),
+        DbValue.Text("short"), DbValue.Bytes(List<byte> { 1, 2, 3 }), DbValue.Text("braces"), DbValue.Text("{017f22e2-79b0-7cc3-98c4-dc0c0c07398f}"),
+        DbValue.Text("number"), DbValue.Integer(17), DbValue.Text("none"), DbValue.Null
+    }
+    for at in 0..values.length() / 2 {
+        _ = try await db.executeAsync($"insert into t values ({values[2 * at]}, {values[2 * at + 1]})", token)
+    }
+    // Its text in either case, and its 16 bytes in the order of the text.
+    assert((try await db.queryValueAsync<Uuid>($"select v from t where k = {"capitals"}", token)) == rfc)
+    assert((try await db.queryValueAsync<Uuid>($"select v from t where k = {"bytes"}", token)) == rfc)
+    var short = failureOf(await db.queryValueAsync<Uuid>($"select v from t where k = {"short"}", token))
+    assert(short.code == DecodeError.WrongLength && short.message == "the column v holds 3 bytes, where a UUID is 16")
+    var braces = failureOf(await db.queryValueAsync<Uuid>($"select v from t where k = {"braces"}", token))
+    assert(braces.code == DecodeError.InvalidText && braces.message == "the column v holds `{017f22e2-79b0-7cc3-98c4-dc0c0c07398f}`, which is no UUID")
+    var number = failureOf(await db.queryValueAsync<Uuid>($"select v from t where k = {"number"}", token))
+    assert(number.code == DecodeError.WrongKind && number.message == "the column v holds a whole number, read as a UUID")
+    var none = failureOf(await db.queryValueAsync<Uuid>($"select v from t where k = {"none"}", token))
+    assert(none.code == DecodeError.Null && none.message == "the column v holds null, read as a UUID")
+    assert((try await db.queryValueAsync<Uuid?>($"select v from t where k = {"none"}", token)) is null)
+    return Ok()
+}
+
+test "a UUID is read from its text in either case and from its 16 bytes" {
+    try onEach(uuidsFromOtherKinds).wait()
+}

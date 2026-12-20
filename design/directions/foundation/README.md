@@ -228,7 +228,9 @@ built of the framework, routing and the middleware leaves `std` for packages, ke
    built ([3871 to 3875](../../decisions/2026-12-20.md#the-first-pull-request-of-a-database)): the contract async,
    `SqlText`, the reader on the connection, closing, the errors and the driver over a socket. So is the second
    ([3876 to 3890](../../decisions/2026-12-20.md#reading-the-rows-of-a-database)): a column read as its type, rows
-   into structs, several results, and the kinds of a database of its own; `decimal`, `Uuid`, a day and a time of day
+   into structs, several results, and the kinds of a database of its own; `decimal` and `Uuid` are built
+   ([3891 to 3903](../../decisions/2026-12-20.md#a-decimal-number),
+   [3904 to 3915](../../decisions/2026-12-20.md#a-uuid-an-identifier-made-anywhere)), and a day and a time of day
    come before transactions.
 
 Then each module of the library is measured ([choice

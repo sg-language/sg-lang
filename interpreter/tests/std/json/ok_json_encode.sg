@@ -101,6 +101,13 @@ struct Priced : IEncodable {
     List<decimal> parts
 }
 
+// A `Uuid` is a string of its text in small letters (choice 3911).
+struct Ordered : IEncodable {
+    Uuid id
+    Uuid? parent
+    List<Uuid> seen
+}
+
 // The collections, a `T?` and the tuples.
 struct Holder : IEncodable {
     List<byte> bytes
@@ -387,6 +394,10 @@ void numbers() {
     show(Priced { price = 0, total = (Euros)(-0.5), off = 1.000, parts = List<decimal>() }, JsonOptions { indent = 2, writeNulls = false })
     decimal alone = 79228162514264337593543950.335
     show(alone)
+    var id = Uuid.parse("017F22E2-79B0-7CC3-98C4-DC0C0C07398F") ?? panic("no UUID")
+    var nil = Uuid.fromBytes(byte[16])
+    show(Ordered { id = id, parent = null, seen = List<Uuid> { nil, id } })
+    show(id)
 }
 
 void collections() {

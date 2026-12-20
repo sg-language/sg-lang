@@ -1,0 +1,4 @@
+void main() {
+    var id = Uuid.newV4()
+    print($"{id:X}")
+}

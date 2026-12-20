@@ -84,6 +84,10 @@ packages; the tests there run the same checks on the three.
 - A `decimal` is `DbValue.Decimal` (choice 3902): a driver whose database has a decimal of its own gives it so, and
   one whose database has none, SQLite, binds its text. A row reads a `decimal` from a `Decimal`, an `Integer`, a
   `Text` that writes a number and a `Real`, never rounded (`read.sg`, `decimalOf`).
+- A `Uuid` is `DbValue.Uuid` (choices 3912 to 3914): a driver whose database has a UUID of its own gives it so, and
+  the SQLite of the example binds its text in small letters. A row reads a `Uuid` from a `Uuid`, a `Text` in either
+  case and 16 `Bytes` in the order of the text alone, the bytes of .NET's `Guid.ToByteArray()` giving another UUID
+  (`read.sg`, `uuidOf`).
 
 ## Tests
 

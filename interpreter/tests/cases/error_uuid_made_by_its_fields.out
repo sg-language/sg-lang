@@ -1,0 +1,5 @@
+error: a `Uuid` is made by its functions, not field by field
+  --> error_uuid_made_by_its_fields.sg:2:14
+ 2 |     var id = Uuid { high = 1, low = 2 }
+   |              ^^^^
+  hint: `Uuid.newV7()`, `Uuid.newV4()`, `Uuid.parse(text)`, `Uuid.fromBytes(bytes)`

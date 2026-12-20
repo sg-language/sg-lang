@@ -245,7 +245,10 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    `inet`, `int4range`, `hierarchyid`, is `DbValue.Other`, a `DbOther` of its name and its text, read and written
    by a type of the driver's package through `writeNamed` and `readNamed` of the model ([`fields.md`, proposal
    15](fields.md#kinds-of-their-own)); `decimal`, `Uuid`, a day without its time and a time of day come each in a
-   pull request of its own after reading and before transactions.
+   pull request of its own after reading and before transactions. *`decimal` and `Uuid` were built on 20 December
+   2026 ([3899 to 3902](../../decisions/2026-12-20.md#a-decimal-read-from-outside),
+   [3911 to 3914](../../decisions/2026-12-20.md#a-uuid-an-identifier-made-anywhere)): `DbValue.Decimal` and
+   `DbValue.Uuid`, each read by `get<T>` from its own kind and from what a database with none keeps.*
 
 8. **Prepared by the driver, by itself.** A driver keeps the statements it has prepared on each connection, by
    their text, up to a number (256 by default), the least used let go of; a text run again skips the database's

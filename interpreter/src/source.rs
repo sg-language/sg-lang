@@ -30,6 +30,7 @@ static STD_FILES: &[(&str, &str, &[&str])] = &[
     ("log.sg", include_str!("std/log.sg"), &["Log", "LogLevel"]),
     ("streams.sg", include_str!("std/streams.sg"), &["IReader", "IWriter", "IAsyncReader", "IAsyncWriter", "ISeekableReader", "IStream", "MemoryReader", "MemoryWriter"]),
     ("decimal.sg", include_str!("std/decimal.sg"), &["decimal", "Rounding"]),
+    ("uuid.sg", include_str!("std/uuid.sg"), &["Uuid", "UuidError"]),
 ];
 
 include!(concat!(env!("OUT_DIR"), "/std_names.rs"));
