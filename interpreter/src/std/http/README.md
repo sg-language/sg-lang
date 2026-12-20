@@ -60,6 +60,13 @@ The types are seen from every file of a program, with no `require` line and no `
   against requests from other sites, which takes the origins the policy of CORS took (`corsTaken` of the request
   in `server.sg`). `Cors`, `CorsPolicy` and `CrossOriginProtection` are their options; `HttpOrigins` reads and
   compares the origins of both.
+- `limits.sg`: the link of limits on rate (part 8, choices 3827 and 3828), which `app.useRateLimiter(...)` of
+  `app.sg` adds after the protection: `RateLimiter`, `RateLimitPolicy`, `RateLimitKind`, `RatePartition` and
+  `IRateKey`; `HttpRateLink` counts a request by the global policy, then by its route's (`Route.rateLimit`, out of
+  them with `rateLimiting = false`); each policy, `HttpRateRule`, keeps its partitions in 64 parts of a table,
+  `HttpRateTable`, each `shared locked`, its slots in the order of their use so that a full part lets go of the
+  one used least lately; a request of a concurrency holds an `HttpRateLease`, which lets its permit go as it is
+  disposed, also when a panic unwinds it.
 - `routing.sg`: the routes of `HttpApp` (choices 3726 to 3729): `Routes<S>`, `app.routes`, each a method, a template
   and what answers it, an `IHttpRouted` of `endpoints.sg`, made into a tree of segments as `add` adds them, with the ties and the templates that do not
   read kept for `runAsync` to name; a request's route found once, where the links of `useBeforeRouting` end, and

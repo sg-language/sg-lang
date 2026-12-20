@@ -397,8 +397,9 @@ function in an endpoint and give it to `add`.
     filter has `call.endpoint()`; a name is one endpoint's, the routes of one `map` together (since choice 3782 the
     routes of one name have one template, of any method, as ASP.NET Core's attribute routes). `versions` came with
     the versions of an API, `allowNetworks` and `denyNetworks` with the link of networks, and `cors` and
-    `crossOriginProtection` with the links of requests from other origins (20 December 2026, choice 3826). The
-    other fields come with the parts that read them.*
+    `crossOriginProtection` with the links of requests from other origins (20 December 2026, choice 3826), and
+    `rateLimit` with the limits on rate, beside `rateLimiting = false` for a route no policy counts (the same day,
+    choice 3828). The other fields come with the parts that read them.*
 
 18. **Groups of a listener.** *Choice 3592.* `app.routes.listener("admin")` is a group whose routes are found
     only for a request that came through the listener of that name

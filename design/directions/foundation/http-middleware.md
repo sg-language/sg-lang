@@ -12,7 +12,7 @@ the order checked at the start (proposal 1, choice 3106), authorization open unt
 route in the log of requests, not its path (proposal 20, choice 3145). It sets out the links of the pipeline that
 `std` gives, written on the contracts of [the framework](http-framework.md) (part 6) and of
 [routing](http-routing.md) (part 7). The answers of errors are part 6's own; TLS is part 12, compression beyond gzip
-and deflate part 16, the log's format part 17. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 22 to 25 on 16 December 2026 and changed the places of proposal 1 (choices 3586 and 3588 to 3592, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The links in front were built on 19 December 2026 ([choices 3807 to 3810](../../decisions/2026-12-19.md#the-links-in-front)): each link of `std` added by a method of its own (3807), the path base in the first slice (3808), no port for HTTPS an error at the start (3809), and the forwarded headers a proxy writes taken alone (3810). HTTPS and the networks were built the same day ([choice 3811](../../decisions/2026-12-19.md#https-and-the-networks)): HSTS, the redirect to HTTPS, the headers of security and the networks taken, and the peer of a unix socket a proxy without a name (3811). The files were built on 20 December 2026 ([choices 3818 to 3820](../../decisions/2026-12-20.md#the-files)): the system's sending of a file with the measurements (3818), how long a client keeps them said by the program (3819), and the page of an application of one page sent for the paths it reads itself (3820). The requests from other origins were built the same day ([choices 3823 to 3826](../../decisions/2026-12-20.md#requests-from-other-origins)): a policy of CORS takes `null` when it names it (3823), the protection takes the origins the policy of a route takes (3824), `useDefaults` adds the protection (3825), and a route gets out of it with `Route { crossOriginProtection = false }` (3826).*
+and deflate part 16, the log's format part 17. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 22 to 25 on 16 December 2026 and changed the places of proposal 1 (choices 3586 and 3588 to 3592, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The links in front were built on 19 December 2026 ([choices 3807 to 3810](../../decisions/2026-12-19.md#the-links-in-front)): each link of `std` added by a method of its own (3807), the path base in the first slice (3808), no port for HTTPS an error at the start (3809), and the forwarded headers a proxy writes taken alone (3810). HTTPS and the networks were built the same day ([choice 3811](../../decisions/2026-12-19.md#https-and-the-networks)): HSTS, the redirect to HTTPS, the headers of security and the networks taken, and the peer of a unix socket a proxy without a name (3811). The files were built on 20 December 2026 ([choices 3818 to 3820](../../decisions/2026-12-20.md#the-files)): the system's sending of a file with the measurements (3818), how long a client keeps them said by the program (3819), and the page of an application of one page sent for the paths it reads itself (3820). The requests from other origins were built the same day ([choices 3823 to 3826](../../decisions/2026-12-20.md#requests-from-other-origins)): a policy of CORS takes `null` when it names it (3823), the protection takes the origins the policy of a route takes (3824), `useDefaults` adds the protection (3825), and a route gets out of it with `Route { crossOriginProtection = false }` (3826). The limits on rate were built the same day ([choices 3827 to 3829](../../decisions/2026-12-20.md#limits-on-rate)): a policy one struct of its kind (3827), a route out of every policy with `Route { rateLimiting = false }` (3828), and bodies sent compressed taken by a route with no link of their own (3829).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The order](#the-order) · [In front](#in-front) · [Files](#files) ·
@@ -43,8 +43,8 @@ program starts, so that authorization never runs before authentication.
   a listener. The first slice is built (19 December 2026): `useForwardedHeaders`, `useHostFiltering` and
   `usePathBase`, `useHsts`, `useHttpsRedirection`, `useSecurityHeaders` and `useNetworkFiltering`, each in its
   place, the order checked at the start, `IpNetwork` in `std.net`, the log of requests around them, the probes of
-  health and `useDefaults`; then the files (20 December 2026), and `useCors` and `useCrossOriginProtection` (the
-  same day). The slices after them are not, and a program writes those links by hand.
+  health and `useDefaults`; then the files (20 December 2026), `useCors` and `useCrossOriginProtection`, and
+  `useRateLimiter` (the same day). The slices after them are not, and a program writes those links by hand.
 - `std` has what the links are made of: `Gzip`, `Deflate` and `Zlib` that read with a limit on what comes out
   ([compression](../../../website/docs/library/compression.md)), and the server's compression of answers
   (`HttpServerOptions.compressAnswers`); `Directory.openRoot`, a folder that no path from outside leads out of,
@@ -304,6 +304,15 @@ which needs no token.
     ([part 5](http-server.md#not-taken)). The partitions are kept in a table of a size the program sets (100,000
     by default), the least used let go of, so that a flood of new addresses cannot grow it; counts are atomic, and
     exact across threads.
+    *Built on 20 December 2026 ([choices 3827 and 3828](../../decisions/2026-12-20.md#limits-on-rate)):*
+    `app.useRateLimiter(RateLimiter { policies, global, maxPartitions })`, after the protection against other
+    sites; a policy is one struct, `RateLimitPolicy { name, kind, permits, window, segments, tokensPerWindow,
+    partition, key }`, a field its kind does not read an error of the start (3827); `RatePartition.All`,
+    `Address` (the default) or `Key`, with an `IRateKey` of the program, which counts none of a request it gives
+    `null` for; the policy `global` names counts every request before `Route.rateLimit`, as ASP.NET Core's
+    `GlobalLimiter`, and `Route { rateLimiting = false }` takes a route out of both (3828). The table is in 64
+    parts, each with a lock and its share of the size, and lets go of the partition of its part used least lately,
+    never one of a concurrency still serving. A partition by the user comes with authentication (slice 6).
 
 14. **A time for each request.** A route's `timeout` ([part 7](http-routing.md#groups-and-what-a-route-says))
     cancels the request's token when it runs out, as the client going does, and a request whose answer has not
@@ -311,7 +320,9 @@ which needs no token.
 
 15. **Bodies sent compressed** (`content-encoding: gzip`, `deflate`) are read through the decompressor of `std`,
     and what comes out counts against the limit on the body, never what came in: a megabyte that decompresses to
-    a gigabyte stops at the limit. Off unless a route takes them.
+    a gigabyte stops at the limit. Off unless a route takes them: `Route { compressedBodies = true }`, read when
+    the route is found, as its `maxBodyBytes`, with no link of their own ([choice
+    3829](../../decisions/2026-12-20.md#limits-on-rate)).
 
 ## Caching and compression
 
@@ -436,7 +447,9 @@ take up before the preview. That a link allocates nothing on a request it does n
    a run that opens them (choice 3822).*
 3. **Cross-origin:** CORS, and the protection against requests from other sites. *Built on 20 December 2026: the
    slice is done (choices 3823 to 3826); the fuzzer of the links in front takes both.*
-4. **Limits:** limits on rate, timeouts, compressed bodies.
+4. **Limits:** limits on rate, timeouts, compressed bodies. *Limits on rate built on 20 December 2026 (choices
+   3827 and 3828); the fuzzer of the links in front takes them. The timeouts and the bodies sent compressed
+   (choice 3829) next.*
 5. **Caching and compression:** the cache of answers, conditional requests, compression of answers.
 6. **Authorization,** of a route and of a resource, and authentication by a key of an API, with several schemes,
    signing in and out, the challenge and the refusal.

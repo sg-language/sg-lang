@@ -828,6 +828,25 @@ struct HttpRouteTable {
         return null
     }
 
+    // What is wrong with the policies of limits on rate the routes and groups name (part 8, proposal
+    // 13): a policy named with no link of limits, `names` `null`, or one of a name not among
+    // `names`; `null` when nothing is.
+    string? rateLimitWrong(read this, read List<string>? names) {
+        for group in read this.groups {
+            var wrong = httpRateNamed(group.route, names)
+            if wrong is not null {
+                return wrong
+            }
+        }
+        for route in read this.list {
+            var wrong = httpRateNamed(route.endpoint.route, names)
+            if wrong is not null {
+                return wrong
+            }
+        }
+        return null
+    }
+
     // The route a preflight of CORS asks about (part 8, proposal 9): the one a request of `method`
     // to its path would reach, -1 for none, found as `look` finds one with nothing of the request
     // changed, so that its endpoint does not run.
@@ -2319,6 +2338,11 @@ Route httpRouteOver(read Route own, read Route? under) {
         made.cors = cors.clone()
     }
     made.crossOriginProtection = own.crossOriginProtection
+    var rate = read own.rateLimit
+    if rate is not null {
+        made.rateLimit = rate.clone()
+    }
+    made.rateLimiting = own.rateLimiting
     if under is not null {
         if made.maxBodyBytes is null {
             made.maxBodyBytes = under.maxBodyBytes
@@ -2342,6 +2366,13 @@ Route httpRouteOver(read Route own, read Route? under) {
         if made.crossOriginProtection is null {
             made.crossOriginProtection = under.crossOriginProtection
         }
+        var rateBelow = read under.rateLimit
+        if made.rateLimit is null && rateBelow is not null {
+            made.rateLimit = rateBelow.clone()
+        }
+        if made.rateLimiting is null {
+            made.rateLimiting = under.rateLimiting
+        }
     }
     return made
 }
@@ -2361,6 +2392,24 @@ string? httpCorsNamed(read Route route, read List<string>? names) {
         }
     }
     return $"a route names the policy of CORS `{cors}` in `Route.cors`, which `app.useCors(...)` is not given".toString()
+}
+
+// What is wrong with the policy of limits on rate `route` names, as `HttpRouteTable.rateLimitWrong`
+// says.
+string? httpRateNamed(read Route route, read List<string>? names) {
+    var rate = read route.rateLimit
+    if rate is null {
+        return null
+    }
+    if names is null {
+        return $"a route names the policy of limits on rate `{rate}` in `Route.rateLimit`, and policies are read by the link of limits on rate, which `app.useRateLimiter(...)` adds".toString()
+    }
+    for name in read names {
+        if name == rate {
+            return null
+        }
+    }
+    return $"a route names the policy of limits on rate `{rate}` in `Route.rateLimit`, which `app.useRateLimiter(...)` is not given".toString()
 }
 
 // The networks of `texts`, each read; `null` for `null`, and none for one that does not read,
@@ -2404,6 +2453,16 @@ string? httpRouteWrong(read Route route) {
     var cors = read route.cors
     if cors is not null && cors.isEmpty() {
         return "`cors` is empty: a policy of CORS has a name"
+    }
+    var rate = read route.rateLimit
+    if rate is not null {
+        if rate.isEmpty() {
+            return "`rateLimit` is empty: a policy of limits on rate has a name, and a route no policy counts says `rateLimiting = false`"
+        }
+        var limited = route.rateLimiting
+        if limited is not null && !limited {
+            return $"`rateLimit` names the policy `{rate}` and `rateLimiting` is `false`, which says no policy counts the route: one of them is meant".toString()
+        }
     }
     var allow = httpRouteNetworksWrong("allowNetworks", route.allowNetworks)
     if allow is not null {

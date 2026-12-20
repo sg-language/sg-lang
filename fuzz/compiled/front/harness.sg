@@ -16,7 +16,9 @@
 // 3826), an answer lets a page read it only for an origin the policy takes, as the harness reads
 // it apart from the link, every origin it takes is let, no preflight reaches an endpoint, and no
 // request that changes something from another origin passes the protection unless its origin is
-// trusted or its route lets it through. The first two bytes choose how; the first:
+// trusted or its route lets it through; with limits on rate (choices 3827 and 3828), no client, as
+// the harness puts it in a partition apart from the link, reaches an endpoint more often than its
+// policy lets it. The first two bytes choose how; the first:
 //   bit 0      the link of hosts
 //   bits 1-2   the most a read of the stream gives: all there is room for, 1, 7 or 64 bytes
 //   bit 3      HTTP/1.1 alone, or HTTP/2 beside it, told apart by the first bytes after the header
@@ -31,7 +33,8 @@
 //   bit 3      the log of requests with every option, routes of values and the probes of health
 //   bit 4      the links of CORS, its policy the default and named by `POST /orders`, and of
 //              protection, which `DELETE /open` gets out of
-//   bits 5-7   nothing: `serveConnectionAsync` takes none of the steps of the start of
+//   bit 5      the link of limits on rate, a global policy of 2 requests an hour for each client
+//   bits 6-7   nothing: `serveConnectionAsync` takes none of the steps of the start of
 //              `HttpApp.runAsync`, which add the links of `useDefaults` and open the folders of
 //              `files`; they come with the library of tests (choice 3822)
 
@@ -123,6 +126,9 @@ struct Look : IEndpoint, IClonable {
     bool crossing
     // The route says `crossOriginProtection = false`.
     bool open
+    bool limited
+    // The requests of each client that reached an endpoint, by the partition of the harness.
+    shared locked Reached reached
 
     public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
         var scheme = ctx.request.scheme()
@@ -176,9 +182,52 @@ struct Look : IEndpoint, IClonable {
         if this.crossing {
             crossingHolds(ctx, this.open)
         }
+        if this.limited {
+            var partition = partitionOf(client)
+            lock this.reached as seen {
+                if !seen.each.contains(partition) {
+                    seen.each.add(partition.clone(), 0)
+                }
+                seen.each[partition] += 1
+                var count = seen.each[partition]
+                if count > Permits {
+                    panic($"the client of the partition {partition} reached an endpoint {count} times, past its limit of {Permits}")
+                }
+            }
+        }
         try await ctx.response.respondAsync(200, "text/plain", "seen".asBytes())
         return Ok()
     }
+}
+
+// The requests of a policy of limits on rate in its window.
+const int Permits = 2
+
+struct Reached {
+    HashMap<string, int> each
+}
+
+// The partition of `client`, read apart from the link: a v4 address by itself, also in v6; a v6
+// address by its first 64 bits; none for no address.
+string partitionOf(SocketAddress? client) {
+    if client is null {
+        return "none"
+    }
+    var bytes = client.hostBytes()
+    var from = 0
+    var length = 4
+    if client.isV6() {
+        if bytes[0..10].all(b => b == 0) && bytes[10] == 0xff && bytes[11] == 0xff {
+            from = 12
+        } else {
+            length = 8
+        }
+    }
+    var text = length == 4 ? "v4" : "v6"
+    for b in bytes[from..from + length] {
+        text = $"{text}:{b}".toString()
+    }
+    return text
 }
 
 // What the links of CORS and of protection left holds for a request that reached an endpoint.
@@ -394,6 +443,7 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
     var networks = (after & 4) != 0
     var logged = (after & 8) != 0
     var crossing = (after & 16) != 0
+    var limited = (after & 32) != 0
     if logged {
         _ = await Log.toFileAsync("/dev/null")
     }
@@ -418,7 +468,13 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
         }, defaultPolicy = "app" })
         app.useCrossOriginProtection(CrossOriginProtection { trustedOrigins = List<string> { "https://pay.example" } })
     }
-    var look = Look { hosts = hosts, secured = secured, redirects = redirects, networks = networks, crossing = crossing, open = false }
+    if limited {
+        app.useRateLimiter(RateLimiter {
+            policies = List<RateLimitPolicy> { RateLimitPolicy { name = "each", permits = Permits, window = Duration.fromSeconds(3600) } },
+            global = "each"
+        })
+    }
+    var look = Look { hosts = hosts, secured = secured, redirects = redirects, networks = networks, crossing = crossing, open = false, limited = limited, reached = new shared locked Reached { each = HashMap<string, int>() } }
     app.fallback(new look.clone())
     if logged {
         app.routes.add("GET", "/items/{id}", new look.clone())

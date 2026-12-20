@@ -963,6 +963,14 @@ public struct Route {
     // proposal 10, choice 3826): one that takes requests that change something from pages of other
     // sites, as a provider of payments sends its client back; `null` for its group's, protected.
     public bool? crossOriginProtection = null
+    // The name of the policy of limits on rate of the route (part 8, proposal 13), one of those
+    // `app.useRateLimiter(...)` is given, which counts its requests after the global one; `null`
+    // for its group's, or none.
+    public string? rateLimit = null
+    // `false` for a route no policy of limits on rate counts, the global one too (choice 3828), as
+    // ASP.NET Core's `DisableRateLimiting`: a probe of health under a global limit; `null` for its
+    // group's, counted. A route does not both name a policy and say it.
+    public bool? rateLimiting = null
 }
 
 // The endpoint the routes found for a request (proposal 13, choice 3769), in `ctx.endpoint` from

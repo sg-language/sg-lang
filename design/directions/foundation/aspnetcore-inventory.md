@@ -161,7 +161,7 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 | The slash at the end | **Otherwise:** two paths, and a 308 to the one that has a route (choice 3100) | Part 7, proposal 3 |
 | `MapGroup`, `RequireHost` | **Takes:** groups of a prefix and of a host, each with a state, links and filters of its own; of one template, a host before `*.` and a name before none, and the rest refused at the start (choices 3764 to 3767) | Part 7, proposal 12 |
 | `RequireHost("*:8081")`, an endpoint on one port only | **New:** a group of a listener, for routes of administration that only an inner port or a Unix socket reaches; built (choice 3765) | [choice 3592](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
-| Metadata: `WithName`, `WithTags`, `RequireAuthorization`, `RequireCors`, `RequireRateLimiting`, `CacheOutput`, `WithRequestTimeout`, `DisableAntiforgery` | **Takes:** `Route { ... }`, one struct of options, a group's under a route's own; `name` and `maxBodyBytes` built (3768 to 3772), `cors` and `crossOriginProtection` (`DisableAntiforgery`, choice 3826) with their links, the others with what reads them; `GetEndpoint()` is `ctx.endpoint` | Part 7, proposal 13 |
+| Metadata: `WithName`, `WithTags`, `RequireAuthorization`, `RequireCors`, `RequireRateLimiting`, `CacheOutput`, `WithRequestTimeout`, `DisableAntiforgery` | **Takes:** `Route { ... }`, one struct of options, a group's under a route's own; `name` and `maxBodyBytes` built (3768 to 3772), `cors` and `crossOriginProtection` (`DisableAntiforgery`, choice 3826) with their links, `rateLimit` and `rateLimiting` (`RequireRateLimiting`, `DisableRateLimiting`, choice 3828) with theirs, the others with what reads them; `GetEndpoint()` is `ctx.endpoint` | Part 7, proposal 13 |
 | `LinkGenerator`, `CreatedAtRoute` | **Otherwise:** made from the function, its values checked by the compiler: `ctx.links.path(getTenant, TenantKey { id = 7 })` | Choice 3599 |
 | Routes added while serving (`EndpointDataSource`) | **Leaves:** the tree is made once and read without a lock | Part 7, "Not taken" |
 | Attribute routing (`[HttpGet("...")]`) | **Leaves:** routes are added in one place | Part 7, "Not taken" |
@@ -284,9 +284,9 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 | Kestrel's limits: the head, the body, the rates, keep-alive | **Takes** | Part 5, proposals 9 and 10 |
 | `IHttpMaxRequestBodySizeFeature`, `[RequestSizeLimit]` | **Takes:** the route's `maxBodyBytes`, set when the route is found, as ASP.NET Core 8 sets `IRequestSizeLimitMetadata`; built (3770) | Part 7, proposal 13 |
 | `FormOptions` | **Takes** (built, choices 3438 to 3443) | Part 6, proposal 8 |
-| Rate limiting: fixed and sliding windows, tokens, concurrency, partitions | **Takes;** an address of IPv6 by its `/64`; no queue | Part 8, proposal 13 |
+| Rate limiting: fixed and sliding windows, tokens, concurrency, partitions | **Takes;** an address of IPv6 by its `/64`; no queue; 429 with `retry-after` where ASP.NET Core answers 503; built (`useRateLimiter`, choices 3827 and 3828) | Part 8, proposal 13 |
 | `UseRequestTimeouts` | **Takes** | Part 8, proposal 14 |
-| `UseRequestDecompression` | **Takes,** bounded by what comes out; off unless a route takes it | Part 8, proposal 15 |
+| `UseRequestDecompression` | **Takes,** bounded by what comes out; off unless a route takes it, `Route { compressedBodies = true }`, with no link (choice 3829) | Part 8, proposal 15 |
 
 ## Caching and compression
 

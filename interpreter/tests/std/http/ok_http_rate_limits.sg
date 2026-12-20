@@ -1,0 +1,388 @@
+// The link of `std` for limits on rate (part 8, slice 4; choices 3827 and 3828), added by
+// `app.useRateLimiter(...)` after the protection against other sites: a request is counted in its
+// partition by the global policy, then by its route's, and one past either is answered 429, with
+// `retry-after` when a time frees a permit. A fixed window, a sliding one and a bucket of tokens
+// each let their permits in and refuse the next; a concurrency refuses a request while its permits
+// are being served, with no `retry-after`, and lets one in again once a request ends
+// (`panic_task_group_http_rate_lease` when its endpoint panics). Clients are partitioned by their address, one of v6 by its `/64`, a v4 address in
+// v6 as itself; by a key of the program, which counts none of a request it gives none for; or all
+// in one. A route of no policy, or that says it is out of them, is counted by the global policy or
+// by none; a full table lets go of the partition used least lately. What the link and the routes
+// are given that is wrong ends the run before it serves.
+
+struct Shop {}
+
+TextAnswer text(string said) {
+    return TextAnswer { text = said }
+}
+
+async Result<TextAnswer, HttpError> item(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    return Ok(text("ok\n"))
+}
+
+// An endpoint that takes its time, for a concurrency: as long as its query says, in milliseconds.
+async Result<TextAnswer, HttpError> slow(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    var asked = ctx.request.query("ms") ?? "0"
+    var ms = int.parse(asked) ?? 0
+    await Task.delay(ms)
+    return Ok(text("slow\n"))
+}
+
+// The tenant of a request, in its header `x-tenant`; none for a request without it.
+struct TenantKey : IRateKey {
+    public string? keyOf(read this, read HttpContext ctx) {
+        var tenant = ctx.request.header("x-tenant") ?? return null
+        return (string.fromUtf8(tenant) ?? "").clone()
+    }
+}
+
+const long Hour = 3600
+
+// The policies of every kind, a global one by address, and routes and groups that name them.
+async Result<HttpApp<Shop>, AppError> limits(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.server.stopOnSignals = false
+    app.useForwardedHeaders(ForwardedHeaders { proxies = List<string> { "127.0.0.1" } })
+    app.useRateLimiter(RateLimiter {
+        policies = List<RateLimitPolicy> {
+            RateLimitPolicy { name = "each", kind = RateLimitKind.FixedWindow, permits = 6, window = Duration.fromSeconds(Hour) },
+            RateLimitPolicy { name = "fixed", kind = RateLimitKind.FixedWindow, permits = 2, window = Duration.fromSeconds(Hour) },
+            RateLimitPolicy { name = "sliding", kind = RateLimitKind.SlidingWindow, permits = 2, window = Duration.fromSeconds(Hour), segments = 4 },
+            RateLimitPolicy { name = "bucket", kind = RateLimitKind.TokenBucket, permits = 2, window = Duration.fromSeconds(Hour), tokensPerWindow = 1 },
+            RateLimitPolicy { name = "short", kind = RateLimitKind.FixedWindow, permits = 1, window = Duration.fromMilliseconds(1000) },
+            RateLimitPolicy { name = "once", kind = RateLimitKind.Concurrency, permits = 1, partition = RatePartition.All },
+            RateLimitPolicy { name = "all", kind = RateLimitKind.FixedWindow, permits = 2, window = Duration.fromSeconds(Hour), partition = RatePartition.All },
+            RateLimitPolicy { name = "tenant", kind = RateLimitKind.FixedWindow, permits = 1, window = Duration.fromSeconds(Hour), partition = RatePartition.Key, key = new TenantKey {} }
+        },
+        global = "each"
+    })
+    app.listen("127.0.0.1:0")
+    app.routes.get("/item", item)
+    app.routes.get("/fixed", item, Route { rateLimit = "fixed" })
+    app.routes.get("/sliding", item, Route { rateLimit = "sliding" })
+    app.routes.get("/bucket", item, Route { rateLimit = "bucket" })
+    app.routes.get("/short", item, Route { rateLimit = "short" })
+    app.routes.get("/slow", slow, Route { rateLimit = "once" })
+    app.routes.get("/all", item, Route { rateLimit = "all" })
+    app.routes.get("/tenant", item, Route { rateLimit = "tenant" })
+    app.routes.get("/free", item, Route { rateLimiting = false })
+    app.routes.get("/each", item, Route { rateLimit = "each" })
+    var api = app.routes.group("/api", new shared Shop {}, Route { rateLimit = "fixed" })
+    api.get("/x", item)
+    api.get("/free", item, Route { rateLimiting = false })
+    var open = app.routes.group("/open", new shared Shop {}, Route { rateLimiting = false })
+    open.get("/x", item)
+    open.get("/counted", item, Route { rateLimiting = true })
+    return Ok(app)
+}
+
+// A table of one partition: a new client lets go of the one before.
+async Result<HttpApp<Shop>, AppError> small(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.server.stopOnSignals = false
+    app.useForwardedHeaders(ForwardedHeaders { proxies = List<string> { "127.0.0.1" } })
+    app.useRateLimiter(RateLimiter {
+        policies = List<RateLimitPolicy> {
+            RateLimitPolicy { name = "one", permits = 1, window = Duration.fromSeconds(Hour) }
+        },
+        global = "one",
+        maxPartitions = 1
+    })
+    app.listen("127.0.0.1:0")
+    app.routes.get("/item", item)
+    return Ok(app)
+}
+
+// What the link is given that is wrong.
+async Result<HttpApp<Shop>, AppError> wrong(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.useRateLimiter(RateLimiter {
+        policies = List<RateLimitPolicy> {
+            RateLimitPolicy { permits = 1, window = Duration.fromSeconds(1) },
+            RateLimitPolicy { name = "a", window = Duration.fromSeconds(1) },
+            RateLimitPolicy { name = "a", kind = RateLimitKind.FixedWindow, permits = 1 },
+            RateLimitPolicy { name = "b", kind = RateLimitKind.FixedWindow, permits = 1, window = Duration.fromSeconds(-1), segments = 2, tokensPerWindow = 1 },
+            RateLimitPolicy { name = "c", kind = RateLimitKind.SlidingWindow, permits = 1, window = Duration.fromSeconds(1) },
+            RateLimitPolicy { name = "d", kind = RateLimitKind.SlidingWindow, permits = 1, window = Duration.fromSeconds(1), segments = 0 },
+            RateLimitPolicy { name = "e", kind = RateLimitKind.TokenBucket, permits = 1, window = Duration.fromSeconds(1) },
+            RateLimitPolicy { name = "f", kind = RateLimitKind.TokenBucket, permits = 1, window = Duration.fromSeconds(1), tokensPerWindow = 0 },
+            RateLimitPolicy { name = "g", kind = RateLimitKind.Concurrency, permits = 1, window = Duration.fromSeconds(1) },
+            RateLimitPolicy { name = "h", permits = 1, window = Duration.fromSeconds(1), partition = RatePartition.Key },
+            RateLimitPolicy { name = "i", permits = 1, window = Duration.fromSeconds(1), key = new TenantKey {} }
+        },
+        global = "missing",
+        maxPartitions = 0
+    })
+    app.routes.get("/x", item, Route { rateLimit = "elsewhere" })
+    return Ok(app)
+}
+
+// A route that says two things of itself that do not go together, and one with an empty name.
+async Result<HttpApp<Shop>, AppError> both(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.useRateLimiter(RateLimiter { policies = List<RateLimitPolicy> { RateLimitPolicy { name = "a", permits = 1, window = Duration.fromSeconds(1) } } })
+    app.routes.get("/x", item, Route { rateLimit = "a", rateLimiting = false })
+    app.routes.get("/y", item, Route { rateLimit = "" })
+    return Ok(app)
+}
+
+// A route that names a policy with no link, and the links out of their order.
+async Result<HttpApp<Shop>, AppError> unlinked(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.useRateLimiter(RateLimiter {})
+    app.useCrossOriginProtection()
+    return Ok(app)
+}
+
+async Result<HttpApp<Shop>, AppError> nameless(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.routes.get("/x", item, Route { rateLimit = "a" })
+    return Ok(app)
+}
+
+// What a request written as `head` is answered, on one line: the status, `retry-after` when it has
+// one, and the body.
+async Result<string, IoError> answer(TcpStream stream, read string head) {
+    var conn = stream
+    try await conn.writeBytesAsync(head.asBytes())
+    return Ok(shownAnswer(try await readAll(ref conn)))
+}
+
+async Result<string, IoError> readAll(ref TcpStream conn) {
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer)
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    return Ok((string.fromUtf8(all[..]) ?? "?").clone())
+}
+
+// An answer on one line; a `retry-after` near an hour, as the test cannot know to the second how
+// long it took, is said as `about an hour`.
+string shownAnswer(read string got) {
+    if got.length() < 12 {
+        return "(closed)"
+    }
+    var shown = got[9..12].clone()
+    var end = got.indexOf("\r\n\r\n") ?? got.length()
+    for line in got[..end].split("\r\n") {
+        if line.startsWith("retry-after: ") {
+            var seconds = long.parse(line[13..]) ?? -1
+            if seconds > Hour - 60 && seconds <= Hour {
+                shown = $"{shown}, retry-after: about an hour".toString()
+            } else {
+                shown = $"{shown}, {line}".toString()
+            }
+        }
+    }
+    if end + 4 <= got.length() {
+        var body = got[end + 4..].trim()
+        if body.startsWith("{") {
+            shown = $"{shown}, a problem".toString()
+        } else if !body.isEmpty() {
+            shown = $"{shown}, {body}".toString()
+        }
+    }
+    return shown
+}
+
+// A request for `path` of `shop.example`, from the client `client` when it is not empty, with
+// `headers`, each ending in `\r\n`.
+string ask(read string path, read string client, read string headers) {
+    var from = ""
+    if !client.isEmpty() {
+        from = $"x-forwarded-for: {client}\r\n".toString()
+    }
+    return $"GET {path} HTTP/1.1\r\nhost: shop.example\r\n{from}{headers}connection: close\r\n\r\n".toString()
+}
+
+// The port in the log in `file` after `listening on http://127.0.0.1:`, once it says it.
+async Result<int, IoError> portOf(read string file) {
+    var said = "listening on http://127.0.0.1:"
+    for _ in 0..1000 {
+        var text = await File.readTextAsync(file)
+        if text is Ok(log) {
+            for line in log.split("\n") {
+                var at = line.indexOf(said) ?? -1
+                if at >= 0 {
+                    var rest = line[at + said.length()..]
+                    var end = rest.indexOf(' ') ?? rest.length()
+                    return Ok(int.parse(rest[..end]) ?? 0)
+                }
+            }
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// The request written on one line, without `host`, `connection` and the line end.
+string shown(read string request) {
+    var shown = ""
+    var end = request.indexOf("\r\n\r\n") ?? request.length()
+    for line in request[..end].split("\r\n") {
+        if !line.isEmpty() && !line.startsWith("connection:") && !line.startsWith("host:") {
+            if !shown.isEmpty() {
+                shown.write(" | ")
+            }
+            shown.write(line)
+        }
+    }
+    return shown
+}
+
+// What a test asks: a request, a pause, or two requests at once, the first a slow one.
+union Step {
+    Ask(string request)
+    Pause(int ms)
+    Together(string slow, string other)
+}
+
+// Asks `steps`, then stops the application, whatever came of them.
+async Result<void, IoError> asking(string file, List<Step> steps, CancellationSource stop) {
+    var done = await askAll(file, steps)
+    stop.cancel()
+    return done
+}
+
+async Result<void, IoError> askAll(read string file, read List<Step> steps) {
+    var port = try await portOf(file)
+    var at = $"127.0.0.1:{port}".toString()
+    for step in read steps {
+        match step {
+            Ask(request) => {
+                var got = try await answer(try await TcpStream.connectAsync(at), request)
+                print($"{shown(request)}\n    -> {got}".toString())
+            }
+            Pause(ms) => {
+                await Task.delay(ms)
+                print($"(a pause of {ms} ms)".toString())
+            }
+            Together(first, second) => {
+                // The slow request is sent and given time to be served before the other comes.
+                var conn = try await TcpStream.connectAsync(at)
+                try await conn.writeBytesAsync(first.asBytes())
+                await Task.delay(300)
+                var other = try await answer(try await TcpStream.connectAsync(at), second)
+                var slowGot = shownAnswer(try await readAll(ref conn))
+                print($"{shown(first)}\n    -> {slowGot}".toString())
+                print($"{shown(second)}, while it is served\n    -> {other}".toString())
+            }
+        }
+    }
+    return Ok()
+}
+
+// Runs `start` with its log in `file`, while `steps` are asked.
+async Result<void, AppError> serve(Func<ref AppHost, async Result<HttpApp<Shop>, AppError>> start, read string file, List<Step> steps) {
+    _ = await File.deleteAsync(file)
+    _ = await Log.toFileAsync(file)
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(file.clone(), steps, stop)
+    var ran = await HttpApp.runAsync(start, "LIMITS", List<string>(), token)
+    if await client is Error(e) {
+        print($"client: {e}".toString())
+    }
+    Log.toStandardError()
+    _ = await File.deleteAsync(file)
+    return ran
+}
+
+// The error a run ended with.
+string outcome(Result<void, AppError> ran) {
+    if ran is Error(e) {
+        return $"{e}".toString()
+    }
+    return "ran"
+}
+
+Step get(read string path, read string client) {
+    return Step.Ask(ask(path, client, ""))
+}
+
+async Result<void, AppError> main() {
+    print("-- the kinds, each by the client's address")
+    try await serve(limits, "rate_limits.log", List<Step> {
+        get("/fixed", "198.51.100.1"),
+        get("/fixed", "198.51.100.1"),
+        get("/fixed", "198.51.100.1"),
+        get("/fixed", "198.51.100.2"),
+        get("/sliding", "198.51.100.3"),
+        get("/sliding", "198.51.100.3"),
+        get("/sliding", "198.51.100.3"),
+        get("/bucket", "198.51.100.4"),
+        get("/bucket", "198.51.100.4"),
+        get("/bucket", "198.51.100.4"),
+        get("/short", "198.51.100.5"),
+        get("/short", "198.51.100.5"),
+        Step.Pause(1100),
+        get("/short", "198.51.100.5"),
+
+        // A v6 client is its `/64`; a v4 address in v6 is the v4 one.
+        get("/fixed", "2001:db8:1:2::1"),
+        get("/fixed", "2001:db8:1:2:ffff:ffff:ffff:ffff"),
+        get("/fixed", "2001:db8:1:2::7"),
+        get("/fixed", "2001:db8:1:3::1"),
+        get("/fixed", "198.51.100.9"),
+        get("/fixed", "::ffff:198.51.100.9"),
+        get("/fixed", "::ffff:198.51.100.9"),
+
+        // A group's policy, a route out of it, and a group out of every policy with a route in.
+        get("/api/x", "198.51.100.10"),
+        get("/api/x", "198.51.100.10"),
+        get("/api/x", "198.51.100.10"),
+        get("/api/free", "198.51.100.10"),
+        get("/open/x", "198.51.100.11"),
+        get("/open/counted", "198.51.100.11"),
+
+        // The global policy counts every request, before the route's and one no route takes: six
+        // each; a route of no policy, or out of them, is counted by it alone, or by none.
+        get("/item", "198.51.100.20"),
+        get("/nowhere", "198.51.100.20"),
+        get("/each", "198.51.100.20"),
+        get("/fixed", "198.51.100.20"),
+        get("/fixed", "198.51.100.20"),
+        get("/item", "198.51.100.20"),
+        get("/item", "198.51.100.20"),
+        get("/nowhere", "198.51.100.20"),
+        get("/free", "198.51.100.20"),
+        get("/free", "198.51.100.20"),
+
+        // All in one partition, whoever asks.
+        get("/all", "198.51.100.30"),
+        get("/all", "198.51.100.31"),
+        get("/all", "198.51.100.32"),
+
+        // By the key of the program: one of each tenant, and a request of none uncounted.
+        Step.Ask(ask("/tenant", "198.51.100.40", "x-tenant: acme\r\n")),
+        Step.Ask(ask("/tenant", "198.51.100.41", "x-tenant: acme\r\n")),
+        Step.Ask(ask("/tenant", "198.51.100.40", "x-tenant: globex\r\n")),
+        get("/tenant", "198.51.100.40"),
+        get("/tenant", "198.51.100.40"),
+
+        // A concurrency of one, a request at once of every client, with no `retry-after`.
+        Step.Together(ask("/slow?ms=1000", "198.51.100.50", ""), ask("/slow", "198.51.100.51", "")),
+        get("/slow", "198.51.100.52")
+    })
+
+    print("-- a table of one partition")
+    try await serve(small, "rate_limits_small.log", List<Step> {
+        get("/item", "198.51.100.1"),
+        get("/item", "198.51.100.1"),
+        get("/item", "198.51.100.2"),
+        get("/item", "198.51.100.1"),
+        get("/item", "198.51.100.1")
+    })
+
+    print("-- what ends the run before it serves")
+    print($"wrong: {outcome(await HttpApp.runAsync(wrong, "LIMITS"))}".toString())
+    print($"both: {outcome(await HttpApp.runAsync(both, "LIMITS"))}".toString())
+    print($"out of order: {outcome(await HttpApp.runAsync(unlinked, "LIMITS"))}".toString())
+    print($"a policy with no link: {outcome(await HttpApp.runAsync(nameless, "LIMITS"))}".toString())
+    return Ok()
+}

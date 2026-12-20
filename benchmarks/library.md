@@ -7,7 +7,7 @@ its arithmetic checked, Zig with `ReleaseFast` and `ReleaseSafe`. The machine, t
 are in [How it is measured](method.md), and so are the rules of fairness (1554). `python3 trials/measure.py std/json`
 measures one module again.
 
-Not measured yet: `address`, `aes`, `alert`, `answers`, `app`, `atomic`, `certificate`, `client`, `connection`, `content`, `context`, `crypto`, `decode`, `der`, `endpoints`, `files`, `form`, `frames`, `front`, `headers`, `health`, `hmac`, `hpack`, `http2`, `http2client`, `http2stream`, `inplace`, `keys`, `model`, `mozilla`, `options`, `origins`, `p256`, `p384`, `pem`, `pool`, `process`, `records`, `regex`, `roots`, `routing`, `rsa`, `secret`, `server`, `settings`, `signals`, `signature`, `statics`, `stream`, `system`, `terminal`, `url`, `versions`, `x25519`.
+Not measured yet: `address`, `aes`, `alert`, `answers`, `app`, `atomic`, `certificate`, `client`, `connection`, `content`, `context`, `crypto`, `decode`, `der`, `endpoints`, `files`, `form`, `frames`, `front`, `headers`, `health`, `hmac`, `hpack`, `http2`, `http2client`, `http2stream`, `inplace`, `keys`, `limits`, `model`, `mozilla`, `options`, `origins`, `p256`, `p384`, `pem`, `pool`, `process`, `records`, `regex`, `roots`, `routing`, `rsa`, `secret`, `server`, `settings`, `signals`, `signature`, `statics`, `stream`, `system`, `terminal`, `url`, `versions`, `x25519`.
 
 <!-- site: leave out -->
 

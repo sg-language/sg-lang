@@ -290,6 +290,9 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     bool networks
     // The names of the policies of the link of CORS, once it is added, which `Route.cors` gives.
     List<string>? corsNames = null
+    // The names of the policies of the link of limits on rate, once it is added, which
+    // `Route.rateLimit` gives.
+    List<string>? rateNames = null
     // What changes every problem before it is written, in the order given.
     List<IProblemShaper*> shapers
     // The links of the routes (choice 3776), made once `runAsync` has them all; `null` before.
@@ -477,6 +480,24 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         this.placing("useCrossOriginProtection", HttpPlaceProtection, false)
         var link = HttpProtectionLink.made(options, ref this.mistakes)
         this.addAfterRouting(new link, HttpPlaceProtection)
+    }
+
+    // Adds the link of limits on rate (part 8, proposal 13, choices 3827 and 3828), after the
+    // protection against other sites, as ASP.NET Core's `UseRateLimiter`: a request is counted in
+    // its partition by the policy `options.global` names, then by the one of its route,
+    // `Route.rateLimit`, and one past either is answered 429, with `retry-after` when a time frees
+    // a permit; a route that says `Route { rateLimiting = false }` is counted by none. A policy
+    // that is not one, and a route that names a policy `options` does not have, are errors of the
+    // start.
+    public void useRateLimiter(ref this, RateLimiter options) {
+        this.placing("useRateLimiter", HttpPlaceRateLimit, false)
+        var link = HttpRateLink.made(options, ref this.mistakes)
+        var names = List<string>()
+        for rule in read link.rules {
+            names.add(rule.name.clone())
+        }
+        this.rateNames = names
+        this.addAfterRouting(new link, HttpPlaceRateLimit)
     }
 
     // Puts a link of `std` in its place (choice 3106): one added twice, after a link of a later
@@ -673,6 +694,10 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         var cors = app.routes.table.corsWrong(app.corsNames)
         if cors is not null {
             app.mistakes.add(cors)
+        }
+        var rate = app.routes.table.rateLimitWrong(app.rateNames)
+        if rate is not null {
+            app.mistakes.add(rate)
         }
         if !app.mistakes.isEmpty() {
             var text = List<byte>()

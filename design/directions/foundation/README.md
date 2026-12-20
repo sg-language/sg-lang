@@ -189,7 +189,9 @@ The last large work before the preview comes after them ([choices 3581 to
    the page of an application of one page; the system's sending of a file comes with the measurements. The
    requests from other origins, its third ([3823 to 3826](../../decisions/2026-12-20.md#requests-from-other-origins)):
    CORS by policies a route names, and the protection against requests from other sites, which trusts the origins
-   a route's policy takes and which `useDefaults` adds.
+   a route's policy takes and which `useDefaults` adds. The limits on rate, the first of its fourth
+   ([3827 to 3829](../../decisions/2026-12-20.md#limits-on-rate)): policies of ASP.NET Core's four kinds, by the
+   client, its `/64` for v6, by a key of the program or all in one, a global one before the route's.
 
 Then each module of the library is measured ([choice
 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), the server's memory of a connection,
