@@ -4542,12 +4542,44 @@ impl<'a> Parser<'a> {
                 return Err(Diag::error(op_span.to(self.span()), format!("there is no `{symbol}=`"))
                     .hint(format!("write it out: `{text} = {text} {symbol} ...`")));
             }
+            // `x--y`: `--` is read as one, as C reads it (choice 3917), once what follows is read.
+            let sign = (op == BinOp::Sub && *self.peek() == Tok::Minus && self.span().start == op_span.end).then(|| (self.span(), self.toks[self.i + 1].span.start));
             // Each operator of a chain nests the tree one more: `a + b + c` is `(a + b) + c`.
             self.deeper()?;
             let right = self.binary(level + 1)?;
+            if let Some((sign, next)) = sign {
+                if let Some(diag) = self.minus_before_sign(&left, op_span.to(sign), next) {
+                    return Err(diag);
+                }
+            }
             let span = left.span.to(right.span);
             left = Expr { ty: Ty::Void, moved: false, kind: ExprKind::Binary(op, Box::new(left), Box::new(right)), span };
         }
+    }
+
+    /// `x--y`, a `-` after the value `left` with a sign right after it, the two at `signs`, and
+    /// what follows them at `next` (choice 3917). C reads `--` as one, and so the two are refused,
+    /// as `--x` is in front of a value (3916): a `-` before a negative value is written apart
+    /// from its sign, `x - -y`, which is the fix. `count--` at the end of a line would take what
+    /// the next line starts with: a statement it starts is told `count -= 1` where the statement
+    /// is read (`stmt_or_tail`), and anywhere else it is refused with no edit.
+    fn minus_before_sign(&self, left: &Expr, signs: Span, next: usize) -> Option<Diag> {
+        let rest = &self.src[signs.end..];
+        let rest = rest[..rest.find('\n').unwrap_or(rest.len())].trim();
+        let place = Some(&self.src[left.span.start..left.span.end]).filter(|text| left.is_place() && !text.starts_with('('));
+        let taken = |diag: Diag| match place {
+            Some(name) => diag.note(format!("to take one away, `{name} -= 1` is a statement of its own")),
+            None => diag,
+        };
+        if rest.is_empty() || rest.starts_with("//") {
+            let statement = self.toks.get(self.statement_at).is_some_and(|token| token.span.start == left.span.start);
+            return (!statement).then(|| taken(Diag::error(signs, "there is no `--`: here it would subtract what the next line starts with, as a negative value")));
+        }
+        let start = self.src[..left.span.end].rfind('\n').map_or(0, |at| at + 1);
+        let end = self.src[next..].find('\n').map_or(self.src.len(), |at| next + at);
+        let line = format!("{} - -{}", self.src[start..left.span.end].trim_start(), self.src[next..end].trim_end());
+        let diag = Diag::error(signs, "there is no `--`: a `-` before a negative value is written apart from its sign");
+        Some(taken(diag.hint(format!("`{line}`")).fix(Span::new(left.span.end, next), " - -")))
     }
 
     /// `>>` is two `>` with nothing between them (see `Tok::Shl`).

@@ -1,0 +1,6 @@
+void main() {
+    int stock = 5
+    int returned = 3
+    int left = stock--returned
+    print(left)
+}

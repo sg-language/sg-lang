@@ -49,7 +49,8 @@ is looser than `+`, as in C: `1 << n + 1` is `1 << (n + 1)`.
 Three things have no row. An assignment (`=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`) is a
 statement, not an operator: it has no value, and stands once in a statement. So there is no `++` or `--`:
 `count += 1` and `count -= 1` are written, and `--count` is an error, where C would take one away; a negation of
-a negation is written `-(-count)`, or `- -count` with a space. A range, `a..b`, is not a value: at
+a negation is written `-(-count)`, or `- -count` with a space. `--` is read as one wherever it is written, as C
+reads it, so `x--y` is an error too: a `-` before a negative value is written apart from its sign, `x - -y`. A range, `a..b`, is not a value: at
 the head of a `for` each bound takes everything tighter than a comparison (`for i in 0..n + 1`), and between the
 brackets of an index a bound is any expression. And a comparison gives a `bool`, which `<` does not compare, so
 comparisons do not chain.
@@ -214,4 +215,5 @@ error: `--count` would be read as two signs, `-(-count)`
 
 In C and C# `--count` takes one away; read as two signs it would be the value of `count` itself, and change
 nothing. Alone on a line it is told `count -= 1`. Where it is a value, `int left = --count`, the compiler asks for
-`-(-count)` and says that `count -= 1` is a statement of its own.
+`-(-count)` and says that `count -= 1` is a statement of its own. After a value, `stock--returned` is refused as
+C refuses it, with the hint `stock - -returned`.
