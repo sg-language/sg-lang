@@ -450,6 +450,37 @@ test "a day is its text, which SQLite's date functions write and compare" {
     try dayAsText().wait()
 }
 
+async Result<void, DbError> timeAsText() {
+    var token = CancellationToken.None
+    var db = try await open("sqlite::memory:")
+    _ = try await db.executeAsync($"create table t (at time, plain)", token)
+    var opens = TimeOfDay.of(9, 30, 5) ?? panic("not a time")
+    var part = opens.plus(Duration.fromMilliseconds(120))
+    _ = try await db.executeAsync($"insert into t values ({opens}, {part})", token)
+    _ = try await db.executeAsync($"insert into t values ('9h30', time('09:30:05', '+1 hour'))", token)
+    var rows = db.reader($"select at, plain, typeof(at) from t")
+    assert(try await rows.nextAsync(token))
+    // A time of day is its text, which a column declared `time` gives as one; any other gives its text.
+    assert(rows.value(0) is TimeOfDay(kept) && kept == opens)
+    assert(rows.value(1) is Text(text) && text == "09:30:05.120")
+    assert(rows.value(2) is Text(kind) && kind == "text")
+    assert((try rows.get<TimeOfDay>(1)) == part)
+    assert(try await rows.nextAsync(token))
+    // A text that is no time of day stays a text in a column declared `time`.
+    assert(rows.value(0) is Text(other) && other == "9h30")
+    // SQLite's own `time()` writes a time of day as `TimeOfDay` does.
+    assert((try rows.get<TimeOfDay>(1)) == opens.plus(Duration.fromSeconds(3600)))
+    assert(!(try await rows.nextAsync(token)))
+    // And compares it: the texts of times of day sort as the times do, a part of a second after none.
+    assert((try await db.queryValueAsync<long>($"select count(*) from t where plain > {opens}", token)) == 2)
+    assert((try await db.queryValueAsync<long>($"select count(*) from t where plain < time({opens}, '+1 second')", token)) == 1)
+    return Ok()
+}
+
+test "a time of day is its text, which SQLite's time functions write and compare" {
+    try timeAsText().wait()
+}
+
 async Result<void, DbError> statementByStatement() {
     var token = CancellationToken.None
     var db = try await open("sqlite::memory:")

@@ -1072,3 +1072,81 @@ async Result<void, DbError> daysFromOtherKinds(string address) {
 test "a day is read from its text, and a moment is not read as one" {
     try onEach(daysFromOtherKinds).wait()
 }
+
+// The hours a shop keeps on a day of the week, each a time of day.
+struct Hours : IDecodable {
+    string day
+    TimeOfDay opens
+    TimeOfDay? closes
+}
+
+async Result<void, DbError> timesBack(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    // SQLite keeps a time of day as its text, `09:30:00`, which a column declared `time` gives back as one.
+    _ = try await db.executeAsync($"create table t (day text, opens time, closes time)", token)
+    var opens = TimeOfDay.of(9, 30, 0) ?? panic("not a time")
+    var late = TimeOfDay.parse("23:59:59.999999999") ?? panic("not a time")
+    TimeOfDay? none = null
+    TimeOfDay? closes = opens.plus(Duration.fromSeconds(8 * 3600))
+    _ = try await db.executeAsync($"insert into t values ({"monday"}, {opens}, {closes})", token)
+    _ = try await db.executeAsync($"insert into t values ({"friday"}, {late}, {none})", token)
+    var rows = try await db.queryAsync<Hours>($"select * from t", token)
+    assert(rows.length() == 2)
+    assert(rows[0].day == "monday" && rows[0].opens == opens && rows[0].closes is not null)
+    assert((rows[0].closes ?? opens).since(opens) == Duration.fromSeconds(8 * 3600))
+    assert(rows[1].day == "friday" && rows[1].opens == late && rows[1].closes is null)
+    // A row is found by its time, and a time is written as its text, the seconds always.
+    assert((try await db.queryValueAsync<string>($"select day from t where opens = {late}", token)) == "friday")
+    assert((try await db.queryValueAsync<TimeOfDay>($"select opens from t where day = {"monday"}", token)) == opens)
+    assert((try await lines(ref db, $"select opens, closes from t where day = {"monday"}"))[0] == "09:30:00|17:30:00")
+    return Ok()
+}
+
+test "a time of day goes in as itself and comes back the same" {
+    try onEach(timesBack).wait()
+}
+
+async Result<void, DbError> timesFromOtherKinds(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table t (k, v)", token)
+    var opens = TimeOfDay.of(9, 30, 0) ?? panic("not a time")
+    var values = List<DbValue> {
+        DbValue.Text("text"), DbValue.Text("09:30:00"), DbValue.Text("minutes"), DbValue.Text("09:30"),
+        DbValue.Text("end"), DbValue.Text("24:00:00"), DbValue.Text("offset"), DbValue.Text("09:30:00+03:00"),
+        DbValue.Text("number"), DbValue.Integer(93000), DbValue.Text("none"), DbValue.Null
+    }
+    for at in 0..values.length() / 2 {
+        _ = try await db.executeAsync($"insert into t values ({values[2 * at]}, {values[2 * at + 1]})", token)
+    }
+    // Its text, with its seconds or without, and no other.
+    assert((try await db.queryValueAsync<TimeOfDay>($"select v from t where k = {"text"}", token)) == opens)
+    assert((try await db.queryValueAsync<TimeOfDay>($"select v from t where k = {"minutes"}", token)) == opens)
+    var end = failureOf(await db.queryValueAsync<TimeOfDay>($"select v from t where k = {"end"}", token))
+    assert(end.code == DecodeError.InvalidText && end.message == "the column v holds `24:00:00`, which is no time of day")
+    var offset = failureOf(await db.queryValueAsync<TimeOfDay>($"select v from t where k = {"offset"}", token))
+    assert(offset.code == DecodeError.InvalidText && offset.message == "the column v holds `09:30:00+03:00`, which is no time of day")
+    var number = failureOf(await db.queryValueAsync<TimeOfDay>($"select v from t where k = {"number"}", token))
+    assert(number.code == DecodeError.WrongKind && number.message == "the column v holds a whole number, read as a time of day")
+    var none = failureOf(await db.queryValueAsync<TimeOfDay>($"select v from t where k = {"none"}", token))
+    assert(none.code == DecodeError.Null && none.message == "the column v holds null, read as a time of day")
+    assert((try await db.queryValueAsync<TimeOfDay?>($"select v from t where k = {"none"}", token)) is null)
+    // A moment is no time of day: which time the clocks show depends on the place, which the program says.
+    var moment = DateTime.utc(2026, 12, 20, 22, 30, 0) ?? panic("not a moment")
+    _ = try await db.executeAsync($"create table m (at datetime)", token)
+    _ = try await db.executeAsync($"insert into m values ({moment})", token)
+    var seen = failureOf(await db.queryValueAsync<TimeOfDay>($"select at from m", token))
+    assert(seen.code == DecodeError.WrongKind && seen.message == "the column at holds a moment, read as a time of day")
+    var stored = try await db.queryValueAsync<DateTime>($"select at from m", token)
+    assert(stored.timeOfDay() == (TimeOfDay.of(22, 30, 0) ?? panic("not a time")))
+    var istanbul = stored.withOffset(Duration.fromSeconds(3 * 3600)) ?? panic("not an offset")
+    assert(istanbul.timeOfDay() == (TimeOfDay.of(1, 30, 0) ?? panic("not a time")))
+    // A day and a time of day give the moment back.
+    assert((stored.date().atUtc(stored.timeOfDay()) ?? panic("not a moment")) == stored)
+    return Ok()
+}
+
+test "a time of day is read from its text, and a moment is not read as one" {
+    try onEach(timesFromOtherKinds).wait()
+}

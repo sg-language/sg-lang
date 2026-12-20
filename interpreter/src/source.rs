@@ -23,7 +23,7 @@ pub const STD_MODULE: &str = "std";
 /// The files of the language's own module, each with the types it brings: a program that names
 /// one of them gets the file.
 static STD_FILES: &[(&str, &str, &[&str])] = &[
-    ("time.sg", include_str!("std/time.sg"), &["Duration", "Instant", "DateTime", "DateTimeOffset", "Date", "DayOfWeek", "DateError", "Clock"]),
+    ("time.sg", include_str!("std/time.sg"), &["Duration", "Instant", "DateTime", "DateTimeOffset", "Date", "TimeOfDay", "DayOfWeek", "DateError", "Clock"]),
     ("random.sg", include_str!("std/random.sg"), &["Random", "SecureRandom"]),
     ("secret.sg", include_str!("std/secret.sg"), &["Secret"]),
     ("atomic.sg", include_str!("std/atomic.sg"), &["MemoryOrder"]),

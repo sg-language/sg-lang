@@ -296,8 +296,8 @@ public enum DayOfWeek : ICopyable, IEquatable, IHashable, IFormattable {
 
 // The part of a date or a time that `DateTime.utc` was given wrong, a moment outside the years
 // a `DateTime` holds, an offset from UTC of a day or more or with a part of a second, a time the
-// clocks of the place skipped (`DateTimeOffset.local`), or where a text stops being one that
-// `parse` reads.
+// clocks of the place skipped (`DateTimeOffset.local`, `Date.atLocal`), or where a text stops
+// being one that `parse` reads.
 public open union DateError : ICopyable, IEquatable, IHashable, IFormattable {
     InvalidMonth
     InvalidDay
@@ -483,6 +483,12 @@ public struct DateTime : ICopyable, IEquatable, IHashable, IComparable, IFormatt
         return Date { days = (int)floorDivide(this.ns, 86400000000000) }
     }
 
+    // The time of day of the moment in UTC (choice 3921): `toLocal().timeOfDay()` is the time the
+    // clocks show where the program runs.
+    public TimeOfDay timeOfDay(read this) {
+        return TimeOfDay { ns = floorModulo(this.ns, 86400000000000) }
+    }
+
     // The moment as HTTP writes it in `Date` and `Last-Modified` (RFC 9110's IMF-fixdate, choice
     // 1866): `Sun, 06 Nov 1994 08:49:37 GMT`, always in GMT, the part of a second left out.
     public string toHttpDate(read this) {
@@ -542,26 +548,7 @@ public struct DateTimeOffset : ICopyable, IEquatable, IHashable, IComparable, IF
     // `DateTime.utc` checks them.
     public Result<DateTimeOffset, DateError> local(int year, int month, int day, int hour, int minute, int second) {
         var wall = try civilSeconds(year, month, day, hour, minute, second)
-        // A moment the clocks show this at is the date and time less an offset in force at that
-        // moment. The offsets around it are those in force a day before, at it and a day after,
-        // as counted in UTC: the clocks change at most once in two days.
-        long? found = null
-        var shift = -1
-        while shift <= 1 {
-            var offset = System.offsetAt(wall + shift * 86400)
-            var moment = wall - offset
-            if System.offsetAt(moment) == offset && (found is null || moment < found) {
-                found = moment
-            }
-            shift += 1
-        }
-        if found is null {
-            return Error(DateError.SkippedLocalTime)
-        }
-        if !holdsSeconds(found, 0) {
-            return Error(DateError.OutOfRange)
-        }
-        return Ok(DateTimeOffset { ns = found * 1000000000, ahead = (int)(wall - found) })
+        return localMoment(wall, 0)
     }
 
     // A moment in RFC 3339, the form of ISO 8601 that `print` writes: `2026-11-18T12:30:05+03:00`,
@@ -584,26 +571,7 @@ public struct DateTimeOffset : ICopyable, IEquatable, IHashable, IComparable, IF
         var minute = try digitsAt(text, ref at, 2)
         try expect(text, ref at, ':')
         var second = try digitsAt(text, ref at, 2)
-        var part = 0
-        if at < text.length() && text[at] == '.' {
-            at += 1
-            var count = 0
-            while at < text.length() && text[at] >= '0' && text[at] <= '9' {
-                if count == 9 {
-                    return Error(DateError.InvalidText(at))
-                }
-                part = part * 10 + (text[at] - '0')
-                count += 1
-                at += 1
-            }
-            if count == 0 {
-                return Error(DateError.InvalidText(at))
-            }
-            while count < 9 {
-                part *= 10
-                count += 1
-            }
-        }
+        var part = try fractionAt(text, ref at)
         var offset = 0
         var offsetValid = true
         if at < text.length() && text[at] == 'Z' {
@@ -687,6 +655,11 @@ public struct DateTimeOffset : ICopyable, IEquatable, IHashable, IComparable, IF
     // The day the clocks of the place show at the moment (choice 3921).
     public Date date(read this) {
         return Date { days = (int)floorDivide(this.wallSeconds(), 86400) }
+    }
+
+    // The time the clocks of the place show at the moment (choice 3921).
+    public TimeOfDay timeOfDay(read this) {
+        return TimeOfDay { ns = floorModulo(this.wallSeconds(), 86400) * 1000000000 + floorModulo(this.ns, 1000000000) }
     }
 
     // The time from `earlier` to this moment, whatever their offsets; negative when `earlier` is
@@ -830,6 +803,33 @@ public struct Date : ICopyable, IEquatable, IHashable, IComparable, IFormattable
         return this.days - earlier.days
     }
 
+    // The moment of this day at `time` in UTC (choice 3922): `OutOfRange` outside the years a
+    // `DateTime` holds.
+    public Result<DateTime, DateError> atUtc(read this, TimeOfDay time) {
+        long seconds = this.days
+        seconds = seconds * 86400 + time.ns / 1000000000
+        var part = (int)(time.ns % 1000000000)
+        if !holdsSeconds(seconds, part) {
+            return Error(DateError.OutOfRange)
+        }
+        return Ok(DateTime { ns = seconds * 1000000000 + part })
+    }
+
+    // The moment the clocks of the system's time zone show this day and `time` at, as
+    // `DateTimeOffset.local` gives it (choice 3922): `SkippedLocalTime` when they skip it, the
+    // earlier of the two when they show it twice, and `OutOfRange` outside the years a `DateTime`
+    // holds.
+    public Result<DateTimeOffset, DateError> atLocal(read this, TimeOfDay time) {
+        // As `civilSeconds` does: a year this far out is outside the range whatever the offset.
+        var year = civilFromDays(this.days).year
+        if year < 1000 || year > 3000 {
+            return Error(DateError.OutOfRange)
+        }
+        long wall = this.days
+        wall = wall * 86400 + time.ns / 1000000000
+        return localMoment(wall, (int)(time.ns % 1000000000))
+    }
+
     public int compare(read this, read Date other) {
         return this.days.compare(other.days)
     }
@@ -845,6 +845,116 @@ public struct Date : ICopyable, IEquatable, IHashable, IComparable, IFormattable
 // 9999-12-31.
 const long FirstDay = -719162
 const long LastDay = 2932896
+
+// A time a clock shows, with no day and no place (choice 3919): a shop opens at 09:00, a job runs
+// at 02:00 each night. It runs from `00:00:00` to `23:59:59.999999999`, and has no `24:00:00`.
+// `TimeOfDay.of`, `TimeOfDay.parse` and `TimeOfDay.midnight()` make one, and a moment gives its own:
+// `DateTime.now().toLocal().timeOfDay()`. A day and a time give a moment by the place they are at,
+// `day.atUtc(time)` and `day.atLocal(time)`. In order by the time.
+public struct TimeOfDay : ICopyable, IEquatable, IHashable, IComparable, IFormattable {
+    // The nanoseconds since midnight.
+    long ns
+
+    // The time of these parts (choice 3920): `InvalidHour`, `InvalidMinute` and `InvalidSecond`,
+    // checked in that order. A part of a second comes by `plus` or by `parse`.
+    public Result<TimeOfDay, DateError> of(int hour, int minute, int second) {
+        if hour < 0 || hour > 23 {
+            return Error(DateError.InvalidHour)
+        }
+        if minute < 0 || minute > 59 {
+            return Error(DateError.InvalidMinute)
+        }
+        if second < 0 || second > 59 {
+            return Error(DateError.InvalidSecond)
+        }
+        long seconds = hour
+        seconds = seconds * 3600 + minute * 60 + second
+        return Ok(TimeOfDay { ns = seconds * 1000000000 })
+    }
+
+    // `00:00:00`, where the moments of a day start.
+    public TimeOfDay midnight() {
+        return TimeOfDay { ns = 0 }
+    }
+
+    // A time written `09:30:05`, with 1 to 9 digits of a part of a second after a point,
+    // `09:30:05.120`, or `09:30` with no seconds, as HTML's `<input type="time">` sends it (choice
+    // 3926). No offset is read. `InvalidText` at the first byte that does not fit, then the parts
+    // checked as `of` checks them: `24:00:00` is `InvalidHour`, and `23:59:60` `InvalidSecond`.
+    public Result<TimeOfDay, DateError> parse(read string text) {
+        nint at = 0
+        var hour = try digitsAt(text, ref at, 2)
+        try expect(text, ref at, ':')
+        var minute = try digitsAt(text, ref at, 2)
+        var second = 0
+        var part = 0
+        if at < text.length() && text[at] == ':' {
+            at += 1
+            second = try digitsAt(text, ref at, 2)
+            part = try fractionAt(text, ref at)
+        }
+        if at != text.length() {
+            return Error(DateError.InvalidText(at))
+        }
+        var time = try TimeOfDay.of(hour, minute, second)
+        return Ok(TimeOfDay { ns = time.ns + part })
+    }
+
+    public int hour(read this) {
+        return (int)(this.ns / 3600000000000)
+    }
+
+    public int minute(read this) {
+        return (int)(this.ns / 60000000000 % 60)
+    }
+
+    public int second(read this) {
+        return (int)(this.ns / 1000000000 % 60)
+    }
+
+    public int nanosecond(read this) {
+        return (int)(this.ns % 1000000000)
+    }
+
+    // The time the clock shows a span later, going round midnight (choice 3924): 23:30 and an hour
+    // is 00:30. The day it crosses is not counted; a span added to a moment counts it.
+    public TimeOfDay plus(read this, Duration span) {
+        var shown = this.ns + floorModulo(span.ns, NanosecondsOfADay)
+        if shown >= NanosecondsOfADay {
+            shown -= NanosecondsOfADay
+        }
+        return TimeOfDay { ns = shown }
+    }
+
+    // The time the clock shows a span earlier, going round midnight: 00:30 less an hour is 23:30.
+    public TimeOfDay minus(read this, Duration span) {
+        var shown = this.ns - floorModulo(span.ns, NanosecondsOfADay)
+        if shown < 0 {
+            shown += NanosecondsOfADay
+        }
+        return TimeOfDay { ns = shown }
+    }
+
+    // The time from `earlier` to this time; negative when `earlier` is later (choice 3924): 01:00
+    // since 03:00 is minus 2 hours, never 22. A night shift from 22:00 to 06:00 adds a day to it.
+    public Duration since(read this, TimeOfDay earlier) {
+        return Duration { ns = this.ns - earlier.ns }
+    }
+
+    public int compare(read this, read TimeOfDay other) {
+        return this.ns.compare(other.ns)
+    }
+
+    // `09:30:05`, the seconds always, with the part of a second in 3, 6 or 9 digits when there is
+    // one: `09:30:05.120` (choice 3926).
+    public void format(read this, ref Formatter f) {
+        var seconds = this.ns / 1000000000
+        f.write($"{seconds / 3600:D2}:{seconds / 60 % 60:D2}:{seconds % 60:D2}")
+        writeFraction((int)(this.ns % 1000000000), ref f)
+    }
+}
+
+const long NanosecondsOfADay = 86400000000000
 
 struct Civil : ICopyable {
     int year
@@ -884,6 +994,33 @@ bool holdsSeconds(long seconds, int part) {
     return seconds >= -9223372036 && (seconds < 9223372036 || seconds == 9223372036 && part <= 854775807)
 }
 
+// The moment the clocks of the system's time zone show a date and a time of day at, `wall` seconds
+// and `part` nanoseconds after 1970 counted as if they were in UTC: `SkippedLocalTime` when they
+// skip it, the earlier of the two when they show it twice, `OutOfRange` when a `DateTime` does not
+// hold it.
+Result<DateTimeOffset, DateError> localMoment(long wall, int part) {
+    // A moment the clocks show this at is the date and time less an offset in force at that
+    // moment. The offsets around it are those in force a day before, at it and a day after, as
+    // counted in UTC: the clocks change at most once in two days.
+    long? found = null
+    var shift = -1
+    while shift <= 1 {
+        var offset = System.offsetAt(wall + shift * 86400)
+        var moment = wall - offset
+        if System.offsetAt(moment) == offset && (found is null || moment < found) {
+            found = moment
+        }
+        shift += 1
+    }
+    if found is null {
+        return Error(DateError.SkippedLocalTime)
+    }
+    if !holdsSeconds(found, part) {
+        return Error(DateError.OutOfRange)
+    }
+    return Ok(DateTimeOffset { ns = found * 1000000000 + part, ahead = (int)(wall - found) })
+}
+
 // The day of the week of a day counted from 1970-01-01, which was a Thursday.
 DayOfWeek weekday(long days) {
     var day = floorModulo(days + 3, 7)
@@ -909,6 +1046,12 @@ void writeCivil(long seconds, int part, ref Formatter f) {
     var date = civilFromDays(floorDivide(seconds, 86400))
     var time = floorModulo(seconds, 86400)
     f.write($"{date.year:D4}-{date.month:D2}-{date.day:D2}T{time / 3600:D2}:{time / 60 % 60:D2}:{time % 60:D2}")
+    writeFraction(part, ref f)
+}
+
+// The fraction of a second of `part` nanoseconds in 3, 6 or 9 digits after a point, as few as
+// hold it; nothing for none.
+void writeFraction(int part, ref Formatter f) {
     if part != 0 {
         if part % 1000000 == 0 {
             f.write($".{part / 1000000:D3}")
@@ -986,6 +1129,32 @@ Result<void, DateError> expect(read string text, ref nint at, byte expected) {
     }
     at += 1
     return Ok()
+}
+
+// The fraction of a second at `at` in nanoseconds: a point and 1 to 9 digits, which `at` moves
+// past, or 0 where no point is; `InvalidText` at a point with no digit after it or at a tenth one.
+Result<int, DateError> fractionAt(read string text, ref nint at) {
+    var part = 0
+    if at < text.length() && text[at] == '.' {
+        at += 1
+        var count = 0
+        while at < text.length() && text[at] >= '0' && text[at] <= '9' {
+            if count == 9 {
+                return Error(DateError.InvalidText(at))
+            }
+            part = part * 10 + (text[at] - '0')
+            count += 1
+            at += 1
+        }
+        if count == 0 {
+            return Error(DateError.InvalidText(at))
+        }
+        while count < 9 {
+            part *= 10
+            count += 1
+        }
+    }
+    return Ok(part)
 }
 
 // How many decimal digits a positive number has.

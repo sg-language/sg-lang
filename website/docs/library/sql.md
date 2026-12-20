@@ -96,6 +96,7 @@ A value is taken by its kind, as the encoders of the program's types take it (`w
 | A variant of an enum | `DbValue.Text` of its name, as it is written |
 | A `DateTime` | `DbValue.Time` |
 | A [`Date`](time.md#date) | `DbValue.Date`, which SQLite, with no such kind, keeps as its text, `2026-12-20` |
+| A [`TimeOfDay`](time.md#timeofday) | `DbValue.TimeOfDay`, which SQLite, with no such kind, keeps as its text, `09:30:05` |
 | A `DbValue` | Itself |
 | A type that writes a kind of a database by its name (`writeNamed`) | `DbValue.Other` of that kind |
 | A `Duration`, a `DateTimeOffset`, a kind of its own | `DbValue.Text` of its text |
@@ -220,6 +221,7 @@ back from it, as a format people read gives it.
 | `List<byte>` | `Bytes` |
 | `DateTime`, `DateTimeOffset` | A `Time`, which a `DateTimeOffset` reads at `+00:00`, and a `Text` in RFC 3339, at its offset, a space in the place of the `T` too, as SQL writes a moment; a text with no offset from UTC is `InvalidText`, since what it means is not written |
 | [`Date`](time.md#date) | A `Date`, and a `Text` written `2026-12-20`, as SQLite's `date()` writes one; another text is `InvalidText`, and a year 0 `OutOfRange`. A `Time` is not a day: which day a moment is depends on the place, which the program says with `get<DateTimeOffset>(i).date()` or `get<DateTime>(i).date()` |
+| [`TimeOfDay`](time.md#timeofday) | A `TimeOfDay`, and a `Text` written `09:30:05`, with a part of a second or none, or `09:30`, as SQLite's `time()` writes one; another text, `24:00:00` too, is `InvalidText`. A `Time` is not a time of day, which depends on the place as a day does: `get<DateTimeOffset>(i).timeOfDay()` |
 | `Duration` | A `Text` as a `Duration` writes itself, `1m30s`; a whole number, of no known unit, is not one |
 | An enum | A `Text` of the name of a variant, as it is written or in snake_case, in any case (`OnHold`, `on_hold`, `ONHOLD`), or an `Integer` of its number |
 | `T?` | `Null` as `null`, and any other value as a `T` |
@@ -292,11 +294,12 @@ A value of a column, or of a parameter: an open union, so a `match` on it outsid
 | `Bool(bool value)` | `true` or `false` |
 | `Time(DateTime value)` | A moment |
 | `Date(Date value)` | A [day](time.md#date) without its time: PostgreSQL's and SQL Server's `date` |
+| `TimeOfDay(TimeOfDay value)` | A [time of day](time.md#timeofday): PostgreSQL's and SQL Server's `time` |
 | `Other(DbOther value)` | A value of a kind the database has of its own and no variant here is: PostgreSQL's `inet` or `int4range`, SQL Server's `hierarchyid` |
 
 It is `IClonable`, and `IFormattable`: `print` writes `null`, the number, a decimal with its digits, a UUID as its
-text, `true`, the text itself, `3 bytes` for bytes, a moment in RFC 3339, a day as `2026-12-20`, and the text of a
-kind of the database's own. It is `IEncodable` as what it carries:
+text, `true`, the text itself, `3 bytes` for bytes, a moment in RFC 3339, a day as `2026-12-20`, a time of day as
+`09:30:05`, and the text of a kind of the database's own. It is `IEncodable` as what it carries:
 written into a `$"..."` of a `SqlText` it is the parameter it holds, and JSON writes the value itself. A `match`
 reads what it carries:
 
@@ -542,7 +545,8 @@ What a driver keeps to:
   may work.
 - A value of a kind its database has and `DbValue` has not is `Other`, named as the database names the kind;
   one given in a command that its database has not is written as its text.
-- A database that keeps no `bool`, moment or day of its own has them read by the type a column was declared
-  with, where the driver can: the SQLite of the example gives a `Bool` for the 1 and the 0 of a column declared
-  `boolean`, a `Time` for a moment written in one declared `datetime` or `timestamp`, as mattn's driver of Go
-  does, and a `Date` for a day written in one declared `date`. Any other value is given as it is.
+- A database that keeps no `bool`, moment, day or time of day of its own has them read by the type a column was
+  declared with, where the driver can: the SQLite of the example gives a `Bool` for the 1 and the 0 of a column
+  declared `boolean`, a `Time` for a moment written in one declared `datetime` or `timestamp`, as mattn's driver
+  of Go does, a `Date` for a day written in one declared `date`, and a `TimeOfDay` for a time written in one
+  declared `time`. Any other value is given as it is.

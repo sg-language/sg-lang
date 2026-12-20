@@ -605,10 +605,21 @@ struct JsonDecoder<from source> : IDecoder {
 
     // A decimal is a number, read from its digits exactly and never through a `double` (choice
     // 3899): one a `decimal` does not hold is `OutOfRange`, never rounded. A UUID is a string of
-    // RFC 9562's text, and a date one of RFC 3339's `full-date`, read here so that one that is not
-    // says what it must be (choices 3911, 3927). JSON has no other kind of its own: a moment is its
-    // text, which the next call reads.
+    // RFC 9562's text, a date one of RFC 3339's `full-date` and a time of day one `TimeOfDay.parse`
+    // reads, read here so that one that is not says what it must be (choices 3911, 3927). JSON has
+    // no other kind of its own: a moment is its text, which the next call reads.
     public Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind) {
+        if kind == SpecialKind.TimeOfDay {
+            var given = this.take()
+            if given != JsonFound.String {
+                return Error(this.other(given, JsonWantTimeOfDay))
+            }
+            string text = try this.owned()
+            match TimeOfDay.parse(text) {
+                Ok(time) => return Ok(SpecialValue.TimeOfDay(time))
+                Error(_) => return Error(this.problem(DecodeError.InvalidText, JsonWantTimeOfDay))
+            }
+        }
         if kind == SpecialKind.Date {
             var given = this.take()
             if given != JsonFound.String {

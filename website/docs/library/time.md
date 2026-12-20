@@ -1,6 +1,6 @@
 ---
 title: Time
-description: Duration, Instant, DateTime, DateTimeOffset and Date, and the clocks under them.
+description: Duration, Instant, DateTime, DateTimeOffset, Date and TimeOfDay, and the clocks under them.
 sidebar_position: 5
 ---
 
@@ -8,9 +8,10 @@ sidebar_position: 5
 
 A `Duration` is a span of time. An `Instant` is a reading of the monotonic clock, which never goes back, for
 measuring how long something took. A `DateTime` is a moment of the calendar in UTC, and a `DateTimeOffset` the
-same moment as the clocks of a place show it. A `Date` is a day of the calendar, with no time and no place. All
-five are `ICopyable`, `IEquatable`, `IHashable` and `IComparable`, and all but `Instant` are printed. They are written in SG, in the language's own module `std`, which a program
-gets by naming one of them.
+same moment as the clocks of a place show it. A `Date` is a day of the calendar, with no time and no place, and a
+`TimeOfDay` a time a clock shows, with no day and no place. All six are `ICopyable`, `IEquatable`, `IHashable` and
+`IComparable`, and all but `Instant` are printed. They are written in SG, in the language's own module `std`, which
+a program gets by naming one of them.
 
 A method that compares (`compare`) takes the other value as `read`: `a.compare(b)`. `<`, `==` and the
 others need nothing written.
@@ -144,6 +145,7 @@ Gregorian calendar.
 | `int year(read this)`, `month`, `day`, `hour`, `minute`, `second`, `nanosecond` | The parts, in UTC |
 | `DayOfWeek dayOfWeek(read this)` | `Monday` to `Sunday` |
 | `Date date(read this)` | The day of the moment, in UTC |
+| `TimeOfDay timeOfDay(read this)` | The time of day of the moment, in UTC |
 | `long unixSeconds(read this)`, `unixMilliseconds` | The count since 1970, rounded down |
 | `Duration since(read this, DateTime earlier)` | The time from `earlier` to this |
 | `DateTime plus(read this, Duration span)`, `minus` | A moment a span later, or earlier |
@@ -223,7 +225,7 @@ was: `plus` of a day after the clocks of the place changed gives the old offset,
 | `Result<DateTimeOffset, DateError> DateTimeOffset.parse(read string text)` | RFC 3339: the offset `Z`, `+hh:mm` or `-hh:mm` |
 | `DateTime toUtc(read this)` | The moment in UTC |
 | `Duration offset(read this)` | How far the place is ahead of UTC; negative west of it |
-| `year`, `month`, `day`, `hour`, `minute`, `second`, `nanosecond`, `dayOfWeek`, `date` | The parts, and the day, as the clocks of the place show them |
+| `year`, `month`, `day`, `hour`, `minute`, `second`, `nanosecond`, `dayOfWeek`, `date`, `timeOfDay` | The parts, the day and the time of day, as the clocks of the place show them |
 | `since`, `plus`, `minus`, `compare` | As on `DateTime`; `plus` keeps the offset |
 
 The time zone of the system is `TZ` and `/etc/localtime` on Linux and macOS, and the zone set in Windows.
@@ -274,6 +276,8 @@ to 9999 of the Gregorian calendar, also before it was in use.
 | `Date plusDays(read this, int count)` | The day `count` days later, earlier for a negative count |
 | `Date plusMonths(read this, int count)` | The day `count` months later, on the last day of a month too short for the day: 31 January and a month is 28 February |
 | `int daysSince(read this, Date earlier)` | The days from `earlier` to this; negative when `earlier` is later |
+| `Result<DateTime, DateError> atUtc(read this, TimeOfDay time)` | The moment of the day at `time` in UTC; `OutOfRange` outside the years a `DateTime` holds |
+| `Result<DateTimeOffset, DateError> atLocal(read this, TimeOfDay time)` | The moment the clocks of the system's time zone show the day and `time` at, as `DateTimeOffset.local` gives it |
 | `int compare(read this, read Date other)` | Negative, 0 or positive |
 
 `print` writes `2026-12-20`, and `Date.parse` reads that back; a form of a country, `20.12.2026`, is written
@@ -317,13 +321,75 @@ true
 true
 ```
 
+## `TimeOfDay`
+
+A time a clock shows, with no day and no place: a shop opens at 09:00, an alarm rings at 07:30, a job runs at
+02:00 each night. It is the nanoseconds since midnight in a `long`, from `00:00:00` to `23:59:59.999999999`; there
+is no `24:00:00`, which is the next day's `00:00:00`.
+
+| Signature | What it does |
+|---|---|
+| `Result<TimeOfDay, DateError> TimeOfDay.of(int hour, int minute, int second)` | A time from its parts: `InvalidHour`, `InvalidMinute`, `InvalidSecond` |
+| `TimeOfDay TimeOfDay.midnight()` | `00:00:00`, where the moments of a day start |
+| `Result<TimeOfDay, DateError> TimeOfDay.parse(read string text)` | A time written `09:30:05`, with 1 to 9 digits of a part of a second after a point, or `09:30` with no seconds; no offset |
+| `int hour(read this)`, `minute`, `second`, `nanosecond` | The parts |
+| `TimeOfDay plus(read this, Duration span)`, `minus` | The time the clock shows a span later, or earlier, going round midnight: 23:30 and an hour is 00:30 |
+| `Duration since(read this, TimeOfDay earlier)` | The time from `earlier` to this; negative when `earlier` is later: 01:00 since 03:00 is minus 2 hours |
+| `int compare(read this, read TimeOfDay other)` | Negative, 0 or positive |
+
+`print` writes `09:30:05`, the seconds always, and a part of a second in 3, 6 or 9 digits when there is one,
+`09:30:05.120`; `TimeOfDay.parse` reads that back, and `09:30` as HTML's `<input type="time">` sends it. `plus` and
+`minus` do not count the day they cross: a span added to a moment counts it. `since` does not go round the clock,
+so two times taken in the wrong order are told from a night shift, which adds a day to its negative span.
+
+A moment gives its time of day: `timeOfDay()` of a `DateTime` in UTC, that of a `DateTimeOffset` as the clocks of
+its place show it. A day and a time give a moment by the place they are at: `day.atUtc(time)` in UTC, and
+`day.atLocal(time)` by the clocks of the system's time zone, `SkippedLocalTime` for a time they skip and the
+earlier of two for a time they show twice.
+
+A `TimeOfDay` is made by its functions only; `TimeOfDay { ... }` is an error whose hint names them. JSON writes it
+as the string of its text, a database as its own `time` or as that text ([Databases](sql.md#reading-a-value-as-a-type)).
+
+```sg
+Result<void, DateError> main() {
+    var opens = try TimeOfDay.of(9, 30, 0)
+    print($"{opens} {opens.hour()} {opens.minute()}")
+    var late = try TimeOfDay.parse("23:30")
+    print(late.plus(Duration.fromSeconds(3600)))
+    print(opens.since(late))
+    print(late.since(opens))
+    var moment = try DateTime.utc(2026, 12, 20, 22, 30, 15)
+    print(moment.timeOfDay())
+    print((try moment.withOffset(Duration.fromSeconds(3 * 3600))).timeOfDay())
+    print(try moment.date().atUtc(opens))
+    print(TimeOfDay.parse("24:00:00") is Error(InvalidHour))
+    print(TimeOfDay.parse("9:30") is Error(InvalidText(1)))
+    return Ok()
+}
+```
+
+It prints:
+
+```text
+09:30:00 9 30
+00:30:00
+-50400s
+50400s
+22:30:15
+01:30:15
+2026-12-20T09:30:00Z
+true
+true
+```
+
 ## `DateError`
 
-`InvalidMonth`, `InvalidDay`, `InvalidHour`, `InvalidMinute`, `InvalidSecond` (a second of 60 too: leap
-seconds are not counted), `OutOfRange` (outside the years a `DateTime` holds, or 1 to 9999 for a `Date`),
-`InvalidOffset` (a day or more either way, or a part of a second), `SkippedLocalTime`, and `InvalidText(nint
-position)`, the place where a text stops being RFC 3339. The parts are checked in order, the month before the day, so that the day is checked
-against its month.
+`InvalidMonth`, `InvalidDay`, `InvalidHour` (`24:00:00` too: a day ends at the next one's midnight),
+`InvalidMinute`, `InvalidSecond` (a second of 60 too: leap seconds are not counted), `OutOfRange` (outside the
+years a `DateTime` holds, or 1 to 9999 for a `Date`), `InvalidOffset` (a day or more either way, or a part of a
+second), `SkippedLocalTime`, and `InvalidText(nint position)`, the place where a text stops being one `parse`
+reads. The parts are checked in order, the month before the day, so that the day is checked against its month,
+and the hour before the minute and the second.
 
 ## `Clock`
 

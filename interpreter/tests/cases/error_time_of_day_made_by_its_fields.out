@@ -1,0 +1,5 @@
+error: a `TimeOfDay` is made by its functions, not field by field
+  --> error_time_of_day_made_by_its_fields.sg:2:17
+ 2 |     var opens = TimeOfDay { ns = 0 }
+   |                 ^^^^^^^^^
+  hint: `TimeOfDay.of(hour, minute, second)`, `TimeOfDay.midnight()`, `TimeOfDay.parse(text)`, `moment.timeOfDay()`

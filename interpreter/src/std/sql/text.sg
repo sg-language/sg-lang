@@ -165,6 +165,7 @@ struct SqlParameter : IEncoder {
             Decimal(number) => this.taken = DbValue.Decimal(number)
             Uuid(id) => this.taken = DbValue.Uuid(id)
             Date(day) => this.taken = DbValue.Date(day)
+            TimeOfDay(time) => this.taken = DbValue.TimeOfDay(time)
             _ => this.taken = DbValue.Text($"{value}".toString())
         }
     }

@@ -21,6 +21,9 @@ public open union DbValue : IFormattable, IClonable, IEncodable {
     // A day without its time (choice 3928): PostgreSQL's and SQL Server's `date`. A database with
     // no such kind keeps its text, `2026-12-20`, which a row reads back.
     Date(Date value)
+    // A time of day (choice 3928): PostgreSQL's and SQL Server's `time`. A database with no such
+    // kind keeps its text, `09:30:05`, which a row reads back.
+    TimeOfDay(TimeOfDay value)
     Text(string value)
     Bytes(List<byte> value)
     Bool(bool value)
@@ -38,6 +41,7 @@ public open union DbValue : IFormattable, IClonable, IEncodable {
             Decimal(value) => f.write($"{value}")
             Uuid(value) => f.write(value)
             Date(value) => f.write(value)
+            TimeOfDay(value) => f.write(value)
             Text(value) => f.write(value)
             Bytes(value) => f.write($"{value.length()} {(value.length() == 1 ? "byte" : "bytes")}")
             Bool(value) => f.write($"{value}")
@@ -56,6 +60,7 @@ public open union DbValue : IFormattable, IClonable, IEncodable {
             Decimal(value) => to.writeSpecial(SpecialValue.Decimal(value))
             Uuid(value) => to.writeSpecial(SpecialValue.Uuid(value))
             Date(value) => to.writeSpecial(SpecialValue.Date(value))
+            TimeOfDay(value) => to.writeSpecial(SpecialValue.TimeOfDay(value))
             Text(value) => to.writeString(value)
             Bytes(value) => to.writeBytes(value)
             Bool(value) => to.writeBool(value)

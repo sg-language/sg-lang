@@ -2582,6 +2582,15 @@ void at(read string utc) {
     print($"{moment} -> {seen} {seen.offset()} {seen.hour()} {seen.dayOfWeek()}")
 }
 
+void atLocal(int year, int month, int day, read string time) {
+    var date = Date.of(year, month, day) ?? panic("a day")
+    var clock = TimeOfDay.parse(time) ?? panic("a time")
+    match date.atLocal(clock) {
+        Ok(moment) => print($"{date} {clock}: {moment} = {moment.toUtc()}, {moment.date()} {moment.timeOfDay()}")
+        Error(cause) => print($"{date} {clock}: {cause}")
+    }
+}
+
 void main() {
     at("2026-01-15T12:00:00Z")
     at("2026-07-01T12:00:00Z")
@@ -2605,6 +2614,15 @@ void main() {
     var half = Duration.fromSeconds(86400 * 182)
     print(winter.plus(half))
     print(winter.toUtc().plus(half).toLocal())
+    // A day and a time of day by the same clocks (choice 3922), the part of a second kept.
+    atLocal(2026, 3, 29, "01:59:59.5")
+    atLocal(2026, 3, 29, "02:30")
+    atLocal(2026, 3, 29, "03:00")
+    atLocal(2026, 10, 25, "02:30:00.250")
+    atLocal(2026, 10, 25, "03:00")
+    atLocal(2026, 12, 31, "23:30")
+    atLocal(1, 1, 1, "00:00")
+    atLocal(9999, 12, 31, "23:59:59")
 }
 "#;
     const EXPECTED: &str = "\
@@ -2626,6 +2644,14 @@ void main() {
 10-25 3:0: 2026-10-25T03:00:00+01:00 = 2026-10-25T02:00:00Z
 2026-07-16T12:00:00+01:00
 2026-07-16T13:00:00+02:00
+2026-03-29 01:59:59.500: 2026-03-29T01:59:59.500+01:00 = 2026-03-29T00:59:59.500Z, 2026-03-29 01:59:59.500
+2026-03-29 02:30:00: SkippedLocalTime
+2026-03-29 03:00:00: 2026-03-29T03:00:00+02:00 = 2026-03-29T01:00:00Z, 2026-03-29 03:00:00
+2026-10-25 02:30:00.250: 2026-10-25T02:30:00.250+02:00 = 2026-10-25T00:30:00.250Z, 2026-10-25 02:30:00.250
+2026-10-25 03:00:00: 2026-10-25T03:00:00+01:00 = 2026-10-25T02:00:00Z, 2026-10-25 03:00:00
+2026-12-31 23:30:00: 2026-12-31T23:30:00+01:00 = 2026-12-31T22:30:00Z, 2026-12-31 23:30:00
+0001-01-01 00:00:00: OutOfRange
+9999-12-31 23:59:59: OutOfRange
 ";
     const ZONE: &str = "CET-1CEST,M3.5.0,M10.5.0/3";
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

@@ -92,6 +92,9 @@ packages; the tests there run the same checks on the three.
   of the example binds its text, `2026-12-20`, and gives a `Date` for that text in a column declared `date`. A row
   reads a `Date` from a `Date` and from that text, never from a moment, whose day depends on the place (`read.sg`,
   `dateOf`).
+- A `TimeOfDay` is `DbValue.TimeOfDay` (choice 3928), as a `Date` is: the SQLite of the example binds its text,
+  `09:30:05`, and gives a `TimeOfDay` for that text in a column declared `time`. A row reads one from a `TimeOfDay`
+  and from its text, `09:30` too, never from a moment (`read.sg`, `timeOfDayOf`).
 
 ## Tests
 

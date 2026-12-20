@@ -558,6 +558,10 @@ struct Writing {
                 this.byte(10)
                 this.text($"{day}".toString())
             }
+            TimeOfDay(time) => {
+                this.byte(11)
+                this.text($"{time}".toString())
+            }
             // A kind of value a later version adds: its text.
             _ => {
                 this.byte(3)
@@ -718,6 +722,12 @@ struct Reading {
                 match Date.parse(try this.text()) {
                     Ok(day) => return Ok(DbValue.Date(day))
                     Error(_) => return Error(lost("a day that is not one"))
+                }
+            }
+            11 => {
+                match TimeOfDay.parse(try this.text()) {
+                    Ok(time) => return Ok(DbValue.TimeOfDay(time))
+                    Error(_) => return Error(lost("a time of day that is not one"))
                 }
             }
             _ => return Error(lost($"a value of a kind the wire has not: {kind}".toString()))

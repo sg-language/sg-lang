@@ -26,6 +26,8 @@ ok    a UUID goes in as itself and comes back the same
 ok    a UUID is read from its text in either case and from its 16 bytes
 ok    a day goes in as itself and comes back the same
 ok    a day is read from its text, and a moment is not read as one
+ok    a time of day goes in as itself and comes back the same
+ok    a time of day is read from its text, and a moment is not read as one
 ok    memory: the words of a statement in any case, its names as they are written in lower case
 ok    memory: the text of a statement, read to its last byte
 ok    memory: a column keeps the value it is given, whatever its type says
@@ -49,10 +51,11 @@ ok    sqlite: a kind SQLite has not is written as its text
 ok    sqlite: a decimal is its text, which a column declared text keeps, and numeric turns into a fraction
 ok    sqlite: a UUID is its text in small letters, and is read from a text in either case and from 16 bytes
 ok    sqlite: a day is its text, which SQLite's date functions write and compare
+ok    sqlite: a time of day is its text, which SQLite's time functions write and compare
 ok    sqlite: the statements of a reader run one by one, each a result
 ok    wire: a command cancelled while it waits on the wire does not run, and the connection goes on
 ok    wire: a bool, a moment, a fraction and a kind of the database's own cross the wire as they are
 ok    wire: the results a reader left on the wire are read before the next command
 ok    wire: a failure crosses the wire with what it holds
 ok    wire: a server that goes away leaves its connections lost
-57 test(s) passed
+60 test(s) passed

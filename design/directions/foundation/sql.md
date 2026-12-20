@@ -250,7 +250,7 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    [3911 to 3914](../../decisions/2026-12-20.md#a-uuid-an-identifier-made-anywhere)): `DbValue.Decimal` and
    `DbValue.Uuid`, each read by `get<T>` from its own kind and from what a database with none keeps. So was a day
    ([3928](../../decisions/2026-12-20.md#a-day-and-a-time-of-day)): `DbValue.Date`, read from its own kind and from
-   its text, never from a moment.*
+   its text, never from a moment, and on 21 December a time of day, `DbValue.TimeOfDay`, read so too.*
 
 8. **Prepared by the driver, by itself.** A driver keeps the statements it has prepared on each connection, by
    their text, up to a number (256 by default), the least used let go of; a text run again skips the database's
@@ -475,8 +475,8 @@ the second and the third.*
    shows it.*
 3. **Types, each a pull request of its own,** before transactions: `decimal` ([choice
    3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)), `Uuid` ([`uuid.md`](uuid.md)), a day
-   without its time, and a time of day ([`date-and-time-of-day.md`](date-and-time-of-day.md)). *The first three
-   are built.*
+   without its time, and a time of day ([`date-and-time-of-day.md`](date-and-time-of-day.md)). *All four are
+   built.*
 4. **Transactions:** isolation, read only, savepoints, the rollback later, and their retry.
 5. **The pool:** `DbSource`, a connection reset in a task of its own, the time of a command.
 6. **Prepared statements and batches,** with the driver of part 13, where they pay.

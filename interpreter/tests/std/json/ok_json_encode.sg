@@ -115,6 +115,13 @@ struct Booked : IEncodable {
     List<Date> nights
 }
 
+// A `TimeOfDay` is a string of its text, the seconds always (choice 3927).
+struct Opening : IEncodable {
+    TimeOfDay opens
+    TimeOfDay? closes
+    List<TimeOfDay> breaks
+}
+
 // The collections, a `T?` and the tuples.
 struct Holder : IEncodable {
     List<byte> bytes
@@ -408,6 +415,9 @@ void numbers() {
     var day = Date.of(2026, 12, 20) ?? panic("no day")
     show(Booked { day = day, until = null, nights = List<Date> { Date.of(1, 1, 1) ?? panic("no day"), day.plusDays(1) } })
     show(day)
+    var opens = TimeOfDay.of(9, 30, 0) ?? panic("no time")
+    show(Opening { opens = opens, closes = null, breaks = List<TimeOfDay> { TimeOfDay.midnight(), opens.plus(Duration.fromMilliseconds(120)) } })
+    show(opens)
 }
 
 void collections() {

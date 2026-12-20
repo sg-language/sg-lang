@@ -43,7 +43,7 @@ struct DbRowReader<from source> : IDecoder {
             Null => ValueKind.Null
             Integer(_) => ValueKind.Integer
             Real(_) => ValueKind.Number
-            Decimal(_) or Uuid(_) or Date(_) => ValueKind.Special
+            Decimal(_) or Uuid(_) or Date(_) or TimeOfDay(_) => ValueKind.Special
             Text(_) => ValueKind.Text
             Bytes(_) => ValueKind.Bytes
             Bool(_) => ValueKind.Bool
@@ -159,6 +159,9 @@ struct DbRowReader<from source> : IDecoder {
         }
         if kind == SpecialKind.Date {
             return this.dateOf()
+        }
+        if kind == SpecialKind.TimeOfDay {
+            return this.timeOfDayOf()
         }
         match this.connection.value(this.at) {
             Text(text) => {
@@ -409,6 +412,22 @@ struct DbRowReader<from source> : IDecoder {
         }
     }
 
+    // A `TimeOfDay` from a column of one and from its text, `09:30:05` or `09:30` (choice 3928). A
+    // moment is not read as one: its time depends on the place, which
+    // `get<DateTimeOffset>(i).timeOfDay()` says.
+    Result<SpecialValue?, DecodeError> timeOfDayOf(ref this) {
+        match this.connection.value(this.at) {
+            TimeOfDay(time) => return Ok(SpecialValue.TimeOfDay(time))
+            Text(text) => {
+                match TimeOfDay.parse(text) {
+                    Ok(time) => return Ok(SpecialValue.TimeOfDay(time))
+                    Error(_) => return Error(this.failed(DecodeError.InvalidText, $"`{text}`, which is no time of day".toString()))
+                }
+            }
+            _ => return Error(this.wrong("a time of day"))
+        }
+    }
+
     // `Null` for a null, and `WrongKind` for a value of another kind than `asked`.
     DecodeError wrong(ref this, read string asked) {
         match this.connection.value(this.at) {
@@ -455,6 +474,7 @@ string kindOf(read DbValue value) {
         Decimal(_) => "a decimal"
         Uuid(_) => "a UUID"
         Date(_) => "a date"
+        TimeOfDay(_) => "a time of day"
         Text(_) => "a text"
         Bytes(_) => "bytes"
         Bool(_) => "a bool"

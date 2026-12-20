@@ -292,6 +292,13 @@ struct Booked : IEncodable, IDecodable, IFormattable {
     List<Date> nights = List<Date>()
 }
 
+// A `TimeOfDay` is read from a string `TimeOfDay.parse` reads, and only that (choice 3927).
+struct Opening : IEncodable, IDecodable, IFormattable {
+    TimeOfDay opens
+    TimeOfDay? closes = null
+    List<TimeOfDay> breaks = List<TimeOfDay>()
+}
+
 struct Texts : IDecodable, IFormattable {
     char letter = 'x'
     string text = ""
@@ -496,6 +503,12 @@ void main() {
     got<Booked>("""{"day":"2026-02-30","until":20261220,"nights":["0000-01-01","2026-12-20T10:00:00Z","20.12.2026",null," 2026-12-20"]}""")
     got<Booked>("""{"until":"2026-12-20"}""")
     back(Booked { day = Date.of(2026, 12, 20) ?? panic("no day"), until = Date.of(1, 1, 1) ?? panic("no day"), nights = List<Date> { Date.of(9999, 12, 31) ?? panic("no day") } })
+    // A time of day has its seconds or not, and a part of a second; the end of a day, a leap second,
+    // an offset, a moment, a space, a number, or none at all are each where it must be a time of day.
+    got<Opening>("""{"opens":"09:30","closes":null,"breaks":["12:00:00","00:00:00.5","23:59:59.999999999"]}""")
+    got<Opening>("""{"opens":"24:00:00","closes":930,"breaks":["23:59:60","09:30:05Z","2026-12-20T09:30:05",null," 09:30","9:30"]}""")
+    got<Opening>("""{"closes":"18:00"}""")
+    back(Opening { opens = TimeOfDay.of(9, 30, 0) ?? panic("no time"), closes = TimeOfDay.midnight(), breaks = List<TimeOfDay> { TimeOfDay.parse("12:15:30.125") ?? panic("no time") } })
 
     print("-- a char, a text, bytes, an enum, flags")
     got<Texts>("""{"letter":"é","text":"a\tbA😀","flag":true,"bytes":"//8AaA==","two":"AQI=","status":"PaidLate","access":["Read","Exec"],"wait":"2ms","at":"2026-12-10T08:30:00Z"}""")
