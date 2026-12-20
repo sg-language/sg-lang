@@ -967,7 +967,7 @@ a bottleneck too large to pass.*
 
 ## The slices
 
-*Before the preview ([choices 3581 and 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice but the sixth, as gone over on 16 December 2026 (choice 3633). Its first slice comes with slice 4 of [the server](http-server.md), the middleware of a connection and the PROXY protocol.*
+*Out of `std` ([choice 3838](../../decisions/2026-12-20.md#what-std-gives-and-what-leaves-it)): what was built of the framework is kept at the tag `archive/http-framework`, from which a package takes it, and no more of it is built in `std`. `std.http` keeps one contract of a handler, `IHttpApplication` ([choice 3839](../../decisions/2026-12-20.md#what-std-gives-and-what-leaves-it)).*
 
 1. **The application and the context:** *Built on 16 December 2026: the context's part first (choices 3635 and
    3648 to 3653), then the rest (choices 3654 to 3659).*

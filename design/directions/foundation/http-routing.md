@@ -631,7 +631,7 @@ function in an endpoint and give it to `add`.
 
 ## The slices
 
-*Before the preview ([choices 3581, 3582 and 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice, after the inventory of ASP.NET Core, which may write this page again, and after [the async function kept as a value](async-function-values.md).*
+*Out of `std` ([choice 3838](../../decisions/2026-12-20.md#what-std-gives-and-what-leaves-it)): what was built of routing is kept at the tag `archive/http-framework`, from which a package takes it, and no more of it is built in `std`; `std` has no router ([choice 3841](../../decisions/2026-12-20.md#what-std-gives-and-what-leaves-it)).*
 
 1. **Templates and the tree:** *Built on 18 December 2026 (choices 3726 to 3729); the measurement on GitHub's
    routes waits for the measurements before the preview.* Templates checked, the tree, the most specific, ties refused at the start, 405,

@@ -151,7 +151,7 @@ TLS 1.3 and the listener of HTTPS, then TLS 1.2 and BoGo against the server ([ch
 3508](../../decisions/2026-12-15.md#tls-the-server-of-tls-13)); HTTP/2, in three pull requests, the frames and HPACK,
 the server and the client, built ([choices 3509 to 3518](../../decisions/2026-12-15.md#http2)).
 
-The last large work before the preview comes after them ([choices 3581 to
+The last large work before the preview came after them ([choices 3581 to
 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)), taken whole and held to ASP.NET Core:
 
 1. An [inventory of the whole surface of ASP.NET Core](aspnetcore-inventory.md), on a page of its own, which says for each piece what SG
@@ -198,6 +198,21 @@ The last large work before the preview comes after them ([choices 3581 to
    ([3831 and 3832](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)): the server
    answers 304 and 412 for every answer that has a tag or a date, with no link, and the answers of an application
    are compressed by a link, over HTTPS for the routes that say so.
+
+The direction of the library was then gone over ([choices 3837 to
+3848](../../decisions/2026-12-20.md#what-std-gives-and-what-leaves-it)): each module of `std` gives the places where
+a package puts its own kind of a thing as public interfaces, which `std`'s own goes through too (3837). What was
+built of the framework, routing and the middleware leaves `std` for packages, kept at the tag
+`archive/http-framework`; `std.http` keeps the protocol and one contract of a handler, `IHttpApplication` (3838,
+3839). Before the preview come, in this order (3848):
+
+1. The doors the middleware needs, opened as the middleware leaves `std`, and `useForwardedHeaders` built from the
+   archive as a package outside it (3840).
+2. The framework, routing, the files and `std.app` out of `std`, with the conditions and the compression the server
+   answered of its own (3841, 3842, 3844, 3845); HTTP/2 stays (3843).
+3. A method of an interface with a body (3847).
+4. The doors of the modules, each proven by a kind outside `std`: `sql`, built again async first (3846), `log`,
+   `net`, `tls`, `crypto`, `hash`, `compression` and `time`.
 
 Then each module of the library is measured ([choice
 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), the server's memory of a connection,
