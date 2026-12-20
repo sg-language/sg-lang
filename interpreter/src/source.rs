@@ -29,6 +29,7 @@ static STD_FILES: &[(&str, &str, &[&str])] = &[
     ("atomic.sg", include_str!("std/atomic.sg"), &["MemoryOrder"]),
     ("log.sg", include_str!("std/log.sg"), &["Log", "LogLevel"]),
     ("streams.sg", include_str!("std/streams.sg"), &["IReader", "IWriter", "IAsyncReader", "IAsyncWriter", "ISeekableReader", "IStream", "MemoryReader", "MemoryWriter"]),
+    ("decimal.sg", include_str!("std/decimal.sg"), &["decimal", "Rounding"]),
 ];
 
 include!(concat!(env!("OUT_DIR"), "/std_names.rs"));
@@ -465,6 +466,11 @@ pub const STD_STREAM_CALLS: &[&str] = &["remoteAddress", "localAddress", "closeS
 pub const STD_CHAR_CALLS: &[&str] = &["category"];
 
 /// Every type of the language's own module.
+/// The methods of the language whose code is a file of `std`, with no type of it named where one is called
+/// (`rate.tryToDecimal()` of a `double`, choice 3893): a program that calls one gets the file, as one that names a
+/// type of it does.
+static STD_METHODS: &[(&str, &str)] = &[("decimal.sg", "tryToDecimal")];
+
 pub fn std_types() -> impl Iterator<Item = &'static str> {
     STD_FILES.iter().flat_map(|(_, _, types)| types.iter().copied())
 }
@@ -740,7 +746,8 @@ impl Sources {
                 }
             }
             for (at, (file, text, types)) in STD_FILES.iter().enumerate() {
-                if !added[at] && types.iter().any(|name| named.contains(*name)) {
+                let called = STD_METHODS.iter().any(|(of, method)| of == file && named.contains(*method));
+                if !added[at] && (called || types.iter().any(|name| named.contains(*name))) {
                     added[at] = true;
                     more = true;
                     let start = self.add(format!("<built-in>/std/{file}"), STD_MODULE, text, false, std_map());

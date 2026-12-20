@@ -1,0 +1,5 @@
+panic: overflow: 2 * 79228162514264337593543950334 does not fit in decimal
+  --> panic_decimal_overflow.sg:4:11
+ 4 |     print(two * (top - 1))
+   |           ^^^^^^^^^^^^^^^
+  hint: `two.tryMultiply(top - 1)` gives `null` instead

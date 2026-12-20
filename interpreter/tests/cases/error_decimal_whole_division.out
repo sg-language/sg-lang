@@ -1,0 +1,5 @@
+error: this divides two integers, so the fraction is dropped before the result becomes a `decimal`
+  --> error_decimal_whole_division.sg:4:20
+ 4 |     decimal each = paid / people
+   |                    ^^^^^^^^^^^^^
+  hint: to keep the fraction: `(decimal)paid / people`; to drop it on purpose: `(decimal)(paid / people)`

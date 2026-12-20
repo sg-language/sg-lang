@@ -1,0 +1,5 @@
+panic: value 1e+300 does not fit in decimal
+  --> panic_decimal_from_double.sg:3:11
+ 3 |     print((decimal)huge)
+   |           ^^^^^^^^^^^^^
+  hint: `huge.tryToDecimal()` gives `null` for NaN, an infinity or a number past a `decimal`

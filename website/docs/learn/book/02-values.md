@@ -317,6 +317,35 @@ A number is printed with the fewest digits that read back as the same number. A 
 fraction and panics if the result does not fit, `NaN` too, as any cast does; a release build gives the nearest
 value instead, and 0 for `NaN`.
 
+## `decimal`
+
+A `double` holds the nearest binary fraction, which is why `0.1 + 0.2` above is not 0.3. A `decimal` holds the digits
+written and the place of the point, up to 28 places, so a sum of money comes out to the cent. A number written where
+one goes is that decimal exactly, every whole number becomes one on its own, and a `double` needs `(decimal)x`.
+
+```sg
+void main() {
+    decimal price = 19.99
+    int count = 3
+    var total = price * count
+    decimal sum = 0.1
+    sum += 0.2
+    print($"{total} {sum == 0.3}")
+    decimal each = total / 7
+    print($"{each} {each.round(2, Rounding.HalfEven)}")
+}
+```
+
+It prints:
+
+```text
+59.97 true
+8.567142857142857142857142857 8.57
+```
+
+Its arithmetic never wraps: a result past the largest panics in every build, and `tryAdd` gives `null` instead. A
+rounding names its way; the methods are in [Numbers](../../library/numbers.md#decimal).
+
 ## `bool` and `char`
 
 A `bool` is `true` or `false`, and conditions must be one: `if count` is an error whose hint is

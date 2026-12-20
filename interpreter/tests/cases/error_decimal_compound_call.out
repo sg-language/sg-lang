@@ -1,0 +1,5 @@
+error: `+=` on a `decimal` reads the place and then writes it, and this place is found by a call, which would run twice
+  --> error_decimal_compound_call.sg:7:5
+ 7 |     values[next()] += 0.5
+   |     ^^^^^^^^^^^^^^^^^^^^^
+  hint: give what the call gives a name first, and change the place through that name

@@ -3270,7 +3270,7 @@ impl<'a> Parser<'a> {
     /// a capital letter, as the names of types do and those of variables do not.
     fn type_word(&self, n: usize) -> bool {
         match self.peek_at(n) {
-            Tok::Ident(word) => Ty::from_name(word).is_some() || word.starts_with(|c: char| c.is_ascii_uppercase()),
+            Tok::Ident(word) => Ty::from_name(word).is_some() || word == "decimal" || word.starts_with(|c: char| c.is_ascii_uppercase()),
             _ => false,
         }
     }
@@ -4176,8 +4176,12 @@ impl<'a> Parser<'a> {
             }
             Tok::Int(_) | Tok::Float(_) | Tok::Minus => {
                 let negative = self.eat(&Tok::Minus);
-                if let Tok::Float(_) = self.peek() {
+                if let Tok::Float(text) = self.peek() {
                     let span = start.to(self.span());
+                    // The digits of a whole number past every integer type (choice 3892).
+                    if text.bytes().all(|c| c.is_ascii_digit()) && text.parse::<u128>().map_or(true, |value| value > u128::from(u64::MAX)) {
+                        return Err(Diag::error(span, "number does not fit in any integer type"));
+                    }
                     return Err(Diag::error(span, "a fractional number cannot be a pattern")
                         .note("two fractional numbers are seldom exactly equal; compare in an `if`: `if x < 0.5 { ... }`"));
                 }
@@ -4582,7 +4586,7 @@ impl<'a> Parser<'a> {
     fn is_type_pattern(&self, operand: &Expr) -> Option<Diag> {
         let len = self.type_len(0)?;
         let named = matches!(self.peek_at(len), Tok::Ident(_));
-        let builtin = matches!(self.peek(), Tok::Ident(word) if word.starts_with(|c: char| c.is_ascii_lowercase()) && Ty::from_name(word).is_some());
+        let builtin = matches!(self.peek(), Tok::Ident(word) if word.starts_with(|c: char| c.is_ascii_lowercase()) && (Ty::from_name(word).is_some() || word == "decimal"));
         if !named && !builtin {
             return None;
         }
@@ -4891,6 +4895,11 @@ impl<'a> Parser<'a> {
         let Tok::Ident(name) = self.peek_at(1) else { return None };
         if *self.peek_at(2) != Tok::RParen {
             return None;
+        }
+        // `(decimal)rate`: a number type of the language that is a struct of `std` to the checker
+        // (choice 3901).
+        if name == "decimal" {
+            return Some(Ty::Struct(name.clone()));
         }
         // `(bool)n` is read as a cast too, for the checker to say that a number is not a `bool`.
         Ty::from_name(name).filter(|ty| ty.is_number() || matches!(ty, Ty::Char | Ty::Bool))

@@ -315,11 +315,13 @@ pub enum Net {
     Unix,
 }
 
-/// A number type, whole or fractional: what a distinct type is under its name.
+/// A number type, whole or fractional, or `decimal`: what a distinct type is under its name.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Num {
     Int(IntTy),
     Float(FloatTy),
+    /// `distinct Money = decimal` (choice 3891): a struct of `std` to the back ends.
+    Decimal,
 }
 
 impl Num {
@@ -327,6 +329,7 @@ impl Num {
         match self {
             Num::Int(ty) => Ty::Int(ty),
             Num::Float(ty) => Ty::Float(ty),
+            Num::Decimal => Ty::Struct(crate::check::DECIMAL.to_string()),
         }
     }
 
@@ -334,6 +337,7 @@ impl Num {
         match self {
             Num::Int(ty) => ty.name(),
             Num::Float(ty) => ty.name(),
+            Num::Decimal => "decimal",
         }
     }
 }

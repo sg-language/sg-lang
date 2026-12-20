@@ -1,0 +1,5 @@
+panic: overflow: 79228162514264337593543950335 + 1 does not fit in decimal
+  --> panic_decimal_add_overflow.sg:3:11
+ 3 |     print(top + 1)
+   |           ^^^^^^^
+  hint: `top.tryAdd(1)` gives `null` instead

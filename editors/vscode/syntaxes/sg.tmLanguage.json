@@ -229,7 +229,7 @@
         },
         {
           "name": "storage.type.primitive.sg",
-          "match": "(?<!\\.)\\b(?:void|bool|char|string|sbyte|byte|short|ushort|int|uint|long|ulong|nint|nuint|float|double)\\b"
+          "match": "(?<!\\.)\\b(?:void|bool|char|string|sbyte|byte|short|ushort|int|uint|long|ulong|nint|nuint|float|double|decimal)\\b"
         }
       ]
     },

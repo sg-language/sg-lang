@@ -1,0 +1,6 @@
+error: a `vector` holds numbers, and `decimal` is not one
+  its items are integers of a size of their own, `float` or `double`; `CLong` and `CULong` change size from system to system
+  --> error_decimal_vector.sg:2:5
+ 2 |     vector decimal[4] values = (vector decimal[4])decimal[4]
+   |     ^^^^^^^^^^^^^^^^^
+  hint: an array: `decimal[4]`

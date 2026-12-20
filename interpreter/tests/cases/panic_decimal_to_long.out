@@ -1,0 +1,5 @@
+panic: value 26409387504754779197847983445 does not fit in long
+  --> panic_decimal_to_long.sg:3:11
+ 3 |     print((long)(top / 3))
+   |           ^^^^^^^^^^^^^^^
+  hint: `(top / 3).tryToLong()` gives `null` when the value does not fit

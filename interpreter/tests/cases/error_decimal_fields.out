@@ -1,0 +1,5 @@
+error: a `decimal` is made by its functions, not field by field
+  --> error_decimal_fields.sg:2:17
+ 2 |     var price = decimal { low = 1250, places = 2 }
+   |                 ^^^^^^^
+  hint: a number written where one is expected, `decimal price = 12.50`, or a cast, `(decimal)count`

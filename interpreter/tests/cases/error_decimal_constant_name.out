@@ -1,0 +1,5 @@
+error: `decimal` has no constant `Epsilon`
+  its constants are `MaxValue` and `MinValue`
+  --> error_decimal_constant_name.sg:2:19
+ 2 |     print(decimal.Epsilon)
+   |                   ^^^^^^^

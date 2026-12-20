@@ -1,0 +1,4 @@
+error: `X` writes an integer in hex, and `price` is a `decimal`
+  --> error_decimal_format_letter.sg:3:19
+ 3 |     print($"{price:X2}")
+   |                   ^^^

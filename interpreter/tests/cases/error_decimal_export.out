@@ -1,0 +1,6 @@
+error: C calls `half`, and cannot give it a `decimal`
+  C has no decimal type
+  --> error_decimal_export.sg:1:21
+ 1 | export decimal half(decimal value) {
+   |                     ^^^^^^^
+  hint: give C its text, `price.toString()`, or a number of C: `(double)price`, or `(long)(price * 100)` in cents

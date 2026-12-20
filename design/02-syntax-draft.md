@@ -1409,6 +1409,21 @@ p == q                                           // two structs: their double fi
 match x { 0.5 => ... }                           // error: a fractional number cannot be a pattern
 ```
 
+`decimal` keeps the digits written and the place of its point, up to 28 places, in 16 bytes as C#'s does. A number
+written where one goes is that decimal exactly; a whole number becomes one on its own, a `double` by a cast. Its
+arithmetic is exact while it fits and panics past the range in every build:
+
+```
+decimal price = 12.50                            // 1250 with 2 places; no suffix
+var total = price * count                        // 37.50 with an int count
+var rate = 0.18                                  // a double: nothing asks for a decimal
+var gross = price * rate                         // error: `decimal` and `double` do not mix. Hint: (decimal)rate
+decimal tenth = (decimal)0.1                     // 0.1, the shortest digits of the double
+var each = (total / 3).round(2, Rounding.HalfEven)    // a rounding names its way; there is no default
+print(decimal.MaxValue + 1)                      // panic, in every build. Hint: tryAdd gives null instead
+var seen = HashSet<decimal>()                    // 1.5 and 1.50 are one key: equal and hashed by value
+```
+
 `print` does not return an error; if it cannot write, the program stops. Whoever wants to handle the error uses
 `Stdout`:
 

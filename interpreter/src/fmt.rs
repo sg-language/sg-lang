@@ -1074,7 +1074,9 @@ pub fn misnamed(src: &str) -> Result<Vec<Misnamed>, Diag> {
         .into_iter()
         .filter_map(|(span, named)| {
             let written = &src[span.start..span.end];
-            if keeps_rule(written, named.pascal()) {
+            // `decimal` is a number type of the language, written in small letters as the others
+            // are, and a struct of `std` (choice 3901); no program declares a type of that name.
+            if keeps_rule(written, named.pascal()) || (named == Named::Struct && written == "decimal") {
                 return None;
             }
             let wanted = named_as(written, named.pascal());

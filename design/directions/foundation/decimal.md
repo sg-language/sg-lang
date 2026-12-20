@@ -7,7 +7,10 @@ an error and never rounded, was decided before this page was written ([choice
 the language, not a type of `std` ([choice 3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)).
 Written on 9 December 2026, before any of it is built. The rest of it is gone over together before the slice that
 builds it; the proposals are numbered on this page, and get the numbers of choices then. A proposal that says what
-3122 or 3186 decided is marked where it stands.*
+3122 or 3186 decided is marked where it stands. Gone over with the user on 20 December 2026: proposals 1 to 10 are
+choices 3891 to 3900, in their order, with three more on how it is built, how SQLite keeps it and how it is tested
+(3901 to 3903, [the record](../../decisions/2026-12-20.md#a-decimal-number)). The first slice is built; where it
+says more than a proposal, the proposal is marked.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The type](#the-type) · [Arithmetic](#arithmetic) ·
@@ -134,6 +137,11 @@ What SG takes from them, by what they had to take back ([choice
    division by zero panics in every build; `%` gives the remainder, exact, with the sign of the left side, as for
    whole numbers; `-d` changes the sign, and `d.abs()` drops it.
 
+   *As built ([choice 3895](../../decisions/2026-12-20.md#a-decimal-number)):* `/` keeps the places of the left side
+   less those of the right, none below 0, and adds digits while there is a rest, as C# does, so `4.00 / 2` is 2.00
+   and `1 / 4` is 0.25; a quotient that was not exact at those places drops the zeros at its end. `%` follows C#'s
+   rules for the places of the rest, and a zero is never negative.
+
 ## Equal, in order, and written
 
 6. **Equal by value and in order by value; the scale is kept for writing alone.** With `a` holding 12.5 and `b`
@@ -240,7 +248,7 @@ What SG takes from them, by what they had to take back ([choice
 1. **The number:** the type, its numbers written in the program, widening and casts, the operators, their panics and
    the `try...` methods, `/` and `%`, `round` and `Rounding`, `parse`, its text and `F`, a `distinct` type of it;
    interpreted and compiled. The rules of numbers and of text, the pages of the site and the page from Rust to SG
-   (the crate `rust_decimal`) gain it.
+   (the crate `rust_decimal`) gain it. *Built on 20 December 2026 (3891 to 3898, 3901).*
 2. **Read from outside:** its kind in the model, with the slice of [`fields.md`](fields.md#the-slices) that builds
    it, or after it; JSON with [`json.md`](json.md); `numeric` with [the driver's values](postgres.md#the-slices).
 

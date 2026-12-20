@@ -1,0 +1,5 @@
+error: `79228162514264337593543950336` is past the largest `decimal`, 79228162514264337593543950335
+  a number written for a `decimal` is held exactly, and never rounded
+  --> error_decimal_too_large.sg:2:19
+ 2 |     decimal top = 79228162514264337593543950336
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

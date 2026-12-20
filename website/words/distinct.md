@@ -22,8 +22,8 @@ learn: ../docs/learn/book/05-structs-and-enums.md#distinct-types-distinct
 
 ## What it means
 
-`distinct Name = Type` makes a new type out of a number type: an integer type (`int`, `long`, `byte`, ...) or a
-fractional one (`float`, `double`). It holds what its base holds and takes the same room, but it is a type of
+`distinct Name = Type` makes a new type out of a number type: an integer type (`int`, `long`, `byte`, ...), a
+fractional one (`float`, `double`) or [`decimal`](decimal.md), `distinct Euros = decimal`. It holds what its base holds and takes the same room, but it is a type of
 its own: a `UserId` is not given where an `OrderId` or a `long` is taken, and the other way round. An id that is
 taken for another id, or metres added to seconds, is then a compile error, not a wrong number.
 

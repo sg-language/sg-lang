@@ -98,6 +98,7 @@ number	saturatingToNint	method	U saturatingToU()	the nearest end of U where the 
 number	saturatingToNuint	method	U saturatingToU()	the nearest end of U where the value does not fit; on fractional numbers too	https://sg-lang.org/library/numbers#conversions
 number	saturatingToCLong	method	U saturatingToU()	the nearest end of U where the value does not fit; on fractional numbers too	https://sg-lang.org/library/numbers#conversions
 number	saturatingToCULong	method	U saturatingToU()	the nearest end of U where the value does not fit; on fractional numbers too	https://sg-lang.org/library/numbers#conversions
+number	tryToDecimal	method	decimal? tryToDecimal() on a double or a float	the decimal of the cast (decimal)x, its shortest digits, or null for NaN, an infinity and a number past a decimal	https://sg-lang.org/library/numbers#conversions
 number	tryToChar	method	char? tryToChar()	the character of a code, or null	https://sg-lang.org/library/numbers#conversions
 number	toString	method	string toString()	the number as text, as print writes it	https://sg-lang.org/library/numbers#conversions
 number	toAsciiUpper	method	byte toAsciiUpper(), toAsciiLower on a byte	a-z to A-Z and back, as on a char	https://sg-lang.org/library/numbers#conversions

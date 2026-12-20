@@ -1,0 +1,5 @@
+error: operator `&` is not defined for `decimal` and `decimal`
+  a `decimal` has the operators of arithmetic, `==` and the order, and no bits
+  --> error_decimal_bits.sg:3:11
+ 3 |     print(price & 1)
+   |           ^^^^^^^^^

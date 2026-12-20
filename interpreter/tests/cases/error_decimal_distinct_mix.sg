@@ -1,0 +1,7 @@
+distinct Money = decimal
+
+void main() {
+    Money cost = 12.5
+    decimal plain = 1
+    print(cost + plain)
+}

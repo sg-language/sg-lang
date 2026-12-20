@@ -69,6 +69,7 @@ yield	keyword	Keywords	gives a value to a round of the `for` that goes over an i
 bool	type	Primitive types	true or false; the only type a condition can be	bool	https://sg-lang.org/reference/bool
 byte	type	Primitive types	an integer of 8 bits, 0 to 255: one byte of a text, a file or a buffer	byte	https://sg-lang.org/reference/byte
 char	type	Primitive types	one character of Unicode, in 32 bits; not a number	char	https://sg-lang.org/reference/char
+decimal	type	Primitive types	a number that keeps the digits written after its point, up to 28 of them; for money and every count that must add up exactly	decimal	https://sg-lang.org/reference/decimal
 double	type	Primitive types	a fraction of 64 bits (IEEE 754); its arithmetic is the hardware's and never panics	double	https://sg-lang.org/reference/double
 float	type	Primitive types	a fraction of 32 bits (IEEE 754), about 7 digits; half the size of a double, for large arrays and for C	float	https://sg-lang.org/reference/float
 int	type	Primitive types	an integer of 32 bits, with a sign; a whole number is one when nothing else is asked for	int	https://sg-lang.org/reference/int
@@ -276,6 +277,7 @@ RegexErrorKind	library type	Types of the library	a type of the library, in Regul
 RegexMatch	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#matches-and-groups
 Result	library type	Types of the library	a type of the library, in What every type has		https://sg-lang.org/library/types#resultt-e
 Roots	library type	Types of the library	a type of the library, in Certificates		https://sg-lang.org/library/certificates
+Rounding	library type	Types of the library	a type of the library, in Numbers		https://sg-lang.org/library/numbers#decimal
 SameSite	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#samesite
 Secret	library type	Types of the library	a type of the library, in Secrets		https://sg-lang.org/library/secret#secret
 SecureRandom	library type	Types of the library	a type of the library, in Random numbers		https://sg-lang.org/library/random#securerandom
@@ -345,7 +347,7 @@ JSON	module	Modules of the library	Json, JsonValue and JsonObject, JSON read str
 Log	module	Modules of the library	Log and LogLevel, lines of a log written to the standard error or to a file, a level that is off costing almost nothing, and a message never read for anything in it		https://sg-lang.org/library/log
 Memory and C	module	Modules of the library	Memory for raw memory, the address of the items of a list for C, CString and string.fromCString for text, and C for errno and the last error of the system		https://sg-lang.org/library/memory
 Normal forms of Unicode	module	Modules of the library	Unicode.normalize and Unicode.isNormalized, a text in NFC, NFD, NFKC or NFKD		https://sg-lang.org/library/unicode
-Numbers	module	Modules of the library	the integer and fractional types, their constants, conversions, arithmetic that cannot panic, bits, math and parsing		https://sg-lang.org/library/numbers
+Numbers	module	Modules of the library	the integer and fractional types and decimal, their constants, conversions, arithmetic that cannot panic, bits, math and parsing		https://sg-lang.org/library/numbers
 Programs and the system	module	Modules of the library	Command, Process, Pipeline and ExitStatus to run other programs, a raw terminal, OperatingSystem, Environment, and Signals		https://sg-lang.org/library/process
 Random numbers	module	Modules of the library	Random, a fast generator that a seed sets, and SecureRandom, the random bytes of the system		https://sg-lang.org/library/random
 Regular expressions	module	Modules of the library	Regex, RegexMatch and RegexCaptures, patterns matched in a time that grows with the text and no more		https://sg-lang.org/library/regex

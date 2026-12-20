@@ -32,11 +32,12 @@ SYNOPSIS
 
 DESCRIPTION
      distinct Name = Type makes a new type out of a number type: an integer
-     type (int, long, byte, ...) or a fractional one (float, double). It holds
-     what its base holds and takes the same room, but it is a type of its own:
-     a UserId is not given where an OrderId or a long is taken, and the other
-     way round. An id that is taken for another id, or metres added to
-     seconds, is then a compile error, not a wrong number.
+     type (int, long, byte, ...), a fractional one (float, double) or decimal,
+     distinct Euros = decimal. It holds what its base holds and takes the same
+     room, but it is a type of its own: a UserId is not given where an OrderId
+     or a long is taken, and the other way round. An id that is taken for
+     another id, or metres added to seconds, is then a compile error, not a
+     wrong number.
 
      A number written in the program takes the type where one is expected,
      with a - in front too: UserId id = 5, id + 1, 2 * distance, return 0. It

@@ -1,0 +1,4 @@
+panic: division by zero: 12.50 % 0
+  --> panic_decimal_remainder_by_zero.sg:4:11
+ 4 |     print(price % none)
+   |           ^^^^^^^^^^^^

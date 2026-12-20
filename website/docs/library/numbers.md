@@ -1,12 +1,12 @@
 ---
 title: Numbers
-description: The integer and fractional types, their constants, conversions, arithmetic that cannot panic, bits, math and parsing.
+description: The integer and fractional types and decimal, their constants, conversions, arithmetic that cannot panic, bits, math and parsing.
 sidebar_position: 2
 ---
 
 # Numbers
 
-SG has ten integer types and two fractional ones, all built into the language. In the signatures below `T`
+SG has ten integer types, two fractional ones and [`decimal`](#decimal), all built into the language. In the signatures below `T`
 is the type of the number the method is called on: `x.tryAdd(1)` on an `int` takes an `int` and gives an
 `int?`.
 
@@ -15,6 +15,7 @@ is the type of the number the method is called on: `x.tryAdd(1)` on an `int` tak
 | `sbyte`, `byte` | 8 bits | `long`, `ulong` | 64 bits |
 | `short`, `ushort` | 16 bits | `nint`, `nuint` | the size of an address; lengths and places are `nint` |
 | `int`, `uint` | 32 bits | `float`, `double` | 32 and 64 bits, IEEE 754 |
+| | | `decimal` | 128 bits: 96 of digits, a sign and up to 28 places after the point |
 
 `CLong` and `CULong` are C's `long` and `unsigned long`, for calling C; they are compared and printed but have
 no arithmetic.
@@ -69,6 +70,7 @@ A constant is a value of its type: `uint u = int.MaxValue` needs `(uint)`.
 | `U? tryToU()` | `tryToInt()`, `tryToByte()` and the others, `tryToCLong()` and `tryToCULong()` too: `null` where the cast would panic |
 | `U wrappingToU()` | the bits that fit: `wrappingToInt()`, on integers only |
 | `U saturatingToU()` | the nearest end of `U` where the value does not fit; on fractional numbers too |
+| `decimal? tryToDecimal()` on a `double` or a `float` | the [`decimal`](#decimal) of the cast `(decimal)x`, its shortest digits, or `null` for `NaN`, an infinity and a number past a `decimal` |
 | `char? tryToChar()` | the character of a code, or `null` |
 | `string toString()` | the number as text, as `print` writes it |
 | `byte toAsciiUpper()`, `toAsciiLower` on a `byte` | `a`-`z` to `A`-`Z` and back, as on a `char` |
@@ -385,3 +387,57 @@ error: `ushort.fromLittleEndian` reads 2 bytes, and this window has 4
 ```
 
 Writing a number in hex or with a width is on the page [Text](./string.md#writing-values-into-text).
+
+## `decimal`
+
+A `decimal` keeps the digits written and the place of its point, so `0.1` is one tenth; the type is told of in
+[`decimal`](../../words/decimal.md). Its operators are exact while the result fits and panic past the largest in every
+build. A whole number widens into it; a `double` or a `float` goes by `(decimal)x`, by its shortest digits.
+
+| Signature | What it gives |
+|---|---|
+| `decimal? tryAdd(decimal other)`, `trySubtract`, `tryMultiply`, `tryDivide` | `null` where the operator would panic: past the largest, or a division by zero |
+| `decimal round(int places, Rounding way)` | the value with at most that many places, from 0 to 28, rounded the way named |
+| `int scale()` | the count of its places after the point: 2 for `12.50` |
+| `decimal abs()` | the size |
+| `long? tryToLong()`, `tryToInt()` and the others | the whole number, the places dropped, or `null` where it does not fit |
+| `Result<decimal, NumberError> decimal.parse(read string text)` | the number a text writes: a sign, digits, a point and an exponent, no `NaN`; `OutOfRange` for what a `decimal` cannot hold, never rounded |
+| `string toString()` | the digits, `12.50`, as `print` writes them |
+| `int compare(decimal other)`, `bool equals(decimal other)` | by value: 1.5 and 1.50 are equal |
+
+### `Rounding`
+
+| Variant | A tie (`2.5`, `-2.5`) goes |
+|---|---|
+| `HalfEven` | to the even digit: 2, -2 |
+| `HalfAwayFromZero` | away from zero: 3, -3 |
+| `TowardZero` | every digit dropped: 2, -2 |
+| `AwayFromZero` | up in size if any digit is dropped: 3, -3 |
+| `Floor` | down: 2, -3 |
+| `Ceiling` | up: 3, -2 |
+
+`{d:F2}` writes two places, a tie to the even digit, and the zeros it lacks; it is the only letter a `decimal` takes.
+
+```sg
+void main() {
+    decimal net = 7.50
+    var tax = (net * 0.15).round(2, Rounding.HalfAwayFromZero)
+    print($"{net * 0.15} {tax} {net + tax}")
+    decimal top = decimal.MaxValue
+    print(top.tryAdd(1) ?? -1)
+    print(decimal.parse("12.500") ?? 0)
+    print($"{(decimal)2.675:F2} {2.675:F2}")
+}
+```
+
+It prints:
+
+```text
+1.1250 1.13 8.63
+-1
+12.500
+2.68 2.67
+```
+
+`(decimal)2.675` is 2.675, whose tie goes to the even 8; the `double` 2.675 is 2.67499999999999982236431605997495353221893310546875,
+below the tie.

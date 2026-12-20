@@ -3622,6 +3622,11 @@ impl<'a> Emitter<'a> {
             return "sg_caller".to_string();
         }
         self.locs.push((self.sources.snippet(span), true));
+        // One the checker wrote for the call names what the program can write instead (a
+        // `decimal`, choice 3894).
+        if let Some(hint) = self.hints.get(&(span.start, span.end)) {
+            self.loc_hints.insert(self.locs.len() - 1, hint.clone());
+        }
         format!("sg_loc_{}", self.locs.len() - 1)
     }
 
@@ -6909,6 +6914,16 @@ impl<'a> Emitter<'a> {
             Ty::Nullable(inner) if is_option(ty) => {
                 let _ = write!(body, "return v->has ? {}(&v->value, sg_hash_word(h, 1)) : sg_hash_word(h, 0);", self.hasher(inner, span)?);
             }
+            // A `decimal` is a key by its value (choice 3896): `1.5` and `1.50` hash alike, as
+            // its `equals` finds them equal. Its digits are hashed without the zeros at their
+            // end past the point, in three parts of 32 bits that are divided by 10 in turn.
+            Ty::Struct(owner) if owner == crate::check::DECIMAL => body.push_str(concat!(
+                "uint64_t a = v->m_high, b = v->m_low >> 32, c = (uint32_t)v->m_low; uint8_t places = v->m_places; ",
+                "while (places > 0) { uint64_t t = ((a % 10) << 32) | b; uint64_t u = ((t % 10) << 32) | c; ",
+                "if (u % 10 != 0) { break; } a /= 10; b = t / 10; c = u / 10; places--; } ",
+                "h = sg_hash_word(h, (b << 32) | c); h = sg_hash_word(h, a); h = sg_hash_word(h, places); ",
+                "return sg_hash_word(h, (a | b | c) != 0 && v->m_negative);",
+            )),
             Ty::Struct(owner) => {
                 let decl: &'a StructDecl = self.structs[owner.as_str()];
                 for field in &decl.fields {

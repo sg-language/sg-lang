@@ -1,0 +1,4 @@
+void main() {
+    atomic decimal total = atomic 1.5
+    print(total.load())
+}

@@ -1,0 +1,5 @@
+void main() {
+    decimal price = 2
+    double rate = price
+    print(rate)
+}
