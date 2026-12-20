@@ -251,6 +251,9 @@ What SG takes from them, by what they had to take back ([choice
    (the crate `rust_decimal`) gain it. *Built on 20 December 2026 (3891 to 3898, 3901).*
 2. **Read from outside:** its kind in the model, with the slice of [`fields.md`](fields.md#the-slices) that builds
    it, or after it; JSON with [`json.md`](json.md); `numeric` with [the driver's values](postgres.md#the-slices).
+   *Built on 20 December 2026 (3899, 3900, 3902; [its record](../../decisions/2026-12-20.md#a-decimal-read-from-outside)):
+   the kind in the model, JSON both ways, `DbValue.Decimal` and the reading of a row, SQLite's text; PostgreSQL's
+   `numeric` in its binary form comes with its driver.*
 
 Each slice is tested interpreted and compiled, under the sanitizers, its arithmetic held to C#'s on a million pairs
 of random values and on the edges (`MaxValue`, the 28th digit after the point, the ties), and measured before and

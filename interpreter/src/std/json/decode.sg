@@ -603,9 +603,21 @@ struct JsonDecoder<from source> : IDecoder {
         }
     }
 
-    // JSON has no kind of its own: a moment is its text, which the next call reads.
+    // A decimal is a number, read from its digits exactly and never through a `double` (choice
+    // 3899): one a `decimal` does not hold is `OutOfRange`, never rounded. JSON has no other kind of
+    // its own: a moment is its text, which the next call reads.
     public Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind) {
-        return Ok(null)
+        if kind != SpecialKind.Decimal {
+            return Ok(null)
+        }
+        var found = this.take()
+        if found != JsonFound.Number {
+            return Error(this.other(found, JsonWantDecimal))
+        }
+        match decimal.parse(this.lent()) {
+            Ok(number) => return Ok(SpecialValue.Decimal(number))
+            Error(_) => return Error(this.problem(DecodeError.OutOfRange, JsonWantDecimal))
+        }
     }
 
     // An array says nothing of how many items it holds.

@@ -1,6 +1,7 @@
 // `Json.decode<T>` and `Json.decodeBytes<T>` (choices 3232, 3234 to 3237, 3239, 3263 to 3265): a
 // value of any type that names `IDecodable` read from JSON. Every row of the table of types read
-// back from what `Json.encode` writes; the rules of reading; the names in each case; a union with
+// back from what `Json.encode` writes; the rules of reading, a `decimal` read from its digits exactly
+// (choices 3899, 3900); the names in each case; a union with
 // the member that names its variant wherever it comes; the errors of a value gathered, each with
 // its path and its place; `refuseUnknown` and `maxErrors`; a text that is not JSON; bytes that are
 // not UTF-8; and a `decode` written by hand. Each text is read in place too (choice 3298), which
@@ -112,6 +113,7 @@ void back<T>(read T value, JsonOptions options = JsonOptions {}) where T : IEnco
 }
 
 distinct UserId = long
+distinct Euros = decimal
 
 enum Status : IEquatable, IHashable, IEncodable, IDecodable, IFormattable {
     Open
@@ -266,6 +268,14 @@ struct Widths : IDecodable, IFormattable {
     double j = 0.0
     nint k = 0
     nuint l = 0
+}
+
+// A `decimal` is read from the digits of a number, never through a `double` (choice 3899).
+struct Prices : IEncodable, IDecodable, IFormattable {
+    decimal price = 0
+    Euros total = 0
+    decimal? off = null
+    List<decimal> parts = List<decimal>()
 }
 
 struct Texts : IDecodable, IFormattable {
@@ -452,6 +462,13 @@ void main() {
     got<Widths>("""{"i":1e-60,"j":1e-400}""")
     got<Widths>("""{"i":7.038531e-26,"j":0.30000000000000004}""")
     got<Widths>("""{"j":123456789012345678901234567890.5,"i":123456789012345678901234567890}""")
+    // A decimal keeps the digits a `double` would lose, and the zeros at its end; an exponent moves
+    // the point, and zeros past the 28th digit after it change nothing.
+    got<Prices>("""{"price":12.50,"total":79228162514264337593543950335,"off":-0.10,"parts":[0.1,1e-28,1.5e3,-0,100E-2,2.500000000000000000000000000000]}""")
+    got<Prices>("""{"price":0.30000000000000004,"total":9007199254740993,"parts":[-79228162514264337593543950335]}""")
+    // One it does not hold is never rounded, and a text is not a number.
+    got<Prices>("""{"price":"12.50","total":79228162514264337593543950336,"off":0.12345678901234567890123456789,"parts":[1e29,true,null,1e-400]}""")
+    back(Prices { price = 12.50, total = (Euros)(-3.000), off = 0.1, parts = List<decimal> { 1, 0.0000000000000000000000000001 } })
 
     print("-- a char, a text, bytes, an enum, flags")
     got<Texts>("""{"letter":"é","text":"a\tbA😀","flag":true,"bytes":"//8AaA==","two":"AQI=","status":"PaidLate","access":["Read","Exec"],"wait":"2ms","at":"2026-12-10T08:30:00Z"}""")

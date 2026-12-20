@@ -527,6 +527,7 @@ const int JsonWantArray = 16
 const int JsonWantObject = 17
 // The name of a variant, of an enum or of a union.
 const int JsonWantVariant = 18
+const int JsonWantDecimal = 19
 
 // How many bytes of a name of the input a path shows: one longer is cut, so that an error does not
 // hold what the input holds.
@@ -596,7 +597,7 @@ void jsonTell(ref Formatter f, DecodeError code, int wanted) {
                 f.write("must be true or false")
             } else if wanted >= JsonWantWhole && wanted <= JsonWantUlong {
                 f.write("must be a whole number")
-            } else if wanted == JsonWantFloat || wanted == JsonWantDouble {
+            } else if wanted == JsonWantFloat || wanted == JsonWantDouble || wanted == JsonWantDecimal {
                 f.write("must be a number")
             } else if wanted == JsonWantChar {
                 f.write("must be a string of one character")
@@ -631,6 +632,8 @@ void jsonTell(ref Formatter f, DecodeError code, int wanted) {
                 f.write("must be from -9223372036854775808 to 9223372036854775807")
             } else if wanted == JsonWantUlong {
                 f.write("must be from 0 to 18446744073709551615")
+            } else if wanted == JsonWantDecimal {
+                f.write("a decimal does not hold it")
             } else {
                 f.write("is out of the range of its type")
             }
@@ -2183,9 +2186,17 @@ public struct JsonWriter : IEncoder {
         }
     }
 
-    // A moment, as a text in RFC 3339; a kind that comes later, as the text it has.
+    // A decimal, as a number with its digits, `12.50` (choice 3899); a moment, as a text in RFC
+    // 3339; a kind that comes later, as the text it has.
     public void writeSpecial(ref this, read SpecialValue value) {
-        this.writeString($"{value}".toString())
+        match value {
+            Decimal(number) => {
+                if this.value() {
+                    this.buffer.write(number)
+                }
+            }
+            _ => this.writeString($"{value}".toString())
+        }
     }
 
     // A list is an array.

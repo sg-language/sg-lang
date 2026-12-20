@@ -307,14 +307,16 @@ Result<void, DbError> bindAll(raw sqlite3 db, raw sqlite3_stmt statement, read L
 }
 
 // Binds `value` to the place at `index`, counted from 1, and gives the code of SQLite. SQLite has no
-// type of its own for a `bool` or a moment: a `bool` is the whole number 1 or 0, and a moment its text
-// in RFC 3339 (`momentText`), which the date functions of SQLite read. A kind of another database,
+// type of its own for a `bool`, a moment or a `decimal`: a `bool` is the whole number 1 or 0, a moment
+// its text in RFC 3339 (`momentText`), which the date functions of SQLite read, and a `decimal` its
+// text, `12.50`, which a column declared `TEXT` keeps with all its digits. A kind of another database,
 // which SQLite has not, is its text.
 int bind(raw sqlite3_stmt statement, int index, read DbValue value) {
     match value {
         Null => return unsafe sqlite3_bind_null(statement, index)
         Integer(number) => return unsafe sqlite3_bind_int64(statement, index, number)
         Real(number) => return unsafe sqlite3_bind_double(statement, index, number)
+        Decimal(number) => return bindText(statement, index, $"{number}".toString())
         Bool(yes) => return unsafe sqlite3_bind_int64(statement, index, yes ? 1 : 0)
         Text(text) => return bindText(statement, index, text)
         Time(moment) => return bindText(statement, index, momentText(moment))

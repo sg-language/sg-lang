@@ -67,8 +67,8 @@ public struct SqlText : IFromTemplate, IFormattable, IClonable {
 }
 
 // The value of a parameter, as the `encode` of a value tells it: a whole number, a fraction, a
-// `bool`, a text, a `char`, bytes, a `T?` that holds nothing, a variant of an enum by its name, a
-// `DbValue`, a `DateTime`, and another kind of its own by its text. A struct, a list, a map and a
+// `decimal`, a `bool`, a text, a `char`, bytes, a `T?` that holds nothing, a variant of an enum by
+// its name, a `DbValue`, a `DateTime`, and another kind of its own by its text. A struct, a list, a map and a
 // union are refused for now, and are opened without breaking: a struct as JSON, a list for
 // `= any(...)`.
 struct SqlParameter : IEncoder {
@@ -162,6 +162,7 @@ struct SqlParameter : IEncoder {
     public void writeSpecial(ref this, read SpecialValue value) {
         match value {
             DateTime(moment) => this.taken = DbValue.Time(moment)
+            Decimal(number) => this.taken = DbValue.Decimal(number)
             _ => this.taken = DbValue.Text($"{value}".toString())
         }
     }

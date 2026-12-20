@@ -197,8 +197,13 @@ public struct JsonInPlace<from source> : ILendingDecoder {
         return Ok(value)
     }
 
+    // A decimal is read here; a moment is its text, which the next call reads.
     public Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind) {
-        return this.decoder.readSpecial(kind)
+        var value = try this.decoder.readSpecial(kind)
+        if value is not null {
+            try this.after()
+        }
+        return Ok(value)
     }
 
     public Result<nint, DecodeError> beginList(ref this) {

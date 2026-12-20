@@ -43,6 +43,14 @@ null
 [0.0,-0.0,1.0,1e+21,1e-7,123456789012345680.0,5e-324,1.7976931348623157e+308,100.0,0.1]
 [0.0,1.0,0.1,16777216.0,3.4028235e+38,1e-45,0.3333333,10000000000.0]
 [9223372036854775807,-9223372036854775808,0,-1]
+{"price":12.50,"total":79228162514264337593543950335,"off":null,"parts":[0.10,-3,0.0000000000000000000000000001,-79228162514264337593543950335]}
+{
+  "price": 0,
+  "total": -0.5,
+  "off": 1.000,
+  "parts": []
+}
+79228162514264337593543950.335
 -- collections
 {"bytes":"AQL/","fixedBytes":"BwgJ","numbers":[10,20],"pair":[3,4],"tags":["a"],"counts":{"":0,"\u003cé\u003e":4,"One":5,"a \"b\"":3,"one":1,"two":2},"byNumber":{"-1":"minus one","10":"ten","9":"nine"},"byLarge":{"0":false,"18446744073709551615":true},"byStatus":{"Open":false,"PaidLate":true},"byBig":{"Huge":1},"byLetter":{"\"":0,"a":1,"z":26},"byUser":{"7":"ada"},"note":"hi","missing":null,"holes":[1,null],"tuple":[1,"one"],"named":[7,2],"eight":[1,2,3,4,false,"z","eight",0.5]}
 {
@@ -356,7 +364,7 @@ the same text twice: true, the same value in any order: true
 }
 {"kind":"order","body":{"id":7,"tags":["new",null],"at":{"x":1.5}},"rest":[1,{"id":7,"tags":["new",null],"at":{"x":1.5}}]}
 -- among tokens
-{"order":{"id":7,"customer":"Ada","lines":[{"item":"pen","count":2,"price":1.5}],"note":null},"shapes":[{"type":"rect","width":1.0,"height":2.0},"paid_late","text",5,null],"value":[null]}
+{"order":{"id":7,"customer":"Ada","lines":[{"item":"pen","count":2,"price":1.5}],"note":null},"shapes":[{"type":"rect","width":1.0,"height":2.0},"paid_late","text",5,2.50,null],"value":[null]}
 {
   "order": {
     "id": 7,
@@ -379,6 +387,7 @@ the same text twice: true, the same value in any order: true
     "paid_late",
     "text",
     5,
+    2.50,
     null
   ],
   "value": [

@@ -5,7 +5,9 @@
 
 // The decoder of a row. It reads the value of one column as its kind is, never turned into another:
 // a whole number is read by a type of a whole number that holds it, by a `double` or a `float` that
-// holds it exactly, and, 0 or 1, by a `bool`, as Go's `database/sql` reads it; a text by a text, an
+// holds it exactly, by a `decimal`, and, 0 or 1, by a `bool`, as Go's `database/sql` reads it; a
+// `decimal` from a number of decimal digits, from a text that writes one and, by the rule of the cast,
+// from a fraction, and never rounded (choices 3900, 3902); a text by a text, an
 // enum by the name of a variant, a moment by a `DateTime`, a kind of the database's own by the type
 // that asks for it by its name. The kinds a command writes as their text are read from it, as a format
 // people read gives them (`readable`): a moment in RFC 3339 by a `DateTime` and a `DateTimeOffset`, a
@@ -41,6 +43,7 @@ struct DbRowReader<from source> : IDecoder {
             Null => ValueKind.Null
             Integer(_) => ValueKind.Integer
             Real(_) => ValueKind.Number
+            Decimal(_) => ValueKind.Special
             Text(_) => ValueKind.Text
             Bytes(_) => ValueKind.Bytes
             Bool(_) => ValueKind.Bool
@@ -148,6 +151,9 @@ struct DbRowReader<from source> : IDecoder {
     }
 
     public Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind) {
+        if kind == SpecialKind.Decimal {
+            return this.decimalOf()
+        }
         match this.connection.value(this.at) {
             Text(text) => {
                 match kind {
@@ -332,6 +338,30 @@ struct DbRowReader<from source> : IDecoder {
         return Error(this.failed(DecodeError.InvalidText, $"`{text}`, which is no moment in RFC 3339".toString()))
     }
 
+    // A `decimal` from a column of one, from a whole number, from a text that writes one, and from a
+    // fraction as the cast of a `double` makes one (choice 3902): never rounded past what a `decimal`
+    // holds (choice 3900).
+    Result<SpecialValue?, DecodeError> decimalOf(ref this) {
+        match this.connection.value(this.at) {
+            Decimal(number) => return Ok(SpecialValue.Decimal(number))
+            Integer(value) => return Ok(SpecialValue.Decimal(value))
+            Text(text) => {
+                match decimal.parse(text) {
+                    Ok(number) => return Ok(SpecialValue.Decimal(number))
+                    Error(OutOfRange) => return Error(this.failed(DecodeError.OutOfRange, $"`{text}`, which a decimal does not hold".toString()))
+                    Error(_) => return Error(this.failed(DecodeError.InvalidText, $"`{text}`, which is no number".toString()))
+                }
+            }
+            Real(value) => {
+                match value.tryToDecimal() {
+                    null => return Error(this.failed(DecodeError.OutOfRange, $"{value}, which a decimal does not hold".toString()))
+                    var number => return Ok(SpecialValue.Decimal(number))
+                }
+            }
+            _ => return Error(this.wrong("a decimal"))
+        }
+    }
+
     // `Null` for a null, and `WrongKind` for a value of another kind than `asked`.
     DecodeError wrong(ref this, read string asked) {
         match this.connection.value(this.at) {
@@ -375,6 +405,7 @@ string kindOf(read DbValue value) {
         Null => "null"
         Integer(_) => "a whole number"
         Real(_) => "a fraction"
+        Decimal(_) => "a decimal"
         Text(_) => "a text"
         Bytes(_) => "bytes"
         Bool(_) => "a bool"

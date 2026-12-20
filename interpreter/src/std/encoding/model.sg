@@ -383,6 +383,10 @@ public open enum SpecialKind : ICopyable, IEquatable, IHashable, IFormattable {
     // A time (choice 3704): a format that has none of its own gives `null`, and knows by the call
     // that the text it gives next is one, which it tells an error of as that of a time.
     Duration
+    // A number of decimal digits, read exactly (choice 3899): JSON gives one from its number and a
+    // format with no decimal of its own `null`, and the text it gives next is read by
+    // `decimal.parse`.
+    Decimal
 }
 
 // The case a format writes the names of a type in, for a whole value. A name given with `as` keeps
@@ -986,6 +990,24 @@ Result<Duration, DecodeError> decodeDuration<D>(ref D from) where D : IDecoder {
     }
 }
 
+// A `decimal`, read exactly (choice 3899): the value of its kind the format gives, or its text, which
+// `decimal.parse` reads. A number it does not hold is `OutOfRange`, never rounded (choice 3900).
+Result<decimal, DecodeError> decodeDecimal<D>(ref D from) where D : IDecoder {
+    SpecialValue? special = try from.readSpecial(SpecialKind.Decimal)
+    if special is null {
+        string text = try from.readString()
+        return match decimal.parse(text) {
+            Ok(number) => Ok(number)
+            Error(OutOfRange) => Error(from.fail(DecodeError.OutOfRange))
+            Error(_) => Error(from.fail(DecodeError.InvalidText))
+        }
+    }
+    return match special {
+        Decimal(number) => Ok(number)
+        _ => Error(from.fail(DecodeError.WrongKind))
+    }
+}
+
 // The next item of a tuple (choice 3208): what reading it gives, its error kept; the end of the
 // list before it is `WrongLength`, kept once. An error that stops the reading is given back.
 // `open`: the list has not ended.
@@ -1122,6 +1144,9 @@ public open union SpecialValue : ICopyable, IEquatable, IFormattable {
     DateTimeOffset(DateTimeOffset value)
     // A time, which a format with times of its own gives a `Duration` read from it (choice 3704).
     Duration(Duration value)
+    // A number of decimal digits (choice 3899): JSON writes it as a number with its digits, `12.50`,
+    // and a format with no decimal of its own writes its text.
+    Decimal(decimal value)
 
     // The text of the value: what a format writes for a kind it does not know.
     public void format(read this, ref Formatter f) {
@@ -1129,6 +1154,7 @@ public open union SpecialValue : ICopyable, IEquatable, IFormattable {
             DateTime(value) => f.write(value)
             DateTimeOffset(value) => f.write(value)
             Duration(value) => f.write(value)
+            Decimal(value) => f.write(value)
         }
     }
 }
