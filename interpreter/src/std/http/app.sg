@@ -297,6 +297,9 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
     // The names of the policies of the link of limits on rate, once it is added, which
     // `Route.rateLimit` gives.
     List<string>? rateNames = null
+    // The names of the policies of the link of the cache of answers, once it is added, which
+    // `Route.cache` gives.
+    List<string>? cacheNames = null
     // What changes every problem before it is written, in the order given.
     List<IProblemShaper*> shapers
     // The links of the routes (choice 3776), made once `runAsync` has them all; `null` before.
@@ -529,6 +532,24 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         this.addAfterRouting(new link, HttpPlaceCompression)
     }
 
+    // Adds the link of the cache of answers (part 8, proposal 16), after compression (choice
+    // 3833), as ASP.NET Core's `UseOutputCache`: the answer of 200 to a `GET` or a `HEAD` of a route
+    // that names a policy in `Route.cache` is kept in `options.store` under the key of its request,
+    // and given to the requests of that key that come within the policy's time, the links after
+    // this one and the endpoint not run. One request fills a key while the others of it wait. A
+    // policy that is not one, and a route that names a policy `options` does not have, are errors
+    // of the start.
+    public void useOutputCache(ref this, OutputCache options = OutputCache {}) {
+        this.placing("useOutputCache", HttpPlaceCache, false)
+        var link = HttpCacheLink.made(options, this.clock, ref this.mistakes)
+        var names = List<string>()
+        for rule in read link.rules {
+            names.add(rule.name.clone())
+        }
+        this.cacheNames = names
+        this.addAfterRouting(new link, HttpPlaceCache)
+    }
+
     // Puts a link of `std` in its place (choice 3106): one added twice, after a link of a later
     // place, or before routing after a link of `use`, is a mistake of the start, which names the
     // two and writes the order.
@@ -727,6 +748,10 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         var rate = app.routes.table.rateLimitWrong(app.rateNames)
         if rate is not null {
             app.mistakes.add(rate)
+        }
+        var cache = app.routes.table.cacheWrong(app.cacheNames)
+        if cache is not null {
+            app.mistakes.add(cache)
         }
         if !app.added("useRequestTimeouts") && app.routes.table.saysTimeout() {
             app.mistakes.add("a route says a time in `Route.timeout`, and times are kept by the link of timeouts, which `app.useRequestTimeouts(...)` adds")

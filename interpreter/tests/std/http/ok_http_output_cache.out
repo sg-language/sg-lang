@@ -1,0 +1,128 @@
+-- kept and given
+GET /products HTTP/1.1
+    -> 200, vary: origin, products #1
+GET /products HTTP/1.1
+    -> 200, vary: origin, etag: W/"(hash)", age: 0, products #1
+GET /PRODUCTS HTTP/1.1
+    -> 200, vary: origin, etag: W/"(hash)", age: 0, products #1
+HEAD /products HTTP/1.1
+    -> 200, vary: origin, no body
+HEAD /products HTTP/1.1
+    -> 200, vary: origin, etag: W/"(hash)", age: 0, no body
+GET /products HTTP/1.1 | if-none-match: W/"0000"
+    -> 200, vary: origin, etag: W/"(hash)", age: 0, products #1
+POST /products/evict HTTP/1.1
+    -> 200, vary: origin, evicted
+GET /products HTTP/1.1
+    -> 200, vary: origin, products #3
+GET /products HTTP/1.1
+    -> 200, vary: origin, etag: W/"(hash)", age: 0, products #3
+GET /uncached HTTP/1.1
+    -> 200, vary: origin, products #4
+GET /uncached HTTP/1.1
+    -> 200, vary: origin, products #5
+GET /search?q=shoes&page=1 HTTP/1.1
+    -> 200, vary: origin, search shoes #6
+GET /search?page=2&Q=shoes HTTP/1.1
+    -> 200, vary: origin, etag: W/"(hash)", age: 0, search shoes #6
+GET /search?q=hats HTTP/1.1
+    -> 200, vary: origin, search hats #7
+GET /everything?a=1&b=2 HTTP/1.1
+    -> 200, vary: origin, search  #8
+GET /everything?b=2&a=1 HTTP/1.1
+    -> 200, vary: origin, etag: W/"(hash)", age: 0, search  #8
+GET /everything?a=1 HTTP/1.1
+    -> 200, vary: origin, search  #9
+GET /greeting HTTP/1.1 | accept-language: tr
+    -> 200, vary: origin, hello in tr #10
+GET /greeting HTTP/1.1 | accept-language: tr
+    -> 200, vary: origin, etag: W/"(hash)", age: 0, hello in tr #10
+GET /greeting HTTP/1.1 | accept-language: en
+    -> 200, vary: origin, hello in en #11
+GET /cookie HTTP/1.1
+    -> 200, vary: origin, set-cookie: seen=1; Path=/; Secure; HttpOnly; SameSite=Lax, cookie #12
+GET /cookie HTTP/1.1
+    -> 200, vary: origin, set-cookie: seen=1; Path=/; Secure; HttpOnly; SameSite=Lax, cookie #13
+GET /made HTTP/1.1
+    -> 201, vary: origin, made #14
+GET /made HTTP/1.1
+    -> 201, vary: origin, made #15
+GET /missing HTTP/1.1
+    -> 404, vary: origin, a problem
+GET /missing HTTP/1.1
+    -> 404, vary: origin, a problem
+GET /packed HTTP/1.1
+    -> 200, vary: origin, content-encoding: gzip, packed #18
+GET /packed HTTP/1.1
+    -> 200, vary: origin, content-encoding: gzip, packed #19
+GET /large HTTP/1.1
+    -> 200, vary: origin, vary: accept-encoding, large #20 and 3010 bytes
+GET /large HTTP/1.1
+    -> 200, vary: origin, vary: accept-encoding, large #21 and 3010 bytes
+GET /products HTTP/1.1 | authorization: Bearer abc
+    -> 200, vary: origin, products #22
+GET /tagged HTTP/1.1
+    -> 200, vary: origin, etag: "v7", tagged #23
+GET /tagged HTTP/1.1 | if-none-match: "v7"
+    -> 304, vary: origin, etag: "v7", age: 0, no body
+GET /api/x HTTP/1.1
+    -> 200, vary: origin, products #1
+GET /api/x HTTP/1.1
+    -> 200, vary: origin, etag: W/"(hash)", age: 0, products #1
+GET /page HTTP/1.1 | accept-encoding: gzip
+    -> 200, vary: origin, vary: accept-encoding, content-encoding: gzip, 96 bytes
+GET /page HTTP/1.1 | accept-encoding: gzip
+    -> 200, vary: origin, etag: W/"(hash)", age: 0, vary: accept-encoding, content-encoding: gzip, 80 bytes
+GET /page HTTP/1.1
+    -> 200, vary: origin, etag: W/"(hash)", age: 0, vary: accept-encoding, page #24 and 1449 bytes
+GET /products HTTP/1.1 | origin: https://a.example
+    -> 200, vary: origin, access-control-allow-origin: https://a.example, etag: W/"(hash)", age: 0, products #3
+GET /products HTTP/1.1 | origin: https://b.example
+    -> 200, vary: origin, access-control-allow-origin: https://b.example, etag: W/"(hash)", age: 0, products #3
+4 together: GET /slow HTTP/1.1
+    -> 200, vary: origin, slow #25
+    -> 200, vary: origin, etag: W/"(hash)", age: 0, slow #25
+    -> 200, vary: origin, etag: W/"(hash)", age: 0, slow #25
+    -> 200, vary: origin, etag: W/"(hash)", age: 0, slow #25
+GET /everything?a=1 HTTP/1.1
+    -> 200, vary: origin, etag: W/"(hash)", age: 0, search  #9
+POST /later HTTP/1.1
+    -> 200, vary: origin, a minute later
+GET /everything?a=1 HTTP/1.1
+    -> 200, vary: origin, search  #26
+GET /products HTTP/1.1
+    -> 200, vary: origin, products #27
+GET /same HTTP/1.1
+    -> 200, vary: origin, always the same
+GET /same HTTP/1.1 | if-none-match: W/"e01d54e20d5a6dc24c3acb19784e0b2b"
+    -> 304, vary: origin, etag: W/"(hash)", age: 0, no body
+-- a full store
+GET /a HTTP/1.1
+    -> 200, products #1
+GET /b HTTP/1.1
+    -> 200, products #2
+GET /a HTTP/1.1
+    -> 200, etag: W/"(hash)", age: 0, products #1
+GET /c HTTP/1.1
+    -> 200, products #3
+GET /a HTTP/1.1
+    -> 200, etag: W/"(hash)", age: 0, products #1
+GET /b HTTP/1.1
+    -> 200, products #4
+-- the link's own store
+GET /products HTTP/1.1
+    -> 200, products #1
+GET /products HTTP/1.1
+    -> 200, etag: W/"(hash)", age: 0, products #1
+-- what ends the run before it serves
+no link: a route names the policy of the cache of answers `products` in `Route.cache`, and policies are read by the link of the cache, which `app.useOutputCache(...)` adds
+a policy it does not have: a route names the policy of the cache of answers `items` in `Route.cache`, which `app.useOutputCache(...)` is not given
+an empty name: the route `GET /products`: `cache` is empty: a policy of the cache of answers has a name
+policies: `app.useOutputCache()`: `maxBodyBytes` is 0, and a body of one byte at least is kept
+`app.useOutputCache()`: a policy has no name, which `Route.cache` gives
+`app.useOutputCache()`: two policies are named `twice`
+`app.useOutputCache()`: the policy `never` keeps answers for 0s, and an answer is kept for more than none
+`app.useOutputCache()`: the policy `tags` has an empty tag, which no eviction names
+`app.useOutputCache()`: the policy `query` has an empty name in `varyByQuery`
+`app.useOutputCache()`: the policy `headers` has `accept language` in `varyByHeader`, which is not the name of a header
+out of order: `app.useResponseCompression()` was called after `app.useOutputCache()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, `useCors`, `useCrossOriginProtection`, `useRateLimiter`, `useRequestTimeouts`, `useResponseCompression` and `useOutputCache`, in that order; the program's own links run where `start` adds them

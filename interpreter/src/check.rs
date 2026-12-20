@@ -1268,6 +1268,7 @@ fn std_makers(short: &str) -> &'static str {
         "Url" => "`Url url = $\"https://example.com/users/{id}\"`, each value encoded for its place; or `Url.parse(text)` for a text made while the program runs",
         "HttpHeaders" => "`HttpHeaders.create()`, then `headers.add(name, value)`",
         "Health" => "`Health()`, then `health.check(name, check)` for each check",
+        "MemoryOutputCache" => "`MemoryOutputCache()`, or `MemoryOutputCache(maxBytes, clock)`; a clone is the same store, kept in the state to evict",
         "HttpClient" => "`new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })`, made once and shared",
         "HttpAnswer" => "`client.sendAsync(request, token)`; or `HttpAnswer(status, headers, body)`, an answer in memory",
         "NextHandler" => "nothing: the client gives one to each handler",

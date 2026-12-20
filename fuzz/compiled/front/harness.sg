@@ -22,7 +22,9 @@
 // reads of a body is never past the route's limit, whatever came; with the link of compression and
 // a route of tags (choices 3831 and 3832), the conditions of a request turn its answer, whole, in
 // parts of a length or in chunks, compressed or not, to 304 or 412 without a panic, and what the
-// endpoint writes after is dropped. The first two bytes choose how; the first:
+// endpoint writes after is dropped; and the cache of answers keeps the route's answers by their keys
+// and gives them again (choice 3833), held to the same conditions. The first two bytes choose how;
+// the first:
 //   bit 0      the link of hosts
 //   bits 1-2   the most a read of the stream gives: all there is room for, 1, 7 or 64 bytes
 //   bit 3      HTTP/1.1 alone, or HTTP/2 beside it, told apart by the first bytes after the header
@@ -40,9 +42,10 @@
 //   bit 5      the link of limits on rate, a global policy of 2 requests an hour for each client
 //   bit 6      the route `POST /packed`, which takes bodies sent compressed, of 1000 bytes at most,
 //              and whose endpoint reads its body as a stream, 100 bytes at a time
-//   bit 7      the link of compression, and the route `GET /tagged`, compressed over HTTPS too,
-//              whose answer has a tag and a date and is given whole, in parts of a length
-//              (`?parts`) or in chunks (`?chunks`)
+//   bit 7      the links of compression and of the cache of answers, and the route `GET /tagged`,
+//              compressed over HTTPS too and kept by the cache, its key holding the query and
+//              `accept-language`, whose answer has a tag and a date and is given whole, in parts of
+//              a length (`?parts`) or in chunks (`?chunks`)
 // `serveConnectionAsync` takes none of the steps of the start of `HttpApp.runAsync`, which add the
 // links of `useDefaults` and open the folders of `files`; they come with the library of tests
 // (choice 3822).
@@ -541,6 +544,7 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
     }
     if tagged {
         app.useResponseCompression()
+        app.useOutputCache(OutputCache { policies = List<CachePolicy> { CachePolicy { name = "tags", varyByHeader = List<string> { "accept-language" } } } })
     }
     var look = Look { hosts = hosts, secured = secured, redirects = redirects, networks = networks, crossing = crossing, open = false, limited = limited, reads = false, tagged = false, reached = new shared locked Reached { each = HashMap<string, int>() } }
     app.fallback(new look.clone())
@@ -552,7 +556,7 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
     if tagged {
         var tags = look.clone()
         tags.tagged = true
-        app.routes.add("GET", "/tagged", new tags, Route { compress = true })
+        app.routes.add("GET", "/tagged", new tags, Route { compress = true, cache = "tags" })
     }
     if packed {
         var reading = look.clone()

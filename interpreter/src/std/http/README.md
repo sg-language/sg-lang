@@ -74,13 +74,22 @@ The types are seen from every file of a program, with no `require` line and no `
   bodies sent compressed (proposal 15, choice 3829) are read in `server.sg`: `takeCompressed` marks the request
   when its route says `compressedBodies`, and `HttpOpening` opens what `readPartAsync` reads.
 - `caching.sg`: the link of compression (part 8, proposal 18, choice 3832), which `app.useResponseCompression()` of
-  `app.sg` adds after the timeouts: `ResponseCompression`; `HttpCompressionLink` turns on the compression of the
+  `app.sg` adds after the timeouts, before the cache of answers (choice 3833): `ResponseCompression`; `HttpCompressionLink` turns on the compression of the
   server for each request (`offerCompression` of the answer), held back over HTTPS unless the route says
   `Route.compress`, with the types it names in an `HttpPackTypes` the requests share. The conditions of a request
   (proposal 17, choice 3831) need no link: the parser of `http.sg` marks a request with a header of `if-`, the
   serving loop of `server.sg` keeps an `HttpConditions` for a `GET` or a `HEAD` so marked, and the answer, as it
   begins, is turned to 304 or 412 (`conditionOf`, `answerBareAsync`) when it has a tag or a date they hold it to;
-  `preconditionFails` of the request reads the same for an endpoint, and the files of `answers.sg` too.
+  `preconditionFails` of the request reads the same for an endpoint, and the files of `answers.sg` too. The cache
+  of answers (proposal 16, choice 3833), which `app.useOutputCache(...)` adds after compression: `OutputCache`,
+  `CachePolicy` (read into an `HttpCacheRule`), `IOutputCacheStore` and its store of memory, `MemoryOutputCache`, a
+  `shared locked HttpCacheTable` of slots in the order of use with the keys of each tag; `HttpCacheLink` makes the
+  key of a request of a route that names a policy (`httpCacheKey`), asks the store, and on a miss either fills the
+  key or waits for the request that does (`HttpCacheFills`, a `shared locked HttpCacheFill` for each key filled,
+  `await lock ... when over`). The request that fills it runs the rest with an `HttpCacheFilter`, which writes the
+  answer as it goes into the bytes the store keeps (`HttpCacheMark`, the headers the links before the cache did not
+  set, the body, a weak tag of its SHA-256), and an `HttpCacheClaim` lets those that wait go as it ends, also as a
+  panic unwinds it; an answer given is read back by `httpCacheEntryOf` and written with `respondAsync`.
 - `routing.sg`: the routes of `HttpApp` (choices 3726 to 3729): `Routes<S>`, `app.routes`, each a method, a template
   and what answers it, an `IHttpRouted` of `endpoints.sg`, made into a tree of segments as `add` adds them, with the ties and the templates that do not
   read kept for `runAsync` to name; a request's route found once, where the links of `useBeforeRouting` end, and

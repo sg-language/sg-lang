@@ -1048,6 +1048,11 @@ public struct Route {
     // `false` for one whose answers are never compressed. `null` for its group's, compressed over
     // HTTP alone.
     public bool? compress = null
+    // The name of the policy of the cache of answers of the route (part 8, proposal 16), one of
+    // those `app.useOutputCache(...)` is given, as ASP.NET Core's `CacheOutput("name")`: an answer
+    // of 200 to a `GET` or a `HEAD` is kept for the next request of the same key. `null` for its
+    // group's, or none.
+    public string? cache = null
 }
 
 // The endpoint the routes found for a request (proposal 13, choice 3769), in `ctx.endpoint` from

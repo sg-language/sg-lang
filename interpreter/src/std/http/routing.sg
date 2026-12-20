@@ -884,6 +884,25 @@ struct HttpRouteTable {
         return null
     }
 
+    // What is wrong with the policies of the cache of answers the routes and groups name (part 8,
+    // proposal 16): a policy named with no link of the cache, `names` `null`, or one of a name not
+    // among `names`; `null` when nothing is.
+    string? cacheWrong(read this, read List<string>? names) {
+        for group in read this.groups {
+            var wrong = httpCacheNamed(group.route, names)
+            if wrong is not null {
+                return wrong
+            }
+        }
+        for route in read this.list {
+            var wrong = httpCacheNamed(route.endpoint.route, names)
+            if wrong is not null {
+                return wrong
+            }
+        }
+        return null
+    }
+
     // The route a preflight of CORS asks about (part 8, proposal 9): the one a request of `method`
     // to its path would reach, -1 for none, found as `look` finds one with nothing of the request
     // changed, so that its endpoint does not run.
@@ -2383,6 +2402,10 @@ Route httpRouteOver(read Route own, read Route? under) {
     made.timeout = own.timeout
     made.compressedBodies = own.compressedBodies
     made.compress = own.compress
+    var cache = read own.cache
+    if cache is not null {
+        made.cache = cache.clone()
+    }
     if under is not null {
         if made.maxBodyBytes is null {
             made.maxBodyBytes = under.maxBodyBytes
@@ -2422,6 +2445,10 @@ Route httpRouteOver(read Route own, read Route? under) {
         if made.compress is null {
             made.compress = under.compress
         }
+        var cacheBelow = read under.cache
+        if made.cache is null && cacheBelow is not null {
+            made.cache = cacheBelow.clone()
+        }
     }
     return made
 }
@@ -2459,6 +2486,24 @@ string? httpRateNamed(read Route route, read List<string>? names) {
         }
     }
     return $"a route names the policy of limits on rate `{rate}` in `Route.rateLimit`, which `app.useRateLimiter(...)` is not given".toString()
+}
+
+// What is wrong with the policy of the cache of answers `route` names, as
+// `HttpRouteTable.cacheWrong` says.
+string? httpCacheNamed(read Route route, read List<string>? names) {
+    var cache = read route.cache
+    if cache is null {
+        return null
+    }
+    if names is null {
+        return $"a route names the policy of the cache of answers `{cache}` in `Route.cache`, and policies are read by the link of the cache, which `app.useOutputCache(...)` adds".toString()
+    }
+    for name in read names {
+        if name == cache {
+            return null
+        }
+    }
+    return $"a route names the policy of the cache of answers `{cache}` in `Route.cache`, which `app.useOutputCache(...)` is not given".toString()
 }
 
 // The networks of `texts`, each read; `null` for `null`, and none for one that does not read,
@@ -2512,6 +2557,10 @@ string? httpRouteWrong(read Route route) {
         if limited is not null && !limited {
             return $"`rateLimit` names the policy `{rate}` and `rateLimiting` is `false`, which says no policy counts the route: one of them is meant".toString()
         }
+    }
+    var cache = read route.cache
+    if cache is not null && cache.isEmpty() {
+        return "`cache` is empty: a policy of the cache of answers has a name"
     }
     var timeout = httpTimeoutWrong("timeout", route.timeout)
     if timeout is not null {

@@ -161,11 +161,14 @@ const nint HttpPlaceProtection = 9
 // built.
 const nint HttpPlaceRateLimit = 10
 const nint HttpPlaceTimeout = 11
-// The cache of answers comes between the timeouts and compression, once it is built.
-const nint HttpPlaceCompression = 13
+// Compression before the cache of answers (choice 3833), as ASP.NET Core's documentation orders
+// them: the link of compression only turns on the server's compression for the request, so an
+// answer the cache gives is compressed too.
+const nint HttpPlaceCompression = 12
+const nint HttpPlaceCache = 13
 
 // The order of the links of `std`, as a link out of its place is told it.
-const string HttpStdOrder = "`useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, `useCors`, `useCrossOriginProtection`, `useRateLimiter`, `useRequestTimeouts` and `useResponseCompression`, in that order; the program's own links run where `start` adds them"
+const string HttpStdOrder = "`useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, `useCors`, `useCrossOriginProtection`, `useRateLimiter`, `useRequestTimeouts`, `useResponseCompression` and `useOutputCache`, in that order; the program's own links run where `start` adds them"
 
 // ---- the log of requests
 
