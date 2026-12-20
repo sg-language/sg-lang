@@ -117,8 +117,8 @@ with [choice 3586](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)'s
 | 8 | Sessions | Read when first asked for | `UseSession`, after authorization |
 | 9 | Limits on rate | Partitions by user, address or the program's key | `UseRateLimiter`, after `UseRouting` |
 | 10 | Timeouts | The route's time | `UseRequestTimeouts`, after `UseRouting` |
-| 11 | Caching | Answers kept for the next client; the conditional requests the server answers itself, with no link ([choice 3831](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)) | `UseOutputCache`, after CORS |
-| 12 | Compression | `useResponseCompression`, the compression of the server turned on for each request ([choice 3832](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)) | `UseResponseCompression`, before what writes the answer |
+| 11 | Compression | `useResponseCompression`, the compression of the server turned on for each request ([choice 3832](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)), before the cache so that an answer the cache gives is compressed too ([choice 3833](../../decisions/2026-12-20.md#the-cache-of-answers)) | `UseResponseCompression`, before what writes the answer, and before `UseResponseCaching` in the order the documentation writes |
+| 12 | Caching | `useOutputCache`, answers kept for the next client ([choice 3833](../../decisions/2026-12-20.md#the-cache-of-answers)); the conditional requests the server answers itself, with no link ([choice 3831](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)) | `UseOutputCache`, after CORS |
 | 13 | The program's links | Where the program writes them, after the links of `std` it names | Anywhere |
 | 14 | The groups' links, then the endpoint's filters, then the endpoint | Outer group first | Endpoint filters, then the handler |
 
@@ -292,7 +292,7 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 
 | ASP.NET Core | SG | Where |
 |---|---|---|
-| Output caching: policies, tags, eviction, one request fills a key, a store of the program's | **Takes** | Part 8, proposal 16 |
+| Output caching: policies, tags, eviction, one request fills a key, a store of the program's | **Takes:** `app.useOutputCache(OutputCache { policies, store })`, `Route { cache = "name" }`, `IOutputCacheStore`, `MemoryOutputCache`, the least used let go of where ASP.NET Core's store takes no more ([choice 3833](../../decisions/2026-12-20.md#the-cache-of-answers)); *built* | Part 8, proposal 16 |
 | Response caching (the cache of HTTP, by `cache-control`) | **Leaves:** a cache that follows the client's headers belongs in a proxy | Part 8, "Not taken" |
 | `IMemoryCache`, `IDistributedCache`, `HybridCache` | **Later:** a cache of the program's own values, with one fill for each key | [choice 3597](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
 | Conditional requests (`ETag`, 304, 412) | **Takes,** for any endpoint: the server answers 304 and 412 for an answer that has a tag or a date, with no link, and `ctx.request.preconditionFails` holds a change to them ([choice 3831](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)); *built* | Part 8, proposal 17 |

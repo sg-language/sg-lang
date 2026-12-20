@@ -496,7 +496,8 @@ server, which `TestServer` does not.
     ([choice 3813](../../decisions/2026-12-19.md#the-log-health-and-the-defaults)), then the answers of errors; before the endpoint
     is found, forwarded headers, the host and the path taken off in front; then HSTS, HTTPS, the headers of
     security and the networks taken, CORS, authentication, the language of the request, the protection against
-    other sites, authorization, sessions, limits on rate, timeouts, caching, compression, the program's links,
+    other sites, authorization, sessions, limits on rate, timeouts, compression, caching ([choice
+    3833](../../decisions/2026-12-20.md#the-cache-of-answers)), the program's links,
     the links of the groups, the filters of the endpoint (part 7) and the endpoint. Files are a route, so they
     pass every link. The site writes the order on the page of the framework, as .NET writes it.
 

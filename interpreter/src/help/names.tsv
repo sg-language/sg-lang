@@ -124,6 +124,7 @@ Base64	library type	Types of the library	a type of the library, in Hex, Base64 a
 Bytes	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash#checking-a-tag
 BytesAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#textanswer-and-bytesanswer
 C	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#c
+CachePolicy	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#cachepolicy
 CancellationSource	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 CancellationToken	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 Cancelled	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httperror
@@ -247,6 +248,7 @@ ILendingDecoder	library type	Types of the library	a type of the library, in Hex,
 IMiddleware	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#imiddleware
 Instant	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#instant
 IoError	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#ioerror
+IOutputCacheStore	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ioutputcachestore
 IpNetwork	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#ipnetwork
 IProblemShaper	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iproblemshaper
 IRateKey	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iratekey
@@ -278,6 +280,7 @@ LogLevel	library type	Types of the library	a type of the library, in Log		https:
 MappedFile	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#a-file-in-memory
 Memory	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#memory
 MemoryOrder	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#atomic-t
+MemoryOutputCache	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#memoryoutputcache
 MemoryReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#bytes-in-memory
 MemoryWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#bytes-in-memory
 Multicast	library type	Types of the library	a type of the library, in Socket options		https://sg-lang.org/library/netoptions#multicast
@@ -290,6 +293,7 @@ NoContent	library type	Types of the library	a type of the library, in HTTP		http
 NormalizationForm	library type	Types of the library	a type of the library, in Normal forms of Unicode		https://sg-lang.org/library/unicode
 NumberError	library type	Types of the library	a type of the library, in Numbers		https://sg-lang.org/library/numbers#numbers-from-text
 OperatingSystem	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#operatingsystem
+OutputCache	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#outputcache
 P256	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures
 P384	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures
 Path	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#path

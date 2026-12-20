@@ -217,6 +217,7 @@ It prints, with the log's line on the standard error:
 | `void useRateLimiter(ref this, RateLimiter options)` | Adds the link of [limits on rate](#limits-on-rate), after the protection, as ASP.NET Core's `UseRateLimiter` |
 | `void useRequestTimeouts(ref this, RequestTimeouts options)` | Adds the link of [timeouts](#the-time-of-a-request), after the limits on rate, as ASP.NET Core's `UseRequestTimeouts` |
 | `void useResponseCompression(ref this, ResponseCompression options = ResponseCompression {})` | Adds the link of [compression](#compression-of-answers), after the timeouts, as ASP.NET Core's `UseResponseCompression` |
+| `void useOutputCache(ref this, OutputCache options = OutputCache {})` | Adds the link of the [cache of answers](#the-cache-of-answers), after compression, as ASP.NET Core's `UseOutputCache` |
 | `void shapeProblems(ref this, IProblemShaper* shaper)` | Adds a [shaper](#iproblemshaper) run on every problem the application writes, after those added before it |
 | `void fallback(ref this, IEndpoint* endpoint)` | The endpoint of a request that no [route](#routes) takes, as ASP.NET Core's `MapFallback`: a page that a script in the browser routes itself; with none, such a request is answered 404 |
 | `async Result<void, IoError> handleAsync(read this, ref HttpContext ctx)` | Runs the links and the endpoint, and answers the error one of them gives back, as [`HttpError`](#httperror) says |
@@ -1440,6 +1441,7 @@ What a route says of itself, given after its endpoint or a group's state; `Route
 | `Duration? timeout = null` | The [time of a request](#the-time-of-a-request) of the route, as ASP.NET Core's `WithRequestTimeout`, kept by `app.useRequestTimeouts(...)`, which a route that says one needs; `Duration.fromSeconds(0)` for none, over the default; `null` for its group's, or the default. A negative one ends the run before it serves |
 | `bool? compressedBodies = null` | `true` for a route whose requests may send their [bodies compressed](#bodies-sent-compressed), in gzip or deflate, given opened by every read; `null` for its group's, as they came |
 | `bool? compress = null` | `true` for a route whose answers are [compressed](#compression-of-answers) over HTTPS too, by `app.useResponseCompression()`, which a route that says either needs: one whose answers hold no secret beside text a client sent; `false` for one whose answers are never compressed; `null` for its group's, compressed over HTTP alone |
+| `string? cache = null` | The name of the policy of the [cache of answers](#the-cache-of-answers) of the route, one of those `app.useOutputCache(...)` is given, as ASP.NET Core's `CacheOutput("name")`; `null` for its group's, or none. An empty one, one with no link, and one the link is not given end the run before it serves |
 
 ## `Endpoint`
 
@@ -1886,8 +1888,8 @@ runs where `start` adds it, and one that does one of these things takes its plac
 | 9 | Sessions | `UseSession` |
 | 10 | `useRateLimiter` | `UseRateLimiter` |
 | 11 | `useRequestTimeouts` | `UseRequestTimeouts` |
-| 12 | Caching | `UseOutputCache` |
-| 13 | `useResponseCompression` | `UseResponseCompression` |
+| 12 | `useResponseCompression` | `UseResponseCompression` |
+| 13 | `useOutputCache` | `UseOutputCache` |
 | 14 | The program's own links | Anywhere |
 | | *The links of the route's [groups](#groups-of-routes), the outer group's first* | |
 | | *The endpoint, inside its [filters](#filters-of-an-endpoint)* | Endpoint filters |
@@ -2231,7 +2233,64 @@ app.routes.get("/archive.tar", archive, Route { compress = false })
 ```
 
 A route that says `compress` with no link, a type that is not one, and `app.server.compressAnswers` beside the
-link end the run before it serves: the answers of an application are compressed by the link alone.
+link end the run before it serves: the answers of an application are compressed by the link alone. The link comes
+before the [cache of answers](#the-cache-of-answers), so an answer the cache gives is compressed as well.
+
+### The cache of answers
+
+`app.useOutputCache(...)` keeps answers for the next client, as ASP.NET Core's `UseOutputCache`: the answer of
+200 to a `GET` or a `HEAD` of a [route](#route) that names a policy in `Route.cache`, a group's for its routes, is
+kept under the key of its request, and given to each request of that key that comes within the policy's time,
+60 seconds unless it says, with no link after the cache nor the endpoint run. The key is the method, the scheme,
+the host, the path in any case, the values of the query, every one unless the policy names those it holds, in
+any order, and the values of the headers the policy names. An answer given says its `age`, and a weak `etag` of
+the hash of its body when the endpoint gave it none, so that a client that has it is answered 304 by the
+[conditions](#conditional-requests) of its request.
+
+```sg nocheck
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var cache = MemoryOutputCache()
+    var app = HttpApp(host, new shared Shop { cache = cache.clone() })
+    app.useOutputCache(OutputCache {
+        policies = List<CachePolicy> {
+            CachePolicy { name = "products", tags = List<string> { "products" } },
+            CachePolicy { name = "search", expiry = Duration.fromSeconds(10), varyByQuery = List<string> { "q" } }
+        },
+        store = new cache
+    })
+    app.routes.get("/products", products, Route { cache = "products" })
+    app.routes.get("/search", search, Route { cache = "search" })
+    app.routes.post("/products", addProduct)
+    return Ok(app)
+}
+
+async Result<Created<Product>, HttpError> addProduct(NoArgs args, Product product, read Shop shop, ref HttpContext ctx) {
+    try shop.products.add(product.clone())
+    try await shop.cache.evictAsync("products", ctx.aborted)
+    return Ok(Created { location = $"/products/{product.id}".toString(), value = product })
+}
+```
+
+A write lets go of what it changed by a tag of the policies, `evictAsync`, on the store the program made and
+keeps a clone of; with no `store` the link makes one of its own, which no endpoint reaches, and its answers go
+only as their time runs out. One request of a key fills it while the others of that key wait for its answer, so
+an answer whose time ran out under load is made once; when it is not kept, or the request that fills it panics,
+each of them runs on its own. A [`MemoryOutputCache`](#memoryoutputcache) holds 100 MB unless it is told, and lets
+go of the answer used least lately to make room; a store of the program's own, one that several servers share,
+is an [`IOutputCacheStore`](#ioutputcachestore).
+
+Not kept: an answer that sets a cookie, one of another status, one whose `content-encoding` the program set, a
+stream of [events](#a-stream-of-events), one with trailers, and a body longer than `maxBodyBytes`, 64 MB unless
+said; and a request with `authorization` is neither given an answer kept nor keeps one. A client's
+`cache-control` is not looked at: the cache is the program's, by its policies. The headers the links before the
+cache set are set for each request anew, so the headers of [CORS](#requests-from-other-origins) are those of the
+request's own origin; those the endpoint and the links after the cache set are kept with the answer. A policy
+that is not one, and a route that names one the link is not given, end the run before it serves.
+
+An answer that depends on what its key does not hold, a cookie, a header the policy does not name, the client's
+address, is given to every request of the key as the first one made it: a page of one user shown to the next, or
+a header an attacker sent kept for everyone. A route whose answer is so names the header in `varyByHeader`, or
+names no policy.
 
 ### The log of requests
 
@@ -2520,6 +2579,52 @@ The options of [`app.useResponseCompression()`](#compression-of-answers), as ASP
 | Field | What it is |
 |---|---|
 | `List<string>? types = null` | The types of what is compressed, in place of those of text: one, `application/wasm`, or all of one kind, `image/*`, in any case; `null` for `text/*`, JSON, JavaScript, XML, SVG and the types whose name ends `+json` or `+xml`. One with parameters, `*/*`, and one that is not a type end the run before it serves |
+
+## `OutputCache`
+
+The options of [`app.useOutputCache(...)`](#the-cache-of-answers), as ASP.NET Core's `OutputCacheOptions`.
+
+| Field | What it is |
+|---|---|
+| `List<CachePolicy> policies = List<CachePolicy>()` | The policies, each of a name of its own, which `Route.cache` names |
+| `IOutputCacheStore*? store = null` | Where answers are kept; `null` for a `MemoryOutputCache` of 100 MB of the link's own, which no endpoint reaches |
+| `long maxBodyBytes = 67108864` | The most bytes of a body kept, 64 MB, as ASP.NET Core's `MaximumBodySize`: a longer answer is sent as it is and not kept. Less than one ends the run before it serves |
+
+## `CachePolicy`
+
+A policy of the [cache of answers](#the-cache-of-answers), as ASP.NET Core's policy of `Expire`, `Tag`,
+`SetVaryByQuery` and `SetVaryByHeader`. A policy with no name, two of one name, a time of none, an empty tag, an
+empty name of the query and a header that is not a name end the run before it serves.
+
+| Field | What it is |
+|---|---|
+| `string name = ""` | Its name, which `Route.cache` gives |
+| `Duration? expiry = null` | How long an answer is kept; `null` for 60 seconds |
+| `List<string> tags = List<string>()` | The tags of its answers, by which `evictAsync` lets them go |
+| `List<string>? varyByQuery = null` | The names of the values of the query its key holds, in any case; `null` for every one, an empty list for none |
+| `List<string> varyByHeader = List<string>()` | The names of the headers of the request its key holds, `accept-language` |
+
+## `IOutputCacheStore`
+
+Where the [cache of answers](#the-cache-of-answers) keeps them, as ASP.NET Core's `IOutputCacheStore`: a value is
+an answer as the link wrote it, given back as it is; one that does not read is taken for none. It is shared by
+every connection's task, so it is lent `read`. A store that gives an error is passed over: the request is
+answered by its endpoint, and the error written in the log.
+
+| Signature | What it does |
+|---|---|
+| `async Result<List<byte>?, IoError> getAsync(read this, read string key, read CancellationToken token)` | The value kept under `key`; `null` for none, or one whose time is over |
+| `async Result<void, IoError> setAsync(read this, read string key, read byte[] value, read List<string> tags, Duration validFor, read CancellationToken token)` | Keeps `value` under `key` for `validFor`, with `tags`, in place of what was kept under it |
+| `async Result<void, IoError> evictAsync(read this, read string tag, read CancellationToken token)` | Lets go of every value kept with `tag` |
+
+## `MemoryOutputCache`
+
+The [`IOutputCacheStore`](#ioutputcachestore) of the memory of the process, as ASP.NET Core's store of memory. A
+clone is the same store, so that a program keeps one in its state to evict by a tag.
+
+| Signature | What it does |
+|---|---|
+| `MemoryOutputCache(long maxBytes = 104857600, Clock? clock = null)` | A store of `maxBytes` at most, 100 MB, the values, their keys and their tags counted; the one used least lately is let go of to make room, and a value larger than the whole is not kept. Times are told by `clock`, the system's unless said, which a test moves. A panic for less than one byte |
 
 ## `IMiddleware`
 
@@ -4098,7 +4203,8 @@ held to them. An answer of another status, one of no tag nor date, and a request
 application gives them. A date that does not read is passed over; a request of no condition costs nothing more.
 
 A tag the application gives is one it knows without making the body, a version or the time of a change, so a
-client that asks again is answered with no body:
+client that asks again is answered with no body; an answer the [cache of answers](#the-cache-of-answers) gives has
+a weak tag of the hash of its body when it has none:
 
 ```sg nocheck
 async Result<JsonAnswer<Order>, HttpError> getOrder(OrderKey key, read Shop shop, ref HttpContext ctx) {
