@@ -108,6 +108,13 @@ struct Ordered : IEncodable {
     List<Uuid> seen
 }
 
+// A `Date` is a string of RFC 3339's `full-date` (choice 3927).
+struct Booked : IEncodable {
+    Date day
+    Date? until
+    List<Date> nights
+}
+
 // The collections, a `T?` and the tuples.
 struct Holder : IEncodable {
     List<byte> bytes
@@ -398,6 +405,9 @@ void numbers() {
     var nil = Uuid.fromBytes(byte[16])
     show(Ordered { id = id, parent = null, seen = List<Uuid> { nil, id } })
     show(id)
+    var day = Date.of(2026, 12, 20) ?? panic("no day")
+    show(Booked { day = day, until = null, nights = List<Date> { Date.of(1, 1, 1) ?? panic("no day"), day.plusDays(1) } })
+    show(day)
 }
 
 void collections() {

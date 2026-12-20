@@ -88,6 +88,10 @@ packages; the tests there run the same checks on the three.
   the SQLite of the example binds its text in small letters. A row reads a `Uuid` from a `Uuid`, a `Text` in either
   case and 16 `Bytes` in the order of the text alone, the bytes of .NET's `Guid.ToByteArray()` giving another UUID
   (`read.sg`, `uuidOf`).
+- A `Date` is `DbValue.Date` (choice 3928): a driver whose database has a day of its own gives it so, and the SQLite
+  of the example binds its text, `2026-12-20`, and gives a `Date` for that text in a column declared `date`. A row
+  reads a `Date` from a `Date` and from that text, never from a moment, whose day depends on the place (`read.sg`,
+  `dateOf`).
 
 ## Tests
 

@@ -112,7 +112,9 @@ tokio-postgres's commands sent without waiting, and not their default of TLS.
    | `text`, `varchar`, `char(n)`, `name` | `string`, lent from the row |
    | `bytea` | bytes, lent from the row |
    | `timestamptz` | `DateTime`, in UTC |
-   | `timestamp`, `date`, `time`, `interval` | Their own types of the driver, since none is an instant |
+   | `date` | [`Date`](date-and-time-of-day.md), a type of `std` (choice 3889) |
+   | `time` | A time of day of `std`, [its page](date-and-time-of-day.md) (choice 3889) |
+   | `timestamp`, `interval` | Their own types of the driver, since neither is an instant |
    | `json`, `jsonb` | A text, or a struct read by [`json.md`](json.md) |
    | An array of any of these | `List<T>` |
    | An `enum` of PostgreSQL | An `enum` of the program, by the names of its values |

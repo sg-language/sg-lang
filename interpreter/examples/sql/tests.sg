@@ -997,3 +997,78 @@ async Result<void, DbError> uuidsFromOtherKinds(string address) {
 test "a UUID is read from its text in either case and from its 16 bytes" {
     try onEach(uuidsFromOtherKinds).wait()
 }
+
+// A night of a booking, kept by its day.
+struct Night : IDecodable {
+    Date day
+    string guest
+    Date? departs
+}
+
+async Result<void, DbError> daysBack(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    // SQLite keeps a day as its text, `2026-12-20`, which a column declared `date` gives back as a day.
+    _ = try await db.executeAsync($"create table t (day date, guest text, departs date)", token)
+    var first = Date.of(2026, 12, 20) ?? panic("not a day")
+    var leap = Date.of(2024, 2, 29) ?? panic("not a day")
+    Date? none = null
+    Date? departs = first.plusDays(3)
+    _ = try await db.executeAsync($"insert into t values ({first}, {"ada"}, {departs})", token)
+    _ = try await db.executeAsync($"insert into t values ({leap}, {"alan"}, {none})", token)
+    var rows = try await db.queryAsync<Night>($"select * from t", token)
+    assert(rows.length() == 2)
+    assert(rows[0].day == first && rows[0].guest == "ada" && rows[0].departs is not null)
+    assert((rows[0].departs ?? first).daysSince(first) == 3)
+    assert(rows[1].day == leap && rows[1].guest == "alan" && rows[1].departs is null)
+    // A row is found by its day, and a day is written as its text.
+    assert((try await db.queryValueAsync<string>($"select guest from t where day = {leap}", token)) == "alan")
+    assert((try await db.queryValueAsync<Date>($"select day from t where guest = {"ada"}", token)) == first)
+    assert((try await lines(ref db, $"select day, departs from t where guest = {"ada"}"))[0] == "2026-12-20|2026-12-23")
+    return Ok()
+}
+
+test "a day goes in as itself and comes back the same" {
+    try onEach(daysBack).wait()
+}
+
+async Result<void, DbError> daysFromOtherKinds(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table t (k, v)", token)
+    var day = Date.of(2026, 12, 20) ?? panic("not a day")
+    var values = List<DbValue> {
+        DbValue.Text("text"), DbValue.Text("2026-12-20"), DbValue.Text("country"), DbValue.Text("20.12.2026"),
+        DbValue.Text("year 0"), DbValue.Text("0000-01-01"), DbValue.Text("number"), DbValue.Integer(20261220),
+        DbValue.Text("none"), DbValue.Null
+    }
+    for at in 0..values.length() / 2 {
+        _ = try await db.executeAsync($"insert into t values ({values[2 * at]}, {values[2 * at + 1]})", token)
+    }
+    // Its text, RFC 3339's `full-date`, and no other.
+    assert((try await db.queryValueAsync<Date>($"select v from t where k = {"text"}", token)) == day)
+    var country = failureOf(await db.queryValueAsync<Date>($"select v from t where k = {"country"}", token))
+    assert(country.code == DecodeError.InvalidText && country.message == "the column v holds `20.12.2026`, which is no date")
+    var zero = failureOf(await db.queryValueAsync<Date>($"select v from t where k = {"year 0"}", token))
+    assert(zero.code == DecodeError.OutOfRange && zero.message == "the column v holds `0000-01-01`, which a date does not hold")
+    var number = failureOf(await db.queryValueAsync<Date>($"select v from t where k = {"number"}", token))
+    assert(number.code == DecodeError.WrongKind && number.message == "the column v holds a whole number, read as a date")
+    var none = failureOf(await db.queryValueAsync<Date>($"select v from t where k = {"none"}", token))
+    assert(none.code == DecodeError.Null && none.message == "the column v holds null, read as a date")
+    assert((try await db.queryValueAsync<Date?>($"select v from t where k = {"none"}", token)) is null)
+    // A moment is no day: which day it is depends on the place, which the program says.
+    var moment = DateTime.utc(2026, 12, 20, 22, 30, 0) ?? panic("not a moment")
+    _ = try await db.executeAsync($"create table m (at datetime)", token)
+    _ = try await db.executeAsync($"insert into m values ({moment})", token)
+    var seen = failureOf(await db.queryValueAsync<Date>($"select at from m", token))
+    assert(seen.code == DecodeError.WrongKind && seen.message == "the column at holds a moment, read as a date")
+    var stored = try await db.queryValueAsync<DateTime>($"select at from m", token)
+    assert(stored.date() == day)
+    var istanbul = stored.withOffset(Duration.fromSeconds(3 * 3600)) ?? panic("not an offset")
+    assert(istanbul.date() == day.plusDays(1))
+    return Ok()
+}
+
+test "a day is read from its text, and a moment is not read as one" {
+    try onEach(daysFromOtherKinds).wait()
+}

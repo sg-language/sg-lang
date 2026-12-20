@@ -159,6 +159,19 @@ error of the value, 1, at line 1, column 49: $.id: is missing (line 1, column 49
   Missing: $.id: is missing (line 1, column 49)
 {"id":"01a25a23-7d48-7c41-9a07-5e1f3b8d2c64","parent":"00000000-0000-0000-0000-000000000000","seen":["ffffffff-ffff-ffff-ffff-ffffffffffff"]}
 ok Ordered { id = 01a25a23-7d48-7c41-9a07-5e1f3b8d2c64, parent = 00000000-0000-0000-0000-000000000000, seen = [ffffffff-ffff-ffff-ffff-ffffffffffff] }
+ok Booked { day = 2026-12-20, until = null, nights = [2024-02-29, 0001-01-01, 9999-12-31] }
+error of the value, 7, at line 1, column 8: $.day: must be a date (line 1, column 8), and 6 more
+  InvalidText: $.day: must be a date (line 1, column 8)
+  WrongKind: $.until: must be a date (line 1, column 29)
+  InvalidText: $.nights[0]: must be a date (line 1, column 48)
+  InvalidText: $.nights[1]: must be a date (line 1, column 61)
+  InvalidText: $.nights[2]: must be a date (line 1, column 84)
+  Null: $.nights[3]: must not be null (line 1, column 97)
+  InvalidText: $.nights[4]: must be a date (line 1, column 102)
+error of the value, 1, at line 1, column 22: $.day: is missing (line 1, column 22)
+  Missing: $.day: is missing (line 1, column 22)
+{"day":"2026-12-20","until":"0001-01-01","nights":["9999-12-31"]}
+ok Booked { day = 2026-12-20, until = 0001-01-01, nights = [9999-12-31] }
 -- a char, a text, bytes, an enum, flags
 ok Texts { letter = 'é', text = "a\tbA😀", flag = true, bytes = [255, 255, 0, 104], two = [1, 2], status = PaidLate, access = Read | Exec, wait = 2ms, at = 2026-12-10T08:30:00Z }
 ok Texts { letter = 'é', text = "", flag = false, bytes = [255, 255], two = [1, 2], status = null, access = none, wait = null, at = null }

@@ -1,0 +1,5 @@
+error: a `Date` is made by its functions, not field by field
+  --> error_time_day_made_by_its_fields.sg:2:15
+ 2 |     var day = Date { days = 0 }
+   |               ^^^^
+  hint: `Date.of(year, month, day)`, `Date.parse(text)`, `moment.date()`

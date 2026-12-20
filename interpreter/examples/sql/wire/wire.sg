@@ -554,6 +554,10 @@ struct Writing {
                 this.byte(9)
                 this.text($"{id}".toString())
             }
+            Date(day) => {
+                this.byte(10)
+                this.text($"{day}".toString())
+            }
             // A kind of value a later version adds: its text.
             _ => {
                 this.byte(3)
@@ -708,6 +712,12 @@ struct Reading {
                 match Uuid.parse(try this.text()) {
                     Ok(id) => return Ok(DbValue.Uuid(id))
                     Error(_) => return Error(lost("a UUID that is not one"))
+                }
+            }
+            10 => {
+                match Date.parse(try this.text()) {
+                    Ok(day) => return Ok(DbValue.Date(day))
+                    Error(_) => return Error(lost("a day that is not one"))
                 }
             }
             _ => return Error(lost($"a value of a kind the wire has not: {kind}".toString()))

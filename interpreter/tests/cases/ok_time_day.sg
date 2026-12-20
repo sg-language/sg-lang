@@ -1,0 +1,140 @@
+// `Date`: a day of the calendar with no time and no place, made from its parts and from its text,
+// counted in days and in months, ordered and hashed, and taken from a moment (choices 3918 to 3925).
+
+void show(int year, int month, int day) {
+    match Date.of(year, month, day) {
+        Ok(found) => print($"{found} {found.dayOfWeek()} {found.year()} {found.month()} {found.day()}")
+        Error(cause) => print($"{year}-{month}-{day}: {cause}")
+    }
+}
+
+void parsed(string text) {
+    match Date.parse(text) {
+        Ok(found) => print($"`{text}`: {found}")
+        Error(cause) => print($"`{text}`: {cause}")
+    }
+}
+
+void main() {
+    // The parts are checked the month first, then the day against it, then the year.
+    show(2026, 12, 20)
+    show(1970, 1, 1)
+    show(1969, 12, 31)
+    show(2024, 2, 29)
+    show(2000, 2, 29)
+    show(2023, 2, 29)
+    show(1900, 2, 29)
+    show(2026, 4, 31)
+    show(2026, 13, 1)
+    show(2026, 0, 1)
+    show(2026, 1, 0)
+    show(0, 13, 1)
+    // The ends of its range, which a `DateTime` does not reach.
+    show(1, 1, 1)
+    show(9999, 12, 31)
+    show(1600, 3, 1)
+    show(2400, 2, 29)
+    show(0, 12, 31)
+    show(10000, 1, 1)
+    show(-1, 1, 1)
+
+    // RFC 3339's `full-date`, and no other form.
+    parsed("2026-12-20")
+    parsed("0001-01-01")
+    parsed("9999-12-31")
+    parsed("0000-01-01")
+    parsed("2026-02-30")
+    parsed("2026-13-01")
+    parsed("2026-12-2")
+    parsed("2026-12-200")
+    parsed("2026/12/20")
+    parsed("20.12.2026")
+    parsed("12/20/2026")
+    parsed("+2026-12-20")
+    parsed(" 2026-12-20")
+    parsed("2026-12-20T00:00:00Z")
+    parsed("")
+
+    // Days and months, a negative count going back; a month too short takes its last day.
+    var due = Date.of(2027, 1, 31) ?? panic("a day")
+    for months in 0..13 {
+        print($"{due}.plusMonths({months}): {due.plusMonths(months)}")
+    }
+    var leap = Date.of(2024, 2, 29) ?? panic("a day")
+    print(leap.plusMonths(12))
+    print(leap.plusMonths(48))
+    print(leap.plusMonths(-1))
+    print((Date.of(2026, 3, 31) ?? panic("a day")).plusMonths(-1))
+    print(due.plusDays(1))
+    print(due.plusDays(-31))
+    print(due.plusDays(365))
+    print(due.plusDays(0) == due)
+    var first = Date.of(1, 1, 1) ?? panic("a day")
+    var last = Date.of(9999, 12, 31) ?? panic("a day")
+    print(first.plusDays(1).plusDays(-1))
+    print(last.plusMonths(-119987))
+    print(first.plusMonths(119987))
+    print(last.daysSince(first))
+    print(first.daysSince(last))
+    print(due.plusDays(10).daysSince(due))
+
+    // In order by the day, equal by it, and a key.
+    print(due < due.plusDays(1))
+    print(due.compare(due.plusDays(-1)))
+    print(due == (Date.parse("2027-01-31") ?? panic("a day")))
+    var booked = HashMap<Date, string>()
+    booked.add(due, "ada")
+    booked.add(leap, "alan")
+    print(booked[Date.of(2024, 2, 29) ?? panic("a day")])
+    var days = List<Date> { due, first, leap, last }
+    days.sort()
+    print(days)
+    Date? none = null
+    print(List<Date?> { none, due })
+
+    // A moment gives its day: in UTC, or as the clocks of its place show it.
+    print(DateTime.fromUnixSeconds(0).date())
+    print(DateTime.fromUnixMilliseconds(-1).date())
+    var late = DateTime.utc(2026, 12, 20, 22, 30, 0) ?? panic("a moment")
+    print(late.date())
+    print((late.withOffset(Duration.fromSeconds(3 * 3600)) ?? panic("an offset")).date())
+    print((late.withOffset(Duration.fromSeconds(-23 * 3600)) ?? panic("an offset")).date())
+    var early = DateTime.utc(2026, 12, 20, 1, 0, 0) ?? panic("a moment")
+    print((early.withOffset(Duration.fromSeconds(-8 * 3600)) ?? panic("an offset")).date())
+    print((DateTime.utc(1677, 9, 21, 0, 12, 44) ?? panic("a moment")).date())
+    print((DateTime.utc(2262, 4, 11, 23, 47, 16) ?? panic("a moment")).date())
+    print(DateTime.now().toLocal().date().year() >= 2026)
+
+    // Every day of four hundred years, the cycle the Gregorian calendar repeats in: each written and
+    // read back, a day after the one before, and its day of the week the next one. The whole range,
+    // 3,652,059 days, was gone through so once by hand, compiled.
+    var day = Date.of(1600, 1, 1) ?? panic("a day")
+    var end = Date.of(2000, 1, 1) ?? panic("a day")
+    var count = 0
+    while day != end {
+        var next = day.plusDays(1)
+        var text = $"{next}".toString()
+        var back = Date.parse(text) ?? panic($"not read back: {text}")
+        if back != next || next.daysSince(day) != 1 || !(day < next) || next.dayOfWeek() != after(day.dayOfWeek()) {
+            panic($"wrong after {day}")
+        }
+        if next.year() == day.year() && next.month() == day.month() && next.day() != day.day() + 1 {
+            panic($"a day missed after {day}")
+        }
+        day = next
+        count += 1
+    }
+    print($"{count} days, {count / 7} weeks")
+}
+
+DayOfWeek after(DayOfWeek day) {
+    return match day {
+        Monday => DayOfWeek.Tuesday
+        Tuesday => DayOfWeek.Wednesday
+        Wednesday => DayOfWeek.Thursday
+        Thursday => DayOfWeek.Friday
+        Friday => DayOfWeek.Saturday
+        Saturday => DayOfWeek.Sunday
+        Sunday => DayOfWeek.Monday
+    }
+}

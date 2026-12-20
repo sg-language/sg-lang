@@ -1,6 +1,6 @@
 ---
 title: Time
-description: Duration, Instant, DateTime and DateTimeOffset, and the clocks under them.
+description: Duration, Instant, DateTime, DateTimeOffset and Date, and the clocks under them.
 sidebar_position: 5
 ---
 
@@ -8,8 +8,8 @@ sidebar_position: 5
 
 A `Duration` is a span of time. An `Instant` is a reading of the monotonic clock, which never goes back, for
 measuring how long something took. A `DateTime` is a moment of the calendar in UTC, and a `DateTimeOffset` the
-same moment as the clocks of a place show it. All four are `ICopyable`, `IEquatable`, `IHashable` and `IComparable`,
-and all but `Instant` are printed. They are written in SG, in the language's own module `std`, which a program
+same moment as the clocks of a place show it. A `Date` is a day of the calendar, with no time and no place. All
+five are `ICopyable`, `IEquatable`, `IHashable` and `IComparable`, and all but `Instant` are printed. They are written in SG, in the language's own module `std`, which a program
 gets by naming one of them.
 
 A method that compares (`compare`) takes the other value as `read`: `a.compare(b)`. `<`, `==` and the
@@ -143,6 +143,7 @@ Gregorian calendar.
 | `string toHttpDate(read this)` | The moment as HTTP writes it in `Date` and `Last-Modified`: `Sun, 06 Nov 1994 08:49:37 GMT` |
 | `int year(read this)`, `month`, `day`, `hour`, `minute`, `second`, `nanosecond` | The parts, in UTC |
 | `DayOfWeek dayOfWeek(read this)` | `Monday` to `Sunday` |
+| `Date date(read this)` | The day of the moment, in UTC |
 | `long unixSeconds(read this)`, `unixMilliseconds` | The count since 1970, rounded down |
 | `Duration since(read this, DateTime earlier)` | The time from `earlier` to this |
 | `DateTime plus(read this, Duration span)`, `minus` | A moment a span later, or earlier |
@@ -222,7 +223,7 @@ was: `plus` of a day after the clocks of the place changed gives the old offset,
 | `Result<DateTimeOffset, DateError> DateTimeOffset.parse(read string text)` | RFC 3339: the offset `Z`, `+hh:mm` or `-hh:mm` |
 | `DateTime toUtc(read this)` | The moment in UTC |
 | `Duration offset(read this)` | How far the place is ahead of UTC; negative west of it |
-| `year`, `month`, `day`, `hour`, `minute`, `second`, `nanosecond`, `dayOfWeek` | The parts as the clocks of the place show them |
+| `year`, `month`, `day`, `hour`, `minute`, `second`, `nanosecond`, `dayOfWeek`, `date` | The parts, and the day, as the clocks of the place show them |
 | `since`, `plus`, `minus`, `compare` | As on `DateTime`; `plus` keeps the offset |
 
 The time zone of the system is `TZ` and `/etc/localtime` on Linux and macOS, and the zone set in Windows.
@@ -257,12 +258,71 @@ true
 true
 ```
 
+## `Date`
+
+A day of the calendar with no time and no place: a birthday, the day an invoice falls due, the nights of a
+booking. It names the same day wherever it is read, where the moments of that day do not: 20 December starts
+eleven hours later in Los Angeles than in Istanbul. It is the days since 1970-01-01 in an `int`, for the years 1
+to 9999 of the Gregorian calendar, also before it was in use.
+
+| Signature | What it does |
+|---|---|
+| `Result<Date, DateError> Date.of(int year, int month, int day)` | A day from its parts: `InvalidMonth`, `InvalidDay` for a day its month has not, `OutOfRange` outside the years 1 to 9999 |
+| `Result<Date, DateError> Date.parse(read string text)` | A day written `2026-12-20`, RFC 3339's `full-date`, and in no other form |
+| `int year(read this)`, `month`, `day` | The parts |
+| `DayOfWeek dayOfWeek(read this)` | `Monday` to `Sunday` |
+| `Date plusDays(read this, int count)` | The day `count` days later, earlier for a negative count |
+| `Date plusMonths(read this, int count)` | The day `count` months later, on the last day of a month too short for the day: 31 January and a month is 28 February |
+| `int daysSince(read this, Date earlier)` | The days from `earlier` to this; negative when `earlier` is later |
+| `int compare(read this, read Date other)` | Negative, 0 or positive |
+
+`print` writes `2026-12-20`, and `Date.parse` reads that back; a form of a country, `20.12.2026`, is written
+with the parts. A year is `plusMonths(12)`, which takes 29 February to the 28th. A day outside the years 1 to
+9999 from `plusDays` or `plusMonths` is a panic, in every build.
+
+A moment gives its day: `date()` of a `DateTime` in UTC, that of a `DateTimeOffset` as the clocks of its place
+show it. Today where the program runs is `DateTime.now().toLocal().date()`, and in a test
+`clock.utcNow().toLocal().date()`. There is no `Date.today()`: which day it is depends on the place, and a server
+in UTC is still at yesterday for a user in Istanbul until 03:00 there.
+
+A `Date` is made by its functions only; `Date { ... }` is an error whose hint names them. JSON writes it as the
+string of its text, a database as its own `date` or as that text ([Databases](sql.md#reading-a-value-as-a-type)).
+
+```sg
+Result<void, DateError> main() {
+    var due = try Date.of(2027, 1, 31)
+    print($"{due} {due.dayOfWeek()}")
+    print(due.plusMonths(1))
+    print(due.plusDays(30).daysSince(due))
+    var moment = try DateTime.utc(2026, 12, 20, 22, 30, 0)
+    print(moment.date())
+    print((try moment.withOffset(Duration.fromSeconds(3 * 3600))).date())
+    print(try Date.parse("2024-02-29"))
+    print(Date.parse("2023-02-29") is Error(InvalidDay))
+    print(Date.parse("20.12.2026") is Error(InvalidText(2)))
+    return Ok()
+}
+```
+
+It prints:
+
+```text
+2027-01-31 Sunday
+2027-02-28
+30
+2026-12-20
+2026-12-21
+2024-02-29
+true
+true
+```
+
 ## `DateError`
 
 `InvalidMonth`, `InvalidDay`, `InvalidHour`, `InvalidMinute`, `InvalidSecond` (a second of 60 too: leap
-seconds are not counted), `OutOfRange` (outside the years a `DateTime` holds), `InvalidOffset` (a day or more
-either way, or a part of a second), `SkippedLocalTime`, and `InvalidText(nint position)`, the place where a text
-stops being RFC 3339. The parts are checked in order, the month before the day, so that the day is checked
+seconds are not counted), `OutOfRange` (outside the years a `DateTime` holds, or 1 to 9999 for a `Date`),
+`InvalidOffset` (a day or more either way, or a part of a second), `SkippedLocalTime`, and `InvalidText(nint
+position)`, the place where a text stops being RFC 3339. The parts are checked in order, the month before the day, so that the day is checked
 against its month.
 
 ## `Clock`

@@ -16,7 +16,7 @@ and cancellation; `Memory` and the types of C. Their methods are checked by the 
 it can say, for example, that `name.trim()` alone does nothing.
 
 **The module `std`** is the part written in SG. At its top are the clock (`Duration`, `Instant`, `DateTime`,
-`DateTimeOffset`), random numbers (`Random`, `SecureRandom`), UUIDs (`Uuid`), a text kept hidden (`Secret`), a log (`Log`),
+`DateTimeOffset`, `Date`), random numbers (`Random`, `SecureRandom`), UUIDs (`Uuid`), a text kept hidden (`Secret`), a log (`Log`),
 `MemoryOrder` and the contracts of a stream (`IReader`, `IWriter`). The rest is kept by subject in modules inside it:
 
 | Module | What it holds |
@@ -116,7 +116,7 @@ with neither is called on the type (`Duration.fromSeconds(1)`). A `Result<T, E>`
   `Directory`, `DirectoryRoot` (a folder that paths from outside do not lead out of), `DirectoryWatcher` and
   `FileChange`, `Path`, `FileInfo`, `MappedFile` and `IoError`, links, permissions, the lock of a file, a file read
   and written through one opening and a file with no name.
-- [Time](./time.md): `Duration`, `Instant`, `DateTime`, `DateTimeOffset` and the clocks under them.
+- [Time](./time.md): `Duration`, `Instant`, `DateTime`, `DateTimeOffset`, `Date` and the clocks under them.
 - [Tasks](./tasks.md): `Task<R>`, `Channel<T>` and `Sender<T>`, `shared locked T`, atomics and cancellation.
 - [Random numbers](./random.md): `Random`, with a seed, and `SecureRandom`.
 - [UUIDs](./uuid.md): `Uuid`, made as a version 7 that sorts by when or a version 4 of random bits, and `UuidError`.

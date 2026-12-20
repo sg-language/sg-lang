@@ -43,7 +43,7 @@ struct DbRowReader<from source> : IDecoder {
             Null => ValueKind.Null
             Integer(_) => ValueKind.Integer
             Real(_) => ValueKind.Number
-            Decimal(_) or Uuid(_) => ValueKind.Special
+            Decimal(_) or Uuid(_) or Date(_) => ValueKind.Special
             Text(_) => ValueKind.Text
             Bytes(_) => ValueKind.Bytes
             Bool(_) => ValueKind.Bool
@@ -156,6 +156,9 @@ struct DbRowReader<from source> : IDecoder {
         }
         if kind == SpecialKind.Uuid {
             return this.uuidOf()
+        }
+        if kind == SpecialKind.Date {
+            return this.dateOf()
         }
         match this.connection.value(this.at) {
             Text(text) => {
@@ -390,6 +393,22 @@ struct DbRowReader<from source> : IDecoder {
         }
     }
 
+    // A `Date` from a column of one and from its text, `2026-12-20` (choice 3928). A moment is not
+    // read as one: its day depends on the place, which `get<DateTimeOffset>(i).date()` says.
+    Result<SpecialValue?, DecodeError> dateOf(ref this) {
+        match this.connection.value(this.at) {
+            Date(day) => return Ok(SpecialValue.Date(day))
+            Text(text) => {
+                match Date.parse(text) {
+                    Ok(day) => return Ok(SpecialValue.Date(day))
+                    Error(OutOfRange) => return Error(this.failed(DecodeError.OutOfRange, $"`{text}`, which a date does not hold".toString()))
+                    Error(_) => return Error(this.failed(DecodeError.InvalidText, $"`{text}`, which is no date".toString()))
+                }
+            }
+            _ => return Error(this.wrong("a date"))
+        }
+    }
+
     // `Null` for a null, and `WrongKind` for a value of another kind than `asked`.
     DecodeError wrong(ref this, read string asked) {
         match this.connection.value(this.at) {
@@ -435,6 +454,7 @@ string kindOf(read DbValue value) {
         Real(_) => "a fraction"
         Decimal(_) => "a decimal"
         Uuid(_) => "a UUID"
+        Date(_) => "a date"
         Text(_) => "a text"
         Bytes(_) => "bytes"
         Bool(_) => "a bool"

@@ -53,6 +53,8 @@ null
 79228162514264337593543950.335
 {"id":"017f22e2-79b0-7cc3-98c4-dc0c0c07398f","parent":null,"seen":["00000000-0000-0000-0000-000000000000","017f22e2-79b0-7cc3-98c4-dc0c0c07398f"]}
 "017f22e2-79b0-7cc3-98c4-dc0c0c07398f"
+{"day":"2026-12-20","until":null,"nights":["0001-01-01","2026-12-21"]}
+"2026-12-20"
 -- collections
 {"bytes":"AQL/","fixedBytes":"BwgJ","numbers":[10,20],"pair":[3,4],"tags":["a"],"counts":{"":0,"\u003cé\u003e":4,"One":5,"a \"b\"":3,"one":1,"two":2},"byNumber":{"-1":"minus one","10":"ten","9":"nine"},"byLarge":{"0":false,"18446744073709551615":true},"byStatus":{"Open":false,"PaidLate":true},"byBig":{"Huge":1},"byLetter":{"\"":0,"a":1,"z":26},"byUser":{"7":"ada"},"note":"hi","missing":null,"holes":[1,null],"tuple":[1,"one"],"named":[7,2],"eight":[1,2,3,4,false,"z","eight",0.5]}
 {

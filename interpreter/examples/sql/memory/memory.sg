@@ -293,6 +293,10 @@ bool equal(read DbValue a, read DbValue b) {
             Uuid(y) => return x == y
             _ => return false
         }
+        Date(x) => match b {
+            Date(y) => return x == y
+            _ => return false
+        }
         Text(x) => match b {
             Text(y) => return x == y
             _ => return false
