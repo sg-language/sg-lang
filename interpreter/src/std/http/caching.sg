@@ -1,0 +1,76 @@
+// The links of `std` that keep and compress answers (part 8, slice 5): the compression of answers,
+// as ASP.NET Core's `UseResponseCompression`, added by `app.useResponseCompression()` after the
+// timeouts. The conditions of a request, `if-none-match` and the others, need no link: the server
+// holds every answer to them (proposal 17, choice 3831). A request costs the link of compression a
+// look at its route and at its `accept-encoding`.
+
+// The compression of the answers of an application (proposal 18), as ASP.NET Core's
+// `ResponseCompressionOptions`:
+//
+//     app.useResponseCompression()
+//     app.routes.get("/catalog", catalog, Route { compress = true })
+//
+// An answer is compressed in gzip or deflate, as the request's `accept-encoding` weighs them, when
+// it is of a type of text (or of `types`), of 1 KB or more when its length is known, and its
+// `content-encoding` is not set; at the level that costs least, as it is written, never gathered
+// whole, with `vary: accept-encoding`. Over HTTPS only the answers of a route that says
+// `Route { compress = true }` are (choice 3105), and those an endpoint allows with
+// `ctx.response.allowCompression()`: an answer that holds a secret beside text a client sent tells
+// the secret by its size (BREACH), so ASP.NET Core leaves HTTPS out unless it is told. A route that
+// says `Route { compress = false }` is never compressed. Files compressed beforehand are sent as
+// they are.
+public struct ResponseCompression {
+    // The types of what is compressed, in place of the types of text: `application/wasm`, or all of
+    // one kind, `text/*`, as ASP.NET Core's `MimeTypes`; `null` for text, JSON, JavaScript, XML and
+    // SVG, and the types whose name ends `+json` or `+xml`.
+    public List<string>? types = null
+}
+
+// The link of compression (proposal 18), as `ResponseCompression` says.
+struct HttpCompressionLink : IMiddleware {
+    // The types of what is compressed; `null` for those of text.
+    shared HttpPackTypes? types
+
+    // The link of `options`; what is wrong with them is added to `mistakes`.
+    HttpCompressionLink made(ResponseCompression options, ref List<string> mistakes) {
+        var given = read options.types
+        if given is null {
+            return HttpCompressionLink { types = null }
+        }
+        var names = List<string>()
+        var kinds = List<string>()
+        for type in read given {
+            var low = type.trim().toLower()
+            var slash = low.indexOf("/") ?? -1
+            if slash <= 0 || slash == low.length() - 1 || low.contains(";") || low.contains(" ") || low.startsWith("*") {
+                mistakes.add($"`app.useResponseCompression()`: `{type}` in `types` is not a type, as `application/json` or `text/*` is".toString())
+            } else if low.endsWith("/*") {
+                kinds.add(low[..slash + 1].clone())
+            } else {
+                names.add(low.clone())
+            }
+        }
+        return HttpCompressionLink { types = new shared HttpPackTypes { names = names, kinds = kinds } }
+    }
+
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        bool? said = null
+        var endpoint = read ctx.endpoint
+        if endpoint is not null {
+            said = endpoint.route.compress
+        }
+        if said is not null && !said {
+            return await next.runAsync(ref ctx)
+        }
+        // Over HTTPS, a route that says so, or an answer the endpoint allows (choice 3105).
+        var held = said is null && ctx.request.scheme() == "https"
+        var offered = httpOffered(ctx.request)
+        var types = read this.types
+        if types is null {
+            ctx.response.offerCompression(offered, held, null)
+        } else {
+            ctx.response.offerCompression(offered, held, share types)
+        }
+        return await next.runAsync(ref ctx)
+    }
+}

@@ -156,7 +156,9 @@ program.
    listener speaks HTTPS: each connection's handshake runs in its own task, within 10 s, and the time of its head is
    counted after it; the protocols of ALPN are `http/1.1` when none are named, so a client offering `h2` alone is
    refused. Over HTTPS `compressAnswers` compresses only an answer whose application called
-   `ctx.response.allowCompression()` (BREACH); over HTTP nothing changes.
+   `ctx.response.allowCompression()` (BREACH); over HTTP nothing changes. An `HttpApp` compresses by its link,
+   `useResponseCompression`, and not by `compressAnswers` ([choice
+   3832](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)).
 
 5. **A transport of the program's own** goes through one call, `serveConnectionAsync<S>(S stream) where S :
    IStream`: the program takes its connections where it takes them (a socket of a kind SG does not have, a

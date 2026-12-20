@@ -603,6 +603,13 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         if core.options.compressAnswers {
             offered = httpOffered(ctx.request)
         }
+        HttpConditions? conditions = null
+        if ctx.request.reading.conditional {
+            var method = ctx.request.method()
+            if method is Get || method is Head {
+                conditions = HttpConditions.of(ctx.request)
+            }
+        }
         ref ctx.request.cell as c {
             c.inApp = true
             // Over HTTPS, once the application allows it (choice 3502).
@@ -610,6 +617,9 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
             c.allowable = offered
             c.packing = null
             c.packingOwed = -1
+            c.packTypes = null
+            c.conditions = conditions
+            c.bare = false
         }
         var done = await core.app.handleAsync(ref ctx)
         // An application that returned with no answer begun: its redirect, or the headers and the
@@ -699,8 +709,17 @@ struct HttpCell : IDisposable {
     HttpPacking allowable
     Compression? packing
     long packingOwed
+    // The types of what is compressed, in place of the types of text, as `app.useResponseCompression`
+    // names them (part 8, proposal 18); `null` for the types of text.
+    shared HttpPackTypes? packTypes = null
     // The stream of HTTP/2 the request came on, for `ctx.abort()` to reset; `null` over HTTP/1.
     Http2Pipe? pipe
+    // What the conditions of a request of `GET` or `HEAD` say (part 8, proposal 17, choice 3831),
+    // which its answer is held to as it begins; `null` for a request of none.
+    HttpConditions? conditions = null
+    // The answer was turned to 304 or 412 as it began: what the application writes of its body is
+    // dropped, and its end ends nothing.
+    bool bare = false
 
     // How an answer of `status`, `contentType` and `headers` goes out: as `offered` says when it is
     // one compression makes smaller, `Plain` when it is not one a client's `accept-encoding`
@@ -715,14 +734,51 @@ struct HttpCell : IDisposable {
         if headers.has("content-encoding") || headers.has("content-range") {
             return HttpPacking.Plain
         }
+        var types = read this.packTypes
         if contentType.length() > 0 {
-            if !httpPackable(contentType) {
+            if !httpPackable(contentType, types) {
                 return HttpPacking.Plain
             }
-        } else if !httpPackable(headers.get("content-type") ?? "") {
+        } else if !httpPackable(headers.get("content-type") ?? "", types) {
             return HttpPacking.Plain
         }
         return this.offered
+    }
+
+    // What the conditions of the request say of an answer of `status` and `headers` as it begins
+    // (part 8, proposal 17, choice 3831): 304 or 412 for an answer of 200 to a `GET` or a `HEAD`
+    // that has a tag or a date they hold it to, as nginx holds every answer; 0 to answer as asked.
+    // A request of no condition costs a look at `conditions`.
+    int conditionOf(read this, int status, read HttpHeaders headers) {
+        var conditions = read this.conditions
+        if conditions is null || status != 200 {
+            return 0
+        }
+        var etag = headers.get("etag") ?? ""
+        long? seconds = null
+        var modified = headers.get("last-modified")
+        if modified is not null {
+            if DateTime.parseHttpDate(modified) is Ok(when) {
+                seconds = when.unixSeconds()
+            }
+        }
+        if etag.isEmpty() && seconds is null {
+            return 0
+        }
+        return conditions.status(etag, seconds, true)
+    }
+
+    // Answers `status`, 304 or 412, with no body, in place of the answer of 200 of `contentType`,
+    // `headers` and `length` the application gave (choice 3831): the headers it set go with it, a tag
+    // made weak and `vary` as they would have been on the answer compressed, and what it writes of
+    // its body after is dropped.
+    async Result<void, IoError> answerBareAsync(ref this, int status, read string contentType, read HttpHeaders headers, long? length) {
+        var packing = this.packingOf(200, contentType, headers, length)
+        try httpAnswerHeadersInto(headers, ref this.writing, packing, true)
+        var done = await this.writing.respondAsync(ref this.stream, status, "", List<byte>(), CancellationToken.None)
+        this.bare = true
+        this.after(done)
+        return done
     }
 
     // Compresses `part` of an answer begun in parts and sends what the compression gives; the
@@ -834,6 +890,9 @@ struct HttpCell : IDisposable {
     async Result<void, IoError> sendPartAsync(ref this, read byte[] part) {
         if this.gone() {
             return Error(IoError.Cancelled(Cancelled {}))
+        }
+        if this.bare {
+            return Ok()
         }
         Result<void, IoError> done = Ok()
         if this.packing is not null {
@@ -983,6 +1042,12 @@ public struct Route {
     // several, is given as it came; the headers stay as the client wrote them. `null` for its
     // group's, as it came.
     public bool? compressedBodies = null
+    // `true` for a route whose answers are compressed over HTTPS too (part 8, proposal 18, choice
+    // 3105) by `app.useResponseCompression()`, which a route that says either needs: one whose
+    // answers hold no secret beside text a client sent, which BREACH could tell by their size;
+    // `false` for one whose answers are never compressed. `null` for its group's, compressed over
+    // HTTP alone.
+    public bool? compress = null
 }
 
 // The endpoint the routes found for a request (proposal 13, choice 3769), in `ctx.endpoint` from
@@ -1356,6 +1421,32 @@ public struct HttpServerRequest {
 
     public read byte[] headerValue(read this, nint i) from this {
         return this.reading.headerValue(i)
+    }
+
+    // Whether a condition of the request fails for the resource as it is now, of the tag `etag` and
+    // changed at `modified` (RFC 9110, 13.2.2; part 8, proposal 17, choice 3831): what an endpoint
+    // that changes a resource asks before it changes it, and answers 412 when it does, so that a
+    // client that read the resource does not write over a change it has not seen:
+    //
+    //     var order = try shop.orders.find(key.id)
+    //     if ctx.request.preconditionFails(order.etag()) {
+    //         return Error(HttpError.status(412))
+    //     }
+    //
+    // `etag` is as the header `etag` says it, `"7"` or `W/"7"`, empty for none; `modified` `null`
+    // for no date. Of a `GET` or a `HEAD`, a condition that would be answered 304 does not fail: the
+    // server answers 304 itself once the answer has the tag or the date. A request of no condition
+    // costs a look at a flag the head was read with.
+    public bool preconditionFails(read this, read string etag, DateTime? modified = null) {
+        if !this.reading.conditional {
+            return false
+        }
+        long? seconds = null
+        if modified is not null {
+            seconds = modified.unixSeconds()
+        }
+        var method = this.method()
+        return HttpConditions.of(this).status(etag, seconds, method is Get || method is Head) == 412
     }
 
     // Whether the request comes with a body, of a length or in chunks.
@@ -1846,8 +1937,12 @@ public struct HttpServerResponse {
             if c.gone() {
                 return Error(IoError.Cancelled(Cancelled {}))
             }
+            var held = c.conditionOf(status, this.headers)
+            if held != 0 {
+                return await c.answerBareAsync(held, contentType, this.headers, body.length())
+            }
             var packing = c.packingOf(status, contentType, this.headers, body.length())
-            try httpAnswerHeadersInto(this.headers, ref c.writing, packing)
+            try httpAnswerHeadersInto(this.headers, ref c.writing, packing, false)
             if this.trailers.count() > 0 {
                 try c.writing.setTrailers(this.trailers)
             }
@@ -1893,8 +1988,12 @@ public struct HttpServerResponse {
             if c.gone() {
                 return Error(IoError.Cancelled(Cancelled {}))
             }
+            var held = c.conditionOf(status, this.headers)
+            if held != 0 {
+                return await c.answerBareAsync(held, contentType, this.headers, length)
+            }
             var packing = c.packingOf(status, contentType, this.headers, length)
-            try httpAnswerHeadersInto(this.headers, ref c.writing, packing)
+            try httpAnswerHeadersInto(this.headers, ref c.writing, packing, false)
             Result<void, IoError> done = Ok()
             if packing == HttpPacking.Gzip || packing == HttpPacking.Deflate {
                 done = await c.writing.beginAsync(ref c.stream, status, contentType, null, CancellationToken.None)
@@ -1938,6 +2037,9 @@ public struct HttpServerResponse {
         ref this.cell as c {
             if c.gone() {
                 return Error(IoError.Cancelled(Cancelled {}))
+            }
+            if c.bare {
+                return Ok()
             }
             if this.trailers.count() > 0 {
                 try c.writing.setTrailers(this.trailers)
@@ -1985,6 +2087,19 @@ public struct HttpServerResponse {
             begun = c.writing.answer.begun()
         }
         return begun
+    }
+
+    // The link of compression (part 8, proposal 18): the answer is compressed as `offered` says,
+    // `held` back until the endpoint allows it, as over HTTPS (choice 3105), and of the types
+    // `types` names, `null` for those of text. Before the answer begins.
+    void offerCompression(ref this, HttpPacking offered, bool held, shared HttpPackTypes? types) {
+        ref this.cell as c {
+            if c.writing.answer == HttpAnswerState.NotBegun {
+                c.allowable = offered
+                c.offered = held ? HttpPacking.Plain : offered
+                c.packTypes = types
+            }
+        }
     }
 
     // Allows this answer to be compressed over HTTPS (choice 3502), before it begins: one that
@@ -2390,8 +2505,9 @@ public struct HttpConnectionInfo {
 // The headers of the application, and those of compression (choice 3491): `vary: accept-encoding`
 // on an answer a client's `accept-encoding` changes, unless the application's `vary` names it or
 // `*`, and `content-encoding` on one compressed, whose strong `etag` is made weak, as nginx makes
-// it: the bytes sent are no longer those it named.
-Result<void, IoError> httpAnswerHeadersInto(read HttpHeaders headers, ref HttpWriting writing, HttpPacking packing) {
+// it: the bytes sent are no longer those it named. `bare` for a 304 or a 412 in place of the
+// answer (choice 3831), which says `vary` and the tag as it would have, and no `content-encoding`.
+Result<void, IoError> httpAnswerHeadersInto(read HttpHeaders headers, ref HttpWriting writing, HttpPacking packing, bool bare) {
     var packed = packing == HttpPacking.Gzip || packing == HttpPacking.Deflate
     var varies = false
     for i in 0..headers.count() {
@@ -2408,6 +2524,9 @@ Result<void, IoError> httpAnswerHeadersInto(read HttpHeaders headers, ref HttpWr
     }
     if packing != HttpPacking.Plain && !varies {
         try writing.addHeader("vary", "accept-encoding")
+    }
+    if bare {
+        return Ok()
     }
     if packing == HttpPacking.Gzip {
         try writing.addHeader("content-encoding", "gzip")
@@ -2457,15 +2576,173 @@ bool httpVariesByCoding(read string value) {
 
 // Whether an answer of `contentType` is text compression makes smaller (choice 3491): `text/*`,
 // JSON, JavaScript, XML and SVG, and the types whose name ends `+json` or `+xml`. What is
-// compressed already, as images, archives and video, is not.
-bool httpPackable(read string contentType) {
+// compressed already, as images, archives and video, is not. `types`, when it is not `null`, names
+// those compressed in place of them (part 8, proposal 18): a type, `application/wasm`, or all of
+// one kind, `text/*`.
+bool httpPackable(read string contentType, read shared HttpPackTypes? types) {
     var media = contentType
     for piece in contentType.split(";") {
         media = piece
         break
     }
     var type = media.trim().toLower()
+    if types is not null {
+        for named in read types.names {
+            if named == type {
+                return true
+            }
+        }
+        for kind in read types.kinds {
+            if type.startsWith(kind) {
+                return true
+            }
+        }
+        return false
+    }
     return type.startsWith("text/") || type == "application/json" || type == "application/javascript" || type == "application/xml" || type == "image/svg+xml" || type.endsWith("+json") || type.endsWith("+xml")
+}
+
+// The types of what the link of compression compresses (part 8, proposal 18), in small letters,
+// shared by the requests it serves: each type, and the kinds named with `*`, `text/` of `text/*`.
+struct HttpPackTypes {
+    List<string> names
+    List<string> kinds
+}
+
+// ---- the conditions of a request
+
+// What the headers of conditions of a request say (RFC 9110, 13.1), read once (part 8, proposal 17,
+// choice 3831): what the server holds an answer of 200 to a `GET` or a `HEAD` to, as it begins, when
+// it has a tag or a date; what `ctx.request.preconditionFails` holds a change to; and what an answer
+// of a file is held to.
+struct HttpConditions {
+    // The values of `if-match` and `if-none-match`, their lines with `,` between; `null` for a header
+    // the request does not have.
+    List<byte>? ifMatch
+    List<byte>? ifNoneMatch
+    // The dates of `if-unmodified-since` and `if-modified-since`, in seconds from 1970; `null` for a
+    // header the request does not have, and for a date that does not read, passed over as the RFC
+    // asks.
+    long? unmodifiedSince
+    long? modifiedSince
+
+    HttpConditions of(read HttpServerRequest request) {
+        var made = HttpConditions { ifMatch = null, ifNoneMatch = null, unmodifiedSince = null, modifiedSince = null }
+        for i in 0..request.headerCount() {
+            var name = request.headerName(i).asBytes()
+            if name.length() < 8 || !httpSameName(name[0..3], "if-".asBytes()) {
+                continue
+            }
+            var value = request.headerValue(i)
+            if httpSameName(name, "if-match".asBytes()) {
+                made.ifMatch = httpJoinedLines(made.ifMatch, value)
+            } else if httpSameName(name, "if-none-match".asBytes()) {
+                made.ifNoneMatch = httpJoinedLines(made.ifNoneMatch, value)
+            } else if httpSameName(name, "if-unmodified-since".asBytes()) {
+                if made.unmodifiedSince is null {
+                    made.unmodifiedSince = httpDateSeconds(value)
+                }
+            } else if httpSameName(name, "if-modified-since".asBytes()) {
+                if made.modifiedSince is null {
+                    made.modifiedSince = httpDateSeconds(value)
+                }
+            }
+        }
+        return made
+    }
+
+    // The status the conditions answer a resource of tag `etag` and changed at `seconds` with (RFC
+    // 9110, 13.2.2), 304 or 412, or 0 to answer as asked. `etag` is as `etag` sends it, `"7"` or
+    // `W/"7"`, empty for none; `seconds` `null` for no date; `reads` for a `GET` or a `HEAD`.
+    int status(read this, read string etag, long? seconds, bool reads) {
+        var tags = read this.ifMatch
+        if tags is not null {
+            if !httpTagsIn(tags, etag, true) {
+                return 412
+            }
+        } else {
+            var until = this.unmodifiedSince
+            if until is not null && seconds is not null && seconds > until {
+                return 412
+            }
+        }
+        var untagged = read this.ifNoneMatch
+        if untagged is not null {
+            if httpTagsIn(untagged, etag, false) {
+                return reads ? 304 : 412
+            }
+        } else if reads {
+            var since = this.modifiedSince
+            if since is not null && seconds is not null && seconds <= since {
+                return 304
+            }
+        }
+        return 0
+    }
+}
+
+// `value` after the lines of a header kept before, `,` between, as RFC 9110 joins the lines of a
+// list.
+List<byte> httpJoinedLines(List<byte>? kept, read byte[] value) {
+    if kept is null {
+        var made = List<byte>()
+        made.addAll(value)
+        return made
+    }
+    var joined = kept
+    joined.add(',')
+    joined.addAll(value)
+    return joined
+}
+
+// The seconds from 1970 of a date of HTTP, `null` for one that does not read.
+long? httpDateSeconds(read byte[] value) {
+    if DateTime.parseHttpDate(httpText(value)) is Ok(when) {
+        return when.unixSeconds()
+    }
+    return null
+}
+
+// Whether the list of tags `list` is `*` or holds `etag` (RFC 9110, 8.8.3.2), as `etag` sends it, `"7"`
+// or `W/"7"`: by the strong comparison, which a weak tag on either side never passes, or by the weak
+// one, which looks at the text between the quotes alone. A list that stops reading holds nothing
+// more; an empty `etag` is held by `*` alone.
+bool httpTagsIn(read byte[] list, read string etag, bool strong) {
+    var tag = etag.asBytes()
+    var weakTag = tag.length() >= 2 && tag[0] == 'W' && tag[1] == '/'
+    var wanted = weakTag ? tag[2..] : tag
+    nint at = 0
+    while at < list.length() {
+        while at < list.length() && (list[at] == ' ' || list[at] == '\t' || list[at] == ',') {
+            at += 1
+        }
+        if at == list.length() {
+            break
+        }
+        if list[at] == '*' {
+            return true
+        }
+        var unsure = false
+        if at + 1 < list.length() && list[at] == 'W' && list[at + 1] == '/' {
+            unsure = true
+            at += 2
+        }
+        if at == list.length() || list[at] != '"' {
+            break
+        }
+        var end = at + 1
+        while end < list.length() && list[end] != '"' {
+            end += 1
+        }
+        if end == list.length() {
+            break
+        }
+        if !(strong && (unsure || weakTag)) && wanted.length() > 0 && list[at..end + 1] == wanted {
+            return true
+        }
+        at = end + 1
+    }
+    return false
 }
 
 // The coding of `accept-encoding` an answer is compressed in (RFC 9110, 12.5.3): of gzip and

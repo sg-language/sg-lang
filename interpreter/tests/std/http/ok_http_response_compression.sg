@@ -1,0 +1,294 @@
+// The link of compression (part 8, proposal 18; choices 3105 and 3832), added by
+// `app.useResponseCompression()` after the timeouts, as ASP.NET Core's `UseResponseCompression`: an
+// answer of text of 1 KB or more is compressed in gzip or deflate as the request's
+// `accept-encoding` weighs them, with `vary: accept-encoding`; a short one, one of another type and
+// one of a route that says `Route { compress = false }` are not. Over HTTPS, here a proxy's
+// `x-forwarded-proto`, only the answers of a route or a group that says `Route { compress = true }`
+// are, and those an endpoint allows with `ctx.response.allowCompression()`. `types` names the types
+// compressed in place of those of text, one by one or all of a kind. A route that says `compress`
+// with no link, the server's `compressAnswers` beside the link, and a type that is not one, are
+// errors of the start.
+
+struct Shop {}
+
+async Result<TextAnswer, HttpError> text(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = "a line of text that compresses well\n".repeat(64) })
+}
+
+async Result<TextAnswer, HttpError> short(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = "a short line\n".repeat(8) })
+}
+
+// Bytes of `type`, as long as the text.
+BytesAnswer bytesOf(read string type) {
+    var bytes = List<byte>()
+    bytes.addAll("a line of text that compresses well\n".repeat(64).asBytes())
+    return BytesAnswer { type = type.clone(), bytes = bytes }
+}
+
+async Result<BytesAnswer, HttpError> image(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    return Ok(bytesOf("image/png"))
+}
+
+async Result<BytesAnswer, HttpError> wasm(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    return Ok(bytesOf("application/wasm"))
+}
+
+// An answer the endpoint knows holds no secret, compressed over HTTPS too.
+async Result<TextAnswer, HttpError> allowed(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    ctx.response.allowCompression()
+    return Ok(TextAnswer { text = "a line of text that compresses well\n".repeat(64) })
+}
+
+async Result<HttpApp<Shop>, AppError> compressing(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.server.stopOnSignals = false
+    app.useForwardedHeaders(ForwardedHeaders { proxies = List<string> { "127.0.0.1" } })
+    app.useRequestTimeouts(RequestTimeouts {})
+    app.useResponseCompression()
+    app.listen("127.0.0.1:0")
+    app.routes.get("/text", text)
+    app.routes.get("/short", short)
+    app.routes.get("/image", image)
+    app.routes.get("/wasm", wasm)
+    app.routes.get("/secure", text, Route { compress = true })
+    app.routes.get("/never", text, Route { compress = false })
+    app.routes.get("/allowed", allowed)
+    var open = app.routes.group("/open", new shared Shop {}, Route { compress = true })
+    open.get("/text", text)
+    open.get("/off", text, Route { compress = false })
+    return Ok(app)
+}
+
+// The types named, one by one and by kind.
+async Result<HttpApp<Shop>, AppError> typed(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.server.stopOnSignals = false
+    app.useResponseCompression(ResponseCompression { types = List<string> { "Image/*", " application/wasm " } })
+    app.listen("127.0.0.1:0")
+    app.routes.get("/text", text)
+    app.routes.get("/image", image)
+    app.routes.get("/wasm", wasm)
+    return Ok(app)
+}
+
+async Result<HttpApp<Shop>, AppError> unlinked(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.routes.get("/text", text, Route { compress = true })
+    var off = app.routes.group("/off", new shared Shop {}, Route { compress = false })
+    off.get("/text", text)
+    return Ok(app)
+}
+
+async Result<HttpApp<Shop>, AppError> serverWide(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.server.compressAnswers = true
+    app.useResponseCompression()
+    app.routes.get("/text", text)
+    return Ok(app)
+}
+
+async Result<HttpApp<Shop>, AppError> wrongTypes(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.useResponseCompression(ResponseCompression { types = List<string> { "json", "*/*", "text/html; charset=utf-8", "text/", "/plain", "text/*" } })
+    app.routes.get("/text", text)
+    return Ok(app)
+}
+
+async Result<HttpApp<Shop>, AppError> misordered(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.useResponseCompression()
+    app.useRequestTimeouts(RequestTimeouts {})
+    return Ok(app)
+}
+
+// The error a run ended with.
+string outcome(Result<void, AppError> ran) {
+    if ran is Error(e) {
+        return $"{e}".toString()
+    }
+    return "ran"
+}
+
+// What a request written as `head` is answered, on one line: the status, the headers the test looks
+// at, and the body, or `no body`.
+async Result<string, IoError> answer(TcpStream stream, read string head) {
+    var conn = stream
+    try await conn.writeBytesAsync(head.asBytes())
+    return await readAll(ref conn)
+}
+
+async Result<string, IoError> readAll(ref TcpStream conn) {
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer)
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    return Ok(shownBytes(all[..]))
+}
+
+// An answer on one line: the status, the headers the test looks at, and the body, its length when
+// it is long or not text, or `no body`.
+string shownBytes(read byte[] got) {
+    if got.length() < 12 {
+        return "(closed)"
+    }
+    nint end = 0
+    while end + 4 <= got.length() && got[end..end + 4] != "\r\n\r\n".asBytes() {
+        end += 1
+    }
+    var head = (string.fromUtf8(got[..end]) ?? "?").clone()
+    var shown = head[9..12].clone()
+    var chunked = false
+    for line in head.split("\r\n") {
+        var low = line.toLower()
+        for name in (List<string> { "etag: ", "last-modified: ", "vary: ", "content-encoding: ", "content-length: ", "content-type: ", "x-filtered: " }) {
+            if low.startsWith(name) {
+                shown = $"{shown}, {line}".toString()
+            }
+        }
+        if low == "transfer-encoding: chunked" {
+            chunked = true
+            shown = $"{shown}, {line}".toString()
+        }
+    }
+    if end + 4 >= got.length() {
+        return $"{shown}, no body".toString()
+    }
+    var bytes = got[end + 4..]
+    if chunked {
+        return $"{shown}, a body in chunks".toString()
+    }
+    var body = string.fromUtf8(bytes) ?? ""
+    if body.startsWith("{") {
+        return $"{shown}, a problem".toString()
+    }
+    if body.isEmpty() || bytes.length() > 100 {
+        return $"{shown}, {bytes.length()} bytes".toString()
+    }
+    return $"{shown}, {body.trim()}".toString()
+}
+
+// A request of `method` for `path`, with `headers`, each ending in `\r\n`.
+string ask(read string method, read string path, read string headers) {
+    return $"{method} {path} HTTP/1.1\r\nhost: shop.example\r\n{headers}connection: close\r\n\r\n".toString()
+}
+
+// The port in the log in `file` after `listening on http://127.0.0.1:`, once it says it.
+async Result<int, IoError> portOf(read string file) {
+    var said = "listening on http://127.0.0.1:"
+    for _ in 0..1000 {
+        var text = await File.readTextAsync(file)
+        if text is Ok(log) {
+            for line in log.split("\n") {
+                var at = line.indexOf(said) ?? -1
+                if at >= 0 {
+                    var rest = line[at + said.length()..]
+                    var end = rest.indexOf(' ') ?? rest.length()
+                    return Ok(int.parse(rest[..end]) ?? 0)
+                }
+            }
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// The request written on one line, without `host`, `connection` and the line end.
+string shown(read string request) {
+    var shown = ""
+    var end = request.indexOf("\r\n\r\n") ?? request.length()
+    for line in request[..end].split("\r\n") {
+        if !line.isEmpty() && !line.startsWith("connection:") && !line.startsWith("host:") {
+            if !shown.isEmpty() {
+                shown.write(" | ")
+            }
+            shown.write(line)
+        }
+    }
+    return shown
+}
+
+// Asks `requests`, then stops the application, whatever came of them.
+async Result<void, IoError> asking(string file, List<string> requests, CancellationSource stop) {
+    var done = await askAll(file, requests)
+    stop.cancel()
+    return done
+}
+
+async Result<void, IoError> askAll(read string file, read List<string> requests) {
+    var port = try await portOf(file)
+    var at = $"127.0.0.1:{port}".toString()
+    for request in read requests {
+        var got = try await answer(try await TcpStream.connectAsync(at), request)
+        print($"{shown(request)}\n    -> {got}".toString())
+    }
+    return Ok()
+}
+
+// Runs `start` with its log in `file`, while `requests` are asked.
+async Result<void, AppError> serve(Func<ref AppHost, async Result<HttpApp<Shop>, AppError>> start, read string file, List<string> requests) {
+    _ = await File.deleteAsync(file)
+    _ = await Log.toFileAsync(file)
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(file.clone(), requests, stop)
+    var ran = await HttpApp.runAsync(start, "COMPRESSION", List<string>(), token)
+    if await client is Error(e) {
+        print($"client: {e}".toString())
+    }
+    Log.toStandardError()
+    _ = await File.deleteAsync(file)
+    return ran
+}
+
+string get(read string path, read string headers) {
+    return ask("GET", path, headers)
+}
+
+async Result<void, AppError> main() {
+    print("-- over HTTP")
+    try await serve(compressing, "compression.log", List<string> {
+        get("/text", "accept-encoding: gzip\r\n"),
+        get("/text", "accept-encoding: deflate\r\n"),
+        get("/text", "accept-encoding: gzip;q=0.5, deflate\r\n"),
+        get("/text", ""),
+        get("/text", "accept-encoding: br\r\n"),
+        ask("HEAD", "/text", "accept-encoding: gzip\r\n"),
+        get("/short", "accept-encoding: gzip\r\n"),
+        get("/image", "accept-encoding: gzip\r\n"),
+        get("/wasm", "accept-encoding: gzip\r\n"),
+        get("/secure", "accept-encoding: gzip\r\n"),
+        get("/never", "accept-encoding: gzip\r\n"),
+        get("/allowed", "accept-encoding: gzip\r\n"),
+        get("/open/text", "accept-encoding: gzip\r\n"),
+        get("/open/off", "accept-encoding: gzip\r\n"),
+        get("/missing", "accept-encoding: gzip\r\n"),
+
+        // Over HTTPS, as a proxy says: a route, a group or an endpoint that says so.
+        get("/text", "x-forwarded-proto: https\r\naccept-encoding: gzip\r\n"),
+        get("/secure", "x-forwarded-proto: https\r\naccept-encoding: gzip\r\n"),
+        get("/allowed", "x-forwarded-proto: https\r\naccept-encoding: gzip\r\n"),
+        get("/open/text", "x-forwarded-proto: https\r\naccept-encoding: gzip\r\n"),
+        get("/open/off", "x-forwarded-proto: https\r\naccept-encoding: gzip\r\n"),
+        get("/never", "x-forwarded-proto: https\r\naccept-encoding: gzip\r\n")
+    })
+
+    print("-- the types named")
+    try await serve(typed, "compression_typed.log", List<string> {
+        get("/text", "accept-encoding: gzip\r\n"),
+        get("/image", "accept-encoding: gzip\r\n"),
+        get("/wasm", "accept-encoding: gzip\r\n")
+    })
+
+    print("-- what ends the run before it serves")
+    print($"no link: {outcome(await HttpApp.runAsync(unlinked, "COMPRESSION"))}".toString())
+    print($"the server's too: {outcome(await HttpApp.runAsync(serverWide, "COMPRESSION"))}".toString())
+    print($"types: {outcome(await HttpApp.runAsync(wrongTypes, "COMPRESSION"))}".toString())
+    print($"out of order: {outcome(await HttpApp.runAsync(misordered, "COMPRESSION"))}".toString())
+    return Ok()
+}

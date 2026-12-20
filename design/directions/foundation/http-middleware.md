@@ -12,7 +12,7 @@ the order checked at the start (proposal 1, choice 3106), authorization open unt
 route in the log of requests, not its path (proposal 20, choice 3145). It sets out the links of the pipeline that
 `std` gives, written on the contracts of [the framework](http-framework.md) (part 6) and of
 [routing](http-routing.md) (part 7). The answers of errors are part 6's own; TLS is part 12, compression beyond gzip
-and deflate part 16, the log's format part 17. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 22 to 25 on 16 December 2026 and changed the places of proposal 1 (choices 3586 and 3588 to 3592, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The links in front were built on 19 December 2026 ([choices 3807 to 3810](../../decisions/2026-12-19.md#the-links-in-front)): each link of `std` added by a method of its own (3807), the path base in the first slice (3808), no port for HTTPS an error at the start (3809), and the forwarded headers a proxy writes taken alone (3810). HTTPS and the networks were built the same day ([choice 3811](../../decisions/2026-12-19.md#https-and-the-networks)): HSTS, the redirect to HTTPS, the headers of security and the networks taken, and the peer of a unix socket a proxy without a name (3811). The files were built on 20 December 2026 ([choices 3818 to 3820](../../decisions/2026-12-20.md#the-files)): the system's sending of a file with the measurements (3818), how long a client keeps them said by the program (3819), and the page of an application of one page sent for the paths it reads itself (3820). The requests from other origins were built the same day ([choices 3823 to 3826](../../decisions/2026-12-20.md#requests-from-other-origins)): a policy of CORS takes `null` when it names it (3823), the protection takes the origins the policy of a route takes (3824), `useDefaults` adds the protection (3825), and a route gets out of it with `Route { crossOriginProtection = false }` (3826). The limits on rate were built the same day ([choices 3827 to 3829](../../decisions/2026-12-20.md#limits-on-rate)): a policy one struct of its kind (3827), a route out of every policy with `Route { rateLimiting = false }` (3828), and bodies sent compressed taken by a route with no link of their own (3829). The timeouts and the bodies sent compressed were built the same day, as ASP.NET Core's ([choice 3830](../../decisions/2026-12-20.md#timeouts-and-bodies-sent-compressed)): what comes of a body sent compressed is held to the limit of the body, as what it opens to is. That ends the fourth slice.*
+and deflate part 16, the log's format part 17. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 22 to 25 on 16 December 2026 and changed the places of proposal 1 (choices 3586 and 3588 to 3592, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The links in front were built on 19 December 2026 ([choices 3807 to 3810](../../decisions/2026-12-19.md#the-links-in-front)): each link of `std` added by a method of its own (3807), the path base in the first slice (3808), no port for HTTPS an error at the start (3809), and the forwarded headers a proxy writes taken alone (3810). HTTPS and the networks were built the same day ([choice 3811](../../decisions/2026-12-19.md#https-and-the-networks)): HSTS, the redirect to HTTPS, the headers of security and the networks taken, and the peer of a unix socket a proxy without a name (3811). The files were built on 20 December 2026 ([choices 3818 to 3820](../../decisions/2026-12-20.md#the-files)): the system's sending of a file with the measurements (3818), how long a client keeps them said by the program (3819), and the page of an application of one page sent for the paths it reads itself (3820). The requests from other origins were built the same day ([choices 3823 to 3826](../../decisions/2026-12-20.md#requests-from-other-origins)): a policy of CORS takes `null` when it names it (3823), the protection takes the origins the policy of a route takes (3824), `useDefaults` adds the protection (3825), and a route gets out of it with `Route { crossOriginProtection = false }` (3826). The limits on rate were built the same day ([choices 3827 to 3829](../../decisions/2026-12-20.md#limits-on-rate)): a policy one struct of its kind (3827), a route out of every policy with `Route { rateLimiting = false }` (3828), and bodies sent compressed taken by a route with no link of their own (3829). The timeouts and the bodies sent compressed were built the same day, as ASP.NET Core's ([choice 3830](../../decisions/2026-12-20.md#timeouts-and-bodies-sent-compressed)): what comes of a body sent compressed is held to the limit of the body, as what it opens to is. That ends the fourth slice. The conditions of a request and the compression of answers were built the same day ([choices 3831 and 3832](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)): the server holds every answer that has a tag or a date to the conditions of its request, with no link, and an endpoint holds a change to them (3831); the answers of an application are compressed by its link alone (3832).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The order](#the-order) · [In front](#in-front) · [Files](#files) ·
@@ -44,7 +44,9 @@ program starts, so that authorization never runs before authentication.
   `usePathBase`, `useHsts`, `useHttpsRedirection`, `useSecurityHeaders` and `useNetworkFiltering`, each in its
   place, the order checked at the start, `IpNetwork` in `std.net`, the log of requests around them, the probes of
   health and `useDefaults`; then the files (20 December 2026), `useCors` and `useCrossOriginProtection`, and
-  `useRateLimiter` (the same day). The slices after them are not, and a program writes those links by hand.
+  `useRateLimiter` (the same day), `useRequestTimeouts` and the bodies sent compressed; the conditions of
+  requests, which the server answers itself, and `useResponseCompression` (the same day). The rest of the slices
+  after them are not, and a program writes those links by hand.
 - `std` has what the links are made of: `Gzip`, `Deflate` and `Zlib` that read with a limit on what comes out
   ([compression](../../../website/docs/library/compression.md)), and the server's compression of answers
   (`HttpServerOptions.compressAnswers`); `Directory.openRoot`, a folder that no path from outside leads out of,
@@ -349,6 +351,12 @@ which needs no token.
 17. **Conditional requests for any endpoint.** An answer that has an `etag` (one the endpoint gives, or a hash of a
     body the link has whole) is answered 304 to an `if-none-match` that names it, with no body, and a `PUT` with an
     `if-match` that does not is answered 412; what a cache in the browser or a client that writes needs.
+    *Built on 20 December 2026 ([choice 3831](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)),
+    with no link:* the server holds every answer of 200 to a `GET` or a `HEAD` that has an `etag` or a
+    `last-modified` to the conditions of its request, 304 or 412 with no body, as nginx holds every answer; a
+    request that changes a resource is held to them by its endpoint, `ctx.request.preconditionFails(etag,
+    modified)`, answered 412, as a link cannot know the tag of the resource before it changes; a hash of a body
+    is taken for a tag only by the cache of answers, which keeps the body whole, once as it fills.
 
 18. **Answers compressed,** gzip and deflate here, brotli and zstd with [part 16](compression.md), by the filter of
     an answer ([part 6, proposal 18](http-framework.md#the-pipeline)), as it is written, never gathered whole: for
@@ -358,10 +366,14 @@ which needs no token.
     it is off, and on only for the routes and groups that say `Route { compress = true }`: an answer that holds a
     secret beside text a client sent lets an attacker who sends text read the secret from the sizes (BREACH), so
     ASP.NET Core leaves it off for HTTPS by default too; files compressed beforehand (proposal 8) are always
-    sent. *Before the part, the server compresses by these rules for the whole of it, when
+    sent. *Before the part, the server compressed by these rules for the whole of it, when
     `HttpServerOptions.compressAnswers` says so, off by default ([choice
-    3491](../../decisions/2026-12-14.md#a-compressed-body-and-compression-a-piece-at-a-time)); the route that asks
-    waits for this part.*
+    3491](../../decisions/2026-12-14.md#a-compressed-body-and-compression-a-piece-at-a-time)).* *Built on 20
+    December 2026 ([choice 3832](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)):*
+    `app.useResponseCompression(ResponseCompression { types })`, after the timeouts, turns that compression on for
+    each request; `Route { compress = true }` over HTTPS, `false` for none; `types` in place of those of text, as
+    ASP.NET Core's `MimeTypes`. `compressAnswers` stays for a server without `HttpApp`, and beside one ends the run
+    before it serves.
 
 ## Health
 
@@ -462,7 +474,9 @@ take up before the preview. That a link allocates nothing on a request it does n
 4. **Limits:** limits on rate, timeouts, compressed bodies. *Built on 20 December 2026: the slice is done, limits
    on rate (choices 3827 and 3828), the timeouts and the bodies sent compressed (choices 3829 and 3830); the fuzzer
    of the links in front takes the limits on rate and the bodies sent compressed.*
-5. **Caching and compression:** the cache of answers, conditional requests, compression of answers.
+5. **Caching and compression:** the cache of answers, conditional requests, compression of answers. *The
+   conditional requests and the compression of answers built on 20 December 2026 (choices 3831 and 3832); the
+   fuzzer of the links in front takes both; the cache of answers next.*
 6. **Authorization,** of a route and of a resource, and authentication by a key of an API, with several schemes,
    signing in and out, the challenge and the refusal.
 7. **Sessions.**

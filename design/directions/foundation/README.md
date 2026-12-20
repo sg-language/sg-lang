@@ -194,7 +194,10 @@ The last large work before the preview comes after them ([choices 3581 to
    client, its `/64` for v6, by a key of the program or all in one, a global one before the route's. The rest of
    the fourth ([timeouts and bodies sent compressed](../../decisions/2026-12-20.md#timeouts-and-bodies-sent-compressed)):
    a time for each request, past which its token is cancelled and it is answered 504, and bodies in gzip or
-   deflate a route takes, opened as they are read and held to the limit of the body.
+   deflate a route takes, opened as they are read and held to the limit of the body. The first part of the fifth
+   ([3831 and 3832](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)): the server
+   answers 304 and 412 for every answer that has a tag or a date, with no link, and the answers of an application
+   are compressed by a link, over HTTPS for the routes that say so.
 
 Then each module of the library is measured ([choice
 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), the server's memory of a connection,

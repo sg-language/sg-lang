@@ -117,8 +117,8 @@ with [choice 3586](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)'s
 | 8 | Sessions | Read when first asked for | `UseSession`, after authorization |
 | 9 | Limits on rate | Partitions by user, address or the program's key | `UseRateLimiter`, after `UseRouting` |
 | 10 | Timeouts | The route's time | `UseRequestTimeouts`, after `UseRouting` |
-| 11 | Caching | Answers kept for the next client, conditional requests | `UseOutputCache`, after CORS |
-| 12 | Compression | The filter of the answer | `UseResponseCompression`, before what writes the answer |
+| 11 | Caching | Answers kept for the next client; the conditional requests the server answers itself, with no link ([choice 3831](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)) | `UseOutputCache`, after CORS |
+| 12 | Compression | `useResponseCompression`, the compression of the server turned on for each request ([choice 3832](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)) | `UseResponseCompression`, before what writes the answer |
 | 13 | The program's links | Where the program writes them, after the links of `std` it names | Anywhere |
 | 14 | The groups' links, then the endpoint's filters, then the endpoint | Outer group first | Endpoint filters, then the handler |
 
@@ -161,7 +161,7 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 | The slash at the end | **Otherwise:** two paths, and a 308 to the one that has a route (choice 3100) | Part 7, proposal 3 |
 | `MapGroup`, `RequireHost` | **Takes:** groups of a prefix and of a host, each with a state, links and filters of its own; of one template, a host before `*.` and a name before none, and the rest refused at the start (choices 3764 to 3767) | Part 7, proposal 12 |
 | `RequireHost("*:8081")`, an endpoint on one port only | **New:** a group of a listener, for routes of administration that only an inner port or a Unix socket reaches; built (choice 3765) | [choice 3592](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
-| Metadata: `WithName`, `WithTags`, `RequireAuthorization`, `RequireCors`, `RequireRateLimiting`, `CacheOutput`, `WithRequestTimeout`, `DisableAntiforgery` | **Takes:** `Route { ... }`, one struct of options, a group's under a route's own; `name` and `maxBodyBytes` built (3768 to 3772), `cors` and `crossOriginProtection` (`DisableAntiforgery`, choice 3826) with their links, `rateLimit` and `rateLimiting` (`RequireRateLimiting`, `DisableRateLimiting`, choice 3828) with theirs, `timeout` (`WithRequestTimeout`, `DisableRequestTimeout` as `Duration.fromSeconds(0)`) and `compressedBodies` (choice 3829) with theirs, the others with what reads them; `GetEndpoint()` is `ctx.endpoint` | Part 7, proposal 13 |
+| Metadata: `WithName`, `WithTags`, `RequireAuthorization`, `RequireCors`, `RequireRateLimiting`, `CacheOutput`, `WithRequestTimeout`, `DisableAntiforgery` | **Takes:** `Route { ... }`, one struct of options, a group's under a route's own; `name` and `maxBodyBytes` built (3768 to 3772), `cors` and `crossOriginProtection` (`DisableAntiforgery`, choice 3826) with their links, `rateLimit` and `rateLimiting` (`RequireRateLimiting`, `DisableRateLimiting`, choice 3828) with theirs, `timeout` (`WithRequestTimeout`, `DisableRequestTimeout` as `Duration.fromSeconds(0)`) and `compressedBodies` (choice 3829) with theirs, `compress` with the link of compression (choice 3832), the others with what reads them; `GetEndpoint()` is `ctx.endpoint` | Part 7, proposal 13 |
 | `LinkGenerator`, `CreatedAtRoute` | **Otherwise:** made from the function, its values checked by the compiler: `ctx.links.path(getTenant, TenantKey { id = 7 })` | Choice 3599 |
 | Routes added while serving (`EndpointDataSource`) | **Leaves:** the tree is made once and read without a lock | Part 7, "Not taken" |
 | Attribute routing (`[HttpGet("...")]`) | **Leaves:** routes are added in one place | Part 7, "Not taken" |
@@ -295,8 +295,8 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 | Output caching: policies, tags, eviction, one request fills a key, a store of the program's | **Takes** | Part 8, proposal 16 |
 | Response caching (the cache of HTTP, by `cache-control`) | **Leaves:** a cache that follows the client's headers belongs in a proxy | Part 8, "Not taken" |
 | `IMemoryCache`, `IDistributedCache`, `HybridCache` | **Later:** a cache of the program's own values, with one fill for each key | [choice 3597](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
-| Conditional requests (`ETag`, 304, 412) | **Takes,** for any endpoint | Part 8, proposal 17 |
-| Response compression: gzip, brotli, off over HTTPS | **Takes;** zstd too, with [part 16](compression.md) (choice 3105) | Part 8, proposal 18 |
+| Conditional requests (`ETag`, 304, 412) | **Takes,** for any endpoint: the server answers 304 and 412 for an answer that has a tag or a date, with no link, and `ctx.request.preconditionFails` holds a change to them ([choice 3831](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)); *built* | Part 8, proposal 17 |
+| Response compression: gzip, brotli, off over HTTPS | **Takes;** zstd too, with [part 16](compression.md) (choice 3105): `app.useResponseCompression(ResponseCompression { types })`, `Route { compress = true }` over HTTPS, the link alone in an `HttpApp` ([choice 3832](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)); gzip and deflate *built*, brotli and zstd with part 16 | Part 8, proposal 18 |
 
 ## Files
 

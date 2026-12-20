@@ -799,7 +799,6 @@ struct HttpRouteTable {
         return found
     }
 
-    // Whether a route or a group names networks (choice 3801), which the link of networks reads.
     // Whether a route or a group says a time (part 8, proposal 14), which the link of timeouts
     // keeps.
     bool saysTimeout(read this) {
@@ -816,6 +815,23 @@ struct HttpRouteTable {
         return false
     }
 
+    // Whether a route or a group says whether its answers are compressed (part 8, proposal 18),
+    // which the link of compression reads.
+    bool saysCompress(read this) {
+        for group in read this.groups {
+            if group.route.compress is not null {
+                return true
+            }
+        }
+        for route in read this.list {
+            if route.endpoint.route.compress is not null {
+                return true
+            }
+        }
+        return false
+    }
+
+    // Whether a route or a group names networks (choice 3801), which the link of networks reads.
     bool namesNetworks(read this) {
         for group in read this.groups {
             if group.route.allowNetworks is not null || group.route.denyNetworks is not null {
@@ -2366,6 +2382,7 @@ Route httpRouteOver(read Route own, read Route? under) {
     made.rateLimiting = own.rateLimiting
     made.timeout = own.timeout
     made.compressedBodies = own.compressedBodies
+    made.compress = own.compress
     if under is not null {
         if made.maxBodyBytes is null {
             made.maxBodyBytes = under.maxBodyBytes
@@ -2401,6 +2418,9 @@ Route httpRouteOver(read Route own, read Route? under) {
         }
         if made.compressedBodies is null {
             made.compressedBodies = under.compressedBodies
+        }
+        if made.compress is null {
+            made.compress = under.compress
         }
     }
     return made

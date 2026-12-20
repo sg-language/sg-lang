@@ -84,7 +84,7 @@ GET /health/live HTTP/1.1 | host: shop.example
 log: WARN  health: the check "database" fails: connection refused
 log: WARN  health: the check "database" fails: connection refused
 log: WARN  health: the check "slow.one" fails: it did not end in 5 s
-misplaced: `app.useHttpLogging()` was called after `app.useHsts()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, `useCors`, `useCrossOriginProtection`, `useRateLimiter` and `useRequestTimeouts`, in that order; the program's own links run where `start` adds them
+misplaced: `app.useHttpLogging()` was called after `app.useHsts()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, `useCors`, `useCrossOriginProtection`, `useRateLimiter`, `useRequestTimeouts` and `useResponseCompression`, in that order; the program's own links run where `start` adds them
 `app.useHttpLogging()`: `values` holds ``, which is not the name of a value of a route: `id` for `{id}`, `path` for `{*path}`
 `app.useHttpLogging()`: `values` holds `{id}`, which is not the name of a value of a route: `id` for `{id}`, `path` for `{*path}`
 `app.useHttpLogging()`: `values` holds `a/b`, which is not the name of a value of a route: `id` for `{id}`, `path` for `{*path}`
@@ -92,7 +92,7 @@ misplaced: `app.useHttpLogging()` was called after `app.useHsts()`, whose link r
 `app.useHttpLogging()`: `headers` holds ``, which is not the name of a header
 `app.useHttpLogging()` was called twice: each link of `std` runs once
 `app.useDefaults()` was called twice: each link of `std` runs once
-the log after `use`: `app.useHttpLogging()` was called after `app.use(...)`: its link runs before the endpoint is found, so before every link of `use`, and `start` adds it first; the links of `std` run in this order, `useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, `useCors`, `useCrossOriginProtection`, `useRateLimiter` and `useRequestTimeouts`, in that order; the program's own links run where `start` adds them
+the log after `use`: `app.useHttpLogging()` was called after `app.use(...)`: its link runs before the endpoint is found, so before every link of `use`, and `start` adds it first; the links of `std` run in this order, `useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, `useCors`, `useCrossOriginProtection`, `useRateLimiter`, `useRequestTimeouts` and `useResponseCompression`, in that order; the program's own links run where `start` adds them
 checks of no name: `Health.check("data base", ...)`: the name of a check is letters, digits, `-`, `_` and `.`
 `Health.check("twice", ...)`: two checks have this name, which the answer tells them apart by
 `Health.check("", ...)`: the name of a check is letters, digits, `-`, `_` and `.`

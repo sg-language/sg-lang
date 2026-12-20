@@ -257,85 +257,10 @@ bool httpRooted(read string path) {
 // the status to answer with, 304 or 412, or 0 to answer as asked. `reads` is a `GET` or a `HEAD`.
 // A date that does not read is passed over, as the RFC asks.
 int httpPrecondition(read HttpServerRequest request, read string etag, long seconds, bool reads) {
-    if httpHasHeader(request, "if-match") {
-        if !httpTagsHold(request, "if-match", etag, true) {
-            return 412
-        }
-    } else {
-        var since = request.header("if-unmodified-since")
-        if since is not null {
-            if DateTime.parseHttpDate(httpText(since)) is Ok(when) {
-                if seconds > when.unixSeconds() {
-                    return 412
-                }
-            }
-        }
+    if !request.reading.conditional {
+        return 0
     }
-    if httpHasHeader(request, "if-none-match") {
-        if httpTagsHold(request, "if-none-match", etag, false) {
-            return reads ? 304 : 412
-        }
-    } else if reads {
-        var since = request.header("if-modified-since")
-        if since is not null {
-            if DateTime.parseHttpDate(httpText(since)) is Ok(when) {
-                if seconds <= when.unixSeconds() {
-                    return 304
-                }
-            }
-        }
-    }
-    return 0
-}
-
-// Whether the request has a header of `name`.
-bool httpHasHeader(read HttpServerRequest request, read string name) {
-    return request.header(name) is not null
-}
-
-// Whether a header of `name`, in any of its lines, is `*` or holds `etag` (RFC 9110, 8.8.3.2): by
-// the strong comparison, which a weak tag never passes, or by the weak one, which looks at the
-// text between the quotes alone. A list that stops reading holds nothing more.
-bool httpTagsHold(read HttpServerRequest request, read string name, read string etag, bool strong) {
-    var wanted = etag.asBytes()
-    for line in 0..request.headerCount() {
-        if !httpSameName(request.headerName(line).asBytes(), name.asBytes()) {
-            continue
-        }
-        var value = request.headerValue(line)
-        nint at = 0
-        while at < value.length() {
-            while at < value.length() && (value[at] == ' ' || value[at] == '\t' || value[at] == ',') {
-                at += 1
-            }
-            if at == value.length() {
-                break
-            }
-            if value[at] == '*' {
-                return true
-            }
-            var unsure = false
-            if at + 1 < value.length() && value[at] == 'W' && value[at + 1] == '/' {
-                unsure = true
-                at += 2
-            }
-            if at == value.length() || value[at] != '"' {
-                break
-            }
-            var end = at + 1
-            while end < value.length() && value[end] != '"' {
-                end += 1
-            }
-            if end == value.length() {
-                break
-            }
-            if !(strong && unsure) && value[at..end + 1] == wanted {
-                return true
-            }
-            at = end + 1
-        }
-    }
-    return false
+    return HttpConditions.of(request).status(etag, seconds, reads)
 }
 
 // Whether the `range` of the request is for the file as it is: with no `if-range`, or one that

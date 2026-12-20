@@ -1,0 +1,90 @@
+GET /tagged HTTP/1.1
+    -> 200, content-type: text/plain; charset=utf-8, etag: "v1", content-length: 7, tagged
+GET /tagged HTTP/1.1 | if-none-match: "v1"
+    -> 304, etag: "v1", no body
+GET /tagged HTTP/1.1 | if-none-match: W/"v1"
+    -> 304, etag: "v1", no body
+GET /tagged HTTP/1.1 | if-none-match: "v0", "v1"
+    -> 304, etag: "v1", no body
+GET /tagged HTTP/1.1 | if-none-match: "v0" | if-none-match: "v1"
+    -> 304, etag: "v1", no body
+GET /tagged HTTP/1.1 | if-none-match: *
+    -> 304, etag: "v1", no body
+GET /tagged HTTP/1.1 | if-none-match: "v2"
+    -> 200, content-type: text/plain; charset=utf-8, etag: "v1", content-length: 7, tagged
+GET /tagged HTTP/1.1 | if-none-match: v1
+    -> 200, content-type: text/plain; charset=utf-8, etag: "v1", content-length: 7, tagged
+GET /tagged HTTP/1.1 | if-match: "v1"
+    -> 200, content-type: text/plain; charset=utf-8, etag: "v1", content-length: 7, tagged
+GET /tagged HTTP/1.1 | if-match: W/"v1"
+    -> 412, etag: "v1", content-length: 0, no body
+GET /tagged HTTP/1.1 | if-match: "v2"
+    -> 412, etag: "v1", content-length: 0, no body
+GET /tagged HTTP/1.1 | If-None-Match: "v1"
+    -> 304, etag: "v1", no body
+HEAD /tagged HTTP/1.1 | if-none-match: "v1"
+    -> 304, etag: "v1", no body
+GET /tagged HTTP/1.1 | if-range: "v1"
+    -> 200, content-type: text/plain; charset=utf-8, etag: "v1", content-length: 7, tagged
+GET /dated HTTP/1.1 | if-modified-since: Tue, 15 Dec 2026 10:00:00 GMT
+    -> 304, last-modified: Tue, 15 Dec 2026 10:00:00 GMT, no body
+GET /dated HTTP/1.1 | if-modified-since: Wed, 16 Dec 2026 10:00:00 GMT
+    -> 304, last-modified: Tue, 15 Dec 2026 10:00:00 GMT, no body
+GET /dated HTTP/1.1 | if-modified-since: Mon, 14 Dec 2026 10:00:00 GMT
+    -> 200, content-type: text/plain; charset=utf-8, last-modified: Tue, 15 Dec 2026 10:00:00 GMT, content-length: 6, dated
+GET /dated HTTP/1.1 | if-modified-since: yesterday
+    -> 200, content-type: text/plain; charset=utf-8, last-modified: Tue, 15 Dec 2026 10:00:00 GMT, content-length: 6, dated
+GET /dated HTTP/1.1 | if-unmodified-since: Mon, 14 Dec 2026 10:00:00 GMT
+    -> 412, last-modified: Tue, 15 Dec 2026 10:00:00 GMT, content-length: 0, no body
+GET /dated HTTP/1.1 | if-unmodified-since: Wed, 16 Dec 2026 10:00:00 GMT
+    -> 200, content-type: text/plain; charset=utf-8, last-modified: Tue, 15 Dec 2026 10:00:00 GMT, content-length: 6, dated
+GET /dated HTTP/1.1 | if-none-match: *
+    -> 304, last-modified: Tue, 15 Dec 2026 10:00:00 GMT, no body
+GET /both HTTP/1.1 | if-none-match: "v0" | if-modified-since: Wed, 16 Dec 2026 10:00:00 GMT
+    -> 200, content-type: text/plain; charset=utf-8, etag: "v1", last-modified: Tue, 15 Dec 2026 10:00:00 GMT, content-length: 5, both
+GET /both HTTP/1.1 | if-match: "v1" | if-unmodified-since: Mon, 14 Dec 2026 10:00:00 GMT
+    -> 200, content-type: text/plain; charset=utf-8, etag: "v1", last-modified: Tue, 15 Dec 2026 10:00:00 GMT, content-length: 5, both
+GET /plain HTTP/1.1 | if-none-match: * | if-modified-since: Wed, 16 Dec 2026 10:00:00 GMT
+    -> 200, content-type: text/plain; charset=utf-8, content-length: 6, plain
+GET /created HTTP/1.1 | if-none-match: "v1"
+    -> 201, etag: "v1", content-length: 0, no body
+GET /long HTTP/1.1
+    -> 200, content-type: text/plain, etag: "v1", content-length: 10, long long
+GET /long HTTP/1.1 | if-none-match: "v1"
+    -> 304, etag: "v1", no body
+GET /long HTTP/1.1 | if-match: "v2"
+    -> 412, etag: "v1", content-length: 0, no body
+GET /chunked HTTP/1.1
+    -> 200, content-type: text/plain, etag: "v1", vary: accept-encoding, transfer-encoding: chunked, a body in chunks
+GET /chunked HTTP/1.1 | if-none-match: "v1"
+    -> 304, etag: "v1", vary: accept-encoding, no body
+GET /filtered/tagged HTTP/1.1
+    -> 200, content-type: text/plain; charset=utf-8, etag: "v1", x-filtered: yes, content-length: 7, tagged
+GET /filtered/tagged HTTP/1.1 | if-none-match: "v1"
+    -> 304, etag: "v1", x-filtered: yes, no body
+GET /filtered/long HTTP/1.1 | if-none-match: "v1"
+    -> 304, etag: "v1", x-filtered: yes, no body
+GET /big HTTP/1.1 | accept-encoding: gzip
+    -> 200, content-type: text/plain; charset=utf-8, etag: W/"v1", vary: accept-encoding, content-encoding: gzip, content-length: 81, 81 bytes
+GET /big HTTP/1.1 | accept-encoding: gzip | if-none-match: W/"v1"
+    -> 304, etag: W/"v1", vary: accept-encoding, no body
+GET /big HTTP/1.1 | if-none-match: "v1"
+    -> 304, etag: "v1", vary: accept-encoding, no body
+GET /orders/7 HTTP/1.1 | if-none-match: "7-v3"
+    -> 304, etag: "7-v3", no body
+GET /orders/7 HTTP/1.1 | if-match: "7-v2"
+    -> 412, content-type: application/problem+json, content-length: 133, a problem
+DELETE /orders/7 HTTP/1.1 | if-match: "7-v2"
+    -> 412, content-type: application/problem+json, content-length: 133, a problem
+DELETE /orders/7 HTTP/1.1 | if-match: W/"7-v3"
+    -> 412, content-type: application/problem+json, content-length: 133, a problem
+DELETE /orders/7 HTTP/1.1 | if-none-match: "7-v3"
+    -> 412, content-type: application/problem+json, content-length: 133, a problem
+DELETE /orders/7 HTTP/1.1 | if-unmodified-since: Mon, 14 Dec 2026 10:00:00 GMT
+    -> 412, content-type: application/problem+json, content-length: 133, a problem
+DELETE /orders/7 HTTP/1.1 | if-match: "7-v3"
+    -> 200, content-type: text/plain; charset=utf-8, content-length: 16, order 7 deleted
+DELETE /orders/7 HTTP/1.1 | if-match: *
+    -> 200, content-type: text/plain; charset=utf-8, content-length: 16, order 7 deleted
+DELETE /orders/7 HTTP/1.1
+    -> 200, content-type: text/plain; charset=utf-8, content-length: 16, order 7 deleted
