@@ -7,6 +7,10 @@ versions 4 and 7 of RFC 9562, was decided before this page was written ([choice
 of it is built. The rest of it is gone over together before the slice that builds it; the proposals are numbered on
 this page, and get the numbers of choices then. A proposal that says what 3122 decided is marked where it stands.*
 
+*Decided and built on 20 December 2026, both slices in one pull request ([choices 3904 to
+3915](../../decisions/2026-12-20.md#a-uuid-an-identifier-made-anywhere)): the nine proposals as written, but for
+the two marked where they stand, with how SQLite keeps one and how 16 bytes are read.*
+
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The type](#the-type) · [Making one](#making-one) ·
 [Its text and its bytes](#its-text-and-its-bytes) · [Equal and in order](#equal-and-in-order) ·
@@ -99,7 +103,10 @@ What SG takes from them, by what they had to take back ([choice
    program would be one word written by every task of every thread for each id, where an index needs the ids of one
    millisecond on one page, which they are, in any order. The clock of the system can be set back, and a version 7
    made after it sorts before those made before it. A program that needs either promise keeps a generator of its own
-   ([below](#what-grows-without-breaking)).
+   ([below](#what-grows-without-breaking)). *Decided with more (choice 3906): the 12 bits after the milliseconds hold
+   the fraction of the millisecond, RFC 9562's method 3 as PostgreSQL 18 has it, read with the milliseconds and
+   shared with nothing, so the ids of one millisecond come in the order of the clock as finely as it tells times
+   apart, macOS's to the microsecond; still no promise, and 62 random bits are left.*
 
 4. **Neither version is a secret.** RFC 9562 says a UUID must not be taken as a capability, an id whose holder may
    do what it names, and a version 7 tells whoever reads it when it was made, to the millisecond. A token of a
@@ -144,7 +151,10 @@ What SG takes from them, by what they had to take back ([choice
    `DbValue.Uuid` ([`sql.md`, proposals 7 and 11](sql.md#reading-rows)); a field of the struct an endpoint takes
    from its route or its query ([part 7, proposal 7](http-routing.md#what-an-endpoint-asks-for)), so `/orders/{id}`
    with a field `Uuid id` answers 400 for a text that is not one, naming `"parameter": "id"`; a setting, a body, a
-   field of a line of the log.
+   field of a line of the log. *Decided without the route (choice 3912): routing left `std` (choice 3838), and a
+   package of routing reads a `Uuid` through the model. A column is read with `get<Uuid>(i)`, from a `Uuid`, a text
+   in either case or 16 bytes in the order of the text; the SQLite of the example keeps its text in small letters
+   (choices 3913 and 3914).*
 
 ## Not taken
 

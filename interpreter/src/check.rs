@@ -1299,6 +1299,7 @@ fn std_makers(short: &str) -> &'static str {
         "HttpMultipartContent" => "`HttpMultipartContent()`, then `parts.addText(name, value)` or `addFile`, `addBytes`, `addStream`; sent as `HttpBody.Multipart(parts)`",
         "Adler32" => "`Adler32()`, then `a.update(bytes)` and `a.value()`; or `Adler32.of(bytes)` at once",
         "DateTime" => "`DateTime.utc(year, month, day, hour, minute, second)`, `DateTime.fromUnixSeconds(n)`",
+        "Uuid" => "`Uuid.newV7()`, `Uuid.newV4()`, `Uuid.parse(text)`, `Uuid.fromBytes(bytes)`",
         _ => STD_MADE_ON_THE_TYPE,
     }
 }
@@ -9510,6 +9511,7 @@ fn writes_for_the_compiler(name: &str) -> bool {
             | "decodeDateTimeOffset"
             | "decodeDuration"
             | "decodeDecimal"
+            | "decodeUuid"
             | "decodeSocketAddress"
             | "decodeField"
             | "decodeNullableField"
@@ -9525,9 +9527,9 @@ fn writes_for_the_compiler(name: &str) -> bool {
     writes || reads || tuple.is_some_and(|count| (2..=TUPLE_ITEMS_ENCODED).contains(&count))
 }
 
-/// The types of `std` that are kinds of the model of their own (choices 3199, 3205, 3899): a format
+/// The types of `std` that are kinds of the model of their own (choices 3199, 3205, 3899, 3911): a format
 /// is given a value of one as a variant of `SpecialValue`, of the same name (`special_name`).
-pub(crate) const SPECIAL_KINDS: [&str; 3] = ["std.DateTime", "std.DateTimeOffset", DECIMAL];
+pub(crate) const SPECIAL_KINDS: [&str; 4] = ["std.DateTime", "std.DateTimeOffset", DECIMAL, "std.Uuid"];
 
 /// The name of the variant of `SpecialValue` and of `SpecialKind` a kind of the model of its own is
 /// given by, and of the function of `std.encoding` that reads it: that of its type, but `Decimal`

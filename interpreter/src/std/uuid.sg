@@ -1,0 +1,123 @@
+// `Uuid`, a name of 128 bits made where the thing it names is made, by any process on any machine,
+// with no counter to ask: the key of a row made before the row reaches the database, the id of an
+// order, of a message, of an upload (RFC 9562; choices 3122 and 3904 to 3915). Written in SG on the
+// public calls of `std`, the clock of `DateTime.now` and the random bytes of `SecureRandom`.
+//
+// Neither version is a secret (choice 3907): RFC 9562 says a UUID is not a capability, and a
+// version 7 tells whoever reads it when it was made, to the millisecond. A token of a session, of a
+// reset or of an invitation is made by `SecureRandom`.
+
+// A UUID of RFC 9562: 16 bytes, made as a version 4 or a version 7, and of any version when read.
+// Two are equal when their bytes are, and ordered by their bytes from the first as unsigned
+// numbers: the order of their text, of PostgreSQL's `uuid`, and of the milliseconds a version 7 was
+// made in. Its fields are `std`'s own, so it has no zero value: a field that may have none is a
+// `Uuid?`.
+public struct Uuid : ICopyable, IEquatable, IHashable, IComparable, IFormattable {
+    // The bytes 0 to 7 and 8 to 15, each the first byte highest, so that the two compared as
+    // unsigned numbers are in the order of the bytes.
+    ulong high
+    ulong low
+
+    // A version 4: 122 random bits of the system, beside the 6 of its version and its variant. It
+    // says nothing of when it was made.
+    public Uuid newV4() {
+        var bytes = byte[16]
+        SecureRandom.fill(ref bytes)
+        var high = ulong.fromBigEndian(bytes[0..8])
+        var low = ulong.fromBigEndian(bytes[8..16])
+        return Uuid { high = (high & 0xffff_ffff_ffff_0fff) | 0x4000, low = withVariant(low) }
+    }
+
+    // A version 7: the milliseconds since 1970 of `DateTime.now()` in its first 48 bits, then its
+    // version, the fraction of that millisecond in 12 bits (RFC 9562, section 6.2, method 3, as
+    // PostgreSQL 18's `uuidv7()`), its variant and 62 random bits of the system. An id made later
+    // sorts later, so an index takes it at its end. Those made in one millisecond come in the order
+    // of the clock as finely as it tells times apart, at most to a quarter of a microsecond, and
+    // those it does not tell apart in any order: macOS reads it to the microsecond. That is no
+    // promise, and the clock of the system can be set back (choice 3906).
+    public Uuid newV7() {
+        var now = DateTime.now()
+        var milliseconds = now.unixMilliseconds()
+        long fraction = now.nanosecond() % 1000000
+        // A clock set before 1970 has no milliseconds a version 7 holds: the id is made at 1970.
+        if milliseconds < 0 {
+            milliseconds = 0
+            fraction = 0
+        }
+        var part = fraction * 4096 / 1000000
+        var high = (milliseconds.wrappingToUlong() << 16) | 0x7000 | part.wrappingToUlong()
+        return Uuid { high = high, low = withVariant(SecureRandom.nextUlong()) }
+    }
+
+    // RFC 9562's text, 36 characters, the hex digits in either case: `Uuid.parse("01a25a23-7d48-
+    // 7c41-9a07-5e1f3b8d2c64")`. Only that form: no braces, no `urn:uuid:` in front, no 32 digits
+    // without hyphens; `InvalidText` names the first character that does not fit, the length of
+    // the text when it stops too soon, and 36 when it goes on.
+    public Result<Uuid, UuidError> parse(read string text) {
+        ulong high = 0
+        ulong low = 0
+        nint at = 0
+        while at < 36 {
+            if at == text.length() {
+                return Error(UuidError.InvalidText(at))
+            }
+            if at == 8 || at == 13 || at == 18 || at == 23 {
+                if text[at] != '-' {
+                    return Error(UuidError.InvalidText(at))
+                }
+            } else {
+                var digit = text[at].toDigit(16) ?? return Error(UuidError.InvalidText(at))
+                if at < 19 {
+                    high = (high << 4) | (ulong)digit
+                } else {
+                    low = (low << 4) | (ulong)digit
+                }
+            }
+            at += 1
+        }
+        if text.length() > 36 {
+            return Error(UuidError.InvalidText(36))
+        }
+        return Ok(Uuid { high = high, low = low })
+    }
+
+    // Any 16 bytes, in the order of the text: a UUID read from outside may be of any version, the
+    // nil UUID among them.
+    public Uuid fromBytes(read byte[16] bytes) {
+        return Uuid { high = ulong.fromBigEndian(bytes[0..8]), low = ulong.fromBigEndian(bytes[8..16]) }
+    }
+
+    // Its 16 bytes in the order of the text, on every machine.
+    public byte[16] bytes(read this) {
+        var bytes = byte[16]
+        bytes[0..8].copyFrom(this.high.toBigEndian())
+        bytes[8..16].copyFrom(this.low.toBigEndian())
+        return bytes
+    }
+
+    // The number its 4 bits of version hold: 4 or 7 for those made here, any of 0 to 15 for one
+    // read from outside.
+    public int version(read this) {
+        return (int)((this.high >> 12) & 15)
+    }
+
+    public int compare(read this, read Uuid other) {
+        var first = this.high.compare(other.high)
+        return first != 0 ? first : this.low.compare(other.low)
+    }
+
+    // RFC 9562's text in small letters: `01a25a23-7d48-7c41-9a07-5e1f3b8d2c64`.
+    public void format(read this, ref Formatter f) {
+        f.write($"{this.high >> 32:x8}-{(this.high >> 16) & 0xffff:x4}-{this.high & 0xffff:x4}-{this.low >> 48:x4}-{this.low & 0xffff_ffff_ffff:x12}")
+    }
+}
+
+// Where a text stops being the text of a `Uuid` that `Uuid.parse` reads.
+public open union UuidError : ICopyable, IEquatable, IHashable, IFormattable {
+    InvalidText(nint position)
+}
+
+// The bits 64 to 127 with the variant of RFC 9562, `10` in the two highest.
+ulong withVariant(ulong bits) {
+    return (bits & 0x3fff_ffff_ffff_ffff) | 0x8000_0000_0000_0000
+}

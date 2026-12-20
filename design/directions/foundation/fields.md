@@ -497,7 +497,10 @@ API that [routing](http-routing.md#a-description-of-the-api) makes. Put off with
 
 15. **A decimal, a uuid and a moment are kinds of the model, beside a whole number and a text:** a
     [`decimal`](decimal.md), a [`Uuid`](uuid.md), and a `DateTime` or a `DateTimeOffset` with its offset. *Decided
-    when the part started ([choice 3199](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)).* The
+    when the part started ([choice 3199](../../decisions/2026-12-09.md#the-start-of-the-part-of-the-fields)); the
+    decimal and the uuid were built with their types on 20 December 2026 ([choice
+    3899](../../decisions/2026-12-20.md#a-decimal-read-from-outside), [choice
+    3911](../../decisions/2026-12-20.md#a-uuid-an-identifier-made-anywhere)).* The
     encoder takes them by one call, whose value is an `open` union with a variant for each kind, and the decoder is
     asked for one by its kind and gives it, or the text the format keeps for it, which the type reads. A format
     writes what it has for each: a format of text its text, JSON a decimal as a number with its digits and the other

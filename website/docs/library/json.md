@@ -208,6 +208,7 @@ a field with [`skip`](../../words/skip.md), is not written. What each type is in
 | An enum | The name of its variant, as a string; a `flags enum`, an array of the names it holds |
 | A union | An object whose first member, `"type"`, names the variant, then what the variant carries: `{"type":"Card","lastDigits":"4242"}`, and `{"type":"Cash"}` for one that carries nothing |
 | `DateTime`, `DateTimeOffset` | A string in RFC 3339 |
+| [`Uuid`](uuid.md) | A string of its text in small letters, `"017f22e2-79b0-7cc3-98c4-dc0c0c07398f"` |
 | `Duration`, `SocketAddress` | A string, the text each prints: `"1.5s"`, `"127.0.0.1:8080"` |
 | `JsonValue` | The value it is, for a part whose shape is not known when the program is written |
 
@@ -314,6 +315,8 @@ rules of reading:
   17 digits and `12.50` its zeros, and an exponent moves the point (`1.5e3` is 1500). A number it does not hold, a
   digit other than 0 past the 28th after the point among them, is `OutOfRange`, never rounded
   (`$.total: a decimal does not hold it`); a string is `WrongKind`, as it is for a `double`.
+- **A `Uuid` is read from a string of RFC 9562's text,** its hex digits in either case, and only that form: braces,
+  `urn:uuid:` or 32 digits without hyphens, a number and a `null` are each `$.id: must be a UUID`.
 - **Bytes are a string in Base64 with its padding** (RFC 4648), as `Json.encode` writes them and
   [`Base64.decode`](encoding.md#base64) reads them: a string without its padding, in the alphabet of URLs or
   with a space in it is an error.

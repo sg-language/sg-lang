@@ -325,6 +325,8 @@ UnixListener	library type	Types of the library	a type of the library, in The net
 UnixStream	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#unixstream
 Url	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#url
 UrlError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#urlerror
+Uuid	library type	Types of the library	a type of the library, in UUIDs		https://sg-lang.org/library/uuid#making-a-uuid
+UuidError	library type	Types of the library	a type of the library, in UUIDs		https://sg-lang.org/library/uuid#its-text-its-bytes-and-uuiderror
 ValueKind	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#valuekind
 VariableError	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#environment
 X25519	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures
@@ -362,6 +364,7 @@ The command line	module	Modules of the library	CommandLine and CommandLineArgume
 The network	module	Modules of the library	TcpListener and TcpStream, UnixListener and UnixStream for sockets of the machine, UdpSocket for datagrams, SocketAddress and IpNetwork		https://sg-lang.org/library/network
 Time	module	Modules of the library	Duration, Instant, DateTime and DateTimeOffset, and the clocks under them		https://sg-lang.org/library/time
 TLS	module	Modules of the library	TlsStream, TlsClientOptions and TlsServerOptions, a client's connection of TLS 1.3 or 1.2 over any stream, the server checked by the system, by the roots a program trusts or by a key it pins, a server of TLS 1.3 or 1.2 with a certificate for each name, and TlsError and TlsAlert		https://sg-lang.org/library/tls
+UUIDs	module	Modules of the library	Uuid, an identifier of RFC 9562 made anywhere, as a version 7 that sorts by when it was made or a version 4 of random bits		https://sg-lang.org/library/uuid
 What every type has	module	Modules of the library	the methods the language gives a struct, a union, an enum, a T?, a bool, a shared T, an async function value and any value, the variants of Result, and the functions of the language		https://sg-lang.org/library/types
 Zip archives	module	Modules of the library	ZipReader and ZipWriter, archives read and written as Go reads and writes them, checked for Zip Slip and bombs before anything is read		https://sg-lang.org/library/zip
 sg	command	Commands	runs a program in the interpreter, from a file or a folder; the words after it are the program's own	sg	https://sg-lang.org/reference/sg

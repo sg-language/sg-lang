@@ -387,6 +387,10 @@ public open enum SpecialKind : ICopyable, IEquatable, IHashable, IFormattable {
     // format with no decimal of its own `null`, and the text it gives next is read by
     // `decimal.parse`.
     Decimal
+    // A UUID of RFC 9562 (choice 3911): a format with none of its own gives `null`, and the text it
+    // gives next is read by `Uuid.parse`; JSON reads that text itself, to say where it is wrong
+    // that it must be a UUID.
+    Uuid
 }
 
 // The case a format writes the names of a type in, for a whole value. A name given with `as` keeps
@@ -1008,6 +1012,23 @@ Result<decimal, DecodeError> decodeDecimal<D>(ref D from) where D : IDecoder {
     }
 }
 
+// A `Uuid` (choice 3911): the value of its kind the format gives, or its text, which `Uuid.parse`
+// reads.
+Result<Uuid, DecodeError> decodeUuid<D>(ref D from) where D : IDecoder {
+    SpecialValue? special = try from.readSpecial(SpecialKind.Uuid)
+    if special is null {
+        string text = try from.readString()
+        return match Uuid.parse(text) {
+            Ok(id) => Ok(id)
+            Error(_) => Error(from.fail(DecodeError.InvalidText))
+        }
+    }
+    return match special {
+        Uuid(id) => Ok(id)
+        _ => Error(from.fail(DecodeError.WrongKind))
+    }
+}
+
 // The next item of a tuple (choice 3208): what reading it gives, its error kept; the end of the
 // list before it is `WrongLength`, kept once. An error that stops the reading is given back.
 // `open`: the list has not ended.
@@ -1147,6 +1168,8 @@ public open union SpecialValue : ICopyable, IEquatable, IFormattable {
     // A number of decimal digits (choice 3899): JSON writes it as a number with its digits, `12.50`,
     // and a format with no decimal of its own writes its text.
     Decimal(decimal value)
+    // A UUID (choice 3911): a format of text writes its text, a database its own kind.
+    Uuid(Uuid value)
 
     // The text of the value: what a format writes for a kind it does not know.
     public void format(read this, ref Formatter f) {
@@ -1155,6 +1178,7 @@ public open union SpecialValue : ICopyable, IEquatable, IFormattable {
             DateTimeOffset(value) => f.write(value)
             Duration(value) => f.write(value)
             Decimal(value) => f.write(value)
+            Uuid(value) => f.write(value)
         }
     }
 }

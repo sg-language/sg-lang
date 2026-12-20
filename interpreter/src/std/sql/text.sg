@@ -163,6 +163,7 @@ struct SqlParameter : IEncoder {
         match value {
             DateTime(moment) => this.taken = DbValue.Time(moment)
             Decimal(number) => this.taken = DbValue.Decimal(number)
+            Uuid(id) => this.taken = DbValue.Uuid(id)
             _ => this.taken = DbValue.Text($"{value}".toString())
         }
     }

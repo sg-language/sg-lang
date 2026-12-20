@@ -16,7 +16,7 @@ and cancellation; `Memory` and the types of C. Their methods are checked by the 
 it can say, for example, that `name.trim()` alone does nothing.
 
 **The module `std`** is the part written in SG. At its top are the clock (`Duration`, `Instant`, `DateTime`,
-`DateTimeOffset`), random numbers (`Random`, `SecureRandom`), a text kept hidden (`Secret`), a log (`Log`),
+`DateTimeOffset`), random numbers (`Random`, `SecureRandom`), UUIDs (`Uuid`), a text kept hidden (`Secret`), a log (`Log`),
 `MemoryOrder` and the contracts of a stream (`IReader`, `IWriter`). The rest is kept by subject in modules inside it:
 
 | Module | What it holds |
@@ -119,6 +119,7 @@ with neither is called on the type (`Duration.fromSeconds(1)`). A `Result<T, E>`
 - [Time](./time.md): `Duration`, `Instant`, `DateTime`, `DateTimeOffset` and the clocks under them.
 - [Tasks](./tasks.md): `Task<R>`, `Channel<T>` and `Sender<T>`, `shared locked T`, atomics and cancellation.
 - [Random numbers](./random.md): `Random`, with a seed, and `SecureRandom`.
+- [UUIDs](./uuid.md): `Uuid`, made as a version 7 that sorts by when or a version 4 of random bits, and `UuidError`.
 - [Programs and the system](./process.md): `Command`, `Process`, `Pipeline`, `ExitStatus`, `Terminal`, `RawMode`, `TerminalSize`, `OperatingSystem`, `Environment` and `Signals`.
 - [Shells and terminals](./shells.md): groups and sessions, a job in front at the terminal, `ProcessChange`, and a program at a pseudo terminal of its own.
 - [CRC-32 and Adler-32](./checksum.md): `Crc32`, the checksum of gzip, PNG and ZIP, and `Adler32`, that of zlib.

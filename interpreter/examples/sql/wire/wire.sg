@@ -550,6 +550,10 @@ struct Writing {
                 this.byte(8)
                 this.text($"{number}".toString())
             }
+            Uuid(id) => {
+                this.byte(9)
+                this.text($"{id}".toString())
+            }
             // A kind of value a later version adds: its text.
             _ => {
                 this.byte(3)
@@ -698,6 +702,12 @@ struct Reading {
                 match decimal.parse(try this.text()) {
                     Ok(number) => return Ok(DbValue.Decimal(number))
                     Error(_) => return Error(lost("a decimal that is not one"))
+                }
+            }
+            9 => {
+                match Uuid.parse(try this.text()) {
+                    Ok(id) => return Ok(DbValue.Uuid(id))
+                    Error(_) => return Error(lost("a UUID that is not one"))
                 }
             }
             _ => return Error(lost($"a value of a kind the wire has not: {kind}".toString()))

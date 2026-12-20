@@ -1,10 +1,11 @@
 # std
 
 The language's own module, the part of it written in SG. The files at the top of this folder (`time.sg`,
-`random.sg`, `secret.sg`, `atomic.sg`, `log.sg`, `streams.sg`, `decimal.sg`) are `std` itself; the types the compiler
+`random.sg`, `secret.sg`, `atomic.sg`, `log.sg`, `streams.sg`, `decimal.sg`, `uuid.sg`) are `std` itself; the types the compiler
 builds in (`List`, `string`, `File`, `TcpStream` and the others) are `std` too, and have no file here. `decimal.sg` is
 the arithmetic of the number type `decimal`, which the compiler calls for each operator and number of it (choice
-3901). Each folder is a module
+3901). `uuid.sg` is `Uuid`, a UUID of RFC 9562 made as a version 4 or 7, written in SG on `DateTime.now()` and
+`SecureRandom` alone (choices 3904 to 3915). Each folder is a module
 inside `std`, `std.json` or `std.net`: the files of one subject, kept in a name space of their own so that
 what one keeps to itself does not meet another's.
 

@@ -43,7 +43,7 @@ struct DbRowReader<from source> : IDecoder {
             Null => ValueKind.Null
             Integer(_) => ValueKind.Integer
             Real(_) => ValueKind.Number
-            Decimal(_) => ValueKind.Special
+            Decimal(_) or Uuid(_) => ValueKind.Special
             Text(_) => ValueKind.Text
             Bytes(_) => ValueKind.Bytes
             Bool(_) => ValueKind.Bool
@@ -153,6 +153,9 @@ struct DbRowReader<from source> : IDecoder {
     public Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind) {
         if kind == SpecialKind.Decimal {
             return this.decimalOf()
+        }
+        if kind == SpecialKind.Uuid {
+            return this.uuidOf()
         }
         match this.connection.value(this.at) {
             Text(text) => {
@@ -362,6 +365,31 @@ struct DbRowReader<from source> : IDecoder {
         }
     }
 
+    // A `Uuid` from a column of one, from its text in either case, and from its 16 bytes in the
+    // order of the text (choices 3912 and 3914). The bytes of .NET's `Guid.ToByteArray()`, the first
+    // three groups turned around, are 16 bytes too, and give another UUID: a driver that knows its
+    // database keeps them so gives a `DbValue.Uuid` itself.
+    Result<SpecialValue?, DecodeError> uuidOf(ref this) {
+        match this.connection.value(this.at) {
+            Uuid(id) => return Ok(SpecialValue.Uuid(id))
+            Text(text) => {
+                match Uuid.parse(text) {
+                    Ok(id) => return Ok(SpecialValue.Uuid(id))
+                    Error(_) => return Error(this.failed(DecodeError.InvalidText, $"`{text}`, which is no UUID".toString()))
+                }
+            }
+            Bytes(bytes) => {
+                if bytes.length() != 16 {
+                    return Error(this.failed(DecodeError.WrongLength, $"{bytes.length()} bytes, where a UUID is 16".toString()))
+                }
+                var held = byte[16]
+                held[..].copyFrom(bytes[..])
+                return Ok(SpecialValue.Uuid(Uuid.fromBytes(held)))
+            }
+            _ => return Error(this.wrong("a UUID"))
+        }
+    }
+
     // `Null` for a null, and `WrongKind` for a value of another kind than `asked`.
     DecodeError wrong(ref this, read string asked) {
         match this.connection.value(this.at) {
@@ -406,6 +434,7 @@ string kindOf(read DbValue value) {
         Integer(_) => "a whole number"
         Real(_) => "a fraction"
         Decimal(_) => "a decimal"
+        Uuid(_) => "a UUID"
         Text(_) => "a text"
         Bytes(_) => "bytes"
         Bool(_) => "a bool"

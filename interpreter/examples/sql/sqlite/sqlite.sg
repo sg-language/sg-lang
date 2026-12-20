@@ -307,9 +307,10 @@ Result<void, DbError> bindAll(raw sqlite3 db, raw sqlite3_stmt statement, read L
 }
 
 // Binds `value` to the place at `index`, counted from 1, and gives the code of SQLite. SQLite has no
-// type of its own for a `bool`, a moment or a `decimal`: a `bool` is the whole number 1 or 0, a moment
-// its text in RFC 3339 (`momentText`), which the date functions of SQLite read, and a `decimal` its
-// text, `12.50`, which a column declared `TEXT` keeps with all its digits. A kind of another database,
+// type of its own for a `bool`, a moment, a `decimal` or a `Uuid`: a `bool` is the whole number 1 or
+// 0, a moment its text in RFC 3339 (`momentText`), which the date functions of SQLite read, a `decimal`
+// its text, `12.50`, which a column declared `TEXT` keeps with all its digits, and a `Uuid` its text in
+// small letters, as Go's packages write one, in the order of its bytes. A kind of another database,
 // which SQLite has not, is its text.
 int bind(raw sqlite3_stmt statement, int index, read DbValue value) {
     match value {
@@ -317,6 +318,7 @@ int bind(raw sqlite3_stmt statement, int index, read DbValue value) {
         Integer(number) => return unsafe sqlite3_bind_int64(statement, index, number)
         Real(number) => return unsafe sqlite3_bind_double(statement, index, number)
         Decimal(number) => return bindText(statement, index, $"{number}".toString())
+        Uuid(id) => return bindText(statement, index, $"{id}".toString())
         Bool(yes) => return unsafe sqlite3_bind_int64(statement, index, yes ? 1 : 0)
         Text(text) => return bindText(statement, index, text)
         Time(moment) => return bindText(statement, index, momentText(moment))

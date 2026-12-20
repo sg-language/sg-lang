@@ -379,6 +379,48 @@ test "a decimal is its text, which a column declared text keeps, and numeric tur
     try decimalAsText().wait()
 }
 
+async Result<void, DbError> uuidAsText() {
+    var token = CancellationToken.None
+    var db = try await open("sqlite::memory:")
+    _ = try await db.executeAsync($"create table t (id, name text)", token)
+    var id = Uuid.parse("017f22e2-79b0-7cc3-98c4-dc0c0c07398f") ?? panic("not read")
+    _ = try await db.executeAsync($"insert into t values ({id}, {"ours"})", token)
+    // The 16 bytes in the order of the text, as Rust's sqlx writes a UUID; its text in capitals, as
+    // Entity Framework writes one; and the bytes of .NET's `Guid.ToByteArray()`, the first three
+    // groups turned around, as Microsoft.Data.Sqlite writes one.
+    _ = try await db.executeAsync($"insert into t values (x'017f22e279b07cc398c4dc0c0c07398f', {"sqlx"})", token)
+    _ = try await db.executeAsync($"insert into t values ('017F22E2-79B0-7CC3-98C4-DC0C0C07398F', {"capitals"})", token)
+    _ = try await db.executeAsync($"insert into t values (x'e2227f01b079c37c98c4dc0c0c07398f', {"dotnet"})", token)
+    var rows = db.reader($"select id, typeof(id), name from t")
+    assert(try await rows.nextAsync(token))
+    // A UUID is its text in small letters, as Go's packages write one.
+    assert(rows.value(0) is Text(text) && text == "017f22e2-79b0-7cc3-98c4-dc0c0c07398f")
+    assert(rows.value(1) is Text(kind) && kind == "text")
+    assert((try rows.get<Uuid>(0)) == id)
+    assert(try await rows.nextAsync(token))
+    assert(rows.value(1) is Text(blob) && blob == "blob")
+    assert((try rows.get<Uuid>(0)) == id)
+    assert(try await rows.nextAsync(token))
+    assert((try rows.get<Uuid>(0)) == id)
+    assert(try await rows.nextAsync(token))
+    // Read in the order of the text, the bytes of .NET give another UUID, and no error.
+    assert($"{try rows.get<Uuid>(0)}".toString() == "e2227f01-b079-c37c-98c4-dc0c0c07398f")
+    assert(!(try await rows.nextAsync(token)))
+    // SQLite compares a text byte by byte: the text in capitals is not found by the UUID, the 16 bytes
+    // are not a text.
+    var found = List<string>()
+    var named = db.reader($"select name from t where id = {id}")
+    while try await named.nextAsync(token) {
+        found.add(try named.get<string>(0))
+    }
+    assert(found == List<string> { "ours" })
+    return Ok()
+}
+
+test "a UUID is its text in small letters, and is read from a text in either case and from 16 bytes" {
+    try uuidAsText().wait()
+}
+
 async Result<void, DbError> statementByStatement() {
     var token = CancellationToken.None
     var db = try await open("sqlite::memory:")
