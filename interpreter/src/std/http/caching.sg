@@ -102,7 +102,8 @@ struct HttpCompressionLink : IMiddleware {
 // others of it wait, and is given its answer; when the answer is not kept, or the request that
 // fills it ends in a panic, each runs on its own. Not kept: an answer that sets a cookie, one the
 // program compressed, a stream of events, one with trailers, a body longer than `maxBodyBytes`;
-// and a request with `authorization` is neither given nor kept one. What a client's
+// and a request of a user the link of authentication found, or with `authorization`, is neither
+// given nor kept one, as ASP.NET Core's. What a client's
 // `cache-control` says is not looked at: the cache is the program's, by its rules. The headers the
 // links before it set for each request, those of CORS among them, are set anew for each.
 public struct OutputCache {
@@ -451,7 +452,7 @@ struct HttpCacheLink : IMiddleware {
             return await next.runAsync(ref ctx)
         }
         var method = ctx.request.method()
-        if !(method is Get || method is Head) || ctx.request.header("authorization") is not null {
+        if !(method is Get || method is Head) || ctx.user is not null || ctx.request.header("authorization") is not null {
             return await next.runAsync(ref ctx)
         }
         var rule = read this.rules[at]

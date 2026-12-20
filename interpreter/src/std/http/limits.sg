@@ -61,6 +61,9 @@ public enum RatePartition : ICopyable, IEquatable {
     Address
     // A partition for each key the policy's `key` gives: an account, a tenant, a key of an API.
     Key
+    // A partition for each user the link of authentication found, by its scheme and its `id`; a
+    // request of no user by its client, as `Address` says.
+    User
 }
 
 // A policy of limits on rate (proposal 13, choice 3827), as ASP.NET Core's options of a limiter: a
@@ -207,6 +210,18 @@ struct HttpRateLink : IMiddleware {
                     return null
                 }
                 hash = httpRateHash(key)
+            }
+            User => {
+                var user = read ctx.user
+                if user is null {
+                    address = httpRateAddress(ctx.connection.remote())
+                    hash = address
+                } else {
+                    // The length of the scheme first, so that no two users of two schemes are one.
+                    var named = $"{user.scheme.length()}:{user.scheme}/{user.id}".toString()
+                    hash = httpRateHash(named)
+                    key = named
+                }
             }
         }
         var part = httpRatePartOf(hash, rule.parts.length())

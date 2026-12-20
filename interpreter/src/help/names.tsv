@@ -111,6 +111,9 @@ Adler32	library type	Types of the library	a type of the library, in CRC-32 and A
 Aes128Gcm	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
 Aes256Gcm	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
 AnswerHead	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#answerhead
+ApiKey	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apikey
+ApiKeys	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apikeys
+ApiKeyScheme	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apikeyscheme
 ApiVersion	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apiversion
 ApiVersioning	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apiversioning
 ApiVersionPolicy	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apiversionpolicy
@@ -120,6 +123,8 @@ AppLifetime	library type	Types of the library	a type of the library, in HTTP		ht
 AsyncCompressor	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#the-async-sides
 AsyncDecompressor	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#the-async-sides
 Atomic	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#atomic-t
+AuthenticateResult	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#authenticateresult
+Authentication	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#authentication
 Base64	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#base64
 Bytes	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash#checking-a-tag
 BytesAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#textanswer-and-bytesanswer
@@ -134,6 +139,7 @@ CFunc	library type	Types of the library	a pointer to a function as C calls it: a
 ChaCha20Poly1305	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
 Channel	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#channelt-and-sendert
 Checks	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#ivalidatable-and-checks
+Claim	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#claim
 Clock	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#clock
 Command	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#command
 CommandLine	library type	Types of the library	a type of the library, in The command line		https://sg-lang.org/library/commandline
@@ -228,9 +234,11 @@ HttpWeighed	library type	Types of the library	a type of the library, in HTTP		ht
 IAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ianswer
 IAnswerFilter	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ianswerfilter
 IAnswerSink	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ianswersink
+IApiKeyStore	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iapikeystore
 IApiVersionReader	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iapiversionreader
 IAsyncReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IAsyncWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
+IAuthenticationScheme	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iauthenticationscheme
 IBackgroundService	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ibackgroundservice
 IConnection	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#iconnection
 IConnectionMiddleware	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iconnectionmiddleware
@@ -379,6 +387,7 @@ UnixListener	library type	Types of the library	a type of the library, in The net
 UnixStream	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#unixstream
 Url	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#url
 UrlError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#urlerror
+User	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#user
 ValueKind	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#valuekind
 VariableError	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#environment
 Written	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#nocontent-status-and-written

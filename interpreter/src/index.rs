@@ -694,7 +694,10 @@ impl<'a> Builder<'a> {
                 // (choice 2543).
                 Meant::Member { owner, name } => self.members.get(&(crate::types::base_name(owner).to_string(), name.clone())).copied().map(Target::Symbol).or_else(|| {
                     let owner = &crate::types::base_name(owner).to_string();
-                    let made = match self.index.globals.get(owner).map(|id| &self.index.symbols[*id].kind) {
+                    // A struct of the language's own module comes by the name its page gives it,
+                    // `Clock`, and is declared as `std.Clock`.
+                    let declared = self.index.globals.get(owner).or_else(|| self.index.globals.get(&format!("std.{owner}")));
+                    let made = match declared.map(|id| &self.index.symbols[*id].kind) {
                         Some(SymbolKind::Struct) if MADE.contains(&name.as_str()) => "struct",
                         Some(SymbolKind::Enum) if MADE.contains(&name.as_str()) => "enum",
                         _ => owner,

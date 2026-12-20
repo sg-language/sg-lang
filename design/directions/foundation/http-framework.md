@@ -335,7 +335,10 @@ server, which `TestServer` does not.
     15](http-server.md#what-the-application-is-given)): a number, the listener's name, the addresses of both ends
     (the client's set by the PROXY protocol, or by the link of forwarded headers), and TLS once part 12 is built.
     `ctx.user` is a `User?`: an identifier, a name, the scheme that said so, and claims (roles among them), set by
-    a link of authentication (part 8) and read by the links of authorization and by endpoints.
+    a link of authentication (part 8) and read by the links of authorization and by endpoints. *Built on 20
+    December 2026 ([choice 3834](../../decisions/2026-12-20.md#who-sends-a-request)):* `User { scheme, id, name,
+    roles, claims }`, its roles a list beside its claims, set by `app.useAuthentication(...)` and
+    `ctx.signInAsync(user)`.
 
 11. **Items: values under the keys a program gives, for the rest of the request.** *Decided and built on 17
     December 2026 ([choice 3718](../../decisions/2026-12-17.md#the-rest-of-the-request-and-the-answer),

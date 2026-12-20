@@ -16,7 +16,9 @@
 // 3826), an answer lets a page read it only for an origin the policy takes, as the harness reads
 // it apart from the link, every origin it takes is let, no preflight reaches an endpoint, and no
 // request that changes something from another origin passes the protection unless its origin is
-// trusted or its route lets it through; with limits on rate (choices 3827 and 3828), no client, as
+// trusted or its route lets it through, and between them the link of authentication by a key of an
+// API (part 8, slice 6) finds a user only for a request of one header of a key it has, the user of
+// that key, and a route that needs one reaches its endpoint only so; with limits on rate (choices 3827 and 3828), no client, as
 // the harness puts it in a partition apart from the link, reaches an endpoint more often than its
 // policy lets it; with a route that takes bodies sent compressed (choice 3829), what its endpoint
 // reads of a body is never past the route's limit, whatever came; with the link of compression and
@@ -37,8 +39,9 @@
 //   bit 1      the link of HTTPS, to the port 8443
 //   bit 2      the link of networks, refusing `198.51.100.0/24`
 //   bit 3      the log of requests with every option, routes of values and the probes of health
-//   bit 4      the links of CORS, its policy the default and named by `POST /orders`, and of
-//              protection, which `DELETE /open` gets out of
+//   bit 4      the links of CORS, its policy the default and named by `POST /orders`, of
+//              authentication by a key of an API, which `GET /keyed` needs, and of protection,
+//              which `DELETE /open` gets out of
 //   bit 5      the link of limits on rate, a global policy of 2 requests an hour for each client
 //   bit 6      the route `POST /packed`, which takes bodies sent compressed, of 1000 bytes at most,
 //              and whose endpoint reads its body as a stream, 100 bytes at a time
@@ -143,6 +146,8 @@ struct Look : IEndpoint, IClonable {
     bool reads
     // The route of tags: its answer has a tag and a date.
     bool tagged
+    // The route that needs a user.
+    bool keyed
     // The requests of each client that reached an endpoint, by the partition of the harness.
     shared locked Reached reached
 
@@ -197,6 +202,9 @@ struct Look : IEndpoint, IClonable {
         }
         if this.crossing {
             crossingHolds(ctx, this.open)
+            if userHolds(ctx) is null && this.keyed {
+                return Error(HttpError.Challenge)
+            }
         }
         if this.limited {
             var partition = partitionOf(client)
@@ -294,6 +302,52 @@ string partitionOf(SocketAddress? client) {
         text = $"{text}:{b}".toString()
     }
     return text
+}
+
+// The keys of an API the link of authentication takes, and the user of each.
+const string KeyOne = "k1"
+const string KeyTwo = "k2"
+
+// The user of `key`, `null` for a key the link does not take.
+string? userOfKey(read string key) {
+    if key == KeyOne {
+        return "one"
+    }
+    if key == KeyTwo {
+        return "two"
+    }
+    return null
+}
+
+// What the link of authentication left holds for a request that reached an endpoint: a user only
+// for a request of one header `x-api-key`, read apart from the link, of a key the store has, and
+// the user of that key. Gives the id of the user, `null` for none.
+string? userHolds(read HttpContext ctx) {
+    nint count = 0
+    string? key = null
+    for i in 0..ctx.request.headerCount() {
+        if ctx.request.headerName(i).toLower() == "x-api-key" {
+            count += 1
+            if count == 1 {
+                key = (string.fromUtf8(ctx.request.headerValue(i)) ?? "\u{fffd}").clone()
+            }
+        }
+    }
+    string? expected = null
+    if count == 1 && key is not null {
+        expected = userOfKey(key)
+    }
+    var user = read ctx.user
+    if user is null {
+        if expected is not null {
+            panic($"a request of the key of `{expected}` has no user")
+        }
+        return null
+    }
+    if expected is null || user.id != expected || user.scheme != "apikey" {
+        panic($"a request of {count} keys has the user `{user.id}` of `{user.scheme}`")
+    }
+    return user.id.clone()
 }
 
 // What the links of CORS and of protection left holds for a request that reached an endpoint.
@@ -534,6 +588,11 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
         app.useCors(Cors { policies = List<CorsPolicy> {
             CorsPolicy { name = "app", origins = List<string> { "https://app.shop.example", "https://*.shop.example", "null" }, headers = List<string> { "content-type" }, exposedHeaders = List<string> { "location" }, credentials = true, maxAge = Duration.fromSeconds(60) }
         }, defaultPolicy = "app" })
+        var store = ApiKeys(List<ApiKey> {
+            ApiKey { hash = ApiKeys.hashOf(KeyOne), user = User { id = "one" } },
+            ApiKey { hash = ApiKeys.hashOf(KeyTwo), user = User { id = "two" } }
+        })
+        app.useAuthentication(Authentication { schemes = List<IAuthenticationScheme*> { new ApiKeyScheme { store = new store } } })
         app.useCrossOriginProtection(CrossOriginProtection { trustedOrigins = List<string> { "https://pay.example" } })
     }
     if limited {
@@ -546,7 +605,7 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
         app.useResponseCompression()
         app.useOutputCache(OutputCache { policies = List<CachePolicy> { CachePolicy { name = "tags", varyByHeader = List<string> { "accept-language" } } } })
     }
-    var look = Look { hosts = hosts, secured = secured, redirects = redirects, networks = networks, crossing = crossing, open = false, limited = limited, reads = false, tagged = false, reached = new shared locked Reached { each = HashMap<string, int>() } }
+    var look = Look { hosts = hosts, secured = secured, redirects = redirects, networks = networks, crossing = crossing, open = false, limited = limited, reads = false, tagged = false, keyed = false, reached = new shared locked Reached { each = HashMap<string, int>() } }
     app.fallback(new look.clone())
     if logged {
         app.routes.add("GET", "/items/{id}", new look.clone())
@@ -565,6 +624,9 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
     }
     if crossing {
         app.routes.add("POST", "/orders", new look.clone(), Route { cors = "app" })
+        var keyed = look.clone()
+        keyed.keyed = true
+        app.routes.add("GET", "/keyed", new keyed)
         look.open = true
         app.routes.add("DELETE", "/open", new look, Route { crossOriginProtection = false })
     }

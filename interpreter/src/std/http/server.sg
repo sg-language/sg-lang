@@ -641,6 +641,8 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         }
         ctx.endpoint = null
         ctx.apiVersion = null
+        ctx.user = null
+        ctx.authScheme = -1
         if gone.isCancelled() {
             httpCountAborted(share core, ref ctx)
         }
@@ -1112,6 +1114,46 @@ public struct HttpContext {
     // type, `ctx.items.get<Tenant>("tenant")`. Empty when a request comes; what is left when the
     // request has been served is let go then, in the order it was kept.
     public Items items
+    // Who sends the request (part 8, proposal 11, choice 3834), as the scheme of the link of
+    // authentication found it, or `signInAsync` set it: `null` for a request of no user, and before
+    // the link runs. A link of the program's own may set it too.
+    public User? user = null
+    // The schemes of the link of authentication, once it has run on the connection, and the place
+    // among them of the scheme of the request, -1 before the link runs.
+    shared HttpAuthTable? authTable = null
+    nint authScheme = -1
+
+    // Signs `user` in through the scheme of the request (part 8, proposal 22, choice 3588), as
+    // ASP.NET Core's `SignInAsync`: the scheme keeps it for the requests of the client after this
+    // one, as a cookie of a login does, and it is the request's user from here on. A panic before
+    // the link of authentication has run, and through a scheme that keeps no login.
+    public async Result<void, HttpError> signInAsync(ref this, User user) {
+        var table = this.authed("signInAsync")
+        try await table.schemes[this.authScheme].signInAsync(ref this, user)
+        user.scheme = table.names[this.authScheme].clone()
+        this.user = user
+        return Ok()
+    }
+
+    // Signs the user of the client out through the scheme of the request, as ASP.NET Core's
+    // `SignOutAsync`: the scheme lets go of what keeps it, and the request is of no user from here
+    // on. A panic as `signInAsync` says.
+    public async Result<void, HttpError> signOutAsync(ref this) {
+        var table = this.authed("signOutAsync")
+        try await table.schemes[this.authScheme].signOutAsync(ref this)
+        this.user = null
+        return Ok()
+    }
+
+    // The schemes of the link of authentication, for the method `method`; a panic before the link
+    // has run.
+    shared HttpAuthTable authed(read this, read string method) {
+        var table = read this.authTable
+        if table is null || this.authScheme < 0 {
+            panic($"`ctx.{method}` goes through the scheme of the request, and no link of authentication has run: `app.useAuthentication(...)` adds it")
+        }
+        return share table
+    }
 
     // Cuts the connection on purpose, for a client that sends what the program will not read on
     // (choice 3595): `aborted` is cancelled, nothing more is read or sent, and the request is not

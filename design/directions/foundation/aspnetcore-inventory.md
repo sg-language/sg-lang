@@ -115,7 +115,7 @@ with [choice 3586](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)'s
 | 6 | Protection against other sites | `Sec-Fetch-Site` and `Origin` | `UseAntiforgery`, after authentication and authorization |
 | 7 | Authorization | Policies read from the endpoint | `UseAuthorization` |
 | 8 | Sessions | Read when first asked for | `UseSession`, after authorization |
-| 9 | Limits on rate | Partitions by user, address or the program's key | `UseRateLimiter`, after `UseRouting` |
+| 9 | Limits on rate | Partitions by user (`RatePartition.User`), address or the program's key | `UseRateLimiter`, after `UseRouting` |
 | 10 | Timeouts | The route's time | `UseRequestTimeouts`, after `UseRouting` |
 | 11 | Compression | `useResponseCompression`, the compression of the server turned on for each request ([choice 3832](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)), before the cache so that an answer the cache gives is compressed too ([choice 3833](../../decisions/2026-12-20.md#the-cache-of-answers)) | `UseResponseCompression`, before what writes the answer, and before `UseResponseCaching` in the order the documentation writes |
 | 12 | Caching | `useOutputCache`, answers kept for the next client ([choice 3833](../../decisions/2026-12-20.md#the-cache-of-answers)); the conditional requests the server answers itself, with no link ([choice 3831](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)) | `UseOutputCache`, after CORS |
@@ -203,7 +203,7 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 | `IAsyncEnumerable<T>` written as a JSON array as it comes | **Later:** an [iterator function](../../decisions/2026-12-05.md#an-iterator-function) is not async; until one is, the endpoint writes through `ctx.response` | - |
 | `Results<Ok<T>, NotFound>` | **Otherwise:** a union of the program that names `IAnswer` | Part 7, proposal 11 |
 | `IResult` of the program | **Takes:** `IAnswer` | Part 7, proposal 11 |
-| `Challenge`, `Forbid`, `SignIn`, `SignOut` | **New,** with the schemes of authentication | [choice 3588](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
+| `Challenge`, `Forbid`, `SignIn`, `SignOut` | **New,** with the schemes of authentication; built: `HttpError.Challenge` and `HttpError.Forbid`, answered by the scheme of the request, `ctx.signInAsync(user)` and `ctx.signOutAsync()` | [choice 3588](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core), [the record](../../decisions/2026-12-20.md#who-sends-a-request) |
 | Content negotiation, formatters of XML | **Leaves:** JSON, and a line of text for an error to a client that takes no JSON | Part 6, proposal 20 |
 
 ## Errors
@@ -221,12 +221,13 @@ server's ([part 5](http-server.md#limits)) or of the proxy. Files are a route an
 
 | ASP.NET Core | SG | Where |
 |---|---|---|
-| `AuthenticationHandler<T>`, schemes | **Takes:** `IAuthenticationScheme` | Part 8, proposal 11 |
-| A default scheme, several schemes, a scheme chosen by the request (`ForwardDefaultSelector`) | **New:** cookies for the pages and a bearer for `/api` in one program | [choice 3588](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
+| `AuthenticationHandler<T>`, schemes | **Takes:** `IAuthenticationScheme`; built (`useAuthentication`) | Part 8, proposal 11, [the record](../../decisions/2026-12-20.md#who-sends-a-request) |
+| `ClaimsPrincipal`, `ClaimsIdentity`, `Claim` | **Otherwise:** `ctx.user`, a `User` of one identity, its roles and its claims ([choice 3834](../../decisions/2026-12-20.md#who-sends-a-request)) | Part 8, proposal 11 |
+| A default scheme, several schemes, a scheme chosen by the request (`ForwardDefaultSelector`) | **New:** cookies for the pages and a bearer for `/api` in one program; built (`Authentication { default, choose }`) | [choice 3588](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
 | `SignInAsync`, `SignOutAsync`, `ChallengeAsync`, `ForbidAsync` | **New** | [choice 3588](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
 | Cookies | **Takes,** sealed by a ring of keys, an absolute life beside the sliding one, a stamp checked every 5 minutes | Part 8, proposal 11 |
 | JWT bearer | **Takes,** the algorithm fixed by the key | Part 8, proposal 11 |
-| A key of an API | **Takes** (ASP.NET Core has none of its own) | Part 8, proposal 11 |
+| A key of an API | **Takes** (ASP.NET Core has none of its own); built: `ApiKeyScheme`, its SHA-256 in `ApiKeys` or a store of the program's (`IApiKeyStore`) | Part 8, proposal 11 |
 | OpenID Connect | **Takes,** with PKCE, and `email_verified` | Part 8, proposal 11 |
 | OAuth 2.0 of a provider that is not OpenID Connect (GitHub, and the `AspNet.Security.OAuth.Providers` beside it) | **New:** a login through such a site, its user read from its own address | [choice 3588](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |
 | A certificate of a client (`Certificate`) | **New:** the scheme that takes the certificate TLS checked ([part 12, proposal 11](tls.md)), after the preview with TLS's slice 5 ([choice 3802](../../decisions/2026-12-19.md#the-middleware-gone-over)) | [choice 3588](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core) |

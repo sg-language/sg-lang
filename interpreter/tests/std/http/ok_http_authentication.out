@@ -1,0 +1,79 @@
+-- a key of an API, for `/api/`
+GET /api/whoami HTTP/1.1
+    -> 200, nobody
+GET /api/whoami HTTP/1.1 | x-api-key: reports-key
+    -> 200, reports by apikey, roles ["reader"], tenant none, admin false, north false
+GET /api/whoami HTTP/1.1 | X-Api-Key: admin-key
+    -> 200, admin by apikey, roles ["reader", "admin"], tenant north, admin true, north true
+GET /api/private HTTP/1.1
+    -> 401, www-authenticate: ApiKey header="x-api-key", Unauthorized: The request needs a key of the API, in the header `x-api-key`.
+GET /api/private HTTP/1.1 | x-api-key: wrong-key
+    -> 401, www-authenticate: ApiKey header="x-api-key", Unauthorized: The key of the API is not taken.
+GET /api/private HTTP/1.1 | x-api-key: reports-key | x-api-key: admin-key
+    -> 401, www-authenticate: ApiKey header="x-api-key", Unauthorized: The key of the API is not taken.
+GET /api/private HTTP/1.1 | x-api-key:
+    -> 401, www-authenticate: ApiKey header="x-api-key", Unauthorized: The key of the API is not taken.
+GET /api/private HTTP/1.1 | x-api-key: reports-key
+    -> 200, private
+GET /api/admin HTTP/1.1 | x-api-key: reports-key
+    -> 403, Forbidden: The key of the API may not do what the request asks.
+GET /api/admin HTTP/1.1 | x-api-key: admin-key
+    -> 200, admin
+GET /api/admin HTTP/1.1
+    -> 401, www-authenticate: ApiKey header="x-api-key", Unauthorized: The request needs a key of the API, in the header `x-api-key`.
+GET /api/cached HTTP/1.1 | x-api-key: reports-key
+    -> 200, page #1
+GET /api/cached HTTP/1.1 | x-api-key: reports-key
+    -> 200, page #2
+GET /api/cached HTTP/1.1
+    -> 200, page #3
+GET /api/cached HTTP/1.1
+    -> 200, page #3
+GET /api/limited HTTP/1.1 | x-api-key: reports-key
+    -> 200, limited
+GET /api/limited HTTP/1.1 | x-api-key: reports-key
+    -> 200, limited
+GET /api/limited HTTP/1.1 | x-api-key: reports-key
+    -> 429, retry-after, Too Many Requests: The client sent more requests than a limit on rate takes; it may try again later.
+GET /api/limited HTTP/1.1 | x-api-key: admin-key
+    -> 200, limited
+GET /api/limited HTTP/1.1
+    -> 200, limited
+GET /api/limited HTTP/1.1
+    -> 200, limited
+GET /api/limited HTTP/1.1
+    -> 429, retry-after, Too Many Requests: The client sent more requests than a limit on rate takes; it may try again later.
+GET /whoami HTTP/1.1 | cookie: who=ada
+    -> 200, ada by cookie, roles [], tenant none, admin false, north false
+GET /whoami HTTP/1.1 | x-api-key: admin-key
+    -> 200, nobody
+GET /api/whoami HTTP/1.1 | cookie: who=ada
+    -> 200, nobody
+GET /account HTTP/1.1
+    -> 302, location: /login?failed=no
+GET /account HTTP/1.1 | cookie: who=nobody
+    -> 302, location: /login?failed=yes
+GET /secret HTTP/1.1 | cookie: who=ada
+    -> 403, Forbidden: not yours
+GET /secret HTTP/1.1 | cookie: who=root
+    -> 200, secret
+POST /login?name=ada HTTP/1.1
+    -> 200, set-cookie: who=ada; Path=/; Secure; HttpOnly; SameSite=Lax, signed in: ada by cookie, roles [], tenant none, admin false, north false
+POST /logout HTTP/1.1 | cookie: who=ada
+    -> 200, set-cookie: who=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure; HttpOnly; SameSite=Lax, signed out: nobody
+GET /odd HTTP/1.1 | cookie: who=ada
+    -> 500, Internal Server Error
+-- no link of authentication
+GET /private HTTP/1.1 | x-api-key: reports-key
+    -> 401, Unauthorized
+GET /refused HTTP/1.1
+    -> 403, Forbidden
+GET /whoami HTTP/1.1 | cookie: who=ada
+    -> 200, nobody
+-- what ends the run before it serves
+no scheme: `app.useAuthentication()`: `schemes` is empty, and a request is found by a scheme
+twice: `app.useAuthentication()`: two schemes are named `apikey`
+`app.useAuthentication()`: there are several schemes and no `default`, which names the scheme of a request `choose` names none for
+a default no scheme has: `app.useAuthentication()`: a scheme is named ` keys`, and a name is a word that `default` and `choose` give
+`app.useAuthentication()`: `default` is `keys`, which no scheme is named
+out of order: `app.useAuthentication()` was called after `app.useCrossOriginProtection()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, `useCors`, `useAuthentication`, `useCrossOriginProtection`, `useRateLimiter`, `useRequestTimeouts`, `useResponseCompression` and `useOutputCache`, in that order; the program's own links run where `start` adds them

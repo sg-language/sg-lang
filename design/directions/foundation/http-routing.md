@@ -269,7 +269,8 @@ function in an endpoint and give it to `add`.
     struct SameTenant : IEndpointFilter {
         public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, ref EndpointCall call) {
             var key = call.args<TenantKey>()
-            if key is not null && key.tenant != ctx.user?.tenant {
+            var user = read ctx.user
+            if key is not null && (user is null || !user.hasClaim("tenant", key.tenant)) {
                 return Error(HttpError.status(403))
             }
             return await call.nextAsync(ref ctx)

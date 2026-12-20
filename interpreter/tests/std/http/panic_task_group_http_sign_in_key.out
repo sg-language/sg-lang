@@ -1,0 +1,10 @@
+a panic: 500
+the next: 200
+panic: `ctx.signInAsync`: the scheme `apikey` is of a key of an API, which the client sends with every request and which keeps no login; sign in through a scheme that keeps one
+  --> http/panic_task_group_http_sign_in_key.sg:9:19
+ 9 |         try await ctx.signInAsync(User { id = "ada" })
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `httpServeTaken<HttpApp<Shop>>` started here:
+  --> <built-in>/std/http/server.sg:400:49
+ 400 |                         null => connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, at.setup.protocols, info, slot, aborted))
+     |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

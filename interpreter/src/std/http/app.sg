@@ -196,6 +196,13 @@ public open union HttpError : IFormattable {
     // A wait a token ended (part 8, proposal 14): `ctx.aborted` cancelled, as the time of the
     // request runs out, given to `Task.delay`, a channel or `token.check()`.
     Cancelled(Cancelled cause)
+    // The request needs a user it does not have (part 8, proposal 22, choice 3588): the scheme of
+    // the request asks the client for credentials, 401 with `www-authenticate` or a redirect to a
+    // page of login, as ASP.NET Core's `Results.Challenge()`; 401 with no link of authentication.
+    Challenge
+    // The user of the request may not do what it asks: the scheme of the request refuses it, 403,
+    // as ASP.NET Core's `Results.Forbid()`; 403 with no link of authentication.
+    Forbid
 
     // An answer of `status` and nothing more: `HttpError.status(404)`. A panic for a status that
     // is not one of an error, from 400 to 599.
@@ -222,6 +229,8 @@ public open union HttpError : IFormattable {
             Io(e) => f.write($"{e}")
             Header(e) => f.write($"{e}")
             Cancelled(c) => f.write($"{c}")
+            Challenge => f.write("the request needs a user it does not have")
+            Forbid => f.write("the user of the request may not do what it asks")
             Values(errors) or Form(errors) => {
                 if errors.isEmpty() {
                     f.write("values of the request that are not taken")
@@ -478,8 +487,20 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         this.addAfterRouting(new link, HttpPlaceCors)
     }
 
+    // Adds the link of authentication (part 8, proposals 11 and 22), after CORS, as ASP.NET Core's
+    // `UseAuthentication`: each request is given to its scheme, the one `options.choose` names for
+    // it or `options.default`, which sets `ctx.user` to the user its credentials name; an endpoint
+    // that gives back `HttpError.Challenge` or `HttpError.Forbid` is answered by that scheme. No
+    // scheme, two of one name, several with no `default`, and a `default` no scheme has, are errors
+    // of the start.
+    public void useAuthentication(ref this, Authentication options) {
+        this.placing("useAuthentication", HttpPlaceAuthentication, false)
+        var link = HttpAuthLink.made(options, ref this.mistakes)
+        this.addAfterRouting(new link, HttpPlaceAuthentication)
+    }
+
     // Adds the link of protection against requests from other sites (part 8, proposal 10, choices
-    // 3824 to 3826), after CORS, as Go's `CrossOriginProtection`: a request of a method that changes
+    // 3824 to 3826), after authentication, as Go's `CrossOriginProtection`: a request of a method that changes
     // something that a browser marks as from another origin, or whose `Origin` names another host,
     // is answered 403, unless its origin is trusted, by `options` or by the policy of CORS of its
     // route, or its route says `Route { crossOriginProtection = false }`. `useDefaults` adds it too.
@@ -959,6 +980,15 @@ async Result<void, IoError> httpAnswerError(ref HttpContext ctx, HttpError error
         Form(_) => {
             problem = Problem.create(422, "The request has values that are not taken.", "The form does not read as the type the endpoint asks for.")
             problem.type = HttpInvalidRequest
+            failed = false
+        }
+        // With no link of authentication, whose scheme would answer them.
+        Challenge => {
+            problem = Problem.create(401, httpReason(401))
+            failed = false
+        }
+        Forbid => {
+            problem = Problem.create(403, httpReason(403))
             failed = false
         }
         _ => {}
