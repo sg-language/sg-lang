@@ -1,0 +1,5 @@
+error: there is no `--`: a negation of a negation is written with parentheses
+  --> error_double_negation.sg:6:17
+ 6 |     int floor = --limit()
+   |                 ^^^^^^^^^
+  hint: `-(-limit())`

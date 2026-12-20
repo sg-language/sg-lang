@@ -697,7 +697,8 @@ Three things differ from C and C#:
   `1 < 2 && 2 < 3`.
 - An assignment is a statement, not an operator, and has no value: `x = y = 3` and `print(x += 2)` are errors.
   `=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=` and `>>=` stand once in a statement, after the
-  place they change.
+  place they change. So there is no `++` or `--`: `count += 1` and `count -= 1` are written, and `--count` is an
+  error whose hint is `count -= 1`; a negation of a negation is `-(-count)`, or `- -count` with a space.
 
 A range, `a..b`, is not a value either: it is written at the head of a `for` and between the brackets of an
 index. At the head of a `for` each bound takes everything tighter than a comparison, so `for i in 0..n + 1` and

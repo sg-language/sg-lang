@@ -47,7 +47,9 @@ comparison, so `flags & mask == 0` tests the masked value. In C the same line is
 is looser than `+`, as in C: `1 << n + 1` is `1 << (n + 1)`.
 
 Three things have no row. An assignment (`=`, `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`) is a
-statement, not an operator: it has no value, and stands once in a statement. A range, `a..b`, is not a value: at
+statement, not an operator: it has no value, and stands once in a statement. So there is no `++` or `--`:
+`count += 1` and `count -= 1` are written, and `--count` is an error, where C would take one away; a negation of
+a negation is written `-(-count)`, or `- -count` with a space. A range, `a..b`, is not a value: at
 the head of a `for` each bound takes everything tighter than a comparison (`for i in 0..n + 1`), and between the
 brackets of an index a bound is any expression. And a comparison gives a `bool`, which `<` does not compare, so
 comparisons do not chain.
@@ -191,3 +193,25 @@ error: expected end of line, found `=`
 
 An assignment is a statement and gives no value, so there is nothing for the first `=` to take. Each variable
 is given its value on a line of its own.
+
+### `--` in front of a value
+
+```sg error
+void main() {
+    int count = 3
+    --count
+    print(count)
+}
+```
+
+```text
+error: `--count` would be read as two signs, `-(-count)`
+  --> example.sg:3:5
+ 3 |     --count
+   |     ^^^^^^^
+  hint: there is no `--`: `count -= 1`
+```
+
+In C and C# `--count` takes one away; read as two signs it would be the value of `count` itself, and change
+nothing. Alone on a line it is told `count -= 1`. Where it is a value, `int left = --count`, the compiler asks for
+`-(-count)` and says that `count -= 1` is a statement of its own.

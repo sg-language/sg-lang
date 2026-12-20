@@ -1,0 +1,6 @@
+error: there is no `--`: a negation of a negation is written with parentheses
+  to take one away, `count -= 1` is a statement of its own
+  --> error_decrement_prefix_value.sg:3:16
+ 3 |     int left = --count
+   |                ^^^^^^^
+  hint: `-(-count)`
