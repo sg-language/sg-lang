@@ -62,11 +62,11 @@ fn note_now(line: &str) {
 const SLOW_SECONDS: u64 = 60;
 
 /// Whether `path` is one of the programs that take the longest to build and run, in the folders of
-/// the tests of `std`: those of the server lane (`http`, `tls`, `app`), built from about ten
+/// the tests of `std`: those of the server lane (`http`, `tls`), built from about ten
 /// megabytes of C each (`LARGE_C`), many of them over a minute with the sanitizers on CI, and those
 /// of cryptography (`crypto`), whose vectors take the interpreter up to two minutes on Windows.
 fn takes_long(path: &Path) -> bool {
-    in_library(path) && path.parent().and_then(Path::file_name).is_some_and(|folder| ["app", "crypto", "http", "tls"].iter().any(|long| folder == *long))
+    in_library(path) && path.parent().and_then(Path::file_name).is_some_and(|folder| ["crypto", "http", "tls"].iter().any(|long| folder == *long))
 }
 
 /// The programs that take the longest each, two to four minutes on Linux on CI, built or

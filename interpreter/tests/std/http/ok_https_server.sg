@@ -1,13 +1,10 @@
-// `HttpServer` over HTTPS (choices 3501 and 3502): a listener of TLS beside one of HTTP, both
-// compressing answers, reached by `HttpClient` and by the client of `std.tls` over a connection of
-// the loopback. The certificates and keys are those `tests/std/tls/server.sh` made, given on the
+// `HttpServer` over HTTPS (choice 3501): a listener of TLS beside one of HTTP, reached by
+// `HttpClient` and by the client of `std.tls` over a connection of the loopback. The certificates and keys are those `tests/std/tls/server.sh` made, given on the
 // input.
 //
 // The application sees what TLS agreed on (`ctx.connection.tls()`: the version, `h2` chosen when
 // the listener names no protocol and `HttpClient` offers both, the name asked for) and `null` over HTTP,
-// and `ctx.request.scheme()` `https` over TLS, HTTP/2 too; over HTTPS an
-// answer is compressed only once the application allows it, over HTTP as the options say; a
-// client that offers `h2` alone is given HTTP/2, which a listener of TLS speaks by default; a
+// and `ctx.request.scheme()` `https` over TLS, HTTP/2 too; a client that offers `h2` alone is given HTTP/2, which a listener of TLS speaks by default; a
 // client of plain HTTP on the port of HTTPS hears an alert, and the server goes on; options with
 // no certificate are refused at `listen`. Behind a balancer, the PROXY header comes before TLS.
 
@@ -21,9 +18,6 @@ struct Shop : IHttpApplication {
                 text = $"{remote}".toString()
             }
             return await ctx.response.respondAsync(200, "text/plain", text.asBytes())
-        }
-        if path == "/allowed" {
-            ctx.response.allowCompression()
         }
         string said = $"{ctx.request.scheme()} over HTTP".toString()
         match read ctx.connection.tls() {
@@ -176,10 +170,8 @@ async Result<void, IoError> talk(int secure, int plain, int behind, string root)
         }
         Error(e) => print($"HttpClient over HTTPS: {e}")
     }
-    print($"by name, not allowed: {try await ask(secure, true, "server.example.com", "/", root)}")
-    print($"by name, allowed: {try await ask(secure, true, "server.example.com", "/allowed", root)}")
+    print($"by name: {try await ask(secure, true, "server.example.com", "/", root)}")
     print($"over HTTP: {try await ask(plain, false, "server.example.com", "/", root)}")
-    print($"over HTTP, allowed: {try await ask(plain, false, "server.example.com", "/allowed", root)}")
     print($"h2 alone: {try await h2Alone(secure, root)}")
     print($"HTTP to the port of HTTPS: {try await plainToSecure(secure)}")
     print($"after it: {try await ask(secure, true, "server.example.com", "/", root)}")
@@ -210,7 +202,7 @@ async Result<void, IoError> main() {
         Ok(made) => made
         Error(e) => panic($"{e}")
     }
-    var server = HttpServer(Shop {}, HttpServerOptions { stopOnSignals = false, compressAnswers = true })
+    var server = HttpServer(Shop {}, HttpServerOptions { stopOnSignals = false })
     match server.listen("127.0.0.1:0", ListenOptions { tls = TlsServerOptions {} }) {
         Ok() => print("no certificate: taken")
         Error(e) => print($"no certificate: {e}")

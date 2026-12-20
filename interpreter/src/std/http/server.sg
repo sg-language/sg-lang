@@ -53,14 +53,6 @@ public struct HttpServerOptions : ICopyable {
     // what the system allows is held to it. Windows has no such limit on sockets, and keeps the
     // number given.
     public long? maxConnections = null
-    // Whether an answer is compressed for a client whose `accept-encoding` takes gzip or deflate
-    // (choice 3491): an answer of text, of 1 KB or more when its length is known, at level 1, as it
-    // is written; not one whose `content-encoding` or `content-range` the application set, nor
-    // 204, 304 or the answer to `HEAD`. Off, as in ASP.NET Core and nginx: over HTTPS, an answer
-    // that holds a secret beside text the client sent tells the secret by its size (BREACH). Over
-    // HTTPS an answer is compressed only once `ctx.response.allowCompression()` allows it
-    // (choice 3502).
-    public bool compressAnswers = false
 }
 
 public struct ListenOptions {
@@ -425,7 +417,7 @@ async void httpTakeUnixUntil<A>(shared HttpServerCore<A> core, HttpUnixListening
                     continue
                 }
                 var slot = HttpSlot { core = share core }
-                var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.setup.name.clone(), remoteAt = null, localAt = null, secured = null, unix = true }
+                var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.setup.name.clone(), remoteAt = null, localAt = null, secured = null }
                 var aborted = CancellationSource.linked(core.cut.token())
                 System.unixHangUpCancels(stream, aborted)
                 if !at.setup.plain() {
@@ -566,14 +558,13 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
     var kept = aborted.token()
     bool secured = info.secured is not null
     var cell = new shared checked HttpCell {
-        stream = stream, writing = writing, inApp = false, abortion = aborted, aborted = kept, cut = core.cut.token(), byServer = false, offered = HttpPacking.Plain, allowable = HttpPacking.Plain,
-        packing = null, packingOwed = -1, pipe = pipe
+        stream = stream, writing = writing, inApp = false, abortion = aborted, aborted = kept, cut = core.cut.token(), byServer = false, pipe = pipe
     }
     var ctx = HttpContext {
         request = HttpServerRequest { reading = reading, cell = share cell, major = overHttp2 ? 2 : 1, secured = secured, pathStart = 0, pathEnd = 0, queryStart = 0, queryEnd = 0, decoded = null, formBytes = List<byte>(), formMarks = List<nint>(), formRead = false },
         response = HttpServerResponse { cell = share cell, headers = HttpHeaders(), trailers = HttpHeaders(), filters = List<IAnswerFilter*>() },
         connection = info, server = HttpServerCounters { counts = share core.counts }, aborted = given, stopping = core.stopping.token(),
-        traceId = TraceId { high = 0, low = 0 }, endpoint = null, links = Links {}
+        traceId = TraceId { high = 0, low = 0 }
     }
     nint served = 0
     while true {
@@ -599,27 +590,8 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
             ctx.response.trailers = HttpHeaders()
         }
         ctx.response.redirected = 0
-        var offered = HttpPacking.Plain
-        if core.options.compressAnswers {
-            offered = httpOffered(ctx.request)
-        }
-        HttpConditions? conditions = null
-        if ctx.request.reading.conditional {
-            var method = ctx.request.method()
-            if method is Get || method is Head {
-                conditions = HttpConditions.of(ctx.request)
-            }
-        }
         ref ctx.request.cell as c {
             c.inApp = true
-            // Over HTTPS, once the application allows it (choice 3502).
-            c.offered = secured ? HttpPacking.Plain : offered
-            c.allowable = offered
-            c.packing = null
-            c.packingOwed = -1
-            c.packTypes = null
-            c.conditions = conditions
-            c.bare = false
         }
         var done = await core.app.handleAsync(ref ctx)
         // An application that returned with no answer begun: its redirect, or the headers and the
@@ -639,10 +611,6 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         if !ctx.items.isEmpty() {
             ctx.items.clear()
         }
-        ctx.endpoint = null
-        ctx.apiVersion = null
-        ctx.user = null
-        ctx.authScheme = -1
         if gone.isCancelled() {
             httpCountAborted(share core, ref ctx)
         }
@@ -703,152 +671,8 @@ struct HttpCell : IDisposable {
     CancellationToken aborted
     CancellationToken cut
     bool byServer
-    // What the request's `accept-encoding` takes when the server compresses answers, `Plain` when
-    // it does not (choice 3491); the compression of an answer begun in parts, and the bytes its
-    // length leaves, -1 for none.
-    HttpPacking offered
-    // What `offered` becomes when the application allows compression over HTTPS.
-    HttpPacking allowable
-    Compression? packing
-    long packingOwed
-    // The types of what is compressed, in place of the types of text, as `app.useResponseCompression`
-    // names them (part 8, proposal 18); `null` for the types of text.
-    shared HttpPackTypes? packTypes = null
     // The stream of HTTP/2 the request came on, for `ctx.abort()` to reset; `null` over HTTP/1.
     Http2Pipe? pipe
-    // What the conditions of a request of `GET` or `HEAD` say (part 8, proposal 17, choice 3831),
-    // which its answer is held to as it begins; `null` for a request of none.
-    HttpConditions? conditions = null
-    // The answer was turned to 304 or 412 as it began: what the application writes of its body is
-    // dropped, and its end ends nothing.
-    bool bare = false
-
-    // How an answer of `status`, `contentType` and `headers` goes out: as `offered` says when it is
-    // one compression makes smaller, `Plain` when it is not one a client's `accept-encoding`
-    // changes. `length` is that of the body, `null` for one in parts of no known length.
-    HttpPacking packingOf(read this, int status, read string contentType, read HttpHeaders headers, long? length) {
-        if this.offered == HttpPacking.Plain || this.writing.isHead || status == 204 || status == 304 {
-            return HttpPacking.Plain
-        }
-        if length is not null && length < HttpPackedLeast {
-            return HttpPacking.Plain
-        }
-        if headers.has("content-encoding") || headers.has("content-range") {
-            return HttpPacking.Plain
-        }
-        var types = read this.packTypes
-        if contentType.length() > 0 {
-            if !httpPackable(contentType, types) {
-                return HttpPacking.Plain
-            }
-        } else if !httpPackable(headers.get("content-type") ?? "", types) {
-            return HttpPacking.Plain
-        }
-        return this.offered
-    }
-
-    // What the conditions of the request say of an answer of `status` and `headers` as it begins
-    // (part 8, proposal 17, choice 3831): 304 or 412 for an answer of 200 to a `GET` or a `HEAD`
-    // that has a tag or a date they hold it to, as nginx holds every answer; 0 to answer as asked.
-    // A request of no condition costs a look at `conditions`.
-    int conditionOf(read this, int status, read HttpHeaders headers) {
-        var conditions = read this.conditions
-        if conditions is null || status != 200 {
-            return 0
-        }
-        var etag = headers.get("etag") ?? ""
-        long? seconds = null
-        var modified = headers.get("last-modified")
-        if modified is not null {
-            if DateTime.parseHttpDate(modified) is Ok(when) {
-                seconds = when.unixSeconds()
-            }
-        }
-        if etag.isEmpty() && seconds is null {
-            return 0
-        }
-        return conditions.status(etag, seconds, true)
-    }
-
-    // Answers `status`, 304 or 412, with no body, in place of the answer of 200 of `contentType`,
-    // `headers` and `length` the application gave (choice 3831): the headers it set go with it, a tag
-    // made weak and `vary` as they would have been on the answer compressed, and what it writes of
-    // its body after is dropped.
-    async Result<void, IoError> answerBareAsync(ref this, int status, read string contentType, read HttpHeaders headers, long? length) {
-        var packing = this.packingOf(200, contentType, headers, length)
-        try httpAnswerHeadersInto(headers, ref this.writing, packing, true)
-        var done = await this.writing.respondAsync(ref this.stream, status, "", List<byte>(), CancellationToken.None)
-        this.bare = true
-        this.after(done)
-        return done
-    }
-
-    // Compresses `part` of an answer begun in parts and sends what the compression gives; the
-    // checks of a length as `writeAsync` makes them on bytes sent as they are.
-    async Result<void, IoError> packAsync(ref this, read byte[] part) {
-        if !this.writing.answer.begun() {
-            panic("`writeAsync` sends a part of an answer `beginAsync` began")
-        }
-        if this.packingOwed >= 0 {
-            if part.length() > this.packingOwed {
-                panic($"a part of {part.length()} bytes where the answer's length leaves {this.packingOwed}")
-            }
-            this.packingOwed -= part.length()
-        }
-        var packed = List<byte>()
-        var packing = ref this.packing
-        if packing is not null {
-            packing.write(part)
-            packed = packing.take()
-        }
-        if packed.length() == 0 {
-            return Ok()
-        }
-        return await this.writing.writeAsync(ref this.stream, packed, CancellationToken.None)
-    }
-
-    // Sends all that was compressed so far, ended at a whole byte, so that the client opens every
-    // byte written: zlib's sync flush.
-    async Result<void, IoError> packFlushAsync(ref this) {
-        var packed = List<byte>()
-        var packing = ref this.packing
-        if packing is not null && this.writing.answer.begun() {
-            packing.flush()
-            packed = packing.take()
-        }
-        if packed.length() > 0 {
-            try await this.writing.writeAsync(ref this.stream, packed, CancellationToken.None)
-        }
-        return await this.writing.sendOutAsync(ref this.stream, CancellationToken.None)
-    }
-
-    // Ends a compressed answer begun in parts: what the compression keeps, and the end of its
-    // stream, then the end of the answer. One begun with a length not all written is cut as one sent
-    // as it is would be: its last chunk is not sent, the connection closes, `InvalidInput`.
-    async Result<void, IoError> packEndAsync(ref this) {
-        if !this.writing.answer.begun() {
-            panic("`endAsync` ends an answer `beginAsync` began")
-        }
-        if this.packingOwed > 0 {
-            this.packing = null
-            this.writing.keep = false
-            try await this.writing.sendOutAsync(ref this.stream, CancellationToken.None)
-            this.writing.answer = HttpAnswerState.Answered
-            this.writing.open = false
-            return Error(IoError.InvalidInput)
-        }
-        var packed = List<byte>()
-        var packing = ref this.packing
-        if packing is not null {
-            packing.finish()
-            packed = packing.take()
-        }
-        this.packing = null
-        if packed.length() > 0 {
-            try await this.writing.writeAsync(ref this.stream, packed, CancellationToken.None)
-        }
-        return await this.writing.endAsync(ref this.stream, CancellationToken.None)
-    }
 
     // Whether the request is not to be answered: its client went, or the connection was closed.
     // A request the stop's time ran out for may still be answered in the second it is given
@@ -888,20 +712,12 @@ struct HttpCell : IDisposable {
         }
     }
 
-    // Sends a part of an answer begun in parts, compressed when the server compresses it.
+    // Sends a part of an answer begun in parts.
     async Result<void, IoError> sendPartAsync(ref this, read byte[] part) {
         if this.gone() {
             return Error(IoError.Cancelled(Cancelled {}))
         }
-        if this.bare {
-            return Ok()
-        }
-        Result<void, IoError> done = Ok()
-        if this.packing is not null {
-            done = await this.packAsync(part)
-        } else {
-            done = await this.writing.writeAsync(ref this.stream, part, CancellationToken.None)
-        }
+        var done = await this.writing.writeAsync(ref this.stream, part, CancellationToken.None)
         this.after(done)
         return done
     }
@@ -911,7 +727,7 @@ struct HttpCell : IDisposable {
         if this.gone() {
             return Error(IoError.Cancelled(Cancelled {}))
         }
-        var done = await this.packFlushAsync()
+        var done = await this.writing.sendOutAsync(ref this.stream, CancellationToken.None)
         this.after(done)
         return done
     }
@@ -958,9 +774,6 @@ struct HttpCell : IDisposable {
             return await this.writing.respondAsync(ref this.stream, 200, "", empty, CancellationToken.None) is Ok && this.writing.open
         }
         if this.writing.answer.begun() {
-            if this.packing is not null {
-                return await this.packEndAsync() is Ok && this.writing.open
-            }
             return await this.writing.endAsync(ref this.stream, CancellationToken.None) is Ok && this.writing.open
         }
         return this.writing.open
@@ -982,103 +795,6 @@ struct HttpCell : IDisposable {
 
 // ---- what the application is given
 
-// What a route says of itself (proposal 13, choice 3768), for the links that run before its
-// endpoint, as `JsonOptions` says how JSON is read: given after the endpoint,
-// `app.routes.post("/files", upload, Route { maxBodyBytes = 1000000000 })`, and to a group for each of
-// its routes, a route's own over its group's and a group's own over that of the group it is in.
-// The links read it in `ctx.endpoint` once the route is found. One that does not read is an error
-// of the start: the route, or the group and its routes, is not added.
-public struct Route {
-    // The name of the endpoint (choice 3771) in place of its method and template (choices 3774 and
-    // 3783), `Endpoint.name`. The routes of one name have one template, of any method (choice
-    // 3782): a name given to two templates, an empty one, and one given to a group, are errors of
-    // the start. A function given to several templates links to those given no name here (choice
-    // 3776).
-    public string? name = null
-    // The most bytes of a request's body (choice 3770), in place of the server's `maxBodyBytes`, as
-    // an endpoint that takes uploads wants; `null` for the server's. It is set when the route is
-    // found, before the links after the finding run: one of them may set another with
-    // `ctx.request.setMaxBodyBytes`, `null` for none. It is not negative.
-    public long? maxBodyBytes = null
-    // The versions of the API the route serves (proposal 21, choice 3787), as `Asp.Versioning`'s
-    // `HasApiVersion` on a group and `MapToApiVersion` on an endpoint: `List<string> { "1.0", "2.0"
-    // }`, each as `ApiVersion.parse` reads it; `null` for a route of no versions, which a request
-    // finds whatever version it asks for. A route's are among its group's. A request of a route of
-    // versions asks for one of them, in the segment `{version}` of its template (`/api/v2/tenants`,
-    // choice 3788) or as `app.routes.versioning` says. Routes of one template and method that serve
-    // versions apart are two routes; a version that is not one, one given twice, none, and a version
-    // not among the group's are errors of the start.
-    public List<string>? versions = null
-    // The networks whose clients the route takes (part 8, proposal 4, choice 3801), each an address
-    // or a network as `IpNetwork.parse` reads it, in place of the server's: a client of none of them
-    // is answered 403 by `app.useNetworkFiltering()`, which a route that names networks needs.
-    // `null` for its group's, or the server's; an empty list restricts nothing.
-    public List<string>? allowNetworks = null
-    // The networks whose clients the route refuses, 403, as `allowNetworks`: a client of one of them
-    // is refused even when `allowNetworks` takes it.
-    public List<string>? denyNetworks = null
-    // The name of the policy of CORS of the route (part 8, proposal 9), one of those
-    // `app.useCors(...)` is given; `null` for its group's, or the default policy of the link.
-    public string? cors = null
-    // `false` for a route the link of protection against other sites lets through (part 8,
-    // proposal 10, choice 3826): one that takes requests that change something from pages of other
-    // sites, as a provider of payments sends its client back; `null` for its group's, protected.
-    public bool? crossOriginProtection = null
-    // The name of the policy of limits on rate of the route (part 8, proposal 13), one of those
-    // `app.useRateLimiter(...)` is given, which counts its requests after the global one; `null`
-    // for its group's, or none.
-    public string? rateLimit = null
-    // `false` for a route no policy of limits on rate counts, the global one too (choice 3828), as
-    // ASP.NET Core's `DisableRateLimiting`: a probe of health under a global limit; `null` for its
-    // group's, counted. A route does not both name a policy and say it.
-    public bool? rateLimiting = null
-    // The time of a request of the route (part 8, proposal 14), as ASP.NET Core's
-    // `WithRequestTimeout`, kept by `app.useRequestTimeouts(...)`, which a route that says one
-    // needs: when it runs out, `ctx.aborted` is cancelled. `Duration.fromSeconds(0)` for none, over
-    // the default of the link; `null` for its group's, or the default.
-    public Duration? timeout = null
-    // `true` for a route whose requests may send their bodies compressed (part 8, proposal 15,
-    // choice 3829), as ASP.NET Core's `UseRequestDecompression` takes them: a body of
-    // `content-encoding: gzip` or `deflate` is given opened by every read of it, and what it opens
-    // to is held to the limit of the body, as what comes is. A body of another coding, or of
-    // several, is given as it came; the headers stay as the client wrote them. `null` for its
-    // group's, as it came.
-    public bool? compressedBodies = null
-    // `true` for a route whose answers are compressed over HTTPS too (part 8, proposal 18, choice
-    // 3105) by `app.useResponseCompression()`, which a route that says either needs: one whose
-    // answers hold no secret beside text a client sent, which BREACH could tell by their size;
-    // `false` for one whose answers are never compressed. `null` for its group's, compressed over
-    // HTTP alone.
-    public bool? compress = null
-    // The name of the policy of the cache of answers of the route (part 8, proposal 16), one of
-    // those `app.useOutputCache(...)` is given, as ASP.NET Core's `CacheOutput("name")`: an answer
-    // of 200 to a `GET` or a `HEAD` is kept for the next request of the same key. `null` for its
-    // group's, or none.
-    public string? cache = null
-}
-
-// The endpoint the routes found for a request (proposal 13, choice 3769), in `ctx.endpoint` from
-// the finding on, as ASP.NET Core's `HttpContext.GetEndpoint()` gives it: what the links after the
-// finding and the filters read, authorization its policy, the log of requests its name. `null`
-// before the finding and for a request no route takes, those answered 405, 308, 204 to `OPTIONS`
-// and the fallback among them.
-public struct Endpoint {
-    // The name of the endpoint (proposal 20, choices 3774 and 3783), for the log of requests and
-    // the links that read `ctx.endpoint`: the one `Route` gives, else the method and the template of
-    // the route, `GET /orders/{id}`, as ASP.NET Core names none of itself. The routes of a name
-    // `Route` gives have one template, of any method (choice 3782).
-    public string name
-    // The method of the route, in capitals, `GET`: that of `GET` for a request of `HEAD` it answers.
-    public string method
-    // The template of the route, the prefixes of its groups before its own: `/api/tenants/{id}`.
-    public string template
-    // What the route says of itself, its groups' under its own.
-    public Route route
-    // The networks of `route`, read: `null` where it names none.
-    List<IpNetwork>? allowed = null
-    List<IpNetwork>? denied = null
-}
-
 // A request and its answer, with the connection and two tokens (choice 3423): the parts are
 // fields, so that a program reads the request and writes the answer at once.
 public struct HttpContext {
@@ -1097,63 +813,12 @@ public struct HttpContext {
     // The trace of the request, W3C's: the client's `traceparent` when it reads, else a new one
     // (choices 3643 and 3650).
     public TraceId traceId
-    // The endpoint the routes of `HttpApp` found for the request, what its route says of itself
-    // (choice 3769): `null` before they look, and for a request no route takes.
-    public shared Endpoint? endpoint
-    // The version of the API the request asked for, when the route found serves versions (proposal
-    // 21): as the segment `{version}`, the query or a header said it, or `ApiVersioning.assumed` for
-    // a request of none. `null` before the routes look, and for a route of no versions.
-    public ApiVersion? apiVersion = null
-    // The links to the routes of `HttpApp` (proposal 14, choice 3776): `ctx.links.path(getOrder,
-    // OrderKey { id = 7 })` is the path of the route of `getOrder` with those values,
-    // `/orders/7`. It has none when the application is not one of `HttpApp.runAsync`.
-    public Links links
     // What the parts of a program that serve one request hand to each other, each under a key
     // (choices 3718 and 3725), as ASP.NET Core's `HttpContext.Items`: a link of the chain keeps a
     // value, `ctx.items.set("tenant", tenant)`, and what runs after it reads it by the key and its
     // type, `ctx.items.get<Tenant>("tenant")`. Empty when a request comes; what is left when the
     // request has been served is let go then, in the order it was kept.
     public Items items
-    // Who sends the request (part 8, proposal 11, choice 3834), as the scheme of the link of
-    // authentication found it, or `signInAsync` set it: `null` for a request of no user, and before
-    // the link runs. A link of the program's own may set it too.
-    public User? user = null
-    // The schemes of the link of authentication, once it has run on the connection, and the place
-    // among them of the scheme of the request, -1 before the link runs.
-    shared HttpAuthTable? authTable = null
-    nint authScheme = -1
-
-    // Signs `user` in through the scheme of the request (part 8, proposal 22, choice 3588), as
-    // ASP.NET Core's `SignInAsync`: the scheme keeps it for the requests of the client after this
-    // one, as a cookie of a login does, and it is the request's user from here on. A panic before
-    // the link of authentication has run, and through a scheme that keeps no login.
-    public async Result<void, HttpError> signInAsync(ref this, User user) {
-        var table = this.authed("signInAsync")
-        try await table.schemes[this.authScheme].signInAsync(ref this, user)
-        user.scheme = table.names[this.authScheme].clone()
-        this.user = user
-        return Ok()
-    }
-
-    // Signs the user of the client out through the scheme of the request, as ASP.NET Core's
-    // `SignOutAsync`: the scheme lets go of what keeps it, and the request is of no user from here
-    // on. A panic as `signInAsync` says.
-    public async Result<void, HttpError> signOutAsync(ref this) {
-        var table = this.authed("signOutAsync")
-        try await table.schemes[this.authScheme].signOutAsync(ref this)
-        this.user = null
-        return Ok()
-    }
-
-    // The schemes of the link of authentication, for the method `method`; a panic before the link
-    // has run.
-    shared HttpAuthTable authed(read this, read string method) {
-        var table = read this.authTable
-        if table is null || this.authScheme < 0 {
-            panic($"`ctx.{method}` goes through the scheme of the request, and no link of authentication has run: `app.useAuthentication(...)` adds it")
-        }
-        return share table
-    }
 
     // Cuts the connection on purpose, for a client that sends what the program will not read on
     // (choice 3595): `aborted` is cancelled, nothing more is read or sent, and the request is not
@@ -1211,31 +876,6 @@ public struct HttpServerRequest {
     List<byte> formBytes
     List<nint> formMarks
     bool formRead
-    // What routing found (choice 3726): the index of the route, or `HttpNotRouted` and the others
-    // below; the names of the route's values, each followed by `/`, and where each value lies in the
-    // block, two marks for each.
-    nint routed = HttpNotRouted
-    List<byte> routeBytes = List<byte>()
-    List<nint> routeMarks = List<nint>()
-    // The routes of files found for the request whose folders have no file of its path (part 8,
-    // proposal 7), which routing then does not see; what the path of the route it found is, a file,
-    // a folder or the fallback, and the path of the file in the folder.
-    List<nint> routeUnseen = List<nint>()
-    int fileKind = 0
-    string filePath = ""
-    // What the links in front set (part 8): the scheme a proxy named, 1 for `http` and 2 for
-    // `https`, 0 for the connection's; the part of the path taken off in front, decoded, and where
-    // the path began in the block before it was. The host a proxy named is the reading's.
-    int forwardedScheme = 0
-    string? based = null
-    nint baseStart = 0
-    // Whether the policy of CORS of the request's route takes its origin (part 8, proposal 9), which
-    // the protection against other sites takes too (choice 3824).
-    bool corsTaken = false
-    // The coding of a body sent compressed that the request's route takes (part 8, proposal 15),
-    // `Plain` for a body given as it came; what opens it, once it is first read.
-    HttpPacking coding = HttpPacking.Plain
-    HttpOpening? opening = null
 
     // The method: `Get`, `Post`, or `Other` with the token as written (choice 3408).
     public HttpMethod method(read this) {
@@ -1286,27 +926,6 @@ public struct HttpServerRequest {
         return null
     }
 
-    // The value of the route's `{name}` (choice 3726): the segment of the path it took, its escapes
-    // decoded (`%2F` a `/`), or for `{*name}` the rest of the path; as written when what it decodes
-    // to is not UTF-8. A name is found whatever the case of its letters of ASCII, as ASP.NET Core
-    // finds it; `null` when no route took the request or its route has no value of that name.
-    public string? routeValue(read this, read string name) {
-        nint at = 0
-        nint pair = 0
-        while at < this.routeBytes.length() {
-            var end = at
-            while this.routeBytes[end] != '/' {
-                end += 1
-            }
-            if httpSameName(this.routeBytes[at..end], name.asBytes()) {
-                return httpDecoded(this.reading.block[this.routeMarks[pair]..this.routeMarks[pair + 1]], false)
-            }
-            at = end + 1
-            pair += 2
-        }
-        return null
-    }
-
     // Every value of the query whose name is `name`, decoded, in the order written (choice 3713):
     // `a`, then `b c`, of `?tag=a&page=2&tag=b%20c`.
     public yield string queryAll(read this, read string name) {
@@ -1326,78 +945,13 @@ public struct HttpServerRequest {
     // The host the request is for, with its port when it has one, as written (`shop.example:8080`):
     // that of the target when it is a whole URL, of `:authority` over HTTP/2, else of `Host`; empty
     // for HTTP/1.0 without one. Checked as the head is read, so it is ASCII (choice 3648).
-    // A proxy's, once the link of forwarded headers has taken it from one the program names.
     public read string host(read this) from this {
         return httpText(this.reading.host())
     }
 
-    // `https` over TLS, else `http`; a proxy's, once the link of forwarded headers has taken it from
-    // one the program names.
+    // `https` over TLS, else `http`.
     public read string scheme(read this) {
-        if this.forwardedScheme != 0 {
-            return this.forwardedScheme == 2 ? "https" : "http"
-        }
         return this.secured ? "https" : "http"
-    }
-
-    // The part of the path the links in front took off it (part 8): a proxy's prefix
-    // (`X-Forwarded-Prefix`), then what `app.usePathBase("/shop")` took, as the request wrote it,
-    // decoded; empty when none was. `path()` is the rest, and the links of `ctx.links` start with it,
-    // as ASP.NET Core's `PathBase`.
-    public read string pathBase(read this) from this {
-        var based = read this.based
-        if based is not null {
-            return based
-        }
-        return ""
-    }
-
-    // Takes `base`, segments of a path (`/shop`), off the front of the path when the path starts
-    // with it and goes on with `/` or ends, whatever the case of its letters of ASCII and however
-    // its letters are escaped, as ASP.NET Core's `UsePathBase`: `/shop` and `/shop/orders`, not
-    // `/shopping`, nor `/shop%2Forders`. What it took is added to `pathBase()`, as the request wrote
-    // it, decoded. False, and nothing changed, when the path does not start with it.
-    bool takeBase(ref this, read string base) {
-        var block = read this.reading.block
-        var want = base.asBytes()
-        var at = this.pathStart
-        for c in want {
-            if at >= this.pathEnd {
-                return false
-            }
-            var got = block[at]
-            var step = 1
-            if got == '%' && at + 2 < this.pathEnd {
-                var hi = httpHexValue(block[at + 1])
-                var lo = httpHexValue(block[at + 2])
-                if hi >= 0 && lo >= 0 {
-                    got = (byte)(hi * 16 + lo)
-                    step = 3
-                    if got == '/' {
-                        return false
-                    }
-                }
-            }
-            if httpLowerByte(got) != httpLowerByte(c) {
-                return false
-            }
-            at += step
-        }
-        if at < this.pathEnd && block[at] != '/' {
-            return false
-        }
-        var taken = httpDecodePath(block[this.pathStart..at]) ?? httpText(block[this.pathStart..at]).clone()
-        var before = read this.based
-        if before is not null {
-            this.based = $"{before}{taken}".toString()
-        } else {
-            this.based = taken
-        }
-        if this.decoded is not null {
-            this.decoded = httpDecodePath(block[at..this.pathEnd])
-        }
-        this.pathStart = at
-        return true
     }
 
     // The type of the body as its `content-type` says it, parameters included; `null` with none, or
@@ -1468,32 +1022,6 @@ public struct HttpServerRequest {
 
     public read byte[] headerValue(read this, nint i) from this {
         return this.reading.headerValue(i)
-    }
-
-    // Whether a condition of the request fails for the resource as it is now, of the tag `etag` and
-    // changed at `modified` (RFC 9110, 13.2.2; part 8, proposal 17, choice 3831): what an endpoint
-    // that changes a resource asks before it changes it, and answers 412 when it does, so that a
-    // client that read the resource does not write over a change it has not seen:
-    //
-    //     var order = try shop.orders.find(key.id)
-    //     if ctx.request.preconditionFails(order.etag()) {
-    //         return Error(HttpError.status(412))
-    //     }
-    //
-    // `etag` is as the header `etag` says it, `"7"` or `W/"7"`, empty for none; `modified` `null`
-    // for no date. Of a `GET` or a `HEAD`, a condition that would be answered 304 does not fail: the
-    // server answers 304 itself once the answer has the tag or the date. A request of no condition
-    // costs a look at a flag the head was read with.
-    public bool preconditionFails(read this, read string etag, DateTime? modified = null) {
-        if !this.reading.conditional {
-            return false
-        }
-        long? seconds = null
-        if modified is not null {
-            seconds = modified.unixSeconds()
-        }
-        var method = this.method()
-        return HttpConditions.of(this).status(etag, seconds, method is Get || method is Head) == 412
     }
 
     // Whether the request comes with a body, of a length or in chunks.
@@ -1644,100 +1172,8 @@ public struct HttpServerRequest {
         }
     }
 
-    // Reads bytes of the body into `buffer`, opened when it came compressed and its route takes it.
+    // Reads bytes of the body into `buffer`.
     async Result<nint, IoError> readPartAsync(ref this, ref byte[] buffer, read CancellationToken token) {
-        if this.coding == HttpPacking.Plain {
-            return await this.readRawAsync(ref buffer, token)
-        }
-        if buffer.length() == 0 {
-            return Ok(0)
-        }
-        if this.opening is null {
-            this.opening = HttpOpening.made(this.coding, this.reading.bodyMost)
-        }
-        while true {
-            Result<nint, CompressError> given = Ok(0)
-            var packed = List<byte>()
-            var opening = ref this.opening
-            if opening is not null {
-                given = opening.opened(ref buffer)
-                if given is Ok(-1) {
-                    packed = opening.packed.replace(List<byte>())
-                }
-            }
-            match given {
-                Ok(n) => {
-                    if n >= 0 {
-                        return Ok(n)
-                    }
-                }
-                Error(cause) => return Error(await this.refuseOpenedAsync(cause, token))
-            }
-            // The block goes back before an error is given: a read the caller's token ended leaves
-            // the body as it was, to be read again.
-            var got = await this.readRawAsync(ref packed[..], token)
-            var feeding = ref this.opening
-            if feeding is not null {
-                feeding.packed = packed
-                if got is Ok(n) {
-                    feeding.fed(n)
-                }
-            }
-            if got is Error(_) {
-                return got
-            }
-        }
-    }
-
-    // Refuses a body sent compressed that does not open, 400, or that opens past the limit of the
-    // body, 413 (proposal 15), as one that breaks HTTP or comes past it is: answered when no answer
-    // has begun, the connection closed and `ctx.aborted` cancelled.
-    async IoError refuseOpenedAsync(ref this, CompressError cause, read CancellationToken token) {
-        int status = cause is TooLarge ? 413 : 400
-        ref this.cell as c {
-            if c.writing.answer == HttpAnswerState.NotBegun && c.writing.open {
-                _ = await this.reading.refuseAsync(ref c.stream, ref c.writing, status, token)
-            }
-            c.writing.open = false
-            c.cancel(true)
-        }
-        return status == 413 ? IoError.TooLong : IoError.InvalidData
-    }
-
-    // Takes a body sent compressed, for a route that says `compressedBodies` (proposal 15): one of
-    // `content-encoding: gzip` or `deflate`, alone and in one header, is given opened.
-    void takeCompressed(ref this) {
-        if !this.reading.hasBody() {
-            return
-        }
-        var coding = HttpPacking.Plain
-        nint codings = 0
-        for i in 0..this.reading.headerCount() {
-            if httpSameName(this.reading.headerName(i).asBytes(), "content-encoding".asBytes()) {
-                codings += 1
-                var value = this.reading.headerValue(i)
-                nint start = 0
-                nint end = value.length()
-                while start < end && (value[start] == ' ' || value[start] == '\t') {
-                    start += 1
-                }
-                while end > start && (value[end - 1] == ' ' || value[end - 1] == '\t') {
-                    end -= 1
-                }
-                if httpSameName(value[start..end], "gzip".asBytes()) || httpSameName(value[start..end], "x-gzip".asBytes()) {
-                    coding = HttpPacking.Gzip
-                } else if httpSameName(value[start..end], "deflate".asBytes()) {
-                    coding = HttpPacking.Deflate
-                }
-            }
-        }
-        if codings == 1 {
-            this.coding = coding
-        }
-    }
-
-    // Reads bytes of the body as they came.
-    async Result<nint, IoError> readRawAsync(ref this, ref byte[] buffer, read CancellationToken token) {
         ref this.cell as c {
             if c.gone() {
                 return Error(IoError.Cancelled(Cancelled {}))
@@ -1761,18 +1197,6 @@ public struct HttpServerRequest {
     // Where the path and the query lie, found as the head is read.
     void found(ref this) {
         this.decoded = null
-        this.reading.forwardedHost = null
-        this.forwardedScheme = 0
-        this.based = null
-        this.corsTaken = false
-        this.coding = HttpPacking.Plain
-        this.opening = null
-        this.routed = HttpNotRouted
-        this.routeBytes.clear()
-        this.routeMarks.clear()
-        this.routeUnseen.clear()
-        this.fileKind = 0
-        this.filePath = ""
         this.formRead = false
         this.formMarks.clear()
         this.formBytes.clear()
@@ -1781,7 +1205,6 @@ public struct HttpServerRequest {
         var block = read this.reading.block
         if end - start == 1 && block[start] == '*' {
             this.pathStart = start
-            this.baseStart = start
             this.pathEnd = start
             this.queryStart = end
             this.queryEnd = end
@@ -1804,7 +1227,6 @@ public struct HttpServerRequest {
             mark += 1
         }
         this.pathStart = start
-        this.baseStart = start
         this.pathEnd = mark
         this.queryStart = end
         if mark < end {
@@ -1823,105 +1245,6 @@ public struct HttpServerRequest {
         }
     }
 }
-
-// ---- bodies sent compressed
-
-// The compressed bytes of a body read at once.
-const nint HttpOpenedPiece = 16384
-
-// What opens a body sent compressed (proposal 15, choice 3829), for a route that says
-// `Route { compressedBodies = true }`: gzip, or deflate in zlib's format as RFC 9110 names it, or
-// bare as some clients send it, which its first bytes tell apart, as the client of `std` tells
-// them apart in an answer. What it opens is held to the limit of the body, as what comes is, so
-// that a body of a megabyte that opens to a gigabyte stops at the limit.
-struct HttpOpening {
-    // What opens it; `null` for deflate until its first bytes say whether it is in zlib's format,
-    // which `sniffing` waits for in `early`.
-    Decompression? opening
-    bool sniffing
-    List<byte> early
-    // The most bytes it opens to, `long.MaxValue` for no limit.
-    long most
-    // Whether a byte of it came, and whether its end came with none: a body that came empty opens
-    // to none.
-    bool came
-    bool empty
-    // The compressed bytes of one read of the body.
-    List<byte> packed
-
-    // What opens a body of `coding`, to `most` bytes at most, -1 for no limit.
-    HttpOpening made(HttpPacking coding, long most) {
-        long limit = most < 0 ? long.MaxValue : most
-        var made = HttpOpening { opening = null, sniffing = coding == HttpPacking.Deflate, early = List<byte>(), most = limit, came = false, empty = false, packed = List<byte>.repeat(0, HttpOpenedPiece) }
-        if coding == HttpPacking.Gzip {
-            made.opening = Gzip.decompression(limit)
-        }
-        return made
-    }
-
-    // What is opened into `buffer`: how many bytes, 0 at the end of the body, -1 when more of it
-    // must be read first; what did not open is the error of the decompressor, `TooLarge` past the
-    // limit.
-    Result<nint, CompressError> opened(ref this, ref byte[] buffer) {
-        if this.empty {
-            return Ok(0)
-        }
-        var opening = ref this.opening
-        if opening is null {
-            return Ok(-1)
-        }
-        var n = try opening.readSome(ref buffer)
-        if n > 0 || opening.isDone() {
-            return Ok(n)
-        }
-        return Ok(-1)
-    }
-
-    // The first `n` bytes of `packed` came, 0 at the end of the body.
-    void fed(ref this, nint n) {
-        if n > 0 {
-            this.came = true
-        } else if !this.came {
-            this.empty = true
-            return
-        }
-        if this.sniffing {
-            this.early.addAll(this.packed[..n])
-            if n > 0 && this.early.length() < 2 {
-                return
-            }
-            var early = read this.early
-            var zlib = early.length() >= 2 && (early[0] & 0x0F) == 8 && ((int)early[0] * 256 + early[1]) % 31 == 0
-            var opening = zlib ? Zlib.decompression(this.most) : Deflate.decompression(this.most)
-            opening.give(early)
-            this.opening = opening
-            this.sniffing = false
-            if n > 0 {
-                return
-            }
-        }
-        var opening = ref this.opening
-        if opening is not null {
-            if n == 0 {
-                opening.end()
-            } else {
-                opening.give(this.packed[..n])
-            }
-        }
-    }
-}
-
-// What routing found of a request, when it is no route (choices 3726 and 3728): not looked for,
-// or nothing found; a path with a segment `.` or `..`; a path with routes of other methods only;
-// `OPTIONS` to a path with routes; a path whose slash at the end, added or taken away, finds one;
-// a route of versions, none the one asked for.
-const nint HttpNotRouted = -1
-const nint HttpRoutedDots = -2
-const nint HttpRoutedMethod = -3
-const nint HttpRoutedOptions = -4
-const nint HttpRoutedSlash = -5
-// A path with a route of the method, of versions none of which the request asks for (proposal 21).
-const nint HttpRoutedVersion = -6
 
 // The body of a request as a stream: what `ctx.request.bodyReader()` gives, lent from the request,
 // so that the answer is written while it is read and `ctx.aborted` given to its reads.
@@ -1946,14 +1269,11 @@ public struct HttpServerResponse {
     // gRPC sends its status; dropped when it does not. `content-length`, `transfer-encoding` and
     // `connection` are `InvalidInput` as the answer ends.
     public HttpHeaders trailers
-    // The filters links gave the answer (choice 3660), the outer first.
+    // The filters of the answer (choice 3660), the outer first.
     List<IAnswerFilter*> filters
     // The status `redirect` or `redirectAway` asked for, which the answer of no body is sent with
     // when the application returns without one begun; 0 for none.
     int redirected
-    // The source of the request's `ctx.aborted` while the link of timeouts keeps its time (part 8,
-    // proposal 14), which an answer of events lets go of.
-    CancellationSource? timer = null
 
     // Answers with a body of known length; `contentType` empty writes no `content-type`. An answer
     // with filters is begun with the length, written in one part and ended, so that a filter may
@@ -1984,31 +1304,17 @@ public struct HttpServerResponse {
             if c.gone() {
                 return Error(IoError.Cancelled(Cancelled {}))
             }
-            var held = c.conditionOf(status, this.headers)
-            if held != 0 {
-                return await c.answerBareAsync(held, contentType, this.headers, body.length())
-            }
-            var packing = c.packingOf(status, contentType, this.headers, body.length())
-            try httpAnswerHeadersInto(this.headers, ref c.writing, packing, false)
+            try httpAnswerHeadersInto(this.headers, ref c.writing)
             if this.trailers.count() > 0 {
                 try c.writing.setTrailers(this.trailers)
             }
-            Result<void, IoError> done = Ok()
-            if packing == HttpPacking.Gzip || packing == HttpPacking.Deflate {
-                var packer = httpPacker(packing)
-                packer.write(body)
-                packer.finish()
-                done = await c.writing.respondAsync(ref c.stream, status, contentType, packer.take(), CancellationToken.None)
-            } else {
-                done = await c.writing.respondAsync(ref c.stream, status, contentType, body, CancellationToken.None)
-            }
+            var done = await c.writing.respondAsync(ref c.stream, status, contentType, body, CancellationToken.None)
             c.after(done)
             return done
         }
     }
 
     // Starts an answer whose body is sent in parts: in chunks without `length`, as they are with it.
-    // One the server compresses goes in chunks, its length held to as one sent as it is.
     public async Result<void, IoError> beginAsync(ref this, int status, read string contentType, long? length = null) {
         if this.filters.length() > 0 {
             var head = this.filtersStarting(status, contentType, length)
@@ -2035,22 +1341,8 @@ public struct HttpServerResponse {
             if c.gone() {
                 return Error(IoError.Cancelled(Cancelled {}))
             }
-            var held = c.conditionOf(status, this.headers)
-            if held != 0 {
-                return await c.answerBareAsync(held, contentType, this.headers, length)
-            }
-            var packing = c.packingOf(status, contentType, this.headers, length)
-            try httpAnswerHeadersInto(this.headers, ref c.writing, packing, false)
-            Result<void, IoError> done = Ok()
-            if packing == HttpPacking.Gzip || packing == HttpPacking.Deflate {
-                done = await c.writing.beginAsync(ref c.stream, status, contentType, null, CancellationToken.None)
-                if done is Ok {
-                    c.packing = httpPacker(packing)
-                    c.packingOwed = length ?? -1
-                }
-            } else {
-                done = await c.writing.beginAsync(ref c.stream, status, contentType, length, CancellationToken.None)
-            }
+            try httpAnswerHeadersInto(this.headers, ref c.writing)
+            var done = await c.writing.beginAsync(ref c.stream, status, contentType, length, CancellationToken.None)
             c.after(done)
             return done
         }
@@ -2085,25 +1377,16 @@ public struct HttpServerResponse {
             if c.gone() {
                 return Error(IoError.Cancelled(Cancelled {}))
             }
-            if c.bare {
-                return Ok()
-            }
             if this.trailers.count() > 0 {
                 try c.writing.setTrailers(this.trailers)
             }
-            Result<void, IoError> done = Ok()
-            if c.packing is not null {
-                done = await c.packEndAsync()
-            } else {
-                done = await c.writing.endAsync(ref c.stream, CancellationToken.None)
-            }
+            var done = await c.writing.endAsync(ref c.stream, CancellationToken.None)
             c.after(done)
             return done
         }
     }
 
-    // Sends what is written of the answer now; of one the server compresses, all it compressed,
-    // so that the client opens every byte written so far.
+    // Sends what is written of the answer now.
     public async Result<void, IoError> flushAsync(ref this) {
         if this.filters.length() > 0 {
             var sink = HttpAnswerSink { filters = this.filters.replace(List<IAnswerFilter*>()), depth = 0, cell = share this.cell }
@@ -2136,46 +1419,14 @@ public struct HttpServerResponse {
         return begun
     }
 
-    // The link of compression (part 8, proposal 18): the answer is compressed as `offered` says,
-    // `held` back until the endpoint allows it, as over HTTPS (choice 3105), and of the types
-    // `types` names, `null` for those of text. Before the answer begins.
-    void offerCompression(ref this, HttpPacking offered, bool held, shared HttpPackTypes? types) {
-        ref this.cell as c {
-            if c.writing.answer == HttpAnswerState.NotBegun {
-                c.allowable = offered
-                c.offered = held ? HttpPacking.Plain : offered
-                c.packTypes = types
-            }
-        }
-    }
-
-    // Allows this answer to be compressed over HTTPS (choice 3502), before it begins: one that
-    // holds no secret beside text the client sent, which BREACH could tell by its size. Over HTTP,
-    // and when `HttpServerOptions.compressAnswers` is off, it changes nothing.
-    public void allowCompression(ref this) {
-        ref this.cell as c {
-            if c.writing.answer == HttpAnswerState.NotBegun {
-                c.offered = c.allowable
-            }
-        }
-    }
-
     // The writer of a stream of events (part 7, proposal 17; choices 3747 to 3749), lent from the
-    // answer, which begins with its first event and is never compressed. A panic once the answer
-    // has begun: the stream is the whole answer.
+    // answer, which begins with its first event. A panic once the answer has begun: the stream is
+    // the whole answer.
     public HttpEvents events(ref this) from this {
         ref this.cell as c {
             if c.writing.answer != HttpAnswerState.NotBegun {
                 panic("`events()` on an answer that has begun: a stream of events is the whole answer")
             }
-            c.offered = HttpPacking.Plain
-            c.allowable = HttpPacking.Plain
-        }
-        // A stream of events lasts as long as its client stays: the time of its request is let go
-        // of (part 8, proposal 14).
-        var timer = read this.timer
-        if timer is not null {
-            timer.cancelAfter(HttpFarOff)
         }
         _ = this.headers.set("cache-control", "no-cache,no-store")
         return HttpEvents { response = ref this }
@@ -2252,25 +1503,6 @@ public struct HttpServerResponse {
         if this.hasStarted() {
             panic($"HttpServerResponse.{call}: the answer has begun; a redirect is said before `respondAsync` or `beginAsync`, and in their place")
         }
-    }
-
-    // The status of the answer begun, as its filters left it, or of the redirect asked for when none
-    // has; 0 for neither (choice 3754).
-    int answeredWith(read this) {
-        var status = 0
-        ref this.cell as c {
-            status = c.writing.answer != HttpAnswerState.NotBegun ? c.writing.status : 0
-        }
-        return status != 0 ? status : this.redirected
-    }
-
-    // The bytes of the body of the answer written so far, after its filters (part 8, proposal 20).
-    long bodyBytes(read this) {
-        long bytes = 0
-        ref this.cell as c {
-            bytes = c.writing.bodyBytes
-        }
-        return bytes
     }
 
     // Whether the answer has begun, so that its status and headers are set.
@@ -2397,12 +1629,11 @@ public interface IAnswerSink {
     async Result<void, IoError> writeAsync(ref this, read byte[] part)
 }
 
-// A filter of an answer (part 6, proposal 18, choices 3660 to 3662), given by a link to the rest of
-// the pipeline with `next.runWithAsync`: what ASP.NET Core does with `OnStarting` and with a body it
-// wraps. It sees the head as the answer begins and each part of the body as it is written, and writes
+// A filter of an answer (part 6, proposal 18, choices 3660 to 3662): what ASP.NET Core does with
+// `OnStarting` and with a body it wraps. It sees the head as the answer begins and each part of the body as it is written, and writes
 // what it makes of them to `to`. Of filters given inside each other, the inner one sees the answer
-// first. One value for one request, owned by the answer while the link's `next` runs; what it keeps
-// between parts are its fields. An error it gives back cuts the answer. An answer of 204 or 304 is
+// first. One value for one request, owned by the answer; what it keeps between parts are its
+// fields. An error it gives back cuts the answer. An answer of 204 or 304 is
 // seen by `starting` and ended by `endAsync`, and what the filter writes of it is dropped, as the
 // body of an answer to `HEAD` is.
 //
@@ -2423,8 +1654,6 @@ public interface IAnswerSink {
 //             return Ok()
 //         }
 //     }
-//
-//     return await next.runWithAsync(ref ctx, new Counted { bytes = 0 })
 public interface IAnswerFilter {
     // The head, before it goes.
     void starting(ref this, ref AnswerHead head)
@@ -2499,12 +1728,6 @@ public struct HttpConnectionInfo {
     SocketAddress? remoteAt
     SocketAddress? localAt
     TlsInfo? secured
-    // The client a proxy named, once the link of forwarded headers has taken it (part 8), for one
-    // request; `null` for none.
-    SocketAddress? forwarded = null
-    // The connection came to a listener of a unix socket, whose peer the link of forwarded headers
-    // takes for a proxy without its being named (choice 3811).
-    bool unix = false
 
     // The number of the connection, from 1, in the order the server took them.
     public long id(read this) {
@@ -2516,23 +1739,9 @@ public struct HttpConnectionInfo {
         return this.name
     }
 
-    // The address of the client, for TCP; `null` otherwise. The client a proxy named, once the link
-    // of forwarded headers has taken it from one the program names, its port 0 when the proxy
-    // named none, as ASP.NET Core's `RemoteIpAddress`.
+    // The address of the client, for TCP; `null` otherwise.
     public SocketAddress? remote(read this) {
-        if this.forwarded is not null {
-            return this.forwarded
-        }
         return this.remoteAt
-    }
-
-    // The address of the proxy the connection came from, once the link of forwarded headers has
-    // taken from it the client it named; `null` otherwise.
-    public SocketAddress? proxy(read this) {
-        if this.forwarded is not null {
-            return this.remoteAt
-        }
-        return null
     }
 
     // The address the client reached, for TCP; `null` otherwise.
@@ -2549,319 +1758,15 @@ public struct HttpConnectionInfo {
 
 // ---- helpers
 
-// The headers of the application, and those of compression (choice 3491): `vary: accept-encoding`
-// on an answer a client's `accept-encoding` changes, unless the application's `vary` names it or
-// `*`, and `content-encoding` on one compressed, whose strong `etag` is made weak, as nginx makes
-// it: the bytes sent are no longer those it named. `bare` for a 304 or a 412 in place of the
-// answer (choice 3831), which says `vary` and the tag as it would have, and no `content-encoding`.
-Result<void, IoError> httpAnswerHeadersInto(read HttpHeaders headers, ref HttpWriting writing, HttpPacking packing, bool bare) {
-    var packed = packing == HttpPacking.Gzip || packing == HttpPacking.Deflate
-    var varies = false
+// The headers of the application.
+Result<void, IoError> httpAnswerHeadersInto(read HttpHeaders headers, ref HttpWriting writing) {
     for i in 0..headers.count() {
-        var name = headers.name(i).asBytes()
-        var value = headers.value(i)
-        if packing != HttpPacking.Plain && httpSameName(name, "vary".asBytes()) && httpVariesByCoding(value) {
-            varies = true
-        }
-        if packed && httpSameName(name, "etag".asBytes()) && value.startsWith("\"") {
-            try writing.addHeader(headers.name(i), $"W/{value}".toString())
-        } else {
-            try writing.addHeader(headers.name(i), value)
-        }
-    }
-    if packing != HttpPacking.Plain && !varies {
-        try writing.addHeader("vary", "accept-encoding")
-    }
-    if bare {
-        return Ok()
-    }
-    if packing == HttpPacking.Gzip {
-        try writing.addHeader("content-encoding", "gzip")
-    } else if packing == HttpPacking.Deflate {
-        try writing.addHeader("content-encoding", "deflate")
+        try writing.addHeader(headers.name(i), headers.value(i))
     }
     return Ok()
 }
 
-// ---- compression of an answer
-
-// How an answer goes out when the server compresses answers (choice 3491).
-enum HttpPacking : ICopyable, IEquatable {
-    // As it is, and not one a client's `accept-encoding` changes.
-    Plain
-    // As it is to this client, which takes neither coding; to another it might not be: `vary`.
-    Varies
-    Gzip
-    // zlib's format, which RFC 9110 names `deflate`.
-    Deflate
-}
-
-// An answer whose length is known is compressed from this many bytes: what is shorter gains less
-// than the headers of the coding cost.
-const long HttpPackedLeast = 1024
-
-// The level answers are compressed at: of the time a level costs, the first gives most.
-const int HttpPackLevel = 1
-
-Compression httpPacker(HttpPacking packing) {
-    if packing == HttpPacking.Gzip {
-        return Gzip.compression(HttpPackLevel)
-    }
-    return Zlib.compression(HttpPackLevel)
-}
-
-// Whether a `vary` value names `accept-encoding`, or `*`.
-bool httpVariesByCoding(read string value) {
-    for piece in value.split(",") {
-        var name = piece.trim()
-        if name == "*" || httpSameName(name.asBytes(), "accept-encoding".asBytes()) {
-            return true
-        }
-    }
-    return false
-}
-
-// Whether an answer of `contentType` is text compression makes smaller (choice 3491): `text/*`,
-// JSON, JavaScript, XML and SVG, and the types whose name ends `+json` or `+xml`. What is
-// compressed already, as images, archives and video, is not. `types`, when it is not `null`, names
-// those compressed in place of them (part 8, proposal 18): a type, `application/wasm`, or all of
-// one kind, `text/*`.
-bool httpPackable(read string contentType, read shared HttpPackTypes? types) {
-    var media = contentType
-    for piece in contentType.split(";") {
-        media = piece
-        break
-    }
-    var type = media.trim().toLower()
-    if types is not null {
-        for named in read types.names {
-            if named == type {
-                return true
-            }
-        }
-        for kind in read types.kinds {
-            if type.startsWith(kind) {
-                return true
-            }
-        }
-        return false
-    }
-    return type.startsWith("text/") || type == "application/json" || type == "application/javascript" || type == "application/xml" || type == "image/svg+xml" || type.endsWith("+json") || type.endsWith("+xml")
-}
-
-// The types of what the link of compression compresses (part 8, proposal 18), in small letters,
-// shared by the requests it serves: each type, and the kinds named with `*`, `text/` of `text/*`.
-struct HttpPackTypes {
-    List<string> names
-    List<string> kinds
-}
-
-// ---- the conditions of a request
-
-// What the headers of conditions of a request say (RFC 9110, 13.1), read once (part 8, proposal 17,
-// choice 3831): what the server holds an answer of 200 to a `GET` or a `HEAD` to, as it begins, when
-// it has a tag or a date; what `ctx.request.preconditionFails` holds a change to; and what an answer
-// of a file is held to.
-struct HttpConditions {
-    // The values of `if-match` and `if-none-match`, their lines with `,` between; `null` for a header
-    // the request does not have.
-    List<byte>? ifMatch
-    List<byte>? ifNoneMatch
-    // The dates of `if-unmodified-since` and `if-modified-since`, in seconds from 1970; `null` for a
-    // header the request does not have, and for a date that does not read, passed over as the RFC
-    // asks.
-    long? unmodifiedSince
-    long? modifiedSince
-
-    HttpConditions of(read HttpServerRequest request) {
-        var made = HttpConditions { ifMatch = null, ifNoneMatch = null, unmodifiedSince = null, modifiedSince = null }
-        for i in 0..request.headerCount() {
-            var name = request.headerName(i).asBytes()
-            if name.length() < 8 || !httpSameName(name[0..3], "if-".asBytes()) {
-                continue
-            }
-            var value = request.headerValue(i)
-            if httpSameName(name, "if-match".asBytes()) {
-                made.ifMatch = httpJoinedLines(made.ifMatch, value)
-            } else if httpSameName(name, "if-none-match".asBytes()) {
-                made.ifNoneMatch = httpJoinedLines(made.ifNoneMatch, value)
-            } else if httpSameName(name, "if-unmodified-since".asBytes()) {
-                if made.unmodifiedSince is null {
-                    made.unmodifiedSince = httpDateSeconds(value)
-                }
-            } else if httpSameName(name, "if-modified-since".asBytes()) {
-                if made.modifiedSince is null {
-                    made.modifiedSince = httpDateSeconds(value)
-                }
-            }
-        }
-        return made
-    }
-
-    // The status the conditions answer a resource of tag `etag` and changed at `seconds` with (RFC
-    // 9110, 13.2.2), 304 or 412, or 0 to answer as asked. `etag` is as `etag` sends it, `"7"` or
-    // `W/"7"`, empty for none; `seconds` `null` for no date; `reads` for a `GET` or a `HEAD`.
-    int status(read this, read string etag, long? seconds, bool reads) {
-        var tags = read this.ifMatch
-        if tags is not null {
-            if !httpTagsIn(tags, etag, true) {
-                return 412
-            }
-        } else {
-            var until = this.unmodifiedSince
-            if until is not null && seconds is not null && seconds > until {
-                return 412
-            }
-        }
-        var untagged = read this.ifNoneMatch
-        if untagged is not null {
-            if httpTagsIn(untagged, etag, false) {
-                return reads ? 304 : 412
-            }
-        } else if reads {
-            var since = this.modifiedSince
-            if since is not null && seconds is not null && seconds <= since {
-                return 304
-            }
-        }
-        return 0
-    }
-}
-
-// `value` after the lines of a header kept before, `,` between, as RFC 9110 joins the lines of a
-// list.
-List<byte> httpJoinedLines(List<byte>? kept, read byte[] value) {
-    if kept is null {
-        var made = List<byte>()
-        made.addAll(value)
-        return made
-    }
-    var joined = kept
-    joined.add(',')
-    joined.addAll(value)
-    return joined
-}
-
-// The seconds from 1970 of a date of HTTP, `null` for one that does not read.
-long? httpDateSeconds(read byte[] value) {
-    if DateTime.parseHttpDate(httpText(value)) is Ok(when) {
-        return when.unixSeconds()
-    }
-    return null
-}
-
-// Whether the list of tags `list` is `*` or holds `etag` (RFC 9110, 8.8.3.2), as `etag` sends it, `"7"`
-// or `W/"7"`: by the strong comparison, which a weak tag on either side never passes, or by the weak
-// one, which looks at the text between the quotes alone. A list that stops reading holds nothing
-// more; an empty `etag` is held by `*` alone.
-bool httpTagsIn(read byte[] list, read string etag, bool strong) {
-    var tag = etag.asBytes()
-    var weakTag = tag.length() >= 2 && tag[0] == 'W' && tag[1] == '/'
-    var wanted = weakTag ? tag[2..] : tag
-    nint at = 0
-    while at < list.length() {
-        while at < list.length() && (list[at] == ' ' || list[at] == '\t' || list[at] == ',') {
-            at += 1
-        }
-        if at == list.length() {
-            break
-        }
-        if list[at] == '*' {
-            return true
-        }
-        var unsure = false
-        if at + 1 < list.length() && list[at] == 'W' && list[at + 1] == '/' {
-            unsure = true
-            at += 2
-        }
-        if at == list.length() || list[at] != '"' {
-            break
-        }
-        var end = at + 1
-        while end < list.length() && list[end] != '"' {
-            end += 1
-        }
-        if end == list.length() {
-            break
-        }
-        if !(strong && (unsure || weakTag)) && wanted.length() > 0 && list[at..end + 1] == wanted {
-            return true
-        }
-        at = end + 1
-    }
-    return false
-}
-
-// The coding of `accept-encoding` an answer is compressed in (RFC 9110, 12.5.3): of gzip and
-// deflate, the one of the greater weight, named or taken by `*`, gzip when the two weigh the same;
-// `Varies` when the request takes neither, or has no `accept-encoding`.
-HttpPacking httpOffered(read HttpServerRequest request) {
-    var weights = HttpWeights { gzip = -1, deflate = -1, any = -1 }
-    for i in 0..request.headerCount() {
-        if httpSameName(request.headerName(i).asBytes(), "accept-encoding".asBytes()) {
-            weights.weigh(request.headerValue(i))
-        }
-    }
-    var gzip = weights.gzip
-    if gzip < 0 {
-        gzip = weights.any
-    }
-    var deflate = weights.deflate
-    if deflate < 0 {
-        deflate = weights.any
-    }
-    if gzip > 0 && gzip >= deflate {
-        return HttpPacking.Gzip
-    }
-    if deflate > 0 {
-        return HttpPacking.Deflate
-    }
-    return HttpPacking.Varies
-}
-
-// The weights an `accept-encoding` gives gzip, deflate and `*`, in thousandths; -1 for one it does
-// not name. A coding named twice weighs as it is named last.
-struct HttpWeights {
-    int gzip
-    int deflate
-    int any
-
-    // Weighs the elements of one value, those apart by commas; an element whose weight is not one,
-    // or with no coding, is left out.
-    void weigh(ref this, read byte[] value) {
-        nint at = 0
-        while at < value.length() {
-            var end = at
-            while end < value.length() && value[end] != ',' {
-                end += 1
-            }
-            var semi = at
-            while semi < end && value[semi] != ';' {
-                semi += 1
-            }
-            var start = at
-            var stop = semi
-            httpSpaceless(value, ref start, ref stop)
-            if start < stop {
-                var weight = 1000
-                if semi < end {
-                    weight = httpWeight(value, semi + 1, end)
-                }
-                if weight >= 0 {
-                    var coding = value[start..stop]
-                    if httpSameName(coding, "gzip".asBytes()) || httpSameName(coding, "x-gzip".asBytes()) {
-                        this.gzip = weight
-                    } else if httpSameName(coding, "deflate".asBytes()) {
-                        this.deflate = weight
-                    } else if httpSameName(coding, "*".asBytes()) {
-                        this.any = weight
-                    }
-                }
-            }
-            at = end + 1
-        }
-    }
-}
+// ---- the lists of RFC 9110 and their weights
 
 // Moves `start` past the spaces and tabs before `stop`, and `stop` back past those after `start`.
 void httpSpaceless(read byte[] value, ref nint start, ref nint stop) {
@@ -2873,8 +1778,8 @@ void httpSpaceless(read byte[] value, ref nint start, ref nint stop) {
     }
 }
 
-// The weight the parameters of an element of `accept-encoding` between `from` and `to` give, in
-// thousandths: 1000 with no `q`, and -1 when `q` is not a weight of RFC 9110 (`0`, `0.5`, `1.000`).
+// The weight the parameters of an element of a list (`accept`, `accept-language`) between `from`
+// and `to` give, in thousandths: 1000 with no `q`, and -1 when `q` is not a weight of RFC 9110 (`0`, `0.5`, `1.000`).
 int httpWeight(read byte[] value, nint from, nint to) {
     var at = from
     while at < to {
@@ -2917,14 +1822,6 @@ int httpQuality(read byte[] value, nint from, nint to) {
         scale /= 10
     }
     return weight
-}
-
-// A letter of ASCII in lower case; any other byte as it is.
-byte httpLowerByte(byte c) {
-    if c >= 'A' && c <= 'Z' {
-        return c + 32
-    }
-    return c
 }
 
 // A path with its escapes decoded but `%2F`, or `null` when what it decodes to is not UTF-8 or an

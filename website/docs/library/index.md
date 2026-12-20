@@ -16,8 +16,8 @@ and cancellation; `Memory` and the types of C. Their methods are checked by the 
 it can say, for example, that `name.trim()` alone does nothing.
 
 **The module `std`** is the part written in SG. At its top are the clock (`Duration`, `Instant`, `DateTime`,
-`DateTimeOffset`), random numbers (`Random`, `SecureRandom`), a log (`Log`), `MemoryOrder` and the contracts of
-a stream (`IReader`, `IWriter`). The rest is kept by subject in modules inside it:
+`DateTimeOffset`), random numbers (`Random`, `SecureRandom`), a text kept hidden (`Secret`), a log (`Log`),
+`MemoryOrder` and the contracts of a stream (`IReader`, `IWriter`). The rest is kept by subject in modules inside it:
 
 | Module | What it holds |
 |---|---|
@@ -30,8 +30,7 @@ a stream (`IReader`, `IWriter`). The rest is kept by subject in modules inside i
 | `std.json` | JSON: `Json`, `JsonValue`, `JsonObject`, `JsonReader` |
 | `std.regex` | Regular expressions: `Regex`, `RegexMatch`, `RegexCaptures` |
 | `std.compression` | DEFLATE, zlib, gzip and zip archives: `Gzip`, `Zlib`, `ZipReader`, `ZipWriter` |
-| `std.http` | The framework: `HttpApp`, `IEndpoint`, `IMiddleware`, `IAnswerFilter`, `HttpError`, `Problem`, `IProblemShaper`; the server: `HttpServer`, `IHttpApplication`, `HttpContext`; the server's side of one connection: `HttpConnection`, `HttpRequest`; the client: `HttpClient` over a pool, `HttpRequestMessage`, `HttpAnswer`, `AddressPolicy`, `IHttpClientHandler`, `IHttpBodyStream`, `IConnector`, and the client's side of a connection: `HttpClientConnection`, `HttpAnswerHead`, `HttpClientError`; and what both sides share: `Url`, `HttpHeaders`, `HttpMethod` |
-| `std.app` | The host of a program: `AppHost`, `AppError`, its settings read from files, the environment and the command line, `Secret`, a text kept hidden, and its work in the background, `IBackgroundService`, with `AppLifetime` |
+| `std.http` | The server: `HttpServer`, `IHttpApplication`, `HttpContext`, `IAnswerFilter`; the server's side of one connection: `HttpConnection`, `HttpRequest`; the client: `HttpClient` over a pool, `HttpRequestMessage`, `HttpAnswer`, `AddressPolicy`, `IHttpClientHandler`, `IHttpBodyStream`, `IConnector`, and the client's side of a connection: `HttpClientConnection`, `HttpAnswerHead`, `HttpClientError`; and what both sides share: `Url`, `HttpHeaders`, `HttpMethod` |
 | `std.encoding` | Hex, Base64 and percent: `Hex`, `Base64`, `Percent`; the model every format implements: `IEncoder`, `IDecoder`, `ILendingDecoder`; the checks of what was read: `IValidatable`, `Checks` |
 | `std.commandline` | The command line: `CommandLine`, `CommandLineArguments` |
 | `std.sql` | The contracts of a database: `Sql`, `IDriver`, `IConnection`, `IRows` |

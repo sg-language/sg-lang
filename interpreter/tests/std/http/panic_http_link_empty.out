@@ -1,8 +1,0 @@
-panic: the link to `getItem` has `""` for `{id}`, which takes a segment that is not empty
-  --> http/panic_http_link_empty.sg:24:12
- 24 |     return links.path(getItem, Key { id = "" })
-    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  in the task `link` started here:
-  --> http/panic_http_link_empty.sg:30:17
- 30 |     print(await Task.run(link, app.routes.links()))
-    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -1,9 +1,0 @@
-// A program adds no member a problem of RFC 9457 has the framework write (choice 3671): `traceId`,
-// which says the request to the log, and the others, would be written over or twice. A panic.
-
-void main() {
-    var problem = Problem.create(409, "Taken", "the name is taken")
-    problem.add("balance", 30)
-    print("added balance")
-    problem.add("traceId", "0")
-}

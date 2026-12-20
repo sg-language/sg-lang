@@ -1,7 +1,8 @@
 // The items of a request (choices 3718 to 3725), as ASP.NET Core's `HttpContext.Items`: a link of
 // the chain keeps a value under a key and what runs after it reads it by the key and its type. A
-// request finds no items of the one before it on its connection; what is left when a request has
-// been served is let go then, and so is what a request that fails kept.
+// link is an `IHttpApplication` that holds the next one and calls it (choice 3839). A request finds
+// no items of the one before it on its connection; what is left when a request has been served is
+// let go then, and so is what a request that fails kept.
 
 struct Shop {
     atomic long open
@@ -29,10 +30,11 @@ Lease leaseOf(shared Shop shop, read string of) {
 }
 
 // Keeps the tenant the header names, and a lease for the request.
-struct Tenants : IMiddleware {
+struct Tenants<N> : IHttpApplication where N : IHttpApplication {
     shared Shop shop
+    N next
 
-    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
         var before = ctx.items.length()
         var named = ctx.request.header("x-tenant")
         if named is not null {
@@ -41,17 +43,19 @@ struct Tenants : IMiddleware {
         }
         ctx.items.set("lease", leaseOf(share this.shop, ctx.request.path()))
         ctx.items.set("before", before)
-        return await next.runAsync(ref ctx)
+        return await this.next.handleAsync(ref ctx)
     }
 }
 
 // Counts the requests it has seen on this one's way, in the items.
-struct Steps : IMiddleware {
-    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+struct Steps<N> : IHttpApplication where N : IHttpApplication {
+    N next
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
         var steps = ctx.items.take<int>("steps") ?? 0
         ctx.items.set("steps", steps + 1)
-        var done = await next.runAsync(ref ctx)
-        // After the endpoint: what it kept is still there.
+        var done = await this.next.handleAsync(ref ctx)
+        // After the pages: what they kept is still there.
         if ctx.items.get<string>("note") is not null {
             ctx.items.set("steps", 100)
         }
@@ -59,10 +63,10 @@ struct Steps : IMiddleware {
     }
 }
 
-struct Pages : IEndpoint {
+struct Pages : IHttpApplication {
     shared Shop shop
 
-    public async Result<void, HttpError> handleAsync(read this, ref HttpContext ctx) {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
         _ = this.shop.served.fetchAdd(1)
         var path = ctx.request.path().clone()
         var tenant = "(none)"
@@ -92,7 +96,7 @@ struct Pages : IEndpoint {
         }
         if path == "/failing" {
             ctx.items.set("extra", leaseOf(share this.shop, "extra"))
-            return Error(HttpError.status(409))
+            return Error(IoError.InvalidData)
         }
         if path == "/a" || path == "/b" {
             // Two requests at once: how many leases are open then depends on which came first.
@@ -103,20 +107,8 @@ struct Pages : IEndpoint {
             var mine = ctx.items.take<Lease>("lease")
             text = $"took {mine?.of ?? "(none)"}, kept {ctx.items.length()}\n".toString()
         }
-        try await ctx.response.respondAsync(200, "text/plain", text.asBytes())
-        return Ok()
+        return await ctx.response.respondAsync(200, "text/plain", text.asBytes())
     }
-}
-
-async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
-    var shop = new shared Shop { open = atomic 0, served = atomic 0 }
-    var app = HttpApp(host, share shop)
-    app.server.stopOnSignals = false
-    app.listenUnix("items.sock")
-    app.use(new Tenants { shop = share shop })
-    app.use(new Steps {})
-    app.fallback(new Pages { shop = share shop })
-    return Ok(app)
 }
 
 // The connection, once the server listens at `path`.
@@ -188,11 +180,16 @@ async Result<void, IoError> asking(CancellationSource stop) {
     return Ok()
 }
 
-async Result<void, AppError> main(List<string> args) {
+async Result<void, IoError> main() {
+    var shop = new shared Shop { open = atomic 0, served = atomic 0 }
+    var pages = Pages { shop = share shop }
+    var app = Tenants { shop = share shop, next = Steps { next = pages } }
+    var server = HttpServer(app, HttpServerOptions { stopOnSignals = false })
+    try server.listenUnix("items.sock")
     var stop = CancellationSource()
     var token = stop.token()
     var client = asking(stop)
-    try await HttpApp.runAsync(start, "SHOP", args, token)
+    try await server.runAsync(token)
     _ = await client
     print("stopped")
     return Ok()

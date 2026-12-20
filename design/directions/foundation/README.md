@@ -204,12 +204,14 @@ The direction of the library was then gone over ([choices 3837 to
 a package puts its own kind of a thing as public interfaces, which `std`'s own goes through too (3837). What was
 built of the framework, routing and the middleware leaves `std` for packages, kept at the tag
 `archive/http-framework`; `std.http` keeps the protocol and one contract of a handler, `IHttpApplication` (3838,
-3839). Before the preview come, in this order (3848):
+3839). Before the preview come, in this order (3848, [3849 and
+3850](../../decisions/2026-12-20.md#the-framework-taken-out)):
 
-1. The doors the middleware needs, opened as the middleware leaves `std`, and `useForwardedHeaders` built from the
-   archive as a package outside it (3840).
-2. The framework, routing, the files and `std.app` out of `std`, with the conditions and the compression the server
-   answered of its own (3841, 3842, 3844, 3845); HTTP/2 stays (3843).
+1. The framework, routing, the middleware, the files and `std.app` out of `std`, with the conditions and the
+   compression the server answered of its own (3841, 3842, 3844, 3845); HTTP/2 stays (3843), and so does `Secret`,
+   at the top of `std` (3850). Done on 20 December 2026.
+2. The doors the middleware needs, and `useForwardedHeaders` built from the archive against them as a package
+   outside `std` (3840).
 3. A method of an interface with a body (3847).
 4. The doors of the modules, each proven by a kind outside `std`: `sql`, built again async first (3846), `log`,
    `net`, `tls`, `crypto`, `hash`, `compression` and `time`.

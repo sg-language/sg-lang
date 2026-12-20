@@ -25,6 +25,7 @@ pub const STD_MODULE: &str = "std";
 static STD_FILES: &[(&str, &str, &[&str])] = &[
     ("time.sg", include_str!("std/time.sg"), &["Duration", "Instant", "DateTime", "DateTimeOffset", "DayOfWeek", "DateError", "Clock"]),
     ("random.sg", include_str!("std/random.sg"), &["Random", "SecureRandom"]),
+    ("secret.sg", include_str!("std/secret.sg"), &["Secret"]),
     ("atomic.sg", include_str!("std/atomic.sg"), &["MemoryOrder"]),
     ("log.sg", include_str!("std/log.sg"), &["Log", "LogLevel"]),
     ("streams.sg", include_str!("std/streams.sg"), &["IReader", "IWriter", "IAsyncReader", "IAsyncWriter", "ISeekableReader", "IStream", "MemoryReader", "MemoryWriter"]),
@@ -196,26 +197,8 @@ pub static STD_MODULES: &[StdModule] = &[
             ("http/http2stream.sg", include_str!("std/http/http2stream.sg"), HTTP2),
             ("http/http2.sg", include_str!("std/http/http2.sg"), HTTP_SERVER),
             ("http/http2client.sg", include_str!("std/http/http2client.sg"), HTTP_POOL),
-            ("http/app.sg", include_str!("std/http/app.sg"), HTTP_APP),
-            ("http/routing.sg", include_str!("std/http/routing.sg"), HTTP_APP),
-            ("http/endpoints.sg", include_str!("std/http/endpoints.sg"), HTTP_APP),
-            ("http/answers.sg", include_str!("std/http/answers.sg"), HTTP_APP),
-            ("http/versions.sg", include_str!("std/http/versions.sg"), HTTP_APP),
-            ("http/front.sg", include_str!("std/http/front.sg"), HTTP_APP),
-            ("http/health.sg", include_str!("std/http/health.sg"), HTTP_APP),
-            ("http/statics.sg", include_str!("std/http/statics.sg"), HTTP_APP),
-            ("http/origins.sg", include_str!("std/http/origins.sg"), HTTP_APP),
-            ("http/limits.sg", include_str!("std/http/limits.sg"), HTTP_APP),
-            ("http/caching.sg", include_str!("std/http/caching.sg"), HTTP_APP),
-            ("http/authentication.sg", include_str!("std/http/authentication.sg"), HTTP_APP),
         ],
-        types: &["HttpConnection", "HttpRequest", "HttpConnectionBodyReader", "HttpOptions", "Http2Options", "HttpProtocols", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext", "TraceId", "CookieOptions", "SameSite", "HttpWeighed", "AnswerHead", "IAnswerSink", "IAnswerFilter", "HttpEvents", "HttpApp", "IEndpoint", "HttpError", "Problem", "IProblemShaper", "IMiddleware", "Next", "Routes", "RouteGroup", "Route", "Endpoint", "Links", "RouterOptions", "IEndpointFilter", "EndpointCall", "NoArgs", "IAnswer", "JsonAnswer", "Created", "Accepted", "NoContent", "TextAnswer", "BytesAnswer", "FileAnswer", "StreamAnswer", "Redirect", "Written", "Status", "HttpValueError", "ApiVersion", "ApiVersioning", "ApiVersionPolicy", "IApiVersionReader", "ForwardedHeaders", "HostFiltering", "Hsts", "HttpsRedirection", "SecurityHeaders", "NetworkFiltering", "HttpLogging", "Health", "IHealthCheck", "StaticFiles", "Cors", "CorsPolicy", "CrossOriginProtection", "RateLimiter", "RateLimitPolicy", "RateLimitKind", "RatePartition", "IRateKey", "RequestTimeouts", "ResponseCompression", "OutputCache", "CachePolicy", "IOutputCacheStore", "MemoryOutputCache", "User", "Claim", "AuthenticateResult", "IAuthenticationScheme", "Authentication", "ApiKeyScheme", "IApiKeyStore", "ApiKey", "ApiKeys"],
-    },
-    StdModule {
-        name: "app",
-        module: "std.app",
-        files: &[("app/app.sg", include_str!("std/app/app.sg"), APP), ("app/secret.sg", include_str!("std/app/secret.sg"), &["Secret"]), ("app/settings.sg", include_str!("std/app/settings.sg"), APP)],
-        types: &["AppHost", "AppError", "Secret", "SettingsError", "IBackgroundService", "AppLifetime"],
+        types: &["HttpConnection", "HttpRequest", "HttpConnectionBodyReader", "HttpOptions", "Http2Options", "HttpProtocols", "HttpHeaders", "HttpHeaderError", "HttpMethod", "Url", "UrlError", "HttpClientConnection", "HttpClientConnectionOptions", "HttpAnswerHead", "HttpClientError", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent", "HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext", "TraceId", "CookieOptions", "SameSite", "HttpWeighed", "AnswerHead", "IAnswerSink", "IAnswerFilter", "HttpEvents"],
     },
     StdModule {
         name: "encoding",
@@ -330,15 +313,6 @@ const HTTP_POOL: &[&str] = &["HttpClient", "HttpClientOptions", "AddressPolicy",
 /// The forms and the parts of a request (choices 3438 to 3443) come with it: its calls give them;
 /// and the frames of HTTP/2 and HPACK (choices 3509 and 3514), which it will speak.
 const HTTP_SERVER: &[&str] = &["HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "IConnectionMiddleware", "ConnectionContext", "ConnectionNext", "TraceId", "CookieOptions", "SameSite", "HttpWeighed", "AnswerHead", "IAnswerSink", "IAnswerFilter", "HttpEvents"];
-/// The application of the framework (choices 3639 to 3645), over the server, and its pipeline
-/// (choices 3660 to 3664).
-/// Its routes (choices 3726 to 3729) are in `routing.sg`, the endpoints of the shapes (choices 3732
-/// to 3735) in `endpoints.sg`, and their answers (choices 3734 and 3744 to 3746) in `answers.sg`, read
-/// with it. An answer whose name is a word
-/// (`Created`, `Status`, `Redirect`) brings nothing: other files of `std` name such a word (the
-/// variant `Created` of `FileChange`), which would bring the framework into every program that
-/// reads them; a program that gives one names `HttpError` beside it.
-const HTTP_APP: &[&str] = &["HttpApp", "IEndpoint", "HttpError", "Problem", "IProblemShaper", "IMiddleware", "Next", "Routes", "RouteGroup", "Links", "RouterOptions", "IEndpointFilter", "EndpointCall", "NoArgs", "IAnswer", "JsonAnswer", "NoContent", "TextAnswer", "BytesAnswer", "FileAnswer", "StreamAnswer", "HttpValueError", "ApiVersion", "ApiVersioning", "ApiVersionPolicy", "IApiVersionReader", "ForwardedHeaders", "HostFiltering", "Hsts", "HttpsRedirection", "SecurityHeaders", "NetworkFiltering", "HttpLogging", "Health", "IHealthCheck", "StaticFiles"];
 /// The frames of HTTP/2, HPACK and the streams, which the server and the client both speak.
 const HTTP2: &[&str] = &["HttpServer", "HttpServerOptions", "ListenOptions", "IHttpApplication", "HttpContext", "HttpServerRequest", "HttpBodyReader", "HttpServerResponse", "HttpConnectionInfo", "HttpServerCounters", "HttpFormOptions", "HttpForm", "HttpMultipartReader", "HttpClient", "HttpClientOptions", "AddressPolicy", "IConnector", "IHttpClientHandler", "IHttpBodyStream", "NextHandler", "HttpRequestMessage", "HttpBody", "HttpAnswer", "HttpFormContent", "HttpMultipartContent"];
 const ENCODING: &[&str] = &["Hex", "Base64", "Percent", "EncodingError"];
@@ -346,9 +320,6 @@ const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue", "I
 /// What brings the file of the model that writes and reads a `SocketAddress`: a name no program
 /// writes, given when a program has both (`add_std`).
 const ADDRESS_TEXT: &str = "#SocketAddress";
-/// The host of a program (choices 3639 to 3645), which the framework of HTTP runs a program on, and
-/// its work in the background (choices 3705 to 3710).
-const APP: &[&str] = &["AppHost", "AppError", "SettingsError", "IBackgroundService", "AppLifetime"];
 const COMMAND_LINE: &[&str] = &["CommandLine", "CommandLineArguments", "CommandLineError"];
 const SQL: &[&str] = &["Sql", "DbValue", "DbError", "IDriver", "IConnection", "IRows"];
 
@@ -1565,10 +1536,9 @@ test \"random bytes as the draft puts them, over P-384\" {
 
     /// A file of a module of `std` is read when a file names one of the types that bring it. A
     /// word that brings one, which a file outside that module declares as a type, a variant or a
-    /// const of its own (`Created` of `FileChange`, `HttpBody.Bytes`), must not bring it where it
-    /// means that of the file: else the module is read by every program that reads the file. A
-    /// file that names the module's types besides (`HttpError.Json` in a file that writes JSON)
-    /// reads the module anyway.
+    /// const of its own (`HttpBody.Bytes`), must not bring it where it means that of the file: else
+    /// the module is read by every program that reads the file. A file that names the module's types
+    /// besides (`JsonError` in the file of the server, which reads JSON) reads the module anyway.
     #[test]
     fn no_word_of_another_file_brings_a_module() {
         let mut found = Vec::new();

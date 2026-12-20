@@ -1,5 +1,0 @@
-added balance
-panic: Problem: `traceId` is a member the framework writes, so a program does not add it
-  --> http/panic_http_problem_member.sg:8:5
- 8 |     problem.add("traceId", "0")
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^

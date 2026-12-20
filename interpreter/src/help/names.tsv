@@ -105,41 +105,26 @@ x ?? y	sign	Signs	the value of x, or y when x is null or an error	null-coalescin
 x => ...	sign	Signs	a lambda: a function written where a call gives it to a read Func parameter, which reaches the variables around it while the call runs, and may wait when given to a read Func whose result is async	lambda	https://sg-lang.org/reference/lambda
 x?.y	sign	Signs	a field or a method of x, or null when x is null	null-conditional	https://sg-lang.org/reference/null-conditional
 xs[^1]	sign	Signs	an index counted from the end: xs[^1] is the last item, xs[^n] is xs[xs.length() - n]	index-from-end	https://sg-lang.org/reference/index-from-end
-Accepted	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#jsonanswer-created-and-accepted
 AddressPolicy	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpclient
 Adler32	library type	Types of the library	a type of the library, in CRC-32 and Adler-32		https://sg-lang.org/library/checksum#adler-32
 Aes128Gcm	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
 Aes256Gcm	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
 AnswerHead	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#answerhead
-ApiKey	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apikey
-ApiKeys	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apikeys
-ApiKeyScheme	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apikeyscheme
-ApiVersion	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apiversion
-ApiVersioning	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apiversioning
-ApiVersionPolicy	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apiversionpolicy
-AppError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apperror
-AppHost	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#apphost
-AppLifetime	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#applifetime
 AsyncCompressor	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#the-async-sides
 AsyncDecompressor	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#the-async-sides
 Atomic	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#atomic-t
-AuthenticateResult	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#authenticateresult
-Authentication	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#authentication
 Base64	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#base64
 Bytes	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash#checking-a-tag
-BytesAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#textanswer-and-bytesanswer
 C	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#c
-CachePolicy	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#cachepolicy
 CancellationSource	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 CancellationToken	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
-Cancelled	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httperror
+Cancelled	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 Certificate	library type	Types of the library	a type of the library, in Certificates		https://sg-lang.org/library/certificates
 CertificateError	library type	Types of the library	a type of the library, in Certificates		https://sg-lang.org/library/certificates
 CFunc	library type	Types of the library	a pointer to a function as C calls it: an export function of SG or a function of C, called inside unsafe, and null where C has none	cfunc	https://sg-lang.org/reference/cfunc
 ChaCha20Poly1305	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
 Channel	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#channelt-and-sendert
 Checks	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#ivalidatable-and-checks
-Claim	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#claim
 Clock	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#clock
 Command	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#command
 CommandLine	library type	Types of the library	a type of the library, in The command line		https://sg-lang.org/library/commandline
@@ -150,11 +135,7 @@ Compressor	library type	Types of the library	a type of the library, in Compressi
 ConnectionContext	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#connectioncontext
 ConnectionNext	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#connectionnext
 CookieOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#cookieoptions
-Cors	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#cors
-CorsPolicy	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#corspolicy
 Crc32	library type	Types of the library	a type of the library, in CRC-32 and Adler-32		https://sg-lang.org/library/checksum
-Created	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#jsonanswer-created-and-accepted
-CrossOriginProtection	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#crossoriginprotection
 CryptoError	library type	Types of the library	a type of the library, in Encryption		https://sg-lang.org/library/crypto
 CString	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#cstring
 DateError	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#dateerror
@@ -173,30 +154,22 @@ DirectoryRoot	library type	Types of the library	a type of the library, in Files 
 DirectoryWatcher	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#watching-a-folder
 Duration	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#duration
 EncodingError	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#encodingerror
-Endpoint	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#endpoint
-EndpointCall	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#endpointcall
 Environment	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#environment
 ExitStatus	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#exitstatus-and-processerror
 File	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#whole-files
-FileAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#fileanswer
 FileChange	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#watching-a-folder
 FileInfo	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#whole-files
 FileKind	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#directory
-ForwardedHeaders	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#forwardedheaders
 Func	library type	Types of the library	the type of a function as a value: Func<int, bool> holds the address of a named function that takes an int and returns a bool	func	https://sg-lang.org/reference/func
 Gzip	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression
 HashMap	library type	Types of the library	a type of the library, in Collections		https://sg-lang.org/library/collections#hashmapk-v
 HashSet	library type	Types of the library	a type of the library, in Collections		https://sg-lang.org/library/collections#hashsett
-Health	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#health
 Hex	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#hex
 Hkdf	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash#keys-made-from-a-secret
 Hmac	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash
-HostFiltering	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#hostfiltering
-Hsts	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#hsts
 Http2Options	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#http2options
 HttpAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpanswer
 HttpAnswerHead	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpanswerhead
-HttpApp	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpapp
 HttpBody	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#forms-and-parts-sent
 HttpBodyReader	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpbodyreader
 HttpClient	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpclient
@@ -208,14 +181,12 @@ HttpConnection	library type	Types of the library	a type of the library, in HTTP	
 HttpConnectionBodyReader	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpconnectionbodyreader
 HttpConnectionInfo	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpconnectioninfo
 HttpContext	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpcontext
-HttpError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httperror
 HttpEvents	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpevents
 HttpForm	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpform
 HttpFormContent	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpformcontent
 HttpFormOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpformoptions
 HttpHeaderError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpheadererror
 HttpHeaders	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpheaders
-HttpLogging	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httplogging
 HttpMethod	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpmethod
 HttpMultipartContent	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpmultipartcontent
 HttpMultipartReader	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpmultipartreader
@@ -228,38 +199,24 @@ HttpServerCounters	library type	Types of the library	a type of the library, in H
 HttpServerOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpserveroptions
 HttpServerRequest	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpserverrequest
 HttpServerResponse	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpserverresponse
-HttpsRedirection	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpsredirection
-HttpValueError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpvalueerror
 HttpWeighed	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httpweighed
-IAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ianswer
 IAnswerFilter	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ianswerfilter
 IAnswerSink	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ianswersink
-IApiKeyStore	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iapikeystore
-IApiVersionReader	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iapiversionreader
 IAsyncReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IAsyncWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
-IAuthenticationScheme	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iauthenticationscheme
-IBackgroundService	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ibackgroundservice
 IConnection	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#iconnection
 IConnectionMiddleware	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iconnectionmiddleware
 IConnector	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#handlers-and-connectors
 IDecoder	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#idecoder
 IDriver	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#idriver-and-writing-a-driver
 IEncoder	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#iencoder
-IEndpoint	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iendpoint
-IEndpointFilter	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iendpointfilter
-IHealthCheck	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ihealthcheck
 IHttpApplication	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ihttpapplication
 IHttpBodyStream	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httprequestmessage
 IHttpClientHandler	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#handlers-and-connectors
 ILendingDecoder	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#ilendingdecoder
-IMiddleware	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#imiddleware
 Instant	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#instant
 IoError	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#ioerror
-IOutputCacheStore	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ioutputcachestore
 IpNetwork	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#ipnetwork
-IProblemShaper	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iproblemshaper
-IRateKey	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iratekey
 IReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IRows	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#irows
 ISeekableReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
@@ -268,7 +225,6 @@ Items	library type	Types of the library	a type of the library, in Collections		h
 IValidatable	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#ivalidatable-and-checks
 IWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 Json	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-text-is-not-json
-JsonAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#jsonanswer-created-and-accepted
 JsonError	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-text-is-not-json
 JsonErrorKind	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-text-is-not-json
 JsonInPlace	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#in-place
@@ -281,27 +237,20 @@ JsonValue	library type	Types of the library	a type of the library, in JSON		http
 JsonValueError	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#when-the-value-is-not-of-the-type
 JsonValues	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#from-a-stream
 JsonWriter	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#tokens-written-one-by-one
-Links	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#links
 List	library type	Types of the library	a list of items that grows, kept in one block of memory	list	https://sg-lang.org/reference/list
 ListenOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#listenoptions
 LogLevel	library type	Types of the library	a type of the library, in Log		https://sg-lang.org/library/log
 MappedFile	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#a-file-in-memory
 Memory	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#memory
 MemoryOrder	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#atomic-t
-MemoryOutputCache	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#memoryoutputcache
 MemoryReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#bytes-in-memory
 MemoryWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#bytes-in-memory
 Multicast	library type	Types of the library	a type of the library, in Socket options		https://sg-lang.org/library/netoptions#multicast
 NameCase	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#typenames-and-namecase
-NetworkFiltering	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#networkfiltering
-Next	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#next
 NextHandler	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#handlers-and-connectors
-NoArgs	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#noargs
-NoContent	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#nocontent-status-and-written
 NormalizationForm	library type	Types of the library	a type of the library, in Normal forms of Unicode		https://sg-lang.org/library/unicode
 NumberError	library type	Types of the library	a type of the library, in Numbers		https://sg-lang.org/library/numbers#numbers-from-text
 OperatingSystem	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#operatingsystem
-OutputCache	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#outputcache
 P256	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures
 P384	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures
 Path	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#path
@@ -309,39 +258,25 @@ Percent	library type	Types of the library	a type of the library, in Hex, Base64 
 Pipeline	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#pipeline
 Place	library type	Types of the library	a type of the library, in What every type has		https://sg-lang.org/library/types#place
 PrivateKey	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures
-Problem	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#problem
 Process	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#process
 ProcessChange	library type	Types of the library	a type of the library, in Shells and terminals		https://sg-lang.org/library/shells#on-command-process-and-pipeline
 ProcessError	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#exitstatus-and-processerror
 PublicKey	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures
 Random	library type	Types of the library	a type of the library, in Random numbers		https://sg-lang.org/library/random#random
-RateLimiter	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ratelimiter
-RateLimitKind	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ratelimitkind
-RateLimitPolicy	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ratelimitpolicy
-RatePartition	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ratepartition
 RawMode	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#a-raw-terminal
 Received	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#udpsocket
-Redirect	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#redirect
 Regex	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#a-pattern-of-the-program-and-one-made-when-it-runs
 RegexCaptures	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#matches-and-groups
 RegexError	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#a-pattern-of-the-program-and-one-made-when-it-runs
 RegexErrorKind	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#a-pattern-of-the-program-and-one-made-when-it-runs
 RegexMatch	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#matches-and-groups
-RequestTimeouts	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#requesttimeouts
-ResponseCompression	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#responsecompression
 Result	library type	Types of the library	a type of the library, in What every type has		https://sg-lang.org/library/types#resultt-e
 Roots	library type	Types of the library	a type of the library, in Certificates		https://sg-lang.org/library/certificates
-Route	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#route
-RouteGroup	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#routegroup
-RouterOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#routes
-Routes	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#routes
 SameSite	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#samesite
-Secret	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#secret
+Secret	library type	Types of the library	a type of the library, in Secrets		https://sg-lang.org/library/secret#secret
 SecureRandom	library type	Types of the library	a type of the library, in Random numbers		https://sg-lang.org/library/random#securerandom
-SecurityHeaders	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#securityheaders
 SeekFrom	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#one-file-read-and-written
 Sender	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#channelt-and-sendert
-SettingsError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#settingserror
 Sha256	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash
 Sha384	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash
 Sha512	library type	Types of the library	a type of the library, in SHA-2, HMAC and HKDF		https://sg-lang.org/library/hash
@@ -353,9 +288,6 @@ SocketAddress	library type	Types of the library	a type of the library, in The ne
 SpecialKind	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#specialvalue-and-specialkind
 SpecialValue	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#specialvalue-and-specialkind
 Sql	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#a-program
-StaticFiles	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#staticfiles
-Status	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#nocontent-status-and-written
-StreamAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#streamanswer
 StreamReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#streamreader
 StreamWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#streamwriter
 Task	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#taskr
@@ -365,7 +297,6 @@ TcpStream	library type	Types of the library	a type of the library, in The networ
 TemplateText	library type	Types of the library	a type of the library, in What every type has		https://sg-lang.org/library/types#templatetext
 Terminal	library type	Types of the library	a type of the library, in Shells and terminals		https://sg-lang.org/library/shells#jobs-and-the-terminal
 TerminalSize	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#a-raw-terminal
-TextAnswer	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#textanswer-and-bytesanswer
 TextError	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#cstring
 TlsAlert	library type	Types of the library	a type of the library, in TLS		https://sg-lang.org/library/tls#the-systems-check
 TlsCertificate	library type	Types of the library	a type of the library, in TLS		https://sg-lang.org/library/tls#the-servers-side
@@ -387,10 +318,8 @@ UnixListener	library type	Types of the library	a type of the library, in The net
 UnixStream	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#unixstream
 Url	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#url
 UrlError	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#urlerror
-User	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#user
 ValueKind	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#valuekind
 VariableError	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#environment
-Written	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#nocontent-status-and-written
 X25519	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures
 ZipEntry	library type	Types of the library	a type of the library, in Zip archives		https://sg-lang.org/library/zip#reading
 ZipError	library type	Types of the library	a type of the library, in Zip archives		https://sg-lang.org/library/zip#writing
@@ -406,7 +335,7 @@ Databases	module	Modules of the library	Sql, DbValue, DbError and the three inte
 Encryption	module	Modules of the library	ChaCha20Poly1305, Aes128Gcm, Aes256Gcm and CryptoError, a message sealed under a key both sides hold and opened only when nothing of it was changed		https://sg-lang.org/library/crypto
 Files and folders	module	Modules of the library	File, StreamReader and StreamWriter, the standard streams, the contracts of a stream (IReader, IAsyncReader, IStream and the others), Directory and watching a folder, Path, FileInfo and IoError		https://sg-lang.org/library/files
 Hex, Base64 and percent	module	Modules of the library	Hex, Base64 and the percent-encoding of URLs, bytes written as text and read back, strictly; and the model every format implements		https://sg-lang.org/library/encoding
-HTTP	module	Modules of the library	HttpApp, a program built by its own start from a host and run with the errors of its endpoint answered; HttpServer, which serves an application of the program over HTTP/1.1, stops in order and answers an error or a panic itself, and reads forms and files sent as parts; HttpConnection, the server's side of HTTP/1.1 beneath it, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; HttpClient, the client shared by a program, over a pool of connections and a policy of the addresses it may reach, HTTPS through the TLS of std, and the forms and parts it sends; HttpClientConnection, the client's side of one connection; Url, HttpHeaders and HttpMethod, which both sides share		https://sg-lang.org/library/http
+HTTP	module	Modules of the library	HttpServer, which serves an application of the program over HTTP/1.1, stops in order and answers an error or a panic itself, and reads forms and files sent as parts; HttpConnection, the server's side of HTTP/1.1 beneath it, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; HttpClient, the client shared by a program, over a pool of connections and a policy of the addresses it may reach, HTTPS through the TLS of std, and the forms and parts it sends; HttpClientConnection, the client's side of one connection; Url, HttpHeaders and HttpMethod, which both sides share		https://sg-lang.org/library/http
 JSON	module	Modules of the library	Json, JsonValue and JsonObject, JSON read strictly into values or straight into the types of a program, from a text or a stream, looked into, built and changed, and a value of any type written as JSON, whole, to a stream, or token by token		https://sg-lang.org/library/json
 Log	module	Modules of the library	Log and LogLevel, lines of a log written to the standard error or to a file, a level that is off costing almost nothing, and a message never read for anything in it		https://sg-lang.org/library/log
 Memory and C	module	Modules of the library	Memory for raw memory, the address of the items of a list for C, CString and string.fromCString for text, and C for errno and the last error of the system		https://sg-lang.org/library/memory
@@ -415,6 +344,7 @@ Numbers	module	Modules of the library	the integer and fractional types, their co
 Programs and the system	module	Modules of the library	Command, Process, Pipeline and ExitStatus to run other programs, a raw terminal, OperatingSystem, Environment, and Signals		https://sg-lang.org/library/process
 Random numbers	module	Modules of the library	Random, a fast generator that a seed sets, and SecureRandom, the random bytes of the system		https://sg-lang.org/library/random
 Regular expressions	module	Modules of the library	Regex, RegexMatch and RegexCaptures, patterns matched in a time that grows with the text and no more		https://sg-lang.org/library/regex
+Secrets	module	Modules of the library	Secret, a text the program keeps hidden, written as *** wherever it is written and its bytes written over with zeros where it ends		https://sg-lang.org/library/secret
 SHA-2, HMAC and HKDF	module	Modules of the library	Sha256, Sha384 and Sha512, Hmac, Hkdf and Bytes.equalInConstantTime, the hashes, the keyed tag and the keys made from a secret of the standards		https://sg-lang.org/library/hash
 Shells and terminals	module	Modules of the library	groups and sessions, a job put in front at the terminal, what became of a program with waitChange, and a program started at a pseudo terminal of its own		https://sg-lang.org/library/shells
 Signatures and key exchange	module	Modules of the library	PrivateKey, PublicKey and Signature, a message signed by one key and checked by another, and X25519 and P256, a secret two sides come to over the open network		https://sg-lang.org/library/signatures

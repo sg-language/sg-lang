@@ -1,8 +1,0 @@
-panic: there are no links here: `HttpApp.runAsync` gives them to the context of each request, and `app.routes.links()` makes them of the routes added so far
-  --> http/panic_task_group_http_link_none.sg:12:35
- 12 |     return Ok(TextAnswer { text = ctx.links.path(getItem, key) })
-    |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  in the task `httpServeTaken<HttpApp<Shop>>` started here:
-  --> <built-in>/std/http/server.sg:400:49
- 400 |                         null => connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, at.setup.protocols, info, slot, aborted))
-     |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

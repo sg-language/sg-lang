@@ -1,8 +1,0 @@
-panic: the function `getItem` is the endpoint of routes of several templates that `Route` gives no name: a link goes to the one template of those given none, and `Route { name = "..." }` names the routes of the others
-  --> http/panic_http_link_unnamed.sg:24:12
- 24 |     return links.path(getItem, Key { id = "1" })
-    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  in the task `link` started here:
-  --> http/panic_http_link_unnamed.sg:32:17
- 32 |     print(await Task.run(link, app.routes.links()))
-    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
