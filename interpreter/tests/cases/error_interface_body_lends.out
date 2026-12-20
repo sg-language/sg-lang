@@ -1,0 +1,5 @@
+error: a method with a body in an interface that lends from a source is not in the language yet
+  for now each type that names `ILend` writes `again`
+  --> error_interface_body_lends.sg:5:17
+ 5 |     read string again(ref this) from source {
+   |                 ^^^^^

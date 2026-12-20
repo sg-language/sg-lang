@@ -1,0 +1,21 @@
+// The body of a method of an interface reaches the type through the methods of the interface,
+// and has no field (choice 3856).
+interface IShape {
+    double area(read this)
+
+    double doubled(read this) {
+        return this.radius * 2.0
+    }
+}
+
+struct Circle : IShape {
+    double radius
+
+    double area(read this) {
+        return this.radius
+    }
+}
+
+void main() {
+    print(Circle { radius = 1.0 }.doubled())
+}

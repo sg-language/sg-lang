@@ -1198,8 +1198,17 @@
               "type": "SEQ",
               "members": [
                 {
-                  "type": "SYMBOL",
-                  "name": "function_signature"
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "SYMBOL",
+                      "name": "function_signature"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "function_declaration"
+                    }
+                  ]
                 },
                 {
                   "type": "REPEAT",
@@ -1211,8 +1220,17 @@
                         "name": "_newline"
                       },
                       {
-                        "type": "SYMBOL",
-                        "name": "function_signature"
+                        "type": "CHOICE",
+                        "members": [
+                          {
+                            "type": "SYMBOL",
+                            "name": "function_signature"
+                          },
+                          {
+                            "type": "SYMBOL",
+                            "name": "function_declaration"
+                          }
+                        ]
                       }
                     ]
                   }

@@ -1464,6 +1464,67 @@ public interface ILendingDecoder<from source> : IDecoder {
             parameter: (identifier)))))))
 
 ================================================================================
+An interface with methods that have a body
+================================================================================
+
+interface IShape {
+    double area(read this)
+
+    bool isLargerThan(read this, read IShape other) {
+        return this.area() > other.area()
+    }
+
+    async int areaLater(read this) {
+        return 0
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (interface_declaration
+    name: (type_identifier)
+    body: (signature_list
+      (function_signature
+        return_type: (primitive_type)
+        name: (identifier)
+        parameters: (parameter_list
+          (self_parameter
+            (this))))
+      (function_declaration
+        return_type: (primitive_type)
+        name: (identifier)
+        parameters: (parameter_list
+          (self_parameter
+            (this))
+          (parameter
+            type: (reference_type
+              type: (type_identifier))
+            name: (identifier)))
+        body: (block
+          (return_statement
+            (binary_expression
+              left: (call_expression
+                function: (member_expression
+                  object: (this)
+                  property: (field_identifier))
+                arguments: (argument_list))
+              right: (call_expression
+                function: (member_expression
+                  object: (identifier)
+                  property: (field_identifier))
+                arguments: (argument_list))))))
+      (function_declaration
+        return_type: (primitive_type)
+        name: (identifier)
+        parameters: (parameter_list
+          (self_parameter
+            (this)))
+        body: (block
+          (return_statement
+            (integer_literal)))))))
+
+================================================================================
 Interfaces
 ================================================================================
 

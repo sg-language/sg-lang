@@ -1,0 +1,19 @@
+// A generic type does not take a body that names `Self` yet (choice 3860).
+interface ICounter {
+    int count(read this)
+
+    bool same(read this, read Self other) {
+        return this.count() == other.count()
+    }
+}
+
+struct Box<T> : ICounter {
+    List<T> items
+
+    int count(read this) {
+        return (int)this.items.length()
+    }
+}
+
+void main() {
+}

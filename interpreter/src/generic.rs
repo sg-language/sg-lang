@@ -107,6 +107,25 @@ pub(crate) fn copy_method(template: &str, generics: &[TypeParam], methods: &[Fun
     Some(made)
 }
 
+/// A method of an interface with a body, copied into a type that names the interface and does
+/// not write the method (choice 3856): `Self`, written in it, becomes the place of that type in
+/// the list of types, `first`, as a type parameter in a copy of a generic function. Whether it
+/// writes `Self` at all, so that a place is taken only for one that does.
+pub(crate) fn self_placed(func: &mut Func, name: &str, first: Option<usize>) -> bool {
+    let names = [name.to_string()];
+    let mut found = false;
+    each_type(func, &mut Visit {
+        ty: &mut |ty| {
+            found |= ty.args.is_empty() && ty.name == name;
+            if let Some(first) = first {
+                placed(ty, &names, first);
+            }
+        },
+        expr: &mut |_| {},
+    });
+    found
+}
+
 /// Every type written in an expression, the name of a type parameter as its place in the list
 /// of types: the default value of a field of a generic struct, read for one list of types.
 pub(crate) fn in_expr(value: &mut Expr, names: &[String], first: usize) {

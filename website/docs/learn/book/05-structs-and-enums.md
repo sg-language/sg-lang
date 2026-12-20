@@ -413,7 +413,7 @@ reference page of `f<T>` lists every form and every error.
 ## Interfaces of your own
 
 The interfaces above are the language's. A program declares its own with `interface`: the methods a type
-must have, each written as its signature, without a body.
+has that names it, each written as its signature, without a body, or with one ([below](#a-method-with-a-body)).
 
 ```sg
 interface IShape {
@@ -540,7 +540,70 @@ Through an interface a value has the methods the interface declares and nothing 
 not printed or compared through it. When an `IShape*` ends, the value behind it ends as any value of its
 type does.
 
-An interface holds signatures and nothing else: no fields, no bodies, no functions without `this`. Its name
+### A method with a body
+
+A method of an interface can come with its body. A type that does not write the method takes the body,
+compiled for that type; a type that writes it has its own.
+
+```sg
+interface IShape {
+    double area(read this)
+    read string name(read this)
+
+    string describe(read this) {
+        return $"a {this.name()} of {this.area()}".toString()
+    }
+}
+
+struct Square : IShape {
+    double side
+
+    double area(read this) {
+        return this.side * this.side
+    }
+
+    read string name(read this) {
+        return "square"
+    }
+}
+
+struct Disc : IShape {
+    double radius
+
+    double area(read this) {
+        return 3.0 * this.radius * this.radius
+    }
+
+    read string name(read this) {
+        return "disc"
+    }
+
+    string describe(read this) {
+        return $"a round disc of {this.area()}".toString()
+    }
+}
+
+void show(read IShape shape) {
+    print(shape.describe())
+}
+
+void main() {
+    print(Square { side = 2.0 }.describe())
+    show(Disc { radius = 1.0 })
+}
+```
+
+```text
+a square of 4
+a round disc of 3
+```
+
+`Square` takes `describe` from `IShape`, and it is called on a `Square` as any method of it is. `Disc` writes
+its own, which runs on a `Disc` and through `IShape` alike. The body is checked once, where it is written:
+`this` there is any type that has `IShape`, so the body reaches the methods of `IShape` and no field. A method
+with a body can be added to an interface later without breaking the types that name it.
+
+An interface holds methods and nothing else: no fields, no functions without `this`. Its name
 starts with `I` and a capital letter, as every interface's does. It can be over others,
 `interface ISolid : IShape`, and a type that names `ISolid` then writes the methods of both; over one of the
 language too, `interface IShape : IFormattable`, and the type that names it is `IFormattable` by that.

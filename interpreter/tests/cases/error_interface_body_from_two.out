@@ -1,0 +1,10 @@
+error: `Both` has `label` from `IA` and from `IB`, so it writes `label` itself
+  a type has one method of a name, and which of the two it takes is not chosen for it
+  --> error_interface_body_from_two.sg:12:19
+ 12 | struct Both : IA, IB {
+    |                   ^^
+  `IA` gives it a body:
+  --> error_interface_body_from_two.sg:3:12
+ 3 |     string label(read this) {
+   |            ^^^^^
+  hint: `string label(read this) { ... }`

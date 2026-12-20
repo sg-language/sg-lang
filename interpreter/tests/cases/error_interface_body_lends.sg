@@ -1,0 +1,11 @@
+// An interface that lends from a source has no method with a body yet (choice 3860).
+interface ILend<from source> {
+    read string next(ref this) from source
+
+    read string again(ref this) from source {
+        return this.next()
+    }
+}
+
+void main() {
+}

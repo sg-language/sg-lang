@@ -312,8 +312,9 @@ module.exports = grammar({
       commaSep1(choice($.primitive_type, seq(optional('unsafe'), $._type_identifier), $.scoped_type_identifier)),
     ),
 
-    // `interface IShape : INamed { double area(read this) }`: the signatures of the methods a
-    // type has that names the interface after its `:`, and the interfaces it is over.
+    // `interface IShape : INamed { double area(read this) }`: the methods a type has that names
+    // the interface after its `:`, and the interfaces it is over. A method may come with its
+    // body, which a type that does not write the method takes (choice 3855).
     // `interface ILendingDecoder<from source> : IDecoder`: an interface may lend from a source
     // (choice 3221).
     interface_declaration: $ => seq(
@@ -327,7 +328,7 @@ module.exports = grammar({
 
     signature_list: $ => seq(
       '{',
-      lines($, $.function_signature),
+      lines($, choice($.function_signature, $.function_declaration)),
       '}',
     ),
 

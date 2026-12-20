@@ -1,0 +1,9 @@
+error: `next` is declared by `IReads`, which `IBuffered` is over, and a body for it in `IBuffered` is not in the language yet
+  a method is given its body by the interface that declares it, or by the type that has it: a type that names `IBuffered` writes `next`
+  --> error_interface_body_of_one_under.sg:8:9
+ 8 |     int next(ref this) {
+   |         ^^^^
+  `IReads` declares it here:
+  --> error_interface_body_of_one_under.sg:4:9
+ 4 |     int next(ref this)
+   |         ^^^^

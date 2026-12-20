@@ -1,0 +1,10 @@
+error: this is not the `isEmpty` that `ICounter` asks for
+  it takes `ref this`, and `ICounter` declares `read this`
+  --> error_interface_body_other_shape.sg:17:10
+ 17 |     bool isEmpty(ref this) {
+    |          ^^^^^^^
+  `ICounter` declares it here:
+  --> error_interface_body_other_shape.sg:5:10
+ 5 |     bool isEmpty(read this) {
+   |          ^^^^^^^
+  hint: `bool isEmpty(read this)`

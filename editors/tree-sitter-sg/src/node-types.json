@@ -10595,6 +10595,10 @@
       "required": false,
       "types": [
         {
+          "type": "function_declaration",
+          "named": true
+        },
+        {
           "type": "function_signature",
           "named": true
         }

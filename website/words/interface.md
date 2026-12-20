@@ -24,11 +24,12 @@ learn: ../docs/learn/book/05-structs-and-enums.md#built-in-interfaces
 | `IDecodable` | a format reads it back, `Order.decode(ref from)`; your own `public Result<Order, DecodeError> decode<D>(ref D from) where D : IDecoder`, and for a type that borrows from its input `... decode<D>(ref D from) from from.source where D : ILendingDecoder` |
 | `IFromTemplate` | a `$"..."` given where the struct is asked for is made into it by calls of its own: `Self begin(TemplateText template)`, `void text(ref this, read string piece)`, `void value<T>(ref this, read T value, Place place)`, and when needed `join` and `end`, none `public` |
 | `unsafe ISendable` | the writer's promise that a struct with raw pointers may go to another task: see `unsafe` |
-| `interface IName { double area(read this) }` | an interface of the program: the signatures of the methods a type has that names it |
+| `interface IName { double area(read this) }` | an interface of the program: the methods a type has that names it |
+| `double twice(read this) { return this.area() * 2.0 }` | a method of an interface with its body: a type that does not write it takes it |
 | `interface IName : IOther, IThird` | an interface over others: a type that names it has their methods too |
 | `interface IName<from source>` | an interface whose methods lend from what the type that has it borrows: `read string lend(ref this) from source` |
 | `public interface IName` | one that other modules see |
-| `struct Name : IName`, `union Name : IName`, `enum Name : IName` | a type that has it, and writes each of its methods |
+| `struct Name : IName`, `union Name : IName`, `enum Name : IName` | a type that has it, and writes each of its methods without a body |
 | `where T : IName` | asks it of a type parameter: see `where` |
 | `read IName`, `ref IName` | a value of any type that has the interface, lent to read or to change |
 | `IName*` | a value of any type that has it, owned on the heap; `IName*?` when it may be missing |
@@ -109,11 +110,11 @@ that is not `IFormattable` is a method like any other, and `print` does not use 
 
 ## An interface of the program
 
-`interface IShape { ... }`, at the top level of a file, declares an interface of the program. It holds the
-signatures of methods and nothing else: each is a method without its body, one on a line, and says how it takes
-the value it is called on, `read this`, `ref this` or `this`. An interface has no fields, no bodies, no functions
-of the type (a `create` is called on a type that is known) and no type parameters, and its methods have none of
-their own. An iterator function is not in an interface yet.
+`interface IShape { ... }`, at the top level of a file, declares an interface of the program. It holds methods
+and nothing else: each says how it takes the value it is called on, `read this`, `ref this` or `this`, and comes
+without its body, on a line of its own, or with it. An interface has no fields, no functions of the type (a
+`create` is called on a type that is known) and no type parameters, and its methods have none of their own. An
+iterator function is not in an interface yet.
 
 A method of an interface is `async` as a method of a type is: `async int next(ref this)`. The type that
 names the interface writes it `async` too. The sync and the async side of one contract are two interfaces,
@@ -134,6 +135,17 @@ of the program have an interface of the program; a number, a `string` or a `List
 
 `Self` in a signature is the type that has the interface: `bool same(read this, read Self other)` is written
 `bool same(read this, read Point other)` in `Point`. `Self` is written only in an interface.
+
+A method that comes with its body, `double twice(read this) { return this.area() * 2.0 }`, is one a type that
+names the interface need not write. A type that does not write it takes the body, compiled for that type as a
+method of its own: it is called on the type, through the interface and on a type parameter, and `Self` in it is
+the type. The body is checked once, where it is written, as a method of any type that has the interface: `this`
+reaches the methods the interface declares and those of the interfaces it is over, and no field. What it names
+it names from its own module. A type that writes the method has its own everywhere, through the interface too,
+written as the interface declares it. When two interfaces of a type declare one method and one of them gives it
+a body, the type writes the method. A method with a body may be `async` and give default values. An interface
+whose methods lend from a source has no method with a body yet, and a generic type writes a method whose body
+names `Self` itself. A method with a body can be added to an interface without breaking the types that name it.
 
 An interface is over others when it names them after its colon, `interface IStream : IReader, IWriter`. A type
 that names `IStream` writes the methods of all three and goes wherever one of them is asked for. A method two
@@ -473,6 +485,76 @@ Square { side = 2 }
 `IShape` declares two methods, and `Square` and `Circle` write both. `total` and `enlarge` are written once
 for any type that has `IShape`, and compiled for `Square` and for `Circle`: `shape.area()` in `total` is a
 plain call of `Square.area`. `enlarge` takes its shape with `ref`, since `grow` takes `ref this`.
+
+### A method with a body
+
+```sg
+interface IShape {
+    double area(read this)
+    read string name(read this)
+
+    bool isLargerThan(read this, read IShape other) {
+        return this.area() > other.area()
+    }
+
+    string describe(read this) {
+        return $"{this.name()} of {this.area()}".toString()
+    }
+}
+
+struct Circle : IShape {
+    double radius
+
+    double area(read this) {
+        return 3.0 * this.radius * this.radius
+    }
+
+    read string name(read this) {
+        return "circle"
+    }
+}
+
+struct Square : IShape {
+    double side
+
+    double area(read this) {
+        return this.side * this.side
+    }
+
+    read string name(read this) {
+        return "square"
+    }
+
+    string describe(read this) {
+        return $"a square with side {this.side}".toString()
+    }
+}
+
+void show(read IShape shape) {
+    print(shape.describe())
+}
+
+void main() {
+    var circle = Circle { radius = 2.0 }
+    var square = Square { side = 3.0 }
+    print(circle.isLargerThan(square))
+    print(circle.describe())
+    show(circle)
+    show(square)
+}
+```
+
+```text
+true
+circle of 12
+circle of 12
+a square with side 3
+```
+
+`Circle` writes `area` and `name`, and takes `isLargerThan` and `describe` from `IShape`: the area of the
+circle is 12 and that of the square 9, so the first line is `true`, and `circle.describe()` is the body of
+`IShape` run for `Circle`. `Square` writes its own `describe`, which `show` runs through `IShape` as well:
+`show(circle)` runs the body of `IShape`, `show(square)` the method of `Square`.
 
 ### An interface over others, and `Self`
 
@@ -1106,9 +1188,7 @@ error: `work` takes an `IShape*` here, which holds an `IShape`, which cannot go 
 interface IShape {
     double side
 
-    double area(read this) {
-        return this.side * this.side
-    }
+    double area(read this)
 }
 
 void main() {
@@ -1122,17 +1202,71 @@ error: an interface has no fields, and `side` is written as one
  2 |     double side
    |            ^^^^
   hint: a method that gives the value: `double side(read this)`
-
-error: `area` has a body, and an interface holds only the signature of a method
-  each type that names the interface writes the method; what would be the same for all of them is a function that asks for the interface with `where`
-  --> example.sg:4:28
- 4 |     double area(read this) {
-   |                            ^
-  hint: `double area(read this)`
 ```
 
-A body, a function without `this`, `public` on a method and type parameters are refused the same way, each
-with its own message.
+A function without `this`, `public` on a method and type parameters are refused the same way, each with its
+own message.
+
+### A field in the body of a method of an interface
+
+```sg error
+interface IShape {
+    double area(read this)
+
+    double doubled(read this) {
+        return this.radius * 2.0
+    }
+}
+
+void main() {
+}
+```
+
+```text
+error: `this` is any type that is `IShape`, so it has no fields here
+  the body of a method of `IShape` reaches the type through the methods `IShape` declares
+  --> example.sg:5:21
+ 5 |         return this.radius * 2.0
+   |                     ^^^^^^
+  hint: a method of `IShape` that gives the value: `radius(read this)`, which each type writes
+```
+
+The body is checked once, for every type that may take it, so it sees what the interface declares and nothing
+of a type.
+
+### One method from two interfaces, with a body
+
+```sg error
+interface ILabeled {
+    string label(read this) {
+        return "a label"
+    }
+}
+
+interface INamed {
+    string label(read this)
+}
+
+struct Tag : ILabeled, INamed {
+    int count
+}
+
+void main() {
+}
+```
+
+```text
+error: `Tag` has `label` from `ILabeled` and from `INamed`, so it writes `label` itself
+  a type has one method of a name, and which of the two it takes is not chosen for it
+  --> example.sg:11:24
+ 11 | struct Tag : ILabeled, INamed {
+    |                        ^^^^^^
+  `ILabeled` gives it a body:
+  --> example.sg:2:12
+ 2 |     string label(read this) {
+   |            ^^^^^
+  hint: `string label(read this) { ... }`
+```
 
 ### An async method of an interface that is not awaited
 

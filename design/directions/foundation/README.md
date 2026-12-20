@@ -73,8 +73,9 @@ latency, and low use of memory and of the processor.
    [3153](../../decisions/2026-12-08.md#open-unions), built with
    [3181 to 3183](../../decisions/2026-12-08.md#open-unions-and-enums-as-built)), and a variant that may carry more
    carries a struct (3149).
-   Others plug in through interfaces (3150), and a published interface of `std` gains no method: a new one comes in
-   an interface beside it (3151). The page of each part says, when the part starts, what grows without breaking
+   Others plug in through interfaces (3150), and a published interface of `std` gains a method only with its body,
+   which a type that does not write the method takes (3151, read again by
+   [3861](../../decisions/2026-12-20.md#methods-of-an-interface-with-a-body)). The page of each part says, when the part starts, what grows without breaking
    (3152).
 
 ## The parts, in order
@@ -206,7 +207,8 @@ built of the framework, routing and the middleware leaves `std` for packages, ke
 `archive/http-framework`; `std.http` keeps the protocol and one contract of a handler, `IHttpApplication` (3838,
 3839). Before the preview come, in this order (3848, [3849 and
 3850](../../decisions/2026-12-20.md#the-framework-taken-out), [3851 to
-3854](../../decisions/2026-12-20.md#the-doors-of-a-request)):
+3854](../../decisions/2026-12-20.md#the-doors-of-a-request), [3855 to
+3861](../../decisions/2026-12-20.md#methods-of-an-interface-with-a-body)):
 
 1. The framework, routing, the middleware, the files and `std.app` out of `std`, with the conditions and the
    compression the server answered of its own (3841, 3842, 3844, 3845); HTTP/2 stays (3843), and so does `Secret`,
@@ -215,7 +217,9 @@ built of the framework, routing and the middleware leaves `std` for packages, ke
    outside `std` (3840): the client, the scheme, the host, the path base and the path a link writes, and the
    filters it gives an answer (3851 to 3853), proven by `tests/packages/lib/forwarded` (3854). Done on 20 December
    2026.
-3. A method of an interface with a body (3847).
+3. A method of an interface with a body (3847), checked once where it is written and compiled for each type that
+   takes it ([3855 to 3861](../../decisions/2026-12-20.md#methods-of-an-interface-with-a-body)). Done on 20
+   December 2026.
 4. The doors of the modules, each proven by a kind outside `std`: `sql`, built again async first (3846), `log`,
    `net`, `tls`, `crypto`, `hash`, `compression` and `time`.
 

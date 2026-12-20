@@ -1,0 +1,25 @@
+// The body of a method of an interface calls the methods it declares and no other of the type
+// (choice 3856).
+interface IShape {
+    double area(read this)
+
+    double doubled(read this) {
+        return this.grow() * 2.0
+    }
+}
+
+struct Circle : IShape {
+    double radius
+
+    double area(read this) {
+        return this.radius
+    }
+
+    double grow(read this) {
+        return 1.0
+    }
+}
+
+void main() {
+    print(Circle { radius = 1.0 }.doubled())
+}
