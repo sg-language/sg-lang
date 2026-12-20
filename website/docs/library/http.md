@@ -216,6 +216,7 @@ It prints, with the log's line on the standard error:
 | `void useCrossOriginProtection(ref this, CrossOriginProtection options = CrossOriginProtection {})` | Adds the [protection against requests from other sites](#requests-from-other-origins), after CORS, as Go's `CrossOriginProtection` |
 | `void useRateLimiter(ref this, RateLimiter options)` | Adds the link of [limits on rate](#limits-on-rate), after the protection, as ASP.NET Core's `UseRateLimiter` |
 | `void useRequestTimeouts(ref this, RequestTimeouts options)` | Adds the link of [timeouts](#the-time-of-a-request), after the limits on rate, as ASP.NET Core's `UseRequestTimeouts` |
+| `void useResponseCompression(ref this, ResponseCompression options = ResponseCompression {})` | Adds the link of [compression](#compression-of-answers), after the timeouts, as ASP.NET Core's `UseResponseCompression` |
 | `void shapeProblems(ref this, IProblemShaper* shaper)` | Adds a [shaper](#iproblemshaper) run on every problem the application writes, after those added before it |
 | `void fallback(ref this, IEndpoint* endpoint)` | The endpoint of a request that no [route](#routes) takes, as ASP.NET Core's `MapFallback`: a page that a script in the browser routes itself; with none, such a request is answered 404 |
 | `async Result<void, IoError> handleAsync(read this, ref HttpContext ctx)` | Runs the links and the endpoint, and answers the error one of them gives back, as [`HttpError`](#httperror) says |
@@ -1438,6 +1439,7 @@ What a route says of itself, given after its endpoint or a group's state; `Route
 | `bool? rateLimiting = null` | `false` for a route no [policy of limits on rate](#limits-on-rate) counts, the global one too, as ASP.NET Core's `DisableRateLimiting`; `null` for its group's, counted. A route that also names a policy ends the run before it serves |
 | `Duration? timeout = null` | The [time of a request](#the-time-of-a-request) of the route, as ASP.NET Core's `WithRequestTimeout`, kept by `app.useRequestTimeouts(...)`, which a route that says one needs; `Duration.fromSeconds(0)` for none, over the default; `null` for its group's, or the default. A negative one ends the run before it serves |
 | `bool? compressedBodies = null` | `true` for a route whose requests may send their [bodies compressed](#bodies-sent-compressed), in gzip or deflate, given opened by every read; `null` for its group's, as they came |
+| `bool? compress = null` | `true` for a route whose answers are [compressed](#compression-of-answers) over HTTPS too, by `app.useResponseCompression()`, which a route that says either needs: one whose answers hold no secret beside text a client sent; `false` for one whose answers are never compressed; `null` for its group's, compressed over HTTP alone |
 
 ## `Endpoint`
 
@@ -1885,7 +1887,7 @@ runs where `start` adds it, and one that does one of these things takes its plac
 | 10 | `useRateLimiter` | `UseRateLimiter` |
 | 11 | `useRequestTimeouts` | `UseRequestTimeouts` |
 | 12 | Caching | `UseOutputCache` |
-| 13 | Compression | `UseResponseCompression` |
+| 13 | `useResponseCompression` | `UseResponseCompression` |
 | 14 | The program's own links | Anywhere |
 | | *The links of the route's [groups](#groups-of-routes), the outer group's first* | |
 | | *The endpoint, inside its [filters](#filters-of-an-endpoint)* | Endpoint filters |
@@ -2205,6 +2207,32 @@ The headers stay as the client wrote them: `content-length` is the length of wha
 app.routes.post("/events", ingest, Route { compressedBodies = true, maxBodyBytes = 10000000 })
 ```
 
+### Compression of answers
+
+`app.useResponseCompression()` compresses the answers of the application, as ASP.NET Core's
+`UseResponseCompression`: an answer of text, of 1 KB or more when its length is known, in gzip or deflate as the
+request's `accept-encoding` weighs them, at the level that costs least, as it is written, with `vary:
+accept-encoding`; the rules of [compressed answers](#compressed-answers), which the link turns on for each
+request. The types of text are `text/*`, JSON, JavaScript, XML and SVG, and those whose name ends `+json` or
+`+xml`; [`ResponseCompression`](#responsecompression) names others in their place.
+
+Over HTTPS, the connection's or a proxy's, an answer is compressed only for a [route](#route) or a
+[group](#groups-of-routes) that says `Route { compress = true }`, or once the endpoint calls
+`ctx.response.allowCompression()`: an answer that holds a secret beside text a client sent tells the secret by
+its size (BREACH), so ASP.NET Core leaves HTTPS out unless it is told, and the program knows which answers hold
+none. A route that says `Route { compress = false }` is never compressed, over HTTP either. A file compressed
+beforehand is sent as it is.
+
+```sg nocheck
+app.useResponseCompression()
+app.routes.get("/catalog", catalog, Route { compress = true })
+app.routes.get("/account", account)
+app.routes.get("/archive.tar", archive, Route { compress = false })
+```
+
+A route that says `compress` with no link, a type that is not one, and `app.server.compressAnswers` beside the
+link end the run before it serves: the answers of an application are compressed by the link alone.
+
 ### The log of requests
 
 `app.useHttpLogging()` writes a line in the [log](./log.md) for each request once it is answered: the method, the
@@ -2483,6 +2511,15 @@ The options of [`app.useRequestTimeouts(...)`](#the-time-of-a-request), as ASP.N
 | Field | What it is |
 |---|---|
 | `Duration? defaultTimeout = null` | The time of a request whose route says none; `null` or `Duration.fromSeconds(0)` for none, so that only the routes that say a time have one. A negative one, or one past 2,147,483,647 milliseconds, ends the run before it serves |
+
+## `ResponseCompression`
+
+The options of [`app.useResponseCompression()`](#compression-of-answers), as ASP.NET Core's
+`ResponseCompressionOptions`.
+
+| Field | What it is |
+|---|---|
+| `List<string>? types = null` | The types of what is compressed, in place of those of text: one, `application/wasm`, or all of one kind, `image/*`, in any case; `null` for `text/*`, JSON, JavaScript, XML, SVG and the types whose name ends `+json` or `+xml`. One with parameters, `*/*`, and one that is not a type end the run before it serves |
 
 ## `IMiddleware`
 
@@ -3313,7 +3350,7 @@ In a program run by [`HttpApp.runAsync`](#httpapp), an operator sets the limits 
 | `int shutdownTimeout` | 25000 | Milliseconds the requests being served are given to end once the listeners close |
 | `bool stopOnSignals` | `true` | Whether `SIGTERM` and Ctrl-C stop it, as well as its token |
 | `long? maxConnections` | `null` | The most connections the listeners keep open at once; `null` for what the system allows |
-| `bool compressAnswers` | `false` | Compresses an answer of text in gzip or deflate for a client that takes one: [compressed answers](#compressed-answers) |
+| `bool compressAnswers` | `false` | Compresses an answer of text in gzip or deflate for a client that takes one: [compressed answers](#compressed-answers). An [`HttpApp`](#httpapp) compresses by its [link](#compression-of-answers) instead, and ends the run before it serves when this is set |
 
 ## `ListenOptions`
 
@@ -3527,6 +3564,7 @@ As [`HttpRequest`](#httprequest): `method()`, `target()`, `minorVersion()`, `hea
 |---|---|
 | `read string host(read this)` | The host the request is for, with its port when it has one, as written: that of the target when it is a whole URL, of `:authority` over HTTP/2, else of `Host`; empty for HTTP/1.0 without one. A proxy's, once [`useForwardedHeaders`](#the-links-in-front) has taken it |
 | `read string scheme(read this)` | `https` over TLS, else `http`; a proxy's, once `useForwardedHeaders` has taken it |
+| `bool preconditionFails(read this, read string etag, DateTime? modified = null)` | Whether a [condition](#conditional-requests) of the request, `if-match`, `if-unmodified-since` or `if-none-match`, fails for the resource as it is now, of the tag `etag` (`"7"` or `W/"7"`, empty for none) and changed at `modified` (`null` for no date): what an endpoint that changes a resource asks before it does, and answers 412 when it does. Of a `GET` or a `HEAD`, a condition that would be answered 304 does not fail: the server answers 304 itself once the answer has the tag |
 | `read string pathBase(read this)` | The part of the path the [links in front](#the-links-in-front) took off it, a proxy's prefix and then what `usePathBase` took, as the request wrote it, decoded; empty when none was |
 | `read string? contentType(read this)` | The type of the body as its `content-type` says it, parameters included; `null` with none |
 | `long? contentLength(read this)` | The length of the body as its `content-length` says it; `null` with none, as for a body in chunks |
@@ -3879,7 +3917,7 @@ A boundary has 1 to 70 of the characters RFC 2046 gives it, with no space at its
 | `void closeAfterAnswer(ref this)` | Closes the connection once the request is answered |
 | `HttpHeaders trailers` | The trailers of the answer, a public field, sent after its body when `supportsTrailers()` and dropped otherwise; `content-length`, `transfer-encoding` and `connection` are `InvalidInput` as the answer ends |
 | `bool supportsTrailers(read this)` | Whether `trailers` are sent: over [HTTP/2](#http2) always, over HTTP/1.1 when the request said `te: trailers` and the answer goes in chunks, begun without a length |
-| `void allowCompression(ref this)` | Lets this answer be compressed over HTTPS, before it begins, when `compressAnswers` says so: for an answer that holds no secret beside text the client sent. Over HTTP it changes nothing |
+| `void allowCompression(ref this)` | Lets this answer be compressed over HTTPS, before it begins, when `compressAnswers` or [the link of compression](#compression-of-answers) says so: for an answer that holds no secret beside text the client sent. Over HTTP it changes nothing |
 
 The calls take no token: the limits of the connection and the stop of the server hold them. Once the client has
 gone or a limit has closed the connection they write nothing and give `Cancelled`; a request the stop's time ran out
@@ -4010,7 +4048,8 @@ value as their own; a key with the name of its part in front, `"tenants.current"
 ## Compressed answers
 
 With `compressAnswers`, the server compresses an answer for a client whose `accept-encoding` takes gzip or deflate,
-and the application writes it as it would any other. The coding is the one of the greater weight, named or taken by
+and the application writes it as it would any other; the answers of an [`HttpApp`](#httpapp) are compressed by
+its [link of compression](#compression-of-answers) instead, by these rules. The coding is the one of the greater weight, named or taken by
 `*`, gzip when the two weigh the same; one of weight 0 is not taken. Deflate is zlib's format, as RFC 9110 names it.
 It is off by default, as in ASP.NET Core and nginx: over HTTPS, an answer that holds a secret beside text the client
 sent tells the secret by its size (BREACH). So over [HTTPS](#https) an answer is compressed only once its
@@ -4042,6 +4081,45 @@ async Result<void, IoError> serve(CancellationToken token) {
     var server = HttpServer(Pages {}, HttpServerOptions { compressAnswers = true })
     try server.listen(":8080")
     return await server.runAsync(token)
+}
+```
+
+## Conditional requests
+
+The server holds every answer to the conditions of its request, as nginx does, with no link nor option: an answer
+of 200 to a `GET` or a `HEAD` that has an `etag` or a `last-modified` is answered 304, with no body, when the
+request's `if-none-match` names its tag (compared weakly) or `*`, or, without `if-none-match`, its
+`if-modified-since` is not before the date; and 412 when `if-match` names none of its tags (compared strongly: a
+weak tag never passes), or, without `if-match`, `if-unmodified-since` is before the date, in the order of RFC 9110
+(13.2.2). The answer of 304 keeps the headers the application set, its tag made weak and `vary` as they would have
+been on the answer compressed; whatever the application writes of the body after it begins is dropped, so an
+answer given whole, begun with a length or in chunks, and through the [filters](#the-pipeline) of links, are all
+held to them. An answer of another status, one of no tag nor date, and a request of another method are as the
+application gives them. A date that does not read is passed over; a request of no condition costs nothing more.
+
+A tag the application gives is one it knows without making the body, a version or the time of a change, so a
+client that asks again is answered with no body:
+
+```sg nocheck
+async Result<JsonAnswer<Order>, HttpError> getOrder(OrderKey key, read Shop shop, ref HttpContext ctx) {
+    var order = try shop.orders.find(key.id)
+    try ctx.response.headers.set("etag", $"\"{order.version}\"".toString())
+    return Ok(JsonAnswer { value = order })
+}
+```
+
+A request that changes a resource is held to its conditions before it changes it, by the program, which alone
+knows the resource as it is: `ctx.request.preconditionFails(etag, modified)` says whether one fails, and the
+endpoint answers 412, so that a client that read the resource does not write over a change it has not seen.
+
+```sg nocheck
+async Result<NoContent, HttpError> deleteOrder(OrderKey key, read Shop shop, ref HttpContext ctx) {
+    var order = try shop.orders.find(key.id)
+    if ctx.request.preconditionFails($"\"{order.version}\"".toString()) {
+        return Error(HttpError.status(412))
+    }
+    try shop.orders.remove(key.id)
+    return Ok(NoContent {})
 }
 ```
 

@@ -650,7 +650,7 @@ function in an endpoint and give it to `add`.
    `Route` with `name` and `maxBodyBytes`, `ctx.endpoint` and `call.endpoint`; and the page of the site on a program
    of many endpoints on the same day, which ends it. The timeout of a route, and a route of events that has none, came
    on 20 December 2026 with the timeouts of part 8, its fourth slice ([limits](http-middleware.md#the-slices)),
-   and `compressedBodies` with them.*
+   and `compressedBodies` with them; `compress` the same day, with the link of compression of its fifth.*
 4. **Links made from a route,** from the function, and the name an endpoint is given by its module and its
    function (proposal 20), with the record of a function that tells two apart, one feature of the language; the
    page of a program of many endpoints shows both. *Built on 19 December 2026: `handler.name()` (choice 3773),

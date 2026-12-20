@@ -516,6 +516,19 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         this.addAfterRouting(new link, HttpPlaceTimeout)
     }
 
+    // Adds the link of compression (part 8, proposal 18), after the timeouts, as ASP.NET Core's
+    // `UseResponseCompression`: an answer of text is compressed in gzip or deflate for a client
+    // whose `accept-encoding` takes one; over HTTPS only for a route that says
+    // `Route { compress = true }` (choice 3105), or an answer the endpoint allows with
+    // `ctx.response.allowCompression()`. A route that says `Route { compress = false }` is never
+    // compressed. A type of `options` that is not one is an error of the start, and so is a route
+    // that says `compress` without the link, and the server's `compressAnswers` beside it.
+    public void useResponseCompression(ref this, ResponseCompression options = ResponseCompression {}) {
+        this.placing("useResponseCompression", HttpPlaceCompression, false)
+        var link = HttpCompressionLink.made(options, ref this.mistakes)
+        this.addAfterRouting(new link, HttpPlaceCompression)
+    }
+
     // Puts a link of `std` in its place (choice 3106): one added twice, after a link of a later
     // place, or before routing after a link of `use`, is a mistake of the start, which names the
     // two and writes the order.
@@ -717,6 +730,13 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         }
         if !app.added("useRequestTimeouts") && app.routes.table.saysTimeout() {
             app.mistakes.add("a route says a time in `Route.timeout`, and times are kept by the link of timeouts, which `app.useRequestTimeouts(...)` adds")
+        }
+        if !app.added("useResponseCompression") && app.routes.table.saysCompress() {
+            app.mistakes.add("a route says whether its answers are compressed in `Route.compress`, and they are compressed by the link of compression, which `app.useResponseCompression()` adds")
+        }
+        // One way to compress answers, the link's, as ASP.NET Core has (choice 3832).
+        if app.server.compressAnswers {
+            app.mistakes.add("`app.server.compressAnswers` is for a server without `HttpApp`: the answers of an application are compressed by the link of compression, which `app.useResponseCompression()` adds, and which `Route.compress` tells about HTTPS")
         }
         if !app.mistakes.isEmpty() {
             var text = List<byte>()

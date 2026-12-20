@@ -375,6 +375,9 @@ struct HttpReading {
     HttpBodyKind bodyKind
     long bodyLength
     bool expectContinue
+    // Whether the request has a header of a condition, `if-` and a name (RFC 9110, 13.1), which the
+    // answer to a `GET` or a `HEAD` is held to (part 8, proposal 17, choice 3831).
+    bool conditional = false
     // Whether the body has been read to its end, as a stream or let go of; `true` for a request
     // without one.
     bool bodyRead
@@ -691,6 +694,7 @@ struct HttpReading {
         this.bodyKind = HttpBodyKind.NoBody
         this.bodyLength = 0
         this.expectContinue = false
+        this.conditional = false
         this.bodyRead = false
         this.bodyMost = this.options.maxBodyBytes
         this.streamed = false
@@ -873,6 +877,8 @@ struct HttpReading {
                 }
             } else if httpSameName(name, "te".asBytes()) {
                 writing.trailersAsked = writing.trailersAsked || httpHasToken(value, "trailers")
+            } else if name.length() > 3 && httpSameName(name[0..3], "if-".asBytes()) {
+                this.conditional = true
             }
             q = httpNextLine(b, eol)
         }

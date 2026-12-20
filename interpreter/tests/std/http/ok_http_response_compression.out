@@ -1,0 +1,59 @@
+-- over HTTP
+GET /text HTTP/1.1 | accept-encoding: gzip
+    -> 200, content-type: text/plain; charset=utf-8, vary: accept-encoding, content-encoding: gzip, content-length: 81, 81 bytes
+GET /text HTTP/1.1 | accept-encoding: deflate
+    -> 200, content-type: text/plain; charset=utf-8, vary: accept-encoding, content-encoding: deflate, content-length: 69, 69 bytes
+GET /text HTTP/1.1 | accept-encoding: gzip;q=0.5, deflate
+    -> 200, content-type: text/plain; charset=utf-8, vary: accept-encoding, content-encoding: deflate, content-length: 69, 69 bytes
+GET /text HTTP/1.1
+    -> 200, content-type: text/plain; charset=utf-8, vary: accept-encoding, content-length: 2304, 2304 bytes
+GET /text HTTP/1.1 | accept-encoding: br
+    -> 200, content-type: text/plain; charset=utf-8, vary: accept-encoding, content-length: 2304, 2304 bytes
+HEAD /text HTTP/1.1 | accept-encoding: gzip
+    -> 200, content-type: text/plain; charset=utf-8, content-length: 2304, no body
+GET /short HTTP/1.1 | accept-encoding: gzip
+    -> 200, content-type: text/plain; charset=utf-8, content-length: 104, 104 bytes
+GET /image HTTP/1.1 | accept-encoding: gzip
+    -> 200, content-type: image/png, content-length: 2304, 2304 bytes
+GET /wasm HTTP/1.1 | accept-encoding: gzip
+    -> 200, content-type: application/wasm, content-length: 2304, 2304 bytes
+GET /secure HTTP/1.1 | accept-encoding: gzip
+    -> 200, content-type: text/plain; charset=utf-8, vary: accept-encoding, content-encoding: gzip, content-length: 81, 81 bytes
+GET /never HTTP/1.1 | accept-encoding: gzip
+    -> 200, content-type: text/plain; charset=utf-8, content-length: 2304, 2304 bytes
+GET /allowed HTTP/1.1 | accept-encoding: gzip
+    -> 200, content-type: text/plain; charset=utf-8, vary: accept-encoding, content-encoding: gzip, content-length: 81, 81 bytes
+GET /open/text HTTP/1.1 | accept-encoding: gzip
+    -> 200, content-type: text/plain; charset=utf-8, vary: accept-encoding, content-encoding: gzip, content-length: 81, 81 bytes
+GET /open/off HTTP/1.1 | accept-encoding: gzip
+    -> 200, content-type: text/plain; charset=utf-8, content-length: 2304, 2304 bytes
+GET /missing HTTP/1.1 | accept-encoding: gzip
+    -> 404, content-type: application/problem+json, content-length: 122, a problem
+GET /text HTTP/1.1 | x-forwarded-proto: https | accept-encoding: gzip
+    -> 200, content-type: text/plain; charset=utf-8, content-length: 2304, 2304 bytes
+GET /secure HTTP/1.1 | x-forwarded-proto: https | accept-encoding: gzip
+    -> 200, content-type: text/plain; charset=utf-8, vary: accept-encoding, content-encoding: gzip, content-length: 81, 81 bytes
+GET /allowed HTTP/1.1 | x-forwarded-proto: https | accept-encoding: gzip
+    -> 200, content-type: text/plain; charset=utf-8, vary: accept-encoding, content-encoding: gzip, content-length: 81, 81 bytes
+GET /open/text HTTP/1.1 | x-forwarded-proto: https | accept-encoding: gzip
+    -> 200, content-type: text/plain; charset=utf-8, vary: accept-encoding, content-encoding: gzip, content-length: 81, 81 bytes
+GET /open/off HTTP/1.1 | x-forwarded-proto: https | accept-encoding: gzip
+    -> 200, content-type: text/plain; charset=utf-8, content-length: 2304, 2304 bytes
+GET /never HTTP/1.1 | x-forwarded-proto: https | accept-encoding: gzip
+    -> 200, content-type: text/plain; charset=utf-8, content-length: 2304, 2304 bytes
+-- the types named
+GET /text HTTP/1.1 | accept-encoding: gzip
+    -> 200, content-type: text/plain; charset=utf-8, content-length: 2304, 2304 bytes
+GET /image HTTP/1.1 | accept-encoding: gzip
+    -> 200, content-type: image/png, vary: accept-encoding, content-encoding: gzip, content-length: 81, 81 bytes
+GET /wasm HTTP/1.1 | accept-encoding: gzip
+    -> 200, content-type: application/wasm, vary: accept-encoding, content-encoding: gzip, content-length: 81, 81 bytes
+-- what ends the run before it serves
+no link: a route says whether its answers are compressed in `Route.compress`, and they are compressed by the link of compression, which `app.useResponseCompression()` adds
+the server's too: `app.server.compressAnswers` is for a server without `HttpApp`: the answers of an application are compressed by the link of compression, which `app.useResponseCompression()` adds, and which `Route.compress` tells about HTTPS
+types: `app.useResponseCompression()`: `json` in `types` is not a type, as `application/json` or `text/*` is
+`app.useResponseCompression()`: `*/*` in `types` is not a type, as `application/json` or `text/*` is
+`app.useResponseCompression()`: `text/html; charset=utf-8` in `types` is not a type, as `application/json` or `text/*` is
+`app.useResponseCompression()`: `text/` in `types` is not a type, as `application/json` or `text/*` is
+`app.useResponseCompression()`: `/plain` in `types` is not a type, as `application/json` or `text/*` is
+out of order: `app.useRequestTimeouts()` was called after `app.useResponseCompression()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, `useCors`, `useCrossOriginProtection`, `useRateLimiter`, `useRequestTimeouts` and `useResponseCompression`, in that order; the program's own links run where `start` adds them

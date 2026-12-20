@@ -19,8 +19,10 @@
 // trusted or its route lets it through; with limits on rate (choices 3827 and 3828), no client, as
 // the harness puts it in a partition apart from the link, reaches an endpoint more often than its
 // policy lets it; with a route that takes bodies sent compressed (choice 3829), what its endpoint
-// reads of a body is never past the route's limit, whatever came. The first two bytes choose how;
-// the first:
+// reads of a body is never past the route's limit, whatever came; with the link of compression and
+// a route of tags (choices 3831 and 3832), the conditions of a request turn its answer, whole, in
+// parts of a length or in chunks, compressed or not, to 304 or 412 without a panic, and what the
+// endpoint writes after is dropped. The first two bytes choose how; the first:
 //   bit 0      the link of hosts
 //   bits 1-2   the most a read of the stream gives: all there is room for, 1, 7 or 64 bytes
 //   bit 3      HTTP/1.1 alone, or HTTP/2 beside it, told apart by the first bytes after the header
@@ -38,9 +40,12 @@
 //   bit 5      the link of limits on rate, a global policy of 2 requests an hour for each client
 //   bit 6      the route `POST /packed`, which takes bodies sent compressed, of 1000 bytes at most,
 //              and whose endpoint reads its body as a stream, 100 bytes at a time
-//   bit 7      nothing: `serveConnectionAsync` takes none of the steps of the start of
-//              `HttpApp.runAsync`, which add the links of `useDefaults` and open the folders of
-//              `files`; they come with the library of tests (choice 3822)
+//   bit 7      the link of compression, and the route `GET /tagged`, compressed over HTTPS too,
+//              whose answer has a tag and a date and is given whole, in parts of a length
+//              (`?parts`) or in chunks (`?chunks`)
+// `serveConnectionAsync` takes none of the steps of the start of `HttpApp.runAsync`, which add the
+// links of `useDefaults` and open the folders of `files`; they come with the library of tests
+// (choice 3822).
 
 extern {
     void sgFuzzInput(raw byte target)
@@ -133,6 +138,8 @@ struct Look : IEndpoint, IClonable {
     bool limited
     // The route takes bodies sent compressed: its endpoint reads the body.
     bool reads
+    // The route of tags: its answer has a tag and a date.
+    bool tagged
     // The requests of each client that reached an endpoint, by the partition of the harness.
     shared locked Reached reached
 
@@ -221,9 +228,36 @@ struct Look : IEndpoint, IClonable {
                 }
             }
         }
+        if this.tagged {
+            return await taggedAsync(ref ctx)
+        }
         try await ctx.response.respondAsync(200, "text/plain", "seen".asBytes())
         return Ok()
     }
+}
+
+// An answer of a tag and a date, long enough to be compressed: whole, in parts of a length, or in
+// chunks with a flush between them, as the query asks.
+async Result<void, HttpError> taggedAsync(ref HttpContext ctx) {
+    try ctx.response.headers.set("etag", "\"v1\"")
+    try ctx.response.headers.set("last-modified", "Tue, 15 Dec 2026 10:00:00 GMT")
+    var part = "a line of text that compresses well\n".repeat(32)
+    var query = ctx.request.target()
+    if query.contains("parts") {
+        try await ctx.response.beginAsync(200, "text/plain", part.length() * 2)
+        try await ctx.response.writeAsync(part.asBytes())
+        try await ctx.response.writeAsync(part.asBytes())
+        try await ctx.response.endAsync()
+    } else if query.contains("chunks") {
+        try await ctx.response.beginAsync(200, "text/plain")
+        try await ctx.response.writeAsync(part.asBytes())
+        try await ctx.response.flushAsync()
+        try await ctx.response.writeAsync(part.asBytes())
+        try await ctx.response.endAsync()
+    } else {
+        try await ctx.response.respondAsync(200, "text/plain", part.repeat(2).asBytes())
+    }
+    return Ok()
 }
 
 // The most bytes of a body of the route that takes bodies sent compressed.
@@ -474,6 +508,7 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
     var crossing = (after & 16) != 0
     var limited = (after & 32) != 0
     var packed = (after & 64) != 0
+    var tagged = (after & 128) != 0
     if logged {
         _ = await Log.toFileAsync("/dev/null")
     }
@@ -504,12 +539,20 @@ async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
             global = "each"
         })
     }
-    var look = Look { hosts = hosts, secured = secured, redirects = redirects, networks = networks, crossing = crossing, open = false, limited = limited, reads = false, reached = new shared locked Reached { each = HashMap<string, int>() } }
+    if tagged {
+        app.useResponseCompression()
+    }
+    var look = Look { hosts = hosts, secured = secured, redirects = redirects, networks = networks, crossing = crossing, open = false, limited = limited, reads = false, tagged = false, reached = new shared locked Reached { each = HashMap<string, int>() } }
     app.fallback(new look.clone())
     if logged {
         app.routes.add("GET", "/items/{id}", new look.clone())
         app.routes.add("GET", "/files/{*path}", new look.clone())
         app.routes.health("/health")
+    }
+    if tagged {
+        var tags = look.clone()
+        tags.tagged = true
+        app.routes.add("GET", "/tagged", new tags, Route { compress = true })
     }
     if packed {
         var reading = look.clone()

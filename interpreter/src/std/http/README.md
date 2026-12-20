@@ -73,6 +73,14 @@ The types are seen from every file of a program, with no `require` line and no `
   own token back, and answers 504 an error of a cancel (`HttpError.Cancelled`) before the answer has begun. The
   bodies sent compressed (proposal 15, choice 3829) are read in `server.sg`: `takeCompressed` marks the request
   when its route says `compressedBodies`, and `HttpOpening` opens what `readPartAsync` reads.
+- `caching.sg`: the link of compression (part 8, proposal 18, choice 3832), which `app.useResponseCompression()` of
+  `app.sg` adds after the timeouts: `ResponseCompression`; `HttpCompressionLink` turns on the compression of the
+  server for each request (`offerCompression` of the answer), held back over HTTPS unless the route says
+  `Route.compress`, with the types it names in an `HttpPackTypes` the requests share. The conditions of a request
+  (proposal 17, choice 3831) need no link: the parser of `http.sg` marks a request with a header of `if-`, the
+  serving loop of `server.sg` keeps an `HttpConditions` for a `GET` or a `HEAD` so marked, and the answer, as it
+  begins, is turned to 304 or 412 (`conditionOf`, `answerBareAsync`) when it has a tag or a date they hold it to;
+  `preconditionFails` of the request reads the same for an endpoint, and the files of `answers.sg` too.
 - `routing.sg`: the routes of `HttpApp` (choices 3726 to 3729): `Routes<S>`, `app.routes`, each a method, a template
   and what answers it, an `IHttpRouted` of `endpoints.sg`, made into a tree of segments as `add` adds them, with the ties and the templates that do not
   read kept for `runAsync` to name; a request's route found once, where the links of `useBeforeRouting` end, and

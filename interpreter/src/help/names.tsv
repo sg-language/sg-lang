@@ -316,6 +316,7 @@ RegexError	library type	Types of the library	a type of the library, in Regular e
 RegexErrorKind	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#a-pattern-of-the-program-and-one-made-when-it-runs
 RegexMatch	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#matches-and-groups
 RequestTimeouts	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#requesttimeouts
+ResponseCompression	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#responsecompression
 Result	library type	Types of the library	a type of the library, in What every type has		https://sg-lang.org/library/types#resultt-e
 Roots	library type	Types of the library	a type of the library, in Certificates		https://sg-lang.org/library/certificates
 Route	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#route
