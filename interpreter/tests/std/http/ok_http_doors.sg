@@ -1,0 +1,268 @@
+// The doors a link outside `std` writes through (choices 3851 to 3853): the scheme, the host, the
+// path base and the path of a request, its client, the filters of its answer and its token. A link
+// is an `IHttpApplication` that holds the next one and calls it (choice 3839). What a link writes
+// is the request's: the next request of the connection finds the server's own again. A host or a
+// path that is not one is refused, and nothing is written; the filters see the answer the inner
+// first, end an answer the application left, and see the answer of no body that goes when it began
+// none, but not the answer to an error.
+
+// The text of the request's header named `name`, owned; `null` when there is none.
+string? said(read HttpServerRequest request, read string name) {
+    var value = request.header(name)
+    if value is null {
+        return null
+    }
+    return (string.fromUtf8(value) ?? "?").clone()
+}
+
+// Writes over the request what its headers of `x-set-*` say, as a link behind a proxy does; what
+// is refused is kept in the items for the page.
+struct Writer<N> : IHttpApplication where N : IHttpApplication {
+    N next
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var refused = ""
+        var scheme = said(ctx.request, "x-set-scheme")
+        if scheme is not null {
+            ctx.request.setScheme(scheme)
+        }
+        var host = said(ctx.request, "x-set-host")
+        if host is not null {
+            if ctx.request.setHost(host) is Error(e) {
+                refused = $"{refused} host `{host}`: {e};".toString()
+            }
+        }
+        var base = said(ctx.request, "x-set-base")
+        if base is not null {
+            if ctx.request.setPathBase(base) is Error(e) {
+                refused = $"{refused} base `{base}`: {e};".toString()
+            }
+        }
+        var path = said(ctx.request, "x-set-path")
+        if path is not null {
+            if ctx.request.setPath(path) is Error(e) {
+                refused = $"{refused} path `{path}`: {e};".toString()
+            }
+        }
+        var remote = said(ctx.request, "x-set-remote")
+        if remote is not null {
+            ctx.connection.setRemote(SocketAddress.parse(remote) ?? panic("an address"))
+        }
+        if ctx.request.header("x-cut") is not null {
+            // A token cancelled sooner, as a link of timeouts makes one, and left in place: the
+            // next request of the connection starts with the server's.
+            var sooner = CancellationSource.linked(ctx.aborted)
+            sooner.cancel()
+            ctx.aborted = sooner.token()
+        }
+        if !refused.isEmpty() {
+            ctx.items.set("refused", refused)
+        }
+        return await this.next.handleAsync(ref ctx)
+    }
+}
+
+// Writes the body in capitals and `[name]` after it, and adds its name to `x-filters` as it sees the
+// head; the length of the body is let go of, since the filter makes it longer.
+struct Shout : IAnswerFilter {
+    string name
+
+    public void starting(ref this, ref AnswerHead head) {
+        _ = head.headers.add("x-filters", this.name)
+        head.length = null
+    }
+
+    public async Result<void, IoError> writeAsync(ref this, read byte[] part, ref IAnswerSink to) {
+        var loud = List<byte>.withCapacity(part.length())
+        for b in part {
+            loud.add(b >= 'a' && b <= 'z' ? b - 32 : b)
+        }
+        return await to.writeAsync(loud[..])
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, ref IAnswerSink to) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> endAsync(ref this, ref IAnswerSink to) {
+        var after = $"[{this.name}]".toString()
+        return await to.writeAsync(after.asBytes())
+    }
+}
+
+// Gives the answer its filter when the request asks for filters.
+struct Filtering<N> : IHttpApplication where N : IHttpApplication {
+    string name
+    N next
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        if ctx.request.header("x-filter") is not null {
+            ctx.response.addFilter(new Shout { name = this.name.clone() })
+        }
+        return await this.next.handleAsync(ref ctx)
+    }
+}
+
+struct Page : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var path = ctx.request.path().clone()
+        if path == "/nothing" {
+            return Ok()
+        }
+        if path == "/left" {
+            try await ctx.response.beginAsync(200, "text/plain")
+            return await ctx.response.writeAsync("left open".asBytes())
+        }
+        if path == "/failing" {
+            return Error(IoError.InvalidData)
+        }
+        var remote = ctx.connection.remote()
+        var peer = ctx.connection.peer()
+        var client = remote is not null ? remote.host() : "none"
+        var socket = peer is not null ? peer.host() : "none"
+        if remote is not null && peer is not null && remote != peer {
+            client = $"{remote}".toString()
+        }
+        var refused = ctx.items.get<string>("refused") ?? ""
+        var text = $"connection {ctx.connection.id()}, {ctx.request.scheme()}://{ctx.request.host()}, base `{ctx.request.pathBase()}`, path {path}, target {ctx.request.target()}, query {ctx.request.query("q") ?? "-"}, client {client}, peer {socket}, unix {ctx.connection.overUnixSocket()}, cut {ctx.aborted.isCancelled()}{refused}".toString()
+        return await ctx.response.respondAsync(200, "text/plain", text.asBytes())
+    }
+}
+
+// Sends a request for `target` with `headers`, each `name: value`, and prints its answer: the
+// status, the filters that saw it, and the body.
+async Result<void, HttpClientError> ask<S>(ref HttpClientConnection<S> conn, read string target, read List<string> headers) where S : IStream {
+    Url base = $"http://shop.example/"
+    var relative = Url.parse(target) ?? base.clone()
+    var url = base.resolve(relative)
+    var sent = HttpHeaders()
+    var shown = ""
+    for line in read headers {
+        var colon = line.indexOf(':') ?? 0
+        _ = sent.add(line[..colon], line[colon + 1..].trim())
+        shown = $"{shown} | {line}".toString()
+    }
+    print($"{target}{shown}".toString())
+    if !try await conn.sendAsync(HttpMethod.Get, url, sent, "".asBytes(), CancellationToken.None) {
+        print("    -> not sent, the connection carries no more")
+        return Ok()
+    }
+    try await conn.receiveHeadAsync(CancellationToken.None)
+    var head = conn.answer()
+    var line = $"    -> {head.status()}".toString()
+    for i in 0..head.headerCount() {
+        if head.headerName(i) == "x-filters" {
+            line = $"{line}, filter {string.fromUtf8(head.headerValue(i)) ?? "?"}".toString()
+        }
+    }
+    try await conn.receiveBodyAsync(CancellationToken.None)
+    var body = (string.fromUtf8(conn.body()) ?? "?").clone()
+    if !body.isEmpty() {
+        line = $"{line}, {body}".toString()
+    }
+    print(line)
+    return Ok()
+}
+
+// A connection to the server's port.
+async Result<TcpStream, HttpClientError> connect(int port) {
+    match await TcpStream.connectAsync($"127.0.0.1:{port}".toString()) {
+        Ok(stream) => return Ok(stream)
+        Error(e) => return Error(HttpClientError.Connect(e))
+    }
+}
+
+// A connection to the server's unix socket, once it listens.
+async Result<UnixStream, HttpClientError> connectUnix() {
+    for _ in 0..500 {
+        match await UnixStream.connectAsync("doors.sock") {
+            Ok(stream) => return Ok(stream)
+            Error(_) => await Task.delay(10)
+        }
+    }
+    return Error(HttpClientError.Connect(IoError.ConnectionRefused))
+}
+
+// The doors, the chain of links an application of the test is.
+Writer<Filtering<Filtering<Page>>> chain() {
+    return Writer { next = Filtering { name = "outer", next = Filtering { name = "inner", next = Page {} } } }
+}
+
+async Result<void, HttpClientError> asking(int port, CancellationSource stop) {
+    var conn = HttpClientConnection(try await connect(port))
+
+    print("-- the request as the client wrote it")
+    try await ask(ref conn, "/who?q=1", List<string>())
+
+    print("-- written over by a link")
+    try await ask(ref conn, "/who?q=1", List<string> { "x-set-scheme: https", "x-set-host: api.shop.example:8443", "x-set-base: /api", "x-set-path: /orders/7", "x-set-remote: 203.0.113.7:4711" })
+    print("-- the next request of the connection finds the server's own")
+    try await ask(ref conn, "/who?q=2", List<string>())
+    try await ask(ref conn, "/who", List<string> { "x-set-scheme: http", "x-set-host: [2001:db8::1]", "x-set-base: /eu/shop", "x-set-remote: [2001:db8::7]:0" })
+    try await ask(ref conn, "/who", List<string> { "x-set-host: 198.51.100.1", "x-set-base: " })
+
+    print("-- what is not a host, a path base or a path is refused")
+    try await ask(ref conn, "/who", List<string> { "x-set-host: bad host" })
+    try await ask(ref conn, "/who", List<string> { "x-set-host: shop.example:port" })
+    try await ask(ref conn, "/who", List<string> { "x-set-host: [::1" })
+    try await ask(ref conn, "/who", List<string> { "x-set-base: /shop/" })
+    try await ask(ref conn, "/who", List<string> { "x-set-base: shop" })
+    try await ask(ref conn, "/who", List<string> { "x-set-base: /a/../b" })
+    try await ask(ref conn, "/who", List<string> { "x-set-base: /a//b" })
+    try await ask(ref conn, "/who", List<string> { "x-set-base: /" })
+    try await ask(ref conn, "/who", List<string> { "x-set-base: /50%" })
+    try await ask(ref conn, "/who", List<string> { "x-set-base: /a?b" })
+    try await ask(ref conn, "/who", List<string> { "x-set-path: orders" })
+    try await ask(ref conn, "/who", List<string> { "x-set-path: " })
+
+    print("-- a token a link cancelled sooner, and the next request's")
+    try await ask(ref conn, "/who", List<string> { "x-cut: yes" })
+    try await ask(ref conn, "/who", List<string>())
+
+    print("-- filters, the inner first")
+    try await ask(ref conn, "/who", List<string> { "x-filter: yes" })
+    try await ask(ref conn, "/nothing", List<string> { "x-filter: yes" })
+    try await ask(ref conn, "/left", List<string> { "x-filter: yes" })
+    try await ask(ref conn, "/failing", List<string> { "x-filter: yes" })
+    print("-- the next request has no filter")
+    var second = HttpClientConnection(try await connect(port))
+    try await ask(ref second, "/nothing", List<string>())
+    _ = await second.closeAsync()
+    _ = await conn.closeAsync()
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, HttpClientError> unixAsking(CancellationSource stop) {
+    print("-- over a unix socket")
+    var conn = HttpClientConnection(try await connectUnix())
+    try await ask(ref conn, "/who", List<string>())
+    try await ask(ref conn, "/who", List<string> { "x-set-remote: 192.0.2.1:0" })
+    _ = await conn.closeAsync()
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(chain(), HttpServerOptions { stopOnSignals = false })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(server.ports()[0], stop)
+    try await server.runAsync(token)
+    if await client is Error(e) {
+        print($"client: {e}".toString())
+    }
+
+    var unix = HttpServer(chain(), HttpServerOptions { stopOnSignals = false })
+    try unix.listenUnix("doors.sock")
+    var unixStop = CancellationSource()
+    var unixToken = unixStop.token()
+    var unixClient = unixAsking(unixStop)
+    try await unix.runAsync(unixToken)
+    if await unixClient is Error(e) {
+        print($"client: {e}".toString())
+    }
+    print("stopped")
+    return Ok()
+}

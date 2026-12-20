@@ -417,7 +417,7 @@ async void httpTakeUnixUntil<A>(shared HttpServerCore<A> core, HttpUnixListening
                     continue
                 }
                 var slot = HttpSlot { core = share core }
-                var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.setup.name.clone(), remoteAt = null, localAt = null, secured = null }
+                var info = HttpConnectionInfo { number = core.ids.fetchAdd(1) + 1, name = at.setup.name.clone(), remoteAt = null, localAt = null, secured = null, unix = true }
                 var aborted = CancellationSource.linked(core.cut.token())
                 System.unixHangUpCancels(stream, aborted)
                 if !at.setup.plain() {
@@ -556,6 +556,8 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
     var gone = aborted.token()
     var given = aborted.token()
     var kept = aborted.token()
+    // What each request's `ctx.aborted` starts as, whatever a link of the last one put there.
+    var own = aborted.token()
     bool secured = info.secured is not null
     var cell = new shared checked HttpCell {
         stream = stream, writing = writing, inApp = false, abortion = aborted, aborted = kept, cut = core.cut.token(), byServer = false, pipe = pipe
@@ -582,6 +584,8 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
             break
         }
         ctx.request.found()
+        ctx.connection.client = null
+        ctx.aborted = own.clone()
         ctx.traceId = httpTraceOf(ctx.request.reading, ref random)
         if ctx.response.headers.count() > 0 {
             ctx.response.headers = HttpHeaders()
@@ -596,9 +600,17 @@ async void httpServe<A>(shared HttpServerCore<A> core, HttpStream stream, HttpCo
         var done = await core.app.handleAsync(ref ctx)
         // An application that returned with no answer begun: its redirect, or the headers and the
         // cookies it set, go with an answer of no body (choice 3717), as ASP.NET Core sends what
-        // was set when the request ends.
-        if done is Ok && (ctx.response.redirected != 0 || ctx.response.headers.count() > 0) && !ctx.response.hasStarted() {
+        // was set when the request ends; through the filters links gave it, which also end an
+        // answer begun and left (choice 3853).
+        var filtered = ctx.response.filters.length() > 0
+        if done is Ok && (ctx.response.redirected != 0 || ctx.response.headers.count() > 0 || filtered) && !ctx.response.hasStarted() {
             done = await ctx.response.respondAsync(ctx.response.redirected != 0 ? ctx.response.redirected : 200, "", "".asBytes())
+        } else if done is Ok && filtered && ctx.response.unended() {
+            done = await ctx.response.endAsync()
+        }
+        // An answer to an error, or one a filter's error cut, lets the filters go unseen.
+        if ctx.response.filters.length() > 0 {
+            ctx.response.filters.clear()
         }
         var go = true
         ref ctx.response.cell as c {
@@ -805,7 +817,9 @@ public struct HttpContext {
     // own `/stats` with it.
     public HttpServerCounters server
     // Cancelled when the request is not to be served any longer: the server stopped and its time
-    // ran out.
+    // ran out. A link may put here a token it cancels sooner, made with
+    // `CancellationSource.linked(ctx.aborted)`, as a link of timeouts does; each request starts with
+    // the server's own (choice 3853).
     public CancellationToken aborted
     // Cancelled when the server begins to stop: an answer that goes on as long as its client stays
     // ends then.
@@ -876,6 +890,13 @@ public struct HttpServerRequest {
     List<byte> formBytes
     List<nint> formMarks
     bool formRead
+    // What a link wrote over the request's own (choice 3851), let go of as the next request comes:
+    // the scheme, 0 for the connection's, 1 for `http` and 2 for `https`; the host; the path base;
+    // the path.
+    int schemeSet = 0
+    string? hostSet = null
+    string? baseSet = null
+    string? pathSet = null
 
     // The method: `Get`, `Post`, or `Other` with the token as written (choice 3408).
     public HttpMethod method(read this) {
@@ -889,8 +910,12 @@ public struct HttpServerRequest {
 
     // The path, its escapes decoded but `%2F`, which stays, so that a decoded `/` never makes two
     // segments of one; as written when what it decodes to is not UTF-8. `/` for a whole URL with no
-    // path, empty for `*`.
+    // path, empty for `*`. The one `setPath` wrote, once a link wrote one.
     public read string path(read this) from this {
+        var set = read this.pathSet
+        if set is not null {
+            return set
+        }
         var decoded = read this.decoded
         if decoded is not null {
             return decoded
@@ -944,14 +969,83 @@ public struct HttpServerRequest {
 
     // The host the request is for, with its port when it has one, as written (`shop.example:8080`):
     // that of the target when it is a whole URL, of `:authority` over HTTP/2, else of `Host`; empty
-    // for HTTP/1.0 without one. Checked as the head is read, so it is ASCII (choice 3648).
+    // for HTTP/1.0 without one. Checked as the head is read, so it is ASCII (choice 3648). The one
+    // `setHost` wrote, once a link wrote one.
     public read string host(read this) from this {
+        var set = read this.hostSet
+        if set is not null {
+            return set
+        }
         return httpText(this.reading.host())
     }
 
-    // `https` over TLS, else `http`.
+    // `https` over TLS, else `http`; the one `setScheme` wrote, once a link wrote one.
     public read string scheme(read this) {
+        if this.schemeSet != 0 {
+            return this.schemeSet == 2 ? "https" : "http"
+        }
         return this.secured ? "https" : "http"
+    }
+
+    // The part of the path in front of `path()` that the program is served under, decoded as
+    // `path()` is: the prefix a proxy took off (`X-Forwarded-Prefix`), or the segments a link moved
+    // out of the path, as `setPathBase` wrote them; empty when none was. `std` writes no link with
+    // it: it is where the links of a package that write it and those that read it meet.
+    public read string pathBase(read this) from this {
+        var set = read this.baseSet
+        if set is not null {
+            return set
+        }
+        return ""
+    }
+
+    // Writes the scheme of this request over the connection's (choice 3851), as a link behind a
+    // proxy that ends TLS does when the proxy says its client came over HTTPS. `http` or `https`,
+    // else a panic. Let go of as the next request of the connection comes.
+    public void setScheme(ref this, read string scheme) {
+        if scheme == "https" {
+            this.schemeSet = 2
+        } else if scheme == "http" {
+            this.schemeSet = 1
+        } else {
+            panic($"HttpServerRequest.setScheme: `{scheme}` is not `http` or `https`".toString())
+        }
+    }
+
+    // Writes the host of this request over its own (choice 3851), as a link does with the host a
+    // proxy named. `InvalidHost`, and nothing written, for one the head of a request would not
+    // carry: a name, an address of v4, or one of v6 in `[` and `]`, as RFC 3986 writes them, with
+    // a port or without. Let go of as the next request of the connection comes.
+    public Result<void, HttpHeaderError> setHost(ref this, read string host) {
+        if host.isEmpty() || !httpHostValid(host.asBytes()) {
+            return Error(HttpHeaderError.InvalidHost)
+        }
+        this.hostSet = host.clone()
+        return Ok()
+    }
+
+    // Writes the path base of this request (choice 3851), decoded: `/shop` or `/eu/shop`, with no
+    // `/` at its end, no segment empty, `.` or `..`, and no `?`, `#`, `%` or byte below a space; empty
+    // for none. `InvalidPath`, and nothing written, for anything else. Let go of as the next
+    // request of the connection comes.
+    public Result<void, HttpHeaderError> setPathBase(ref this, read string base) {
+        if !base.isEmpty() && !httpPathBaseGood(base) {
+            return Error(HttpHeaderError.InvalidPath)
+        }
+        this.baseSet = base.clone()
+        return Ok()
+    }
+
+    // Writes the path of this request over its own (choice 3851), decoded as `path()` gives it, as a
+    // link that rewrites a path does, or one that moves its first segments into `pathBase()`.
+    // `target()` and the query stay as the client wrote them. `InvalidPath`, and nothing written,
+    // for one that does not start with `/`. Let go of as the next request of the connection comes.
+    public Result<void, HttpHeaderError> setPath(ref this, read string path) {
+        if !path.startsWith("/") {
+            return Error(HttpHeaderError.InvalidPath)
+        }
+        this.pathSet = path.clone()
+        return Ok()
     }
 
     // The type of the body as its `content-type` says it, parameters included; `null` with none, or
@@ -1197,6 +1291,10 @@ public struct HttpServerRequest {
     // Where the path and the query lie, found as the head is read.
     void found(ref this) {
         this.decoded = null
+        this.schemeSet = 0
+        this.hostSet = null
+        this.baseSet = null
+        this.pathSet = null
         this.formRead = false
         this.formMarks.clear()
         this.formBytes.clear()
@@ -1505,6 +1603,19 @@ public struct HttpServerResponse {
         }
     }
 
+    // Gives the answer a filter (choice 3853) inside those given before it, so that it sees the
+    // answer first: a link gives one before it calls the next, and sees what the rest writes. When
+    // the application returns with an answer begun and not ended, it is ended through the filters,
+    // and with none begun, the answer of no body that goes then goes through them; an answer to an
+    // error goes without them. They are let go of as the request ends. A panic once the answer has
+    // begun: the filter would see a body whose head it did not.
+    public void addFilter(ref this, IAnswerFilter* filter) {
+        if this.hasStarted() {
+            panic("HttpServerResponse.addFilter: the answer has begun, and the filter would see a body whose head it did not")
+        }
+        this.filters.add(filter)
+    }
+
     // Whether the answer has begun, so that its status and headers are set.
     public bool hasStarted(read this) {
         var started = false
@@ -1630,8 +1741,9 @@ public interface IAnswerSink {
 }
 
 // A filter of an answer (part 6, proposal 18, choices 3660 to 3662): what ASP.NET Core does with
-// `OnStarting` and with a body it wraps. It sees the head as the answer begins and each part of the body as it is written, and writes
-// what it makes of them to `to`. Of filters given inside each other, the inner one sees the answer
+// `OnStarting` and with a body it wraps, given by `ctx.response.addFilter` (choice 3853). It sees the
+// head as the answer begins and each part of the body as it is written, and writes what it makes
+// of them to `to`. Of filters given inside each other, the inner one sees the answer
 // first. One value for one request, owned by the answer; what it keeps between parts are its
 // fields. An error it gives back cuts the answer. An answer of 204 or 304 is
 // seen by `starting` and ended by `endAsync`, and what the filter writes of it is dropped, as the
@@ -1728,6 +1840,11 @@ public struct HttpConnectionInfo {
     SocketAddress? remoteAt
     SocketAddress? localAt
     TlsInfo? secured
+    // The client a link named for this request (choice 3852), let go of as the next comes; `null`
+    // for the peer's.
+    SocketAddress? client = null
+    // The connection came to a listener of a unix socket.
+    bool unix = false
 
     // The number of the connection, from 1, in the order the server took them.
     public long id(read this) {
@@ -1739,9 +1856,32 @@ public struct HttpConnectionInfo {
         return this.name
     }
 
-    // The address of the client, for TCP; `null` otherwise.
+    // The address of the client: the one `setRemote` wrote for this request, else `peer()`.
     public SocketAddress? remote(read this) {
+        if this.client is not null {
+            return this.client
+        }
         return this.remoteAt
+    }
+
+    // Writes the client of this request over the peer (choice 3852), as a link does with the
+    // client a proxy named, its port 0 when the proxy named none, as ASP.NET Core's
+    // `RemoteIpAddress`. Let go of as the next request of the connection comes; `peer()` stays.
+    public void setRemote(ref this, SocketAddress address) {
+        this.client = address
+    }
+
+    // The address of the other end of the connection, for TCP, or the client the PROXY protocol's
+    // header named (`ListenOptions.proxyProtocol`); `null` otherwise. No link writes it: a link
+    // that takes a client from a proxy's headers looks here for the proxy.
+    public SocketAddress? peer(read this) {
+        return this.remoteAt
+    }
+
+    // Whether the connection came to a listener of a unix socket, whose peer is a process of the
+    // same machine and has no address.
+    public bool overUnixSocket(read this) {
+        return this.unix
     }
 
     // The address the client reached, for TCP; `null` otherwise.
@@ -1856,6 +1996,25 @@ string? httpDecodePath(read byte[] path) {
         return text.clone()
     }
     return null
+}
+
+// Whether `base` is segments of a path a base may be: `/shop`, `/eu/shop`; not `/`, no segment
+// empty, `.` or `..`, no `?`, `#` or `%`, and nothing below a space.
+bool httpPathBaseGood(read string base) {
+    if !base.startsWith("/") || base.length() < 2 {
+        return false
+    }
+    for segment in base[1..].split("/") {
+        if segment.isEmpty() || segment == "." || segment == ".." {
+            return false
+        }
+    }
+    for c in base.asBytes() {
+        if c <= ' ' || c == 127 || c == '?' || c == '#' || c == '%' {
+            return false
+        }
+    }
+    return true
 }
 
 // A name or a value of a query decoded, `+` a space; as written when an escape is not two hex

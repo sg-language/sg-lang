@@ -15,6 +15,10 @@ public open enum HttpHeaderError : ICopyable, IEquatable, IFormattable {
     // A redirect to what is not a path of this site, or, away from it, to what is not an address of
     // `http` or `https` (choice 3717).
     InvalidRedirect
+    // A host a link wrote over a request's that its head would not carry (choice 3851).
+    InvalidHost
+    // A path or a path base a link wrote over a request's that is not one (choice 3851).
+    InvalidPath
 
     // What is wrong, in words: `the name of a header is not a token`.
     public void format(read this, ref Formatter f) {
@@ -23,6 +27,8 @@ public open enum HttpHeaderError : ICopyable, IEquatable, IFormattable {
             InvalidValue => f.write("the value of a header holds a control character")
             InvalidCookie => f.write("the name of a cookie is not a token, or its path or its domain holds a `;` or a control character")
             InvalidRedirect => f.write("a redirect goes to a path of this site (`/orders`), or away to an address of `http` or `https`")
+            InvalidHost => f.write("a host is a name, an address of v4, or one of v6 in `[` and `]`, with a port or without")
+            InvalidPath => f.write("a path starts with `/`, and a path base is segments of one (`/shop`, `/eu/shop`), with no `/` at its end, no segment empty, `.` or `..`, and no `?`, `#` or `%`")
         }
     }
 }

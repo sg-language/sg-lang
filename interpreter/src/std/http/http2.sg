@@ -1050,7 +1050,7 @@ async bool http2Run<A>(shared HttpServerCore<A> core, ref HttpStream stream, ref
                 null => {}
                 var agreed => secured = agreed.clone()
             }
-            var number = HttpConnectionInfo { number = info.number, name = info.name.clone(), remoteAt = info.remoteAt, localAt = info.localAt, secured = secured }
+            var number = HttpConnectionInfo { number = info.number, name = info.name.clone(), remoteAt = info.remoteAt, localAt = info.localAt, secured = secured, unix = info.unix }
             var seed = (long)(conn.random.nextUlong() >> 1)
             tasks.add(http2Stream(share core, share state, conn.opened[i], number, conn.openedTokens[i].clone(), seed))
         }

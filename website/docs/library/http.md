@@ -480,6 +480,114 @@ HTTP/1.1 200 OK
 hello, a client with a key
 ```
 
+## What a link writes
+
+A link of a package writes no field of the server's: what one needs is public, and `std`'s own goes through the
+same calls. It writes the client of the request with `ctx.connection.setRemote`, its scheme, host, path base and
+path with `ctx.request.setScheme`, `setHost`, `setPathBase` and `setPath`, and gives the answer a filter with
+`ctx.response.addFilter`. What it writes is the request's alone: the next request of the connection finds the
+connection's own again, and `ctx.connection.peer()` stays the other end of the socket, so that a link of
+forwarded headers knows the proxy it takes them from.
+
+```sg
+// The text of the request's header named `name`; `null` when there is none.
+string? said(read HttpServerRequest request, read string name) {
+    var value = request.header(name) ?? return null
+    return (string.fromUtf8(value) ?? "").clone()
+}
+
+// Takes the client and the scheme the proxy on this machine names, and gives every answer a filter.
+struct FromProxy<N> : IHttpApplication where N : IHttpApplication {
+    N next
+
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var peer = ctx.connection.peer()
+        if peer is not null && peer.host() == "127.0.0.1" {
+            var scheme = said(ctx.request, "x-forwarded-proto")
+            if scheme is not null && (scheme == "https" || scheme == "http") {
+                ctx.request.setScheme(scheme)
+            }
+            var client = said(ctx.request, "x-forwarded-for")
+            if client is not null {
+                if SocketAddress.parse($"{client}:0".toString()) is Ok(address) {
+                    ctx.connection.setRemote(address)
+                }
+            }
+        }
+        ctx.response.addFilter(new Via {})
+        return await this.next.handleAsync(ref ctx)
+    }
+}
+
+// Adds a header to the answer as it begins, and lets its body through.
+struct Via : IAnswerFilter {
+    public void starting(ref this, ref AnswerHead head) {
+        _ = head.headers.add("x-via", "a link")
+    }
+
+    public async Result<void, IoError> writeAsync(ref this, read byte[] part, ref IAnswerSink to) {
+        return await to.writeAsync(part)
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, ref IAnswerSink to) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> endAsync(ref this, ref IAnswerSink to) {
+        return Ok()
+    }
+}
+
+struct Hello : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        var remote = ctx.connection.remote()
+        var client = remote is not null ? remote.host() : "?"
+        return await ctx.response.respondAsync(200, "text/plain", $"{ctx.request.scheme()} from {client}\n".toString().asBytes())
+    }
+}
+
+// Two requests on one connection, the first through the proxy's headers: the second finds the
+// connection's own scheme and client again.
+async Result<void, IoError> ask(int port, CancellationSource stop) {
+    var client = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
+    try await client.writeBytesAsync("GET / HTTP/1.1\r\nHost: here\r\nX-Forwarded-Proto: https\r\nX-Forwarded-For: 203.0.113.7\r\n\r\nGET / HTTP/1.1\r\nHost: here\r\nConnection: close\r\n\r\n".asBytes())
+    var got = List<byte>()
+    var buffer = byte[4096](0)
+    while true {
+        var n = try await client.readBytesAsync(ref buffer[..])
+        if n == 0 {
+            break
+        }
+        got.addAll(buffer[0..n])
+    }
+    for line in (string.fromUtf8(got) ?? "").split("\n") {
+        var bare = line.trim()
+        if bare.startsWith("x-via") || bare.contains(" from ") {
+            print(bare)
+        }
+    }
+    stop.cancel()
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(FromProxy { next = Hello {} })
+    try server.listen("127.0.0.1:0")
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = ask(server.ports()[0], stop)
+    try await server.runAsync(token)
+    return await client
+}
+```
+
+```text
+x-via: a link
+https from 203.0.113.7
+x-via: a link
+http from 127.0.0.1
+```
+
 ## `HttpContext`
 
 A request and its answer, with the connection and two tokens. Its parts are fields, so a program reads the request
@@ -491,7 +599,7 @@ and writes the answer at once; a program does not make one, the server gives it.
 | `HttpServerResponse response` | The answer |
 | `HttpConnectionInfo connection` | The connection the request came on |
 | `HttpServerCounters server` | What the server counts, as [`HttpServer`](#httpserver) gives it: an application answers its own `/stats` with it |
-| `CancellationToken aborted` | Cancelled when the request is not to be served any longer: its client went, a limit closed the connection, or the server stopped and its time ran out |
+| `CancellationToken aborted` | Cancelled when the request is not to be served any longer: its client went, a limit closed the connection, or the server stopped and its time ran out. A link may put here a token it cancels sooner, made with `CancellationSource.linked(ctx.aborted)`, as a link of timeouts does; each request starts with the server's own |
 | `CancellationToken stopping` | Cancelled when the server begins to stop: an answer that goes on for as long as its client stays ends then |
 | `TraceId traceId` | The [trace](#traceid) of the request: the client's `traceparent` when it is in the form of version `00`, else a new one |
 | `Items items` | [What the request carries](#the-items-of-a-request) from one part of the program to another, each value under a key: empty when the request comes, let go when it has been served |
@@ -507,14 +615,15 @@ As [`HttpRequest`](#httprequest): `method()`, `target()`, `minorVersion()`, `hea
 
 | Signature | What it does |
 |---|---|
-| `read string host(read this)` | The host the request is for, with its port when it has one, as written: that of the target when it is a whole URL, of `:authority` over HTTP/2, else of `Host`; empty for HTTP/1.0 without one |
-| `read string scheme(read this)` | `https` over TLS, else `http` |
+| `read string host(read this)` | The host the request is for, with its port when it has one, as written: that of the target when it is a whole URL, of `:authority` over HTTP/2, else of `Host`; empty for HTTP/1.0 without one. The one a link [wrote](#what-a-link-writes), once one did |
+| `read string scheme(read this)` | `https` over TLS, else `http`; the one a link wrote, once one did |
+| `read string pathBase(read this)` | The part of the path in front of `path()` that the program is served under, decoded as `path()` is, as a link wrote it: the prefix a proxy took off, or the segments a link moved out of the path; empty when none was. `std` writes no link with it: it is where the links of packages that write it and those that read it meet |
 | `read string? contentType(read this)` | The type of the body as its `content-type` says it, parameters included; `null` with none |
 | `long? contentLength(read this)` | The length of the body as its `content-length` says it; `null` with none, as for a body in chunks |
 | `bool accepts(read this, read string mediaType)` | Whether the request's `Accept` takes `mediaType`: with no `Accept`, every type; else the range that names it most nearly decides (`type/sub`, then `type/*`, then `*/*`), and a weight of 0 refuses it. Parameters of a range other than `q` are not looked at |
 | `yield HttpWeighed weighed(read this, read string name)` | The items of the lists of every header named `name` (`accept-language`), in the order written, each with its [weight](#httpweighed); an item whose weight does not read is left out. Nothing is sorted or kept |
 | `int majorVersion(read this)` | 2 for a stream of [HTTP/2](#http2), 1 otherwise; `minorVersion()` is 0 over HTTP/2 |
-| `read string path(read this)` | The path, its escapes decoded but `%2F`, which stays, so that a decoded `/` never makes two segments of one; as written when it decodes to what is not UTF-8; `/` for a whole URL with no path, empty for `*` |
+| `read string path(read this)` | The path, its escapes decoded but `%2F`, which stays, so that a decoded `/` never makes two segments of one; as written when it decodes to what is not UTF-8; `/` for a whole URL with no path, empty for `*`. The one a link wrote, once one did; `target()` and the query stay as the client wrote them |
 | `string? query(read this, read string name)` | The value of the first `name=value` of the query with that name, both decoded, `+` a space; `null` when there is none. A name is found whatever the case of its letters of ASCII, as ASP.NET Core finds it: `query("page")` reads `?Page=2` |
 | `yield string queryAll(read this, read string name)` | Every value of the query with that name, decoded, in the order written: `for tag in ctx.request.queryAll("tag")` gives `a`, then `b c`, of `?tag=a&page=2&tag=b%20c`. A pair with no `=` has an empty value |
 | `string? cookie(read this, read string name)` | The value of the [cookie](#cookies) with that name, its escapes decoded (`%41` an `A`; a `+` stays); `null` when there is none. A name is found whatever the case of its letters of ASCII, and of several of one name the last is taken, as ASP.NET Core reads them |
@@ -524,6 +633,12 @@ As [`HttpRequest`](#httprequest): `method()`, `target()`, `minorVersion()`, `hea
 | `async Result<bool, IoError> receiveFormAsync(ref this, HttpFormOptions options = HttpFormOptions {})` | Reads the body as a form of `application/x-www-form-urlencoded`, as a stream into a block of the form's own, `maxTextBytes` at most, and decodes it there: `true` when it is read; `false` when it was answered 415 (another type, or a charset other than UTF-8), 413 (past the body's limit or one of `options`) or 400 (a name or a value that is not UTF-8, or chunks that break HTTP), or the client went or a rate ran out, each of which closes the connection and cancels `ctx.aborted`. A request without a body or a type has an empty form; a type it gives must be a form's without a body too. A panic once a part of the body was read as a stream |
 | `HttpForm form(read this)` | The form `receiveFormAsync` read, lent from the request; a panic before |
 | `HttpMultipartReader multipartReader(ref this, HttpFormOptions options = HttpFormOptions {})` | The body as `multipart/form-data`, a stream of parts lent from the request; a panic once the body was read as a form |
+| `void setScheme(ref this, read string scheme)` | Writes the scheme of this request over the connection's, as a link behind a proxy that ends TLS does: `http` or `https`, else a panic |
+| `Result<void, HttpHeaderError> setHost(ref this, read string host)` | Writes the host of this request over its own, as a link does with the host a proxy named. `InvalidHost`, and nothing written, for one the head of a request would not carry: a name, an address of v4, or one of v6 in `[` and `]`, with a port or without |
+| `Result<void, HttpHeaderError> setPathBase(ref this, read string base)` | Writes the path base, decoded: `/shop` or `/eu/shop`, with no `/` at its end, no segment empty, `.` or `..`, and no `?`, `#`, `%` or byte below a space; empty for none. `InvalidPath`, and nothing written, for anything else |
+| `Result<void, HttpHeaderError> setPath(ref this, read string path)` | Writes the path of this request over its own, decoded as `path()` gives it, as a link that rewrites a path does, or one that moves its first segments into the path base. `InvalidPath`, and nothing written, for one that does not start with `/` |
+
+What the four `set` methods write is let go of as the next request of the connection comes.
 
 ```sg
 struct Negotiating : IHttpApplication {
@@ -848,6 +963,7 @@ A boundary has 1 to 70 of the characters RFC 2046 gives it, with no space at its
 | `HttpHeaders headers` | The headers of the answer, a public field, sent as it begins and empty again for the next request; one the connection writes itself (`content-length`, `transfer-encoding`, `connection`, `date`) is `InvalidInput` then |
 | `async Result<void, IoError> respondAsync(ref this, int status, read string contentType, read byte[] body)` | Answers with a body of known length |
 | `beginAsync(ref this, int status, read string contentType, long? length = null)`, `writeAsync(ref this, read byte[] part)`, `endAsync(ref this)`, `flushAsync(ref this)` | An answer in parts, as `HttpConnection` writes one. Under the [filters](#ianswerfilter) of the answer, each goes through them, and `respondAsync` is a begin, a part and an end |
+| `void addFilter(ref this, IAnswerFilter* filter)` | Gives the answer a [filter](#ianswerfilter) inside those given before it, so that it sees the answer first: a link gives one before it calls the next, and sees what the rest writes. A panic once the answer has begun: the filter would see a body whose head it did not |
 | `bool hasStarted(read this)` | Whether the answer has begun, so that its status and headers are set |
 | `HttpEvents events(ref this) from this` | The writer of a [stream of events](#a-stream-of-events), lent from the answer, which begins with its first event; a panic once the answer has begun |
 | `Result<void, HttpHeaderError> appendCookie(ref this, read string name, read string value, read CookieOptions options = CookieOptions {})` | A [cookie](#cookies) of the answer, a `set-cookie` of its own, as [`CookieOptions`](#cookieoptions) say; the value is escaped, so any text is taken. `InvalidCookie`, and nothing set, when the name is not a token or the path or the domain holds a `;` or a control |
@@ -1024,8 +1140,11 @@ A `type` or an `id` that holds the end of a line or a zero byte is a panic: it w
 ## `IAnswerFilter`
 
 What a filter puts on an answer as it is written: what ASP.NET Core does with `OnStarting`, a header added as
-the answer begins, and with a body it wraps, a compression. One value for one request, owned by the answer; what
-it keeps between parts are its fields, and it is let go of after `endAsync`. An answer of 204 or 304, which has no body, is seen by `starting` and ended by `endAsync`, and what
+the answer begins, and with a body it wraps, a compression. A link gives one with `ctx.response.addFilter`; of
+filters given inside each other, the inner one, given last, sees the answer first. One value for one request,
+owned by the answer; what it keeps between parts are its fields, and it is let go of after `endAsync`. When the
+application returns with an answer begun and not ended, it is ended through the filters; with none begun, the
+answer of no body that goes then goes through them; an answer to an error goes without them. An answer of 204 or 304, which has no body, is seen by `starting` and ended by `endAsync`, and what
 the filter writes of it is dropped, as is the body of an answer to `HEAD`.
 
 | Signature | What it does |
@@ -1060,7 +1179,10 @@ What a filter writes to: the filters outside it, then the connection.
 |---|---|
 | `long id(read this)` | The number of the connection, from 1, in the order the server took them |
 | `read string listener(read this)` | The listener's name; for `serveConnectionAsync` the name its options give, empty by default |
-| `SocketAddress? remote(read this)`, `SocketAddress? local(read this)` | The addresses of the client and of the server, for TCP, as the [PROXY header](#before-http-the-proxy-protocol-and-the-links-of-a-connection) gave them on a listener that reads it; `null` otherwise |
+| `SocketAddress? remote(read this)` | The address of the client: the one a link [wrote](#what-a-link-writes) for this request with `setRemote`, else `peer()` |
+| `void setRemote(ref this, SocketAddress address)` | Writes the client of this request over the peer, as a link does with the client a proxy named, its port 0 when the proxy named none; let go of as the next request of the connection comes |
+| `SocketAddress? peer(read this)`, `SocketAddress? local(read this)` | The addresses of the other end of the connection and of the server, for TCP, as the [PROXY header](#before-http-the-proxy-protocol-and-the-links-of-a-connection) gave them on a listener that reads it; `null` otherwise. No link writes them: a link that takes a client from a proxy's headers looks at `peer()` for the proxy |
+| `bool overUnixSocket(read this)` | Whether the connection came to a listener of a unix socket, whose peer is a process of the same machine and has no address |
 | `read TlsInfo? tls(read this)` | What TLS agreed on, over [HTTPS](#https): its [`version()`, `cipher()`, `protocol()` and `serverName()`](./tls.md#the-servers-side); `null` over HTTP |
 
 ## `HttpServerCounters`
@@ -1972,8 +2094,10 @@ and start another, so it is `InvalidValue` where it is added, not a header nobod
 
 `InvalidName`, a name that is not a token (empty, or with a space, `:`, a control or a byte beyond ASCII);
 `InvalidValue`, a value with a control other than a tab; `InvalidCookie`, a [cookie](#cookies) whose name is not a
-token, or whose path or domain holds a `;` or a control; or `InvalidRedirect`, a [redirect](#redirects) to what is
-not a path of this site or, away from it, not an address of `http` or `https`. An `open enum`, printed in words.
+token, or whose path or domain holds a `;` or a control; `InvalidRedirect`, a [redirect](#redirects) to what is
+not a path of this site or, away from it, not an address of `http` or `https`; `InvalidHost`, a host a link wrote
+that the head of a request would not carry; or `InvalidPath`, a path that does not start with `/`, or a path base
+that is not segments of one. An `open enum`, printed in words.
 
 ## `HttpMethod`
 

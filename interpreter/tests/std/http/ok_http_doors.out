@@ -1,0 +1,62 @@
+-- the request as the client wrote it
+/who?q=1
+    -> 200, connection 1, http://shop.example, base ``, path /who, target /who?q=1, query 1, client 127.0.0.1, peer 127.0.0.1, unix false, cut false
+-- written over by a link
+/who?q=1 | x-set-scheme: https | x-set-host: api.shop.example:8443 | x-set-base: /api | x-set-path: /orders/7 | x-set-remote: 203.0.113.7:4711
+    -> 200, connection 1, https://api.shop.example:8443, base `/api`, path /orders/7, target /who?q=1, query 1, client 203.0.113.7:4711, peer 127.0.0.1, unix false, cut false
+-- the next request of the connection finds the server's own
+/who?q=2
+    -> 200, connection 1, http://shop.example, base ``, path /who, target /who?q=2, query 2, client 127.0.0.1, peer 127.0.0.1, unix false, cut false
+/who | x-set-scheme: http | x-set-host: [2001:db8::1] | x-set-base: /eu/shop | x-set-remote: [2001:db8::7]:0
+    -> 200, connection 1, http://[2001:db8::1], base `/eu/shop`, path /who, target /who, query -, client [2001:db8::7]:0, peer 127.0.0.1, unix false, cut false
+/who | x-set-host: 198.51.100.1 | x-set-base: 
+    -> 200, connection 1, http://198.51.100.1, base ``, path /who, target /who, query -, client 127.0.0.1, peer 127.0.0.1, unix false, cut false
+-- what is not a host, a path base or a path is refused
+/who | x-set-host: bad host
+    -> 200, connection 1, http://shop.example, base ``, path /who, target /who, query -, client 127.0.0.1, peer 127.0.0.1, unix false, cut false host `bad host`: a host is a name, an address of v4, or one of v6 in `[` and `]`, with a port or without;
+/who | x-set-host: shop.example:port
+    -> 200, connection 1, http://shop.example, base ``, path /who, target /who, query -, client 127.0.0.1, peer 127.0.0.1, unix false, cut false host `shop.example:port`: a host is a name, an address of v4, or one of v6 in `[` and `]`, with a port or without;
+/who | x-set-host: [::1
+    -> 200, connection 1, http://shop.example, base ``, path /who, target /who, query -, client 127.0.0.1, peer 127.0.0.1, unix false, cut false host `[::1`: a host is a name, an address of v4, or one of v6 in `[` and `]`, with a port or without;
+/who | x-set-base: /shop/
+    -> 200, connection 1, http://shop.example, base ``, path /who, target /who, query -, client 127.0.0.1, peer 127.0.0.1, unix false, cut false base `/shop/`: a path starts with `/`, and a path base is segments of one (`/shop`, `/eu/shop`), with no `/` at its end, no segment empty, `.` or `..`, and no `?`, `#` or `%`;
+/who | x-set-base: shop
+    -> 200, connection 1, http://shop.example, base ``, path /who, target /who, query -, client 127.0.0.1, peer 127.0.0.1, unix false, cut false base `shop`: a path starts with `/`, and a path base is segments of one (`/shop`, `/eu/shop`), with no `/` at its end, no segment empty, `.` or `..`, and no `?`, `#` or `%`;
+/who | x-set-base: /a/../b
+    -> 200, connection 1, http://shop.example, base ``, path /who, target /who, query -, client 127.0.0.1, peer 127.0.0.1, unix false, cut false base `/a/../b`: a path starts with `/`, and a path base is segments of one (`/shop`, `/eu/shop`), with no `/` at its end, no segment empty, `.` or `..`, and no `?`, `#` or `%`;
+/who | x-set-base: /a//b
+    -> 200, connection 1, http://shop.example, base ``, path /who, target /who, query -, client 127.0.0.1, peer 127.0.0.1, unix false, cut false base `/a//b`: a path starts with `/`, and a path base is segments of one (`/shop`, `/eu/shop`), with no `/` at its end, no segment empty, `.` or `..`, and no `?`, `#` or `%`;
+/who | x-set-base: /
+    -> 200, connection 1, http://shop.example, base ``, path /who, target /who, query -, client 127.0.0.1, peer 127.0.0.1, unix false, cut false base `/`: a path starts with `/`, and a path base is segments of one (`/shop`, `/eu/shop`), with no `/` at its end, no segment empty, `.` or `..`, and no `?`, `#` or `%`;
+/who | x-set-base: /50%
+    -> 200, connection 1, http://shop.example, base ``, path /who, target /who, query -, client 127.0.0.1, peer 127.0.0.1, unix false, cut false base `/50%`: a path starts with `/`, and a path base is segments of one (`/shop`, `/eu/shop`), with no `/` at its end, no segment empty, `.` or `..`, and no `?`, `#` or `%`;
+/who | x-set-base: /a?b
+    -> 200, connection 1, http://shop.example, base ``, path /who, target /who, query -, client 127.0.0.1, peer 127.0.0.1, unix false, cut false base `/a?b`: a path starts with `/`, and a path base is segments of one (`/shop`, `/eu/shop`), with no `/` at its end, no segment empty, `.` or `..`, and no `?`, `#` or `%`;
+/who | x-set-path: orders
+    -> 200, connection 1, http://shop.example, base ``, path /who, target /who, query -, client 127.0.0.1, peer 127.0.0.1, unix false, cut false path `orders`: a path starts with `/`, and a path base is segments of one (`/shop`, `/eu/shop`), with no `/` at its end, no segment empty, `.` or `..`, and no `?`, `#` or `%`;
+/who | x-set-path: 
+    -> 200, connection 1, http://shop.example, base ``, path /who, target /who, query -, client 127.0.0.1, peer 127.0.0.1, unix false, cut false path ``: a path starts with `/`, and a path base is segments of one (`/shop`, `/eu/shop`), with no `/` at its end, no segment empty, `.` or `..`, and no `?`, `#` or `%`;
+-- a token a link cancelled sooner, and the next request's
+/who | x-cut: yes
+    -> 200, connection 1, http://shop.example, base ``, path /who, target /who, query -, client 127.0.0.1, peer 127.0.0.1, unix false, cut true
+/who
+    -> 200, connection 1, http://shop.example, base ``, path /who, target /who, query -, client 127.0.0.1, peer 127.0.0.1, unix false, cut false
+-- filters, the inner first
+/who | x-filter: yes
+    -> 200, filter inner, filter outer, CONNECTION 1, HTTP://SHOP.EXAMPLE, BASE ``, PATH /WHO, TARGET /WHO, QUERY -, CLIENT 127.0.0.1, PEER 127.0.0.1, UNIX FALSE, CUT FALSE[INNER][outer]
+/nothing | x-filter: yes
+    -> 200, filter inner, filter outer, [INNER][outer]
+/left | x-filter: yes
+    -> 200, filter inner, filter outer, LEFT OPEN[INNER][outer]
+/failing | x-filter: yes
+    -> 500
+-- the next request has no filter
+/nothing
+    -> 200
+-- over a unix socket
+/who
+    -> 200, connection 1, http://shop.example, base ``, path /who, target /who, query -, client none, peer none, unix true, cut false
+/who | x-set-remote: 192.0.2.1:0
+    -> 200, connection 1, http://shop.example, base ``, path /who, target /who, query -, client 192.0.2.1, peer none, unix true, cut false
+stopped
+<time> ERROR HttpServer: the application gave an error before it answered: invalid data
