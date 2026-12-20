@@ -485,7 +485,7 @@ take up before the preview. That a link allocates nothing on a request it does n
 
 ## The slices
 
-*Before the preview ([choices 3581 and 3585](../../decisions/2026-12-16.md#the-last-large-work-before-the-preview)): every slice but the scheme of a client's certificate ([choice 3802](../../decisions/2026-12-19.md#the-middleware-gone-over)).*
+*Out of `std` ([choice 3838](../../decisions/2026-12-20.md#what-std-gives-and-what-leaves-it)): what was built of the middleware is kept at the tag `archive/http-framework`, from which a package takes it, and no more of it is built in `std`; what a middleware outside `std` needs is public ([choice 3840](../../decisions/2026-12-20.md#what-std-gives-and-what-leaves-it)).*
 
 1. **The order and the front:** the places of the links and their check, `useDefaults`, forwarded headers, the
    host and the networks, the path base (choice 3808), HTTPS and HSTS (choice 3800), the headers of security, the
