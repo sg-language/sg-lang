@@ -1,6 +1,6 @@
 ---
 title: Databases
-description: SqlText, DbConnection, DbReader, DbValue, DbFailure and DbError, over the two contracts a driver writes, IDriver and IConnection; a command never holds a value in its text, every call waits without holding a thread, and code written against them runs on every driver, chosen by an address.
+description: SqlText, DbConnection, DbReader, DbValue, DbOther, DbFailure, DbReadFailure and DbError, over the two contracts a driver writes, IDriver and IConnection; a command never holds a value in its text, rows are read as the types of the program, every call waits without holding a thread, and code written against them runs on every driver, chosen by an address.
 sidebar_position: 25
 ---
 
@@ -35,12 +35,20 @@ async Result<void, DbError> main(List<string> args) {
     while try await rows.nextAsync(token) {
         print($"{rows.value(0)}: {rows.value(1)}")
     }
+    List<Job> jobs = try await db.queryAsync<Job>($"select title, salary from jobs", token)
+    print(jobs[0].salary)
     return Ok()
+}
+
+struct Job : IDecodable {
+    string title
+    long salary
 }
 ```
 
 ```text
 backend: 90000
+90000
 ```
 
 The values of a command are never put into its text: each `{...}` of the `$"..."` is a parameter, sent apart,
@@ -86,6 +94,7 @@ A value is taken by its kind, as the encoders of the program's types take it (`w
 | A variant of an enum | `DbValue.Text` of its name, as it is written |
 | A `DateTime` | `DbValue.Time` |
 | A `DbValue` | Itself |
+| A type that writes a kind of a database by its name (`writeNamed`) | `DbValue.Other` of that kind |
 | A `Duration`, a `DateTimeOffset`, a kind of its own | `DbValue.Text` of its text |
 | A struct, a list, a map, a union | A panic at its line, for now |
 
@@ -122,8 +131,14 @@ when its owner ends.
 | Signature | What it does |
 |---|---|
 | `async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token)` | Runs one command that gives no rows, and gives how many rows it changed |
+| `async Result<List<T>, DbError> queryAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable` | The rows of the command, each read into a `T` ([below](#reading-a-value-as-a-type)): a struct by the names of its columns, any other type from the first column. Of a command that gives several results, the first |
+| `async Result<T?, DbError> queryFirstAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable` | The first row read into a `T`, or `null` when the command gives none; the rows after it are left |
+| `async Result<T, DbError> queryValueAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable` | The first column of the first row read as a `T`, a `count(*)`; a command that gives no row is a `Read` error |
 | `DbReader reader(ref this, SqlText command)` | A reader of the rows of the command, made without waiting: its first `nextAsync` sends the command. It lends the connection until it is last used |
 | `async Result<void, DbError> closeAsync(this)` | Ends the connection, and says whether it ended cleanly |
+
+What an async function gives back goes out of its task, so the `T` of the three is `ISendable` too, as every type
+is that holds no raw pointer.
 
 ```sg error
 async Result<void, DbError> archive(ref DbConnection db, read CancellationToken token) {
@@ -152,9 +167,103 @@ row leaves its rows to the driver, which lets them go before the next command of
 | `nint columns(read this)` | How many columns each row has |
 | `read string name(read this, nint column)` | The name of a column, counted from 0 |
 | `read DbValue value(read this, nint column)` | A value of the row `nextAsync` stopped at, lent until the next call; `clone()` keeps it. A panic when there is no such row, or no such column |
+| `Result<T, DbError> get<T>(read this, nint column) where T : IDecodable` | The value of a column read as a `T` ([below](#reading-a-value-as-a-type)): `long`, `string`, `DateTime`, an enum, a `T?` for a null, a type of the program's own |
+| `Result<read string, DbError> getText(read this, nint column)` | The text of a column, lent until the next row: read with no copy |
+| `Result<read byte[], DbError> getBytes(read this, nint column)` | The bytes of a column, lent until the next row |
+| `bool isNull(read this, nint column)` | Whether the value of a column is null |
+| `nint? ordinal(read this, read string name)` | The place of the column named `name`, written as it is, or else in another case; `null` when no column has it |
+| `Result<T, DbError> row<T>(read this) where T : IDecodable` | The row read into a `T`, as `queryAsync<T>` reads each |
+| `async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token)` | Goes to the next result of a command that gives several, whose rows `nextAsync` reads from then on; `false` when there is none. The rows of the result before that were not read are let go of |
 
-`columns`, `name` and `value` are known once the first `nextAsync` has sent the command, and a call of one before
-it is a panic.
+`columns`, `name`, `value` and the calls that read a value are known once the first `nextAsync` has sent the
+command, and a call of one before it is a panic.
+
+A command that gives several results, two selects in one text where the database runs them so, is read result
+by result. `queryAsync<T>` and the two beside it read the first.
+
+```sg nocheck
+async Result<void, DbError> history(ref DbConnection db, long customer, read CancellationToken token) {
+    var rows = db.reader($"select id from orders where customer = {customer}; select id from invoices where customer = {customer}")
+    while try await rows.nextAsync(token) {
+        long order = try rows.get<long>(0)
+        print($"order {order}")
+    }
+    if try await rows.nextResultAsync(token) {
+        while try await rows.nextAsync(token) {
+            long invoice = try rows.get<long>(0)
+            print($"invoice {invoice}")
+        }
+    }
+    return Ok()
+}
+```
+
+## Reading a value as a type
+
+A value is read by the model of the fields (`IDecodable`), as JSON reads it, so an enum or a type of the program,
+an `Email` or a `Money`, reads itself from a column with nothing written for the database. A value is read only by
+a type that holds it as it is: nothing is turned into another kind, and a number its type does not hold is an
+error, never one cut or rounded. What a command writes as its text, a `Duration` or a `DateTimeOffset`, is read
+back from it, as a format people read gives it.
+
+| The type asked for | What it reads |
+|---|---|
+| A whole number of any size | An `Integer` it holds; one it does not is `OutOfRange` |
+| `double`, `float` | A `Real`, and an `Integer` it holds exactly, up to 2^53 for a `double`; a `float` reads only a value it holds exactly |
+| `bool` | A `Bool`, and an `Integer` 0 or 1, as a database with no `bool` of its own keeps one and as Go's `database/sql` reads it; another number is `OutOfRange` |
+| `string`, `char` | A `Text`; a `char` a text of one character |
+| `List<byte>` | `Bytes` |
+| `DateTime`, `DateTimeOffset` | A `Time`, which a `DateTimeOffset` reads at `+00:00`, and a `Text` in RFC 3339, at its offset, a space in the place of the `T` too, as SQL writes a moment; a text with no offset from UTC is `InvalidText`, since what it means is not written |
+| `Duration` | A `Text` as a `Duration` writes itself, `1m30s`; a whole number, of no known unit, is not one |
+| An enum | A `Text` of the name of a variant, as it is written or in snake_case, in any case (`OnHold`, `on_hold`, `ONHOLD`), or an `Integer` of its number |
+| `T?` | `Null` as `null`, and any other value as a `T` |
+| A type of a database's own kind | `Other` of the kind it names ([below](#a-kind-of-a-database-of-its-own)) |
+| A struct | The whole row |
+
+A struct is read from the whole row by `row<T>`, `queryAsync<T>` and `queryFirstAsync<T>`: each column goes to the
+field of its name, as the field is written or in snake_case, whatever the case of the letters, since a database
+gives a name written without quotes in its own case (`nickName` takes `nick_name`, `NICK_NAME` or `nickname`). A
+column with no field is passed over; a field with no column takes its default, is `null` when it is a `T?`, and is
+an error that names it otherwise. `queryAsync<T>` finds the field of each column once for the command. A struct
+that borrows its texts from the row is not read so, since what a function gives back is a value of its own;
+`getText` reads a text with no copy.
+
+```sg nocheck
+enum Status : IEncodable, IDecodable {
+    Open
+    OnHold
+    Closed
+}
+
+struct Person : IDecodable {
+    string email
+    Status status
+    long? age
+    string nickName = "none"
+}
+
+async Result<void, DbError> people(ref DbConnection db, read CancellationToken token) {
+    List<Person> found = try await db.queryAsync<Person>($"select email, status, age, nick_name from people", token)
+    Person? ada = try await db.queryFirstAsync<Person>($"select email, status from people where email = {"ada@example.com"}", token)
+    long count = try await db.queryValueAsync<long>($"select count(*) from people", token)
+
+    var rows = db.reader($"select email, age from people")
+    while try await rows.nextAsync(token) {
+        var email = try rows.getText(0)
+        long? age = try rows.get<long?>(1)
+        print($"{email}: {age ?? -1}")
+    }
+    match await db.queryValueAsync<byte>($"select 300", token) {
+        Ok(value) => print(value)
+        Error(e) => print(e)
+    }
+    return Ok()
+}
+```
+
+What a value could not be read as is the error `Read`, with a [`DbReadFailure`](#dbreadfailure): the last `match`
+above prints `the column 300 holds 300, which a byte does not hold`, the name SQLite gives the column being its
+text.
 
 ## `DbValue`
 
@@ -169,10 +278,12 @@ A value of a column, or of a parameter: an open union, so a `match` on it outsid
 | `Bytes(List<byte> value)` | Bytes as they are |
 | `Bool(bool value)` | `true` or `false` |
 | `Time(DateTime value)` | A moment |
+| `Other(DbOther value)` | A value of a kind the database has of its own and no variant here is: PostgreSQL's `inet` or `int4range`, SQL Server's `hierarchyid` |
 
 It is `IClonable`, and `IFormattable`: `print` writes `null`, the number, `true`, the text itself, `3 bytes` for
-bytes, and a moment in RFC 3339. It is `IEncodable` as what it carries: written into a `$"..."` of a `SqlText` it
-is the parameter it holds, and JSON writes the value itself. A `match` reads what it carries:
+bytes, a moment in RFC 3339, and the text of a kind of the database's own. It is `IEncodable` as what it carries:
+written into a `$"..."` of a `SqlText` it is the parameter it holds, and JSON writes the value itself. A `match`
+reads what it carries:
 
 ```sg
 long salary(read DbValue value) {
@@ -196,6 +307,55 @@ void main() {
 0
 3 bytes
 1970-01-01T00:00:00Z
+```
+
+## A kind of a database of its own
+
+A driver gives a value of a kind its database has, and `DbValue` has not, as `Other`: a `DbOther` with the name the
+database gives the kind and its text, which every database has for its kinds.
+
+| Field | What it holds |
+|---|---|
+| `string type` | The name of the kind, as the database names it: `inet`, `int4range`, `hierarchyid` |
+| `string text` | The value as the database writes it as a text: `10.0.0.0/24` |
+
+A type of the driver's package reads and writes the kind by that name, with `writeNamed` and `readNamed` of the
+[model of the fields](encoding.md). So a column of that kind is read by the type and by nothing else, a text is not
+read as one, and the type goes into a command as a parameter of its kind. A format that has no kind of the name,
+JSON, writes its text, and a database that has none, SQLite, takes it as a text.
+
+```sg
+// As the package of a driver of PostgreSQL writes it.
+struct Inet : IEncodable, IDecodable, IFormattable {
+    string text
+
+    public void encode<E>(read this, ref E to) where E : IEncoder {
+        to.writeNamed("inet", this.text)
+    }
+
+    public Result<Inet, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        return Ok(Inet { text = try from.readNamed("inet") })
+    }
+
+    public void format(read this, ref Formatter f) {
+        f.write(this.text)
+    }
+}
+
+void main() {
+    var office = Inet { text = "10.0.0.0/24" }
+    SqlText command = $"insert into hosts values ({office})"
+    match command.values()[0] {
+        Other(value) => print($"{value.type}: {value.text}")
+        _ => print("a value of another kind")
+    }
+    print(Json.encode(office) ?? "")
+}
+```
+
+```text
+inet: 10.0.0.0/24
+"10.0.0.0/24"
 ```
 
 ## `DbFailure`
@@ -228,9 +388,20 @@ An open union, the same for every driver: a `match` on it outside `std` ends wit
 | `PoolTimeout` | No connection of a pool came free in time |
 | `Lost(DbFailure failure)` | The connection broke while it was used |
 | `Io(IoError cause)` | The system failed under the driver: a full disk, an error of a file |
+| `Read(DbReadFailure failure)` | A value of a row could not be read as the type asked for: a column of another kind, a null where the type is not a `T?`, a number its type does not hold, a field of a struct with no column |
 
 A program turns a `Constraint` with the name of its rule into the answer it means, a 409 for a duplicate, and
 answers 500 for the rest with nothing of it in the answer.
+
+## `DbReadFailure`
+
+What a value of a row could not be read as. `print` writes the message.
+
+| Field | What it holds |
+|---|---|
+| `string column` | The name of the column, or of the field of a struct that no column is named for |
+| `DecodeError code` | `WrongKind`, `Null`, `OutOfRange`, `UnknownVariant`, `Missing`, or the code a type's own `decode` gave |
+| `string message` | Words that tell both: `the column salary holds a text, read as a long`, `the field email of Person has no column` |
 
 ## `IDriver` and `IConnection`, and writing a driver
 
@@ -244,8 +415,9 @@ answers 500 for the rest with nothing of it in the answer.
 | Signature | What it does |
 |---|---|
 | `async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token)` | Runs one command that gives no rows, and gives how many rows it changed |
-| `async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token)` | Runs one command that gives rows, read by the calls below until the next command |
+| `async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token)` | Runs a command that gives rows, read by the calls below until the next command |
 | `async Result<bool, DbError> nextAsync(ref this, read CancellationToken token)` | Goes to the next row of the query; `false` after the last one, at every call |
+| `async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token)` | Goes to the next result of a query that gives several; `false` when there is none. It has a body that gives `false`, so a driver whose commands give one result does not write it |
 | `nint columns(read this)`, `read string name(read this, nint column)` | The columns of the query |
 | `read DbValue value(read this, nint column)` | A value of the row `nextAsync` stopped at, lent until the next call; a panic when there is no such row |
 | `async Result<void, DbError> closeAsync(this)` | Ends the connection, and says whether it ended cleanly |
@@ -353,3 +525,9 @@ What a driver keeps to:
   next `nextAsync`, so a driver keeps the values of the row it stands at.
 - A failure of the database is a `DbFailure` with its code, and `Conflict` with `transient` where a second try
   may work.
+- A value of a kind its database has and `DbValue` has not is `Other`, named as the database names the kind;
+  one given in a command that its database has not is written as its text.
+- A database that keeps no `bool` or moment of its own has them read by the type a column was declared with,
+  where the driver can: the SQLite of the example gives a `Bool` for the 1 and the 0 of a column declared
+  `boolean`, and a `Time` for a moment written in one declared `datetime` or `timestamp`, as mattn's driver of Go
+  does. Any other value is given as it is.

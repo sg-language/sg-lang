@@ -1,0 +1,16 @@
+// A row read into a struct that borrows its texts from the row: `row<T>` gives back its `T`, which
+// cannot borrow. A text is read without a copy with `getText`.
+struct Order<from source> : IDecodable {
+    read string name
+}
+
+async Result<void, DbError> names(ref DbConnection db, read CancellationToken token) {
+    var rows = db.reader($"select name from orders")
+    while try await rows.nextAsync(token) {
+        var order = try rows.row<Order>()
+        print(order.name)
+    }
+    return Ok()
+}
+
+void main() {}

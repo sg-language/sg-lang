@@ -22,6 +22,30 @@ note: 90s
 false
 first: first
 1
+a text: first
+null
+the column note holds a whole number, read as a text
+the column note holds a whole number, read as a text
+the column note holds a fraction, read as a text
+the column note holds a fraction, read as a text
+the column note holds a bool, read as a text
+a text: çay
+a text: x
+the column note holds bytes, read as a text
+a text: PaidLate
+the column note holds a whole number, read as a text
+the column note holds a moment, read as a text
+a text: 90s
+a text: after a reader left early
+false
+first
+note, WrongKind: the column note holds a text, read as a long
+Note { note = "first", id = null }
+a status: PaidLate
+inet: 10.0.0.0/24
+::1
+"::1"
+the column address holds a text, read as a value of the kind inet
 no driver for postgres://host/db
 no driver for notes
 no driver for note

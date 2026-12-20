@@ -8,7 +8,10 @@
 // least first, and that. The driver sends `X` (run a command that gives no rows) and `Q` (run one that
 // gives rows), each with the pieces of its text and its values, and `C` (cancel the command whose
 // answer is awaited). The server answers `K` (how many rows changed), `H` (the names of the columns),
-// then an `R` for each row and `D` after the last, or `E` (an error) in the place of any of them.
+// then an `R` for each row and `D` after the last, or `E` (an error) in the place of any of them. A
+// query that gives several results sends `M` after the rows of each but the last, with the names of
+// the columns of the next, whose rows follow it: the results come one after another, as PostgreSQL
+// sends them.
 
 public struct WireDriver : IDriver {
     public WireDriver create() {
@@ -24,7 +27,9 @@ public struct WireDriver : IDriver {
         match await TcpStream.connectAsync(server, token) {
             Ok(stream) => {
                 var wire = Wire { stream = stream, inbox = List<byte>(), at = 0 }
-                return Ok(new WireConnection { wire = wire, owed = Owed.Nothing, names = List<string>(), row = List<DbValue>(), live = false })
+                return Ok(new WireConnection {
+                    wire = wire, owed = Owed.Nothing, names = List<string>(), next = List<string>(), row = List<DbValue>(), live = false
+                })
             }
             Error(Cancelled(_)) => return Error(DbError.Cancelled)
             Error(e) => return Error(DbError.CannotConnect(DbFailure { message = $"{server}: {e}".toString() }))
@@ -40,16 +45,19 @@ enum Owed : IEquatable {
     Changed
     // The answer of `Q`: an `H` and its rows, or an `E`.
     Header
-    // The rows of a query, up to a `D` or an `E`.
+    // The rows of a query, up to a `D`, an `M` or an `E`.
     Rows
+    // The rows of the result read now have ended at an `M`: the rows of the next follow it.
+    Result
 }
 
 struct WireConnection : IConnection {
     Wire wire
     Owed owed
-    // The names of the columns of the query read now, and the values of the row `nextAsync` stopped
-    // at while `live` is true.
+    // The names of the columns of the query read now, those of the result after it that an `M` gave,
+    // and the values of the row `nextAsync` stopped at while `live` is true.
     List<string> names
+    List<string> next
     List<DbValue> row
     bool live
 
@@ -111,12 +119,34 @@ struct WireConnection : IConnection {
                 this.owed = Owed.Nothing
                 return Ok(false)
             }
+            KindMore => {
+                this.owed = Owed.Result
+                this.next.clear()
+                nint count = try reading.count()
+                for _ in 0..count {
+                    this.next.add(try reading.text())
+                }
+                return Ok(false)
+            }
             KindFailed => {
                 this.owed = Owed.Nothing
                 return Error(try reading.error())
             }
             _ => return Error(lost("an answer that is not a row"))
         }
+    }
+
+    // Reads the rows of the result read now that are left, up to the `M` of the next result.
+    public async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token) {
+        this.live = false
+        while try await this.nextAsync(token) {}
+        if this.owed != Owed.Result {
+            this.names.clear()
+            return Ok(false)
+        }
+        this.owed = Owed.Rows
+        this.names = this.next.replace(List<string>())
+        return Ok(true)
     }
 
     public nint columns(read this) {
@@ -150,13 +180,17 @@ struct WireConnection : IConnection {
         this.live = false
         this.names.clear()
         while this.owed != Owed.Nothing {
+            if this.owed == Owed.Result {
+                this.owed = Owed.Rows
+                continue
+            }
             var frame = try await receiveAsync(ref this.wire, token)
             if this.owed == Owed.Changed {
                 this.owed = Owed.Nothing
             } else if this.owed == Owed.Header {
                 this.owed = frame.kind == KindHeader ? Owed.Rows : Owed.Nothing
             } else {
-                this.owed = frame.kind == KindRow ? Owed.Rows : Owed.Nothing
+                this.owed = frame.kind == KindRow || frame.kind == KindMore ? Owed.Rows : Owed.Nothing
             }
         }
         var out = Writing.frame(kind)
@@ -283,8 +317,24 @@ async Result<void, DbError> answerAsync(ref Wire wire, ref IConnection connectio
                 }
             }
             Ok(false) => {
-                waiting.addAll(Writing.frame(KindDone).finish())
-                break
+                match await connection.nextResultAsync(stop) {
+                    Ok(true) => {
+                        var more = Writing.frame(KindMore)
+                        more.count(connection.columns())
+                        for i in 0..connection.columns() {
+                            more.text(connection.name(i))
+                        }
+                        waiting.addAll(more.finish())
+                    }
+                    Ok(false) => {
+                        waiting.addAll(Writing.frame(KindDone).finish())
+                        break
+                    }
+                    Error(e) => {
+                        waiting.addAll(failed(e))
+                        break
+                    }
+                }
             }
             Error(e) => {
                 waiting.addAll(failed(e))
@@ -329,6 +379,7 @@ const byte KindChanged = 'K'
 const byte KindHeader = 'H'
 const byte KindRow = 'R'
 const byte KindDone = 'D'
+const byte KindMore = 'M'
 const byte KindFailed = 'E'
 
 struct Frame {
@@ -490,6 +541,11 @@ struct Writing {
                 this.byte(6)
                 this.text($"{moment}".toString())
             }
+            Other(other) => {
+                this.byte(7)
+                this.text(other.type)
+                this.text(other.text)
+            }
             // A kind of value a later version adds: its text.
             _ => {
                 this.byte(3)
@@ -629,6 +685,10 @@ struct Reading {
                     Ok(moment) => return Ok(DbValue.Time(moment))
                     Error(_) => return Error(lost("a moment that is not one"))
                 }
+            }
+            7 => {
+                var type = try this.text()
+                return Ok(DbValue.Other(DbOther { type = type, text = try this.text() }))
             }
             _ => return Error(lost($"a value of a kind the wire has not: {kind}".toString()))
         }

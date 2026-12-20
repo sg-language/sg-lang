@@ -226,7 +226,10 @@ built of the framework, routing and the middleware leaves `std` for packages, ke
    `IDriver` and `IConnection`, the rows read on the connection, a reader and a transaction that lend it, a
    `SqlText` for every command, in four pull requests, proven by a driver of the tests over a socket. The first is
    built ([3871 to 3875](../../decisions/2026-12-20.md#the-first-pull-request-of-a-database)): the contract async,
-   `SqlText`, the reader on the connection, closing, the errors and the driver over a socket.
+   `SqlText`, the reader on the connection, closing, the errors and the driver over a socket. So is the second
+   ([3876 to 3890](../../decisions/2026-12-20.md#reading-the-rows-of-a-database)): a column read as its type, rows
+   into structs, several results, and the kinds of a database of its own; `decimal`, `Uuid`, a day and a time of day
+   come before transactions.
 
 Then each module of the library is measured ([choice
 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), the server's memory of a connection,

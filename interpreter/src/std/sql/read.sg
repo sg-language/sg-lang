@@ -4,9 +4,12 @@
 // with nothing written for the database.
 
 // The decoder of a row. It reads the value of one column as its kind is, never turned into another:
-// a whole number is read by a type of a whole number that holds it, and by a `double` or a `float` that
-// holds it exactly; a text by a text, an enum by the name of a variant, a moment by a `DateTime`, a
-// kind of the database's own by the type that asks for it by its name. Whole, it reads the row as a
+// a whole number is read by a type of a whole number that holds it, by a `double` or a `float` that
+// holds it exactly, and, 0 or 1, by a `bool`, as Go's `database/sql` reads it; a text by a text, an
+// enum by the name of a variant, a moment by a `DateTime`, a kind of the database's own by the type
+// that asks for it by its name. The kinds a command writes as their text are read from it, as a format
+// people read gives them (`readable`): a moment in RFC 3339 by a `DateTime` and a `DateTimeOffset`, a
+// `Duration` as it writes itself. Whole, it reads the row as a
 // struct: each column given to the field of its name, as the field is written or in snake_case,
 // whatever the case of its letters; a column with no field is passed over, and a field with no column
 // takes its default, is `null` when it is a `T?`, and is an error otherwise. A type that is not a
@@ -15,7 +18,8 @@ struct DbRowReader<from source> : IDecoder {
     read IConnection connection
     // The column read now.
     nint at
-    // Whether the row is read as a struct: 0 before it begins, 1 inside it, 2 once it has ended.
+    // Whether the whole row is read, as a struct, and how far: 0 before the struct begins, 1 inside it,
+    // 2 once it has ended.
     bool whole
     int state
     // The field of each column, found once for a query: `-1` for a column found to have none, and
@@ -24,8 +28,9 @@ struct DbRowReader<from source> : IDecoder {
     // The first error found, told by `failure()`.
     DbReadFailure? found
 
+    // As `SqlText` writes the values it is given.
     public bool readable(read this) {
-        return false
+        return true
     }
 
     public Result<ValueKind, DecodeError> nextKind(ref this) {
@@ -53,6 +58,13 @@ struct DbRowReader<from source> : IDecoder {
     public Result<bool, DecodeError> readBool(ref this) {
         match this.connection.value(this.at) {
             Bool(value) => return Ok(value)
+            // A database with no `bool` of its own keeps it as 1 or 0; another number is not one.
+            Integer(value) => {
+                if value == 0 || value == 1 {
+                    return Ok(value == 1)
+                }
+                return Error(this.failed(DecodeError.OutOfRange, $"{value}, which a bool does not hold".toString()))
+            }
             _ => return Error(this.wrong("a bool"))
         }
     }
@@ -137,6 +149,13 @@ struct DbRowReader<from source> : IDecoder {
 
     public Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind) {
         match this.connection.value(this.at) {
+            Text(text) => {
+                match kind {
+                    DateTime or DateTimeOffset => return this.momentOf(text, kind)
+                    // A kind the type reads from its text, a `Duration` as it writes itself.
+                    _ => return Ok(null)
+                }
+            }
             Time(moment) => {
                 match kind {
                     DateTime => return Ok(SpecialValue.DateTime(moment))
@@ -290,6 +309,27 @@ struct DbRowReader<from source> : IDecoder {
             this.found = DbReadFailure { column = column.clone(), code = code, message = $"the column {column} holds {what}".toString() }
         }
         return code
+    }
+
+    // A moment written as a text, in RFC 3339 and as it takes one: a space in the place of the `T`, as
+    // SQL writes a moment (its 5.6). A moment with no offset from UTC is not one: what it means is not
+    // written, and is not made up.
+    Result<SpecialValue?, DecodeError> momentOf(ref this, read string text, SpecialKind kind) {
+        var written = text.length() > 10 && text.asBytes()[10] == ' ' ? $"{text[..10]}T{text[11..]}".toString() : text.clone()
+        match DateTimeOffset.parse(written) {
+            Ok(seen) => {
+                if kind == SpecialKind.DateTime {
+                    return Ok(SpecialValue.DateTime(seen.toUtc()))
+                }
+                return Ok(SpecialValue.DateTimeOffset(seen))
+            }
+            Error(_) => {}
+        }
+        written.write('Z')
+        if DateTimeOffset.parse(written) is Ok(_) {
+            return Error(this.failed(DecodeError.InvalidText, $"`{text}`, a moment with no offset from UTC, which RFC 3339 asks for".toString()))
+        }
+        return Error(this.failed(DecodeError.InvalidText, $"`{text}`, which is no moment in RFC 3339".toString()))
     }
 
     // `Null` for a null, and `WrongKind` for a value of another kind than `asked`.

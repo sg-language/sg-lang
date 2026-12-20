@@ -1,8 +1,8 @@
 // SQLite as a driver of `sql`. The functions of C stay inside this module: the program that takes the
 // driver writes no `unsafe`. `executeAsync` keeps the statement it ran, to run it again when the next
 // text is the same; `queryAsync` keeps its statement on the connection, stepped through as the rows are
-// read. A call of SQLite holds its thread while it runs, as every call of C does: its calls are async
-// for the contract, and never wait.
+// read, and the statements after it in the text, each a result of its own. A call of SQLite holds its
+// thread while it runs, as every call of C does: its calls are async for the contract, and never wait.
 
 extern "sqlite3" {
     struct sqlite3
@@ -32,6 +32,7 @@ extern "sqlite3" {
     int sqlite3_bind_null(raw sqlite3_stmt statement, int index)
     int sqlite3_column_count(raw sqlite3_stmt statement)
     raw byte sqlite3_column_name(raw sqlite3_stmt statement, int column)
+    raw byte sqlite3_column_decltype(raw sqlite3_stmt statement, int column)
     int sqlite3_column_type(raw sqlite3_stmt statement, int column)
     long sqlite3_column_int64(raw sqlite3_stmt statement, int column)
     double sqlite3_column_double(raw sqlite3_stmt statement, int column)
@@ -89,7 +90,8 @@ public struct SqliteDriver : IDriver {
             return Error(cannotConnect(message, code))
         }
         return Ok(new SqliteConnection {
-            db = db, kept = null, keptText = "", reading = null, names = List<string>(), row = List<DbValue>(), live = false
+            db = db, kept = null, keptText = "", reading = null, names = List<string>(), declared = List<Declared>(),
+            row = List<DbValue>(), live = false, restPieces = List<string>(), restValues = List<DbValue>()
         })
     }
 }
@@ -168,9 +170,9 @@ CFunc<raw void, void> transient() {
     return unsafe (CFunc<raw void, void>)(raw void)minusOne
 }
 
-// The text SQLite is given for `command`: its pieces, with `?1`, `?2` between them for its values.
-string textOf(read SqlText command) {
-    var pieces = read command.pieces()
+// The text SQLite is given for a command of these pieces: the pieces, with `?1`, `?2` between them for
+// its values.
+string textOf(read List<string> pieces) {
     if pieces.length() == 1 {
         return pieces[0].clone()
     }
@@ -184,8 +186,15 @@ string textOf(read SqlText command) {
     return text
 }
 
-// The one statement in `text`.
-Result<raw sqlite3_stmt, DbError> prepare(raw sqlite3 db, read string text) {
+// The first statement of a text, and what follows it: nothing, a comment, or statements more.
+// `statement` is `null` when the text holds only comments.
+struct Prepared {
+    raw sqlite3_stmt statement
+    string rest
+}
+
+// The first statement of `text`.
+Result<Prepared, DbError> prepare(raw sqlite3 db, read string text) {
     if text.length() >= int.MaxValue {
         return Error(refused("a statement too long for SQLite"))
     }
@@ -205,43 +214,90 @@ Result<raw sqlite3_stmt, DbError> prepare(raw sqlite3 db, read string text) {
     return prepared
 }
 
-Result<raw sqlite3_stmt, DbError> prepareCopy(raw sqlite3 db, raw byte text) {
+Result<Prepared, DbError> prepareCopy(raw sqlite3 db, raw byte text) {
     raw sqlite3_stmt statement = null
     raw byte tail = null
     var code = unsafe sqlite3_prepare_v2(db, text, -1, ref statement, ref tail)
     if code != 0 {
         return Error(failure(db, code))
     }
-    if statement == null {
-        return Error(refused("no statement in the text"))
-    }
-    // What follows the first statement is not run in silence: a second statement is an error.
-    raw sqlite3_stmt second = null
-    raw byte rest = null
-    code = unsafe sqlite3_prepare_v2(db, tail, -1, ref second, ref rest)
-    if code != 0 || second != null {
-        var error = code != 0 ? failure(db, code) : refused("more than one statement in the text")
-        _ = unsafe sqlite3_finalize(second)
-        _ = unsafe sqlite3_finalize(statement)
-        return Error(error)
-    }
-    return Ok(statement)
+    // A statement ends after a token, so what follows it begins at a whole character.
+    var rest = unsafe string.fromCString(tail) ?? ""
+    return Ok(Prepared { statement = statement, rest = rest.clone() })
 }
 
-// Binds the values of `command` to the places `textOf` wrote. A place written in the text itself (`?`,
-// `:name`) is refused: a value goes into the `$"..."` of the command, never into its text.
-Result<void, DbError> bindAll(raw sqlite3 db, raw sqlite3_stmt statement, read SqlText command) {
-    var values = read command.values()
+// The one statement in `text`. What follows it is not run in silence: a second statement is an error.
+Result<raw sqlite3_stmt, DbError> prepareOne(raw sqlite3 db, read string text) {
+    var prepared = try prepare(db, text)
+    if prepared.statement == null {
+        return Error(refused("no statement in the text"))
+    }
+    if blank(prepared.rest) {
+        return Ok(prepared.statement)
+    }
+    match prepare(db, prepared.rest) {
+        Ok(second) => {
+            if second.statement == null {
+                return Ok(prepared.statement)
+            }
+            _ = unsafe sqlite3_finalize(second.statement)
+            _ = unsafe sqlite3_finalize(prepared.statement)
+            return Error(refused("more than one statement in the text"))
+        }
+        Error(error) => {
+            _ = unsafe sqlite3_finalize(prepared.statement)
+            return Error(error)
+        }
+    }
+}
+
+// Whether a text holds nothing but spaces and the ends of lines.
+bool blank(read string text) {
+    for b in text.asBytes() {
+        if b != ' ' && b != '\n' && b != '\t' && b != '\r' {
+            return false
+        }
+    }
+    return true
+}
+
+// How many of the places `textOf` wrote between `pieces` lie inside the first `consumed` bytes of its
+// text, `used`, and where what follows them begins in the piece after the last of them, `from`. A
+// statement ends at a `;` of a piece, never inside a place.
+struct Split {
+    nint used
+    nint from
+}
+
+Split splitAt(read List<string> pieces, nint consumed) {
+    nint at = 0
+    nint pieceStart = 0
+    for piece in 0..pieces.length() {
+        if piece > 0 {
+            if at >= consumed {
+                return Split { used = piece - 1, from = consumed - pieceStart }
+            }
+            at += $"?{piece}".toString().length()
+        }
+        pieceStart = at
+        at += pieces[piece].length()
+    }
+    return Split { used = pieces.length() - 1, from = consumed - pieceStart }
+}
+
+// Binds the first `used` of `values` to the places `textOf` wrote for them. A place written in the text
+// itself (`?`, `:name`) is refused: a value goes into the `$"..."` of the command, never into its text.
+Result<void, DbError> bindAll(raw sqlite3 db, raw sqlite3_stmt statement, read List<DbValue> values, nint used) {
     nint wanted = unsafe sqlite3_bind_parameter_count(statement)
     for i in 1..wanted + 1 {
         // A place written `?` has no name.
         var named = unsafe sqlite3_bind_parameter_name(statement, (int)i)
         var name = named == null ? "" : unsafe string.fromCString(named) ?? ""
-        if i > values.length() || name != $"?{i}".toString() {
+        if i > used || name != $"?{i}".toString() {
             return Error(refused("a place for a value written in the text: a value goes into the `$\"...\"` of the command"))
         }
     }
-    for i in 0..values.length() {
+    for i in 0..used {
         var code = bind(statement, (int)i + 1, values[i])
         if code != 0 {
             return Error(failure(db, code))
@@ -252,7 +308,8 @@ Result<void, DbError> bindAll(raw sqlite3 db, raw sqlite3_stmt statement, read S
 
 // Binds `value` to the place at `index`, counted from 1, and gives the code of SQLite. SQLite has no
 // type of its own for a `bool` or a moment: a `bool` is the whole number 1 or 0, and a moment its text
-// in RFC 3339 (`momentText`), which the date functions of SQLite read.
+// in RFC 3339 (`momentText`), which the date functions of SQLite read. A kind of another database,
+// which SQLite has not, is its text.
 int bind(raw sqlite3_stmt statement, int index, read DbValue value) {
     match value {
         Null => return unsafe sqlite3_bind_null(statement, index)
@@ -261,6 +318,7 @@ int bind(raw sqlite3_stmt statement, int index, read DbValue value) {
         Bool(yes) => return unsafe sqlite3_bind_int64(statement, index, yes ? 1 : 0)
         Text(text) => return bindText(statement, index, text)
         Time(moment) => return bindText(statement, index, momentText(moment))
+        Other(other) => return bindText(statement, index, other.text)
         Bytes(data) => {
             if data.length() > int.MaxValue {
                 return 18
@@ -307,6 +365,57 @@ int bindText(raw sqlite3_stmt statement, int index, read string text) {
     return unsafe sqlite3_bind_text(statement, index, text.asBytes().pointer(), (int)text.length(), transient())
 }
 
+// What the type a column was declared with says of its values (choice 3887), as mattn's driver of Go
+// reads it: SQLite keeps a `bool` as a whole number and a moment as a text, so a column declared
+// `boolean` gives a `bool` for its 1 and its 0, and one declared `datetime` or `timestamp` a moment for a
+// text that is one. Any other value of theirs is given as it is.
+enum Declared : IEquatable {
+    Plain
+    Boolean
+    Moment
+}
+
+Declared declaredOf(raw sqlite3_stmt statement, int column) {
+    var named = unsafe sqlite3_column_decltype(statement, column)
+    // An expression, `count(*)`, has no type declared.
+    if named == null {
+        return Declared.Plain
+    }
+    var type = unsafe string.fromCString(named) ?? ""
+    if type.equalsIgnoreCase("boolean") {
+        return Declared.Boolean
+    }
+    if type.equalsIgnoreCase("datetime") || type.equalsIgnoreCase("timestamp") {
+        return Declared.Moment
+    }
+    return Declared.Plain
+}
+
+// A moment as SQLite's date functions write it, `2025-12-20 10:30:00` in UTC, or in RFC 3339, as the
+// driver writes it; `null` for a text that is no moment.
+DateTime? momentOf(read string text) {
+    match DateTime.parse(text) {
+        Ok(moment) => return moment
+        Error(_) => {}
+    }
+    if text.length() < 19 || text.asBytes()[10] != ' ' && text.asBytes()[10] != 'T' {
+        return null
+    }
+    var written = string.withCapacity(text.length() + 1)
+    written.write(text[..10])
+    written.write('T')
+    written.write(text[11..])
+    match DateTime.parse(written) {
+        Ok(moment) => return moment
+        Error(_) => {}
+    }
+    written.write('Z')
+    match DateTime.parse(written) {
+        Ok(moment) => return moment
+        Error(_) => return null
+    }
+}
+
 // A connection of SQLite. One task uses it at a time, and it may go to another: it is opened without
 // SQLite's own lock, which SQLite allows when no two threads use a connection at once.
 struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
@@ -316,23 +425,28 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
     raw sqlite3_stmt kept
     string keptText
     // The statement of the query read now, `null` once its last row was read; the names of its
-    // columns, kept after that.
+    // columns, kept after that, and what the type of each was declared says of it.
     raw sqlite3_stmt reading
     List<string> names
+    List<Declared> declared
     // A value for each column, those of the row `nextAsync` stopped at while `live` is true. They are
     // kept from row to row: a text is written over the text of the row before it, which takes no
     // memory once the longest one was read.
     List<DbValue> row
     bool live
+    // The statements of the query that follow the one read now, which `nextResultAsync` prepares one by
+    // one: the pieces of their text and their values. Empty when none follows.
+    List<string> restPieces
+    List<DbValue> restValues
 
     public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
         if token.isCancelled() {
             return Error(DbError.Cancelled)
         }
         this.leaveRows()
-        var text = textOf(command)
+        var text = textOf(command.pieces())
         if this.kept == null || this.keptText != text {
-            var statement = try prepare(this.db, text)
+            var statement = try prepareOne(this.db, text)
             if unsafe sqlite3_column_count(statement) != 0 {
                 _ = unsafe sqlite3_finalize(statement)
                 return Error(refused("a statement that gives rows: run it with a reader"))
@@ -341,7 +455,7 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
             this.kept = statement
             this.keptText = text
         }
-        try bindAll(this.db, this.kept, command)
+        try bindAll(this.db, this.kept, command.values(), command.values().length())
         var before = unsafe sqlite3_total_changes(this.db)
         var code = unsafe sqlite3_step(this.kept)
         // The error is read before the statement is made ready to run again, and what was bound is let
@@ -359,35 +473,16 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
         return result
     }
 
+    // Runs the first statement of the text; each one after it is a result of its own, prepared when
+    // `nextResultAsync` comes to it, after the ones before it have run.
     public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
         if token.isCancelled() {
             return Error(DbError.Cancelled)
         }
         this.leaveRows()
-        var statement = try prepare(this.db, textOf(command))
-        nint count = unsafe sqlite3_column_count(statement)
-        if count == 0 {
-            _ = unsafe sqlite3_finalize(statement)
-            return Error(refused("a statement that gives no rows: run it with executeAsync"))
+        if !try this.start(command.pieces(), command.values()) {
+            return Error(refused("no statement in the text"))
         }
-        match bindAll(this.db, statement, command) {
-            Ok => {}
-            Error(error) => {
-                _ = unsafe sqlite3_finalize(statement)
-                return Error(error)
-            }
-        }
-        for i in 0..count {
-            var name = unsafe string.fromCString(sqlite3_column_name(statement, (int)i)) ?? "?"
-            this.names.add(name.clone())
-        }
-        while this.row.length() > count {
-            _ = this.row.removeLast()
-        }
-        while this.row.length() < count {
-            this.row.add(DbValue.Null)
-        }
-        this.reading = statement
         return Ok()
     }
 
@@ -418,6 +513,23 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
         }
         this.live = true
         return Ok(true)
+    }
+
+    // The rows of the statement read now that were not read are let go of, and the next statement of
+    // the text is run: `false` when only comments follow, or nothing.
+    public async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token) {
+        this.finishReading()
+        this.names.clear()
+        this.declared.clear()
+        if this.restPieces.length() == 0 {
+            return Ok(false)
+        }
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        var pieces = this.restPieces.replace(List<string>())
+        var values = this.restValues.replace(List<DbValue>())
+        return this.start(pieces, values)
     }
 
     public nint columns(read this) {
@@ -455,10 +567,64 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
         _ = unsafe sqlite3_close_v2(this.db)
     }
 
-    // Lets go of the rows of the query before, read to their end or not.
+    // Prepares the first statement of a text of these pieces and binds its values, and keeps the
+    // statements after it: `false` when the text holds only comments.
+    Result<bool, DbError> start(ref this, read List<string> pieces, read List<DbValue> values) {
+        var text = textOf(pieces)
+        var prepared = try prepare(this.db, text)
+        var statement = prepared.statement
+        if statement == null {
+            // A value after the last statement was written inside a comment, where it is no parameter.
+            if values.length() > 0 {
+                return Error(refused("a value inside a comment after the last statement"))
+            }
+            return Ok(false)
+        }
+        nint count = unsafe sqlite3_column_count(statement)
+        if count == 0 {
+            _ = unsafe sqlite3_finalize(statement)
+            return Error(refused("a statement that gives no rows: run it with executeAsync"))
+        }
+        var split = blank(prepared.rest) ? Split { used = values.length(), from = 0 } : splitAt(pieces, text.length() - prepared.rest.length())
+        match bindAll(this.db, statement, values, split.used) {
+            Ok => {}
+            Error(error) => {
+                _ = unsafe sqlite3_finalize(statement)
+                return Error(error)
+            }
+        }
+        for i in 0..count {
+            var name = unsafe string.fromCString(sqlite3_column_name(statement, (int)i)) ?? "?"
+            this.names.add(name.clone())
+            this.declared.add(declaredOf(statement, (int)i))
+        }
+        while this.row.length() > count {
+            _ = this.row.removeLast()
+        }
+        while this.row.length() < count {
+            this.row.add(DbValue.Null)
+        }
+        this.reading = statement
+        if !blank(prepared.rest) {
+            this.restPieces.add(pieces[split.used][split.from..].clone())
+            for at in split.used + 1..pieces.length() {
+                this.restPieces.add(pieces[at].clone())
+            }
+            for at in split.used..values.length() {
+                this.restValues.add(values[at].clone())
+            }
+        }
+        return Ok(true)
+    }
+
+    // Lets go of the rows of the query before, read to their end or not, and of the statements that
+    // followed it.
     void leaveRows(ref this) {
         this.finishReading()
         this.names.clear()
+        this.declared.clear()
+        this.restPieces.clear()
+        this.restValues.clear()
     }
 
     void finishReading(ref this) {
@@ -493,11 +659,27 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
                 return Ok()
             }
             match string.fromUtf8(unsafe Memory.view(p, count)) {
-                Ok(text) => this.keep(place, text)
+                Ok(text) => {
+                    if this.declared[place] == Declared.Moment {
+                        match momentOf(text) {
+                            null => {}
+                            var moment => {
+                                this.row[place] = DbValue.Time(moment)
+                                return Ok()
+                            }
+                        }
+                    }
+                    this.keep(place, text)
+                }
                 Error(_) => return Error(refused($"the column {this.names[place]} holds a text that is not UTF-8".toString()))
             }
         } else if kind == 1 {
-            this.row[place] = DbValue.Integer(unsafe sqlite3_column_int64(this.reading, column))
+            var number = unsafe sqlite3_column_int64(this.reading, column)
+            if this.declared[place] == Declared.Boolean && (number == 0 || number == 1) {
+                this.row[place] = DbValue.Bool(number == 1)
+            } else {
+                this.row[place] = DbValue.Integer(number)
+            }
         } else if kind == 2 {
             this.row[place] = DbValue.Real(unsafe sqlite3_column_double(this.reading, column))
         } else if kind == 5 {

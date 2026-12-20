@@ -84,9 +84,32 @@ struct Notes : IConnection {
     }
 }
 
-enum Status : IEncodable {
+enum Status : IEncodable, IDecodable, IFormattable {
     Open
     PaidLate
+}
+
+// A row read whole: each column to the field of its name.
+struct Note : IDecodable, IFormattable {
+    string note
+    long? id
+}
+
+// A kind of a database of its own, as a package of its driver writes it: by its name.
+struct Host : IEncodable, IDecodable, IFormattable {
+    string address
+
+    public void encode<E>(read this, ref E to) where E : IEncoder {
+        to.writeNamed("inet", this.address)
+    }
+
+    public Result<Host, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        return Ok(Host { address = try from.readNamed("inet") })
+    }
+
+    public void format(read this, ref Formatter f) {
+        f.write(this.address)
+    }
 }
 
 // What a task does with a connection it is given: it owns it, so nothing of the task that gave it is
@@ -139,6 +162,50 @@ async Result<void, DbError> main() {
         print($"first: {first.value(0)}")
     }
     print(try await db.executeAsync($"after a reader left early", token))
+
+    // Each value read as the type asked for, or an error that says what its column holds.
+    var typed = db.reader($"notes")
+    while try await typed.nextAsync(token) {
+        if typed.isNull(0) {
+            print("null")
+            continue
+        }
+        match typed.get<string>(0) {
+            Ok(text) => print($"a text: {text}")
+            Error(e) => print(e)
+        }
+    }
+    // A driver whose commands give one result gives no next.
+    print(try await typed.nextResultAsync(token))
+    print(try await db.queryValueAsync<string>($"notes", token))
+    match await db.queryAsync<long?>($"notes", token) {
+        Ok(found) => print(found)
+        Error(Read(failure)) => print($"{failure.column}, {failure.code}: {failure}")
+        Error(e) => print(e)
+    }
+    Note? note = try await db.queryFirstAsync<Note>($"notes", token)
+    print(note ?? Note { note = "none", id = null })
+    var status = db.reader($"notes")
+    while try await status.nextAsync(token) {
+        match status.get<Status>(0) {
+            Ok(found) => print($"a status: {found}")
+            Error(_) => {}
+        }
+    }
+
+    // A kind of a database of its own goes by its name: a parameter that keeps it, a row that gives it
+    // to the type that asks for it, and a format that has no kind of the name, which writes its text.
+    SqlText hosted = $"insert {Host { address = "10.0.0.0/24" }}"
+    match hosted.values()[0] {
+        Other(other) => print($"{other.type}: {other.text}")
+        _ => print("not a kind of its own")
+    }
+    print(DbValue.Other(DbOther { type = "inet", text = "::1" }))
+    match Json.encode(Host { address = "::1" }) {
+        Ok(json) => print(json)
+        Error(e) => print(e)
+    }
+    print(DbError.Read(DbReadFailure { column = "address", code = DecodeError.WrongKind, message = "the column address holds a text, read as a value of the kind inet" }))
 
     // Each error says what it is.
     var addresses = List<string> { "postgres://host/db", "notes", "note", "not:es", "", ":", "note:closed" }

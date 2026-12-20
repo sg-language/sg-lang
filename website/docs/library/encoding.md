@@ -549,6 +549,7 @@ encoder, which writes nothing after it and tells it when its work is asked for, 
 | | `void writeString(ref this, read string value)` | A text |
 | | `void writeBytes(ref this, read byte[] value)` | Bytes |
 | | `void writeSpecial(ref this, read SpecialValue value)` | A kind of its own ([`SpecialValue`](#specialvalue-and-specialkind)) |
+| | `void writeNamed(ref this, read string kind, read string text)` | A value of a kind known by its name, which no type of `std` is, by its text: a kind of a database ([below](#a-kind-known-by-its-name)). Its body writes the text by `writeString`, so a format writes it only when it knows the kind |
 | | `void beginList(ref this, nint count)` | A list of `count` items, each written before `endList` |
 | | `void endList(ref this)` | |
 | | `void beginMap(ref this, nint count)` | A map of `count` entries, a key and its value one after the other, before `endMap` |
@@ -590,6 +591,7 @@ the reading, never a value read wrong.
 | | `Result<string, DecodeError> readString(ref this)` | A text |
 | | `Result<List<byte>, DecodeError> readBytes(ref this)` | Bytes |
 | | `Result<SpecialValue?, DecodeError> readSpecial(ref this, SpecialKind kind)` | A kind of its own, or `null` when the format holds it as text, which the next call, `readString`, gives |
+| | `Result<string, DecodeError> readNamed(ref this, read string kind)` | The text of a value of a kind known by its name, as `writeNamed` writes it. Its body reads it by `readString`; a format that keeps the kinds of its values gives it only from a value of that kind |
 | | `Result<nint, DecodeError> beginList(ref this)` | A list: how many items the input says it has, never more than the rest of the input can hold, or 0 when it does not say |
 | | `Result<bool, DecodeError> nextItem(ref this)` | Whether an item comes next; `false` reads the end of the list |
 | | `Result<nint, DecodeError> beginMap(ref this)` | A map, as a list: each entry its key, then its value |
@@ -710,6 +712,44 @@ gives the value, or `null` when it holds the kind as text, which the type then r
 | `DateTime(DateTime value)` | A moment in UTC |
 | `DateTimeOffset(DateTimeOffset value)` | A moment with the offset of its place |
 | `Duration(Duration value)` | A time, for a format with times of its own, which gives one read. No format of `std` has: a `Duration` is written as its text or its nanoseconds, and read, the decoder is asked with `SpecialKind.Duration` first, so a format people read knows that the text it gives next is a time, and tells an error of it as one |
+
+## A kind known by its name
+
+A kind that no type of `std` is, and that only some formats have, goes by its name and its text: an address of a
+network that PostgreSQL keeps as `inet`, a range, a place of a tree in SQL Server. The type that holds it, written by
+the package of a driver, writes it with `writeNamed` and reads it with `readNamed`. The two have bodies that write and
+read the text, so every format takes such a type unchanged: JSON writes `"10.0.0.0/24"`. A format that knows the kind
+writes its own: the parameters of a command of [`std.sql`](sql.md) keep the kind with the text, as
+`DbValue.Other`, and a row of a database gives the text only from a column of that kind, so a text is never read as
+one.
+
+```sg
+struct Inet : IEncodable, IDecodable {
+    string text
+
+    public void encode<E>(read this, ref E to) where E : IEncoder {
+        to.writeNamed("inet", this.text)
+    }
+
+    public Result<Inet, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        return Ok(Inet { text = try from.readNamed("inet") })
+    }
+}
+
+void main() {
+    var json = Json.encode(Inet { text = "10.0.0.0/24" }) ?? ""
+    print(json)
+    match Json.decode<Inet>(json) {
+        Ok(found) => print(found.text)
+        Error(e) => print(e)
+    }
+}
+```
+
+```text
+"10.0.0.0/24"
+10.0.0.0/24
+```
 
 ## How fast
 

@@ -514,9 +514,19 @@ API that [routing](http-routing.md#a-description-of-the-api) makes. Put off with
     interface of `std` gains no method without a body once it is ([choice
     3151](../../decisions/2026-12-08.md#growing-without-breaking), read again by
     [3861](../../decisions/2026-12-20.md#methods-of-an-interface-with-a-body)) and a union that is `open` gains variants: a day
-    without its time, which .NET added in its sixth version and Java in its eighth, or PostgreSQL's `inet`,
-    `interval` and `jsonb`, is a new variant, which a format that does not know it writes as its text. The variants
-    of the types built by the first slice come with it, the others with their types.
+    without its time, which .NET added in its sixth version and Java in its eighth, is a new variant, which a format
+    that does not know it writes as its text. The variants of the types built by the first slice come with it, the
+    others with their types.
+
+    A kind that one database has, PostgreSQL's `inet` or `int4range` or SQL Server's `hierarchyid`, is no variant:
+    where others plug in is not a closed list of `std` ([choice
+    3150](../../decisions/2026-12-08.md#growing-without-breaking)). *Decided on 20 December 2026 ([choice
+    3886](../../decisions/2026-12-20.md#reading-the-rows-of-a-database)):* it goes by its name and its text,
+    `writeNamed(kind, text)` and `readNamed(kind)`, two methods with a body that write and read the text, so every
+    format takes it unchanged; the type that holds it is written by the package of its driver. `SpecialValue` does
+    not carry it, since it is `ICopyable` and holds no text. A format that keeps the kinds of its values, the
+    parameters of a command, keeps the name with the text, as `DbValue.Other`, and a row of a database gives the text
+    only from a column of that kind.
 
 ## What uses it
 

@@ -1,6 +1,6 @@
 // The four statements the driver knows, read from the pieces of their text: a value of the command
 // stands between each two pieces, as a token of its own, so that nothing written in the text is taken
-// for a value.
+// for a value. A text holds one statement, or, for a query, several selects, each ended by a `;`.
 
 struct Filter {
     string column
@@ -139,7 +139,7 @@ Result<void, DbError> scan(read string text, ref List<Token> tokens) {
             tokens.add(Token.Text(inside))
             continue
         }
-        if b == '(' || b == ')' || b == ',' || b == '=' || b == '*' {
+        if b == '(' || b == ')' || b == ',' || b == '=' || b == '*' || b == ';' {
             tokens.add(Token.Symbol((char)b))
             at += 1
             continue
@@ -255,14 +255,21 @@ struct Parser {
     }
 }
 
-// The statement of `command`, with its values in their places.
-Result<Statement, DbError> parse(read SqlText command) {
+// The statements of `command`, each ended by a `;` or by the end of the text, with their values in
+// their places.
+Result<List<Statement>, DbError> parse(read SqlText command) {
     var p = Parser { tokens = try scanCommand(command), at = 0 }
-    var statement = try parseOne(ref p, command.values())
-    if p.at < p.tokens.length() {
-        return Error(p.expected("the end of the statement"))
+    var statements = List<Statement>()
+    while true {
+        while p.symbol(';') {}
+        if p.at == p.tokens.length() {
+            return Ok(statements)
+        }
+        statements.add(try parseOne(ref p, command.values()))
+        if p.at < p.tokens.length() && !p.symbol(';') {
+            return Error(p.expected("the end of the statement"))
+        }
     }
-    return Ok(statement)
 }
 
 Result<Statement, DbError> parseOne(ref Parser p, read List<DbValue> values) {
