@@ -1,0 +1,4 @@
+void main() {
+    var opens = TimeOfDay { ns = 0 }
+    print(opens)
+}

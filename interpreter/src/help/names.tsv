@@ -306,6 +306,7 @@ TemplateText	library type	Types of the library	a type of the library, in What ev
 Terminal	library type	Types of the library	a type of the library, in Shells and terminals		https://sg-lang.org/library/shells#jobs-and-the-terminal
 TerminalSize	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#a-raw-terminal
 TextError	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#cstring
+TimeOfDay	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#timeofday
 TlsAlert	library type	Types of the library	a type of the library, in TLS		https://sg-lang.org/library/tls#the-systems-check
 TlsCertificate	library type	Types of the library	a type of the library, in TLS		https://sg-lang.org/library/tls#the-servers-side
 TlsCipher	library type	Types of the library	a type of the library, in TLS		https://sg-lang.org/library/tls#the-systems-check
@@ -363,7 +364,7 @@ Tasks	module	Modules of the library	Task, TaskGroup, Channel and Sender, shared 
 Text	module	Modules of the library	string, read string and char, with every method they have		https://sg-lang.org/library/string
 The command line	module	Modules of the library	CommandLine and CommandLineArguments, the flags, options and words a program takes, read the GNU way		https://sg-lang.org/library/commandline
 The network	module	Modules of the library	TcpListener and TcpStream, UnixListener and UnixStream for sockets of the machine, UdpSocket for datagrams, SocketAddress and IpNetwork		https://sg-lang.org/library/network
-Time	module	Modules of the library	Duration, Instant, DateTime, DateTimeOffset and Date, and the clocks under them		https://sg-lang.org/library/time
+Time	module	Modules of the library	Duration, Instant, DateTime, DateTimeOffset, Date and TimeOfDay, and the clocks under them		https://sg-lang.org/library/time
 TLS	module	Modules of the library	TlsStream, TlsClientOptions and TlsServerOptions, a client's connection of TLS 1.3 or 1.2 over any stream, the server checked by the system, by the roots a program trusts or by a key it pins, a server of TLS 1.3 or 1.2 with a certificate for each name, and TlsError and TlsAlert		https://sg-lang.org/library/tls
 UUIDs	module	Modules of the library	Uuid, an identifier of RFC 9562 made anywhere, as a version 7 that sorts by when it was made or a version 4 of random bits		https://sg-lang.org/library/uuid
 What every type has	module	Modules of the library	the methods the language gives a struct, a union, an enum, a T?, a bool, a shared T, an async function value and any value, the variants of Result, and the functions of the language		https://sg-lang.org/library/types

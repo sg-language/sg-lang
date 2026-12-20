@@ -1,0 +1,183 @@
+// `TimeOfDay`: a time a clock shows with no day and no place, made from its parts and from its
+// text, going round midnight both ways, ordered and hashed, taken from a moment, and with a `Date`
+// giving a moment in UTC (choices 3919 to 3926; a moment by the clocks of a place, `atLocal`, is in
+// the test `local_time_zone` of `golden.rs`, which sets the zone).
+
+void show(int hour, int minute, int second) {
+    match TimeOfDay.of(hour, minute, second) {
+        Ok(found) => print($"{found} {found.hour()} {found.minute()} {found.second()} {found.nanosecond()}")
+        Error(cause) => print($"{hour}:{minute}:{second}: {cause}")
+    }
+}
+
+void parsed(string text) {
+    match TimeOfDay.parse(text) {
+        Ok(found) => print($"`{text}`: {found} {found.nanosecond()}")
+        Error(cause) => print($"`{text}`: {cause}")
+    }
+}
+
+void atUtc(int year, int month, int day, string time) {
+    var date = Date.of(year, month, day) ?? panic("a day")
+    var clock = TimeOfDay.parse(time) ?? panic("a time")
+    match date.atUtc(clock) {
+        Ok(moment) => print($"{date} {clock}: {moment}")
+        Error(cause) => print($"{date} {clock}: {cause}")
+    }
+}
+
+void main() {
+    // The parts are checked the hour first, then the minute, then the second.
+    show(9, 30, 5)
+    show(0, 0, 0)
+    show(23, 59, 59)
+    show(12, 0, 0)
+    show(24, 0, 0)
+    show(-1, 0, 0)
+    show(23, 60, 0)
+    show(23, 59, 60)
+    show(23, -1, 0)
+    show(23, 59, -1)
+    show(24, 60, 60)
+    print(TimeOfDay.midnight())
+    print(TimeOfDay.midnight() == (TimeOfDay.of(0, 0, 0) ?? panic("a time")))
+
+    // Its text, with seconds or without, and a part of a second in 1 to 9 digits; no offset.
+    parsed("09:30:05")
+    parsed("09:30")
+    parsed("00:00")
+    parsed("00:00:00")
+    parsed("23:59:59.999999999")
+    parsed("09:30:05.1")
+    parsed("09:30:05.12")
+    parsed("09:30:05.120")
+    parsed("09:30:05.000001")
+    parsed("09:30:05.000000001")
+    parsed("09:30:05.0000000001")
+    parsed("09:30:05.")
+    parsed("09:30.5")
+    parsed("24:00:00")
+    parsed("24:00")
+    parsed("23:60")
+    parsed("23:59:60")
+    parsed("9:30")
+    parsed("09:3")
+    parsed("09:30:5")
+    parsed("09:30:")
+    parsed("09.30")
+    parsed(" 09:30")
+    parsed("09:30 ")
+    parsed("09:30:05Z")
+    parsed("09:30:05+03:00")
+    parsed("T09:30:05")
+    parsed("2026-12-20T09:30:05")
+    parsed("")
+
+    // Round midnight, both ways; the day crossed is not counted.
+    var late = TimeOfDay.of(23, 30, 0) ?? panic("a time")
+    var early = TimeOfDay.of(0, 30, 0) ?? panic("a time")
+    var hour = Duration.fromSeconds(3600)
+    var day = Duration.fromSeconds(86400)
+    print(late.plus(hour))
+    print(early.minus(hour))
+    print(late.minus(hour))
+    print(early.plus(hour))
+    print(late.plus(day) == late)
+    print(late.minus(day) == late)
+    print(late.plus(day.times(3).plus(hour)))
+    print(late.minus(day.times(-3).minus(hour)))
+    print(late.plus(Duration.fromNanoseconds(-1)))
+    print(TimeOfDay.midnight().minus(Duration.fromNanoseconds(1)))
+    print(TimeOfDay.midnight().plus(Duration.fromMilliseconds(1)))
+    print(TimeOfDay.midnight().plus(Duration.fromMicroseconds(1)))
+    print(TimeOfDay.midnight().plus(Duration.fromNanoseconds(1)))
+    // The longest spans go round as often as they need, never past a day.
+    print(late.plus(Duration.fromNanoseconds(9223372036854775807)))
+    print(late.minus(Duration.fromNanoseconds(9223372036854775807)))
+    print(late.plus(Duration.fromNanoseconds(-9223372036854775807 - 1)))
+    print(late.minus(Duration.fromNanoseconds(-9223372036854775807 - 1)))
+
+    // A difference that can be negative, never round the clock.
+    var one = TimeOfDay.of(1, 0, 0) ?? panic("a time")
+    var three = TimeOfDay.of(3, 0, 0) ?? panic("a time")
+    print(one.since(three))
+    print(three.since(one))
+    print(late.since(early))
+    print(early.since(late))
+    // A night shift from 22:00 to 06:00 adds a day to it.
+    var starts = TimeOfDay.of(22, 0, 0) ?? panic("a time")
+    var ends = TimeOfDay.of(6, 0, 0) ?? panic("a time")
+    var shift = ends.since(starts)
+    if shift < Duration.fromSeconds(0) {
+        shift = shift.plus(day)
+    }
+    print(shift)
+
+    // In order by the time, equal by it, and a key.
+    print(early < late)
+    print(late.compare(early))
+    print(late == (TimeOfDay.parse("23:30") ?? panic("a time")))
+    var opens = HashMap<TimeOfDay, string>()
+    opens.add(TimeOfDay.of(9, 0, 0) ?? panic("a time"), "shop")
+    opens.add(late, "bar")
+    print(opens[TimeOfDay.parse("09:00:00") ?? panic("a time")])
+    var times = List<TimeOfDay> { late, TimeOfDay.midnight(), one, early }
+    times.sort()
+    print(times)
+    TimeOfDay? none = null
+    print(List<TimeOfDay?> { none, one })
+
+    // A moment gives its time of day: in UTC, or as the clocks of its place show it.
+    print(DateTime.fromUnixSeconds(0).timeOfDay())
+    print(DateTime.fromUnixMilliseconds(-1).timeOfDay())
+    var moment = DateTime.utc(2026, 12, 20, 22, 30, 15) ?? panic("a moment")
+    print(moment.timeOfDay())
+    print(moment.plus(Duration.fromMilliseconds(250)).timeOfDay())
+    print((moment.withOffset(Duration.fromSeconds(3 * 3600)) ?? panic("an offset")).timeOfDay())
+    print((moment.withOffset(Duration.fromSeconds(-23 * 3600 - 59 * 60)) ?? panic("an offset")).timeOfDay())
+    print((moment.plus(Duration.fromNanoseconds(5)).withOffset(Duration.fromSeconds(5 * 3600 + 30 * 60)) ?? panic("an offset")).timeOfDay())
+    var before = DateTime.utc(1969, 12, 31, 23, 59, 59) ?? panic("a moment")
+    print((before.withOffset(Duration.fromSeconds(-3600)) ?? panic("an offset")).timeOfDay())
+
+    // A day and a time give a moment in UTC, where a `DateTime` holds one.
+    atUtc(2026, 12, 20, "09:30:05")
+    atUtc(2026, 12, 20, "00:00")
+    atUtc(2026, 12, 20, "23:59:59.999999999")
+    atUtc(1970, 1, 1, "00:00")
+    atUtc(1969, 12, 31, "23:59:59.5")
+    atUtc(1677, 9, 21, "00:12:44")
+    atUtc(1677, 9, 21, "00:12:43.999999999")
+    atUtc(2262, 4, 11, "23:47:16.854775807")
+    atUtc(2262, 4, 11, "23:47:16.854775808")
+    atUtc(1, 1, 1, "00:00")
+    atUtc(9999, 12, 31, "23:59:59")
+    // The moments of a day in UTC: from its midnight to the next.
+    var date = Date.of(2026, 12, 20) ?? panic("a day")
+    var from = date.atUtc(TimeOfDay.midnight()) ?? panic("a moment")
+    var to = date.plusDays(1).atUtc(TimeOfDay.midnight()) ?? panic("a moment")
+    print(to.since(from) == day)
+
+    // Every second of a day written and read back, a second after the one before; and a day and
+    // each time give the moment whose day and time of day they are.
+    var clock = TimeOfDay.midnight()
+    var second = Duration.fromSeconds(1)
+    var count = 0
+    while count < 86400 {
+        var text = $"{clock}".toString()
+        var back = TimeOfDay.parse(text) ?? panic($"not read back: {text}")
+        if back != clock || text.length() != 8 {
+            panic($"wrong at {clock}")
+        }
+        var at = date.atUtc(clock) ?? panic($"no moment at {clock}")
+        if at.date() != date || at.timeOfDay() != clock || at.hour() != clock.hour() || at.minute() != clock.minute() || at.second() != clock.second() {
+            panic($"another moment at {clock}")
+        }
+        var next = clock.plus(second)
+        if next.since(clock) != second && !(next == TimeOfDay.midnight() && count == 86399) {
+            panic($"a second missed after {clock}")
+        }
+        clock = next
+        count += 1
+    }
+    print($"{count} seconds, back at {clock}")
+}

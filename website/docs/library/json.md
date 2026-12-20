@@ -210,6 +210,7 @@ a field with [`skip`](../../words/skip.md), is not written. What each type is in
 | `DateTime`, `DateTimeOffset` | A string in RFC 3339 |
 | [`Uuid`](uuid.md) | A string of its text in small letters, `"017f22e2-79b0-7cc3-98c4-dc0c0c07398f"` |
 | [`Date`](time.md#date) | A string of RFC 3339's `full-date`, `"2026-12-20"` |
+| [`TimeOfDay`](time.md#timeofday) | A string of its text, the seconds always, `"09:30:05"` |
 | `Duration`, `SocketAddress` | A string, the text each prints: `"1.5s"`, `"127.0.0.1:8080"` |
 | `JsonValue` | The value it is, for a part whose shape is not known when the program is written |
 
@@ -321,6 +322,9 @@ rules of reading:
   `must not be null`, as for any value that is not a `T?`.
 - **A `Date` is read from a string of RFC 3339's `full-date`,** `"2026-12-20"`, and only that form: a day its
   month has not, a moment, `"20.12.2026"` and a number are each `$.birthday: must be a date`.
+- **A `TimeOfDay` is read from a string `"09:30:05"`,** with 1 to 9 digits of a part of a second or none, or
+  `"09:30"` with no seconds, as HTML's `<input type="time">` sends it: `"24:00:00"`, a leap second, a time with
+  an offset, a moment and a number are each `$.opens: must be a time of day`.
 - **Bytes are a string in Base64 with its padding** (RFC 4648), as `Json.encode` writes them and
   [`Base64.decode`](encoding.md#base64) reads them: a string without its padding, in the alphabet of URLs or
   with a space in it is an error.

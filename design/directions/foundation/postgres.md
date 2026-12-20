@@ -113,7 +113,7 @@ tokio-postgres's commands sent without waiting, and not their default of TLS.
    | `bytea` | bytes, lent from the row |
    | `timestamptz` | `DateTime`, in UTC |
    | `date` | [`Date`](date-and-time-of-day.md), a type of `std` (choice 3889) |
-   | `time` | A time of day of `std`, [its page](date-and-time-of-day.md) (choice 3889) |
+   | `time` | [`TimeOfDay`](date-and-time-of-day.md), a type of `std` (choice 3889); `24:00:00` is `OutOfRange` |
    | `timestamp`, `interval` | Their own types of the driver, since neither is an instant |
    | `json`, `jsonb` | A text, or a struct read by [`json.md`](json.md) |
    | An array of any of these | `List<T>` |

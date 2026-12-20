@@ -230,9 +230,9 @@ built of the framework, routing and the middleware leaves `std` for packages, ke
    ([3876 to 3890](../../decisions/2026-12-20.md#reading-the-rows-of-a-database)): a column read as its type, rows
    into structs, several results, and the kinds of a database of its own; `decimal` and `Uuid` are built
    ([3891 to 3903](../../decisions/2026-12-20.md#a-decimal-number),
-   [3904 to 3915](../../decisions/2026-12-20.md#a-uuid-an-identifier-made-anywhere)), and so is a day, `Date`
-   ([3918 to 3929](../../decisions/2026-12-20.md#a-day-and-a-time-of-day), [its page](date-and-time-of-day.md));
-   a time of day comes before transactions.
+   [3904 to 3915](../../decisions/2026-12-20.md#a-uuid-an-identifier-made-anywhere)), and so are a day, `Date`,
+   and a time of day, `TimeOfDay` ([3918 to 3929](../../decisions/2026-12-20.md#a-day-and-a-time-of-day), [their
+   page](date-and-time-of-day.md)); transactions come next.
 
 Then each module of the library is measured ([choice
 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), the server's memory of a connection,

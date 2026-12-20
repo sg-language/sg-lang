@@ -8,7 +8,7 @@ proposals are numbered on this page, and get the numbers of choices when they ar
 *Decided on 20 December 2026 as written ([choices 3918 to
 3929](../../decisions/2026-12-20.md#a-day-and-a-time-of-day)): proposal 1 is choice 3918 and the others follow
 it, to 11 as 3928, and what is not taken, the two slices and what is measured are 3929. The first slice, `Date`,
-was built the same day.*
+was built the same day, and the second, `TimeOfDay`, on 21 December: both are built.*
 
 **On this page:** [What they are for](#what-they-are-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The types](#the-types) · [Making one](#making-one) ·

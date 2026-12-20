@@ -297,6 +297,10 @@ bool equal(read DbValue a, read DbValue b) {
             Date(y) => return x == y
             _ => return false
         }
+        TimeOfDay(x) => match b {
+            TimeOfDay(y) => return x == y
+            _ => return false
+        }
         Text(x) => match b {
             Text(y) => return x == y
             _ => return false

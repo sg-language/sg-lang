@@ -172,6 +172,20 @@ error of the value, 1, at line 1, column 22: $.day: is missing (line 1, column 2
   Missing: $.day: is missing (line 1, column 22)
 {"day":"2026-12-20","until":"0001-01-01","nights":["9999-12-31"]}
 ok Booked { day = 2026-12-20, until = 0001-01-01, nights = [9999-12-31] }
+ok Opening { opens = 09:30:00, closes = null, breaks = [12:00:00, 00:00:00.500, 23:59:59.999999999] }
+error of the value, 8, at line 1, column 10: $.opens: must be a time of day (line 1, column 10), and 7 more
+  InvalidText: $.opens: must be a time of day (line 1, column 10)
+  WrongKind: $.closes: must be a time of day (line 1, column 30)
+  InvalidText: $.breaks[0]: must be a time of day (line 1, column 44)
+  InvalidText: $.breaks[1]: must be a time of day (line 1, column 55)
+  InvalidText: $.breaks[2]: must be a time of day (line 1, column 67)
+  Null: $.breaks[3]: must not be null (line 1, column 89)
+  InvalidText: $.breaks[4]: must be a time of day (line 1, column 94)
+  InvalidText: $.breaks[5]: must be a time of day (line 1, column 103)
+error of the value, 1, at line 1, column 18: $.opens: is missing (line 1, column 18)
+  Missing: $.opens: is missing (line 1, column 18)
+{"opens":"09:30:00","closes":"00:00:00","breaks":["12:15:30.125"]}
+ok Opening { opens = 09:30:00, closes = 00:00:00, breaks = [12:15:30.125] }
 -- a char, a text, bytes, an enum, flags
 ok Texts { letter = 'é', text = "a\tbA😀", flag = true, bytes = [255, 255, 0, 104], two = [1, 2], status = PaidLate, access = Read | Exec, wait = 2ms, at = 2026-12-10T08:30:00Z }
 ok Texts { letter = 'é', text = "", flag = false, bytes = [255, 255], two = [1, 2], status = null, access = none, wait = null, at = null }
