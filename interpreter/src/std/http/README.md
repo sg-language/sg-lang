@@ -60,6 +60,16 @@ The types are seen from every file of a program, with no `require` line and no `
   against requests from other sites, which takes the origins the policy of CORS took (`corsTaken` of the request
   in `server.sg`). `Cors`, `CorsPolicy` and `CrossOriginProtection` are their options; `HttpOrigins` reads and
   compares the origins of both.
+- `authentication.sg`: the link of authentication (part 8, proposals 11 and 22, choice 3834), which
+  `app.useAuthentication(...)` of `app.sg` adds after CORS, before the protection: `Authentication`, the schemes
+  (`IAuthenticationScheme`, which gives an `AuthenticateResult`), `User` and `Claim`; `HttpAuthLink` gives each
+  request to the scheme `HttpAuthTable.chosen` names, by the program's `choose` or the default, sets `ctx.user` on a
+  success, and has the scheme answer the `HttpError.Challenge` and `Forbid` that come back through it. It leaves the
+  table and the place of the scheme in the context (`authTable`, `authScheme` of `server.sg`), where
+  `ctx.signInAsync` and `signOutAsync` find the scheme. The key of an API: `ApiKeyScheme`, which hashes the header
+  of the key (`httpApiKeySent`) and compares the hash its store gives in constant time, `IApiKeyStore`, `ApiKey`,
+  and the store of memory, `ApiKeys`, a `shared HttpApiKeyTable` of users by hash. The cache of answers of
+  `caching.sg` passes over a request of a user, and `limits.sg` counts `RatePartition.User` by it.
 - `limits.sg`: the link of limits on rate (part 8, choices 3827 and 3828), which `app.useRateLimiter(...)` of
   `app.sg` adds after the protection: `RateLimiter`, `RateLimitPolicy`, `RateLimitKind`, `RatePartition` and
   `IRateKey`; `HttpRateLink` counts a request by the global policy, then by its route's (`Route.rateLimit`, out of

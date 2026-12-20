@@ -1,0 +1,395 @@
+// The link of `std` that finds who sends a request (part 8, slice 6): authentication by schemes, as
+// ASP.NET Core's `UseAuthentication`, added by `app.useAuthentication(...)` after CORS and before
+// the protection against other sites; and the scheme of a key of an API, with a store of keys in
+// memory. A request costs the link a call of its scheme, which for a key of an API the request does
+// not send is a look at its headers.
+
+// Who sends a request (proposal 11, choice 3834), as the scheme that found it says: `ctx.user`, set
+// by the link of authentication, or by `ctx.signInAsync(user)`. A scheme of the program makes one
+// as a struct of options: `User { id = "42", name = "Ada", roles = List<string> { "staff" } }`.
+public struct User : IClonable {
+    // The name of the scheme that found the user, which the link sets.
+    public string scheme = ""
+    // Who the user is, one value for each: the identifier of an account, the subject of a token,
+    // the name of a key of an API.
+    public string id = ""
+    // A name to show; empty for none.
+    public string name = ""
+    // The roles of the user, which a policy of authorization names.
+    public List<string> roles = List<string>()
+    // What else is said of the user, each a type and a value: its tenant, a scope of its token.
+    public List<Claim> claims = List<Claim>()
+
+    // Whether the user has the role `role`, as it is written.
+    public bool isInRole(read this, read string role) {
+        for one in read this.roles {
+            if one == role {
+                return true
+            }
+        }
+        return false
+    }
+
+    // The value of the first claim of the type `type`; `null` for none.
+    public read string? claim(read this, read string type) from this {
+        for one in read this.claims {
+            if one.type == type {
+                return one.value
+            }
+        }
+        return null
+    }
+
+    // Whether the user has a claim of the type `type` and the value `value`.
+    public bool hasClaim(read this, read string type, read string value) {
+        for one in read this.claims {
+            if one.type == type && one.value == value {
+                return true
+            }
+        }
+        return false
+    }
+}
+
+// What is said of a user beside its roles (choice 3834): a type and a value, as ASP.NET Core's
+// `Claim`.
+public struct Claim : IClonable, IEquatable {
+    public string type = ""
+    public string value = ""
+}
+
+// What a scheme found of a request (proposal 11), as ASP.NET Core's `AuthenticateResult`.
+public union AuthenticateResult {
+    // The user its credentials name.
+    Success(User user)
+    // No credentials of the scheme: the request is of no user.
+    NoResult
+    // Credentials that do not hold, a key not known or a token out of its time: the request is of
+    // no user, and `message` is given to the scheme's challenge.
+    Failure(string message)
+}
+
+// A way of finding who sends a request (proposal 11), as ASP.NET Core's handler of a scheme: what
+// reads the request's credentials, asks for them when a request needs a user it does not have, and
+// refuses a user what it may not do. One value for every request, lent `read`, as a link is.
+public interface IAuthenticationScheme : ISendable {
+    // The name of the scheme, `apikey`, which `Authentication.default` and `choose` give: asked
+    // once, when the link is made.
+    string schemeName(read this)
+    // Who sends the request, as its credentials say.
+    async Result<AuthenticateResult, HttpError> authenticateAsync(read this, ref HttpContext ctx)
+    // Asks the client for credentials, as a request is answered whose endpoint, or the policy of
+    // its route, needs a user it does not have: 401 with `www-authenticate`, or a redirect to a page
+    // of login. `failure` is the message of the `Failure` the scheme found for the request, `null`
+    // for none. Writes the answer, or gives back the error it is answered with.
+    async Result<void, HttpError> challengeAsync(read this, ref HttpContext ctx, read string? failure)
+    // Refuses the user of the request what it asks: 403, or a redirect to a page that says so.
+    async Result<void, HttpError> forbidAsync(read this, ref HttpContext ctx)
+    // Keeps `user` for the requests of the client after this one, as a cookie of a login does
+    // (proposal 22). A scheme that keeps none, as one of a key of an API, panics: the program
+    // signs in through a scheme that keeps a login.
+    async Result<void, HttpError> signInAsync(read this, ref HttpContext ctx, read User user)
+    // Lets go of what keeps the user of the client; a scheme that keeps none panics.
+    async Result<void, HttpError> signOutAsync(read this, ref HttpContext ctx)
+}
+
+// The authentication of an application (proposals 11 and 22, choice 3588), as ASP.NET Core's
+// `AuthenticationOptions`:
+//
+//     var keys = ApiKeys(List<ApiKey> { ApiKey { hash = settings.reportsKeyHash, user = User { id = "reports" } } })
+//     app.useAuthentication(Authentication { schemes = List<IAuthenticationScheme*> { new ApiKeyScheme { store = new keys } } })
+//
+// Each request is given to its scheme, the one `choose` names for it or `default`, which finds its
+// user, `ctx.user`, or none; a request of no user goes on, and what needs one asks for it. An
+// endpoint that needs a user the request does not have gives back `HttpError.Challenge`, one whose
+// user may not do what it asks `HttpError.Forbid`, and the scheme answers each its own way.
+public struct Authentication {
+    // The schemes, each of a name of its own. One at least.
+    public List<IAuthenticationScheme*> schemes = List<IAuthenticationScheme*>()
+    // The name of the scheme of a request `choose` names none for; `null` for the scheme when
+    // there is one, which several need.
+    public string? default = null
+    // What names the scheme of a request by the request, as ASP.NET Core's
+    // `ForwardDefaultSelector`: a function of the program, which gives the name of one of
+    // `schemes`, `null` for `default`. Cookies for the pages and a key for `/api` in one program:
+    //
+    //     string? byPath(read HttpContext ctx) {
+    //         return ctx.request.path().startsWith("/api/") ? "apikey" : null
+    //     }
+    //
+    // A request it names a scheme for that there is not is answered 500, and written in the log.
+    // `null` for `default` alone.
+    public Func<read HttpContext, string?>? choose = null
+}
+
+// ---- a key of an API
+
+// The scheme of a key of an API (proposal 11), sent in a header of every request: its hash,
+// SHA-256, is looked up in `store`, and compared with the one found in a time that does not depend
+// on where they differ. A request with no such header is of no user; one with a key the store does
+// not have, an empty one, or several, fails, and is asked for a key, 401 with `www-authenticate:
+// ApiKey`, when what it reaches needs a user. A key is sent with every request and keeps no login:
+// signing in through it is a panic.
+public struct ApiKeyScheme : IAuthenticationScheme {
+    // Its name, which `Authentication.default` and `choose` give.
+    public string name = "apikey"
+    // The name of the header of the key, in any case.
+    public string header = "x-api-key"
+    // Where the keys are, by their hashes: an `ApiKeys`, or a store of the program's.
+    public IApiKeyStore* store
+
+    public string schemeName(read this) {
+        return this.name.clone()
+    }
+
+    public async Result<AuthenticateResult, HttpError> authenticateAsync(read this, ref HttpContext ctx) {
+        var sent = httpApiKeySent(ctx.request, this.header)
+        if sent.count == 0 {
+            return Ok(AuthenticateResult.NoResult)
+        }
+        if sent.count > 1 {
+            return Ok(AuthenticateResult.Failure("the request sends several keys"))
+        }
+        if sent.empty {
+            return Ok(AuthenticateResult.Failure("the key is empty"))
+        }
+        var found = try await this.store.findAsync(sent.hash, ctx.aborted)
+        if found is null {
+            return Ok(AuthenticateResult.Failure("the key is not known"))
+        }
+        if !Bytes.equalInConstantTime(found.hash.toLower().asBytes(), sent.hash.asBytes()) {
+            return Ok(AuthenticateResult.Failure("the key is not known"))
+        }
+        return Ok(AuthenticateResult.Success(found.user))
+    }
+
+    public async Result<void, HttpError> challengeAsync(read this, ref HttpContext ctx, read string? failure) {
+        match ctx.response.headers.set("www-authenticate", $"ApiKey header=\"{this.header.toLower()}\"".toString()) {
+            Ok => {}
+            Error(_) => {}
+        }
+        if failure is null {
+            return Error(HttpError.problem(401, httpReason(401), $"The request needs a key of the API, in the header `{this.header.toLower()}`.".toString()))
+        }
+        return Error(HttpError.problem(401, httpReason(401), "The key of the API is not taken."))
+    }
+
+    public async Result<void, HttpError> forbidAsync(read this, ref HttpContext ctx) {
+        return Error(HttpError.problem(403, httpReason(403), "The key of the API may not do what the request asks."))
+    }
+
+    public async Result<void, HttpError> signInAsync(read this, ref HttpContext ctx, read User user) {
+        panic($"`ctx.signInAsync`: the scheme `{this.name}` is of a key of an API, which the client sends with every request and which keeps no login; sign in through a scheme that keeps one")
+    }
+
+    public async Result<void, HttpError> signOutAsync(read this, ref HttpContext ctx) {
+        panic($"`ctx.signOutAsync`: the scheme `{this.name}` is of a key of an API, which the client sends with every request and which keeps no login")
+    }
+}
+
+// Where the keys of an API are found by their hashes (proposal 11): the keys of the settings, kept
+// in memory by `ApiKeys`, or a table of a database the program writes.
+public interface IApiKeyStore : ISendable {
+    // The key whose hash, the SHA-256 of its text in lower-case hex, is `hash`, with its user;
+    // `null` for a key the store does not have.
+    async Result<ApiKey?, HttpError> findAsync(read this, read string hash, read CancellationToken token)
+}
+
+// A key of an API, kept by its hash: never by its text, so that what keeps it does not let it be
+// read.
+public struct ApiKey : IClonable {
+    // The SHA-256 of the key's text, 64 digits of hex, as `ApiKeys.hashOf(key)` gives it.
+    public string hash = ""
+    // The user of the requests that send it: `id` names the key, `roles` and `claims` what it may
+    // do.
+    public User user = User {}
+}
+
+// The keys of an API kept in the memory of the process (proposal 11): those the settings give, by
+// their hashes. A clone is the same store.
+public struct ApiKeys : IApiKeyStore, IClonable {
+    shared HttpApiKeyTable table
+
+    // A store of `keys`; a panic for a hash that is not 64 digits of hex, and for one given twice.
+    public ApiKeys create(read List<ApiKey> keys) {
+        var table = HttpApiKeyTable { users = HashMap<string, User>() }
+        for key in read keys {
+            var hash = key.hash.trim().toLower()
+            if hash.length() != 64 || !httpAllHex(hash) {
+                panic($"ApiKeys: `{key.hash}` is not the SHA-256 of a key, 64 digits of hex, as `ApiKeys.hashOf(key)` gives it")
+            }
+            if table.users.get(hash) is not null {
+                panic($"ApiKeys: the hash `{hash}` is given twice")
+            }
+            table.users.add(hash, key.user.clone())
+        }
+        return ApiKeys { table = new shared table }
+    }
+
+    // The SHA-256 of `key` in lower-case hex, as a store finds the key by it.
+    public string hashOf(read string key) {
+        return Hex.encode(Sha256.of(key.asBytes()))
+    }
+
+    public async Result<ApiKey?, HttpError> findAsync(read this, read string hash, read CancellationToken token) {
+        var user = this.table.users.get(hash)
+        if user is null {
+            return Ok(null)
+        }
+        return Ok(ApiKey { hash = hash.clone(), user = user.clone() })
+    }
+}
+
+// The users of `ApiKeys`, by the hashes of their keys.
+struct HttpApiKeyTable {
+    HashMap<string, User> users
+}
+
+// What a request sends in the header of a key: how many such headers, whether the first is empty,
+// and the hash of the first, in lower-case hex.
+struct HttpApiKeySent {
+    nint count
+    bool empty
+    string hash
+}
+
+// The headers of the key `header` of `request`, as `HttpApiKeySent` says.
+HttpApiKeySent httpApiKeySent(read HttpServerRequest request, read string header) {
+    var sent = HttpApiKeySent { count = 0, empty = false, hash = "" }
+    var name = header.toLower()
+    for i in 0..request.headerCount() {
+        if !httpSameName(request.headerName(i).asBytes(), name.asBytes()) {
+            continue
+        }
+        sent.count += 1
+        if sent.count == 1 {
+            var value = request.headerValue(i)
+            sent.empty = value.isEmpty()
+            sent.hash = Hex.encode(Sha256.of(value))
+        }
+    }
+    return sent
+}
+
+// Whether `text` is all digits of hex in small letters.
+bool httpAllHex(read string text) {
+    for c in text.asBytes() {
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+            return false
+        }
+    }
+    return true
+}
+
+// ---- the link
+
+// The schemes of the link of authentication, which the requests of a connection share.
+struct HttpAuthTable {
+    List<IAuthenticationScheme*> schemes
+    // The name of each.
+    List<string> names
+    // The place of the scheme of a request `choose` names none for.
+    nint fallback
+    Func<read HttpContext, string?>? choose
+
+    // The place of the scheme of `ctx`; -1 when `choose` names one there is not, which is written
+    // in the log.
+    nint chosen(read this, read HttpContext ctx) {
+        var choose = this.choose
+        if choose is null {
+            return this.fallback
+        }
+        var name = choose(ctx)
+        if name is null {
+            return this.fallback
+        }
+        for i in 0..this.names.length() {
+            if this.names[i] == name {
+                return i
+            }
+        }
+        Log.error($"`Authentication.choose` named the scheme `{name}` for the request of trace {ctx.traceId}, and no scheme is named so: it is answered 500".toString())
+        return -1
+    }
+}
+
+// The link of authentication (proposals 11 and 22), as `Authentication` says.
+struct HttpAuthLink : IMiddleware {
+    shared HttpAuthTable table
+
+    // The link of `options`; what is wrong with them is added to `mistakes`.
+    HttpAuthLink made(Authentication options, ref List<string> mistakes) {
+        var table = HttpAuthTable { schemes = List<IAuthenticationScheme*>(), names = List<string>(), fallback = 0, choose = options.choose }
+        if options.schemes.isEmpty() {
+            mistakes.add("`app.useAuthentication()`: `schemes` is empty, and a request is found by a scheme")
+        }
+        for scheme in options.schemes {
+            var name = scheme.schemeName()
+            if name.isEmpty() || name.trim() != name {
+                mistakes.add($"`app.useAuthentication()`: a scheme is named `{name}`, and a name is a word that `default` and `choose` give".toString())
+            }
+            for other in read table.names {
+                if other == name {
+                    mistakes.add($"`app.useAuthentication()`: two schemes are named `{name}`".toString())
+                    break
+                }
+            }
+            table.names.add(name)
+            table.schemes.add(scheme)
+        }
+        var named = read options.default
+        if named is null {
+            if table.names.length() > 1 {
+                mistakes.add("`app.useAuthentication()`: there are several schemes and no `default`, which names the scheme of a request `choose` names none for")
+            }
+        } else {
+            var found = false
+            for i in 0..table.names.length() {
+                if table.names[i] == named {
+                    table.fallback = i
+                    found = true
+                }
+            }
+            if !found {
+                mistakes.add($"`app.useAuthentication()`: `default` is `{named}`, which no scheme is named".toString())
+            }
+        }
+        return HttpAuthLink { table = new shared table }
+    }
+
+    public async Result<void, HttpError> invokeAsync(read this, ref HttpContext ctx, read Next next) {
+        var at = this.table.chosen(ctx)
+        if at < 0 {
+            return Error(HttpError.status(500))
+        }
+        if ctx.authTable is null {
+            ctx.authTable = share this.table
+        }
+        ctx.authScheme = at
+        var scheme = read this.table.schemes[at]
+        string? failure = null
+        match try await scheme.authenticateAsync(ref ctx) {
+            Success(user) => {
+                user.scheme = this.table.names[at].clone()
+                ctx.user = user
+            }
+            NoResult => {}
+            Failure(message) => failure = message
+        }
+        var done = await next.runAsync(ref ctx)
+        if ctx.response.hasStarted() {
+            return done
+        }
+        match read done {
+            Error(error) => {
+                match read error {
+                    Challenge => return await scheme.challengeAsync(ref ctx, failure)
+                    Forbid => return await scheme.forbidAsync(ref ctx)
+                    _ => {}
+                }
+            }
+            Ok => {}
+        }
+        return done
+    }
+}

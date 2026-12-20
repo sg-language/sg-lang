@@ -363,8 +363,14 @@ async Result<void, IoError> askAll(read string file, read List<string> requests)
                 tasks.add(answer(try await TcpStream.connectAsync(at), asked.clone()))
             }
             print($"{count} together: {shown(asked)}".toString())
+            // In an order of their own: which of them fills the key is the server's.
+            var answers = List<string>()
             for got in await Task.whenAll(tasks) {
-                print($"    -> {try got}".toString())
+                answers.add(try got)
+            }
+            answers.sort()
+            for got in answers {
+                print($"    -> {got}".toString())
             }
             continue
         }

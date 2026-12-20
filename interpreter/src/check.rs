@@ -1268,6 +1268,7 @@ fn std_makers(short: &str) -> &'static str {
         "Url" => "`Url url = $\"https://example.com/users/{id}\"`, each value encoded for its place; or `Url.parse(text)` for a text made while the program runs",
         "HttpHeaders" => "`HttpHeaders.create()`, then `headers.add(name, value)`",
         "Health" => "`Health()`, then `health.check(name, check)` for each check",
+        "ApiKeys" => "`ApiKeys(keys)`, each an `ApiKey` with the hash `ApiKeys.hashOf(key)` gives; a clone is the same store",
         "MemoryOutputCache" => "`MemoryOutputCache()`, or `MemoryOutputCache(maxBytes, clock)`; a clone is the same store, kept in the state to evict",
         "HttpClient" => "`new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })`, made once and shared",
         "HttpAnswer" => "`client.sendAsync(request, token)`; or `HttpAnswer(status, headers, body)`, an answer in memory",
@@ -19351,7 +19352,12 @@ impl<'a> Checker<'a> {
                 // of (choice 2532).
                 if found.is_err() && self.names.record.is_some() && !self.names.noted_at(*name_span) {
                     // Or one the language makes for a struct or an enum of the program (choice 2543).
-                    let made = |owner: &String| crate::index::MADE.contains(&name.as_str()) && (self.structs.contains_key(owner) || self.enums.contains_key(owner));
+                    // One of the language's own module comes by the name its page gives it: `Clock`
+                    // for `std.Clock`.
+                    let made = |owner: &String| {
+                        let declared = |full: &String| self.structs.contains_key(full) || self.enums.contains_key(full);
+                        crate::index::MADE.contains(&name.as_str()) && (declared(owner) || declared(&format!("std.{owner}")))
+                    };
                     if let Some(owner) = self.language_owner(recv, name).filter(|owner| !crate::help::member(owner, name).is_empty() || made(owner)) {
                         self.names.note(*name_span, || Meant::Member { owner, name: name.clone() });
                     }

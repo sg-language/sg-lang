@@ -80,10 +80,10 @@ GET /products HTTP/1.1 | origin: https://a.example
 GET /products HTTP/1.1 | origin: https://b.example
     -> 200, vary: origin, access-control-allow-origin: https://b.example, etag: W/"(hash)", age: 0, products #3
 4 together: GET /slow HTTP/1.1
+    -> 200, vary: origin, etag: W/"(hash)", age: 0, slow #25
+    -> 200, vary: origin, etag: W/"(hash)", age: 0, slow #25
+    -> 200, vary: origin, etag: W/"(hash)", age: 0, slow #25
     -> 200, vary: origin, slow #25
-    -> 200, vary: origin, etag: W/"(hash)", age: 0, slow #25
-    -> 200, vary: origin, etag: W/"(hash)", age: 0, slow #25
-    -> 200, vary: origin, etag: W/"(hash)", age: 0, slow #25
 GET /everything?a=1 HTTP/1.1
     -> 200, vary: origin, etag: W/"(hash)", age: 0, search  #9
 POST /later HTTP/1.1
@@ -125,4 +125,4 @@ policies: `app.useOutputCache()`: `maxBodyBytes` is 0, and a body of one byte at
 `app.useOutputCache()`: the policy `tags` has an empty tag, which no eviction names
 `app.useOutputCache()`: the policy `query` has an empty name in `varyByQuery`
 `app.useOutputCache()`: the policy `headers` has `accept language` in `varyByHeader`, which is not the name of a header
-out of order: `app.useResponseCompression()` was called after `app.useOutputCache()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, `useCors`, `useCrossOriginProtection`, `useRateLimiter`, `useRequestTimeouts`, `useResponseCompression` and `useOutputCache`, in that order; the program's own links run where `start` adds them
+out of order: `app.useResponseCompression()` was called after `app.useOutputCache()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, `useCors`, `useAuthentication`, `useCrossOriginProtection`, `useRateLimiter`, `useRequestTimeouts`, `useResponseCompression` and `useOutputCache`, in that order; the program's own links run where `start` adds them

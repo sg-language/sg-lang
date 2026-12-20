@@ -12,7 +12,7 @@ the order checked at the start (proposal 1, choice 3106), authorization open unt
 route in the log of requests, not its path (proposal 20, choice 3145). It sets out the links of the pipeline that
 `std` gives, written on the contracts of [the framework](http-framework.md) (part 6) and of
 [routing](http-routing.md) (part 7). The answers of errors are part 6's own; TLS is part 12, compression beyond gzip
-and deflate part 16, the log's format part 17. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 22 to 25 on 16 December 2026 and changed the places of proposal 1 (choices 3586 and 3588 to 3592, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The links in front were built on 19 December 2026 ([choices 3807 to 3810](../../decisions/2026-12-19.md#the-links-in-front)): each link of `std` added by a method of its own (3807), the path base in the first slice (3808), no port for HTTPS an error at the start (3809), and the forwarded headers a proxy writes taken alone (3810). HTTPS and the networks were built the same day ([choice 3811](../../decisions/2026-12-19.md#https-and-the-networks)): HSTS, the redirect to HTTPS, the headers of security and the networks taken, and the peer of a unix socket a proxy without a name (3811). The files were built on 20 December 2026 ([choices 3818 to 3820](../../decisions/2026-12-20.md#the-files)): the system's sending of a file with the measurements (3818), how long a client keeps them said by the program (3819), and the page of an application of one page sent for the paths it reads itself (3820). The requests from other origins were built the same day ([choices 3823 to 3826](../../decisions/2026-12-20.md#requests-from-other-origins)): a policy of CORS takes `null` when it names it (3823), the protection takes the origins the policy of a route takes (3824), `useDefaults` adds the protection (3825), and a route gets out of it with `Route { crossOriginProtection = false }` (3826). The limits on rate were built the same day ([choices 3827 to 3829](../../decisions/2026-12-20.md#limits-on-rate)): a policy one struct of its kind (3827), a route out of every policy with `Route { rateLimiting = false }` (3828), and bodies sent compressed taken by a route with no link of their own (3829). The timeouts and the bodies sent compressed were built the same day, as ASP.NET Core's ([choice 3830](../../decisions/2026-12-20.md#timeouts-and-bodies-sent-compressed)): what comes of a body sent compressed is held to the limit of the body, as what it opens to is. That ends the fourth slice. The conditions of a request and the compression of answers were built the same day ([choices 3831 and 3832](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)): the server holds every answer that has a tag or a date to the conditions of its request, with no link, and an endpoint holds a change to them (3831); the answers of an application are compressed by its link alone (3832). The cache of answers was built the same day ([choice 3833](../../decisions/2026-12-20.md#the-cache-of-answers)), as ASP.NET Core's output caching, the link of compression before it, as ASP.NET Core's documentation orders them, so that an answer the cache gives is compressed too (3833). That ends the fifth slice.*
+and deflate part 16, the log's format part 17. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 22 to 25 on 16 December 2026 and changed the places of proposal 1 (choices 3586 and 3588 to 3592, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The links in front were built on 19 December 2026 ([choices 3807 to 3810](../../decisions/2026-12-19.md#the-links-in-front)): each link of `std` added by a method of its own (3807), the path base in the first slice (3808), no port for HTTPS an error at the start (3809), and the forwarded headers a proxy writes taken alone (3810). HTTPS and the networks were built the same day ([choice 3811](../../decisions/2026-12-19.md#https-and-the-networks)): HSTS, the redirect to HTTPS, the headers of security and the networks taken, and the peer of a unix socket a proxy without a name (3811). The files were built on 20 December 2026 ([choices 3818 to 3820](../../decisions/2026-12-20.md#the-files)): the system's sending of a file with the measurements (3818), how long a client keeps them said by the program (3819), and the page of an application of one page sent for the paths it reads itself (3820). The requests from other origins were built the same day ([choices 3823 to 3826](../../decisions/2026-12-20.md#requests-from-other-origins)): a policy of CORS takes `null` when it names it (3823), the protection takes the origins the policy of a route takes (3824), `useDefaults` adds the protection (3825), and a route gets out of it with `Route { crossOriginProtection = false }` (3826). The limits on rate were built the same day ([choices 3827 to 3829](../../decisions/2026-12-20.md#limits-on-rate)): a policy one struct of its kind (3827), a route out of every policy with `Route { rateLimiting = false }` (3828), and bodies sent compressed taken by a route with no link of their own (3829). The timeouts and the bodies sent compressed were built the same day, as ASP.NET Core's ([choice 3830](../../decisions/2026-12-20.md#timeouts-and-bodies-sent-compressed)): what comes of a body sent compressed is held to the limit of the body, as what it opens to is. That ends the fourth slice. The conditions of a request and the compression of answers were built the same day ([choices 3831 and 3832](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)): the server holds every answer that has a tag or a date to the conditions of its request, with no link, and an endpoint holds a change to them (3831); the answers of an application are compressed by its link alone (3832). The cache of answers was built the same day ([choice 3833](../../decisions/2026-12-20.md#the-cache-of-answers)), as ASP.NET Core's output caching, the link of compression before it, as ASP.NET Core's documentation orders them, so that an answer the cache gives is compressed too (3833). That ends the fifth slice. Authentication was built the same day, as ASP.NET Core's, with the scheme of a key of an API ([choices 3834 to 3836](../../decisions/2026-12-20.md#who-sends-a-request)): the user of a request is of one identity (3834), an endpoint asks a policy about a resource by giving it the value and taking it back (3835), and the fallback of authorization names a policy (3836).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The order](#the-order) · [In front](#in-front) · [Files](#files) ·
@@ -202,7 +202,10 @@ which needs no token.
 
 11. **Authentication sets `ctx.user`, by schemes.** A scheme is a type that names `IAuthenticationScheme`: it reads
     the request and gives a user, none, or a failure; and it says how to ask for credentials (401 with
-    `www-authenticate`, or a redirect to a page of login) and how to refuse (403). The schemes of `std`:
+    `www-authenticate`, or a redirect to a page of login) and how to refuse (403). *Built on 20 December 2026
+    ([the record](../../decisions/2026-12-20.md#who-sends-a-request)), with the key of an API:* `ctx.user` is a
+    `User { scheme, id, name, roles, claims }` of one identity (choice 3834), and the scheme's name its
+    `schemeName()`. The schemes of `std`:
     - **A cookie of a session of login:** the user and when it was made, sealed with ChaCha20-Poly1305
       ([`crypto.md`](crypto.md#encryption)) by a ring of keys that turns (a new key every 90 days, the old ones
       kept to read), as ASP.NET Core's Data Protection; an
@@ -227,9 +230,12 @@ which needs no token.
     is open, as in ASP.NET Core, until the program sets a fallback:
 
     ```sg
-    app.use(Authorization { fallback = Policy.user() })
+    app.useAuthorization(Authorization { policies = List<AuthorizationPolicy> { AuthorizationPolicy { name = "user" } }, fallback = "user" })
     app.routes.post("/login", logIn, Route { anonymous = true })
     ```
+
+    *Choice 3836 ([the record](../../decisions/2026-12-20.md#who-sends-a-request)):* the fallback names a policy,
+    as `RateLimiter.global` does, and a policy of no requirement is one of a user.
 
     With a fallback, every route that names no policy takes it, ASP.NET Core's `FallbackPolicy`, so that an
     endpoint added without a thought is closed; `Route { anonymous = true }` opens a route or a group under it,
@@ -241,8 +247,8 @@ which needs no token.
     the pages and a bearer token for `/api` in one program.
 
     ```sg
-    app.use(Authentication {
-        schemes = [CookieScheme { ... }, JwtScheme { ... }],
+    app.useAuthentication(Authentication {
+        schemes = List<IAuthenticationScheme*> { new CookieScheme { ... }, new JwtScheme { ... } },
         default = "cookies",
         choose = byPath,          // a function: "/api/..." gives "bearer"
     })
@@ -250,8 +256,12 @@ which needs no token.
 
     `ctx.signInAsync(user)` sets the user and has the scheme that keeps it write it (the cookie of a login, its
     identifier made anew, [proposal 21](#sessions)); `ctx.signOutAsync()` takes it away. An endpoint that needs a
-    user it does not have gives `HttpError.challenge()`, one whose user may not gives `HttpError.forbid()`, and
+    user it does not have gives `HttpError.Challenge`, one whose user may not gives `HttpError.Forbid`, and
     the scheme answers each its own way (401 with `www-authenticate`, a redirect to the page of login, 403).
+    *Built on 20 December 2026 ([the record](../../decisions/2026-12-20.md#who-sends-a-request)):* the default is
+    the scheme when there is one; a name `choose` gives that no scheme has is answered 500 and written in the log;
+    signing in or out through a scheme that keeps no login, the key of an API, is a panic; with no link of
+    authentication a challenge is 401 and a refusal 403.
     The schemes of `std` gain two:
     - **OAuth 2.0 of a provider that is not OpenID Connect** (GitHub's login): the code with PKCE and a `state`
       checked, the token taken from the provider, the user read from the provider's own address of the user, which
@@ -264,14 +274,17 @@ which needs no token.
 23. **Authorization of a resource.** *Choice 3589.* An endpoint asks a policy about the value it read:
 
     ```sg
-    var order = try await state.db.orderAsync(key.id, ctx.aborted) ?? return Error(HttpError.status(404))
-    try await ctx.authorizeAsync("owner", order)
+    var found = try await state.db.orderAsync(key.id, ctx.aborted) ?? return Error(HttpError.status(404))
+    var order = try await ctx.authorizeAsync("owner", found)
     ```
 
     A requirement of the program's own is given the user, the endpoint and the resource, a `read` of an item by its
     type as items are read ([part 6, proposal 11](http-framework.md#the-context-of-a-request)); without a user
     the answer is the scheme's challenge, refused it is 403. ASP.NET Core's
-    `IAuthorizationService.AuthorizeAsync(user, resource, policy)`.
+    `IAuthorizationService.AuthorizeAsync(user, resource, policy)`. *Choice 3835 ([the
+    record](../../decisions/2026-12-20.md#who-sends-a-request)):* the value is given and taken back, since a
+    requirement is an interface and the language keeps no `read` of a type it does not know; the requirement reads
+    it with `resource.get<Order>()`, and a value refused is not given back.
 
 24. **The parts of an account.** *Choice 3590.* No store of users, no tables and no pages, which are a product
     of their own; the parts every program with logins needs, each in `std`:
@@ -493,7 +506,9 @@ take up before the preview. That a link allocates nothing on a request it does n
    three.*
 6. **Authorization,** of a route and of a resource, and authentication by a key of an API, with several schemes,
    signing in and out, the challenge and the refusal; the cache of answers then passes over a request of a user
-   found, as it passes over one with `authorization` now.
+   found, as it passes over one with `authorization` now. *Authentication built on 20 December 2026 (choices 3834
+   to 3836): the schemes, the key of an API, signing in and out, the challenge and the refusal, the cache passing
+   over a user and the limits on rate by user; the fuzzer of the links in front takes the key of an API.*
 7. **Sessions.**
 8. **What signs and seals:** data protection and its ring, cookies of a login, bearer tokens with keys of the
    program and keys fetched from an issuer (JWK), OpenID Connect, OAuth 2.0, and the parts of an account, TOTP

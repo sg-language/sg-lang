@@ -1,0 +1,401 @@
+// The link of authentication (part 8, slice 6; proposals 11 and 22, choice 3834), added by
+// `app.useAuthentication(...)` after CORS, as ASP.NET Core's `UseAuthentication`: each request is
+// given to its scheme, the one `choose` names by its path or the default, which sets `ctx.user`.
+// The scheme of a key of an API finds the key by its hash among `ApiKeys`, in a header of any case;
+// a key not known, an empty one and two keys fail, and are asked for a key, 401 with
+// `www-authenticate`, when what they reach needs a user; a user an endpoint refuses is answered
+// 403. A scheme of the program keeps a login in a cookie: it signs in and out, and asks for a login
+// by a redirect. A scheme the function that chooses names that there is not is answered 500. With no link, a challenge is 401 and a refusal 403. The cache of answers passes
+// over a request of a user, and a limit on rate counts each user apart. What the link is given
+// that is wrong ends the run before it serves.
+
+struct Shop {
+    atomic long served
+}
+
+// What the endpoint knows of the request's user, on one line.
+string who(read HttpContext ctx) {
+    var user = read ctx.user
+    if user is null {
+        return "nobody\n"
+    }
+    var tenant = user.claim("tenant") ?? "none"
+    return $"{user.id} by {user.scheme}, roles {user.roles}, tenant {tenant}, admin {user.isInRole("admin")}, north {user.hasClaim("tenant", "north")}\n".toString()
+}
+
+async Result<TextAnswer, HttpError> whoami(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = who(ctx) })
+}
+
+// An endpoint that needs a user.
+async Result<TextAnswer, HttpError> private(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    if ctx.user is null {
+        return Error(HttpError.Challenge)
+    }
+    return Ok(TextAnswer { text = "private\n" })
+}
+
+// An endpoint that needs a user of the role `admin`.
+async Result<TextAnswer, HttpError> admin(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    var user = read ctx.user
+    if user is null {
+        return Error(HttpError.Challenge)
+    }
+    if !user.isInRole("admin") {
+        return Error(HttpError.Forbid)
+    }
+    return Ok(TextAnswer { text = "admin\n" })
+}
+
+// An endpoint that needs the user `root`.
+async Result<TextAnswer, HttpError> secret(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    var user = read ctx.user
+    if user is null {
+        return Error(HttpError.Challenge)
+    }
+    if user.id != "root" {
+        return Error(HttpError.Forbid)
+    }
+    return Ok(TextAnswer { text = "secret\n" })
+}
+
+// An endpoint that refuses every request.
+async Result<TextAnswer, HttpError> refused(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    return Error(HttpError.Forbid)
+}
+
+async Result<TextAnswer, HttpError> counted(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    var n = shop.served.fetchAdd(1) + 1
+    return Ok(TextAnswer { text = $"page #{n}\n".toString() })
+}
+
+async Result<TextAnswer, HttpError> limited(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = "limited\n" })
+}
+
+// Signs in the user the query names, who is the request's user from here on.
+async Result<TextAnswer, HttpError> logIn(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    var name = ctx.request.query("name") ?? ""
+    try await ctx.signInAsync(User { id = name })
+    return Ok(TextAnswer { text = $"signed in: {who(ctx)}".toString() })
+}
+
+async Result<TextAnswer, HttpError> logOut(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    try await ctx.signOutAsync()
+    return Ok(TextAnswer { text = $"signed out: {who(ctx)}".toString() })
+}
+
+// A login kept in the cookie `who`, the user's id in plain text: a test's alone, as any client
+// could write it. It asks for a login by a redirect to its page, and refuses with words of its own.
+struct CookieLogin : IAuthenticationScheme {
+    public string schemeName(read this) {
+        return "cookie"
+    }
+
+    public async Result<AuthenticateResult, HttpError> authenticateAsync(read this, ref HttpContext ctx) {
+        var id = ctx.request.cookie("who") ?? ""
+        if id.isEmpty() {
+            return Ok(AuthenticateResult.NoResult)
+        }
+        if id == "nobody" {
+            return Ok(AuthenticateResult.Failure("no such user"))
+        }
+        return Ok(AuthenticateResult.Success(User { id = id }))
+    }
+
+    public async Result<void, HttpError> challengeAsync(read this, ref HttpContext ctx, read string? failure) {
+        var failed = failure is null ? "no" : "yes"
+        try ctx.response.redirect($"/login?failed={failed}".toString())
+        return Ok()
+    }
+
+    public async Result<void, HttpError> forbidAsync(read this, ref HttpContext ctx) {
+        return Error(HttpError.problem(403, "Forbidden", "not yours"))
+    }
+
+    public async Result<void, HttpError> signInAsync(read this, ref HttpContext ctx, read User user) {
+        try ctx.response.appendCookie("who", user.id)
+        return Ok()
+    }
+
+    public async Result<void, HttpError> signOutAsync(read this, ref HttpContext ctx) {
+        try ctx.response.deleteCookie("who")
+        return Ok()
+    }
+}
+
+// The scheme of a request: a key for `/api/`, the default, the cookie, for the rest.
+string? byPath(read HttpContext ctx) {
+    if ctx.request.path().startsWith("/api/") {
+        return "apikey"
+    }
+    if ctx.request.path() == "/odd" {
+        return "cookies"
+    }
+    return null
+}
+
+const long Hour = 3600
+
+// Keys of an API and a login in a cookie, chosen by the path.
+async Result<HttpApp<Shop>, AppError> keys(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.server.stopOnSignals = false
+    app.useForwardedHeaders(ForwardedHeaders { proxies = List<string> { "127.0.0.1" } })
+    var store = ApiKeys(List<ApiKey> {
+        ApiKey { hash = ApiKeys.hashOf("reports-key"), user = User { id = "reports", roles = List<string> { "reader" } } },
+        ApiKey { hash = ApiKeys.hashOf("admin-key").toUpper(), user = User { id = "admin", roles = List<string> { "reader", "admin" }, claims = List<Claim> { Claim { type = "tenant", value = "north" } } } }
+    })
+    app.useAuthentication(Authentication {
+        schemes = List<IAuthenticationScheme*> { new ApiKeyScheme { store = new store }, new CookieLogin {} },
+        default = "cookie",
+        choose = byPath
+    })
+    app.useRateLimiter(RateLimiter {
+        policies = List<RateLimitPolicy> {
+            RateLimitPolicy { name = "user", kind = RateLimitKind.FixedWindow, permits = 2, window = Duration.fromSeconds(Hour), partition = RatePartition.User }
+        }
+    })
+    app.useOutputCache(OutputCache { policies = List<CachePolicy> { CachePolicy { name = "page" } } })
+    app.listen("127.0.0.1:0")
+    app.routes.get("/api/whoami", whoami)
+    app.routes.get("/api/private", private)
+    app.routes.get("/api/admin", admin)
+    app.routes.get("/api/cached", counted, Route { cache = "page" })
+    app.routes.get("/api/limited", limited, Route { rateLimit = "user" })
+    app.routes.get("/whoami", whoami)
+    app.routes.get("/account", private)
+    app.routes.get("/secret", secret)
+    app.routes.get("/odd", whoami)
+    app.routes.map(List<string> { "POST" }, "/login", logIn)
+    app.routes.map(List<string> { "POST" }, "/logout", logOut)
+    return Ok(app)
+}
+
+// No link of authentication: a challenge and a refusal are answered 401 and 403.
+async Result<HttpApp<Shop>, AppError> bare(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.server.stopOnSignals = false
+    app.listen("127.0.0.1:0")
+    app.routes.get("/private", private)
+    app.routes.get("/refused", refused)
+    app.routes.get("/whoami", whoami)
+    return Ok(app)
+}
+
+// What the link is given that is wrong.
+async Result<HttpApp<Shop>, AppError> none(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.useAuthentication(Authentication {})
+    return Ok(app)
+}
+
+async Result<HttpApp<Shop>, AppError> twice(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    var store = ApiKeys(List<ApiKey>())
+    app.useAuthentication(Authentication { schemes = List<IAuthenticationScheme*> { new ApiKeyScheme { store = new store.clone() }, new ApiKeyScheme { store = new store }, new CookieLogin {} } })
+    return Ok(app)
+}
+
+async Result<HttpApp<Shop>, AppError> missing(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    var store = ApiKeys(List<ApiKey>())
+    app.useAuthentication(Authentication { schemes = List<IAuthenticationScheme*> { new ApiKeyScheme { name = " keys", store = new store } }, default = "keys" })
+    return Ok(app)
+}
+
+async Result<HttpApp<Shop>, AppError> misordered(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.useCrossOriginProtection()
+    app.useAuthentication(Authentication { schemes = List<IAuthenticationScheme*> { new CookieLogin {} } })
+    return Ok(app)
+}
+
+// What a request written as `head` is answered, on one line.
+async Result<string, IoError> answer(TcpStream stream, read string head) {
+    var conn = stream
+    try await conn.writeBytesAsync(head.asBytes())
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        var n = try await conn.readBytesAsync(ref buffer)
+        if n == 0 {
+            break
+        }
+        all.addAll(buffer[..n])
+    }
+    return Ok(shownAnswer(string.fromUtf8(all[..]) ?? "?"))
+}
+
+// An answer on one line: the status, the headers of authentication, of a redirect, of a cookie and
+// of a limit, and the body.
+string shownAnswer(read string got) {
+    if got.length() < 12 {
+        return "(closed)"
+    }
+    var shown = got[9..12].clone()
+    var end = got.indexOf("\r\n\r\n") ?? got.length()
+    for line in got[..end].split("\r\n") {
+        if line.startsWith("www-authenticate: ") || line.startsWith("location: ") || line.startsWith("set-cookie: ") {
+            shown = $"{shown}, {line}".toString()
+        } else if line.startsWith("retry-after: ") {
+            shown = $"{shown}, retry-after".toString()
+        }
+    }
+    if end + 4 <= got.length() {
+        var body = got[end + 4..].trim()
+        if !body.isEmpty() {
+            shown = $"{shown}, {body}".toString()
+        }
+    }
+    return shown
+}
+
+// A request of `method` for `path`, from `client`, with `headers`, each ending in `\r\n`.
+string ask(read string method, read string path, read string client, read string headers) {
+    return $"{method} {path} HTTP/1.1\r\nhost: shop.example\r\nx-forwarded-for: {client}\r\naccept: text/plain\r\n{headers}content-length: 0\r\nconnection: close\r\n\r\n".toString()
+}
+
+// The request written on one line, without what every request has.
+string shown(read string request) {
+    var shown = ""
+    var end = request.indexOf("\r\n\r\n") ?? request.length()
+    for line in request[..end].split("\r\n") {
+        if !line.isEmpty() && !line.startsWith("connection:") && !line.startsWith("host:") && !line.startsWith("accept:") && !line.startsWith("content-length:") && !line.startsWith("x-forwarded-for:") {
+            if !shown.isEmpty() {
+                shown.write(" | ")
+            }
+            shown.write(line)
+        }
+    }
+    return shown
+}
+
+// The port in the log in `file` after `listening on http://127.0.0.1:`, once it says it.
+async Result<int, IoError> portOf(read string file) {
+    var said = "listening on http://127.0.0.1:"
+    for _ in 0..1000 {
+        var text = await File.readTextAsync(file)
+        if text is Ok(log) {
+            for line in log.split("\n") {
+                var at = line.indexOf(said) ?? -1
+                if at >= 0 {
+                    var rest = line[at + said.length()..]
+                    var end = rest.indexOf(' ') ?? rest.length()
+                    return Ok(int.parse(rest[..end]) ?? 0)
+                }
+            }
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// Asks `requests`, then stops the application, whatever came of them.
+async Result<void, IoError> asking(string file, List<string> requests, CancellationSource stop) {
+    var done = await askAll(file, requests)
+    stop.cancel()
+    return done
+}
+
+async Result<void, IoError> askAll(read string file, read List<string> requests) {
+    var port = try await portOf(file)
+    var at = $"127.0.0.1:{port}".toString()
+    for request in read requests {
+        var got = try await answer(try await TcpStream.connectAsync(at), request)
+        print($"{shown(request)}\n    -> {got}".toString())
+    }
+    return Ok()
+}
+
+// Runs `start` with its log in `file`, while `requests` are asked.
+async Result<void, AppError> serve(Func<ref AppHost, async Result<HttpApp<Shop>, AppError>> start, read string file, List<string> requests) {
+    _ = await File.deleteAsync(file)
+    _ = await Log.toFileAsync(file)
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(file.clone(), requests, stop)
+    var ran = await HttpApp.runAsync(start, "AUTHENTICATION", List<string>(), token)
+    if await client is Error(e) {
+        print($"client: {e}".toString())
+    }
+    Log.toStandardError()
+    _ = await File.deleteAsync(file)
+    return ran
+}
+
+// The error a run ended with.
+string outcome(Result<void, AppError> ran) {
+    if ran is Error(e) {
+        return $"{e}".toString()
+    }
+    return "ran"
+}
+
+string get(read string path, read string client, read string headers) {
+    return ask("GET", path, client, headers)
+}
+
+async Result<void, AppError> main() {
+    print("-- a key of an API, for `/api/`")
+    try await serve(keys, "authentication_keys.log", List<string> {
+        get("/api/whoami", "198.51.100.1", ""),
+        get("/api/whoami", "198.51.100.1", "x-api-key: reports-key\r\n"),
+        get("/api/whoami", "198.51.100.1", "X-Api-Key: admin-key\r\n"),
+
+        // A request of no user, of a key not known, of two keys and of an empty one is asked for
+        // one; a user that may not is refused.
+        get("/api/private", "198.51.100.2", ""),
+        get("/api/private", "198.51.100.2", "x-api-key: wrong-key\r\n"),
+        get("/api/private", "198.51.100.2", "x-api-key: reports-key\r\nx-api-key: admin-key\r\n"),
+        get("/api/private", "198.51.100.2", "x-api-key:\r\n"),
+        get("/api/private", "198.51.100.2", "x-api-key: reports-key\r\n"),
+        get("/api/admin", "198.51.100.2", "x-api-key: reports-key\r\n"),
+        get("/api/admin", "198.51.100.2", "x-api-key: admin-key\r\n"),
+        get("/api/admin", "198.51.100.2", ""),
+
+        // The cache passes over a request of a user; one of none is given what was kept.
+        get("/api/cached", "198.51.100.3", "x-api-key: reports-key\r\n"),
+        get("/api/cached", "198.51.100.3", "x-api-key: reports-key\r\n"),
+        get("/api/cached", "198.51.100.3", ""),
+        get("/api/cached", "198.51.100.3", ""),
+
+        // Two requests for each user, wherever it asks from; a request of none by its address.
+        get("/api/limited", "198.51.100.4", "x-api-key: reports-key\r\n"),
+        get("/api/limited", "198.51.100.5", "x-api-key: reports-key\r\n"),
+        get("/api/limited", "198.51.100.6", "x-api-key: reports-key\r\n"),
+        get("/api/limited", "198.51.100.4", "x-api-key: admin-key\r\n"),
+        get("/api/limited", "198.51.100.4", ""),
+        get("/api/limited", "198.51.100.4", ""),
+        get("/api/limited", "198.51.100.4", ""),
+
+        // The other paths are of the cookie: a key is not looked at there, nor a cookie under
+        // `/api/`.
+        get("/whoami", "198.51.100.7", "cookie: who=ada\r\n"),
+        get("/whoami", "198.51.100.7", "x-api-key: admin-key\r\n"),
+        get("/api/whoami", "198.51.100.7", "cookie: who=ada\r\n"),
+        get("/account", "198.51.100.7", ""),
+        get("/account", "198.51.100.7", "cookie: who=nobody\r\n"),
+        get("/secret", "198.51.100.7", "cookie: who=ada\r\n"),
+        get("/secret", "198.51.100.7", "cookie: who=root\r\n"),
+        ask("POST", "/login?name=ada", "198.51.100.7", ""),
+        ask("POST", "/logout", "198.51.100.7", "cookie: who=ada\r\n"),
+
+        // A scheme `choose` names that there is not.
+        get("/odd", "198.51.100.8", "cookie: who=ada\r\n")
+    })
+
+    print("-- no link of authentication")
+    try await serve(bare, "authentication_bare.log", List<string> {
+        get("/private", "198.51.100.1", "x-api-key: reports-key\r\n"),
+        get("/refused", "198.51.100.1", ""),
+        get("/whoami", "198.51.100.1", "cookie: who=ada\r\n")
+    })
+
+    print("-- what ends the run before it serves")
+    print($"no scheme: {outcome(await HttpApp.runAsync(none, "AUTHENTICATION"))}".toString())
+    print($"twice: {outcome(await HttpApp.runAsync(twice, "AUTHENTICATION"))}".toString())
+    print($"a default no scheme has: {outcome(await HttpApp.runAsync(missing, "AUTHENTICATION"))}".toString())
+    print($"out of order: {outcome(await HttpApp.runAsync(misordered, "AUTHENTICATION"))}".toString())
+    return Ok()
+}

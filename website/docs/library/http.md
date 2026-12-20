@@ -213,7 +213,8 @@ It prints, with the log's line on the standard error:
 | `void useSecurityHeaders(ref this, SecurityHeaders options = SecurityHeaders {})` | Adds the link of the [headers of security](#once-the-endpoint-is-found), after HTTPS |
 | `void useNetworkFiltering(ref this, NetworkFiltering options = NetworkFiltering {})` | Adds the link of the [networks](#once-the-endpoint-is-found) taken, after the headers of security |
 | `void useCors(ref this, Cors options)` | Adds the link of [CORS](#requests-from-other-origins), after the networks, as ASP.NET Core's `UseCors` |
-| `void useCrossOriginProtection(ref this, CrossOriginProtection options = CrossOriginProtection {})` | Adds the [protection against requests from other sites](#requests-from-other-origins), after CORS, as Go's `CrossOriginProtection` |
+| `void useAuthentication(ref this, Authentication options)` | Adds the link of [authentication](#who-sends-a-request), after CORS, as ASP.NET Core's `UseAuthentication` |
+| `void useCrossOriginProtection(ref this, CrossOriginProtection options = CrossOriginProtection {})` | Adds the [protection against requests from other sites](#requests-from-other-origins), after authentication, as Go's `CrossOriginProtection` |
 | `void useRateLimiter(ref this, RateLimiter options)` | Adds the link of [limits on rate](#limits-on-rate), after the protection, as ASP.NET Core's `UseRateLimiter` |
 | `void useRequestTimeouts(ref this, RequestTimeouts options)` | Adds the link of [timeouts](#the-time-of-a-request), after the limits on rate, as ASP.NET Core's `UseRequestTimeouts` |
 | `void useResponseCompression(ref this, ResponseCompression options = ResponseCompression {})` | Adds the link of [compression](#compression-of-answers), after the timeouts, as ASP.NET Core's `UseResponseCompression` |
@@ -1882,7 +1883,7 @@ runs where `start` adds it, and one that does one of these things takes its plac
 | | *The endpoint is found* | `UseRouting` |
 | 4 | `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, in that order | `UseHsts`, `UseHttpsRedirection` |
 | 5 | `useCors` | `UseCors` |
-| 6 | Authentication | `UseAuthentication` |
+| 6 | `useAuthentication` | `UseAuthentication` |
 | 7 | `useCrossOriginProtection` | `UseAntiforgery` |
 | 8 | Authorization | `UseAuthorization` |
 | 9 | Sessions | `UseSession` |
@@ -1965,7 +1966,7 @@ A link of `std` given what is wrong ends the run before it serves, every mistake
 
 ```text
 `app.useHostFiltering()`: the host `shop.example:80` has a port: a host is taken at every port
-`app.useForwardedHeaders()` was called after `app.useHostFiltering()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, `useCors`, `useCrossOriginProtection` and `useRateLimiter`, in that order; the program's own links run where `start` adds them
+`app.useForwardedHeaders()` was called after `app.useHostFiltering()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, `useCors`, `useAuthentication`, `useCrossOriginProtection` and `useRateLimiter`, in that order; the program's own links run where `start` adds them
 `app.useForwardedHeaders()`: the proxy `10.0.0.1/8` is not an address or a network, `10.0.0.5` or `10.0.0.0/8`
 `app.usePathBase()` was called twice: each link of `std` runs once
 ```
@@ -2097,6 +2098,67 @@ with the first two. The same from `https://evil.example`, 204 and 403 without th
 posted to `/payments/back`, 200. A policy of any origin with credentials, an origin that is not one, two policies
 of one name and a route that names a policy the link does not have end the run before it serves.
 
+### Who sends a request
+
+`app.useAuthentication(...)` finds the user of each request, as ASP.NET Core's `UseAuthentication`: the request
+is given to its scheme, an [`IAuthenticationScheme`](#iauthenticationscheme), which reads its credentials and
+gives the [`User`](#user) they name, none, or a failure. The user is `ctx.user`, `null` for a request of none,
+which goes on: what needs a user asks for one. An endpoint that needs a user the request does not have gives
+back `HttpError.Challenge`, and one whose user may not do what it asks `HttpError.Forbid`; the scheme of the
+request answers each its own way, a challenge 401 with `www-authenticate` or a redirect to a page of login, a
+refusal 403. With no link of authentication they are 401 and 403.
+
+The scheme of a request is the one [`Authentication`](#authentication)'s `choose` names for it, a function of the
+program, as ASP.NET Core's `ForwardDefaultSelector`, else `default`, else the scheme when there is one: cookies
+for the pages and a key for `/api/` in one program. A name `choose` gives that no scheme has is answered 500 and
+written in the log. `ctx.signInAsync(user)` has the scheme keep the user for the client's next requests, as the
+cookie of a login does, and makes it the request's user; `ctx.signOutAsync()` lets it go. A scheme that keeps no
+login, as the key of an API, panics at either: the program signs in through one that does.
+
+[`ApiKeyScheme`](#apikeyscheme) reads a key of an API from the header `x-api-key`, in any case, takes its SHA-256,
+and looks it up in its store, comparing the hash found with its own in a time that does not depend on where
+they differ. A request with no such header is of no user; one with a key the store does not have, an empty one,
+or two, fails, and is asked for a key, 401 with `www-authenticate: ApiKey header="x-api-key"`, when what it
+reaches needs a user. [`ApiKeys`](#apikeys) keeps the keys of the settings in memory by their hashes, so that the
+settings hold no key; a table of a database is an [`IApiKeyStore`](#iapikeystore) of the program's.
+
+```sg nocheck
+struct Shop {}
+
+async Result<TextAnswer, HttpError> report(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    var user = read ctx.user
+    if user is null {
+        return Error(HttpError.Challenge)
+    }
+    if !user.isInRole("reports") {
+        return Error(HttpError.Forbid)
+    }
+    return Ok(TextAnswer { text = $"a report for {user.id}\n".toString() })
+}
+
+struct Keys : IDecodable {
+    string reportsHash
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var keys = try await host.settingsAsync<Keys>()
+    var app = HttpApp(host, new shared Shop {})
+    var store = ApiKeys(List<ApiKey> {
+        ApiKey { hash = keys.reportsHash.clone(), user = User { id = "reports", roles = List<string> { "reports" } } }
+    })
+    app.useAuthentication(Authentication { schemes = List<IAuthenticationScheme*> { new ApiKeyScheme { store = new store } } })
+    app.routes.get("/api/report", report)
+    app.listen("127.0.0.1:8080")
+    return Ok(app)
+}
+```
+
+The settings hold `ApiKeys.hashOf(key)` of a key the program made, 32 random bytes in hex. A request with that
+key in `x-api-key` is answered 200; one with no key or another, 401; one of a key whose user has no role
+`reports`, 403. The [cache of answers](#the-cache-of-answers) passes over a request of a user, and a
+[limit on rate](#limits-on-rate) counts each user apart with `RatePartition.User`. No scheme, two of one name,
+several with no `default`, and a `default` no scheme has end the run before it serves.
+
 ### Limits on rate
 
 `app.useRateLimiter(...)` counts each request in a partition, as ASP.NET Core's `UseRateLimiter`, by the policies
@@ -2115,7 +2177,8 @@ says `Route { rateLimiting = false }` is counted by none, the global policy too:
   of v4 by itself and one of v6 by its `/64`, since one machine holds 2^64 of them, the client being the one the
   [forwarded headers](#the-links-in-front) left; every request together; or by the key an
   [`IRateKey`](#iratekey) of the program gives, an account or a tenant, which counts none of a request it gives
-  `null` for. A partition by the user comes with authentication.
+  `null` for; or by the [user](#who-sends-a-request) the link of authentication found, a request of none by its
+  client.
 - **The table** of a policy keeps `maxPartitions` (100,000) partitions, in 64 parts each with a lock of its own,
   so the counts are exact with every thread counting; a new partition past it lets go of the one of its part used
   least lately, never one of a concurrency still serving a request, so that a flood of new addresses cannot grow
@@ -2281,7 +2344,8 @@ is an [`IOutputCacheStore`](#ioutputcachestore).
 
 Not kept: an answer that sets a cookie, one of another status, one whose `content-encoding` the program set, a
 stream of [events](#a-stream-of-events), one with trailers, and a body longer than `maxBodyBytes`, 64 MB unless
-said; and a request with `authorization` is neither given an answer kept nor keeps one. A client's
+said; and a request of a [user](#who-sends-a-request) the link of authentication found, or with
+`authorization`, is neither given an answer kept nor keeps one. A client's
 `cache-control` is not looked at: the cache is the program's, by its policies. The headers the links before the
 cache set are set for each request anew, so the headers of [CORS](#requests-from-other-origins) are those of the
 request's own origin; those the endpoint and the links after the cache set are kept with the answer. A policy
@@ -2508,6 +2572,102 @@ What the [protection against requests from other sites](#requests-from-other-ori
 |---|---|---|
 | `List<string> trustedOrigins` | empty | The origins whose requests are taken, as `CorsPolicy.origins` writes them but `*`; the origins the policy of CORS of a request's route takes are taken besides. One that is not an origin ends the run before it serves |
 
+## `Authentication`
+
+The schemes of the link of [authentication](#who-sends-a-request), as ASP.NET Core's `AuthenticationOptions`. No
+scheme, a name that is empty or has spaces, two of one name, several with no `default`, and a `default` no scheme
+has end the run before it serves.
+
+| Field | Default | What it is |
+|---|---|---|
+| `List<IAuthenticationScheme*> schemes` | empty | The schemes, each of a name of its own; one at least |
+| `string? default` | `null` | The name of the scheme of a request `choose` names none for; `null` for the scheme when there is one |
+| `Func<read HttpContext, string?>? choose` | `null` | A function of the program that names the scheme of a request, `null` for `default`, as ASP.NET Core's `ForwardDefaultSelector`: `ctx.request.path().startsWith("/api/") ? "apikey" : null`. A name no scheme has is answered 500 and written in the log |
+
+## `IAuthenticationScheme`
+
+A way of finding who sends a request, as ASP.NET Core's handler of a scheme. It is shared by every connection's
+task, so it is lent `read`; what it keeps between requests is `atomic` or `locked`.
+
+| Signature | What it does |
+|---|---|
+| `string schemeName(read this)` | Its name, `apikey`, which `default` and `choose` give; asked once, when the link is made |
+| `async Result<AuthenticateResult, HttpError> authenticateAsync(read this, ref HttpContext ctx)` | Who sends the request, as its credentials say: [below](#authenticateresult) |
+| `async Result<void, HttpError> challengeAsync(read this, ref HttpContext ctx, read string? failure)` | Asks the client for credentials, as a request is answered that gave back `HttpError.Challenge`: 401 with `www-authenticate`, or a redirect to a page of login; `failure` is the message of the failure the scheme found for the request, `null` for none. Writes the answer, or gives back the error it is answered with |
+| `async Result<void, HttpError> forbidAsync(read this, ref HttpContext ctx)` | Refuses the user what it asks, as a request is answered that gave back `HttpError.Forbid`: 403, or a page that says so |
+| `async Result<void, HttpError> signInAsync(read this, ref HttpContext ctx, read User user)` | Keeps `user` for the client's next requests, as a cookie of a login does; a scheme that keeps no login panics |
+| `async Result<void, HttpError> signOutAsync(read this, ref HttpContext ctx)` | Lets go of what keeps the user of the client; a scheme that keeps no login panics |
+
+## `AuthenticateResult`
+
+`public union AuthenticateResult { Success(User user), NoResult, Failure(string message) }`: what a scheme found
+of a request, as ASP.NET Core's. `Success`, the user its credentials name; `NoResult`, no credentials of the
+scheme, a request of no user; `Failure`, credentials that do not hold, a key not known or a token out of its time:
+a request of no user, whose `message` is given to the scheme's challenge.
+
+## `User`
+
+Who sends a request, as its scheme found it: `ctx.user`. A scheme of the program makes one as a struct of
+options, `User { id = "42", roles = List<string> { "staff" } }`; it is `IClonable`.
+
+| Field | Default | What it is |
+|---|---|---|
+| `string scheme` | `""` | The name of the scheme that found the user, which the link sets |
+| `string id` | `""` | Who the user is, one value for each: the identifier of an account, the subject of a token, the name of a key |
+| `string name` | `""` | A name to show; empty for none |
+| `List<string> roles` | empty | The roles of the user |
+| `List<Claim> claims` | empty | What else is said of the user, each a [`Claim`](#claim): its tenant, a scope of its token |
+
+| Signature | What it does |
+|---|---|
+| `bool isInRole(read this, read string role)` | Whether the user has the role, as it is written |
+| `read string? claim(read this, read string type)` | The value of the first claim of the type; `null` for none |
+| `bool hasClaim(read this, read string type, read string value)` | Whether the user has a claim of the type and the value |
+| `User clone(read this)` | A copy, its roles and its claims copied |
+
+## `Claim`
+
+`public struct Claim : IClonable, IEquatable { string type, string value }`: what is said of a user beside its
+roles, as ASP.NET Core's `Claim`.
+
+## `ApiKeyScheme`
+
+The scheme of a key of an API sent in a header of every request, found by its SHA-256 in its store. A key keeps no
+login: signing in or out through it panics.
+
+| Field | Default | What it is |
+|---|---|---|
+| `string name` | `"apikey"` | Its name, which `Authentication.default` and `choose` give |
+| `string header` | `"x-api-key"` | The name of the header of the key, in any case |
+| `IApiKeyStore* store` | | Where the keys are, by their hashes: an [`ApiKeys`](#apikeys), or a store of the program's |
+
+## `IApiKeyStore`
+
+`public interface IApiKeyStore : ISendable { async Result<ApiKey?, HttpError> findAsync(read this, read string hash, read CancellationToken token) }`:
+where the keys of an API are found, by the SHA-256 of their text in lower-case hex: the [`ApiKey`](#apikey) of
+the hash, `null` for a key the store does not have. A table of a database looks the hash up by an index; the
+scheme compares the hash found with its own in a time that does not depend on where they differ.
+
+## `ApiKey`
+
+A key of an API kept by its hash, never by its text, so that what keeps it does not let it be read.
+
+| Field | Default | What it is |
+|---|---|---|
+| `string hash` | `""` | The SHA-256 of the key's text, 64 digits of hex, as `ApiKeys.hashOf(key)` gives it |
+| `User user` | `User {}` | The user of the requests that send it: `id` names the key, `roles` and `claims` what it may do |
+
+## `ApiKeys`
+
+The keys of an API kept in the memory of the process, those the settings give, by their hashes. A clone is the
+same store.
+
+| Signature | What it does |
+|---|---|
+| `ApiKeys(read List<ApiKey> keys)` | A store of `keys`; a panic for a hash that is not 64 digits of hex, and for one given twice |
+| `string ApiKeys.hashOf(read string key)` | The SHA-256 of `key` in lower-case hex, as the store finds the key by it |
+| `ApiKeys clone(read this)` | The same store |
+
 ## `RateLimiter`
 
 The policies of the link of [limits on rate](#limits-on-rate), as ASP.NET Core's `RateLimiterOptions`. A policy
@@ -2554,6 +2714,7 @@ ASP.NET Core's four limiters, with no queue.
 | `All` | Every request: a limit of the whole server, or of an endpoint that costs much |
 | `Address` | Each client, as the forwarded headers leave it: an address of v4 by itself, one of v6 by its `/64`, a v4 address in v6 as the v4 one; the clients of a unix socket no proxy named are one |
 | `Key` | The requests of each key the policy's `key` gives |
+| `User` | The requests of each [user](#who-sends-a-request) the link of authentication found, by its scheme and its `id`; a request of none by its client, as `Address` |
 
 ## `IRateKey`
 
@@ -3208,7 +3369,7 @@ is `atomic` or `locked`; it reaches the state of the program through a `share` o
 
 ## `HttpError`
 
-`public open union HttpError { Problem(Problem problem), Json(JsonError error), Io(IoError error), Header(HttpHeaderError error), Values(List<HttpValueError> errors), Form(List<HttpValueError> errors), Cancelled(Cancelled cause) }`:
+`public open union HttpError { Problem(Problem problem), Json(JsonError error), Io(IoError error), Header(HttpHeaderError error), Values(List<HttpValueError> errors), Form(List<HttpValueError> errors), Cancelled(Cancelled cause), Challenge, Forbid }`:
 the error of an endpoint or a link. `try` turns a `JsonError`, an `IoError`, an
 [`HttpHeaderError`](#httpheadererror) and a `Cancelled` into it, so an endpoint writes `try ctx.response.headers.set(name, value)`
 and `try await Task.delay(ms, ctx.aborted)`.
@@ -3230,6 +3391,8 @@ one line of text, its `title` and its `detail`, to a client whose `Accept` takes
 | An `Io`, a `Json` of writing, a `Header` of a header or a cookie that was not taken, or any other | 500, its error written in the log with the trace; in the environment `development` its `detail` is the text of the error. Where the error was given back is not said: a `Result` does not carry it |
 | An `Io` of a client that has gone, or of a connection a limit closed | Nothing: the server counts it |
 | A `Cancelled`, or an `Io` or a `Json` of reading that is `Cancelled`, once the [time of the request](#the-time-of-a-request) ran out | 504; another `Cancelled` is a 500, or nothing when the client has gone |
+| `Challenge`, a request that needs a user it does not have | As the [scheme](#who-sends-a-request) of the request asks for credentials: 401 with `www-authenticate`, or a redirect to a page of login; 401 with no link of authentication |
+| `Forbid`, a user that may not do what it asks | As the scheme of the request refuses it, 403; 403 with no link of authentication |
 
 ```json
 {
@@ -3655,9 +3818,12 @@ and writes the answer at once; a program does not make one, the server gives it.
 | `ApiVersion? apiVersion` | The [version of the API](#versions-of-an-api) the request asked for, when the route found serves versions; `null` before the routes look, and for a route of no versions |
 | `Links links` | The [links](#links-made-from-a-route) to the routes of `HttpApp`: `ctx.links.path(getOrder, OrderKey { id = 7 })` |
 | `Items items` | [What the request carries](#the-items-of-a-request) from one part of the program to another, each value under a key: empty when the request comes, let go when it has been served |
+| `User? user` | [Who sends the request](#who-sends-a-request), as the scheme of the link of authentication found it or `signInAsync` set it; `null` for a request of no user, and before the link runs. A link of the program's own may set it |
 
 | Signature | What it does |
 |---|---|
+| `async Result<void, HttpError> signInAsync(ref this, User user)` | Signs `user` in through the [scheme](#who-sends-a-request) of the request, which keeps it for the client's next requests, and makes it the request's user; a panic before the link of authentication has run, and through a scheme that keeps no login |
+| `async Result<void, HttpError> signOutAsync(ref this)` | Signs the user of the client out through the scheme of the request, which lets go of what keeps it; the request is of no user from here on. A panic as `signInAsync` says |
 | `void abort(ref this)` | Cuts the connection on purpose, for a client that sends what the program will not read on: `aborted` is cancelled, nothing more is read or sent, and the request is not answered; an answer begun is cut. Over HTTP/1.1 the connection closes once the application returns; over HTTP/2 its stream alone is reset at once, with `INTERNAL_ERROR`. Not counted in `abortedRequests()` |
 
 ## `HttpServerRequest`

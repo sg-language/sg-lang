@@ -280,6 +280,7 @@ every clone of it.
 | `DateTime utcNow(read this)` | The moment of the calendar: `DateTime.now()` for the system's clock |
 | `Instant instant(read this)` | The moment of the monotonic clock: `Instant.now()` for the system's clock |
 | `void advance(read this, Duration span)` | Moves a test's clock on by `span`, for every clone of it; a panic for the system's clock, and for a span that is negative |
+| `Clock clone(read this)` | The same clock: a test's clock moved by one is moved for the other |
 
 ```sg
 bool expired(read Clock clock, DateTime issued) {
