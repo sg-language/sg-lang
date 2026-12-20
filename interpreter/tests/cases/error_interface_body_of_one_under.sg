@@ -1,0 +1,14 @@
+// An interface gives a body to the methods it declares, not to those of an interface it is over
+// (choice 3859).
+interface IReads {
+    int next(ref this)
+}
+
+interface IBuffered : IReads {
+    int next(ref this) {
+        return 0
+    }
+}
+
+void main() {
+}

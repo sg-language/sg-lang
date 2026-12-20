@@ -597,8 +597,11 @@ pub struct InterfaceDecl {
     pub sources: Vec<(String, Span)>,
     /// The interfaces written after `:`, each where it is written.
     pub over: Vec<(String, Span)>,
-    /// The signatures: each a function without a body.
+    /// The methods: each a function, with or without its body.
     pub methods: Vec<Func>,
+    /// Whether each of `methods` is written with a body (choice 3855): a type that names the
+    /// interface and does not write the method takes a copy of it (choice 3856).
+    pub bodies: Vec<bool>,
     /// Written by the checker: the interfaces of the program's own it is over, near or far, by
     /// full name, each once and in one order. The table of a type for this interface holds the
     /// address of its table for each of them, in this order.

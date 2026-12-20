@@ -2899,7 +2899,7 @@ fn interface_methods(prog: &Program, names: &mut Names, src: &str) -> Res<()> {
                     .hint(format!("an interface whose methods lend from what the type that has it borrows names its source: `interface {short}<from {}>`", item.name)));
             }
             let sig = with_type_params(vec![(SELF.to_string(), this.clone(), decl.name_span.start)], || func_sig_of(method, names, None, lent_from))?;
-            let written = prog.extents.get(&method.name_span.start).map_or_else(String::new, |extent| src[extent.start..extent.end].split_whitespace().collect::<Vec<_>>().join(" "));
+            let written = signature_written(src, &prog.extents, method);
             own.push(Declared { name: method.name.clone(), name_span: method.name_span, written, sig });
         }
         names.interfaces.get_mut(&decl.name).expect("declared with the names").own = own;
@@ -2978,6 +2978,139 @@ fn differs(have: &FuncSig, want: &FuncSig, who: &str) -> Option<String> {
         return Some(format!("what it gives borrows from another place than `{who}` declares"));
     }
     None
+}
+
+/// A method of an interface as it is written, without its body (choice 3855), on one line:
+/// `double area(read this)`.
+fn signature_written(src: &str, extents: &HashMap<usize, Span>, method: &Func) -> String {
+    let Some(extent) = extents.get(&method.name_span.start) else { return String::new() };
+    let end = params_end(src, method).and_then(|after| src[after..extent.end].find('{').map(|at| after + at)).unwrap_or(extent.end);
+    src[extent.start..end.max(extent.start)].split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// An interface that declares a method a type has, by its full name; the place of the method in
+/// it; and where the type names the interface it has it through.
+type Declarer<'p> = (&'p str, usize, Span);
+
+/// The methods an interface writes with a body (choices 3855-3859). A struct, a union or an
+/// enum that names the interface, or one over it, and does not write such a method takes a
+/// copy of it among its own methods, made by the compiler and compiled for that type as any
+/// method of it: a call on the type, through the interface and on a type parameter asked for
+/// it runs the copy, and `Self` in it is the type. A method two interfaces of a type declare,
+/// with a body from one of them at least, is written by the type, since no body is chosen
+/// for it. The body as the interface writes it is checked once, where it is
+/// (`Place::Interface`), and its copies are read as the methods they are.
+fn interface_bodies(prog: &mut Program, names: &Names, src: &str) -> Res<()> {
+    // The copies a check before this one made, when the editor checks the program again
+    // without a declaration that check found wrong: they are made anew.
+    let copy = |method: &Func| method.made && method.made_of.as_ref().is_some_and(|(_, types)| types.is_empty());
+    prog.structs.iter_mut().for_each(|decl| decl.methods.retain(|method| !copy(method)));
+    prog.enums.iter_mut().for_each(|decl| decl.methods.retain(|method| !copy(method)));
+    let by_name: HashMap<&str, &InterfaceDecl> = prog.interfaces.iter().map(|decl| (decl.name.as_str(), decl)).collect();
+    for decl in &prog.interfaces {
+        let short = short_name(&decl.name);
+        for (method, _) in decl.methods.iter().zip(&decl.bodies).filter(|(_, bodied)| **bodied) {
+            if !decl.sources.is_empty() {
+                return Err(Diag::error(method.name_span, "a method with a body in an interface that lends from a source is not in the language yet")
+                    .note(format!("for now each type that names `{short}` writes `{}`", method.name)));
+            }
+            // A body is given where the method is declared (choice 3859).
+            let under = names.interfaces[&decl.name].all.iter().skip(1).find_map(|under| by_name[under.as_str()].methods.iter().find(|other| other.name == method.name).map(|other| (under, other)));
+            if let Some((under, other)) = under {
+                let over = short_name(under);
+                return Err(Diag::error(method.name_span, format!("`{}` is declared by `{over}`, which `{short}` is over, and a body for it in `{short}` is not in the language yet", method.name))
+                    .related(other.name_span, format!("`{over}` declares it here"))
+                    .note(format!("a method is given its body by the interface that declares it, or by the type that has it: a type that names `{short}` writes `{}`", method.name)));
+            }
+        }
+    }
+    let mut made: Vec<(bool, usize, Func)> = Vec::new();
+    let typed = prog
+        .structs
+        .iter()
+        .enumerate()
+        .map(|(index, decl)| (false, index, &decl.name, &decl.interfaces, &decl.methods, &decl.generics))
+        .chain(prog.enums.iter().enumerate().map(|(index, decl)| (true, index, &decl.name, &decl.interfaces, &decl.methods, &decl.generics)));
+    for (is_enum, index, name, said, methods, generics) in typed {
+        if !names.implements.contains_key(name) {
+            continue;
+        }
+        // The methods of the interfaces the type has, by name: each interface that declares
+        // one, the place of the method there, and where the type names what it has it through.
+        let mut declared: Vec<(&str, Vec<Declarer>)> = Vec::new();
+        for (written, at) in said {
+            let Some(full) = names.own_interface(written, *at)? else { continue };
+            for of in &names.interfaces[&full].all {
+                let decl = by_name[of.as_str()];
+                for (place, method) in decl.methods.iter().enumerate() {
+                    let position = match declared.iter().position(|(known, _)| *known == method.name) {
+                        Some(position) => position,
+                        None => {
+                            declared.push((&method.name, Vec::new()));
+                            declared.len() - 1
+                        }
+                    };
+                    let from = &mut declared[position].1;
+                    if !from.iter().any(|(known, known_place, _)| *known == decl.name && *known_place == place) {
+                        from.push((&decl.name, place, *at));
+                    }
+                }
+            }
+        }
+        let short = short_name(name);
+        let shown = match generics.is_empty() {
+            true => short.to_string(),
+            false => format!("{short}<{}>", generics.iter().map(|param| param.name.as_str()).collect::<Vec<_>>().join(", ")),
+        };
+        for (method, from) in &declared {
+            if methods.iter().any(|func| func.name == *method) {
+                continue;
+            }
+            let Some(&(of, place, at)) = from.iter().find(|(of, place, _)| by_name[of].bodies[*place]) else { continue };
+            let asked = &by_name[of].methods[place];
+            let public = if names.public.contains(of) { "public " } else { "" };
+            let to_write = format!("{public}{}", own_words(&signature_written(src, &prog.extents, asked), SELF, &shown));
+            // Two interfaces declare it, one with a body at least: the type writes it (3859).
+            if let [first, second, ..] = from.as_slice() {
+                let declared_at = |(of, place, _): &Declarer| by_name[of].methods[*place].name_span;
+                let (one, other) = (short_name(first.0), short_name(second.0));
+                let bodied = if by_name[first.0].bodies[first.1] { first } else { second };
+                return Err(Diag::error(second.2, format!("`{short}` has `{method}` from `{one}` and from `{other}`, so it writes `{method}` itself"))
+                    .related(declared_at(bodied), format!("`{}` gives it a body", short_name(bodied.0)))
+                    .note("a type has one method of a name, and which of the two it takes is not chosen for it")
+                    .hint(format!("`{to_write} {{ ... }}`")));
+            }
+            let mut copy = asked.clone();
+            copy.public = !public.is_empty();
+            copy.made = true;
+            copy.made_of = Some((format!("{of}.{method}"), Vec::new()));
+            copy.owner_generics = generics.iter().map(|param| TypeParam { asked: None, ..param.clone() }).collect();
+            // `Self` in the copy is the type, as a type parameter in a copy of a generic function
+            // is the type in its place.
+            if crate::generic::self_placed(&mut copy, SELF, None) {
+                if !generics.is_empty() {
+                    return Err(Diag::error(at, format!("the body of `{method}` in `{}` names `Self`, and a generic type taking such a body is not in the language yet", short_name(of)))
+                        .related(asked.name_span, "the method")
+                        .hint(format!("`{short}` writes it: `{to_write} {{ ... }}`")));
+                }
+                let ty = if is_enum { Ty::Enum(name.clone()) } else { Ty::Struct(name.clone()) };
+                let first = TYPE_ARGS.with(|all| {
+                    let mut all = all.borrow_mut();
+                    all.push(ty);
+                    all.len() - 1
+                });
+                crate::generic::self_placed(&mut copy, SELF, Some(first));
+            }
+            made.push((is_enum, index, copy));
+        }
+    }
+    for (is_enum, index, copy) in made {
+        match is_enum {
+            false => prog.structs[index].methods.push(copy),
+            true => prog.enums[index].methods.push(copy),
+        }
+    }
+    Ok(())
 }
 
 /// Each struct, union and enum that names an interface of the program's own writes every method
@@ -3605,6 +3738,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
         let generics = type_params(written, names, true)?;
         names.templates.insert(name.clone(), Template { generics, interfaces: interfaces.iter().map(|(name, _)| name.clone()).collect() });
     }
+    interface_bodies(prog, names, src)?;
 
     let mut structs: Structs = Table::default();
     for decl in &prog.structs {
@@ -4354,15 +4488,18 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
             ..Checker::new(&sets, const_table, structs, enums, sigs, first, func.name.clone(), names.module(func.name_span))
         };
         if let (Some(this), Some(owner)) = (func.this, owner) {
-            let ty = match (&sig.holder, names.kinds[base_name(owner)]) {
+            let ty = match (&sig.holder, names.kinds.get(base_name(owner)).copied()) {
+                // The body of a method of an interface (choice 3856): `this` is a value of any
+                // type that has it, which shows the methods of the interface and nothing else.
+                (_, None) => sig.generics.iter().find(|generic| generic.name == SELF).map(|generic| generic.ty.clone()).expect("the body of a method of an interface"),
                 (Some((holder, _)), _) => holder.clone(),
                 // In a generic struct as it is written, `this` is the struct with its own type
                 // parameters: `Stack<T>`.
-                (None, TypeKind::Struct) if !sig.owner_generics.is_empty() => Ty::Struct(instance(owner, &sig.owner_generics.iter().map(|param| param.ty.clone()).collect::<Vec<_>>())),
-                (None, TypeKind::Struct) => Ty::Struct(owner.to_string()),
-                (None, TypeKind::Enum) if !sig.owner_generics.is_empty() => Ty::Enum(instance(owner, &sig.owner_generics.iter().map(|param| param.ty.clone()).collect::<Vec<_>>())),
-                (None, TypeKind::Enum) => Ty::Enum(owner.to_string()),
-                (None, TypeKind::Alias) => unreachable!("an alias has no methods"),
+                (None, Some(TypeKind::Struct)) if !sig.owner_generics.is_empty() => Ty::Struct(instance(owner, &sig.owner_generics.iter().map(|param| param.ty.clone()).collect::<Vec<_>>())),
+                (None, Some(TypeKind::Struct)) => Ty::Struct(owner.to_string()),
+                (None, Some(TypeKind::Enum)) if !sig.owner_generics.is_empty() => Ty::Enum(instance(owner, &sig.owner_generics.iter().map(|param| param.ty.clone()).collect::<Vec<_>>())),
+                (None, Some(TypeKind::Enum)) => Ty::Enum(owner.to_string()),
+                (None, Some(TypeKind::Alias)) => unreachable!("an alias has no methods"),
             };
             let ty = match this {
                 This::Value => ty,
@@ -4485,6 +4622,19 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
     for (index, decl) in prog.enums.iter().enumerate() {
         places.extend((0..decl.generic_methods.len()).map(|method| Place::EnumGeneric(index, method)));
     }
+    // The bodies the interfaces write, each read once as a method of any type that has the
+    // interface (choice 3856): `Self` is a type parameter asked for it.
+    let mut interface_sigs: HashMap<(usize, usize), FuncSig> = HashMap::new();
+    for (index, decl) in prog.interfaces.iter().enumerate() {
+        let known = &names.interfaces[&decl.name];
+        let this = known.language.iter().fold(Bounds::default().with_own(&decl.name), |bounds, language| bounds.with(language).unwrap_or(bounds));
+        for method in decl.bodies.iter().enumerate().filter(|(_, bodied)| **bodied).map(|(method, _)| method) {
+            let mut sig = known.own[method].sig.instanced(&|_| None);
+            sig.generics = vec![Generic { name: SELF.to_string(), ty: Ty::Param(SELF.to_string(), this.clone()), clause: None, at: decl.name_span.start, lent: false }];
+            interface_sigs.insert((index, method), sig);
+            places.push(Place::Interface(index, method));
+        }
+    }
     let owners: Vec<Option<String>> = places.iter().map(|place| place.owner(prog)).collect();
     let place_sigs: Vec<&FuncSig> = places
         .iter()
@@ -4497,6 +4647,7 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
             Place::GenericEnum(owner, method) => &enums[&prog.generic_enums[owner].name].methods[&prog.generic_enums[owner].methods[method].name],
             Place::StructGeneric(owner, method) => &structs[&prog.structs[owner].name].methods[&prog.structs[owner].generic_methods[method].name],
             Place::EnumGeneric(owner, method) => &enums[&prog.enums[owner].name].methods[&prog.enums[owner].generic_methods[method].name],
+            Place::Interface(owner, method) => &interface_sigs[&(owner, method)],
         })
         .collect();
     // Where each body lies, from its name to the end of its last statement: a mistake a later
@@ -4526,6 +4677,15 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
             Ok(used) => seen.push(Some(used)),
             Err(diag) => {
                 kept.back();
+                // A mistake of a copy of a body an interface writes, which the body as it is
+                // written did not have, is one of the type that took it (choice 3856).
+                let diag = match (&place.func(prog).made_of, owners[index].as_deref()) {
+                    (Some((from, types)), Some(owner)) if place.func(prog).made && types.is_empty() => {
+                        let interface = from.rsplit_once('.').map_or(from.as_str(), |(interface, _)| interface);
+                        diag.note(format!("in the body `{}` takes from `{}`", short_name(owner), short_name(interface)))
+                    }
+                    _ => diag,
+                };
                 found.first[index] = Some(diag);
                 seen.push(None);
             }
@@ -4998,7 +5158,13 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
         }
         prog.sizes.insert(at, count);
     }
-    let mut all: Vec<Diag> = found.first.into_iter().flatten().chain(found.apart).collect();
+    // The bodies the interfaces write before their copies, which say what a body says, where
+    // the interface writes it (choice 3856): it is told once, as the body as written tells it.
+    let mut first: Vec<(bool, Diag)> = found.first.into_iter().enumerate().filter_map(|(index, diag)| Some((!matches!(places.get(index), Some(Place::Interface(..))), diag?))).collect();
+    first.sort_by_key(|(copy, _)| *copy);
+    let mut all: Vec<Diag> = first.into_iter().map(|(_, diag)| diag).chain(found.apart).collect();
+    let mut told: HashSet<(usize, usize, String)> = HashSet::new();
+    all.retain(|diag| told.insert((diag.span.start, diag.span.end, diag.msg.clone())));
     if !all.is_empty() {
         // By file and then by place in the file: the files lie one after another in the text.
         all.sort_by_key(|diag| diag.span.start);
@@ -5241,6 +5407,10 @@ enum Place {
     StructGeneric(usize, usize),
     /// The same of an enum or a union.
     EnumGeneric(usize, usize),
+    /// A method of an interface written with its body, as it is written (choice 3856), by the
+    /// place of the interface in `Program::interfaces` and of the method in it: `this` is a
+    /// value of any type that has the interface. Its copies are methods of those types.
+    Interface(usize, usize),
 }
 
 impl Place {
@@ -5254,6 +5424,7 @@ impl Place {
             Place::GenericEnum(owner, method) => &mut prog.generic_enums[owner].methods[method],
             Place::StructGeneric(owner, method) => &mut prog.structs[owner].generic_methods[method],
             Place::EnumGeneric(owner, method) => &mut prog.enums[owner].generic_methods[method],
+            Place::Interface(owner, method) => &mut prog.interfaces[owner].methods[method],
         }
     }
 
@@ -5267,6 +5438,7 @@ impl Place {
             Place::GenericEnum(owner, method) => &prog.generic_enums[owner].methods[method],
             Place::StructGeneric(owner, method) => &prog.structs[owner].generic_methods[method],
             Place::EnumGeneric(owner, method) => &prog.enums[owner].generic_methods[method],
+            Place::Interface(owner, method) => &prog.interfaces[owner].methods[method],
         }
     }
 
@@ -5277,6 +5449,7 @@ impl Place {
             Place::GenericStruct(owner, _) => Some(prog.generic_structs[owner].name.clone()),
             Place::Enum(owner, _) | Place::EnumGeneric(owner, _) => Some(prog.enums[owner].name.clone()),
             Place::GenericEnum(owner, _) => Some(prog.generic_enums[owner].name.clone()),
+            Place::Interface(owner, _) => Some(prog.interfaces[owner].name.clone()),
         }
     }
 }
@@ -17292,6 +17465,13 @@ impl<'a> Checker<'a> {
                             return Err(Diag::error(*name_span, format!("a `{ty}` has no fields: it is an address, and its items have them"))
                                 .hint(format!("`{text}[0].{name}`")));
                         }
+                        // `this` in the body of a method of an interface (choice 3856).
+                        Ty::Param(param, bounds) if param == SELF => {
+                            let interface = bounds.own().first().map_or("", |full| short_name(full));
+                            return Err(Diag::error(*name_span, format!("`this` is any type that is `{interface}`, so it has no fields here"))
+                                .note(format!("the body of a method of `{interface}` reaches the type through the methods `{interface}` declares"))
+                                .hint(format!("a method of `{interface}` that gives the value: `{name}(read this)`, which each type writes")));
+                        }
                         other => {
                             return Err(Diag::error(*name_span, format!("`{other}` has no fields")));
                         }
@@ -27044,11 +27224,18 @@ impl<'a> Checker<'a> {
             if !bounds.own().is_empty() && !matches!(name, "take" | "replace") {
                 let known: Vec<&str> = bounds.own().iter().filter_map(|full| self.names.interfaces.get(full)).flat_map(|known| &known.methods).map(|(of, place)| self.names.interfaces[of].own[*place].name.as_str()).collect();
                 let asked = bounds.own().iter().map(|full| format!("`{}`", short_name(full))).collect::<Vec<_>>().join(", ");
-                let diag = Diag::error(name_span, format!("a `{param}` has no method `{name}`: none of the interfaces it is asked for declares it"));
+                let diag = match param == SELF {
+                    // `this` in the body of a method of an interface (choice 3856).
+                    true => Diag::error(name_span, format!("`this` is any type that is {asked}, and {asked} declares no method `{name}`"))
+                        .note("the body of a method of an interface calls the methods the interface declares, and those of the interfaces it is over"),
+                    false => Diag::error(name_span, format!("a `{param}` has no method `{name}`: none of the interfaces it is asked for declares it")),
+                };
+                let listed = known.iter().map(|known| format!("`{known}`")).collect::<Vec<_>>().join(", ");
                 return Err(match nearest(name, known.iter().copied()) {
                     Some(close) => diag.meant(close),
+                    None if param == SELF => diag.note(format!("{asked} declares {listed}")),
                     None if known.is_empty() => diag.note(format!("`{param}` is asked to be {asked}, which declare no method")),
-                    None => diag.note(format!("`{param}` is asked to be {asked}: {}", known.iter().map(|known| format!("`{known}`")).collect::<Vec<_>>().join(", "))),
+                    None => diag.note(format!("`{param}` is asked to be {asked}: {listed}")),
                 });
             }
         }

@@ -1,0 +1,6 @@
+error: `this` is any type that is `IShape`, and `IShape` declares no method `grow`
+  the body of a method of an interface calls the methods the interface declares, and those of the interfaces it is over
+  `IShape` declares `area`, `doubled`
+  --> error_interface_body_other_method.sg:7:21
+ 7 |         return this.grow() * 2.0
+   |                     ^^^^

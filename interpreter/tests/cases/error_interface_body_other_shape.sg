@@ -1,0 +1,23 @@
+// A type that writes a method with a body writes it as the interface declares it (choice 3858).
+interface ICounter {
+    int count(read this)
+
+    bool isEmpty(read this) {
+        return this.count() == 0
+    }
+}
+
+struct Tally : ICounter {
+    int total
+
+    int count(read this) {
+        return this.total
+    }
+
+    bool isEmpty(ref this) {
+        return this.total == 0
+    }
+}
+
+void main() {
+}

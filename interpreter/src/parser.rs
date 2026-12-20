@@ -131,9 +131,11 @@ struct Parser<'a> {
     /// How deep the tree being read is nested: blocks, expressions, the operators of a chain,
     /// types and patterns. At most `MAX_NESTING`.
     depth: usize,
-    /// Reading the signature of a method in an interface: it ends after its parameters, with no
-    /// body.
+    /// Reading a method in an interface: it ends after its parameters, or with its body when one
+    /// follows (choice 3855).
     signature: bool,
+    /// Set by a method of an interface written with its body (choice 3855), in `signature`.
+    bodied: bool,
     /// The variable whose value is being read (`var n = ...`), for the hints that name it.
     declaring: Option<String>,
     /// The statements a `var (q, r) = e` is read as, after the first one (see `unpack`).
@@ -290,7 +292,7 @@ impl<'a> Parser<'a> {
     /// A parser at the first of the tokens of a file, with nothing read yet: the embeds counted
     /// from zero, outside a text, at no depth, and keeping nothing for `sg fmt`.
     fn new(src: &'a str, map: std::sync::Arc<crate::ast::ModuleMap>, toks: Vec<Token>) -> Self {
-        Parser { src, map, toks, i: 0, struct_literals: true, condition: false, visible: Vec::new(), embed_base: 0, embeds: Vec::new(), in_text: false, consts_found: Vec::new(), in_const: false, visible_statics: Vec::new(), statics_found: Vec::new(), depth: 0, signature: false, declaring: None, pending: Vec::new(), labeled: false, roles: Vec::new(), names: Vec::new(), extents: Vec::new(), recovering: false, trying: 0, wrong: Vec::new(), told: false, unit_from: 0, told_by_method: false, owner_generics: Vec::new(), where_of_type: None, after: usize::MAX, range: Span::new(0, 0), lex_wrong: Vec::new() }
+        Parser { src, map, toks, i: 0, struct_literals: true, condition: false, visible: Vec::new(), embed_base: 0, embeds: Vec::new(), in_text: false, consts_found: Vec::new(), in_const: false, visible_statics: Vec::new(), statics_found: Vec::new(), depth: 0, signature: false, bodied: false, declaring: None, pending: Vec::new(), labeled: false, roles: Vec::new(), names: Vec::new(), extents: Vec::new(), recovering: false, trying: 0, wrong: Vec::new(), told: false, unit_from: 0, told_by_method: false, owner_generics: Vec::new(), where_of_type: None, after: usize::MAX, range: Span::new(0, 0), lex_wrong: Vec::new() }
     }
 
     /// A mistake is told and passed over, not given back: the file is read for all its
@@ -2356,8 +2358,9 @@ impl<'a> Parser<'a> {
         let over = self.interfaces()?;
         let open = self.open_brace()?;
         let mut methods = Vec::new();
-        self.lines(open, |parser| parser.interface_member(&name, &mut methods))?;
-        Ok(InterfaceDecl { public: false, name, name_span, sources, over, methods, under: Vec::new(), table: Vec::new() })
+        let mut bodies = Vec::new();
+        self.lines(open, |parser| parser.interface_member(&name, &mut methods, &mut bodies))?;
+        Ok(InterfaceDecl { public: false, name, name_span, sources, over, methods, bodies, under: Vec::new(), table: Vec::new() })
     }
 
     /// `<from source>` after the name of an interface whose methods lend from what the type that
@@ -2385,10 +2388,10 @@ impl<'a> Parser<'a> {
         Ok(sources)
     }
 
-    /// A line of an interface: the signature of a method, which is a method without its body,
-    /// `async` or not, with the default values of its last parameters (choices 2936, 2939).
-    /// What an interface does not hold is told here, each by its own message (choice 2906).
-    fn interface_member(&mut self, interface: &str, methods: &mut Vec<Func>) -> Res<()> {
+    /// A line of an interface: the signature of a method, `async` or not, with the default values
+    /// of its last parameters (choices 2936, 2939), and with its body or without it (choice
+    /// 3855). What an interface does not hold is told here, each by its own message (choice 2906).
+    fn interface_member(&mut self, interface: &str, methods: &mut Vec<Func>, bodies: &mut Vec<bool>) -> Res<()> {
         self.no_private(true)?;
         let member_start = self.span().start;
         if *self.peek() == Tok::Public {
@@ -2402,7 +2405,7 @@ impl<'a> Parser<'a> {
             return Err(Diag::error(self.span(), "an iterator function of an interface is not in the language yet").note("for now an interface holds the signatures of methods that return"));
         }
         if matches!(self.peek(), Tok::Struct | Tok::Enum) || self.at_word("union") || self.at_word("interface") || self.at_word("const") || self.at_word("static") {
-            return Err(Diag::error(self.span(), "an interface holds the signatures of methods and nothing else").note("a type, a const or a static is written at the top level of the file"));
+            return Err(Diag::error(self.span(), "an interface holds methods and nothing else").note("a type, a const or a static is written at the top level of the file"));
         }
         let holds = "an interface says what a type does, not what it holds: the signatures of its methods";
         if *self.peek() == Tok::Readonly {
@@ -2419,9 +2422,11 @@ impl<'a> Parser<'a> {
         }
         self.declares(span, Named::Method);
         let outer = std::mem::replace(&mut self.signature, true);
+        self.bodied = false;
         let method = self.func(ty, member, span, true);
         self.signature = outer;
         let mut method = method?;
+        let bodied = std::mem::take(&mut self.bodied);
         method.is_async = is_async;
         if method.this.is_none() {
             let written = &self.src[method.ret.span.start..self.prev_end()];
@@ -2438,6 +2443,7 @@ impl<'a> Parser<'a> {
         }
         self.extent(span, member_start);
         methods.push(method);
+        bodies.push(bodied);
         if *self.peek() != Tok::RBrace {
             self.expect(Tok::Newline, "end of line")?;
         }
@@ -2875,12 +2881,15 @@ impl<'a> Parser<'a> {
             }
             false => self.conditions(&name_text, &mut generics, false)?,
         }
-        // The signature of a method in an interface (choice 2904): the method without its body.
+        // A method in an interface (choice 2904) is written with its body or without it (choice
+        // 3855): a type that names the interface writes one without, and may write one with.
         let body = match self.signature {
             true if *self.peek() == Tok::LBrace => {
-                return Err(Diag::error(self.span(), format!("`{name_text}` has a body, and an interface holds only the signature of a method"))
-                    .note("each type that names the interface writes the method; what would be the same for all of them is a function that asks for the interface with `where`")
-                    .hint(format!("`{}`", self.src[ret.span.start..self.prev_end()].trim())));
+                self.signature = false;
+                let body = self.block();
+                self.signature = true;
+                self.bodied = true;
+                body?
             }
             true => Vec::new(),
             false => self.block()?,

@@ -532,6 +532,22 @@ impl<'a> Builder<'a> {
                 self.function(method, Some((&decl.name, id)));
             }
         }
+        // A method a type takes from the body an interface writes (choice 3857) is that method of
+        // the interface, where its name is written.
+        let types = prog.structs.iter().chain(&prog.generic_structs).map(|decl| (&decl.name, &decl.methods)).chain(prog.enums.iter().chain(&prog.generic_enums).map(|decl| (&decl.name, &decl.methods)));
+        let taken: Vec<(String, String, String)> = types
+            .flat_map(|(owner, methods)| {
+                methods.iter().filter_map(move |method| match &method.made_of {
+                    Some((from, types)) if method.made && types.is_empty() => Some((owner.clone(), method.name.clone(), from.strip_suffix(&format!(".{}", method.name))?.to_string())),
+                    _ => None,
+                })
+            })
+            .collect();
+        for (owner, name, interface) in taken {
+            if let Some(id) = self.members.get(&(interface, name.clone())).copied() {
+                self.members.entry((owner, name)).or_insert(id);
+            }
+        }
         // Which of them each type has, and each interface is over.
         let having: Vec<(usize, Vec<usize>)> = self
             .index

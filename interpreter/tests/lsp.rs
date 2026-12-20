@@ -3414,6 +3414,42 @@ fn goes_to_the_types_that_say_an_interface_and_their_methods() {
     assert_eq!(client.finish(), 0);
 }
 
+/// A method of an interface with a body (choices 3855 to 3857): a call of it on a type that takes
+/// the body is shown as the interface declares it and goes to the body, and the editor writes
+/// for a type only the methods without one.
+#[test]
+fn follows_a_method_with_a_body() {
+    let dir = folder("follows_a_method_with_a_body");
+    let text = "interface IShape {\n    double area(read this)\n    double side(read this)\n\n    // Twice the area.\n    double twice(read this) {\n        return this.area() * 2.0\n    }\n}\n\nstruct Square : IShape {\n    double length\n\n    double area(read this) {\n        return this.length * this.length\n    }\n\n    double side(read this) {\n        return this.length\n    }\n}\n\nvoid main() {\n    var square = Square { length = 1.0 }\n    print(square.twice())\n}\n";
+    std::fs::write(dir.join("main.sg"), text).unwrap();
+    let uri = sg::lsp::path_to_uri(&dir.join("main.sg"));
+    let mut client = Client::start();
+    client.open(&uri, text);
+    let told = client.diagnostics(&uri);
+    assert!(told.is_empty(), "{told:?}");
+    // A call on the type is the method as the interface declares it, and goes to its body; a
+    // call in the body goes to the method it calls.
+    assert_eq!(client.shown(&uri, text, "twice())", 0), Some(("double twice(read this)".to_string(), "twice".to_string())));
+    assert_eq!(client.shown(&uri, text, "area() * 2.0", 0), Some(("double area(read this)".to_string(), "area".to_string())));
+    assert_eq!(client.goes("textDocument/definition", &uri, text, "twice())", 0), Some((uri.clone(), 5, 11, 16)));
+    assert_eq!(client.goes("textDocument/definition", &uri, text, "area() * 2.0", 0), Some((uri.clone(), 1, 11, 15)));
+    // The outline shows the method with its body in the interface, and not in the type.
+    let outline = outline(&mut client, &uri, text);
+    assert!(outline.contains(&"1 6 twice: double twice(read this) {⏎        return this.area() * 2.0⏎    } | twice".to_string()), "{outline:?}");
+    assert_eq!(outline.iter().filter(|line| line.contains(" twice: ")).count(), 1, "{outline:?}");
+    // A type that lacks methods is given those without a body.
+    let lacking = text.replace("    double area(read this) {\n        return this.length * this.length\n    }\n\n    double side(read this) {\n        return this.length\n    }\n", "");
+    let found = client.diagnostics_after(&uri, &lacking);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let (edit, _) = client.fix(&uri, &found[0]);
+    let fixed = apply(&lacking, &edit);
+    assert!(fixed.contains("    double area(read this) {\n        notImplemented()\n    }\n\n    double side(read this) {\n        notImplemented()\n    }\n}"), "{fixed}");
+    assert_eq!(fixed.matches("twice(read this)").count(), 1, "{fixed}");
+    std::fs::write(dir.join("main.sg"), &fixed).unwrap();
+    assert_eq!(checks(&dir.join("main.sg")), Ok(()), "{fixed}");
+    assert_eq!(client.finish(), 0);
+}
+
 /// An interface of the program's own (choices 2904 to 2913) is a declaration as any other to the
 /// server: shown, outlined, coloured, gone to and from, offered where an interface is named, and
 /// renamed with the methods written for it.

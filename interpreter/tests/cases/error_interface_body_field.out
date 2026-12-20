@@ -1,0 +1,6 @@
+error: `this` is any type that is `IShape`, so it has no fields here
+  the body of a method of `IShape` reaches the type through the methods `IShape` declares
+  --> error_interface_body_field.sg:7:21
+ 7 |         return this.radius * 2.0
+   |                     ^^^^^^
+  hint: a method of `IShape` that gives the value: `radius(read this)`, which each type writes

@@ -1,0 +1,9 @@
+error: the body of `same` in `ICounter` names `Self`, and a generic type taking such a body is not in the language yet
+  --> error_interface_body_self_generic.sg:10:17
+ 10 | struct Box<T> : ICounter {
+    |                 ^^^^^^^^
+  the method:
+  --> error_interface_body_self_generic.sg:5:10
+ 5 |     bool same(read this, read Self other) {
+   |          ^^^^
+  hint: `Box` writes it: `bool same(read this, read Box<T> other) { ... }`

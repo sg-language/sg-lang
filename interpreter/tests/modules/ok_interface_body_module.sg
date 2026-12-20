@@ -1,0 +1,17 @@
+// A method with a body of an interface of another module (choices 3856, 3857): a type that
+// takes it has it as a `public` method, called on the type and by a function of that module.
+use bodykit
+
+struct Circle : IShape {
+    double radius
+
+    public double area(read this) {
+        return this.radius
+    }
+}
+
+void main() {
+    var circle = Circle { radius = 1.5 }
+    print(circle.scaledArea())
+    print(bodykit.total(List<Circle> { circle, Circle { radius = 2.0 } }))
+}

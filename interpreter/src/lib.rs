@@ -720,7 +720,12 @@ fn leave_out(prog: &mut ast::Program, unit: Unit, hole: Option<usize>) {
     prog.interfaces.retain(|decl| kept(&decl.name_span));
     for decl in prog.interfaces.iter_mut() {
         decl.over.retain(|(_, span)| kept(span));
-        decl.methods.retain(|method| kept(&method.name_span));
+        // Whether each method has a body goes with the method.
+        let keep: Vec<bool> = decl.methods.iter().map(|method| kept(&method.name_span)).collect();
+        let mut at = keep.iter();
+        decl.methods.retain(|_| at.next().is_some_and(|keep| *keep));
+        let mut at = keep.iter();
+        decl.bodies.retain(|_| at.next().is_some_and(|keep| *keep));
     }
     prog.cvars.retain(|decl| kept(&decl.name_span));
 }

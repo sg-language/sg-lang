@@ -434,8 +434,9 @@ Not taken, each with its reason:
     value, a whole number, a fraction, a text, bytes, the beginning and the end of a list, a map and a struct, the
     field that comes, a variant, and the kinds of proposal 15 by one call; the decoder gives the same back, the next
     field, item or key, and passes over a value. They are complete when they are published, and so is `IDescriber`
-    (proposal 14), since an interface of `std` gains no method after ([choice
-    3151](../../decisions/2026-12-08.md#growing-without-breaking)): every call the members the compiler writes make
+    (proposal 14), since an interface of `std` gains no method without a body after ([choice
+    3151](../../decisions/2026-12-08.md#growing-without-breaking), read again by
+    [3861](../../decisions/2026-12-20.md#methods-of-an-interface-with-a-body)): every call the members the compiler writes make
     is in them from their first version, and a call that may carry more takes a struct, which gains fields. The
     exact list is set by the first slice, with the writer and the reader of JSON written against it. *As built on 9
     December 2026:* `IEncoder` has 28 calls ([the first
@@ -510,8 +511,9 @@ API that [routing](http-routing.md#a-description-of-the-api) makes. Put off with
     `$serde_json::private::Number` for a number of any length and `$__toml_private_Datetime` for a time of TOML; its
     numbers of 128 bits came after its first version, as methods whose body fails in a format that has not written
     them. One call with an `open` union lets a kind come after `IEncoder` and `IDecoder` are published, since an
-    interface of `std` gains no method once it is ([choice
-    3151](../../decisions/2026-12-08.md#growing-without-breaking)) and a union that is `open` gains variants: a day
+    interface of `std` gains no method without a body once it is ([choice
+    3151](../../decisions/2026-12-08.md#growing-without-breaking), read again by
+    [3861](../../decisions/2026-12-20.md#methods-of-an-interface-with-a-body)) and a union that is `open` gains variants: a day
     without its time, which .NET added in its sixth version and Java in its eighth, or PostgreSQL's `inet`,
     `interval` and `jsonb`, is a new variant, which a format that does not know it writes as its text. The variants
     of the types built by the first slice come with it, the others with their types.
@@ -568,8 +570,9 @@ with the rest ([choice 3201](../../decisions/2026-12-09.md#the-start-of-the-part
 - **Reading without a copy in another format:** the signature of a `decode` that lends is there from the slice of
   reading (proposal 12), so a format that lends adds no member.
 
-What does not grow: the calls of `IEncoder`, `IDecoder` and `IDescriber`, which gain no method once they are
-published ([choice 3151](../../decisions/2026-12-08.md#growing-without-breaking)), so every call the members the
+What does not grow: the calls of `IEncoder`, `IDecoder` and `IDescriber`, which gain no method without a body
+once they are published ([choice 3151](../../decisions/2026-12-08.md#growing-without-breaking), read again by
+[3861](../../decisions/2026-12-20.md#methods-of-an-interface-with-a-body)), so every call the members the
 compiler writes make is in them before they are, and a call that may carry more takes a struct. And what the
 compiler writes for a type is what a format reads, so the fields go to it in the order they are written and by the
 names of the table, in every version.

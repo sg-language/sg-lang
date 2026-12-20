@@ -1,0 +1,165 @@
+// A method of an interface with a body (choices 3855 to 3860): a type that names the interface
+// and does not write the method takes the body, compiled for that type. It is called on the
+// type, through the interface and on a type parameter asked for it, and a type that writes the
+// method has its own everywhere, through the table of the interface too.
+interface IShape {
+    double area(read this)
+    read string name(read this)
+
+    bool isLargerThan(read this, read IShape other) {
+        return this.area() > other.area()
+    }
+
+    string describe(read this) {
+        return $"{this.name()} of {this.area()}".toString()
+    }
+}
+
+struct Circle : IShape {
+    double radius
+
+    double area(read this) {
+        return 3.0 * this.radius * this.radius
+    }
+
+    read string name(read this) {
+        return "circle"
+    }
+}
+
+// Writes `describe` itself, which is the one that runs, on the type and through `IShape`.
+struct Square : IShape {
+    double side
+
+    double area(read this) {
+        return this.side * this.side
+    }
+
+    read string name(read this) {
+        return "square"
+    }
+
+    string describe(read this) {
+        return $"a square with side {this.side}".toString()
+    }
+}
+
+void compare(read IShape first, read IShape second) {
+    print(first.isLargerThan(second))
+    print(first.describe())
+}
+
+string told<T>(read T shape) where T : IShape {
+    return shape.describe()
+}
+
+// A body calls another with a body, gives a default value, names `Self`, waits and takes
+// `this`.
+interface ICounter {
+    int count(read this)
+    void add(ref this, int by)
+
+    void addTwice(ref this, int by = 1) {
+        this.add(by)
+        this.add(by)
+    }
+
+    bool same(read this, read Self other) {
+        return this.count() == other.count()
+    }
+
+    async int countLater(read this) {
+        await Task.delay(1)
+        return this.count()
+    }
+
+    int finish(this) {
+        return this.count()
+    }
+}
+
+struct Tally : ICounter {
+    int total
+
+    int count(read this) {
+        return this.total
+    }
+
+    void add(ref this, int by) {
+        this.total += by
+    }
+}
+
+// A generic struct takes the bodies; the one that names `Self` it writes.
+struct Box<T> : ICounter {
+    List<T> items
+    int added
+
+    int count(read this) {
+        return (int)this.items.length() + this.added
+    }
+
+    void add(ref this, int by) {
+        this.added += by
+    }
+
+    bool same(read this, read Box<T> other) {
+        return this.count() == other.count()
+    }
+}
+
+// So does a union.
+union Level : ICounter {
+    Low(int value)
+    High(int value)
+
+    int count(read this) {
+        return match this {
+            Low(value) => value
+            High(value) => value * 10
+        }
+    }
+
+    void add(ref this, int by) {
+        this = match this {
+            Low(value) => Level.Low(value + by)
+            High(value) => Level.High(value + by)
+        }
+    }
+}
+
+int counted<T>(ref T counter) where T : ICounter {
+    counter.addTwice(3)
+    return counter.count()
+}
+
+async void main() {
+    var circle = Circle { radius = 2.0 }
+    var square = Square { side = 3.0 }
+    print(circle.isLargerThan(square))
+    print(circle.describe())
+    print(square.describe())
+    compare(circle, square)
+    compare(square, circle)
+    print(told(circle))
+    print(told(square))
+    IShape* owned = new Circle { radius = 1.0 }
+    print(owned.describe())
+
+    var tally = Tally { total = 1 }
+    tally.addTwice()
+    tally.addTwice(5)
+    print(tally.count())
+    print(tally.same(Tally { total = 13 }))
+    print(await tally.countLater())
+    var box = Box<string> { items = List<string> { "a" }, added = 0 }
+    box.addTwice(2)
+    print(box.count())
+    print(box.same(Box<string> { items = List<string>(), added = 5 }))
+    var level = Level.High(1)
+    level.addTwice()
+    print(level.count())
+    print(level.same(Level.Low(30)))
+    print(counted(ref level))
+    print(tally.finish())
+}

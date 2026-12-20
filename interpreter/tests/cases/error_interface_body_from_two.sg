@@ -1,0 +1,18 @@
+// Two interfaces of a type declare a method, one with a body: the type writes it (choice 3859).
+interface IA {
+    string label(read this) {
+        return "a"
+    }
+}
+
+interface IB {
+    string label(read this)
+}
+
+struct Both : IA, IB {
+    int count
+}
+
+void main() {
+    print(Both { count = 1 }.label())
+}

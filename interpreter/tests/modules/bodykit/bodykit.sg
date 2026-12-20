@@ -1,0 +1,30 @@
+// An interface whose method has a body that reaches what the module keeps to itself: a const, a
+// function and a type. A type of another module that takes the body runs it as it is written
+// here (choice 3856).
+const double SCALE = 10.0
+
+double scaled(double value) {
+    return value * SCALE
+}
+
+struct Note {
+    string text
+}
+
+public interface IShape {
+    double area(read this)
+
+    double scaledArea(read this) {
+        var note = Note { text = "scaled" }
+        print(note.text)
+        return scaled(this.area())
+    }
+}
+
+public double total<T>(read List<T> shapes) where T : IShape {
+    double sum = 0.0
+    for shape in read shapes {
+        sum += shape.scaledArea()
+    }
+    return sum
+}
