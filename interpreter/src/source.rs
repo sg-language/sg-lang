@@ -230,7 +230,7 @@ pub static STD_MODULES: &[StdModule] = &[
         ],
         types: &["SocketAddress", "UdpSocket", "Received", "IpNetwork", "UdpOptions", "Multicast"],
     },
-    StdModule { name: "sql", module: "std.sql", files: &[("sql/sql.sg", include_str!("std/sql/sql.sg"), SQL)], types: SQL },
+    StdModule { name: "sql", module: "std.sql", files: &[("sql/sql.sg", include_str!("std/sql/sql.sg"), SQL), ("sql/text.sg", include_str!("std/sql/text.sg"), SQL)], types: SQL },
     StdModule {
         name: "files",
         module: "std.files",
@@ -321,7 +321,7 @@ const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue", "I
 /// writes, given when a program has both (`add_std`).
 const ADDRESS_TEXT: &str = "#SocketAddress";
 const COMMAND_LINE: &[&str] = &["CommandLine", "CommandLineArguments", "CommandLineError"];
-const SQL: &[&str] = &["Sql", "DbValue", "DbError", "IDriver", "IConnection", "IRows"];
+const SQL: &[&str] = &["Sql", "DbValue", "DbFailure", "DbError", "IDriver", "IConnection", "DbConnection", "DbReader", "SqlText"];
 
 /// The module inside `std` kept as `module`, `std.json`.
 pub fn std_module(module: &str) -> Option<&'static StdModule> {

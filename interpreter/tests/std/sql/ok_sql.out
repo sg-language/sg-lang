@@ -1,16 +1,27 @@
 1
-5
-2
-1 column, note
-first
-null
--7
-2.5
-çay
-3 bytes
-2
-3
-the last one is the whole number 3
+insert $1 $2 $3 $4 $5 $6 $7 $8 $9 $10 $11 $12 $13
+14
+13
+select * from notes where true and id > $1 and kind = $2 limit $3 with 3 values: 3, Open, 10
+select * from notes_2026
+note: first
+note: null
+note: 7
+note: -7
+note: 2.5
+note: 0.5
+note: true
+note: çay
+note: x
+note: 3 bytes
+note: PaidLate
+note: 9
+note: 2025-12-20T00:00:00Z
+note: 90s
+1 column
+false
+first: first
+1
 no driver for postgres://host/db
 no driver for notes
 no driver for note
@@ -19,9 +30,15 @@ no driver for
 no driver for :
 cannot connect: note is closed
 notes knows only `notes`, not `select`
-a constraint: a note may not fail
+refused by no_failing, of notes, code 23514: a note may not fail; transient: false
+cancelled
 not found
 no driver for 
+could not serialize access
+the connection was lost: the server closed the connection
+no connection of the pool came free in time
 2 bytes and 1 byte
+[null,1,1.5,"a",false,"2025-12-20T00:00:00Z"]
 1
 no driver for notes:mine
+note closed with 1 notes

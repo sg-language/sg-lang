@@ -1,0 +1,41 @@
+// The columns of a reader asked before its first `nextAsync` has sent the command.
+struct Empty : IConnection {
+    public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
+        return Ok(0)
+    }
+    public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
+        return Ok()
+    }
+    public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
+        return Ok(false)
+    }
+    public nint columns(read this) {
+        return 0
+    }
+    public read string name(read this, nint column) {
+        return ""
+    }
+    public read DbValue value(read this, nint column) {
+        panic("no row")
+    }
+    public async Result<void, DbError> closeAsync(this) {
+        return Ok()
+    }
+}
+
+struct EmptyDriver : IDriver {
+    public read string scheme(read this) {
+        return "empty"
+    }
+    public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
+        return Ok(new Empty {})
+    }
+}
+
+async Result<void, DbError> main() {
+    var drivers = List<IDriver*> { new EmptyDriver {} }
+    var db = try await Sql.openAsync(drivers, "empty:", CancellationToken.None)
+    var rows = db.reader($"select * from orders")
+    print(rows.columns())
+    return Ok()
+}

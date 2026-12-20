@@ -1,0 +1,11 @@
+// A struct given as a value of a command, which a parameter does not take yet.
+struct Order : IEncodable {
+    long id
+    string customer
+}
+
+void main() {
+    var order = Order { id = 7, customer = "ada" }
+    SqlText command = $"insert into orders values ({order})"
+    print(command)
+}

@@ -1,0 +1,675 @@
+// A driver of the tests (choice 3870) that keeps nothing itself: it sends each command over a socket
+// to a `WireServer`, which runs it on a connection of another driver, each connection in a task of its
+// own. So a command of it waits on the wire as one of a database on the network does, a token cancels
+// it there, and the rows of a query come over the wire one after another. Its address is `wire:` and
+// the address of the server: `wire:127.0.0.1:5432`.
+//
+// What goes over the wire is a frame: a byte for its kind, the length of what follows in four bytes,
+// least first, and that. The driver sends `X` (run a command that gives no rows) and `Q` (run one that
+// gives rows), each with the pieces of its text and its values, and `C` (cancel the command whose
+// answer is awaited). The server answers `K` (how many rows changed), `H` (the names of the columns),
+// then an `R` for each row and `D` after the last, or `E` (an error) in the place of any of them.
+
+public struct WireDriver : IDriver {
+    public WireDriver create() {
+        return WireDriver {}
+    }
+
+    public read string scheme(read this) {
+        return "wire"
+    }
+
+    public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
+        var server = address["wire:".length()..]
+        match await TcpStream.connectAsync(server, token) {
+            Ok(stream) => {
+                var wire = Wire { stream = stream, inbox = List<byte>(), at = 0 }
+                return Ok(new WireConnection { wire = wire, owed = Owed.Nothing, names = List<string>(), row = List<DbValue>(), live = false })
+            }
+            Error(Cancelled(_)) => return Error(DbError.Cancelled)
+            Error(e) => return Error(DbError.CannotConnect(DbFailure { message = $"{server}: {e}".toString() }))
+        }
+    }
+}
+
+// What of the answer of the command before is still to be read, before the next command is sent: a
+// command whose wait was cancelled, and the rows of a reader left before its last row.
+enum Owed : IEquatable {
+    Nothing
+    // The answer of `X`: a `K` or an `E`.
+    Changed
+    // The answer of `Q`: an `H` and its rows, or an `E`.
+    Header
+    // The rows of a query, up to a `D` or an `E`.
+    Rows
+}
+
+struct WireConnection : IConnection {
+    Wire wire
+    Owed owed
+    // The names of the columns of the query read now, and the values of the row `nextAsync` stopped
+    // at while `live` is true.
+    List<string> names
+    List<DbValue> row
+    bool live
+
+    public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
+        try await this.beginAsync(KindExecute, command, token)
+        var frame = try await this.answerAsync(token)
+        this.owed = Owed.Nothing
+        var reading = Reading { bytes = frame.payload, at = 0 }
+        match frame.kind {
+            KindChanged => return Ok(try reading.long())
+            KindFailed => return Error(try reading.error())
+            _ => return Error(lost("an answer that is not one of a command"))
+        }
+    }
+
+    public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
+        try await this.beginAsync(KindQuery, command, token)
+        var frame = try await this.answerAsync(token)
+        var reading = Reading { bytes = frame.payload, at = 0 }
+        match frame.kind {
+            KindHeader => {
+                this.owed = Owed.Rows
+                nint count = try reading.count()
+                for _ in 0..count {
+                    this.names.add(try reading.text())
+                }
+                return Ok()
+            }
+            KindFailed => {
+                this.owed = Owed.Nothing
+                return Error(try reading.error())
+            }
+            _ => return Error(lost("an answer that is not one of a query"))
+        }
+    }
+
+    public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
+        this.live = false
+        if this.owed != Owed.Rows {
+            return Ok(false)
+        }
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        // The rows are on their way: a token cancelled here leaves them owed, and the next command
+        // reads them first.
+        var frame = try await receiveAsync(ref this.wire, token)
+        var reading = Reading { bytes = frame.payload, at = 0 }
+        match frame.kind {
+            KindRow => {
+                this.row.clear()
+                for _ in 0..this.names.length() {
+                    this.row.add(try reading.value())
+                }
+                this.live = true
+                return Ok(true)
+            }
+            KindDone => {
+                this.owed = Owed.Nothing
+                return Ok(false)
+            }
+            KindFailed => {
+                this.owed = Owed.Nothing
+                return Error(try reading.error())
+            }
+            _ => return Error(lost("an answer that is not a row"))
+        }
+    }
+
+    public nint columns(read this) {
+        return this.names.length()
+    }
+
+    public read string name(read this, nint column) {
+        return this.names[column]
+    }
+
+    public read DbValue value(read this, nint column) {
+        if !this.live {
+            panic("no row to read a value of: nextAsync gives true while there is one")
+        }
+        return this.row[column]
+    }
+
+    // Tells the server that no command comes: it closes the connection it runs the commands on.
+    public async Result<void, DbError> closeAsync(this) {
+        match this.wire.stream.closeSending() {
+            Ok => return Ok()
+            Error(e) => return Error(lost($"{e}".toString()))
+        }
+    }
+
+    // Reads what is owed of the command before, then sends `command`.
+    async Result<void, DbError> beginAsync(ref this, byte kind, read SqlText command, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        this.live = false
+        this.names.clear()
+        while this.owed != Owed.Nothing {
+            var frame = try await receiveAsync(ref this.wire, token)
+            if this.owed == Owed.Changed {
+                this.owed = Owed.Nothing
+            } else if this.owed == Owed.Header {
+                this.owed = frame.kind == KindHeader ? Owed.Rows : Owed.Nothing
+            } else {
+                this.owed = frame.kind == KindRow ? Owed.Rows : Owed.Nothing
+            }
+        }
+        var out = Writing.frame(kind)
+        out.command(command)
+        try await sendAsync(this.wire, out.finish(), token)
+        this.owed = kind == KindExecute ? Owed.Changed : Owed.Header
+        return Ok()
+    }
+
+    // The answer of the command sent. A token cancelled while it is awaited asks the server to stop the
+    // command, and the answer, which comes all the same, is read before the next command.
+    async Result<Frame, DbError> answerAsync(ref this, read CancellationToken token) {
+        match await receiveAsync(ref this.wire, token) {
+            Ok(frame) => return Ok(frame)
+            Error(Cancelled) => {
+                var out = Writing.frame(KindCancel)
+                try await sendAsync(this.wire, out.finish(), CancellationToken.None)
+                return Error(DbError.Cancelled)
+            }
+            Error(e) => return Error(e)
+        }
+    }
+}
+
+// ---- the server
+
+// Takes connections of `WireDriver` and runs their commands on connections of another driver, one for
+// each, opened with `address`. Each command waits `wait` milliseconds before it runs, so that a test
+// cancels one while it waits on the wire.
+public struct WireServer {
+    TcpListener listener
+    IDriver* driver
+    string opens
+    int wait
+
+    public Result<WireServer, IoError> bind(IDriver* driver, read string address, int wait) {
+        var listener = try TcpListener.bind("127.0.0.1:0")
+        return Ok(WireServer { listener = listener, driver = driver, opens = address.clone(), wait = wait })
+    }
+
+    // The address a `WireDriver` connects to it by.
+    public string address(read this) {
+        return $"wire:127.0.0.1:{this.listener.port()}".toString()
+    }
+
+    // Serves each connection that comes until `stop` is cancelled, and then until each ends.
+    public async Result<void, DbError> serveAsync(this, CancellationToken stop) {
+        var served = List<Task<Result<void, DbError>>>()
+        while true {
+            match await this.listener.acceptAsync(stop) {
+                Ok(stream) => {
+                    var inner = try await this.driver.openAsync(this.opens, stop)
+                    var wire = Wire { stream = stream, inbox = List<byte>(), at = 0 }
+                    served.add(serve(wire, inner, this.wait, stop.clone()))
+                }
+                Error(Cancelled(_)) => break
+                Error(e) => return Error(DbError.Io(e))
+            }
+        }
+        while served.length() > 0 {
+            try await Task.whenAny(ref served)
+        }
+        return Ok()
+    }
+}
+
+// Runs the commands of one connection, until it closes or `stop` is cancelled.
+async Result<void, DbError> serve(Wire wire, IConnection* inner, int wait, CancellationToken stop) {
+    var mine = wire
+    var connection = inner
+    while true {
+        match await receiveAsync(ref mine, stop) {
+            Ok(frame) => try await answerAsync(ref mine, ref connection, frame, wait, stop)
+            // The end of the connection, one that broke, or `stop`: the client is gone.
+            Error(_) => break
+        }
+    }
+    return await connection.closeAsync()
+}
+
+// Runs the command of `frame` and sends its answer.
+async Result<void, DbError> answerAsync(ref Wire wire, ref IConnection connection, read Frame frame, int wait, read CancellationToken stop) {
+    // A cancel that came after its command had run: nothing to stop.
+    if frame.kind == KindCancel {
+        return Ok()
+    }
+    var reading = Reading { bytes = frame.payload.clone(), at = 0 }
+    var command = try reading.command()
+    if wait > 0 && try await cancelledWhileWaiting(ref wire, wait, stop) {
+        return await sendAsync(wire, failed(DbError.Cancelled), stop)
+    }
+    if frame.kind == KindExecute {
+        match await connection.executeAsync(command, stop) {
+            Ok(changed) => {
+                var out = Writing.frame(KindChanged)
+                out.long(changed)
+                return await sendAsync(wire, out.finish(), stop)
+            }
+            Error(e) => return await sendAsync(wire, failed(e), stop)
+        }
+    }
+    match await connection.queryAsync(command, stop) {
+        Ok => {}
+        Error(e) => return await sendAsync(wire, failed(e), stop)
+    }
+    var header = Writing.frame(KindHeader)
+    header.count(connection.columns())
+    for i in 0..connection.columns() {
+        header.text(connection.name(i))
+    }
+    // The rows go a few at a time, each a frame of its own.
+    var waiting = header.finish()
+    while true {
+        match await connection.nextAsync(stop) {
+            Ok(true) => {
+                var row = Writing.frame(KindRow)
+                for i in 0..connection.columns() {
+                    row.value(connection.value(i))
+                }
+                waiting.addAll(row.finish())
+                if waiting.length() >= 16384 {
+                    try await sendAsync(wire, waiting, stop)
+                    waiting.clear()
+                }
+            }
+            Ok(false) => {
+                waiting.addAll(Writing.frame(KindDone).finish())
+                break
+            }
+            Error(e) => {
+                waiting.addAll(failed(e))
+                break
+            }
+        }
+    }
+    return await sendAsync(wire, waiting, stop)
+}
+
+// The frame of an error.
+List<byte> failed(read DbError error) {
+    var out = Writing.frame(KindFailed)
+    out.error(error)
+    return out.finish()
+}
+
+// Waits `wait` milliseconds before a command runs, and gives whether a cancel came meanwhile: the
+// client sends nothing else while it awaits the answer.
+async Result<bool, DbError> cancelledWhileWaiting(ref Wire wire, int wait, read CancellationToken stop) {
+    var limit = CancellationSource.linked(stop)
+    limit.cancelAfter(wait)
+    match await fillAsync(ref wire, 1, limit.token()) {
+        Ok(true) => {
+            var frame = try await receiveAsync(ref wire, stop)
+            return Ok(frame.kind == KindCancel)
+        }
+        Ok(false) => return Error(lost("the client left while its command waited"))
+        Error(Cancelled(_)) when !stop.isCancelled() => return Ok(false)
+        Error(Cancelled(_)) => return Error(DbError.Cancelled)
+        Error(e) => return Error(lost($"{e}".toString()))
+    }
+}
+
+// ---- frames
+
+// The kinds of frame, each a letter.
+const byte KindExecute = 'X'
+const byte KindQuery = 'Q'
+const byte KindCancel = 'C'
+const byte KindChanged = 'K'
+const byte KindHeader = 'H'
+const byte KindRow = 'R'
+const byte KindDone = 'D'
+const byte KindFailed = 'E'
+
+struct Frame {
+    byte kind
+    List<byte> payload
+}
+
+// One end of the wire: the stream, and what came over it not read yet, which a token cancelled in the
+// middle of a frame leaves for the next read.
+struct Wire {
+    TcpStream stream
+    List<byte> inbox
+    // Where the next frame begins in `inbox`.
+    nint at
+}
+
+DbError lost(read string message) {
+    return DbError.Lost(DbFailure { message = message.clone() })
+}
+
+DbError fromIo(read IoError e) {
+    match e {
+        Cancelled(_) => return DbError.Cancelled
+        _ => return lost($"{e}".toString())
+    }
+}
+
+async Result<void, DbError> sendAsync(read Wire wire, read List<byte> bytes, read CancellationToken token) {
+    match await wire.stream.writeBytesAsync(bytes, token) {
+        Ok => return Ok()
+        Error(e) => return Error(fromIo(e))
+    }
+}
+
+// Reads until `inbox` holds `count` bytes from `at`: `false` when the other end closed first.
+async Result<bool, IoError> fillAsync(ref Wire wire, nint count, read CancellationToken token) {
+    var chunk = byte[16384](0)
+    while wire.inbox.length() - wire.at < count {
+        var n = try await wire.stream.readBytesAsync(ref chunk, token)
+        if n == 0 {
+            return Ok(false)
+        }
+        wire.inbox.addAll(chunk[0..n])
+    }
+    return Ok(true)
+}
+
+// The next frame, read whole.
+async Result<Frame, DbError> receiveAsync(ref Wire wire, read CancellationToken token) {
+    match await fillAsync(ref wire, 5, token) {
+        Ok(true) => {}
+        Ok(false) => return Error(lost("the other end closed the connection"))
+        Error(e) => return Error(fromIo(e))
+    }
+    var head = Reading { bytes = List<byte>(), at = 0 }
+    head.bytes.addAll(wire.inbox[wire.at + 1..wire.at + 5])
+    nint length = try head.count()
+    match await fillAsync(ref wire, 5 + length, token) {
+        Ok(true) => {}
+        Ok(false) => return Error(lost("the other end closed the connection inside a frame"))
+        Error(e) => return Error(fromIo(e))
+    }
+    var payload = List<byte>.withCapacity(length)
+    payload.addAll(wire.inbox[wire.at + 5..wire.at + 5 + length])
+    var frame = Frame { kind = wire.inbox[wire.at], payload = payload }
+    wire.at += 5 + length
+    // What was read is let go of once nothing is left after it, or once it is large.
+    if wire.at == wire.inbox.length() {
+        wire.inbox.clear()
+        wire.at = 0
+    } else if wire.at >= 65536 {
+        var rest = List<byte>.withCapacity(wire.inbox.length() - wire.at)
+        rest.addAll(wire.inbox[wire.at..])
+        wire.inbox = rest
+        wire.at = 0
+    }
+    return Ok(frame)
+}
+
+// A frame written: its kind, room for its length, and what is added after.
+struct Writing {
+    List<byte> bytes
+
+    Writing frame(byte kind) {
+        var bytes = List<byte>.withCapacity(64)
+        bytes.add(kind)
+        for _ in 0..4 {
+            bytes.add(0)
+        }
+        return Writing { bytes = bytes }
+    }
+
+    // The frame, its length written in.
+    List<byte> finish(this) {
+        var bytes = this.bytes
+        nint length = bytes.length() - 5
+        for i in 0..4 {
+            bytes[1 + i] = (byte)(length >> (8 * i) & 0xFF)
+        }
+        return bytes
+    }
+
+    void byte(ref this, byte value) {
+        this.bytes.add(value)
+    }
+
+    void long(ref this, long value) {
+        for i in 0..8 {
+            this.bytes.add((byte)(value >> (8 * i) & 0xFF))
+        }
+    }
+
+    void count(ref this, nint value) {
+        for i in 0..4 {
+            this.bytes.add((byte)(value >> (8 * i) & 0xFF))
+        }
+    }
+
+    void text(ref this, read string value) {
+        this.count(value.length())
+        this.bytes.addAll(value.asBytes())
+    }
+
+    void maybe(ref this, read string? value) {
+        match value {
+            null => this.byte(0)
+            var given => {
+                this.byte(1)
+                this.text(given)
+            }
+        }
+    }
+
+    void value(ref this, read DbValue value) {
+        match value {
+            Null => this.byte(0)
+            Integer(number) => {
+                this.byte(1)
+                this.long(number)
+            }
+            Real(number) => {
+                this.byte(2)
+                this.long(number.toBits().wrappingToLong())
+            }
+            Text(text) => {
+                this.byte(3)
+                this.text(text)
+            }
+            Bytes(data) => {
+                this.byte(4)
+                this.count(data.length())
+                this.bytes.addAll(data)
+            }
+            Bool(yes) => {
+                this.byte(5)
+                this.byte(yes ? 1 : 0)
+            }
+            Time(moment) => {
+                this.byte(6)
+                this.text($"{moment}".toString())
+            }
+            // A kind of value a later version adds: its text.
+            _ => {
+                this.byte(3)
+                this.text($"{value}".toString())
+            }
+        }
+    }
+
+    // The pieces of the text of a command, and its values.
+    void command(ref this, read SqlText command) {
+        var values = read command.values()
+        this.count(values.length())
+        for piece in read command.pieces() {
+            this.text(piece)
+        }
+        for value in read values {
+            this.value(value)
+        }
+    }
+
+    void failure(ref this, read DbFailure failure) {
+        this.text(failure.message)
+        this.text(failure.code)
+        this.maybe(failure.rule)
+        this.maybe(failure.table)
+        this.maybe(failure.column)
+        this.byte(failure.transient ? 1 : 0)
+    }
+
+    void error(ref this, read DbError error) {
+        match error {
+            CannotConnect(failure) => {
+                this.byte(1)
+                this.failure(failure)
+            }
+            Statement(failure) => {
+                this.byte(2)
+                this.failure(failure)
+            }
+            Constraint(failure) => {
+                this.byte(3)
+                this.failure(failure)
+            }
+            Conflict(failure) => {
+                this.byte(4)
+                this.failure(failure)
+            }
+            Cancelled => this.byte(5)
+            Lost(failure) => {
+                this.byte(6)
+                this.failure(failure)
+            }
+            // An error the client has no variant for over the wire: its text.
+            _ => {
+                this.byte(2)
+                this.failure(DbFailure { message = $"{error}".toString() })
+            }
+        }
+    }
+}
+
+// A frame read, from its first byte after its length.
+struct Reading {
+    List<byte> bytes
+    nint at
+
+    Result<void, DbError> need(read this, nint count) {
+        if this.bytes.length() - this.at < count {
+            return Error(lost("a frame shorter than what it holds"))
+        }
+        return Ok()
+    }
+
+    Result<byte, DbError> byte(ref this) {
+        try this.need(1)
+        this.at += 1
+        return Ok(this.bytes[this.at - 1])
+    }
+
+    Result<long, DbError> long(ref this) {
+        try this.need(8)
+        long value = 0
+        for i in 0..8 {
+            value = value | (long)this.bytes[this.at + i] << (8 * i)
+        }
+        this.at += 8
+        return Ok(value)
+    }
+
+    Result<nint, DbError> count(ref this) {
+        try this.need(4)
+        nint value = 0
+        for i in 0..4 {
+            value = value | (nint)this.bytes[this.at + i] << (8 * i)
+        }
+        this.at += 4
+        return Ok(value)
+    }
+
+    Result<string, DbError> text(ref this) {
+        nint length = try this.count()
+        try this.need(length)
+        match string.fromUtf8(this.bytes[this.at..this.at + length]) {
+            Ok(text) => {
+                this.at += length
+                return Ok(text.clone())
+            }
+            Error(_) => return Error(lost("a text that is not UTF-8"))
+        }
+    }
+
+    Result<string?, DbError> maybe(ref this) {
+        if try this.byte() == 0 {
+            return Ok(null)
+        }
+        return Ok(try this.text())
+    }
+
+    Result<DbValue, DbError> value(ref this) {
+        var kind = try this.byte()
+        match kind {
+            0 => return Ok(DbValue.Null)
+            1 => return Ok(DbValue.Integer(try this.long()))
+            2 => return Ok(DbValue.Real(double.fromBits((try this.long()).wrappingToUlong())))
+            3 => return Ok(DbValue.Text(try this.text()))
+            4 => {
+                nint length = try this.count()
+                try this.need(length)
+                var data = List<byte>.withCapacity(length)
+                data.addAll(this.bytes[this.at..this.at + length])
+                this.at += length
+                return Ok(DbValue.Bytes(data))
+            }
+            5 => return Ok(DbValue.Bool(try this.byte() != 0))
+            6 => {
+                match DateTime.parse(try this.text()) {
+                    Ok(moment) => return Ok(DbValue.Time(moment))
+                    Error(_) => return Error(lost("a moment that is not one"))
+                }
+            }
+            _ => return Error(lost($"a value of a kind the wire has not: {kind}".toString()))
+        }
+    }
+
+    // A command as `Writing.command` wrote it, made again: its pieces joined with its values, each a
+    // parameter as it was.
+    Result<SqlText, DbError> command(ref this) {
+        nint count = try this.count()
+        var pieces = List<string>()
+        for _ in 0..count + 1 {
+            pieces.add(try this.text())
+        }
+        SqlText command = SqlText.trusted(pieces[0])
+        for i in 0..count {
+            var value = try this.value()
+            command = $"{command}{value}{SqlText.trusted(pieces[i + 1])}"
+        }
+        return Ok(command)
+    }
+
+    Result<DbFailure, DbError> failure(ref this) {
+        var message = try this.text()
+        var code = try this.text()
+        var rule = try this.maybe()
+        var table = try this.maybe()
+        var column = try this.maybe()
+        var transient = try this.byte() != 0
+        return Ok(DbFailure { message = message, code = code, rule = rule, table = table, column = column, transient = transient })
+    }
+
+    Result<DbError, DbError> error(ref this) {
+        var kind = try this.byte()
+        match kind {
+            1 => return Ok(DbError.CannotConnect(try this.failure()))
+            2 => return Ok(DbError.Statement(try this.failure()))
+            3 => return Ok(DbError.Constraint(try this.failure()))
+            4 => return Ok(DbError.Conflict(try this.failure()))
+            5 => return Ok(DbError.Cancelled)
+            6 => return Ok(DbError.Lost(try this.failure()))
+            _ => return Error(lost($"an error of a kind the wire has not: {kind}".toString()))
+        }
+    }
+}

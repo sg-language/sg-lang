@@ -41,7 +41,9 @@ without one has not been looked at since 27 November 2026.
   where it can show one task holds everything; a `value` that lends SQLite's own bytes for the time of a
   row, which needs a text looked at where C keeps it. **Why:** partly how the contract is made (a call
   through a table for each value, a value that owns its text), partly a check (UTF-8), partly the lock that
-  keeps two tasks safe.
+  keeps two tasks safe. Since 20 December 2026 the contract is async, its rows read on the connection that one
+  task uses at a time, and the driver opens it without the lock (choices 3862 to 3870); it is measured again
+  before the preview.
 
 - **Two calls through a contract over memory** (the same measurement): a reader of the program over 100 MB
   in memory copied into a writer of the program that adds the bytes up, 64 bytes at a time, takes 23.8 ms in

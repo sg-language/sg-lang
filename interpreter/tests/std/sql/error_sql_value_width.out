@@ -1,0 +1,5 @@
+error: `SqlText` is given no width and no letter: its `value` takes no `Place`
+  what follows a value in a `$"..."` is given to the type in its `Place`, and `SqlText` writes each value as it is
+  --> sql/error_sql_value_width.sg:4:60
+ 4 |     SqlText command = $"select * from orders where id = {id,8}"
+   |                                                            ^^

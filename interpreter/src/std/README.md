@@ -26,7 +26,7 @@ of `std`; all are modules inside `std` since choices 2964 and 2972 to 2976
 | [`http/`](http/README.md) | The server's side of HTTP/1.1 | `HttpConnection`, `HttpRequest`, `HttpOptions` | [HTTP](https://sg-lang.org/library/http) |
 | [`encoding/`](encoding/README.md) | Hex, Base64 and percent-encoding, read back strictly; the model every format implements | `Hex`, `Base64`, `Percent`, `EncodingError`, `IEncoder`, `IDecoder`, `DecodeError`, `ValueKind`, `TypeNames`, `NameCase`, `SpecialValue`, `SpecialKind` | [Hex, Base64 and percent](https://sg-lang.org/library/encoding) |
 | [`commandline/`](commandline/README.md) | The command line, declared and read the GNU way | `CommandLine`, `CommandLineArguments`, `CommandLineError` | [The command line](https://sg-lang.org/library/commandline) |
-| [`sql/`](sql/README.md) | The contracts of a database: the interfaces a driver implements, and `Sql.open` by an address | `Sql`, `DbValue`, `DbError`, `IDriver`, `IConnection`, `IRows` | [Databases](https://sg-lang.org/library/sql) |
+| [`sql/`](sql/README.md) | A database: a command whose values are parameters, a connection and its reader, async, over the two interfaces a driver implements, chosen by an address | `Sql`, `SqlText`, `DbConnection`, `DbReader`, `DbValue`, `DbFailure`, `DbError`, `IDriver`, `IConnection` | [Databases](https://sg-lang.org/library/sql) |
 | [`internal/`](internal/README.md) | Kept for the other modules of `std`: the reader of DER, and the reader and writer of PEM, that `std.crypto` reads and writes keys with and `std.tls` reads certificates with | `DerReader`, `Pem`, which no program names | None: a program reads a key with `PrivateKey.fromPem` and a certificate with `Certificate.fromPem` |
 
 The folder `internal` follows the rule of every folder of that name (choice 1561): its types are seen from the
@@ -50,7 +50,7 @@ and the modules inside it. So a program with a `Json` of its own keeps it, and r
 that say the types need no line.
 
 What a module gives is its public types, and nothing but types: a function at the top of a module would have
-no name a program could write, so the way into `std.sql` is `Sql.open`.
+no name a program could write, so the way into `std.sql` is `Sql.openAsync`.
 
 A project that still takes one as a package (`require json sg-lang.org/json 0.1.0`, or `sg add
 sg-lang.org/json`) is told to take the line away (choice 2967).

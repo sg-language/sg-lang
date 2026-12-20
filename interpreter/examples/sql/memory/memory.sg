@@ -1,7 +1,8 @@
 // A driver that keeps its tables in memory and knows four statements: `create table`, `insert into`,
 // `select` and `delete`, the last two with `where column = value`. It stands where a database is not
 // wanted: in a test, or in a program run once. A table keeps the values it is given as they are, whatever
-// type its column was declared with; `not null` after a column is the one rule it holds a value to.
+// type its column was declared with; `not null` after a column is the one rule it holds a value to. Its
+// calls never wait: each runs at once, and a cancelled token is an error at the next.
 
 public struct MemoryDriver : IDriver {
     public MemoryDriver create() {
@@ -13,11 +14,14 @@ public struct MemoryDriver : IDriver {
     }
 
     // `memory:` and nothing after it: every connection has tables of its own.
-    public Result<IConnection*, DbError> open(read this, read string address) {
-        if address != "memory:" {
-            return Error(DbError.CannotConnect($"{address}: a database in memory has no name".toString()))
+    public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
         }
-        return Ok(new MemoryConnection { tables = List<Table>() })
+        if address != "memory:" {
+            return Error(DbError.CannotConnect(DbFailure { message = $"{address}: a database in memory has no name".toString(), code = "08001" }))
+        }
+        return Ok(new MemoryConnection { tables = List<Table>(), names = List<string>(), rows = List<List<DbValue>>(), at = -1 })
     }
 }
 
@@ -37,18 +41,26 @@ struct Table {
                 return Ok(i)
             }
         }
-        return Error(DbError.Statement($"no such column: {name}".toString()))
+        return Error(failed("42703", $"no such column: {name}".toString()))
     }
 }
 
 struct MemoryConnection : IConnection {
     List<Table> tables
+    // The query read now: the names of its columns, its rows, and the one `nextAsync` stopped at.
+    List<string> names
+    List<List<DbValue>> rows
+    nint at
 
-    public Result<long, DbError> execute(ref this, read string text, read DbValue[] args = {}) {
-        match try parse(text, args) {
+    public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        this.leaveRows()
+        match try parse(command) {
             Create(name, columns) => {
                 if this.find(name) is not null {
-                    return Error(DbError.Statement($"table {name} already exists".toString()))
+                    return Error(failed("42P07", $"table {name} already exists".toString()))
                 }
                 this.tables.add(Table { name = name, columns = columns, rows = List<List<DbValue>>() })
                 return Ok(0)
@@ -57,12 +69,16 @@ struct MemoryConnection : IConnection {
                 var table = try this.table(name)
                 var columns = read this.tables[table].columns
                 if values.length() != columns.length() {
-                    return Error(DbError.Statement(
-                        $"table {name} has {columns.length()} columns but {values.length()} values were supplied".toString()))
+                    return Error(wrong($"table {name} has {columns.length()} columns but {values.length()} values were supplied".toString()))
                 }
                 for i in 0..values.length() {
                     if columns[i].required && values[i] is Null {
-                        return Error(DbError.Constraint($"NOT NULL constraint failed: {name}.{columns[i].name}".toString()))
+                        return Error(DbError.Constraint(DbFailure {
+                            message = $"NOT NULL constraint failed: {name}.{columns[i].name}".toString(),
+                            code = "23502",
+                            table = name.clone(),
+                            column = columns[i].name.clone()
+                        }))
                     }
                 }
                 this.tables[table].rows.add(values)
@@ -86,13 +102,17 @@ struct MemoryConnection : IConnection {
                 this.tables[table].rows = kept
                 return Ok(chosen.length())
             }
-            Select(_, _, _) => return Error(DbError.Statement("a select gives rows: run it with query"))
+            Select(_, _, _) => return Error(failed("42809", "a select gives rows: run it with a reader"))
         }
     }
 
     // The rows are copied when the query runs: what the table becomes after it does not reach them.
-    public Result<IRows*, DbError> query(ref this, read string text, read DbValue[] args = {}) {
-        match try parse(text, args) {
+    public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        this.leaveRows()
+        match try parse(command) {
             Select(name, wanted, filter) => {
                 var at = try this.table(name)
                 var table = read this.tables[at]
@@ -116,10 +136,51 @@ struct MemoryConnection : IConnection {
                     }
                     rows.add(row)
                 }
-                return Ok(new MemoryRows { names = names, rows = rows, at = -1 })
+                this.names = names
+                this.rows = rows
+                return Ok()
             }
-            _ => return Error(DbError.Statement("only a select gives rows: run this with execute"))
+            _ => return Error(failed("42809", "only a select gives rows: run this with executeAsync"))
         }
+    }
+
+    public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        if this.at + 1 >= this.rows.length() {
+            this.at = this.rows.length()
+            return Ok(false)
+        }
+        this.at += 1
+        return Ok(true)
+    }
+
+    public nint columns(read this) {
+        return this.names.length()
+    }
+
+    public read string name(read this, nint column) {
+        return this.names[column]
+    }
+
+    public read DbValue value(read this, nint column) {
+        if this.at < 0 || this.at >= this.rows.length() {
+            panic("no row to read a value of: nextAsync gives true while there is one")
+        }
+        return this.rows[this.at][column]
+    }
+
+    // The tables end with the connection.
+    public async Result<void, DbError> closeAsync(this) {
+        return Ok()
+    }
+
+    // Lets go of the rows of the query before, read to their end or not.
+    void leaveRows(ref this) {
+        this.names.clear()
+        this.rows.clear()
+        this.at = -1
     }
 
     nint? find(read this, read string name) {
@@ -132,7 +193,7 @@ struct MemoryConnection : IConnection {
     }
 
     Result<nint, DbError> table(read this, read string name) {
-        return Ok(this.find(name) ?? return Error(DbError.Statement($"no such table: {name}".toString())))
+        return Ok(this.find(name) ?? return Error(failed("42P01", $"no such table: {name}".toString())))
     }
 }
 
@@ -180,37 +241,15 @@ bool equal(read DbValue a, read DbValue b) {
             Bytes(y) => return x == y
             _ => return false
         }
+        Bool(x) => match b {
+            Bool(y) => return x == y
+            _ => return false
+        }
+        Time(x) => match b {
+            Time(y) => return x == y
+            _ => return false
+        }
         // A kind of value a later version adds, which this driver does not know.
         _ => return false
-    }
-}
-
-struct MemoryRows : IRows {
-    List<string> names
-    List<List<DbValue>> rows
-    nint at
-
-    public Result<bool, DbError> next(ref this) {
-        if this.at + 1 >= this.rows.length() {
-            this.at = this.rows.length()
-            return Ok(false)
-        }
-        this.at += 1
-        return Ok(true)
-    }
-
-    public nint columns(read this) {
-        return this.names.length()
-    }
-
-    public read string name(read this, nint column) {
-        return this.names[column]
-    }
-
-    public read DbValue value(read this, nint column) {
-        if this.at < 0 || this.at >= this.rows.length() {
-            panic("no row to read a value of: next() gives true while there is one")
-        }
-        return this.rows[this.at][column]
     }
 }

@@ -1,5 +1,6 @@
-// The four statements the driver knows, read from their text. A `?` takes the next value given with the
-// statement, in order.
+// The four statements the driver knows, read from the pieces of their text: a value of the command
+// stands between each two pieces, as a token of its own, so that nothing written in the text is taken
+// for a value.
 
 struct Filter {
     string column
@@ -20,6 +21,8 @@ union Token : IFormattable {
     Integer(long value)
     Real(double value)
     Symbol(char sign)
+    // A value of the command, by its place among them, counted from 0.
+    Value(nint place)
 
     void format(read this, ref Formatter f) {
         match this {
@@ -28,12 +31,20 @@ union Token : IFormattable {
             Integer(value) => f.write(value)
             Real(value) => f.write(value)
             Symbol(sign) => f.write(sign)
+            Value(place) => f.write($"${place + 1}")
         }
     }
 }
 
+// A statement that cannot run: its text, or what it met. `code` is the SQLSTATE PostgreSQL gives for
+// the same mistake.
+DbError failed(read string code, string message) {
+    return DbError.Statement(DbFailure { message = message, code = code.clone() })
+}
+
+// A text the driver cannot read: SQLSTATE's syntax error.
 DbError wrong(string message) {
-    return DbError.Statement(message)
+    return failed("42601", message)
 }
 
 bool isLetter(byte b) {
@@ -44,10 +55,23 @@ bool isDigit(byte b) {
     return b >= '0' && b <= '9'
 }
 
-// The text as tokens. A word is kept in lower case, since SQL does not tell `SELECT` from `select`; a
-// text stands between single quotes, a quote inside it written twice.
-Result<List<Token>, DbError> scan(read string text) {
+// The command as tokens: those of each piece of its text, and a value between each two.
+Result<List<Token>, DbError> scanCommand(read SqlText command) {
     var tokens = List<Token>()
+    var pieces = read command.pieces()
+    for at in 0..pieces.length() {
+        if at > 0 {
+            tokens.add(Token.Value(at - 1))
+        }
+        try scan(pieces[at], ref tokens)
+    }
+    return Ok(tokens)
+}
+
+// The tokens of a piece of text. A word is kept in lower case, since SQL does not tell `SELECT` from
+// `select`; a text stands between single quotes, a quote inside it written twice, and ends in the piece
+// it begins in.
+Result<void, DbError> scan(read string text, ref List<Token> tokens) {
     var bytes = text.asBytes()
     nint at = 0
     while at < bytes.length() {
@@ -77,7 +101,7 @@ Result<List<Token>, DbError> scan(read string text) {
             if whole {
                 match long.parse(text[start..at]) {
                     Ok(value) => tokens.add(Token.Integer(value))
-                    Error(_) => return Error(wrong($"a number too large: {text[start..at]}".toString()))
+                    Error(_) => return Error(failed("22003", $"a number too large: {text[start..at]}".toString()))
                 }
             } else {
                 match double.parse(text[start..at]) {
@@ -115,21 +139,19 @@ Result<List<Token>, DbError> scan(read string text) {
             tokens.add(Token.Text(inside))
             continue
         }
-        if b == '(' || b == ')' || b == ',' || b == '=' || b == '*' || b == '?' {
+        if b == '(' || b == ')' || b == ',' || b == '=' || b == '*' {
             tokens.add(Token.Symbol((char)b))
             at += 1
             continue
         }
         return Error(wrong($"a character no statement of this driver has, at byte {at}".toString()))
     }
-    return Ok(tokens)
+    return Ok()
 }
 
 struct Parser {
     List<Token> tokens
     nint at
-    // How many of the values given with the statement its `?` have taken.
-    nint used
 
     bool word(ref this, read string word) {
         if this.at < this.tokens.length() {
@@ -159,9 +181,9 @@ struct Parser {
 
     DbError expected(read this, read string what) {
         if this.at < this.tokens.length() {
-            return DbError.Statement($"expected {what}, found {this.tokens[this.at]}".toString())
+            return wrong($"expected {what}, found {this.tokens[this.at]}".toString())
         }
-        return DbError.Statement($"expected {what}, found the end of the statement".toString())
+        return wrong($"expected {what}, found the end of the statement".toString())
     }
 
     Result<void, DbError> needWord(ref this, read string word) {
@@ -192,15 +214,8 @@ struct Parser {
         return Error(this.expected(what))
     }
 
-    // A value written in the statement, or the one a `?` takes.
-    Result<DbValue, DbError> value(ref this, read DbValue[] args) {
-        if this.symbol('?') {
-            if this.used >= args.length() {
-                return Error(wrong($"the statement has more ? than the {args.length()} values given with it".toString()))
-            }
-            this.used += 1
-            return Ok(args[this.used - 1].clone())
-        }
+    // A value written in the statement, or one of the command.
+    Result<DbValue, DbError> value(ref this, read List<DbValue> values) {
         if this.word("null") {
             return Ok(DbValue.Null)
         }
@@ -218,6 +233,10 @@ struct Parser {
                     this.at += 1
                     return Ok(DbValue.Real(value))
                 }
+                Value(place) => {
+                    this.at += 1
+                    return Ok(values[place].clone())
+                }
                 _ => {}
             }
         }
@@ -225,31 +244,28 @@ struct Parser {
     }
 
     // `where column = value`, when it is written.
-    Result<Filter?, DbError> filter(ref this, read DbValue[] args) {
+    Result<Filter?, DbError> filter(ref this, read List<DbValue> values) {
         if !this.word("where") {
             return Ok(null)
         }
         var column = try this.name("the name of a column")
         try this.needSymbol('=', "=")
-        var value = try this.value(args)
+        var value = try this.value(values)
         return Ok(Filter { column = column, value = value })
     }
 }
 
-// The statement in `text`, with `args` in the places of its `?`.
-Result<Statement, DbError> parse(read string text, read DbValue[] args) {
-    var p = Parser { tokens = try scan(text), at = 0, used = 0 }
-    var statement = try parseOne(ref p, args)
+// The statement of `command`, with its values in their places.
+Result<Statement, DbError> parse(read SqlText command) {
+    var p = Parser { tokens = try scanCommand(command), at = 0 }
+    var statement = try parseOne(ref p, command.values())
     if p.at < p.tokens.length() {
         return Error(p.expected("the end of the statement"))
-    }
-    if p.used != args.length() {
-        return Error(wrong($"the statement has {p.used} ? but {args.length()} values were given with it".toString()))
     }
     return Ok(statement)
 }
 
-Result<Statement, DbError> parseOne(ref Parser p, read DbValue[] args) {
+Result<Statement, DbError> parseOne(ref Parser p, read List<DbValue> values) {
     if p.word("create") {
         try p.needWord("table")
         var table = try p.name("the name of a table")
@@ -259,7 +275,7 @@ Result<Statement, DbError> parseOne(ref Parser p, read DbValue[] args) {
             var column = Column { name = try p.name("the name of a column"), required = false }
             for i in 0..columns.length() {
                 if columns[i].name == column.name {
-                    return Error(wrong($"duplicate column name: {column.name}".toString()))
+                    return Error(failed("42701", $"duplicate column name: {column.name}".toString()))
                 }
             }
             // What follows the name is the type, which the driver does not hold a value to, and `not null`.
@@ -283,11 +299,11 @@ Result<Statement, DbError> parseOne(ref Parser p, read DbValue[] args) {
         var table = try p.name("the name of a table")
         try p.needWord("values")
         try p.needSymbol('(', "(")
-        var values = List<DbValue>()
+        var row = List<DbValue>()
         while true {
-            values.add(try p.value(args))
+            row.add(try p.value(values))
             if p.symbol(')') {
-                return Ok(Statement.Insert(table, values))
+                return Ok(Statement.Insert(table, row))
             }
             try p.needSymbol(',', "`,` or `)`")
         }
@@ -304,12 +320,12 @@ Result<Statement, DbError> parseOne(ref Parser p, read DbValue[] args) {
         }
         try p.needWord("from")
         var table = try p.name("the name of a table")
-        return Ok(Statement.Select(table, columns, try p.filter(args)))
+        return Ok(Statement.Select(table, columns, try p.filter(values)))
     }
     if p.word("delete") {
         try p.needWord("from")
         var table = try p.name("the name of a table")
-        return Ok(Statement.Delete(table, try p.filter(args)))
+        return Ok(Statement.Delete(table, try p.filter(values)))
     }
     return Error(p.expected("create, insert, select or delete"))
 }

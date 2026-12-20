@@ -1,0 +1,9 @@
+error: `db` cannot be changed here: `rows` borrows from it and is used again later
+  --> sql/error_sql_command_beside_reader.sg:5:23
+ 5 |         _ = try await db.executeAsync($"delete from orders where id = {rows.value(0)}", token)
+   |                       ^^
+  `rows` borrowed it here:
+  --> sql/error_sql_command_beside_reader.sg:3:16
+ 3 |     var rows = db.reader($"select id from orders")
+   |                ^^
+  hint: finish with `rows` before this line: a borrow ends at its last use

@@ -1,0 +1,14 @@
+ok    an assert in an arm holds
+FAIL  an assert in an arm fails with both values
+panic: assert failed: failure.table is not null && failure.table == expected
+  failed: failure.table == expected
+  left:  "orders"
+  right: "lines"
+  --> tests_assert_in_async_arm.sg:25:13
+ 25 |             assert(failure.table is not null && failure.table == expected)
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `check` started here:
+  --> tests_assert_in_async_arm.sg:37:9
+ 37 |     try check("orders", "lines").wait()
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^
+1 of 2 test(s) failed

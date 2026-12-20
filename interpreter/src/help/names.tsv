@@ -142,7 +142,10 @@ DateError	library type	Types of the library	a type of the library, in Time		http
 DateTime	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#datetime
 DateTimeOffset	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#datetimeoffset
 DayOfWeek	library type	Types of the library	a type of the library, in Time		https://sg-lang.org/library/time#datetime
+DbConnection	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#dbconnection
 DbError	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#dberror
+DbFailure	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#dbfailure
+DbReader	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#dbreader
 DbValue	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#dbvalue
 DecodeError	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#decodeerror
 Decompression	library type	Types of the library	a type of the library, in Compression		https://sg-lang.org/library/compression#a-piece-at-a-time
@@ -204,11 +207,11 @@ IAnswerFilter	library type	Types of the library	a type of the library, in HTTP		
 IAnswerSink	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ianswersink
 IAsyncReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IAsyncWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
-IConnection	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#iconnection
+IConnection	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#idriver-and-iconnection-and-writing-a-driver
 IConnectionMiddleware	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iconnectionmiddleware
 IConnector	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#handlers-and-connectors
 IDecoder	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#idecoder
-IDriver	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#idriver-and-writing-a-driver
+IDriver	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#idriver-and-iconnection-and-writing-a-driver
 IEncoder	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#iencoder
 IHttpApplication	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ihttpapplication
 IHttpBodyStream	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httprequestmessage
@@ -218,7 +221,6 @@ Instant	library type	Types of the library	a type of the library, in Time		https:
 IoError	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#ioerror
 IpNetwork	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#ipnetwork
 IReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
-IRows	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#irows
 ISeekableReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IStream	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 Items	library type	Types of the library	a type of the library, in Collections		https://sg-lang.org/library/collections#items
@@ -287,7 +289,8 @@ Signature	library type	Types of the library	a type of the library, in Signatures
 SocketAddress	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#socketaddress
 SpecialKind	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#specialvalue-and-specialkind
 SpecialValue	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#specialvalue-and-specialkind
-Sql	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#a-program
+Sql	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#sql
+SqlText	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#sqltext
 StreamReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#streamreader
 StreamWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#streamwriter
 Task	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#taskr
@@ -331,7 +334,7 @@ Certificates	module	Modules of the library	Certificate, Roots and CertificateErr
 Collections	module	Modules of the library	arrays, slices, List, HashMap, HashSet and Items, with all their methods		https://sg-lang.org/library/collections
 Compression	module	Modules of the library	Deflate, Zlib and Gzip, both ways, at once, as a stream, async, or a piece at a time; zlib's bytes at every level, and a limit on what is opened		https://sg-lang.org/library/compression
 CRC-32 and Adler-32	module	Modules of the library	Crc32, the checksum of gzip, PNG and ZIP, and Adler32, the checksum of zlib, at once or piece by piece		https://sg-lang.org/library/checksum
-Databases	module	Modules of the library	Sql, DbValue, DbError and the three interfaces of a database, IDriver, IConnection and IRows; code written against them runs on every driver, chosen by an address		https://sg-lang.org/library/sql
+Databases	module	Modules of the library	SqlText, DbConnection, DbReader, DbValue, DbFailure and DbError, over the two contracts a driver writes, IDriver and IConnection; a command never holds a value in its text, every call waits without holding a thread, and code written against them runs on every driver, chosen by an address		https://sg-lang.org/library/sql
 Encryption	module	Modules of the library	ChaCha20Poly1305, Aes128Gcm, Aes256Gcm and CryptoError, a message sealed under a key both sides hold and opened only when nothing of it was changed		https://sg-lang.org/library/crypto
 Files and folders	module	Modules of the library	File, StreamReader and StreamWriter, the standard streams, the contracts of a stream (IReader, IAsyncReader, IStream and the others), Directory and watching a folder, Path, FileInfo and IoError		https://sg-lang.org/library/files
 Hex, Base64 and percent	module	Modules of the library	Hex, Base64 and the percent-encoding of URLs, bytes written as text and read back, strictly; and the model every format implements		https://sg-lang.org/library/encoding

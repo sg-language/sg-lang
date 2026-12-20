@@ -1,0 +1,6 @@
+// A width given to a value of a command: a parameter is not text, and is not padded.
+void main() {
+    long id = 7
+    SqlText command = $"select * from orders where id = {id,8}"
+    print(command)
+}

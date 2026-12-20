@@ -1,0 +1,198 @@
+// The text of a command, kept apart from its values (choices 3110, 3111 and 3866).
+
+// A command: its text in pieces, and a value between each two, never a part of the text. It is made
+// from a `$"..."` written where a `SqlText` is asked for, each value taken by its kind in the model
+// of the fields (`where T : IEncodable`); a `SqlText` written into another's `$"..."` joins it, its
+// values with it. `SqlText.trusted(text)` takes a text made while the program runs, with no values.
+// A driver reads `pieces()`, one more than `values()`, and writes a place of its own between each
+// two: `?1` for SQLite, `$1` for PostgreSQL.
+public struct SqlText : IFromTemplate, IFormattable, IClonable {
+    List<string> texts
+    List<DbValue> parameters
+
+    // A command whose text was made while the program ran: a name of a table chosen from a list. It
+    // holds no value, so what it holds is SQL, and is written where it is used for a review to find.
+    public SqlText trusted(read string text) {
+        return SqlText { texts = List<string> { text.clone() }, parameters = List<DbValue>() }
+    }
+
+    // The pieces of the text, one more than the values: a value stands between each two.
+    public read List<string> pieces(read this) from this {
+        return this.texts
+    }
+
+    // The values, in the order they stand in the text.
+    public read List<DbValue> values(read this) from this {
+        return this.parameters
+    }
+
+    // The text with each place written `$1`, `$2`: what a log of the command writes, never its values.
+    public void format(read this, ref Formatter f) {
+        f.write(this.texts[0])
+        for at in 1..this.texts.length() {
+            f.write('$')
+            f.write(at)
+            f.write(this.texts[at])
+        }
+    }
+
+    // ---- made from a template (choices 3392 and 3866)
+
+    SqlText begin(TemplateText template) {
+        return SqlText { texts = List<string> { "" }, parameters = List<DbValue>() }
+    }
+
+    void text(ref this, read string piece) {
+        this.texts[this.texts.length() - 1].write(piece)
+    }
+
+    void value<T>(ref this, read T value) where T : IEncodable {
+        var taken = SqlParameter { taken = DbValue.Null, refused = null }
+        value.encode(ref taken)
+        var refused = taken.refused
+        if refused is not null {
+            panic($"a value of a `SqlText` is {refused}, which a parameter of a command does not take")
+        }
+        this.parameters.add(taken.taken)
+        this.texts.add("")
+    }
+
+    void join(ref this, read SqlText other) {
+        this.texts[this.texts.length() - 1].write(other.texts[0])
+        for at in 1..other.texts.length() {
+            this.parameters.add(other.parameters[at - 1].clone())
+            this.texts.add(other.texts[at].clone())
+        }
+    }
+}
+
+// The value of a parameter, as the `encode` of a value tells it: a whole number, a fraction, a
+// `bool`, a text, a `char`, bytes, a `T?` that holds nothing, a variant of an enum by its name, a
+// `DbValue`, a `DateTime`, and another kind of its own by its text. A struct, a list, a map and a
+// union are refused for now, and are opened without breaking: a struct as JSON, a list for
+// `= any(...)`.
+struct SqlParameter : IEncoder {
+    DbValue taken
+    string? refused
+
+    // A type with a text of its own, a `Duration`, goes as its text: a database reads it as it reads
+    // a text a person wrote, `interval '90 seconds'`.
+    public bool readable(read this) {
+        return true
+    }
+
+    public bool stopped(read this) {
+        return this.refused is not null
+    }
+
+    void refuse(ref this, read string what) {
+        if this.refused is null {
+            this.refused = what.clone()
+        }
+    }
+
+    public void writeNull(ref this) {
+        this.taken = DbValue.Null
+    }
+
+    public void writeNotNull(ref this) {}
+
+    public void writeBool(ref this, bool value) {
+        this.taken = DbValue.Bool(value)
+    }
+
+    public void writeSbyte(ref this, sbyte value) {
+        this.taken = DbValue.Integer(value)
+    }
+
+    public void writeByte(ref this, byte value) {
+        this.taken = DbValue.Integer(value)
+    }
+
+    public void writeShort(ref this, short value) {
+        this.taken = DbValue.Integer(value)
+    }
+
+    public void writeUshort(ref this, ushort value) {
+        this.taken = DbValue.Integer(value)
+    }
+
+    public void writeInt(ref this, int value) {
+        this.taken = DbValue.Integer(value)
+    }
+
+    public void writeUint(ref this, uint value) {
+        this.taken = DbValue.Integer(value)
+    }
+
+    public void writeLong(ref this, long value) {
+        this.taken = DbValue.Integer(value)
+    }
+
+    public void writeUlong(ref this, ulong value) {
+        if value > (ulong)long.MaxValue {
+            this.refuse("a whole number larger than a `long`")
+            return
+        }
+        this.taken = DbValue.Integer((long)value)
+    }
+
+    public void writeFloat(ref this, float value) {
+        this.taken = DbValue.Real(value)
+    }
+
+    public void writeDouble(ref this, double value) {
+        this.taken = DbValue.Real(value)
+    }
+
+    public void writeChar(ref this, char value) {
+        this.taken = DbValue.Text($"{value}".toString())
+    }
+
+    public void writeString(ref this, read string value) {
+        this.taken = DbValue.Text(value.clone())
+    }
+
+    public void writeBytes(ref this, read byte[] value) {
+        var bytes = List<byte>.withCapacity(value.length())
+        bytes.addAll(value)
+        this.taken = DbValue.Bytes(bytes)
+    }
+
+    public void writeSpecial(ref this, read SpecialValue value) {
+        match value {
+            DateTime(moment) => this.taken = DbValue.Time(moment)
+            _ => this.taken = DbValue.Text($"{value}".toString())
+        }
+    }
+
+    public void beginList(ref this, nint count) {
+        this.refuse("a list")
+    }
+
+    public void endList(ref this) {}
+
+    public void beginMap(ref this, nint count) {
+        this.refuse("a map")
+    }
+
+    public void endMap(ref this) {}
+
+    public void beginStruct(ref this, read TypeNames names) {
+        this.refuse("a struct")
+    }
+
+    public void field(ref this, read TypeNames names, nint index) {}
+
+    public void endStruct(ref this) {}
+
+    public void writeVariant(ref this, read TypeNames names, nint index) {
+        this.taken = DbValue.Text(names.name(index, NameCase.AsWritten).clone())
+    }
+
+    public void beginVariant(ref this, read TypeNames names, nint index) {
+        this.refuse("a union")
+    }
+
+    public void endVariant(ref this) {}
+}

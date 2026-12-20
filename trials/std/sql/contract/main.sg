@@ -1,22 +1,23 @@
 use sqlite
 
-Result<void, DbError> main(List<string> args) {
+async Result<void, DbError> main(List<string> args) {
+    var token = CancellationToken.None
     var drivers = List<IDriver*> { new SqliteDriver() }
-    var db = try Sql.open(drivers, "sqlite::memory:")
+    var db = try await Sql.openAsync(drivers, "sqlite::memory:", token)
     long count = long.parse(args[0]) ?? 1000000
-    _ = try db.execute("create table t (id integer primary key, word text, n integer)")
+    _ = try await db.executeAsync($"create table t (id integer primary key, word text, n integer)", token)
     var start = Instant.now()
-    _ = try db.execute("begin")
+    _ = try await db.executeAsync($"begin", token)
     for i in 0..count {
-        _ = try db.execute("insert into t (word, n) values (?, ?)", DbValue[2] { DbValue.Text($"word {i}".toString()), DbValue.Integer(i) })
+        _ = try await db.executeAsync($"insert into t (word, n) values ({$"word {i}".toString()}, {i})", token)
     }
-    _ = try db.execute("commit")
+    _ = try await db.executeAsync($"commit", token)
     var inserted = start.elapsed().milliseconds()
     start = Instant.now()
-    var rows = try db.query("select word, n from t")
+    var rows = db.reader($"select word, n from t")
     long sum = 0
     long bytes = 0
-    while try rows.next() {
+    while try await rows.nextAsync(token) {
         match rows.value(0) {
             Text(word) => bytes += word.length()
             _ => {}

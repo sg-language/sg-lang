@@ -1,0 +1,10 @@
+// A command run on a connection while a reader of it still reads: the reader lends the connection.
+async Result<void, DbError> archive(ref DbConnection db, read CancellationToken token) {
+    var rows = db.reader($"select id from orders")
+    while try await rows.nextAsync(token) {
+        _ = try await db.executeAsync($"delete from orders where id = {rows.value(0)}", token)
+    }
+    return Ok()
+}
+
+void main() {}

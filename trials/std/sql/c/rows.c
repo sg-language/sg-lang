@@ -10,11 +10,12 @@ static long long now_ms(void) {
     return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-/* -DLOCKED opens the connection with SQLite's own lock around every call, as the driver of SG does. */
+/* The connection is opened without SQLite's own lock, as the driver of SG opens it, since one task uses a
+   connection at a time; -DLOCKED opens it with the lock around every call. */
 #ifdef LOCKED
 #define FLAGS (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX)
 #else
-#define FLAGS (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+#define FLAGS (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX)
 #endif
 
 int main(int argc, char **argv) {

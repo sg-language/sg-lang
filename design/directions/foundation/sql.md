@@ -14,7 +14,7 @@ started, on 8 December 2026, each marked where it stands: the names of the contr
 and the page was gone over then ([choices 3862 to 3870](../../decisions/2026-12-20.md#the-doors-of-a-database)):
 async alone (3862), two layers (3863), the rows read on the connection (3864), a token on every call (3865), the
 command (3866), the errors (3867), bodies of standard SQL (3868), the order (3869) and the proof (3870), each marked
-where it stands. A driver of PostgreSQL on these contracts is [part 13](postgres.md).*
+where it stands. [Slice 1](#the-slices) is built. A driver of PostgreSQL on these contracts is [part 13](postgres.md).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The contracts](#the-contracts) ·
@@ -434,7 +434,9 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 the preview.*
 
 1. **The contract, async, and `SqlText`:** `IDriver` and `IConnection`, the reader on the connection, closing,
-   tokens, the errors of proposal 16, the values of parameters.
+   tokens, the errors of proposal 16, the values of parameters. *Built on 20 December 2026: the page
+   [Databases](../../../website/docs/library/sql.md) shows it, and the driver over a socket is
+   `interpreter/examples/sql/wire`.*
 2. **Reading:** columns as their types, `isNull`, `ordinal`, several results, rows into structs.
 3. **Transactions:** isolation, read only, savepoints, the rollback later, and their retry.
 4. **The pool:** `DbSource`, a connection reset in a task of its own, the time of a command.

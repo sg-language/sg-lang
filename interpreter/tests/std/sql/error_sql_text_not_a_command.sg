@@ -1,0 +1,7 @@
+// A text given where a command is asked for: only a `$"..."` is made into one.
+async Result<long, DbError> clear(ref DbConnection db, read string table, read CancellationToken token) {
+    string text = $"delete from {table}".toString()
+    return await db.executeAsync(text, token)
+}
+
+void main() {}

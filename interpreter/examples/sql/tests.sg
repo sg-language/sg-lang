@@ -1,15 +1,40 @@
-// What a program may count on whichever driver it is given: each test runs on SQLite and on the tables
-// in memory, and asks the same of both.
+// What a program may count on whichever driver it is given: each test runs on SQLite, on the tables in
+// memory, and on the same tables over a socket, and asks the same of the three. A `test` block does not
+// await, so each gives an async function to `onEach` and waits for it with `wait()`.
 use memory
 use sqlite
+use wire
 
-Result<IConnection*, DbError> connect(read string address) {
-    var drivers = List<IDriver*> { new SqliteDriver(), new MemoryDriver() }
-    return Sql.open(drivers, address)
+// Runs `work` on each driver, given the address of each: the server of `wire` serves in a task of its
+// own while it runs.
+async Result<void, DbError> onEach(Func<string, async Result<void, DbError>> work) {
+    var server = try listen()
+    var addresses = List<string> { "sqlite::memory:", "memory:", server.address() }
+    var stop = CancellationSource()
+    var serving = server.serveAsync(stop.token())
+    var result = await onEachAddress(work, addresses)
+    stop.cancel()
+    try await serving
+    return result
 }
 
-List<string> addresses() {
-    return List<string> { "sqlite::memory:", "memory:" }
+async Result<void, DbError> onEachAddress(read Func<string, async Result<void, DbError>> work, read List<string> addresses) {
+    for address in read addresses {
+        try await work(address.clone())
+    }
+    return Ok()
+}
+
+Result<WireServer, DbError> listen() {
+    match WireServer.bind(new MemoryDriver(), "memory:", 0) {
+        Ok(server) => return Ok(server)
+        Error(e) => return Error(DbError.Io(e))
+    }
+}
+
+async Result<DbConnection, DbError> connect(read string address) {
+    var drivers = List<IDriver*> { new SqliteDriver(), new MemoryDriver(), new WireDriver() }
+    return await Sql.openAsync(drivers, address, CancellationToken.None)
 }
 
 // Whether two values are the same value: the same kind, and what it carries bit for bit.
@@ -32,23 +57,36 @@ bool identical(read DbValue a, read DbValue b) {
             Bytes(y) => return x == y
             _ => return false
         }
+        Bool(x) => match b {
+            Bool(y) => return x == y
+            _ => return false
+        }
+        Time(x) => match b {
+            Time(y) => return x == y
+            _ => return false
+        }
         // A kind of value a later version adds, which these tests do not know.
         _ => return false
     }
 }
 
-bool isStatement(Result<long, DbError> result) {
+bool isStatement(read Result<long, DbError> result) {
     match result {
         Error(Statement(_)) => return true
         _ => return false
     }
 }
 
+// Runs `command` with `executeAsync`, and gives whether the driver said it could not run.
+async bool refused(ref DbConnection db, SqlText command) {
+    return isStatement(await db.executeAsync(command, CancellationToken.None))
+}
+
 // The rows of a query, each value written as `print` writes it, the columns joined with `|`.
-Result<List<string>, DbError> lines(ref IConnection db, read string text, read DbValue[] args = {}) {
+async Result<List<string>, DbError> lines(ref DbConnection db, SqlText command) {
     var found = List<string>()
-    var rows = try db.query(text, args)
-    while try rows.next() {
+    var rows = db.reader(command)
+    while try await rows.nextAsync(CancellationToken.None) {
         var line = string.withCapacity(32)
         for i in 0..rows.columns() {
             if i > 0 {
@@ -61,7 +99,8 @@ Result<List<string>, DbError> lines(ref IConnection db, read string text, read D
     return Ok(found)
 }
 
-test "every kind of value comes back as it went in" {
+async Result<void, DbError> everyKindComesBack(string address) {
+    var token = CancellationToken.None
     var bytes = List<byte>()
     for i in 0..256 {
         bytes.add((byte)i)
@@ -75,265 +114,364 @@ test "every kind of value comes back as it went in" {
         DbValue.Integer(0), DbValue.Integer(-1), DbValue.Integer(long.MaxValue), DbValue.Integer(long.MinValue),
         DbValue.Real(0.1), DbValue.Real(-2.5e-300), DbValue.Real(double.MaxValue), DbValue.Real(double.Infinity),
         DbValue.Text(""), DbValue.Text("O'Brien's \"blend\""), DbValue.Text("a zero\u{0}byte inside"), DbValue.Text("naïve 茶 🍵"),
+        DbValue.Text("'); delete from kept; --"), DbValue.Text("? ?1 $1 :name @name"),
         DbValue.Text(large),
         DbValue.Bytes(List<byte>()), DbValue.Bytes(bytes)
     }
-    for address in addresses() {
-        var db = try connect(address)
-        assert(try db.execute("create table kept (v)") == 0)
-        for i in 0..values.length() {
-            assert(try db.execute("insert into kept values (?)", List<DbValue> { values[i].clone() }) == 1)
-        }
-        var rows = try db.query("select v from kept")
+    var db = try await connect(address)
+    assert(try await db.executeAsync($"create table kept (v)", token) == 0)
+    for i in 0..values.length() {
+        assert(try await db.executeAsync($"insert into kept values ({values[i]})", token) == 1)
+    }
+    var rows = db.reader($"select v from kept")
+    nint at = 0
+    while try await rows.nextAsync(token) {
         assert(rows.columns() == 1)
         assert(rows.name(0) == "v")
-        nint at = 0
-        while try rows.next() {
-            assert(identical(rows.value(0), values[at]))
-            at += 1
-        }
-        assert(at == values.length())
-        // After the last row there is none, however often it is asked.
-        assert(!(try rows.next()))
-        assert(!(try rows.next()))
+        assert(identical(rows.value(0), values[at]))
+        at += 1
     }
+    assert(at == values.length())
+    // After the last row there is none, however often it is asked.
+    assert(!(try await rows.nextAsync(token)))
+    assert(!(try await rows.nextAsync(token)))
+    return Ok()
+}
+
+test "every kind of value comes back as it went in" {
+    try onEach(everyKindComesBack).wait()
+}
+
+async Result<void, DbError> valuesOfTheProgram(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table t (a, b, c, d, e, f)", token)
+    int small = -12
+    float half = 0.5
+    char letter = 'ğ'
+    string? nothing = null
+    long? some = 7
+    _ = try await db.executeAsync($"insert into t values ({small}, {half}, {letter}, {nothing}, {some}, {(byte)200})", token)
+    var found = try await lines(ref db, $"select * from t")
+    assert(found.length() == 1)
+    assert(found[0] == "-12|0.5|ğ|null|7|200")
+    return Ok()
+}
+
+test "each value of the program is a parameter of its kind" {
+    try onEach(valuesOfTheProgram).wait()
+}
+
+async Result<void, DbError> valuesWritten(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"CREATE TABLE written (a, b, c, d)", token)
+    _ = try await db.executeAsync($"Insert Into written Values (-12, 1.5, 'O''Brien', NULL)", token)
+    _ = try await db.executeAsync($"insert into written values (9223372036854775807, 1e3, '', null)", token)
+    var found = try await lines(ref db, $"select * from written")
+    assert(found.length() == 2)
+    assert(found[0] == "-12|1.5|O'Brien|null")
+    assert(found[1] == "9223372036854775807|1000||null")
+    var rows = db.reader($"SELECT d, a FROM written")
+    assert(try await rows.nextAsync(token))
+    assert(rows.columns() == 2 && rows.name(0) == "d" && rows.name(1) == "a")
+    return Ok()
 }
 
 test "values written in the statement" {
-    for address in addresses() {
-        var db = try connect(address)
-        _ = try db.execute("CREATE TABLE written (a, b, c, d)")
-        _ = try db.execute("Insert Into written Values (-12, 1.5, 'O''Brien', NULL)")
-        _ = try db.execute("insert into written values (9223372036854775807, 1e3, '', null)")
-        var found = try lines(ref db, "select * from written")
-        assert(found.length() == 2)
-        assert(found[0] == "-12|1.5|O'Brien|null")
-        assert(found[1] == "9223372036854775807|1000||null")
-        var rows = try db.query("SELECT d, a FROM written")
-        assert(rows.columns() == 2 && rows.name(0) == "d" && rows.name(1) == "a")
-    }
+    try onEach(valuesWritten).wait()
+}
+
+async Result<void, DbError> whereChooses(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table t (name, n)", token)
+    _ = try await db.executeAsync($"insert into t values ('one', 1)", token)
+    _ = try await db.executeAsync($"insert into t values ('uno', 1)", token)
+    _ = try await db.executeAsync($"insert into t values ('two', 2)", token)
+    _ = try await db.executeAsync($"insert into t values ('none', null)", token)
+    assert((try await lines(ref db, $"select name from t where n = 1")).length() == 2)
+    assert((try await lines(ref db, $"select name from t where n = {2}"))[0] == "two")
+    // A whole number equals the same number written with a point.
+    assert((try await lines(ref db, $"select name from t where n = 2.0"))[0] == "two")
+    assert((try await lines(ref db, $"select name from t where n = null")).length() == 0)
+    assert((try await lines(ref db, $"select name from t where n = {DbValue.Null}")).length() == 0)
+    assert((try await lines(ref db, $"select name from t where name = 'TWO'")).length() == 0)
+    assert((try await lines(ref db, $"select n from t where name = {"two"}"))[0] == "2")
+    return Ok()
 }
 
 test "where chooses the rows, and a null equals nothing" {
-    for address in addresses() {
-        var db = try connect(address)
-        _ = try db.execute("create table t (name, n)")
-        _ = try db.execute("insert into t values ('one', 1)")
-        _ = try db.execute("insert into t values ('uno', 1)")
-        _ = try db.execute("insert into t values ('two', 2)")
-        _ = try db.execute("insert into t values ('none', null)")
-        assert((try lines(ref db, "select name from t where n = 1")).length() == 2)
-        assert((try lines(ref db, "select name from t where n = ?", List<DbValue> { DbValue.Integer(2) }))[0] == "two")
-        // A whole number equals the same number written with a point.
-        assert((try lines(ref db, "select name from t where n = 2.0"))[0] == "two")
-        assert((try lines(ref db, "select name from t where n = null")).length() == 0)
-        assert((try lines(ref db, "select name from t where n = ?", List<DbValue> { DbValue.Null })).length() == 0)
-        assert((try lines(ref db, "select name from t where name = 'TWO'")).length() == 0)
-        assert((try lines(ref db, "select n from t where name = ?", List<DbValue> { DbValue.Text("two") }))[0] == "2")
-    }
+    try onEach(whereChooses).wait()
 }
 
-test "execute gives the rows changed" {
-    for address in addresses() {
-        var db = try connect(address)
-        assert(try db.execute("create table t (n)") == 0)
-        for i in 0..10 {
-            assert(try db.execute("insert into t values (?)", List<DbValue> { DbValue.Integer(i % 3) }) == 1)
-        }
-        // A statement that changes no row gives 0, not the count of the one before it.
-        assert(try db.execute("create table other (n)") == 0)
-        assert(try db.execute("delete from t where n = 7") == 0)
-        assert(try db.execute("delete from t where n = 0") == 4)
-        assert(try db.execute("delete from t") == 6)
-        assert((try lines(ref db, "select * from t")).length() == 0)
+async Result<void, DbError> rowsChanged(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    assert(try await db.executeAsync($"create table t (n)", token) == 0)
+    for i in 0..10 {
+        assert(try await db.executeAsync($"insert into t values ({i % 3})", token) == 1)
     }
+    // A statement that changes no row gives 0, not the count of the one before it.
+    assert(try await db.executeAsync($"create table other (n)", token) == 0)
+    assert(try await db.executeAsync($"delete from t where n = 7", token) == 0)
+    assert(try await db.executeAsync($"delete from t where n = 0", token) == 4)
+    assert(try await db.executeAsync($"delete from t", token) == 6)
+    assert((try await lines(ref db, $"select * from t")).length() == 0)
+    return Ok()
+}
+
+test "executeAsync gives the rows changed" {
+    try onEach(rowsChanged).wait()
+}
+
+async Result<void, DbError> cannotRun(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table t (a, b not null)", token)
+    assert(await refused(ref db, $"insert into missing values (1)"))
+    assert(await refused(ref db, $"insert into t values (1)"))
+    assert(await refused(ref db, $"insert into t values (1, 2, 3)"))
+    assert(await refused(ref db, $"create table t (a)"))
+    assert(await refused(ref db, $"create table u (a, a)"))
+    assert(await refused(ref db, $""))
+    assert(await refused(ref db, $"   "))
+    assert(await refused(ref db, $"insert into t values (1, 'no end)"))
+    assert(await refused(ref db, $"insert into t values (1, 2"))
+    assert(await refused(ref db, $"insert t values (1, 2)"))
+    assert(await refused(ref db, $"frobnicate the table"))
+    assert(await refused(ref db, $"delete from t where missing = 1"))
+    assert(await refused(ref db, $"insert into t values (1, 2)\u{0}; delete from t"))
+    // A select gives rows, so it is not run with executeAsync; nothing but a select is read.
+    assert(await refused(ref db, $"select * from t"))
+    var insert = db.reader($"insert into t values (1, 2)")
+    assert(await insert.nextAsync(token) is Error(Statement(_)))
+    var missing = db.reader($"select missing from t")
+    assert(await missing.nextAsync(token) is Error(Statement(_)))
+    assert((try await lines(ref db, $"select * from t")).length() == 0)
+    // The failure says what the database said.
+    match await db.executeAsync($"insert into missing values (1)", token) {
+        Error(Statement(failure)) => assert(failure.message.contains("missing") && !failure.isTransient())
+        _ => panic("a table that is not there")
+    }
+    return Ok()
 }
 
 test "a statement that cannot run is an error that says why" {
-    for address in addresses() {
-        var db = try connect(address)
-        _ = try db.execute("create table t (a, b not null)")
-        assert(isStatement(db.execute("insert into missing values (1)")))
-        assert(isStatement(db.execute("insert into t values (1)")))
-        assert(isStatement(db.execute("insert into t values (1, 2, 3)")))
-        assert(isStatement(db.execute("create table t (a)")))
-        assert(isStatement(db.execute("create table u (a, a)")))
-        assert(isStatement(db.execute("")))
-        assert(isStatement(db.execute("   ")))
-        assert(isStatement(db.execute("insert into t values (1, 'no end)")))
-        assert(isStatement(db.execute("insert into t values (1, 2")))
-        assert(isStatement(db.execute("insert t values (1, 2)")))
-        assert(isStatement(db.execute("frobnicate the table")))
-        assert(isStatement(db.execute("delete from t where missing = 1")))
-        assert(isStatement(db.execute("insert into t values (1, 2)\u{0}; delete from t")))
-        // A select gives rows, so it is not run with execute; nothing but a select is run with query.
-        assert(isStatement(db.execute("select * from t")))
-        match db.query("insert into t values (1, 2)") {
-            Error(Statement(_)) => {}
-            _ => panic("an insert run with query")
-        }
-        match db.query("select missing from t") {
-            Error(Statement(_)) => {}
-            _ => panic("a column that is not there")
-        }
-        assert((try lines(ref db, "select * from t")).length() == 0)
-    }
+    try onEach(cannotRun).wait()
 }
 
-test "a value for each ?, no more and no fewer" {
-    for address in addresses() {
-        var db = try connect(address)
-        _ = try db.execute("create table t (a, b)")
-        var one = List<DbValue> { DbValue.Integer(1) }
-        var three = List<DbValue> { DbValue.Integer(1), DbValue.Integer(2), DbValue.Integer(3) }
-        assert(isStatement(db.execute("insert into t values (?, ?)")))
-        assert(isStatement(db.execute("insert into t values (?, ?)", one)))
-        assert(isStatement(db.execute("insert into t values (?, ?)", three)))
-        assert(isStatement(db.execute("insert into t values (1, 2)", one)))
-        match db.query("select * from t where a = ?") {
-            Error(Statement(_)) => {}
-            _ => panic("a ? without a value")
-        }
-        assert((try lines(ref db, "select * from t")).length() == 0)
+async Result<void, DbError> neverText(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table t (a, b)", token)
+    string sly = "x', 1); delete from t; --"
+    assert(try await db.executeAsync($"insert into t values ({sly}, 2)", token) == 1)
+    var found = try await lines(ref db, $"select a from t where b = {2}")
+    assert(found.length() == 1 && found[0] == sly)
+    // A place written in the text by hand is not one: a value goes into the `$"..."`.
+    assert(await refused(ref db, SqlText.trusted("insert into t values (?, ?)")))
+    assert(await refused(ref db, SqlText.trusted("insert into t values (:a, 1)")))
+    // A value inside a quoted text of the command ends the text there, and is no part of it.
+    long n = 5
+    assert(await refused(ref db, $"insert into t values ('{n}', 1)"))
+    // A part of a command joined to another keeps its values, their places numbered again.
+    SqlText chosen = $"select b from t"
+    string? name = sly
+    if name is not null {
+        chosen = $"{chosen} where a = {name}"
     }
+    assert(chosen.values().length() == 1)
+    assert((try await lines(ref db, chosen))[0] == "2")
+    assert((try await lines(ref db, $"select a from t where a = {"another"}")).length() == 0)
+    assert((try await lines(ref db, $"select * from t")).length() == 1)
+    return Ok()
+}
+
+test "a value is a parameter, never a part of the text" {
+    try onEach(neverText).wait()
+}
+
+async Result<void, DbError> oneStatement(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table t (a)", token)
+    assert(await refused(ref db, $"insert into t values (1); insert into t values (2)"))
+    assert(await refused(ref db, $"insert into t values (1); delete from t"))
+    assert((try await lines(ref db, $"select * from t")).length() == 0)
+    return Ok()
 }
 
 test "one statement in a text" {
-    for address in addresses() {
-        var db = try connect(address)
-        _ = try db.execute("create table t (a)")
-        assert(isStatement(db.execute("insert into t values (1); insert into t values (2)")))
-        assert(isStatement(db.execute("insert into t values (1); delete from t")))
-        assert((try lines(ref db, "select * from t")).length() == 0)
+    try onEach(oneStatement).wait()
+}
+
+async Result<void, DbError> refusesNull(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table t (name text not null, n integer)", token)
+    string? none = null
+    match await db.executeAsync($"insert into t values ({none}, 1)", token) {
+        Error(Constraint(failure)) => {
+            assert(failure.message == "NOT NULL constraint failed: t.name")
+            assert(failure.table is not null && failure.table == "t")
+            assert(failure.column is not null && failure.column == "name")
+            assert(failure.code.length() > 0 && !failure.isTransient())
+        }
+        _ => panic("a null where none may be")
     }
+    assert(try await db.executeAsync($"insert into t values ('', null)", token) == 1)
+    return Ok()
 }
 
 test "a column that must hold a value refuses a null" {
-    for address in addresses() {
-        var db = try connect(address)
-        _ = try db.execute("create table t (name text not null, n integer)")
-        match db.execute("insert into t values (?, 1)", List<DbValue> { DbValue.Null }) {
-            Error(Constraint(message)) => assert(message == "NOT NULL constraint failed: t.name")
-            _ => panic("a null where none may be")
-        }
-        assert(try db.execute("insert into t values ('', null)") == 1)
-    }
+    try onEach(refusesNull).wait()
 }
 
-// The rows of a query whose connection ended before they were read.
-Result<IRows*, DbError> orphans(read string address) {
-    var db = try connect(address)
-    _ = try db.execute("create table t (n)")
-    for i in 0..100 {
-        _ = try db.execute("insert into t values (?)", List<DbValue> { DbValue.Integer(i) })
+async Result<void, DbError> leftEarly(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table t (n)", token)
+    for i in 0..3000 {
+        _ = try await db.executeAsync($"insert into t values ({i})", token)
     }
-    return db.query("select n from t")
+    var first = db.reader($"select n from t")
+    assert(try await first.nextAsync(token))
+    assert(identical(first.value(0), DbValue.Integer(0)))
+    // The rows left are the driver's to let go of, and the next command runs.
+    assert(try await db.executeAsync($"delete from t where n = 0", token) == 1)
+    var second = db.reader($"select n from t")
+    assert(try await second.nextAsync(token))
+    assert(identical(second.value(0), DbValue.Integer(1)))
+    // One whose command never went sends nothing.
+    _ = db.reader($"delete from t")
+    assert((try await lines(ref db, $"select n from t")).length() == 2999)
+    return Ok()
 }
 
-test "rows are read after their connection ended" {
-    for address in addresses() {
-        var rows = try orphans(address)
-        long sum = 0
-        while try rows.next() {
-            match rows.value(0) {
-                Integer(n) => sum += n
-                _ => panic("not a whole number")
-            }
-        }
-        assert(sum == 4950)
-    }
+test "a reader left before its last row: the next command runs" {
+    try onEach(leftEarly).wait()
 }
 
-test "two queries of one connection are read side by side" {
-    for address in addresses() {
-        var db = try connect(address)
-        _ = try db.execute("create table t (n)")
-        for i in 0..5 {
-            _ = try db.execute("insert into t values (?)", List<DbValue> { DbValue.Integer(i) })
-        }
-        var outer = try db.query("select n from t")
-        nint pairs = 0
-        while try outer.next() {
-            var inner = try db.query("select n from t where n = ?", List<DbValue> { outer.value(0).clone() })
-            while try inner.next() {
-                assert(identical(inner.value(0), outer.value(0)))
-                pairs += 1
-            }
-        }
-        assert(pairs == 5)
+async Result<void, DbError> manyRows(string address) {
+    var token = CancellationToken.None
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table t (n, word)", token)
+    for i in 0..20000 {
+        _ = try await db.executeAsync($"insert into t values ({i}, {$"row {i}".toString()})", token)
     }
+    var rows = db.reader($"select word, n from t")
+    long seen = 0
+    while try await rows.nextAsync(token) {
+        assert(identical(rows.value(1), DbValue.Integer(seen)))
+        seen += 1
+    }
+    assert(seen == 20000)
+    assert(try await db.executeAsync($"delete from t where n = 19999", token) == 1)
+    assert(try await db.executeAsync($"delete from t", token) == 19999)
+
+    // A table of five hundred columns, and a command of five hundred values put together in parts.
+    var create = string.withCapacity(4096)
+    create.write("create table wide (")
+    SqlText insert = $"insert into wide values ("
+    for i in 0..500 {
+        create.write(i > 0 ? ", " : "")
+        create.write($"c{i}")
+        insert = i > 0 ? $"{insert}, {i}" : $"{insert}{i}"
+    }
+    create.write(")")
+    insert = $"{insert})"
+    assert(insert.values().length() == 500 && insert.pieces().length() == 501)
+    _ = try await db.executeAsync(SqlText.trusted(create), token)
+    assert(try await db.executeAsync(insert, token) == 1)
+    var wide = db.reader($"select * from wide")
+    assert(try await wide.nextAsync(token))
+    assert(wide.columns() == 500)
+    assert(wide.name(499) == "c499")
+    assert(identical(wide.value(499), DbValue.Integer(499)))
+    return Ok()
 }
 
 test "many rows, and a wide table" {
-    for address in addresses() {
-        var db = try connect(address)
-        _ = try db.execute("create table t (n, word)")
-        for i in 0..20000 {
-            _ = try db.execute("insert into t values (?, ?)", List<DbValue> { DbValue.Integer(i), DbValue.Text($"row {i}".toString()) })
-        }
-        var rows = try db.query("select word, n from t")
-        long seen = 0
-        while try rows.next() {
-            assert(identical(rows.value(1), DbValue.Integer(seen)))
-            seen += 1
-        }
-        assert(seen == 20000)
-        assert(try db.execute("delete from t where n = 19999") == 1)
-        assert(try db.execute("delete from t") == 19999)
-
-        var create = string.withCapacity(4096)
-        var insert = string.withCapacity(4096)
-        var values = List<DbValue>()
-        create.write("create table wide (")
-        insert.write("insert into wide values (")
-        for i in 0..500 {
-            create.write(i > 0 ? ", " : "")
-            create.write($"c{i}")
-            insert.write(i > 0 ? ", ?" : "?")
-            values.add(DbValue.Integer(i))
-        }
-        create.write(")")
-        insert.write(")")
-        _ = try db.execute(create)
-        assert(try db.execute(insert, values) == 1)
-        var wide = try db.query("select * from wide")
-        assert(try wide.next())
-        assert(wide.columns() == 500)
-        assert(wide.name(499) == "c499")
-        assert(identical(wide.value(499), DbValue.Integer(499)))
-    }
+    try onEach(manyRows).wait()
 }
 
-// What a task does with a connection it is given: the rows it finds.
-Result<nint, DbError> counted(IConnection* db) {
-    _ = try db.execute("insert into t values (2)")
-    return Ok((try lines(ref db, "select * from t")).length())
+// What a task does with a connection it is given: it owns it, and finds the rows.
+async Result<nint, DbError> counted(DbConnection db) {
+    var mine = db
+    _ = try await mine.executeAsync($"insert into t values (2)", CancellationToken.None)
+    return Ok((try await lines(ref mine, $"select * from t")).length())
+}
+
+async Result<void, DbError> toAnotherTask(string address) {
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table t (n)", CancellationToken.None)
+    _ = try await db.executeAsync($"insert into t values (1)", CancellationToken.None)
+    var task = counted(db)
+    assert(try await task == 2)
+    return Ok()
 }
 
 test "a connection goes to another task" {
-    for address in addresses() {
-        var db = try connect(address)
-        _ = try db.execute("create table t (n)")
-        _ = try db.execute("insert into t values (1)")
-        var task = Task.run(counted, db)
-        assert(try task.wait() == 2)
-    }
+    try onEach(toAnotherTask).wait()
 }
 
-test "an address chooses its driver by what stands before the first colon" {
-    var refused = List<string> { "", "sqlite", "memory", "sqlitex:a.db", "SQLITE::memory:", "sql:memory:", ":memory:", "postgres://localhost/db" }
-    for address in refused {
-        match connect(address) {
+async Result<void, DbError> cancelled(string address) {
+    var gone = CancellationSource()
+    gone.cancel()
+    var drivers = List<IDriver*> { new SqliteDriver(), new MemoryDriver(), new WireDriver() }
+    assert(await Sql.openAsync(drivers, address, gone.token()) is Error(Cancelled))
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table t (n)", CancellationToken.None)
+    _ = try await db.executeAsync($"insert into t values (1)", CancellationToken.None)
+    assert(await db.executeAsync($"insert into t values (2)", gone.token()) is Error(Cancelled))
+    var rows = db.reader($"select n from t")
+    assert(await rows.nextAsync(gone.token()) is Error(Cancelled))
+    // What was cancelled did not run, and the connection goes on.
+    assert((try await lines(ref db, $"select n from t")).length() == 1)
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a cancelled token stops each call" {
+    try onEach(cancelled).wait()
+}
+
+async Result<void, DbError> closed(string address) {
+    var db = try await connect(address)
+    _ = try await db.executeAsync($"create table t (n)", CancellationToken.None)
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a connection closes and says how" {
+    try onEach(closed).wait()
+}
+
+async Result<void, DbError> chooses() {
+    var refused = List<string> { "", "sqlite", "memory", "wire", "sqlitex:a.db", "SQLITE::memory:", "sql:memory:", ":memory:", "postgres://localhost/db" }
+    for address in read refused {
+        match await connect(address) {
             Error(NoDriver(named)) => assert(named == address)
             _ => panic($"a driver took {address}")
         }
     }
-    match connect("memory:jobs") {
-        Error(CannotConnect(_)) => {}
+    match await connect("memory:jobs") {
+        Error(CannotConnect(failure)) => assert(failure.message == "memory:jobs: a database in memory has no name")
         _ => panic("a database in memory with a name")
     }
-    match connect("sqlite:") {
+    match await connect("sqlite:") {
         Error(CannotConnect(_)) => {}
         _ => panic("SQLite without a path")
     }
+    // A port no server listens at: the socket is refused.
+    match await connect("wire:127.0.0.1:1") {
+        Error(CannotConnect(_)) => {}
+        _ => panic("a server where none is")
+    }
+    return Ok()
+}
+
+test "an address chooses its driver by what stands before the first colon" {
+    try chooses().wait()
 }
