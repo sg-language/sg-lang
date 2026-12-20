@@ -1,4 +1,4 @@
-// What the framework adds to the context of a request (part 6, choices 3635 and 3648 to 3652): the
+// What the context of a request has beside its parts (part 6, choices 3635 and 3648 to 3652): the
 // identifier of W3C's trace context, taken from the client's `traceparent` or made, and a reader of
 // the lists of RFC 9110 and their weights, `Accept` and the like, read where they lie.
 

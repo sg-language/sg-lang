@@ -203,7 +203,7 @@ pub enum Role {
     /// `from` and `where` after the parameters of a function: a word of the head, which a space
     /// stands in front of.
     Clause,
-    /// A word of the language that is the name of a field or a method (`app.use(link)`, choice
+    /// A word of the language that is the name of a field or a method (`options.use(link)`, choice
     /// 3647): spaced as a name.
     Name,
 }
@@ -922,7 +922,7 @@ impl<'a> Parser<'a> {
     }
 
     /// The name of a field or a method, after a dot and where one is declared: there a word of the
-    /// language is a name too (choice 3647), so that `app.use(link)` calls a method named `use`.
+    /// language is a name too (choice 3647), so that `options.use(link)` calls a method named `use`.
     fn member_name(&mut self, wanted: &str) -> Res<(String, Span)> {
         let name = match self.peek() {
             Tok::Ident(name) => name.clone(),
@@ -4925,7 +4925,7 @@ impl<'a> Parser<'a> {
             if !self.eat(&Tok::Dot) {
                 break;
             }
-            // `file.lock()`, `app.use(link)`: a word of the language is a name after a dot
+            // `file.lock()`, `options.use(link)`: a word of the language is a name after a dot
             // (choices 1986 and 3647).
             let (name, name_span) = match self.peek() {
                 // `pair.0`: an item of a tuple by its place (choice 2745).

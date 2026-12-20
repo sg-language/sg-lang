@@ -158,7 +158,9 @@ program.
    refused. Over HTTPS `compressAnswers` compresses only an answer whose application called
    `ctx.response.allowCompression()` (BREACH); over HTTP nothing changes. An `HttpApp` compresses by its link,
    `useResponseCompression`, and not by `compressAnswers` ([choice
-   3832](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)).
+   3832](../../decisions/2026-12-20.md#conditional-requests-and-compression-of-answers)). *Out of `std` since 20
+   December 2026 ([choices 3844 and 3849](../../decisions/2026-12-20.md#the-framework-taken-out)): the server
+   compresses no answer and answers no condition of its own; `compressAnswers` and `allowCompression` are gone.*
 
 5. **A transport of the program's own** goes through one call, `serveConnectionAsync<S>(S stream) where S :
    IStream`: the program takes its connections where it takes them (a socket of a kind SG does not have, a

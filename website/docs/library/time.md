@@ -269,9 +269,8 @@ against its month.
 
 The time a program reads where its rules follow time: the life of a cookie or a token, a limit on rate, the time
 of a request. It is the system's, or a test's, which stands still until the test moves it, so a cookie that runs
-out in 14 days is tested in a moment, as with .NET's `FakeTimeProvider`. The framework of HTTP reads the one
-`AppHost.clock` holds ([HTTP](./http.md#httpapp)). A clone is the same clock: a test's clock moved is moved for
-every clone of it.
+out in 14 days is tested in a moment, as with .NET's `FakeTimeProvider`. A clone is the same clock: a test's
+clock moved is moved for every clone of it, so a part of a program given a clone reads the time the test set.
 
 | Signature | What it does |
 |---|---|

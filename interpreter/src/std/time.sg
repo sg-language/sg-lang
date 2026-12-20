@@ -228,8 +228,8 @@ public struct Instant : ICopyable, IEquatable, IHashable, IComparable {
 //     clock.advance(Duration.fromSeconds(14 * 86400))
 //     assert(clock.utcNow().since(issued) == Duration.fromSeconds(14 * 86400))
 //
-// A clone is the same clock: a test's clock moved is moved for every clone of it, so the clone the
-// framework holds moves with the test's.
+// A clone is the same clock: a test's clock moved is moved for every clone of it, so the clone a
+// part of the program holds moves with the test's.
 public struct Clock : IClonable {
     // A test's clock, `null` for the system's.
     shared ClockOfTest? test

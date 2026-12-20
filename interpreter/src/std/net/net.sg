@@ -316,8 +316,7 @@ public struct SocketAddress : ICopyable, IEquatable, IHashable, IFormattable {
 
 // A network of addresses, as .NET's `IPNetwork`: an address and how many of its first bits name
 // the network, `10.0.0.0/8`, `2001:db8::/32`; an address alone is the network of that address
-// alone. The proxies whose forwarded headers a server takes are named so, and the networks it
-// takes requests from.
+// alone.
 public struct IpNetwork : ICopyable, IEquatable, IHashable, IFormattable {
     // The address of the network, its bits past `bits` 0, as `SocketAddress` keeps one.
     ulong high

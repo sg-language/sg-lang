@@ -375,9 +375,6 @@ struct HttpReading {
     HttpBodyKind bodyKind
     long bodyLength
     bool expectContinue
-    // Whether the request has a header of a condition, `if-` and a name (RFC 9110, 13.1), which the
-    // answer to a `GET` or a `HEAD` is held to (part 8, proposal 17, choice 3831).
-    bool conditional = false
     // Whether the body has been read to its end, as a stream or let go of; `true` for a request
     // without one.
     bool bodyRead
@@ -403,9 +400,6 @@ struct HttpReading {
     // request is given, so that a connection with no request begun closes when the server stops
     // (choice 3427); set again for each such wait. `null` for `HttpConnection`.
     CancellationSource? idle
-    // The host a proxy named, which `host()` gives in place of the request's once the link of
-    // forwarded headers of `HttpApp` has taken it (part 8); `null` for none.
-    string? forwardedHost = null
 
     HttpReading create(HttpOptions options) {
         return HttpReading {
@@ -427,10 +421,6 @@ struct HttpReading {
     }
 
     read byte[] host(read this) {
-        var forwarded = read this.forwardedHost
-        if forwarded is not null {
-            return forwarded.asBytes()
-        }
         return this.block[this.hostStart..this.hostEnd]
     }
 
@@ -694,7 +684,6 @@ struct HttpReading {
         this.bodyKind = HttpBodyKind.NoBody
         this.bodyLength = 0
         this.expectContinue = false
-        this.conditional = false
         this.bodyRead = false
         this.bodyMost = this.options.maxBodyBytes
         this.streamed = false
@@ -877,8 +866,6 @@ struct HttpReading {
                 }
             } else if httpSameName(name, "te".asBytes()) {
                 writing.trailersAsked = writing.trailersAsked || httpHasToken(value, "trailers")
-            } else if name.length() > 3 && httpSameName(name[0..3], "if-".asBytes()) {
-                this.conditional = true
             }
             q = httpNextLine(b, eol)
         }
@@ -1491,9 +1478,6 @@ struct HttpWriting {
     // `minAnswerRate` is held to (choice 3426).
     long sentBytes
     long sentWaited
-    // The bytes of the body of this answer written so far, after its filters, for the log of
-    // requests (part 8, proposal 20).
-    long bodyBytes = 0
     // The time limits of the calls made without a token (1785).
     CancellationSource limit
     // `HttpServer`'s stop, once it has begun: each answer then says `connection: close` (choice
@@ -1748,9 +1732,6 @@ struct HttpWriting {
             this.out.addAll("\r\n".asBytes())
         }
         this.endHead()
-        if !this.isHead {
-            this.bodyBytes = body.length()
-        }
         if !this.direct(body) && !this.isHead {
             this.out.addAll(body)
         }
@@ -1811,9 +1792,6 @@ struct HttpWriting {
             }
             this.owed -= part.length()
         }
-        if !this.isHead {
-            this.bodyBytes += part.length()
-        }
     }
 
     void writePart(ref this, read byte[] part) {
@@ -1865,7 +1843,6 @@ struct HttpWriting {
         this.status = status
         this.sentBytes = 0
         this.sentWaited = 0
-        this.bodyBytes = 0
         var type = contentType.asBytes()
         for c in type {
             if (c < ' ' && c != '\t') || c == 0x7f {

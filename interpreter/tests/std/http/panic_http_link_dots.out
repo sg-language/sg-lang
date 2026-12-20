@@ -1,9 +1,0 @@
-/items/1
-panic: the link to `getItem` has `".."` for `{id}`, which is no segment a route takes: a request with one is answered 400
-  --> http/panic_http_link_dots.sg:24:12
- 24 |     return links.path(getItem, Key { id = ".." })
-    |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  in the task `link` started here:
-  --> http/panic_http_link_dots.sg:31:17
- 31 |     print(await Task.run(link, app.routes.links()))
-    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

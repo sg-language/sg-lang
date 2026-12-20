@@ -175,7 +175,7 @@ struct HttpRest<A> : IConnectionRest where A : IHttpApplication {
             _ = await stream.closeAsync()
             return Ok()
         }
-        var info = HttpConnectionInfo { number = conn.info.number, name = conn.info.name.clone(), remoteAt = conn.info.remoteAt, localAt = conn.info.localAt, secured = null, unix = conn.info.unix }
+        var info = HttpConnectionInfo { number = conn.info.number, name = conn.info.name.clone(), remoteAt = conn.info.remoteAt, localAt = conn.info.localAt, secured = null }
         // Cancelled with the connection's, and by HTTP when it closes the connection itself.
         var serving = CancellationSource.linked(conn.source.token())
         match read this.setup.tls {

@@ -1226,11 +1226,8 @@ fn std_makers(short: &str) -> &'static str {
         "Duration" => "`Duration.fromMilliseconds(n)`, `Duration.fromSeconds(n)`",
         "Instant" => "`Instant.now()`",
         "Clock" => "`Clock.system()`, or `Clock.manual(start)` for a clock a test moves",
-        "AppHost" => "nothing: `HttpApp.runAsync(start, name, args)`, or `AppHost.runAsync(start, name, args)` for a program with no server, gives the host to `start`",
-        "AppLifetime" => "nothing: `host.lifetime.clone()` gives the life of the program",
         "Checks" => "nothing: the `decode` the compiler writes gives one to `validate`",
-        "Secret" => "`Secret(text)`, or read from a text, as the settings of a program read one",
-        "SettingsError" => "nothing: `host.settingsAsync<T>()` gives one, in an `AppError.Settings`",
+        "Secret" => "`Secret(text)`, or read from a text, as a decoder of JSON reads one",
         "Random" => "`Random.fromSeed(seed)` gives the same numbers for the same seed, `Random.fromSystem()` different ones on every run",
         "SecureRandom" => "nothing is made: the functions are called on the type, `SecureRandom.fill(ref bytes)`, `SecureRandom.hexString(32)`",
         "Directory" => "nothing is made: the functions are called on the type, `Directory.list(path)`, `Directory.create(path)`",
@@ -1267,17 +1264,10 @@ fn std_makers(short: &str) -> &'static str {
         "TlsInfo" => "`tls.info()`, or `ctx.connection.tls()` over HTTPS",
         "Url" => "`Url url = $\"https://example.com/users/{id}\"`, each value encoded for its place; or `Url.parse(text)` for a text made while the program runs",
         "HttpHeaders" => "`HttpHeaders.create()`, then `headers.add(name, value)`",
-        "Health" => "`Health()`, then `health.check(name, check)` for each check",
-        "ApiKeys" => "`ApiKeys(keys)`, each an `ApiKey` with the hash `ApiKeys.hashOf(key)` gives; a clone is the same store",
-        "MemoryOutputCache" => "`MemoryOutputCache()`, or `MemoryOutputCache(maxBytes, clock)`; a clone is the same store, kept in the state to evict",
         "HttpClient" => "`new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })`, made once and shared",
         "HttpAnswer" => "`client.sendAsync(request, token)`; or `HttpAnswer(status, headers, body)`, an answer in memory",
         "NextHandler" => "nothing: the client gives one to each handler",
         "HttpServer" => "`HttpServer(app, HttpServerOptions {})`, then `server.listen(\":8080\")` and `await server.runAsync(token)`",
-        "Routes" => "nothing: an application has its routes, `app.routes.get(\"/orders/{id}\", getOrder)`",
-        "RouteGroup" => "`app.routes.group(\"/api\", share state)`, `app.routes.host(\"api.example.com\", share state)` or `app.routes.listener(\"admin\", share state)`, lent from the routes",
-        "Links" => "nothing: a request has them, `ctx.links`, and `app.routes.links()` makes them of the routes added so far",
-        "HttpValueError" => "nothing: a route gives them, in an `HttpError.Values` for the values of its route and query that do not read, and in an `HttpError.Form` for those of a form",
         "HttpContext" | "HttpServerRequest" | "HttpServerResponse" | "HttpConnectionInfo" | "HttpServerCounters" => "nothing: the server gives a context to `handleAsync`, with its parts",
         "HttpBodyReader" => "`ctx.request.bodyReader()`, lent from the request",
         "HttpEvents" => "`ctx.response.events()`, lent from the answer",
@@ -2323,7 +2313,7 @@ fn func_sig_of(func: &Func, names: &Names, owner: Option<&str>, lent_from: Optio
         }
         // `T {}` is the type it names here, where the function is written: a call that leaves the
         // argument out reads it by its full name, so that a type of the same name where the call
-        // is written, `Route` of a program beside `app.routes.get`, is not taken for it.
+        // is written, `JsonOptions` of a program beside `Json.parse(text)`, is not taken for it.
         let mut default = param.default.clone();
         if let Some(FieldDefault::Expr(Expr { kind: ExprKind::StructLit { name, types, .. }, .. })) = &mut default {
             if let Ty::Struct(full) = literal_type(ty.strip_borrow()) {

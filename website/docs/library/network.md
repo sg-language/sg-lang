@@ -290,8 +290,8 @@ hello
 ## `IpNetwork`
 
 A network of addresses, as .NET's `IPNetwork`: an address and how many of its first bits name the network,
-`10.0.0.0/8`, `2001:db8::/32`. The proxies whose forwarded headers a server of HTTP takes are named so
-([`useForwardedHeaders`](./http.md#the-links-in-front)).
+`10.0.0.0/8`, `2001:db8::/32`. A server that takes the client a proxy names takes it from the proxies named
+so.
 
 | Signature | What it does |
 |---|---|

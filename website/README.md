@@ -11,7 +11,7 @@ wildcat logo. How to build and check it is in [`plain/README.md`](plain/README.m
 - `docs/` holds the pages: `learn/` (install, the tour, the book), `library/`, `about/` (why SG, and the
   community: the mailing list, Discussions and where each kind of question goes) and `status.md`. A page of
   `library/` is a module of the library in the index `sg help` reads, unless its front matter says `guide: true`:
-  a page that shows how the parts go together, as `many-endpoints.md` does.
+  a page that shows how the parts go together.
   `learn/for-rust.md` is made from `design/06-rust-to-sg.md`, and `benchmarks/` from the repository's
   `benchmarks/` (all but `slower-than-c.md`), by `scripts/sync-docs.mjs` before every build: change those files,
   not the copies. They are the repository's full record, so the copy leaves out the numbers of choices and slices,

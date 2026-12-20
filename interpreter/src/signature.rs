@@ -98,7 +98,7 @@ pub fn open_call(text: &str, at: usize) -> Option<(Span, usize)> {
 }
 
 /// Whether the token at `at` is the name of what is called: a name, or a word of the language
-/// after a dot, the name of a method there (choice 3647), `app.use(`.
+/// after a dot, the name of a method there (choice 3647), `options.use(`.
 fn named(tokens: &[lexer::Token], at: usize) -> bool {
     match &tokens[at].tok {
         Tok::Ident(_) => true,
