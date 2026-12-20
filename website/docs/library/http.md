@@ -214,6 +214,7 @@ It prints, with the log's line on the standard error:
 | `void useNetworkFiltering(ref this, NetworkFiltering options = NetworkFiltering {})` | Adds the link of the [networks](#once-the-endpoint-is-found) taken, after the headers of security |
 | `void useCors(ref this, Cors options)` | Adds the link of [CORS](#requests-from-other-origins), after the networks, as ASP.NET Core's `UseCors` |
 | `void useCrossOriginProtection(ref this, CrossOriginProtection options = CrossOriginProtection {})` | Adds the [protection against requests from other sites](#requests-from-other-origins), after CORS, as Go's `CrossOriginProtection` |
+| `void useRateLimiter(ref this, RateLimiter options)` | Adds the link of [limits on rate](#limits-on-rate), after the protection, as ASP.NET Core's `UseRateLimiter` |
 | `void shapeProblems(ref this, IProblemShaper* shaper)` | Adds a [shaper](#iproblemshaper) run on every problem the application writes, after those added before it |
 | `void fallback(ref this, IEndpoint* endpoint)` | The endpoint of a request that no [route](#routes) takes, as ASP.NET Core's `MapFallback`: a page that a script in the browser routes itself; with none, such a request is answered 404 |
 | `async Result<void, IoError> handleAsync(read this, ref HttpContext ctx)` | Runs the links and the endpoint, and answers the error one of them gives back, as [`HttpError`](#httperror) says |
@@ -1432,6 +1433,8 @@ What a route says of itself, given after its endpoint or a group's state; `Route
 | `List<string>? denyNetworks = null` | The networks whose clients the route refuses, 403, as `allowNetworks`; a client of one of them is refused even when `allowNetworks` takes it |
 | `string? cors = null` | The name of the route's [policy of CORS](#requests-from-other-origins), one of those `app.useCors(...)` is given; `null` for its group's, or the default policy. A name the link does not have, and any with no link, end the run before it serves |
 | `bool? crossOriginProtection = null` | `false` for a route the [protection against requests from other sites](#requests-from-other-origins) lets through, one that takes forms from other sites; `null` for its group's, protected |
+| `string? rateLimit = null` | The name of the route's [policy of limits on rate](#limits-on-rate), one of those `app.useRateLimiter(...)` is given, which counts its requests after the global one; `null` for its group's, or none. A name the link does not have, and any with no link, end the run before it serves |
+| `bool? rateLimiting = null` | `false` for a route no [policy of limits on rate](#limits-on-rate) counts, the global one too, as ASP.NET Core's `DisableRateLimiting`; `null` for its group's, counted. A route that also names a policy ends the run before it serves |
 
 ## `Endpoint`
 
@@ -1875,7 +1878,7 @@ runs where `start` adds it, and one that does one of these things takes its plac
 | 7 | `useCrossOriginProtection` | `UseAntiforgery` |
 | 8 | Authorization | `UseAuthorization` |
 | 9 | Sessions | `UseSession` |
-| 10 | Limits on rate | `UseRateLimiter` |
+| 10 | `useRateLimiter` | `UseRateLimiter` |
 | 11 | Timeouts | `UseRequestTimeouts` |
 | 12 | Caching | `UseOutputCache` |
 | 13 | Compression | `UseResponseCompression` |
@@ -1954,7 +1957,7 @@ A link of `std` given what is wrong ends the run before it serves, every mistake
 
 ```text
 `app.useHostFiltering()`: the host `shop.example:80` has a port: a host is taken at every port
-`app.useForwardedHeaders()` was called after `app.useHostFiltering()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, `useCors` and `useCrossOriginProtection`, in that order; the program's own links run where `start` adds them
+`app.useForwardedHeaders()` was called after `app.useHostFiltering()`, whose link runs after its own: `start` adds the links of `std` in the order they run, `useHttpLogging` around the rest; `useForwardedHeaders`, `useHostFiltering` and `usePathBase`, in that order, before the endpoint is found; then `useHsts`, `useHttpsRedirection`, `useSecurityHeaders`, `useNetworkFiltering`, `useCors`, `useCrossOriginProtection` and `useRateLimiter`, in that order; the program's own links run where `start` adds them
 `app.useForwardedHeaders()`: the proxy `10.0.0.1/8` is not an address or a network, `10.0.0.5` or `10.0.0.0/8`
 `app.usePathBase()` was called twice: each link of `std` runs once
 ```
@@ -2085,6 +2088,68 @@ A preflight from `https://app.shop.example` for `POST /api/orders` with `content
 with the first two. The same from `https://evil.example`, 204 and 403 without them; a form of `evil.example`
 posted to `/payments/back`, 200. A policy of any origin with credentials, an origin that is not one, two policies
 of one name and a route that names a policy the link does not have end the run before it serves.
+
+### Limits on rate
+
+`app.useRateLimiter(...)` counts each request in a partition, as ASP.NET Core's `UseRateLimiter`, by the policies
+of [`RateLimiter`](#ratelimiter): the one `global` names counts every request first, one no route takes among
+them, and then the one its [`Route`](#route)`.rateLimit` names, a [group's](#groups-of-routes) for its routes, a
+route's own over it. A request past either is answered 429 at once, as a [problem](#httperror), with
+`retry-after` in whole seconds until a permit is freed; no request waits in the server's memory. A route that
+says `Route { rateLimiting = false }` is counted by none, the global policy too: a probe of
+[health](#the-probes-of-health) under a global limit.
+
+- **What a policy counts** is its [`kind`](#ratelimitkind): `permits` requests in each fixed `window`; in any
+  window that moves in `segments` steps; tokens of a bucket that holds `permits` and gains `tokensPerWindow`
+  each `window`, a request taking one; or `permits` requests served at once, which frees a permit when one ends,
+  also when its endpoint panics, and whose 429 says no `retry-after`.
+- **Whom it counts together** is its [`partition`](#ratepartition): each client apart (the default), an address
+  of v4 by itself and one of v6 by its `/64`, since one machine holds 2^64 of them, the client being the one the
+  [forwarded headers](#the-links-in-front) left; every request together; or by the key an
+  [`IRateKey`](#iratekey) of the program gives, an account or a tenant, which counts none of a request it gives
+  `null` for. A partition by the user comes with authentication.
+- **The table** of a policy keeps `maxPartitions` (100,000) partitions, in 64 parts each with a lock of its own,
+  so the counts are exact with every thread counting; a new partition past it lets go of the one of its part used
+  least lately, never one of a concurrency still serving a request, so that a flood of new addresses cannot grow
+  it.
+
+```sg nocheck
+struct Shop {}
+
+async Result<TextAnswer, HttpError> item(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    return Ok(TextAnswer { text = "item\n" })
+}
+
+// The tenant of a request, in its header `x-tenant`; none for a request without it.
+struct TenantKey : IRateKey {
+    public string? keyOf(read this, read HttpContext ctx) {
+        var tenant = ctx.request.header("x-tenant") ?? return null
+        return (string.fromUtf8(tenant) ?? "").clone()
+    }
+}
+
+async Result<HttpApp<Shop>, AppError> start(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.useRateLimiter(RateLimiter {
+        policies = List<RateLimitPolicy> {
+            RateLimitPolicy { name = "each", kind = RateLimitKind.TokenBucket, permits = 100, window = Duration.fromSeconds(1), tokensPerWindow = 20 },
+            RateLimitPolicy { name = "reports", kind = RateLimitKind.Concurrency, permits = 4, partition = RatePartition.All },
+            RateLimitPolicy { name = "tenant", kind = RateLimitKind.SlidingWindow, permits = 1000, window = Duration.fromSeconds(60), segments = 6, partition = RatePartition.Key, key = new TenantKey {} }
+        },
+        global = "each"
+    })
+    app.routes.get("/items", item, Route { rateLimit = "tenant" })
+    app.routes.get("/reports", item, Route { rateLimit = "reports" })
+    app.routes.health("/health")
+    app.listen("127.0.0.1:8080")
+    return Ok(app)
+}
+```
+
+A client gets 100 requests at once and 20 a second after them; a tenant 1,000 in any minute; the server makes 4
+reports at once, whoever asks. A policy of a kind given a field it does not read (`segments` on a fixed window),
+missing one it needs, a `global` no policy is named, and a route that names a policy the link does not have end
+the run before it serves.
 
 ### The log of requests
 
@@ -2301,6 +2366,61 @@ What the [protection against requests from other sites](#requests-from-other-ori
 | Field | Default | What it is |
 |---|---|---|
 | `List<string> trustedOrigins` | empty | The origins whose requests are taken, as `CorsPolicy.origins` writes them but `*`; the origins the policy of CORS of a request's route takes are taken besides. One that is not an origin ends the run before it serves |
+
+## `RateLimiter`
+
+The policies of the link of [limits on rate](#limits-on-rate), as ASP.NET Core's `RateLimiterOptions`. A policy
+with no name, two of one name, a `global` no policy is named and `maxPartitions` under one end the run before it
+serves.
+
+| Field | Default | What it is |
+|---|---|---|
+| `List<RateLimitPolicy> policies` | empty | The policies, each of a name of its own |
+| `string? global` | `null` | The name of the policy that counts every request before the policy of its route, one no route takes among them, as ASP.NET Core's `GlobalLimiter`; `null` for none |
+| `int maxPartitions` | 100000 | The most partitions each policy keeps; a new one past it lets go of the one used least lately in its part of the table |
+
+## `RateLimitPolicy`
+
+A policy of limits on rate: what it counts, and whom together. A field its kind does not read, one it needs that
+is missing, and fewer than one permit end the run before it serves.
+
+| Field | Default | What it is |
+|---|---|---|
+| `string name` | `""` | Its name, which `Route.rateLimit` and `RateLimiter.global` give |
+| `RateLimitKind kind` | `FixedWindow` | How it counts: [below](#ratelimitkind) |
+| `int permits` | 0 | The requests of a window, the tokens of a full bucket, or the requests served at once; one at least |
+| `Duration? window` | `null` | The time of a window, or the time in which a bucket gains `tokensPerWindow`; longer than none, and not of `Concurrency` |
+| `int? segments` | `null` | The steps a sliding window moves in, one at least, each `window` divided by them; only of `SlidingWindow`, which needs them |
+| `int? tokensPerWindow` | `null` | The tokens a bucket gains each `window`, never past `permits`; only of `TokenBucket`, which needs them |
+| `RatePartition partition` | `Address` | Whom it counts together: [below](#ratepartition) |
+| `IRateKey*? key` | `null` | What gives the key of a request, for `RatePartition.Key`, which needs it; of no other |
+
+## `RateLimitKind`
+
+ASP.NET Core's four limiters, with no queue.
+
+| Value | What it counts |
+|---|---|
+| `FixedWindow` | `permits` requests in each `window`, counted again from none when it ends |
+| `SlidingWindow` | `permits` requests in any `window`, which moves in `segments` steps: a request is counted until the window has moved past the step it came in |
+| `TokenBucket` | A bucket of `permits` tokens, full at first, a request taking one; `tokensPerWindow` more each `window` |
+| `Concurrency` | `permits` requests served at once; a request past them is answered with no `retry-after`, as no time frees a permit |
+
+## `RatePartition`
+
+| Value | Whom a policy counts together |
+|---|---|
+| `All` | Every request: a limit of the whole server, or of an endpoint that costs much |
+| `Address` | Each client, as the forwarded headers leave it: an address of v4 by itself, one of v6 by its `/64`, a v4 address in v6 as the v4 one; the clients of a unix socket no proxy named are one |
+| `Key` | The requests of each key the policy's `key` gives |
+
+## `IRateKey`
+
+`public interface IRateKey : ISendable { string? keyOf(read this, read HttpContext ctx) }`: the key of a request's
+partition, for a policy of `RatePartition.Key`, as the function of ASP.NET Core's `RateLimitPartition`: the account
+a login names, so that its tries are counted for the account and not only for each address; the tenant of a
+route. `null` for a request the policy does not count. It is shared by every connection's task, so it is lent
+`read`, and is called once the route is found, before the endpoint reads the body.
 
 ## `IMiddleware`
 

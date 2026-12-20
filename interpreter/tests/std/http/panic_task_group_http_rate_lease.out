@@ -1,0 +1,10 @@
+a panic: 500
+the next: 200
+panic: the endpoint fails
+  --> http/panic_task_group_http_rate_lease.sg:9:9
+ 9 |         panic("the endpoint fails")
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `httpServeTaken<HttpApp<Shop>>` started here:
+  --> <built-in>/std/http/server.sg:400:49
+ 400 |                         null => connections.add(httpServeTaken(share core, HttpStream { inner = new stream }, at.setup.protocols, info, slot, aborted))
+     |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

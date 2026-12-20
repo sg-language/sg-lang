@@ -249,6 +249,7 @@ Instant	library type	Types of the library	a type of the library, in Time		https:
 IoError	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#ioerror
 IpNetwork	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#ipnetwork
 IProblemShaper	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iproblemshaper
+IRateKey	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#iratekey
 IReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
 IRows	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#irows
 ISeekableReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#the-contracts-of-a-stream
@@ -302,6 +303,10 @@ ProcessChange	library type	Types of the library	a type of the library, in Shells
 ProcessError	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#exitstatus-and-processerror
 PublicKey	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures
 Random	library type	Types of the library	a type of the library, in Random numbers		https://sg-lang.org/library/random#random
+RateLimiter	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ratelimiter
+RateLimitKind	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ratelimitkind
+RateLimitPolicy	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ratelimitpolicy
+RatePartition	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#ratepartition
 RawMode	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#a-raw-terminal
 Received	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#udpsocket
 Redirect	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#redirect
