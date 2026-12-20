@@ -221,7 +221,10 @@ built of the framework, routing and the middleware leaves `std` for packages, ke
    takes it ([3855 to 3861](../../decisions/2026-12-20.md#methods-of-an-interface-with-a-body)). Done on 20
    December 2026.
 4. The doors of the modules, each proven by a kind outside `std`: `sql`, built again async first (3846), `log`,
-   `net`, `tls`, `crypto`, `hash`, `compression` and `time`.
+   `net`, `tls`, `crypto`, `hash`, `compression` and `time`. `sql` was gone over on 20 December 2026 ([3862 to
+   3870](../../decisions/2026-12-20.md#the-doors-of-a-database)): async alone, `std`'s types over a driver's
+   `IDriver` and `IConnection`, the rows read on the connection, a reader and a transaction that lend it, a
+   `SqlText` for every command, in four pull requests, proven by a driver of the tests over a socket.
 
 Then each module of the library is measured ([choice
 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), the server's memory of a connection,
