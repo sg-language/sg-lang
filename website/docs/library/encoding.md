@@ -339,6 +339,7 @@ What each type tells the encoder:
 | `DateTime`, `DateTimeOffset` | `writeSpecial`, with a [`SpecialValue`](#specialvalue-and-specialkind) |
 | `decimal`, a distinct type of one | `writeSpecial` with `SpecialValue.Decimal`: JSON writes it as a number with its digits, `12.50`, and a format with no decimal of its own as its text |
 | [`Uuid`](uuid.md) | `writeSpecial` with `SpecialValue.Uuid`: a format of text writes its text in small letters, JSON as a string |
+| [`Date`](time.md#date) | `writeSpecial` with `SpecialValue.Date`: a format of text writes its text, `2026-12-20`, JSON as a string |
 | `Duration` | In a format people read (`readable`), `writeString` with its text as `format` writes it, `1.5s`; in another, `writeLong` with its nanoseconds |
 | `SocketAddress` | `writeString` with its text, `127.0.0.1:8080`, in every format |
 
@@ -421,6 +422,7 @@ What each type asks the decoder for:
 | `DateTime`, `DateTimeOffset` | `readSpecial` with a [`SpecialKind`](#specialvalue-and-specialkind), or `readString` when the format holds it as text |
 | `decimal`, a distinct type of one | `readSpecial` with `SpecialKind.Decimal`, which JSON answers from the digits of a number, never through a `double`; or `readString` and [`decimal.parse`](numbers.md) when the format holds it as text. A number it does not hold is `OutOfRange`, never rounded, and a text where JSON gives a number `WrongKind` |
 | [`Uuid`](uuid.md) | `readSpecial` with `SpecialKind.Uuid`, which JSON answers from a string by `Uuid.parse`, telling any other value `must be a UUID`; or `readString` and `Uuid.parse` when the format gives `null`. A text that is not one is `InvalidText` |
+| [`Date`](time.md#date) | `readSpecial` with `SpecialKind.Date`, which JSON answers from a string by `Date.parse`, telling any other value `must be a date`; or `readString` and `Date.parse` when the format gives `null`. A text that is not one is `InvalidText` |
 | `Duration` | `readSpecial` with [`SpecialKind.Duration`](#specialvalue-and-specialkind) first, which a format with times of its own answers; then, in a format people read, its text as `format` writes it, by [`Duration.parse`](time.md); in another, its nanoseconds by `readLong` |
 | `SocketAddress` | Its text, by `SocketAddress.parse`, in every format |
 
@@ -718,6 +720,7 @@ gives the value, or `null` when it holds the kind as text, which the type then r
 | `Duration(Duration value)` | A time, for a format with times of its own, which gives one read. No format of `std` has: a `Duration` is written as its text or its nanoseconds, and read, the decoder is asked with `SpecialKind.Duration` first, so a format people read knows that the text it gives next is a time, and tells an error of it as one |
 | `Decimal(decimal value)` | A number of decimal digits, with the zeros at its end. JSON writes it as a number, `12.50`, and reads one exactly; the parameter of a command is a `DbValue.Decimal`; a format with no decimal of its own writes its text |
 | `Uuid(Uuid value)` | A [UUID](uuid.md). JSON writes it as a string of its text and reads one; the parameter of a command is a `DbValue.Uuid`; a format with no UUID of its own writes its text |
+| `Date(Date value)` | A [day](time.md#date) without its time. JSON writes it as a string of its text, `2026-12-20`, and reads one; the parameter of a command is a `DbValue.Date`; a format with no day of its own writes its text |
 
 ## A kind known by its name
 

@@ -477,6 +477,12 @@ public struct DateTime : ICopyable, IEquatable, IHashable, IComparable, IFormatt
         return weekday(floorDivide(this.ns, 86400000000000))
     }
 
+    // The day of the moment in UTC (choice 3921): `toLocal().date()` is its day where the program
+    // runs.
+    public Date date(read this) {
+        return Date { days = (int)floorDivide(this.ns, 86400000000000) }
+    }
+
     // The moment as HTTP writes it in `Date` and `Last-Modified` (RFC 9110's IMF-fixdate, choice
     // 1866): `Sun, 06 Nov 1994 08:49:37 GMT`, always in GMT, the part of a second left out.
     public string toHttpDate(read this) {
@@ -678,6 +684,11 @@ public struct DateTimeOffset : ICopyable, IEquatable, IHashable, IComparable, IF
         return weekday(floorDivide(this.wallSeconds(), 86400))
     }
 
+    // The day the clocks of the place show at the moment (choice 3921).
+    public Date date(read this) {
+        return Date { days = (int)floorDivide(this.wallSeconds(), 86400) }
+    }
+
     // The time from `earlier` to this moment, whatever their offsets; negative when `earlier` is
     // later.
     public Duration since(read this, DateTimeOffset earlier) {
@@ -725,6 +736,115 @@ public struct DateTimeOffset : ICopyable, IEquatable, IHashable, IComparable, IF
         return floorDivide(this.ns, 1000000000) + this.ahead
     }
 }
+
+// A day of the calendar, with no time and no place (choice 3918): a birthday, the day an invoice
+// falls due, the same day wherever it is read, though the moments of it are not. It holds the years
+// 1 to 9999 of the Gregorian calendar, also before it was in use, as `DateTime` counts. `Date.of` and
+// `Date.parse` make one, and a moment gives its own: `DateTime.now().toLocal().date()` is today where
+// the program runs. In order by the day.
+public struct Date : ICopyable, IEquatable, IHashable, IComparable, IFormattable {
+    // The days since 1970-01-01, negative before it.
+    int days
+
+    // The day of these parts (choice 3920): `InvalidMonth`, `InvalidDay` for a day the month has
+    // not (30 February, 29 February of a year that is not a leap year), and `OutOfRange` for a year
+    // outside 1 to 9999, checked in that order.
+    public Result<Date, DateError> of(int year, int month, int day) {
+        if month < 1 || month > 12 {
+            return Error(DateError.InvalidMonth)
+        }
+        if day < 1 || day > daysInMonth(year, month) {
+            return Error(DateError.InvalidDay)
+        }
+        if year < 1 || year > 9999 {
+            return Error(DateError.OutOfRange)
+        }
+        return Ok(Date { days = (int)daysFromCivil(year, month, day) })
+    }
+
+    // A day written as RFC 3339's `full-date`, `2026-12-20`, and in no other form (choice 3925):
+    // `InvalidText` at the first byte that does not fit, then the parts checked as `of` checks them.
+    public Result<Date, DateError> parse(read string text) {
+        nint at = 0
+        var year = try digitsAt(text, ref at, 4)
+        try expect(text, ref at, '-')
+        var month = try digitsAt(text, ref at, 2)
+        try expect(text, ref at, '-')
+        var day = try digitsAt(text, ref at, 2)
+        if at != text.length() {
+            return Error(DateError.InvalidText(at))
+        }
+        return Date.of(year, month, day)
+    }
+
+    public int year(read this) {
+        return civilFromDays(this.days).year
+    }
+
+    public int month(read this) {
+        return civilFromDays(this.days).month
+    }
+
+    public int day(read this) {
+        return civilFromDays(this.days).day
+    }
+
+    public DayOfWeek dayOfWeek(read this) {
+        return weekday(this.days)
+    }
+
+    // The day `count` days later, earlier for a negative count (choice 3923). A day outside the
+    // years 1 to 9999 is a panic in every build: the count is checked, never wrapped.
+    public Date plusDays(read this, int count) {
+        long days = this.days
+        days += count
+        if days < FirstDay || days > LastDay {
+            panic($"Date.plusDays({count}) from {this} is outside the years 1 to 9999")
+        }
+        return Date { days = (int)days }
+    }
+
+    // The day `count` months later, earlier for a negative count, on the same day of the month, or
+    // on the last day of a month too short for it: 31 January and a month is 28 February, or the
+    // 29th in a leap year. A year is `plusMonths(12)`. A panic outside the years 1 to 9999, as for
+    // `plusDays`.
+    public Date plusMonths(read this, int count) {
+        var date = civilFromDays(this.days)
+        long months = date.year
+        months = months * 12 + date.month - 1 + count
+        var year = floorDivide(months, 12)
+        if year < 1 || year > 9999 {
+            panic($"Date.plusMonths({count}) from {this} is outside the years 1 to 9999")
+        }
+        var month = (int)floorModulo(months, 12) + 1
+        var day = date.day
+        var last = daysInMonth(year, month)
+        if day > last {
+            day = last
+        }
+        return Date { days = (int)daysFromCivil(year, month, day) }
+    }
+
+    // The days from `earlier` to this day; negative when `earlier` is later.
+    public int daysSince(read this, Date earlier) {
+        return this.days - earlier.days
+    }
+
+    public int compare(read this, read Date other) {
+        return this.days.compare(other.days)
+    }
+
+    // RFC 3339's `full-date`: `2026-12-20`.
+    public void format(read this, ref Formatter f) {
+        var date = civilFromDays(this.days)
+        f.write($"{date.year:D4}-{date.month:D2}-{date.day:D2}")
+    }
+}
+
+// The days from 1970-01-01 to the first and to the last day a `Date` holds, 0001-01-01 and
+// 9999-12-31.
+const long FirstDay = -719162
+const long LastDay = 2932896
 
 struct Civil : ICopyable {
     int year

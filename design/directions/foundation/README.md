@@ -230,8 +230,9 @@ built of the framework, routing and the middleware leaves `std` for packages, ke
    ([3876 to 3890](../../decisions/2026-12-20.md#reading-the-rows-of-a-database)): a column read as its type, rows
    into structs, several results, and the kinds of a database of its own; `decimal` and `Uuid` are built
    ([3891 to 3903](../../decisions/2026-12-20.md#a-decimal-number),
-   [3904 to 3915](../../decisions/2026-12-20.md#a-uuid-an-identifier-made-anywhere)), and a day and a time of day
-   come before transactions.
+   [3904 to 3915](../../decisions/2026-12-20.md#a-uuid-an-identifier-made-anywhere)), and so is a day, `Date`
+   ([3918 to 3929](../../decisions/2026-12-20.md#a-day-and-a-time-of-day), [its page](date-and-time-of-day.md));
+   a time of day comes before transactions.
 
 Then each module of the library is measured ([choice
 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), the server's memory of a connection,
@@ -292,7 +293,8 @@ once, with a page and choices of its own (3068):
 The pages of the server, middleware, TLS, HTTP/2, WebSocket and compression ask nothing of the language.
 [`postgres.md`](postgres.md#what-the-language-gains) asks for two types SG lacks, which come before its slice of
 values, each with a page of its own (3122): [`Uuid`](uuid.md), a type of `std`, and [`decimal`](decimal.md), a
-number type of the language (3186).
+number type of the language (3186). [Reading the rows](sql.md) asked for two more before transactions (3889), a day
+and a time of day, types of `std` [set out on a page of their own](date-and-time-of-day.md).
 
 ## Measured at the end
 

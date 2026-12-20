@@ -529,6 +529,7 @@ const int JsonWantObject = 17
 const int JsonWantVariant = 18
 const int JsonWantDecimal = 19
 const int JsonWantUuid = 20
+const int JsonWantDate = 21
 
 // How many bytes of a name of the input a path shows: one longer is cut, so that an error does not
 // hold what the input holds.
@@ -602,6 +603,8 @@ void jsonTell(ref Formatter f, DecodeError code, int wanted) {
                 f.write("must be a number")
             } else if wanted == JsonWantUuid {
                 f.write("must be a UUID")
+            } else if wanted == JsonWantDate {
+                f.write("must be a date")
             } else if wanted == JsonWantChar {
                 f.write("must be a string of one character")
             } else if wanted == JsonWantText || wanted == JsonWantVariant {
@@ -656,6 +659,8 @@ void jsonTell(ref Formatter f, DecodeError code, int wanted) {
                 f.write("must be Base64 with its padding")
             } else if wanted == JsonWantUuid {
                 f.write("must be a UUID")
+            } else if wanted == JsonWantDate {
+                f.write("must be a date")
             } else {
                 f.write("is not a text its type reads")
             }

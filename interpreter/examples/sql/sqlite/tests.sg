@@ -421,6 +421,35 @@ test "a UUID is its text in small letters, and is read from a text in either cas
     try uuidAsText().wait()
 }
 
+async Result<void, DbError> dayAsText() {
+    var token = CancellationToken.None
+    var db = try await open("sqlite::memory:")
+    _ = try await db.executeAsync($"create table t (day date, plain)", token)
+    var day = Date.of(2026, 12, 20) ?? panic("not a day")
+    _ = try await db.executeAsync($"insert into t values ({day}, {day})", token)
+    _ = try await db.executeAsync($"insert into t values ('20.12.2026', date('2026-12-21'))", token)
+    var rows = db.reader($"select day, plain, typeof(day) from t")
+    assert(try await rows.nextAsync(token))
+    // A day is its text, which a column declared `date` gives as a day; any other gives its text.
+    assert(rows.value(0) is Date(kept) && kept == day)
+    assert(rows.value(1) is Text(text) && text == "2026-12-20")
+    assert(rows.value(2) is Text(kind) && kind == "text")
+    assert((try rows.get<Date>(1)) == day)
+    assert(try await rows.nextAsync(token))
+    // A text that is no day stays a text in a column declared `date`.
+    assert(rows.value(0) is Text(other) && other == "20.12.2026")
+    // SQLite's own `date()` writes a day as `Date` does.
+    assert((try rows.get<Date>(1)) == day.plusDays(1))
+    assert(!(try await rows.nextAsync(token)))
+    // And compares it: the texts of days sort as the days do.
+    assert((try await db.queryValueAsync<long>($"select count(*) from t where plain < date({day}, '+1 day')", token)) == 1)
+    return Ok()
+}
+
+test "a day is its text, which SQLite's date functions write and compare" {
+    try dayAsText().wait()
+}
+
 async Result<void, DbError> statementByStatement() {
     var token = CancellationToken.None
     var db = try await open("sqlite::memory:")

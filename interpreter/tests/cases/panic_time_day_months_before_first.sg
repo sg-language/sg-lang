@@ -1,0 +1,6 @@
+// A month before the year 1 is a panic in every build, as a day outside the range is.
+void main() {
+    var first = Date.of(1, 3, 31) ?? panic("a day")
+    print(first.plusMonths(-2))
+    print(first.plusMonths(-3))
+}

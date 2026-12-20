@@ -1,0 +1,4 @@
+void main() {
+    var day = Date { days = 0 }
+    print(day)
+}

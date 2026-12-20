@@ -1,0 +1,4 @@
+panic: Date.plusDays(1) from 9999-12-31 is outside the years 1 to 9999
+  --> panic_time_day_past_last.sg:4:11
+ 4 |     print(last.plusDays(1))
+   |           ^^^^^^^^^^^^^^^^

@@ -209,6 +209,7 @@ a field with [`skip`](../../words/skip.md), is not written. What each type is in
 | A union | An object whose first member, `"type"`, names the variant, then what the variant carries: `{"type":"Card","lastDigits":"4242"}`, and `{"type":"Cash"}` for one that carries nothing |
 | `DateTime`, `DateTimeOffset` | A string in RFC 3339 |
 | [`Uuid`](uuid.md) | A string of its text in small letters, `"017f22e2-79b0-7cc3-98c4-dc0c0c07398f"` |
+| [`Date`](time.md#date) | A string of RFC 3339's `full-date`, `"2026-12-20"` |
 | `Duration`, `SocketAddress` | A string, the text each prints: `"1.5s"`, `"127.0.0.1:8080"` |
 | `JsonValue` | The value it is, for a part whose shape is not known when the program is written |
 
@@ -316,7 +317,10 @@ rules of reading:
   digit other than 0 past the 28th after the point among them, is `OutOfRange`, never rounded
   (`$.total: a decimal does not hold it`); a string is `WrongKind`, as it is for a `double`.
 - **A `Uuid` is read from a string of RFC 9562's text,** its hex digits in either case, and only that form: braces,
-  `urn:uuid:` or 32 digits without hyphens, a number and a `null` are each `$.id: must be a UUID`.
+  `urn:uuid:` or 32 digits without hyphens, and a number are each `$.id: must be a UUID`; a `null` is
+  `must not be null`, as for any value that is not a `T?`.
+- **A `Date` is read from a string of RFC 3339's `full-date`,** `"2026-12-20"`, and only that form: a day its
+  month has not, a moment, `"20.12.2026"` and a number are each `$.birthday: must be a date`.
 - **Bytes are a string in Base64 with its padding** (RFC 4648), as `Json.encode` writes them and
   [`Base64.decode`](encoding.md#base64) reads them: a string without its padding, in the alphabet of URLs or
   with a space in it is an error.

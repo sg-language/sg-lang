@@ -18,6 +18,9 @@ public open union DbValue : IFormattable, IClonable, IEncodable {
     // A UUID of RFC 9562 (choice 3912): PostgreSQL's `uuid`, SQL Server's `uniqueidentifier`. A
     // database with no such kind keeps its text, which a row reads back, or its 16 bytes.
     Uuid(Uuid value)
+    // A day without its time (choice 3928): PostgreSQL's and SQL Server's `date`. A database with
+    // no such kind keeps its text, `2026-12-20`, which a row reads back.
+    Date(Date value)
     Text(string value)
     Bytes(List<byte> value)
     Bool(bool value)
@@ -34,6 +37,7 @@ public open union DbValue : IFormattable, IClonable, IEncodable {
             Real(value) => f.write($"{value}")
             Decimal(value) => f.write($"{value}")
             Uuid(value) => f.write(value)
+            Date(value) => f.write(value)
             Text(value) => f.write(value)
             Bytes(value) => f.write($"{value.length()} {(value.length() == 1 ? "byte" : "bytes")}")
             Bool(value) => f.write($"{value}")
@@ -51,6 +55,7 @@ public open union DbValue : IFormattable, IClonable, IEncodable {
             Real(value) => to.writeDouble(value)
             Decimal(value) => to.writeSpecial(SpecialValue.Decimal(value))
             Uuid(value) => to.writeSpecial(SpecialValue.Uuid(value))
+            Date(value) => to.writeSpecial(SpecialValue.Date(value))
             Text(value) => to.writeString(value)
             Bytes(value) => to.writeBytes(value)
             Bool(value) => to.writeBool(value)
