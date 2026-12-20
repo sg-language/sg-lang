@@ -131,8 +131,8 @@ is taken on one clock, since the clock of the system can be set and go back.
 
 ## `DateTime`
 
-The nanoseconds since 1970-01-01T00:00:00Z, without leap seconds, for the years 1677 to 2262, in the
-Gregorian calendar.
+The nanoseconds since 1970-01-01T00:00:00Z in a `long`, without leap seconds, in the Gregorian calendar: from
+1677-09-21T00:12:43.145224192Z to 2262-04-11T23:47:16.854775807Z.
 
 | Signature | What it does |
 |---|---|
