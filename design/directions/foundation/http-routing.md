@@ -341,7 +341,8 @@ function in an endpoint and give it to `add`.
     on `ctx.stopping` (part 6, proposal 12), as .NET 10's `TypedResults.ServerSentEvents`. As there, nothing is
     sent while there is no event: a client a proxy cut off for being quiet connects again, as `EventSource` does
     by itself. A route of events says it has no timeout
-    ([part 8, proposal 14](http-middleware.md#limits)), once a route has one (slice 3).
+    ([part 8, proposal 14](http-middleware.md#limits)): the answer of events lets go of the time of its request
+    as it begins (built on 20 December 2026 with the timeouts).
 
 ## Groups and what a route says
 
@@ -647,8 +648,9 @@ function in an endpoint and give it to `add`.
    given in `Route`, `Route`, `ctx.endpoint`; the page of the site on a program of many endpoints. *Its groups
    built on 19 December 2026 (choices 3764 to 3767), and its second part on the same day (choices 3768 to 3772):
    `Route` with `name` and `maxBodyBytes`, `ctx.endpoint` and `call.endpoint`; and the page of the site on a program
-   of many endpoints on the same day, which ends it. The timeout of a route, and a route of events that has none, wait for the
-   timeouts of part 8, its fourth slice ([limits](http-middleware.md#the-slices)).*
+   of many endpoints on the same day, which ends it. The timeout of a route, and a route of events that has none, came
+   on 20 December 2026 with the timeouts of part 8, its fourth slice ([limits](http-middleware.md#the-slices)),
+   and `compressedBodies` with them.*
 4. **Links made from a route,** from the function, and the name an endpoint is given by its module and its
    function (proposal 20), with the record of a function that tells two apart, one feature of the language; the
    page of a program of many endpoints shows both. *Built on 19 December 2026: `handler.name()` (choice 3773),

@@ -193,6 +193,9 @@ public open union HttpError : IFormattable {
     // The values of a form that the body of an endpoint does not take, each with the name of its
     // field.
     Form(List<HttpValueError> errors)
+    // A wait a token ended (part 8, proposal 14): `ctx.aborted` cancelled, as the time of the
+    // request runs out, given to `Task.delay`, a channel or `token.check()`.
+    Cancelled(Cancelled cause)
 
     // An answer of `status` and nothing more: `HttpError.status(404)`. A panic for a status that
     // is not one of an error, from 400 to 599.
@@ -218,6 +221,7 @@ public open union HttpError : IFormattable {
             Json(e) => f.write($"{e}")
             Io(e) => f.write($"{e}")
             Header(e) => f.write($"{e}")
+            Cancelled(c) => f.write($"{c}")
             Values(errors) or Form(errors) => {
                 if errors.isEmpty() {
                     f.write("values of the request that are not taken")
@@ -500,6 +504,18 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         this.addAfterRouting(new link, HttpPlaceRateLimit)
     }
 
+    // Adds the link of timeouts (part 8, proposal 14), after the limits on rate, as ASP.NET Core's
+    // `UseRequestTimeouts`: the time of a request is its route's, `Route.timeout`, or
+    // `options.defaultTimeout`; when it runs out, `ctx.aborted` is cancelled, and an endpoint that
+    // gives back the `Cancelled` of a wait on it before its answer has begun is answered 504. A
+    // time that is not one is an error of the start, and so is a route that says one without the
+    // link.
+    public void useRequestTimeouts(ref this, RequestTimeouts options) {
+        this.placing("useRequestTimeouts", HttpPlaceTimeout, false)
+        var link = HttpTimeoutLink.made(options, ref this.mistakes)
+        this.addAfterRouting(new link, HttpPlaceTimeout)
+    }
+
     // Puts a link of `std` in its place (choice 3106): one added twice, after a link of a later
     // place, or before routing after a link of `use`, is a mistake of the start, which names the
     // two and writes the order.
@@ -699,6 +715,9 @@ public struct HttpApp<S> : IHttpApplication where S : ISendable {
         if rate is not null {
             app.mistakes.add(rate)
         }
+        if !app.added("useRequestTimeouts") && app.routes.table.saysTimeout() {
+            app.mistakes.add("a route says a time in `Route.timeout`, and times are kept by the link of timeouts, which `app.useRequestTimeouts(...)` adds")
+        }
         if !app.mistakes.isEmpty() {
             var text = List<byte>()
             for mistake in app.mistakes {
@@ -833,7 +852,7 @@ async Result<void, IoError> httpAnswerError(ref HttpContext ctx, HttpError error
     // An error of the connection: of the stream the body was read from, or an event written to.
     var connection = false
     match read error {
-        Io(_) => connection = true
+        Io(_) or Cancelled(_) => connection = true
         Json(e) => {
             match read e.kind {
                 Read(_) => connection = true
@@ -1015,6 +1034,7 @@ string httpPointer(read string name) {
 IoError httpCauseOf(HttpError error) {
     match error {
         Io(e) => return e
+        Cancelled(c) => return IoError.Cancelled(c)
         Json(e) => {
             match e.kind {
                 Read(cause) => return cause

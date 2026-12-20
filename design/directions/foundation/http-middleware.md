@@ -12,7 +12,7 @@ the order checked at the start (proposal 1, choice 3106), authorization open unt
 route in the log of requests, not its path (proposal 20, choice 3145). It sets out the links of the pipeline that
 `std` gives, written on the contracts of [the framework](http-framework.md) (part 6) and of
 [routing](http-routing.md) (part 7). The answers of errors are part 6's own; TLS is part 12, compression beyond gzip
-and deflate part 16, the log's format part 17. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 22 to 25 on 16 December 2026 and changed the places of proposal 1 (choices 3586 and 3588 to 3592, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The links in front were built on 19 December 2026 ([choices 3807 to 3810](../../decisions/2026-12-19.md#the-links-in-front)): each link of `std` added by a method of its own (3807), the path base in the first slice (3808), no port for HTTPS an error at the start (3809), and the forwarded headers a proxy writes taken alone (3810). HTTPS and the networks were built the same day ([choice 3811](../../decisions/2026-12-19.md#https-and-the-networks)): HSTS, the redirect to HTTPS, the headers of security and the networks taken, and the peer of a unix socket a proxy without a name (3811). The files were built on 20 December 2026 ([choices 3818 to 3820](../../decisions/2026-12-20.md#the-files)): the system's sending of a file with the measurements (3818), how long a client keeps them said by the program (3819), and the page of an application of one page sent for the paths it reads itself (3820). The requests from other origins were built the same day ([choices 3823 to 3826](../../decisions/2026-12-20.md#requests-from-other-origins)): a policy of CORS takes `null` when it names it (3823), the protection takes the origins the policy of a route takes (3824), `useDefaults` adds the protection (3825), and a route gets out of it with `Route { crossOriginProtection = false }` (3826). The limits on rate were built the same day ([choices 3827 to 3829](../../decisions/2026-12-20.md#limits-on-rate)): a policy one struct of its kind (3827), a route out of every policy with `Route { rateLimiting = false }` (3828), and bodies sent compressed taken by a route with no link of their own (3829).*
+and deflate part 16, the log's format part 17. [The inventory of ASP.NET Core](aspnetcore-inventory.md) added proposals 22 to 25 on 16 December 2026 and changed the places of proposal 1 (choices 3586 and 3588 to 3592, [the record](../../decisions/2026-12-16.md#the-inventory-of-aspnet-core)). The links in front were built on 19 December 2026 ([choices 3807 to 3810](../../decisions/2026-12-19.md#the-links-in-front)): each link of `std` added by a method of its own (3807), the path base in the first slice (3808), no port for HTTPS an error at the start (3809), and the forwarded headers a proxy writes taken alone (3810). HTTPS and the networks were built the same day ([choice 3811](../../decisions/2026-12-19.md#https-and-the-networks)): HSTS, the redirect to HTTPS, the headers of security and the networks taken, and the peer of a unix socket a proxy without a name (3811). The files were built on 20 December 2026 ([choices 3818 to 3820](../../decisions/2026-12-20.md#the-files)): the system's sending of a file with the measurements (3818), how long a client keeps them said by the program (3819), and the page of an application of one page sent for the paths it reads itself (3820). The requests from other origins were built the same day ([choices 3823 to 3826](../../decisions/2026-12-20.md#requests-from-other-origins)): a policy of CORS takes `null` when it names it (3823), the protection takes the origins the policy of a route takes (3824), `useDefaults` adds the protection (3825), and a route gets out of it with `Route { crossOriginProtection = false }` (3826). The limits on rate were built the same day ([choices 3827 to 3829](../../decisions/2026-12-20.md#limits-on-rate)): a policy one struct of its kind (3827), a route out of every policy with `Route { rateLimiting = false }` (3828), and bodies sent compressed taken by a route with no link of their own (3829). The timeouts and the bodies sent compressed were built the same day, as ASP.NET Core's ([choice 3830](../../decisions/2026-12-20.md#timeouts-and-bodies-sent-compressed)): what comes of a body sent compressed is held to the limit of the body, as what it opens to is. That ends the fourth slice.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The order](#the-order) · [In front](#in-front) · [Files](#files) ·
@@ -317,12 +317,24 @@ which needs no token.
 14. **A time for each request.** A route's `timeout` ([part 7](http-routing.md#groups-and-what-a-route-says))
     cancels the request's token when it runs out, as the client going does, and a request whose answer has not
     begun is answered 504; ASP.NET Core's `RequestTimeouts`. A route of a stream of events says it has none.
+    *Built on 20 December 2026 ([the record](../../decisions/2026-12-20.md#timeouts-and-bodies-sent-compressed)):*
+    `app.useRequestTimeouts(RequestTimeouts { defaultTimeout })`, after the limits on rate; `Route.timeout`, a
+    group's for its routes, `Duration.fromSeconds(0)` for none. While the link runs, `ctx.aborted` is the token of a
+    source linked to the request's that cancels itself when the time runs out; an endpoint that gives back the
+    error of a wait it ended, `HttpError.Cancelled` or `IoError.Cancelled`, before its answer has begun, is answered
+    504, its client still there; an answer begun is cut. An answer of events lets go of the time as it begins.
 
 15. **Bodies sent compressed** (`content-encoding: gzip`, `deflate`) are read through the decompressor of `std`,
-    and what comes out counts against the limit on the body, never what came in: a megabyte that decompresses to
-    a gigabyte stops at the limit. Off unless a route takes them: `Route { compressedBodies = true }`, read when
+    and what comes out counts against the limit on the body, as what came in does ([choice
+    3830](../../decisions/2026-12-20.md#timeouts-and-bodies-sent-compressed)): a megabyte that decompresses to a
+    gigabyte stops at the limit. Off unless a route takes them: `Route { compressedBodies = true }`, read when
     the route is found, as its `maxBodyBytes`, with no link of their own ([choice
     3829](../../decisions/2026-12-20.md#limits-on-rate)).
+    *Built on 20 December 2026 ([the record](../../decisions/2026-12-20.md#timeouts-and-bodies-sent-compressed)):*
+    gzip, `x-gzip` and deflate, of zlib's format or bare, alone and in one header, opened by every read of the
+    body, as a stream, JSON, a form or parts, over HTTP/1.1 and HTTP/2; past the limit 413, a body that does not
+    open 400, each closing the connection; another coding, or several, as it came, the headers as the client wrote
+    them.
 
 ## Caching and compression
 
@@ -447,9 +459,9 @@ take up before the preview. That a link allocates nothing on a request it does n
    a run that opens them (choice 3822).*
 3. **Cross-origin:** CORS, and the protection against requests from other sites. *Built on 20 December 2026: the
    slice is done (choices 3823 to 3826); the fuzzer of the links in front takes both.*
-4. **Limits:** limits on rate, timeouts, compressed bodies. *Limits on rate built on 20 December 2026 (choices
-   3827 and 3828); the fuzzer of the links in front takes them. The timeouts and the bodies sent compressed
-   (choice 3829) next.*
+4. **Limits:** limits on rate, timeouts, compressed bodies. *Built on 20 December 2026: the slice is done, limits
+   on rate (choices 3827 and 3828), the timeouts and the bodies sent compressed (choices 3829 and 3830); the fuzzer
+   of the links in front takes the limits on rate and the bodies sent compressed.*
 5. **Caching and compression:** the cache of answers, conditional requests, compression of answers.
 6. **Authorization,** of a route and of a resource, and authentication by a key of an API, with several schemes,
    signing in and out, the challenge and the refusal.

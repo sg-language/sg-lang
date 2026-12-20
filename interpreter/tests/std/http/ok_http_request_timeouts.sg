@@ -1,0 +1,343 @@
+// The link of `std` for a time of each request (part 8, slice 4, proposal 14), added by
+// `app.useRequestTimeouts(...)` after the limits on rate: when the time of a request runs out, its
+// `ctx.aborted` is cancelled, and an endpoint that gives back the `Cancelled` of a wait on it, of
+// `Task.delay` or of a read of the body, before its answer has begun, is answered 504; one whose
+// answer has begun is cut, one that gives back another error is answered as it says, and one that
+// waits on no token is served whenever it ends. A route says its own time, a group's for its
+// routes, and none with no time; an answer of events lets go of the time as it begins. What the
+// link and the routes are given that is wrong ends the run before it serves.
+
+struct Shop {}
+
+TextAnswer text(string said) {
+    return TextAnswer { text = said }
+}
+
+// The milliseconds the query `ms` says, 0 for none.
+int msOf(read HttpContext ctx) {
+    var asked = ctx.request.query("ms") ?? "0"
+    return int.parse(asked) ?? 0
+}
+
+// Waits as long as its query says, on the request's token.
+async Result<TextAnswer, HttpError> wait(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    try await Task.delay(msOf(ctx), ctx.aborted)
+    return Ok(text("waited\n"))
+}
+
+// Waits on no token: the time of its request does not end it.
+async Result<TextAnswer, HttpError> deaf(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    await Task.delay(msOf(ctx))
+    return Ok(text("waited, deaf\n"))
+}
+
+// Turns the end of its wait into an error of its own.
+async Result<TextAnswer, HttpError> own(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    if await Task.delay(msOf(ctx), ctx.aborted) is Error(_) {
+        return Error(HttpError.problem(409, "Busy", "the stock was being counted"))
+    }
+    return Ok(text("waited\n"))
+}
+
+// Begins its answer, then waits on the request's token.
+async Result<Written, HttpError> begun(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    try await ctx.response.beginAsync(200, "text/plain", null)
+    try await ctx.response.writeAsync("begun\n".asBytes())
+    try await ctx.response.flushAsync()
+    try await Task.delay(msOf(ctx), ctx.aborted)
+    try await ctx.response.writeAsync("ended\n".asBytes())
+    try await ctx.response.endAsync()
+    return Ok(Written {})
+}
+
+// Reads the body on the request's token, which a client that sends part of it keeps waiting.
+async Result<TextAnswer, HttpError> upload(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    var body = ctx.request.bodyReader()
+    var buffer = byte[64]
+    long count = 0
+    while true {
+        var n = try await body.readBytesAsync(ref buffer, ctx.aborted)
+        if n == 0 {
+            break
+        }
+        count += n
+    }
+    return Ok(text($"{count} bytes\n".toString()))
+}
+
+// Two events with a wait on the request's token between them.
+async Result<Written, HttpError> events(NoArgs none, read Shop shop, ref HttpContext ctx) {
+    var events = ctx.response.events()
+    try await events.sendTextAsync("tick", "1")
+    try await Task.delay(msOf(ctx), ctx.aborted)
+    try await events.sendTextAsync("tick", "2")
+    return Ok(Written {})
+}
+
+// A default time of 300 ms, routes of their own times, and a group of one.
+async Result<HttpApp<Shop>, AppError> timed(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.server.stopOnSignals = false
+    app.useRequestTimeouts(RequestTimeouts { defaultTimeout = Duration.fromMilliseconds(300) })
+    app.listen("127.0.0.1:0")
+    app.routes.get("/wait", wait)
+    app.routes.get("/deaf", deaf)
+    app.routes.get("/own", own)
+    app.routes.get("/begun", begun)
+    app.routes.map(List<string> { "POST" }, "/upload", upload)
+    app.routes.get("/events", events)
+    app.routes.get("/longer", wait, Route { timeout = Duration.fromMilliseconds(2000) })
+    app.routes.get("/none", wait, Route { timeout = Duration.fromSeconds(0) })
+    var slow = app.routes.group("/slow", new shared Shop {}, Route { timeout = Duration.fromSeconds(0) })
+    slow.get("/wait", wait)
+    slow.get("/short", wait, Route { timeout = Duration.fromMilliseconds(100) })
+    return Ok(app)
+}
+
+// No default: only the routes that say a time have one.
+async Result<HttpApp<Shop>, AppError> untimed(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.server.stopOnSignals = false
+    app.useRequestTimeouts(RequestTimeouts {})
+    app.listen("127.0.0.1:0")
+    app.routes.get("/wait", wait)
+    app.routes.get("/short", wait, Route { timeout = Duration.fromMilliseconds(100) })
+    return Ok(app)
+}
+
+// What the link is given that is wrong, and what routes are.
+async Result<HttpApp<Shop>, AppError> wrong(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.useRequestTimeouts(RequestTimeouts { defaultTimeout = Duration.fromSeconds(-1) })
+    return Ok(app)
+}
+
+async Result<HttpApp<Shop>, AppError> wrongRoutes(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.useRequestTimeouts(RequestTimeouts {})
+    app.routes.get("/x", wait, Route { timeout = Duration.fromMilliseconds(-5) })
+    app.routes.get("/y", wait, Route { timeout = Duration.fromSeconds(30 * 24 * 3600) })
+    var group = app.routes.group("/g", new shared Shop {}, Route { timeout = Duration.fromNanoseconds(-1) })
+    group.get("/z", wait)
+    return Ok(app)
+}
+
+// A route that says a time with no link, and the links out of their order.
+async Result<HttpApp<Shop>, AppError> unlinked(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.routes.get("/x", wait, Route { timeout = Duration.fromSeconds(1) })
+    return Ok(app)
+}
+
+async Result<HttpApp<Shop>, AppError> misordered(ref AppHost host) {
+    var app = HttpApp(host, new shared Shop {})
+    app.useRequestTimeouts(RequestTimeouts {})
+    app.useRateLimiter(RateLimiter {})
+    return Ok(app)
+}
+
+// What a request written as `head` is answered, on one line: the status and the body; an answer
+// cut before its end says so.
+async Result<string, IoError> answer(TcpStream stream, read string head) {
+    var conn = stream
+    try await conn.writeBytesAsync(head.asBytes())
+    return Ok(shownAnswer(try await readAll(ref conn)))
+}
+
+async Result<string, IoError> readAll(ref TcpStream conn) {
+    var all = List<byte>()
+    var buffer = byte[4096]
+    while true {
+        match await conn.readBytesAsync(ref buffer) {
+            Ok(n) => {
+                if n == 0 {
+                    break
+                }
+                all.addAll(buffer[..n])
+            }
+            // A connection cut may be reset rather than closed.
+            Error(_) => break
+        }
+    }
+    return Ok((string.fromUtf8(all[..]) ?? "?").clone())
+}
+
+// An answer on one line: its status, then a problem as `a problem` with its title, a body in
+// chunks as its text, `cut` when its last chunk did not come, and events as their data.
+string shownAnswer(read string got) {
+    if got.length() < 12 {
+        return "(closed)"
+    }
+    var shown = got[9..12].clone()
+    var end = got.indexOf("\r\n\r\n") ?? got.length()
+    var chunked = false
+    for line in got[..end].split("\r\n") {
+        if line == "transfer-encoding: chunked" {
+            chunked = true
+        }
+    }
+    if end + 4 > got.length() {
+        return shown
+    }
+    var body = got[end + 4..].clone()
+    if chunked {
+        var text = ""
+        var whole = false
+        var rest = body[..]
+        while true {
+            var lineEnd = rest.indexOf("\r\n") ?? -1
+            if lineEnd < 0 {
+                break
+            }
+            var size = long.parseHex(rest[..lineEnd]) ?? -1
+            if size == 0 {
+                whole = true
+                break
+            }
+            if size < 0 || lineEnd + 2 + (nint)size > rest.length() {
+                break
+            }
+            text.write(rest[lineEnd + 2..lineEnd + 2 + (nint)size])
+            rest = rest[(lineEnd + 4 + (nint)size).min(rest.length())..]
+        }
+        body = text
+        if !whole {
+            shown = $"{shown}, cut".toString()
+        }
+    }
+    var trimmed = body.trim()
+    if trimmed.startsWith("{") {
+        var title = "?"
+        var at = trimmed.indexOf("\"title\":\"") ?? -1
+        if at >= 0 {
+            var from = trimmed[at + 9..]
+            title = from[..(from.indexOf("\"") ?? from.length())].clone()
+        }
+        shown = $"{shown}, a problem: {title}".toString()
+    } else if !trimmed.isEmpty() {
+        shown = $"{shown}, {trimmed.replaceAll("\n", " | ")}".toString()
+    }
+    return shown
+}
+
+// A request of `method` for `path` of `shop.example`, with `headers`, each ending in `\r\n`, and
+// `body` after them.
+string ask(read string method, read string path, read string headers, read string body) {
+    return $"{method} {path} HTTP/1.1\r\nhost: shop.example\r\naccept: application/json\r\n{headers}connection: close\r\n\r\n{body}".toString()
+}
+
+// The port in the log in `file` after `listening on http://127.0.0.1:`, once it says it.
+async Result<int, IoError> portOf(read string file) {
+    var said = "listening on http://127.0.0.1:"
+    for _ in 0..1000 {
+        var text = await File.readTextAsync(file)
+        if text is Ok(log) {
+            for line in log.split("\n") {
+                var at = line.indexOf(said) ?? -1
+                if at >= 0 {
+                    var rest = line[at + said.length()..]
+                    var end = rest.indexOf(' ') ?? rest.length()
+                    return Ok(int.parse(rest[..end]) ?? 0)
+                }
+            }
+        }
+        await Task.delay(10)
+    }
+    return Error(IoError.ConnectionRefused)
+}
+
+// The request written on one line, without `host`, `accept`, `connection` and the line end.
+string shown(read string request) {
+    var shown = ""
+    var end = request.indexOf("\r\n\r\n") ?? request.length()
+    for line in request[..end].split("\r\n") {
+        if !line.isEmpty() && !line.startsWith("connection:") && !line.startsWith("host:") && !line.startsWith("accept:") {
+            if !shown.isEmpty() {
+                shown.write(" | ")
+            }
+            shown.write(line)
+        }
+    }
+    return shown
+}
+
+// Asks each of `requests`, then stops the application, whatever came of them.
+async Result<void, IoError> asking(string file, List<string> requests, CancellationSource stop) {
+    var done = await askAll(file, requests)
+    stop.cancel()
+    return done
+}
+
+async Result<void, IoError> askAll(read string file, read List<string> requests) {
+    var port = try await portOf(file)
+    var at = $"127.0.0.1:{port}".toString()
+    for request in read requests {
+        var got = try await answer(try await TcpStream.connectAsync(at), request)
+        print($"{shown(request)}\n    -> {got}".toString())
+    }
+    return Ok()
+}
+
+// Runs `start` with its log in `file`, while `requests` are asked.
+async Result<void, AppError> serve(Func<ref AppHost, async Result<HttpApp<Shop>, AppError>> start, read string file, List<string> requests) {
+    _ = await File.deleteAsync(file)
+    _ = await Log.toFileAsync(file)
+    var stop = CancellationSource()
+    var token = stop.token()
+    var client = asking(file.clone(), requests, stop)
+    var ran = await HttpApp.runAsync(start, "TIMEOUTS", List<string>(), token)
+    if await client is Error(e) {
+        print($"client: {e}".toString())
+    }
+    Log.toStandardError()
+    _ = await File.deleteAsync(file)
+    return ran
+}
+
+// The error a run ended with.
+string outcome(Result<void, AppError> ran) {
+    if ran is Error(e) {
+        return $"{e}".toString()
+    }
+    return "ran"
+}
+
+string get(read string path) {
+    return ask("GET", path, "", "")
+}
+
+async Result<void, AppError> main() {
+    print("-- a default time of 300 ms")
+    try await serve(timed, "request_timeouts.log", List<string> {
+        get("/wait?ms=0"),
+        get("/wait?ms=5000"),
+        get("/deaf?ms=600"),
+        get("/own?ms=5000"),
+        get("/begun?ms=5000"),
+        // Ten bytes said, two sent: the read waits on the request's token.
+        ask("POST", "/upload", "content-length: 10\r\n", "ab"),
+        ask("POST", "/upload", "content-length: 10\r\n", "abcdefghij"),
+        get("/events?ms=600"),
+
+        // A route's own time over the default, a route of none, and a group of none with a route
+        // of its own.
+        get("/longer?ms=600"),
+        get("/longer?ms=5000"),
+        get("/none?ms=600"),
+        get("/slow/wait?ms=600"),
+        get("/slow/short?ms=5000")
+    })
+
+    print("-- no default")
+    try await serve(untimed, "request_timeouts_untimed.log", List<string> {
+        get("/wait?ms=600"),
+        get("/short?ms=5000")
+    })
+
+    print("-- what ends the run before it serves")
+    print($"wrong: {outcome(await HttpApp.runAsync(wrong, "TIMEOUTS"))}".toString())
+    print($"wrong routes: {outcome(await HttpApp.runAsync(wrongRoutes, "TIMEOUTS"))}".toString())
+    print($"a time with no link: {outcome(await HttpApp.runAsync(unlinked, "TIMEOUTS"))}".toString())
+    print($"out of order: {outcome(await HttpApp.runAsync(misordered, "TIMEOUTS"))}".toString())
+    return Ok()
+}

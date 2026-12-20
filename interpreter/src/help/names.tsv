@@ -126,7 +126,7 @@ BytesAnswer	library type	Types of the library	a type of the library, in HTTP		ht
 C	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#c
 CancellationSource	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 CancellationToken	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
-Cancelled	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
+Cancelled	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#httperror
 Certificate	library type	Types of the library	a type of the library, in Certificates		https://sg-lang.org/library/certificates
 CertificateError	library type	Types of the library	a type of the library, in Certificates		https://sg-lang.org/library/certificates
 CFunc	library type	Types of the library	a pointer to a function as C calls it: an export function of SG or a function of C, called inside unsafe, and null where C has none	cfunc	https://sg-lang.org/reference/cfunc
@@ -315,6 +315,7 @@ RegexCaptures	library type	Types of the library	a type of the library, in Regula
 RegexError	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#a-pattern-of-the-program-and-one-made-when-it-runs
 RegexErrorKind	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#a-pattern-of-the-program-and-one-made-when-it-runs
 RegexMatch	library type	Types of the library	a type of the library, in Regular expressions		https://sg-lang.org/library/regex#matches-and-groups
+RequestTimeouts	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#requesttimeouts
 Result	library type	Types of the library	a type of the library, in What every type has		https://sg-lang.org/library/types#resultt-e
 Roots	library type	Types of the library	a type of the library, in Certificates		https://sg-lang.org/library/certificates
 Route	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#route
