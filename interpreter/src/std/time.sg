@@ -311,8 +311,9 @@ public open union DateError : ICopyable, IEquatable, IHashable, IFormattable {
 }
 
 // A moment of the calendar in UTC: the nanoseconds since 1970-01-01T00:00:00Z, as the clock of
-// the system counts them, without leap seconds. It holds the years 1677 to 2262. The calendar is
-// the Gregorian one, also before it was in use.
+// the system counts them, without leap seconds. It holds the moments of a `long`, from
+// 1677-09-21T00:12:43.145224192Z to 2262-04-11T23:47:16.854775807Z. The calendar is the Gregorian
+// one, also before it was in use.
 public struct DateTime : ICopyable, IEquatable, IHashable, IComparable, IFormattable {
     long ns
 
@@ -606,7 +607,7 @@ public struct DateTimeOffset : ICopyable, IEquatable, IHashable, IComparable, IF
         if !holdsSeconds(moment, part) {
             return Error(DateError.OutOfRange)
         }
-        return Ok(DateTimeOffset { ns = moment * 1000000000 + part, ahead = offset })
+        return Ok(DateTimeOffset { ns = momentNanoseconds(moment, part), ahead = offset })
     }
 
     // The moment in UTC.
@@ -812,7 +813,7 @@ public struct Date : ICopyable, IEquatable, IHashable, IComparable, IFormattable
         if !holdsSeconds(seconds, part) {
             return Error(DateError.OutOfRange)
         }
-        return Ok(DateTime { ns = seconds * 1000000000 + part })
+        return Ok(DateTime { ns = momentNanoseconds(seconds, part) })
     }
 
     // The moment the clocks of the system's time zone show this day and `time` at, as
@@ -989,9 +990,23 @@ Result<long, DateError> civilSeconds(int year, int month, int day, int hour, int
 }
 
 // Whether the nanoseconds of a moment that many whole seconds and `part` nanoseconds after 1970
-// fit in a `long`, as a `DateTime` keeps them.
+// fit in a `long`, as a `DateTime` keeps them: from `-9223372037` seconds and `145224192`
+// nanoseconds, 1677-09-21T00:12:43.145224192Z, to `9223372036` and `854775807`.
 bool holdsSeconds(long seconds, int part) {
-    return seconds >= -9223372036 && (seconds < 9223372036 || seconds == 9223372036 && part <= 854775807)
+    if seconds < -9223372036 {
+        return seconds == -9223372037 && part >= 145224192
+    }
+    return seconds < 9223372036 || seconds == 9223372036 && part <= 854775807
+}
+
+// The nanoseconds of a moment `holdsSeconds` holds. Before 1970 the whole seconds are taken one
+// nearer to 0 and the part less a second, so that the least second of a `DateTime`, whose whole
+// seconds alone are past a `long`, is not overflowed on the way.
+long momentNanoseconds(long seconds, int part) {
+    if seconds < 0 {
+        return (seconds + 1) * 1000000000 + (part - 1000000000)
+    }
+    return seconds * 1000000000 + part
 }
 
 // The moment the clocks of the system's time zone show a date and a time of day at, `wall` seconds
@@ -1018,7 +1033,7 @@ Result<DateTimeOffset, DateError> localMoment(long wall, int part) {
     if !holdsSeconds(found, part) {
         return Error(DateError.OutOfRange)
     }
-    return Ok(DateTimeOffset { ns = found * 1000000000 + part, ahead = (int)(wall - found) })
+    return Ok(DateTimeOffset { ns = momentNanoseconds(found, part), ahead = (int)(wall - found) })
 }
 
 // The day of the week of a day counted from 1970-01-01, which was a Thursday.

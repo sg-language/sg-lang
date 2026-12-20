@@ -89,6 +89,12 @@ void main() {
     show("1677-09-21T00:12:44Z")
     show("1677-09-20T23:12:44-01:00")
     show("1677-09-21T00:12:43.999Z")
+    // The least moment a `DateTime` holds, in the second before: its nanoseconds are `long`'s least.
+    show("1677-09-21T00:12:43.145224192Z")
+    show("1677-09-21T00:12:43.145224191Z")
+    show("1677-09-21T00:12:43Z")
+    show("1677-09-20T23:12:43.145224192-01:00")
+    show("1677-09-21T01:12:43.145224191+01:00")
 
     // `DateTime.parse` takes the moment to UTC.
     print(DateTime.parse("2026-11-18T12:30:05+03:00") ?? panic("a moment"))
@@ -97,6 +103,9 @@ void main() {
         Ok(moment) => print(moment)
         Error(cause) => print(cause)
     }
+    var least = DateTime.parse("1677-09-21T00:12:43.145224192Z") ?? panic("the least moment")
+    print($"{least.since(DateTime.fromUnixSeconds(0)).nanoseconds() == long.MinValue} {least.unixSeconds()} {least.nanosecond()} {least.date()} {least.timeOfDay()} {least.dayOfWeek()}")
+    print(least.plus(Duration.fromNanoseconds(1)))
 
     // Equal when the moment and the offset are; in order by the moment, then the offset.
     var utc = DateTimeOffset.parse("2026-11-18T09:30:00Z") ?? panic("a moment")
@@ -122,6 +131,9 @@ void main() {
     print(here.offset().seconds() > -86400 && here.offset().seconds() < 86400)
     var again = DateTimeOffset.local(here.year(), here.month(), here.day(), here.hour(), here.minute(), here.second()) ?? panic("noon is a local time")
     print(again == here)
+    // The least moment by the clocks of the machine, and back by its day and time of day.
+    var leastHere = least.toLocal()
+    print((leastHere.date().atLocal(leastHere.timeOfDay()) ?? panic("the least moment here")) == leastHere)
     print(DateTime.now().toLocal().toUtc() < DateTime.now().plus(Duration.fromSeconds(1)))
     match DateTimeOffset.local(2026, 2, 30, 12, 0, 0) {
         Ok(moment) => print(moment)
