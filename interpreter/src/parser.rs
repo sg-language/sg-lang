@@ -138,6 +138,9 @@ struct Parser<'a> {
     bodied: bool,
     /// The variable whose value is being read (`var n = ...`), for the hints that name it.
     declaring: Option<String>,
+    /// The token an expression read as a statement starts at, not as the value of a `match`
+    /// arm: there `--count` alone is told `count -= 1` (choice 3916).
+    statement_at: usize,
     /// The statements a `var (q, r) = e` is read as, after the first one (see `unpack`).
     pending: Vec<Stmt>,
     /// Whether a tuple type with names of its items was read (see `Program::labeled`).
@@ -292,7 +295,7 @@ impl<'a> Parser<'a> {
     /// A parser at the first of the tokens of a file, with nothing read yet: the embeds counted
     /// from zero, outside a text, at no depth, and keeping nothing for `sg fmt`.
     fn new(src: &'a str, map: std::sync::Arc<crate::ast::ModuleMap>, toks: Vec<Token>) -> Self {
-        Parser { src, map, toks, i: 0, struct_literals: true, condition: false, visible: Vec::new(), embed_base: 0, embeds: Vec::new(), in_text: false, consts_found: Vec::new(), in_const: false, visible_statics: Vec::new(), statics_found: Vec::new(), depth: 0, signature: false, bodied: false, declaring: None, pending: Vec::new(), labeled: false, roles: Vec::new(), names: Vec::new(), extents: Vec::new(), recovering: false, trying: 0, wrong: Vec::new(), told: false, unit_from: 0, told_by_method: false, owner_generics: Vec::new(), where_of_type: None, after: usize::MAX, range: Span::new(0, 0), lex_wrong: Vec::new() }
+        Parser { src, map, toks, i: 0, struct_literals: true, condition: false, visible: Vec::new(), embed_base: 0, embeds: Vec::new(), in_text: false, consts_found: Vec::new(), in_const: false, visible_statics: Vec::new(), statics_found: Vec::new(), depth: 0, signature: false, bodied: false, declaring: None, statement_at: usize::MAX, pending: Vec::new(), labeled: false, roles: Vec::new(), names: Vec::new(), extents: Vec::new(), recovering: false, trying: 0, wrong: Vec::new(), told: false, unit_from: 0, told_by_method: false, owner_generics: Vec::new(), where_of_type: None, after: usize::MAX, range: Span::new(0, 0), lex_wrong: Vec::new() }
     }
 
     /// A mistake is told and passed over, not given back: the file is read for all its
@@ -3627,6 +3630,9 @@ impl<'a> Parser<'a> {
                 StmtKind::Let { ty: Some(ty), name, name_span, init, unpack: None }
             }
             _ => {
+                if tail == Tail::Never {
+                    self.statement_at = self.i;
+                }
                 let expr = self.expr()?;
                 if let Some(op) = assign_op(self.peek()) {
                     if let ExprKind::Unsafe(target) = &expr.kind {
@@ -4633,6 +4639,29 @@ impl<'a> Parser<'a> {
         self.keep(|parser| parser.unary_in())
     }
 
+    /// `--count`, a sign written right after the sign at `first` (choice 3916). There is no
+    /// `--`, and a negation of a negation is written `-(-count)` (or `- -count`, as Go reads
+    /// it): a statement that is only `--` and a place is told `count -= 1`; anywhere else the
+    /// parentheses are, with no edit when a place follows, which may have been meant to take one
+    /// away.
+    fn double_negation(&mut self, first: Span, statement: bool) -> Res<Expr> {
+        let inner = self.nest(|parser| parser.unary())?;
+        let span = first.to(inner.span);
+        let negated = &self.src[inner.span.start..inner.span.end];
+        let operand = negated[1..].trim_start();
+        let place = matches!(&inner.kind, ExprKind::Unary(UnOp::Neg, operand) if operand.is_place());
+        if statement && place && matches!(self.peek(), Tok::Newline | Tok::RBrace | Tok::Eof) {
+            let written = format!("{operand} -= 1");
+            return Err(Diag::error(span, format!("`--{operand}` would be read as two signs, `-(-{operand})`")).hint(format!("there is no `--`: `{written}`")).fix(span, written));
+        }
+        let diag = Diag::error(span, "there is no `--`: a negation of a negation is written with parentheses");
+        let fixed = format!("-({negated})");
+        Err(match place {
+            true => diag.hint(format!("`{fixed}`")).note(format!("to take one away, `{operand} -= 1` is a statement of its own")),
+            false => diag.hint_fix(span, fixed),
+        })
+    }
+
     fn unary_in(&mut self) -> Res<Expr> {
         let start = self.span();
         let wrap = |kind: fn(Box<Expr>) -> ExprKind, operand: Expr| {
@@ -4641,7 +4670,11 @@ impl<'a> Parser<'a> {
         };
         match self.peek() {
             Tok::Minus => {
+                let statement = self.statement_at == self.i;
                 self.bump();
+                if *self.peek() == Tok::Minus && self.span().start == start.end {
+                    return self.double_negation(start, statement);
+                }
                 // `-2147483648` is one literal; read separately, 2147483648 would not fit in int.
                 if let Tok::Int(value) = *self.peek() {
                     if !matches!(self.peek_at(1), Tok::Dot) {

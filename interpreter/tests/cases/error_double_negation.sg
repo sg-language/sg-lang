@@ -1,0 +1,8 @@
+int limit() {
+    return 3
+}
+
+void main() {
+    int floor = --limit()
+    print(floor)
+}

@@ -37,9 +37,9 @@
   can leave out a parameter that is not last; a default found when the program runs (Kotlin and C++ run
   any expression at each call); a default carried by a `Func` value.
 - **Of adding one and taking one away**: `x++`, `++x`, `x--` and `--x` (an assignment is a statement, not a
-  value; `x += 1` and `x -= 1` are written, and the compiler gives them as the fix of `x++`, `++x` and `x--`).
-  `--x` is read as `-(-x)`: alone on a line it says only that its value is not used, with no hint of
-  `x -= 1`, and `var y = --x` gives `y` the value of `x` with no word (Rust warns of a double negation).
+  value; `x += 1` and `x -= 1` are written, and the compiler gives them as the fix of `x++`, `++x`, `x--` and
+  of `--x` alone on a line). Where `--x` is a value it is an error that asks for `-(-x)`, or `- -x` with a space
+  (3916).
 - **Of two windows of one place (2011-2015)**: the check knows a variable declared with its window and given
   no other, and the parts of one call. A window taken from a window (`var inner = ref low[1..]`), a `read`
   variable given another window, a window kept in a struct or a list, and an item that grows through its own
