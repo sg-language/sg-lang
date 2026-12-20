@@ -437,6 +437,11 @@ fn space(settings: &Settings, file: &Tokens, row_start: usize, at: usize) -> Opt
         (_, Tok::LBrace) => return Some(true),
         _ => {}
     }
+    // Two `-` are never put together: `--` is no operator, and `- -x` and `x - -y` would be read
+    // as one (choices 3916 and 3917).
+    if *a == Tok::Minus && *b == Tok::Minus {
+        return Some(true);
+    }
     if a_unary {
         return Some(false);
     }

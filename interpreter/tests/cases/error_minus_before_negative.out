@@ -1,0 +1,6 @@
+error: there is no `--`: a `-` before a negative value is written apart from its sign
+  to take one away, `stock -= 1` is a statement of its own
+  --> error_minus_before_negative.sg:4:21
+ 4 |     int left = stock--returned
+   |                     ^^
+  hint: `int left = stock - -returned`

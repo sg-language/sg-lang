@@ -1,0 +1,5 @@
+error: there is no `--`: here it would subtract what the next line starts with, as a negative value
+  to take one away, `stock -= 1` is a statement of its own
+  --> error_decrement_value.sg:7:21
+ 7 |     int left = stock--
+   |                     ^^

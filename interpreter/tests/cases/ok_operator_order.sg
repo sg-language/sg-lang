@@ -54,6 +54,8 @@ void main() {
     // `*`, `+`, the shifts.
     show("2 + 3 * 4", 2 + 3 * 4, 2 + (3 * 4), (2 + 3) * 4)
     show("10 - 4 - 3", 10 - 4 - 3, (10 - 4) - 3, 10 - (4 - 3))
+    // A `-` before a negative value, written apart from its sign as C reads it (`x--y` is an error).
+    show("10 - -five", 10 - -five, 10 - (-five), -(10 - five))
     show("100 / 10 / 5", 100 / 10 / 5, (100 / 10) / 5, 100 / (10 / 5))
     show("1 << 2 + 1", 1 << 2 + 1, 1 << (2 + 1), (1 << 2) + 1)
     show("64 >> 2 >> 1", 64 >> 2 >> 1, (64 >> 2) >> 1, 64 >> (2 >> 1))

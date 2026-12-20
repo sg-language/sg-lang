@@ -1,0 +1,10 @@
+int restock() {
+    return 2
+}
+
+void main() {
+    int stock = 5
+    int left = stock--
+    restock()
+    print(left)
+}
