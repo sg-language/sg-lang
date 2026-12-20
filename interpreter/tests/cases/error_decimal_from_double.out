@@ -1,0 +1,5 @@
+error: expected `decimal`, found `double`
+  --> error_decimal_from_double.sg:3:21
+ 3 |     decimal price = rate
+   |                     ^^^^
+  hint: convert with `(decimal)rate`, which takes its shortest digits; `rate.tryToDecimal()` gives `null` for NaN, an infinity or one too large

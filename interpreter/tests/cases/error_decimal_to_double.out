@@ -1,0 +1,5 @@
+error: expected `double`, found `decimal`
+  --> error_decimal_to_double.sg:3:19
+ 3 |     double rate = price
+   |                   ^^^^^
+  hint: convert with `(double)price`, which gives the nearest one

@@ -1,0 +1,4 @@
+void main() {
+    decimal top = decimal.MaxValue
+    print(top + 1)
+}

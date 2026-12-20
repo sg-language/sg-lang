@@ -1,0 +1,4 @@
+panic: `round` keeps 0 to 28 digits after the point, and is asked for 29
+  --> panic_decimal_round_count.sg:7:11
+ 7 |     print(price.round(places(1), Rounding.HalfEven))
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

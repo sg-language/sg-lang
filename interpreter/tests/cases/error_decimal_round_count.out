@@ -1,0 +1,5 @@
+error: `round` keeps 0 to 28 digits after the point, and is asked for 29
+  a `decimal` holds at most 28 digits after the point
+  --> error_decimal_round_count.sg:3:23
+ 3 |     print(price.round(29, Rounding.HalfEven))
+   |                       ^^

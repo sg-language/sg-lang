@@ -3456,6 +3456,8 @@ SG_COLD static _Noreturn void sg_panic_said(const char* loc, const char* format,
     va_end(args);
     sg_sink_file(&s, "\n", 1);
     sg_sink_end(&s);
+    /* A call of the language's own module the checker wrote a hint for: the way out it names. */
+    if (sg_own_hint(loc)) sg_die_hint(loc, NULL);
     sg_die(loc);
 }
 /* How many spaces a value of `n` bytes needs in front of it or after it to take `width`

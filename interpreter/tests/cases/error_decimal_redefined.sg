@@ -1,0 +1,7 @@
+struct decimal {
+    int digits
+}
+
+void main() {
+    print(1)
+}

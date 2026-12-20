@@ -1,0 +1,8 @@
+int places(int extra) {
+    return 28 + extra
+}
+
+void main() {
+    decimal price = 2.555
+    print(price.round(places(1), Rounding.HalfEven))
+}

@@ -1,0 +1,4 @@
+void main() {
+    var price = decimal { low = 1250, places = 2 }
+    print(price)
+}

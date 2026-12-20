@@ -49,8 +49,16 @@ pub(crate) const BUILTIN_TYPES: &[&str] = &["Result", "List", "HashMap", "HashSe
 /// program's own names, and is reached as `std.X` where the program has an `X` of its own.
 const RESERVED_TYPES: [&str; 3] = ["Result", "Task", "Func"];
 
+/// `decimal`, a number type of the language (choices 3186, 3891 to 3903): a struct of `std`
+/// to every back end, whose operators the checker makes calls of its functions (choice 3901).
+pub(crate) const DECIMAL: &str = "std.decimal";
+
+#[path = "decimals.rs"]
+mod decimals;
+use decimals::{decimal_type, is_decimal, is_decimal_based, no_decimal_in_c};
+
 pub(crate) fn is_reserved_type(name: &str) -> bool {
-    RESERVED_TYPES.contains(&name) || matches!(Ty::from_name(name), Some(Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Str | Ty::Void))
+    RESERVED_TYPES.contains(&name) || name == "decimal" || matches!(Ty::from_name(name), Some(Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Str | Ty::Void))
 }
 
 /// Whether the checker knows a type of the language by this name, as written without a
@@ -1230,6 +1238,7 @@ const STD_FROM_THE_TOP: &[&str] = &["std.files", "std.os", "std.net", "std.hash"
 /// How a value of a type of the language's own module is made.
 fn std_makers(short: &str) -> &'static str {
     match short {
+        "decimal" => "a number written where one is expected, `decimal price = 12.50`, or a cast, `(decimal)count`",
         "Duration" => "`Duration.fromMilliseconds(n)`, `Duration.fromSeconds(n)`",
         "Instant" => "`Instant.now()`",
         "Clock" => "`Clock.system()`, or `Clock.manual(start)` for a clock a test moves",
@@ -2607,6 +2616,7 @@ pub fn check_or_back<T, F: FnOnce(&Program, &Decls) -> T>(prog: &mut Program, sr
     prog.tuples = TUPLES.with(|found| found.borrow().clone());
     prog.templates = TEMPLATES.with(|found| found.borrow().clone());
     prog.hints.extend(crate::erase::hints(src));
+    prog.hints.extend(decimals::hints());
     if let (true, Some(span)) = (found.is_empty(), crate::erase::left(prog)) {
         found.push(Diag::error(span, "a distinct type was left on this value after the check, which is a mistake of `sg` itself").note("please report it, with the program it was checking"));
     }
@@ -3418,6 +3428,7 @@ fn declare(prog: &mut Program, src: &str, tests: bool, record: Option<Recorder>)
     COPY.with(|found| *found.borrow_mut() = None);
     COPY_TYPES.with(|found| found.borrow_mut().clear());
     crate::erase::clear();
+    decimals::clear_hints();
     prog.hints.clear();
     let mut names = Names { files: prog.files.clone(), record: record.map(|first| std::cell::RefCell::new(Recorder { hole: src.find(HOLE), ..first })), ..Names::default() };
     match declared(prog, src, tests, &mut names) {
@@ -4153,6 +4164,9 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
             if let Some(name) = generic_inside(ty) {
                 return Err(no_name_in_c(Diag::error(written.ty.span, format!("C calls `{c_name}`, and cannot give it a `{ty}`")), name));
             }
+            if is_decimal_based(ty) {
+                return Err(no_decimal_in_c(Diag::error(written.ty.span, format!("C calls `{c_name}`, and cannot give it a `{ty}`"))));
+            }
             if !c_value(ty, &structs) && !handle_param(ty, &structs) {
                 let diag = Diag::error(written.ty.span, format!("C calls `{c_name}`, and cannot give it a `{ty}`"));
                 return Err(match ty.strip_borrow() {
@@ -4164,6 +4178,9 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
         }
         if let Some(name) = generic_inside(&sig.ret) {
             return Err(no_name_in_c(Diag::error(func.ret.span, format!("C calls `{c_name}`, and cannot take a `{}` from it", sig.ret)), name));
+        }
+        if is_decimal_based(&sig.ret) {
+            return Err(no_decimal_in_c(Diag::error(func.ret.span, format!("C calls `{c_name}`, and cannot take a `{}` from it", sig.ret))));
         }
         if sig.ret != Ty::Void && !c_value(&sig.ret, &structs) && !handle_owned(&sig.ret, &structs) {
             let diag = Diag::error(func.ret.span, format!("C calls `{c_name}`, and cannot take a `{}` from it", sig.ret));
@@ -4400,6 +4417,13 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
                 } else if decl.assert.is_some() {
                     diag.msg = "a `const assert` calls no function".to_string();
                     diag.hint = Some("what a function gives is checked by a `test`, or by `assert` when the program runs".to_string());
+                } else if is_decimal_based(&ty) {
+                    // A `decimal` const is a number written in the program, or another const
+                    // (choice 3892): its arithmetic is done when the program runs.
+                    let name = decl.local.as_deref().unwrap_or_else(|| short_name(&decl.name));
+                    diag.msg = format!("a `{ty}` const is a number as it is written, or another const, and does no arithmetic");
+                    diag.notes.clear();
+                    diag.hint = Some(format!("write the number it comes to, or compute it once in a `static`: `static {ty} {name} = ...`"));
                 }
             }
             diag
@@ -7205,6 +7229,8 @@ impl Zeros<'_> {
                 false => named("an enum"),
             },
             Ty::Result(..) => named("a union"),
+            // 0 (choice 3891).
+            Ty::Struct(name) if name == DECIMAL => None,
             Ty::Struct(name) => {
                 let info = self.structs.get(name.as_str())?;
                 if info.opaque {
@@ -8519,6 +8545,17 @@ fn known_width(src: &str, expr: &Expr) -> Option<i128> {
     }
 }
 
+/// A place written as it is read: a variable, a field of one, an item at a number or at a
+/// variable. Reading it twice finds the same place and calls nothing.
+fn read_twice(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Var(_) | ExprKind::Static(_) | ExprKind::Int(..) => true,
+        ExprKind::Field { recv, .. } => read_twice(recv),
+        ExprKind::Index { recv, index, .. } => read_twice(recv) && read_twice(index),
+        _ => false,
+    }
+}
+
 /// A variable, or a field of one: it gives the same value each time it is read in one
 /// expression.
 fn steady(expr: &Expr) -> bool {
@@ -8695,6 +8732,11 @@ fn wanted_float(ty: &Ty) -> Option<FloatTy> {
 /// A fractional number written in the program must not turn into infinity or into zero
 /// in its type: `1e400` is an error, as in C# and Rust.
 fn fractional_literal(text: &str, ty: FloatTy, span: Span) -> Res<()> {
+    // A whole number past every integer type, which only a `decimal` takes (choice 3892): the
+    // lexer gives its digits as those of a fractional number.
+    if text.bytes().all(|c| c.is_ascii_digit()) && text.parse::<u128>().map_or(true, |value| value > u128::from(u64::MAX)) {
+        return Err(Diag::error(span, "number does not fit in any integer type").note("a `decimal` holds whole numbers up to 79228162514264337593543950335"));
+    }
     let (infinite, zero) = match ty {
         FloatTy::Float => text.parse::<f32>().map(|v| (v.is_infinite(), v == 0.0)),
         FloatTy::Double => text.parse::<f64>().map(|v| (v.is_infinite(), v == 0.0)),
@@ -9240,7 +9282,9 @@ where
             let diag = Diag::error(name_span, format!("`{name}` is `IHashable`, so it must be `IEquatable` too: a key is found by its hash and then compared"));
             return Err(lacks(diag, sets.names, sets.src, name, "IEquatable"));
         }
-        if let Some(func) = own("hash").or_else(|| own("equals")) {
+        // A `decimal` is a key by its value, which both back ends make of it themselves
+        // (choice 3896): its own `equals` compares by value too.
+        if let Some(func) = own("hash").or_else(|| own("equals")).filter(|_| name != DECIMAL) {
             return Err(Diag::error(func.name_span, "an `IHashable` type with its own `equals` or `hash` is not in the interpreter yet")
                 .note("leave both out: they are made from the fields"));
         }
@@ -12117,6 +12161,8 @@ impl<'a> Checker<'a> {
     /// field out: all zero bytes, with the literal of a struct's defaults wherever a struct is.
     fn zero_of(&mut self, ty: &Ty, span: Span) -> Res<Expr> {
         let kind = match ty {
+            // The zero of a `decimal` is 0 (choice 3891).
+            _ if is_decimal(ty) => return Ok(decimals::decimal_zero(span)),
             Ty::Struct(name) => {
                 let mut literal = Expr { kind: ExprKind::StructLit { name: name.clone(), name_span: span, types: Vec::new(), fields: Vec::new() }, span, ty: Ty::Void, moved: false };
                 self.typed(&mut literal, ty)?;
@@ -14140,6 +14186,8 @@ impl<'a> Checker<'a> {
                 // so a borrow that the right side reads last ends before the write (`b = Box { n
                 // = r.n + 1 }`), and a borrow the place goes through must outlive the right side.
                 let (first_use, first_clash) = (self.borrows.uses.len(), self.borrows.clashes.len());
+                // The place as written, for `total += x` on a `decimal` to read it (below).
+                let written_place = matches!(op, Some(BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem)).then(|| target.clone());
                 // `count += 1` on a `T?` a test narrowed to a number `T` is `count = count + 1`,
                 // which keeps what the test said (choice 2265). C's own integers are left to the
                 // message below, which says why `+=` is not defined for them.
@@ -14281,6 +14329,21 @@ impl<'a> Checker<'a> {
                             None => diag.hint("read it, compute, and write it back with `compareExchange` in a loop, so that a change in between is seen"),
                         });
                     }
+                }
+                // `total += x` on a `decimal` is `total = total + x` (choice 3894), the place read
+                // and then written; one that a call finds is read once, by the program.
+                if let (Some(bin), true) = (*op, is_decimal_based(&target_ty)) {
+                    let Some(place) = written_place.filter(read_twice) else {
+                        return Err(match matches!(bin, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem) {
+                            true => Diag::error(stmt_span, format!("`{}=` on a `decimal` reads the place and then writes it, and this place is found by a call, which would run twice", bin.symbol()))
+                                .hint("give what the call gives a name first, and change the place through that name"),
+                            false => Diag::error(stmt_span, format!("`{}=` is not defined for `{target_ty}`", bin.symbol())).note("a `decimal` has the operators of arithmetic, and no bits"),
+                        });
+                    };
+                    let span = Span { start: target.span.start, end: value.span.end };
+                    let right = std::mem::replace(value, Expr { kind: ExprKind::Null, span: value.span, ty: Ty::Void, moved: false });
+                    *value = Expr { kind: ExprKind::Binary(bin, Box::new(place), Box::new(right)), span, ty: Ty::Void, moved: false };
+                    *op = None;
                 }
                 if let (Some(op), Ty::Float(_) | Ty::Distinct(_, Num::Float(_))) = (*op, &target_ty) {
                     if !matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem) {
@@ -16808,8 +16871,39 @@ impl<'a> Checker<'a> {
             (_, Ty::Atomic(inner)) if found.strip_borrow() == &**inner || matches!((found.strip_borrow(), &**inner), (Ty::Int(_), Ty::Int(_) | Ty::Float(_)) | (Ty::Null, Ty::Raw(_))) => {
                 mismatch(Some(format!("make it atomic: `atomic {text}`")))
             }
+            // `decimal total = count`: a whole number widens into a `decimal` (choice 3893), unless
+            // it is the division of two, which drops the fraction first.
+            (Ty::Int(from), expected) if is_decimal(expected) && !from.is_c() => {
+                if let ExprKind::Binary(BinOp::Div, left, right) = &unwidened(expr).kind {
+                    let (left_text, right_text) = (&self.src[left.span.start..left.span.end], &self.src[right.span.start..right.span.end]);
+                    let kept = format!("{} / {right_text}", cast_of("decimal", left, left_text));
+                    return Err(Diag::error(expr.span, "this divides two integers, so the fraction is dropped before the result becomes a `decimal`")
+                        .hint(format!("to keep the fraction: `{kept}`; to drop it on purpose: `(decimal)({text})`")));
+                }
+                self.decimal_widened(expr, *from);
+                Ok(())
+            }
+            // A fractional number holds the nearest binary fraction, and is made a `decimal` by a
+            // cast (choice 3893); a `decimal` becomes one by a cast too.
+            (Ty::Float(_), expected) if is_decimal(expected) => {
+                let cast = cast_of("decimal", expr, text);
+                mismatch(Some(format!("convert with `{cast}`, which takes its shortest digits; `{text}.tryToDecimal()` gives `null` for NaN, an infinity or one too large"))).map_err(|diag| diag.fix(expr.span, cast))
+            }
+            (found, Ty::Int(_) | Ty::Float(_)) if is_decimal(found) => {
+                let cast = cast_of(&expected.to_string(), expr, text);
+                let how = match expected {
+                    Ty::Float(_) => "which gives the nearest one",
+                    _ => "which drops the fraction and panics when the number does not fit",
+                };
+                mismatch(Some(format!("convert with `{cast}`, {how}"))).map_err(|diag| diag.fix(expr.span, cast))
+            }
             // A distinct type mixes with no other number, its base among them (choice 2707): a
             // cast says the change where it is made (2708).
+            (found, Ty::Distinct(_, Num::Decimal)) | (found @ Ty::Distinct(_, Num::Decimal), _) if is_decimal_based(found) && is_decimal_based(expected) => {
+                let cast = cast_of(&expected.to_string(), expr, text);
+                let own = if matches!(expected, Ty::Distinct(..)) { expected } else { found };
+                mismatch(Some(format!("`{own}` is a type of its own, which no other number becomes without a cast: `{cast}`"))).map_err(|diag| diag.fix(expr.span, cast))
+            }
             // `UserId id = 1.5`: a number written in the program that the base cannot be.
             (Ty::Float(_), Ty::Distinct(_, Num::Int(base))) if written_as_number(expr) => {
                 Err(Diag::error(expr.span, format!("`{text}` is not a whole number, and a `{expected}` is one: a `{}`", base.name())))
@@ -17283,6 +17377,12 @@ impl<'a> Checker<'a> {
 
     fn place_untyped(&mut self, expr: &mut Expr) -> Res<Option<(Ty, bool)>> {
         let span = expr.span;
+        // `decimal.MaxValue` is a value, made in `expr` (choice 3891).
+        if let ExprKind::Field { recv, .. } = &expr.kind {
+            if self.names_decimal(recv) {
+                return Ok(None);
+            }
+        }
         self.settle(expr)?;
         // `byte[16]`: a type name and a number in brackets build an array of zeros. An integer
         // const may give the number: `byte[BlockSize]`.
@@ -18389,6 +18489,20 @@ impl<'a> Checker<'a> {
             look_through_some_boxes(expr, &mut ty, boxes);
         }
         expr.ty = ty.clone();
+        // `price.round(29, ...)`: a count written in the program is checked here (choice 3898).
+        if let ExprKind::Method { recv, name, args, .. } = &expr.kind {
+            if name == "round" && is_decimal_based(&recv.ty) {
+                if let Some(ExprKind::Int(count, _)) = args.first().map(|arg| &arg.kind) {
+                    if !(0..=28).contains(count) {
+                        return Err(Diag::error(args[0].span, format!("`round` keeps 0 to 28 digits after the point, and is asked for {count}")).note("a `decimal` holds at most 28 digits after the point"));
+                    }
+                }
+            }
+        }
+        // What a `decimal` is read as, made the call of `std` it is (choice 3901).
+        if is_decimal_based(&ty) || matches!(&expr.kind, ExprKind::Cast { expr: operand, .. } if is_decimal_based(&operand.ty)) || matches!(&expr.kind, ExprKind::Method { name, .. } if name == "tryToDecimal") {
+            self.decimal_made(expr);
+        }
         self.names.note_type(expr.span, &ty);
         if let Some(mut window) = self.taken(expr) {
             // The touches of the place itself, not of what the index or the ends read.
@@ -18653,6 +18767,14 @@ impl<'a> Checker<'a> {
 
     fn expr_untyped(&mut self, expr: &mut Expr, expected: Option<&Ty>) -> Res<Ty> {
         let span = expr.span;
+        // A number written where a `decimal` is expected is that decimal (choice 3892), and
+        // `decimal.MaxValue` the largest (3891).
+        if let Some(found) = self.decimal_written(expr, expected)? {
+            return Ok(found);
+        }
+        if let Some(found) = self.decimal_end(expr)? {
+            return Ok(found);
+        }
         // `value.encode(ref to)` of a type of the language (choice 3190): the calls of the
         // encoder it stands for, read in its place. The name `encode` was written, not what it
         // stands for, so the language server is told nothing of the calls there.
@@ -19263,18 +19385,26 @@ impl<'a> Checker<'a> {
                     if let InterpPart::Expr(inner, spec) = part {
                         let ty = self.seen(inner, None, "`$\"...\"` only looks at what it shows")?;
                         self.printable(&ty, inner.span)?;
-                        if let Some(Spec { letter: Some((letter, _)), span, .. }) = spec {
-                            self.format_letter(&ty, *letter, *span, inner)?;
+                        match spec {
+                            // `{price:F2}` (choice 3897).
+                            Some(Spec { letter: Some((Letter::Fixed, _)), .. }) if is_decimal(&ty) => {}
+                            Some(Spec { letter: Some((letter, _)), span, .. }) => self.format_letter(&ty, *letter, *span, inner)?,
+                            _ => {}
                         }
                     }
+                    Self::decimal_letter(part);
                 }
                 Ok(Ty::Fmt)
             }
             ExprKind::Unary(UnOp::Neg, operand) => {
-                let like = expected.filter(|ty| ty.is_number() || matches!(ty, Ty::Distinct(..)));
+                let like = expected.filter(|ty| ty.is_number() || matches!(ty, Ty::Distinct(..)) || is_decimal(ty));
                 let found = self.seen(operand, like, "`-` only looks at its value")?;
                 // A distinct type is negated as its base is and stays itself (choice 2709).
                 let own = found.strip_borrow().clone();
+                if is_decimal(&own) {
+                    self.coerce(operand, found, &own)?;
+                    return Ok(own);
+                }
                 match own.based() {
                     Ty::Float(_) => {
                         self.coerce(operand, found, &own)?;
@@ -19383,6 +19513,9 @@ impl<'a> Checker<'a> {
                 Ok(ty.clone())
             }
             ExprKind::Cast { ty, expr: operand } => {
+                if let Some(found) = self.decimal_cast(ty, operand, span)? {
+                    return Ok(found);
+                }
                 // What the editor is told of the cast (choice 3287): one written with the name
                 // of the type itself, of a value whose type does not come from where it stands,
                 // in the code as it is written and not in a copy of a generic one.
@@ -19441,6 +19574,9 @@ impl<'a> Checker<'a> {
                 let fits = match (&from.based(), &to) {
                     (Ty::Char, Ty::Int(_) | Ty::Char) | (Ty::Int(_), Ty::Char) => true,
                     (Ty::Char, _) | (_, Ty::Char) | (_, Ty::Bool) => false,
+                    // `(double)price`, `(long)price` (choice 3893).
+                    (based, Ty::Int(int)) if is_decimal(based) => !int.is_c(),
+                    (based, Ty::Float(_)) if is_decimal(based) => true,
                     (based, _) => based.is_number(),
                 };
                 if !fits {
@@ -22057,7 +22193,7 @@ impl<'a> Checker<'a> {
         if op.is_shift() {
             return self.shift(op, left, right, expected, span);
         }
-        let wanted = if op.is_comparison() { None } else { expected.filter(|ty| ty.is_number() || matches!(ty, Ty::Distinct(..))) };
+        let wanted = if op.is_comparison() { None } else { expected.filter(|ty| ty.is_number() || matches!(ty, Ty::Distinct(..)) || is_decimal(ty)) };
         // For what the editor is told of a cast on a side (choice 3287), the sides as they are
         // written: whether the left one is a number written in the code, which takes its type
         // from the right, and whether the type of the right one is its own.
@@ -22071,6 +22207,7 @@ impl<'a> Checker<'a> {
             };
             match base {
                 Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Char => Some(base.clone()),
+                _ if is_decimal(base) => Some(decimal_type()),
                 _ => None,
             }
         };
@@ -22158,6 +22295,11 @@ impl<'a> Checker<'a> {
                 return Err(Diag::error(span, format!("operator `{}` is not defined for `{left_ty}` and `{right_ty}`", op.symbol()))
                     .hint(format!("lend the number it holds for a block: `read {text} as n {{ ... {written} ... }}`")));
             }
+        }
+        // A `decimal` beside a number (choices 3893, 3894): the other side made one.
+        let plain = |ty: &Ty| !matches!(peel(ty), Ty::Nullable(_) | Ty::Null | Ty::Distinct(..));
+        if (is_decimal(&left_ty) || is_decimal(&right_ty)) && plain(&left_ty) && plain(&right_ty) {
+            return self.decimal_binary(op, left, right, &left_ty, &right_ty, span);
         }
         // `==` and the order look through a `T*` to what it owns, as they look through `read`
         // (`IEquatable` and `IHashable` details, #15): a side that is a pointer is lent as a
@@ -22583,6 +22725,10 @@ impl<'a> Checker<'a> {
     /// the base of a distinct type that stands on the other side of an operator. Whether it was
     /// one: anything else is left as it is, for the operator to refuse.
     fn number_takes(&mut self, side: &mut Expr, num: Num) -> Res<bool> {
+        // `cost + 1.5` of a `distinct Money = decimal`: the decimal it writes (choice 3892).
+        if num == Num::Decimal {
+            return Ok(self.decimal_written(side, Some(&decimal_type()))?.is_some());
+        }
         let span = side.span;
         let found = match &mut side.kind {
             ExprKind::Unary(UnOp::Neg, inner) => self.number_typed(inner, num, true, span)?,
@@ -22640,7 +22786,7 @@ impl<'a> Checker<'a> {
                 // The side that is not of the type is the one a cast changes, where it is a number.
                 let (other, own) = if matches!(a, Ty::Distinct(..)) { (&*right, &a) } else { (&*left, &b) };
                 let other_ty = if matches!(a, Ty::Distinct(..)) { &b } else { &a };
-                if !matches!(other_ty, Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..)) {
+                if !matches!(other_ty, Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..)) && !is_decimal(other_ty) {
                     return Err(undefined());
                 }
                 // `id + 1.5`: a number written in the program that the base cannot be.
@@ -22672,6 +22818,12 @@ impl<'a> Checker<'a> {
                 }
                 self.not_with_nan(op, left, right, span)?;
                 self.common_float(left, left_found, right, right_found)?;
+            }
+            // Made calls of `decimal` once the expression is read, as a `decimal` is.
+            Num::Decimal => {
+                if !op.is_comparison() && !matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem) {
+                    return Err(undefined().note("a `decimal` has the operators of arithmetic, `==` and the order, and no bits"));
+                }
             }
         }
         Ok(if op.is_comparison() { Ty::Bool } else { own })
@@ -27959,6 +28111,13 @@ impl<'a> Checker<'a> {
                 let _ = self.names.cast_alone(&args[0], recv_ty.strip_borrow());
                 Ok(Ty::Int(self.common_int(recv, recv_ty.clone(), &mut args[0], Ty::Int(other))?))
             }
+            // `rate.tryToDecimal()`: the decimal of its shortest digits, or `null` for NaN, an
+            // infinity or one past a `decimal` (choice 3893).
+            (Ty::Float(_), "tryToDecimal") => {
+                arity(0)?;
+                self.coerce(recv, recv_ty.clone(), target)?;
+                Ok(Ty::Nullable(Box::new(decimal_type())))
+            }
             // `big.tryToInt()`: `null` if it does not fit; `big.wrappingToInt()`: cut to size;
             // `big.saturatingToInt()`: the nearest end of the type.
             (Ty::Int(_) | Ty::Float(_), _) if is_conversion(name) => {
@@ -29912,6 +30071,12 @@ fn foreign_sig(func: &Func, sig: &FuncSig, structs: &Structs) -> Res<()> {
             return Err(no_name_in_c(Diag::error(written.ty.span, format!("the C function `{c_name}` cannot take a `{ty}`")), name));
         }
     }
+    // C has no `decimal` (choice 3891).
+    let decimal = func.params.iter().zip(&sig.params).map(|(param, ty)| (param.ty.span, ty, false)).chain([(func.ret.span, &sig.ret, true)]).find(|(_, ty, _)| is_decimal_based(ty));
+    if let Some((span, ty, gives)) = decimal {
+        let what = if gives { "give" } else { "take" };
+        return Err(no_decimal_in_c(Diag::error(span, format!("the C function `{c_name}` cannot {what} a `{ty}`"))));
+    }
     if let Some(name) = generic_inside(&sig.ret) {
         return Err(no_name_in_c(Diag::error(func.ret.span, format!("the C function `{c_name}` cannot give a `{}`", sig.ret)), name));
     }
@@ -29968,6 +30133,7 @@ fn foreign_sig(func: &Func, sig: &FuncSig, structs: &Structs) -> Res<()> {
 /// `bool`, a raw pointer, a pointer to a function of C, or a struct of plain data.
 fn c_value(ty: &Ty, structs: &Structs) -> bool {
     match ty {
+        _ if is_decimal_based(ty) => false,
         Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Bool | Ty::Raw(_) | Ty::CFunc(..) | Ty::Vector(..) => true,
         // A generic struct written with types has no name C knows it by yet (choice 2845).
         Ty::Struct(name) if name.ends_with('>') => false,
@@ -30612,6 +30778,7 @@ fn distinct_of(full: &str, base: Ty, written: &TypeExpr) -> Res<Ty> {
     let num = match base {
         Ty::Int(ty) => Num::Int(ty),
         Ty::Float(ty) => Num::Float(ty),
+        Ty::Struct(name) if name == DECIMAL => Num::Decimal,
         Ty::Distinct(_, num) => num,
         other => {
             let short = short_name(full);

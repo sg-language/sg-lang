@@ -1,0 +1,8 @@
+// `x.tryToDecimal()` on a fractional number brings the decimal in, though the program never
+// names its type (choice 3893).
+void main() {
+    double rate = 0.1
+    var made = rate.tryToDecimal()
+    print(made is not null)
+    print(made ?? (decimal)0)
+}

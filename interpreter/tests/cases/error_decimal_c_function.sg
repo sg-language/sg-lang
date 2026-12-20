@@ -1,0 +1,7 @@
+extern "m" {
+    double fabs(decimal value)
+}
+
+void main() {
+    print(1)
+}

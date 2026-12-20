@@ -1,0 +1,4 @@
+void main() {
+    double huge = 1e300
+    print((decimal)huge)
+}

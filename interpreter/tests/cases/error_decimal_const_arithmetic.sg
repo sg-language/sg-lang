@@ -1,0 +1,5 @@
+const decimal Fee = 1.5 + 1
+
+void main() {
+    print(Fee)
+}

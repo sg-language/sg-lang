@@ -1,0 +1,5 @@
+void main() {
+    decimal price = 12.50
+    decimal none = 0
+    print(price % none)
+}

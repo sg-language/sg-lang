@@ -1,0 +1,6 @@
+error: the C function `fabs` cannot take a `decimal`
+  C has no decimal type
+  --> error_decimal_c_function.sg:2:17
+ 2 |     double fabs(decimal value)
+   |                 ^^^^^^^
+  hint: give C its text, `price.toString()`, or a number of C: `(double)price`, or `(long)(price * 100)` in cents

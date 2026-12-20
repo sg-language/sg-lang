@@ -638,6 +638,13 @@ impl<'a> Lexer<'a> {
                 self.push(Tok::Int(value), start);
                 Ok(())
             }
+            // A whole number past every integer type is one of a `decimal` (choice 3892),
+            // which holds 29 digits: its digits go as those of a fractional number do, and the
+            // checker takes them only where a `decimal` is expected.
+            Err(_) if plain.len() <= 40 => {
+                self.push(Tok::Float(plain), start);
+                Ok(())
+            }
             Err(_) => Err(Diag::error(span, "number does not fit in any integer type")),
         }
     }

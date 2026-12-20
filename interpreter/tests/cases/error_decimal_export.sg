@@ -1,0 +1,7 @@
+export decimal half(decimal value) {
+    return value / 2
+}
+
+void main() {
+    print(1)
+}

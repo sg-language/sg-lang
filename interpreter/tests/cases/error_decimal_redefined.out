@@ -1,0 +1,4 @@
+error: `decimal` is a built-in type and cannot be redefined
+  --> error_decimal_redefined.sg:1:8
+ 1 | struct decimal {
+   |        ^^^^^^^

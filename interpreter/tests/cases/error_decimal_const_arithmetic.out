@@ -1,0 +1,5 @@
+error: a `decimal` const is a number as it is written, or another const, and does no arithmetic
+  --> error_decimal_const_arithmetic.sg:1:21
+ 1 | const decimal Fee = 1.5 + 1
+   |                     ^^^^^^^
+  hint: write the number it comes to, or compute it once in a `static`: `static decimal Fee = ...`

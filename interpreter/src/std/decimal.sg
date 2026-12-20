@@ -1,0 +1,918 @@
+// `decimal`, a number that holds the digits it is written with: money, and every quantity written in
+// decimal digits (choices 3186 and 3891 to 3903). It is a number type of the language: its numbers
+// are written in the program, the whole numbers widen into it, and `+`, `-`, `*`, `/`, `%`, `==`
+// and the order are its operators. What each does is written here, once, and the compiler calls it
+// for each operator, so the interpreter and compiled code give the same digits (choice 3901).
+//
+// It is held as C#'s `decimal` is: a whole number of 96 bits, a sign, and how many of its digits
+// come after the point, from 0 to 28. It holds every number of 28 digits, and those of 29 up to
+// 79,228,162,514,264,337,593,543,950,335. Nothing is allocated, and an operation takes no longer
+// for one value than for another of its size.
+
+// A number of decimal digits: 12.50 is the whole number 1250 with 2 of its digits after the point.
+// Two that hold one value are equal, hash alike and stand at one place in an order; how many digits
+// each has after the point is kept for its text alone, so 12.5 writes `12.5` and 12.50 `12.50`
+// (choice 3896).
+public struct decimal : ICopyable, IEquatable, IHashable, IComparable, IFormattable {
+    // The digits, as one whole number of 96 bits: its low 64 bits and its high 32.
+    ulong low
+    uint high
+    // How many of the digits come after the point: 0 to 28.
+    byte places
+    // Below zero. A zero is never below it: `-0.5 * 0` is 0.0.
+    bool negative
+
+    // The number a text writes, as `$"{d}"` writes one, and more: a sign, digits, a point and an
+    // exponent, which moves the point (`1.5e3` is 1500). A text that is not a number is `Invalid` at
+    // the byte where it stops being one, as for `double.parse`, and `NaN` and the infinities are
+    // none. A number a `decimal` does not hold is `OutOfRange`, never rounded (choice 3897); zeros at
+    // its end past the 28th digit after the point change no value, and are left out.
+    public Result<decimal, NumberError> parse(read string text) {
+        return digitsOf(text, false)
+    }
+
+    // Its text, as a number of the language gives it: `12.50`.
+    public string toString(read this) {
+        return $"{this}".toString()
+    }
+
+    // How many of its digits come after the point: 2 for 12.50, 0 for 3.
+    public int scale(read this) {
+        return this.places
+    }
+
+    // The number without its sign.
+    public decimal abs(read this) {
+        return decimal { low = this.low, high = this.high, places = this.places, negative = false }
+    }
+
+    // The number with at most `digits` digits after the point, rounded the way named (choice 3898).
+    // One with fewer is given back as it is. A count below 0 or past 28 is a panic.
+    public decimal round(read this, int digits, Rounding way) {
+        if digits < 0 || digits > 28 {
+            panic($"`round` keeps 0 to 28 digits after the point, and is asked for {digits}")
+        }
+        if this.places <= digits {
+            return this
+        }
+        var kept = wideOf(this)
+        uint last = 0
+        bool beyond = false
+        var drop = this.places - digits
+        while drop > 0 {
+            beyond = beyond || last != 0
+            last = wideDivideSmall(ref kept, 10)
+            drop -= 1
+        }
+        if roundsUp(last, beyond, (kept[0] & 1) == 1, this.negative, way) {
+            wideMultiplyAdd(ref kept, 1, 1)
+        }
+        return made(kept, digits, this.negative)
+    }
+
+    // `a + b`, or `null` where it does not fit (choice 3894).
+    public decimal? tryAdd(read this, decimal other) {
+        return sumOf(this, other, false)
+    }
+
+    // `a - b`, or `null` where it does not fit.
+    public decimal? trySubtract(read this, decimal other) {
+        return sumOf(this, other, true)
+    }
+
+    // `a * b`, or `null` where it does not fit.
+    public decimal? tryMultiply(read this, decimal other) {
+        return productOf(this, other)
+    }
+
+    // `a / b`, or `null` where it does not fit or `b` is zero.
+    public decimal? tryDivide(read this, decimal other) {
+        if other.isZero() {
+            return null
+        }
+        return quotientOf(this, other)
+    }
+
+    // The whole number, the digits after the point dropped, or `null` where the type does not hold
+    // it (choice 3893).
+    public long? tryToLong(read this) {
+        var whole = wholeOf(this)
+        if whole[2] != 0 {
+            return null
+        }
+        ulong magnitude = whole[0] | ((ulong)whole[1] << 32)
+        if this.negative {
+            if magnitude > 0x8000_0000_0000_0000 {
+                return null
+            }
+            return magnitude.wrappingToLong().wrappingNegate()
+        }
+        return magnitude.tryToLong()
+    }
+
+    public ulong? tryToUlong(read this) {
+        var whole = wholeOf(this)
+        if whole[2] != 0 {
+            return null
+        }
+        ulong magnitude = whole[0] | ((ulong)whole[1] << 32)
+        if this.negative && magnitude != 0 {
+            return null
+        }
+        return magnitude
+    }
+
+    public int? tryToInt(read this) {
+        var whole = this.tryToLong() ?? return null
+        return whole.tryToInt()
+    }
+
+    public uint? tryToUint(read this) {
+        var whole = this.tryToUlong() ?? return null
+        return whole.tryToUint()
+    }
+
+    public short? tryToShort(read this) {
+        var whole = this.tryToLong() ?? return null
+        return whole.tryToShort()
+    }
+
+    public ushort? tryToUshort(read this) {
+        var whole = this.tryToUlong() ?? return null
+        return whole.tryToUshort()
+    }
+
+    public sbyte? tryToSbyte(read this) {
+        var whole = this.tryToLong() ?? return null
+        return whole.tryToSbyte()
+    }
+
+    public byte? tryToByte(read this) {
+        var whole = this.tryToUlong() ?? return null
+        return whole.tryToByte()
+    }
+
+    public nint? tryToNint(read this) {
+        var whole = this.tryToLong() ?? return null
+        return whole.tryToNint()
+    }
+
+    public nuint? tryToNuint(read this) {
+        var whole = this.tryToUlong() ?? return null
+        return whole.tryToNuint()
+    }
+
+    public bool equals(read this, read decimal other) {
+        return this.compare(other) == 0
+    }
+
+    // By value: 12.5 and 12.50 stand at one place.
+    public int compare(read this, read decimal other) {
+        if this.negative != other.negative {
+            return this.negative ? -1 : 1
+        }
+        int order = 0
+        if this.places == other.places {
+            if this.high != other.high {
+                order = this.high < other.high ? -1 : 1
+            } else if this.low != other.low {
+                order = this.low < other.low ? -1 : 1
+            }
+        } else {
+            int places = this.places > other.places ? this.places : other.places
+            var left = wideOf(this)
+            var right = wideOf(other)
+            wideScaleUp(ref left, places - this.places)
+            wideScaleUp(ref right, places - other.places)
+            order = wideCompare(left, right)
+        }
+        return this.negative ? -order : order
+    }
+
+    // Its digits, a `-` in front of a negative one and a point before the digits of its scale:
+    // `12.50`, `-0.5`, `0.000`; never an exponent and never a separator of groups (choice 3897).
+    public void format(read this, ref Formatter f) {
+        var digits = byte[29]
+        var count = digitsInto(this, ref digits)
+        if this.negative {
+            f.write('-')
+        }
+        writeDigits(ref f, digits, count, this.places, this.places)
+    }
+
+    bool isZero(read this) {
+        return this.low == 0 && this.high == 0
+    }
+
+    // The operators, which the compiler calls (choice 3901): a result past the range is a panic in
+    // every build, as a division by zero is (choice 3894).
+    decimal add(decimal left, decimal right) {
+        return sumOf(left, right, false) ?? overflowed(left, "+", right)
+    }
+
+    decimal subtract(decimal left, decimal right) {
+        return sumOf(left, right, true) ?? overflowed(left, "-", right)
+    }
+
+    decimal multiply(decimal left, decimal right) {
+        return productOf(left, right) ?? overflowed(left, "*", right)
+    }
+
+    decimal divide(decimal left, decimal right) {
+        if right.isZero() {
+            panic($"division by zero: {left} / {right}")
+        }
+        return quotientOf(left, right) ?? overflowed(left, "/", right)
+    }
+
+    // What is left after the whole multiples of `right`, with the sign of `left`: -5.5 % 2 is -1.5.
+    // As in C#, a `left` smaller than `right` is the rest as it is, with its own places, and the
+    // others are found at the larger of the two places.
+    decimal remainder(decimal left, decimal right) {
+        if right.isZero() {
+            panic($"division by zero: {left} % {right}")
+        }
+        int order = left.abs().compare(right.abs())
+        if left.isZero() || order < 0 {
+            return left
+        }
+        int places = left.places > right.places ? left.places : right.places
+        if order == 0 {
+            return decimal { places = (byte)places }
+        }
+        var digits = wideOf(left)
+        var divisor = wideOf(right)
+        wideScaleUp(ref digits, places - left.places)
+        wideScaleUp(ref divisor, places - right.places)
+        // Below both sides in size, so it fits as `left` does.
+        var rest = wideDivide(ref digits, divisor)
+        return made(rest, places, left.negative)
+    }
+
+    decimal negate(decimal value) {
+        return decimal { low = value.low, high = value.high, places = value.places, negative = !value.negative && !value.isZero() }
+    }
+
+    // A whole number where a `decimal` is expected (choice 3893): every one of every type is one.
+    decimal fromLong(long value) {
+        return decimal { low = value.unsignedAbs(), high = 0, places = 0, negative = value < 0 }
+    }
+
+    decimal fromUlong(ulong value) {
+        return decimal { low = value, high = 0, places = 0, negative = false }
+    }
+
+    // `(decimal)x`: the fewest digits that read back as `x`, the digits `print` writes, so
+    // `(decimal)0.1` is 0.1; digits past the 28th after the point rounded, a tie to the even digit.
+    // `NaN`, an infinity and a number past the range are a panic, and `null` from `tryToDecimal`.
+    decimal? tryFromDouble(double value) {
+        if value.isNaN() || value.isInfinite() {
+            return null
+        }
+        return match digitsOf($"{value}".toString(), true) {
+            Ok(made) => made
+            Error(_) => null
+        }
+    }
+
+    decimal? tryFromFloat(float value) {
+        if value.isNaN() || value.isInfinite() {
+            return null
+        }
+        return match digitsOf($"{value}".toString(), true) {
+            Ok(made) => made
+            Error(_) => null
+        }
+    }
+
+    decimal fromDouble(double value) {
+        return decimal.tryFromDouble(value) ?? panic($"value {value} does not fit in decimal")
+    }
+
+    decimal fromFloat(float value) {
+        return decimal.tryFromFloat(value) ?? panic($"value {value} does not fit in decimal")
+    }
+
+    // `(double)d`: the nearest `double`. A number of at most 53 bits with at most 22 digits after
+    // the point is one division of two `double`s that hold them exactly, which IEEE 754 rounds to
+    // the nearest; any other is read back from its text.
+    double toDouble(decimal value) {
+        if value.high == 0 && value.low < 0x20_0000_0000_0000 && value.places <= 22 {
+            double power = 1.0
+            var left = value.places
+            while left > 0 {
+                power *= 10.0
+                left -= 1
+            }
+            double magnitude = (double)value.low / power
+            return value.negative ? -magnitude : magnitude
+        }
+        return match double.parse($"{value}".toString()) {
+            Ok(nearest) => nearest
+            Error(_) => panic("the text of a decimal is a number")
+        }
+    }
+
+    float toFloat(decimal value) {
+        return match float.parse($"{value}".toString()) {
+            Ok(nearest) => nearest
+            Error(_) => panic("the text of a decimal is a number")
+        }
+    }
+
+    // `(long)d` and the other casts to a whole number: the digits after the point dropped, and a
+    // number past the type a panic in every build, as a cast of a `double` is (choice 3893).
+    long toLong(decimal value) {
+        return value.tryToLong() ?? panic($"value {value} does not fit in long")
+    }
+
+    ulong toUlong(decimal value) {
+        return value.tryToUlong() ?? panic($"value {value} does not fit in ulong")
+    }
+
+    int toInt(decimal value) {
+        return value.tryToInt() ?? panic($"value {value} does not fit in int")
+    }
+
+    uint toUint(decimal value) {
+        return value.tryToUint() ?? panic($"value {value} does not fit in uint")
+    }
+
+    short toShort(decimal value) {
+        return value.tryToShort() ?? panic($"value {value} does not fit in short")
+    }
+
+    ushort toUshort(decimal value) {
+        return value.tryToUshort() ?? panic($"value {value} does not fit in ushort")
+    }
+
+    sbyte toSbyte(decimal value) {
+        return value.tryToSbyte() ?? panic($"value {value} does not fit in sbyte")
+    }
+
+    byte toByte(decimal value) {
+        return value.tryToByte() ?? panic($"value {value} does not fit in byte")
+    }
+
+    nint toNint(decimal value) {
+        return value.tryToNint() ?? panic($"value {value} does not fit in nint")
+    }
+
+    nuint toNuint(decimal value) {
+        return value.tryToNuint() ?? panic($"value {value} does not fit in nuint")
+    }
+
+    // `{d:F2}`: the number with that many digits after the point (choice 3897).
+    DecimalFixed fixed(decimal value, int digits) {
+        return DecimalFixed { value = value, digits = digits }
+    }
+
+    // A number written in the program, whose parts the compiler worked out: `12.50` is
+    // `parts(1250, 0, 2, false)`.
+    decimal parts(ulong low, uint high, byte places, bool negative) {
+        return decimal { low = low, high = high, places = places, negative = negative }
+    }
+}
+
+// The ways of rounding a `decimal` to a count of digits after the point (choice 3898). There is no
+// default: one law rounds money one way and another the other, so the program names the way.
+public open enum Rounding : ICopyable, IEquatable, IHashable, IFormattable {
+    // To the nearest, a tie to the even digit: 2.345 to 2.34, 2.355 to 2.36.
+    HalfEven
+    // To the nearest, a tie away from zero: 2.345 to 2.35, -2.345 to -2.35.
+    HalfAwayFromZero
+    // Toward zero: 2.349 to 2.34, -2.349 to -2.34.
+    TowardZero
+    // Away from zero: 2.341 to 2.35, -2.341 to -2.35.
+    AwayFromZero
+    // Down: 2.349 to 2.34, -2.341 to -2.35.
+    Floor
+    // Up: 2.341 to 2.35, -2.349 to -2.34.
+    Ceiling
+}
+
+// What `{d:F2}` writes: the number rounded to that many digits after the point, a tie to the even
+// digit, as `F` rounds a `double`, and the zeros it lacks written after it.
+struct DecimalFixed : ICopyable, IFormattable {
+    decimal value
+    int digits
+
+    public void format(read this, ref Formatter f) {
+        var shown = this.value
+        if shown.places > this.digits {
+            shown = shown.round(this.digits, Rounding.HalfEven)
+        }
+        var digits = byte[29]
+        var count = digitsInto(shown, ref digits)
+        if shown.negative {
+            f.write('-')
+        }
+        writeDigits(ref f, digits, count, shown.places, this.digits)
+    }
+}
+
+// The digits of `value` into the end of `digits`, the last at the end; gives how many, 1 for zero.
+int digitsInto(read decimal value, ref byte[29] digits) {
+    var limbs = wideOf(value)
+    int count = 0
+    while count == 0 || !wideIsZero(limbs) {
+        digits[28 - count] = (byte)(48 + wideDivideSmall(ref limbs, 10))
+        count += 1
+    }
+    return count
+}
+
+// The `count` digits at the end of `digits`, `places` of them after the point, then zeros up to
+// `shown` digits after it.
+void writeDigits(ref Formatter f, read byte[29] digits, int count, int places, int shown) {
+    var first = 29 - count
+    if count <= places {
+        f.write('0')
+        f.write('.')
+        var zeros = places - count
+        while zeros > 0 {
+            f.write('0')
+            zeros -= 1
+        }
+        for at in first..29 {
+            f.write((char)digits[at])
+        }
+    } else {
+        var point = 29 - places
+        for at in first..point {
+            f.write((char)digits[at])
+        }
+        if shown > 0 {
+            f.write('.')
+        }
+        for at in point..29 {
+            f.write((char)digits[at])
+        }
+    }
+    var more = shown - places
+    while more > 0 {
+        f.write('0')
+        more -= 1
+    }
+}
+
+// The panic of an operator whose result does not fit, with its sides. The method that gives `null`
+// in its stead is named under the place of the program, which the compiler knows (choice 3894).
+decimal overflowed(decimal left, read string operator, decimal right) {
+    panic($"overflow: {left} {operator} {right} does not fit in decimal")
+}
+
+// The digits of a decimal as a wider whole number: seven limbs of 32 bits, the lowest first, room
+// for the product of two of them and for one made 10^28 times larger.
+uint[7] wideOf(read decimal value) {
+    var limbs = uint[7]
+    limbs[0] = (uint)(value.low & 0xffff_ffff)
+    limbs[1] = (uint)(value.low >> 32)
+    limbs[2] = value.high
+    return limbs
+}
+
+// The decimal of `digits` below 2^96, with `places` after the point.
+decimal made(read uint[7] digits, int places, bool negative) {
+    bool zero = digits[0] == 0 && digits[1] == 0 && digits[2] == 0
+    return decimal { low = digits[0] | ((ulong)digits[1] << 32), high = digits[2], places = (byte)places, negative = negative && !zero }
+}
+
+// Whether the number fits in 96 bits.
+bool wideFits(read uint[7] limbs) {
+    return limbs[3] == 0 && limbs[4] == 0 && limbs[5] == 0 && limbs[6] == 0
+}
+
+bool wideIsZero(read uint[7] limbs) {
+    for at in 0..7 {
+        if limbs[at] != 0 {
+            return false
+        }
+    }
+    return true
+}
+
+// Multiplies by `factor` and adds `carry`, each below 2^32. No caller makes a number past 224 bits.
+void wideMultiplyAdd(ref uint[7] limbs, uint factor, uint carry) {
+    ulong next = carry
+    for at in 0..7 {
+        ulong product = (ulong)limbs[at] * factor + next
+        limbs[at] = (uint)(product & 0xffff_ffff)
+        next = product >> 32
+    }
+}
+
+// Divides by `divisor`, above 0 and below 2^32, and gives the remainder.
+uint wideDivideSmall(ref uint[7] limbs, uint divisor) {
+    ulong rest = 0
+    var at = 6
+    while at >= 0 {
+        ulong part = (rest << 32) | limbs[at]
+        limbs[at] = (uint)(part / divisor)
+        rest = part % divisor
+        at -= 1
+    }
+    return (uint)rest
+}
+
+// Multiplies by 10^digits, nine digits at a time.
+void wideScaleUp(ref uint[7] limbs, int digits) {
+    var left = digits
+    while left > 0 {
+        var step = left > 9 ? 9 : left
+        uint power = 1
+        var count = step
+        while count > 0 {
+            power *= 10
+            count -= 1
+        }
+        wideMultiplyAdd(ref limbs, power, 0)
+        left -= step
+    }
+}
+
+void wideAdd(ref uint[7] limbs, read uint[7] other) {
+    ulong carry = 0
+    for at in 0..7 {
+        ulong sum = (ulong)limbs[at] + other[at] + carry
+        limbs[at] = (uint)(sum & 0xffff_ffff)
+        carry = sum >> 32
+    }
+}
+
+// Takes `other` away; `limbs` is not below it.
+void wideSubtract(ref uint[7] limbs, read uint[7] other) {
+    ulong borrow = 0
+    for at in 0..7 {
+        ulong taken = other[at] + borrow
+        ulong held = limbs[at]
+        if held >= taken {
+            limbs[at] = (uint)(held - taken)
+            borrow = 0
+        } else {
+            limbs[at] = (uint)(held + 0x1_0000_0000 - taken)
+            borrow = 1
+        }
+    }
+}
+
+int wideCompare(read uint[7] limbs, read uint[7] other) {
+    var at = 6
+    while at >= 0 {
+        if limbs[at] != other[at] {
+            return limbs[at] < other[at] ? -1 : 1
+        }
+        at -= 1
+    }
+    return 0
+}
+
+// Divides by `divisor`, not zero, and gives the remainder: by a limb at a time when the divisor is
+// one limb, else bit by bit from the highest bit set.
+uint[7] wideDivide(ref uint[7] limbs, read uint[7] divisor) {
+    var rest = uint[7]
+    if divisor[1] == 0 && divisor[2] == 0 && divisor[3] == 0 && divisor[4] == 0 && divisor[5] == 0 && divisor[6] == 0 {
+        rest[0] = wideDivideSmall(ref limbs, divisor[0])
+        return rest
+    }
+    var quotient = uint[7]
+    var top = 6
+    while top > 0 && limbs[top] == 0 {
+        top -= 1
+    }
+    var bit = top * 32 + 31
+    while bit >= 0 {
+        // The rest twice over, and the next bit of the number.
+        var at = 6
+        while at > 0 {
+            rest[at] = (rest[at] << 1) | (rest[at - 1] >> 31)
+            at -= 1
+        }
+        rest[0] = (rest[0] << 1) | ((limbs[bit / 32] >> (bit % 32)) & 1)
+        if wideCompare(rest, divisor) >= 0 {
+            wideSubtract(ref rest, divisor)
+            quotient[bit / 32] = quotient[bit / 32] | ((uint)1 << (bit % 32))
+        }
+        bit -= 1
+    }
+    limbs = quotient
+    return rest
+}
+
+// Whether a number whose last digit dropped is `last`, with a digit other than 0 after it when
+// `beyond`, is rounded up in its size, the way named; `odd` when the digit kept last is.
+bool roundsUp(uint last, bool beyond, bool odd, bool negative, Rounding way) {
+    var dropped = last != 0 || beyond
+    return match way {
+        HalfEven => last > 5 || (last == 5 && (beyond || odd))
+        HalfAwayFromZero => last >= 5
+        TowardZero => false
+        AwayFromZero => dropped
+        Floor => negative && dropped
+        Ceiling => !negative && dropped
+    }
+}
+
+// The decimal nearest the whole number `limbs` with `places` digits after the point, as many of
+// them kept as fit in 96 bits and 28 at most, a tie to the even digit; `null` when the whole
+// number does not fit (choices 3894, 3895).
+decimal? fitted(uint[7] limbs, int places, bool negative) {
+    var digits = limbs
+    var kept = places
+    uint last = 0
+    bool beyond = false
+    bool dropped = false
+    while kept > 28 || !wideFits(digits) {
+        if kept == 0 {
+            return null
+        }
+        beyond = beyond || last != 0
+        last = wideDivideSmall(ref digits, 10)
+        dropped = true
+        kept -= 1
+    }
+    if dropped && roundsUp(last, beyond, (digits[0] & 1) == 1, negative, Rounding.HalfEven) {
+        wideMultiplyAdd(ref digits, 1, 1)
+        // 2^96 is one digit too many: one fewer is ...033.6, rounded up.
+        if !wideFits(digits) {
+            if kept == 0 {
+                return null
+            }
+            _ = wideDivideSmall(ref digits, 10)
+            wideMultiplyAdd(ref digits, 1, 1)
+            kept -= 1
+        }
+    }
+    return made(digits, kept, negative)
+}
+
+// `left + right`, or `left - right` with `subtract`: at the larger of the two scales, the digits
+// that do not fit rounded away; `null` past the range.
+decimal? sumOf(decimal left, decimal right, bool subtract) {
+    bool rightNegative = right.negative != subtract
+    // Most sums: one scale, one sign, and a carry that stays inside 96 bits.
+    if left.places == right.places && left.negative == rightNegative {
+        var low = left.low.wrappingAdd(right.low)
+        ulong carry = low < left.low ? 1 : 0
+        ulong high = (ulong)left.high + right.high + carry
+        if high <= 0xffff_ffff {
+            return decimal { low = low, high = (uint)high, places = left.places, negative = left.negative }
+        }
+    }
+    int places = left.places > right.places ? left.places : right.places
+    var first = wideOf(left)
+    var second = wideOf(right)
+    wideScaleUp(ref first, places - left.places)
+    wideScaleUp(ref second, places - right.places)
+    if left.negative == rightNegative {
+        wideAdd(ref first, second)
+        return fitted(first, places, left.negative)
+    }
+    if wideCompare(first, second) >= 0 {
+        wideSubtract(ref first, second)
+        return fitted(first, places, left.negative)
+    }
+    wideSubtract(ref second, first)
+    return fitted(second, places, rightNegative)
+}
+
+// `left * right`: its scale the sum of the two, the digits that do not fit rounded away.
+decimal? productOf(decimal left, decimal right) {
+    int places = left.places + right.places
+    bool negative = left.negative != right.negative
+    // Most products: two numbers of 32 bits, whose product is one of 64.
+    if left.high == 0 && right.high == 0 && left.low <= 0xffff_ffff && right.low <= 0xffff_ffff && places <= 28 {
+        var low = left.low * right.low
+        return decimal { low = low, high = 0, places = (byte)places, negative = negative && low != 0 }
+    }
+    var first = wideOf(left)
+    var second = wideOf(right)
+    var limbs = uint[7]
+    for i in 0..3 {
+        ulong carry = 0
+        for j in 0..3 {
+            ulong part = (ulong)first[i] * second[j] + limbs[i + j] + carry
+            limbs[i + j] = (uint)(part & 0xffff_ffff)
+            carry = part >> 32
+        }
+        limbs[i + 3] = (uint)carry
+    }
+    return fitted(limbs, places, negative)
+}
+
+// `left / right`, `right` not zero: its scale that of `left` less that of `right`, at least 0, and
+// a digit more while something is left over and the digits fit, up to 28 after the point; the last
+// rounded, a tie to the even digit, and a quotient that did not end at its first scale without the
+// zeros at its end (choice 3895): `4.00 / 2` is 2.00, `1 / 4` 0.25, `1 / 3` 0.333...3.
+decimal? quotientOf(decimal left, decimal right) {
+    bool negative = left.negative != right.negative
+    var digits = wideOf(left)
+    var divisor = wideOf(right)
+    var rest = wideDivide(ref digits, divisor)
+    int places = (int)left.places - right.places
+    // A quotient that does not end at that scale drops the zeros at its end, as C#'s does.
+    var ends = wideIsZero(rest)
+    uint last = 0
+    bool beyond = false
+    bool rounding = false
+    while places < 0 || (!wideIsZero(rest) && places < 28) {
+        var digit = nextDigit(ref rest, divisor)
+        var next = digits
+        wideMultiplyAdd(ref next, 10, digit)
+        if !wideFits(next) {
+            if places < 0 {
+                return null
+            }
+            last = digit
+            beyond = !wideIsZero(rest)
+            rounding = true
+            break
+        }
+        digits = next
+        places += 1
+    }
+    if !rounding && !wideIsZero(rest) {
+        last = nextDigit(ref rest, divisor)
+        beyond = !wideIsZero(rest)
+        rounding = true
+    }
+    if rounding && roundsUp(last, beyond, (digits[0] & 1) == 1, negative, Rounding.HalfEven) {
+        wideMultiplyAdd(ref digits, 1, 1)
+        if !wideFits(digits) {
+            if places == 0 {
+                return null
+            }
+            _ = wideDivideSmall(ref digits, 10)
+            wideMultiplyAdd(ref digits, 1, 1)
+            places -= 1
+        }
+    }
+    if !ends {
+        while places > 0 {
+            var tenth = digits
+            if wideDivideSmall(ref tenth, 10) != 0 {
+                break
+            }
+            digits = tenth
+            places -= 1
+        }
+    }
+    return made(digits, places, negative)
+}
+
+// The next digit of a quotient: the rest made ten times larger, and the divisor taken from it as
+// many times as it goes, at most nine.
+uint nextDigit(ref uint[7] rest, read uint[7] divisor) {
+    wideMultiplyAdd(ref rest, 10, 0)
+    uint digit = 0
+    while wideCompare(rest, divisor) >= 0 {
+        wideSubtract(ref rest, divisor)
+        digit += 1
+    }
+    return digit
+}
+
+// The whole number of a decimal without its sign, the digits after the point dropped.
+uint[7] wholeOf(read decimal value) {
+    var limbs = wideOf(value)
+    var left = (int)value.places
+    while left > 0 {
+        var step = left > 9 ? 9 : left
+        uint power = 1
+        var count = step
+        while count > 0 {
+            power *= 10
+            count -= 1
+        }
+        _ = wideDivideSmall(ref limbs, power)
+        left -= step
+    }
+    return limbs
+}
+
+// The digits of a number in a text, the whole ones and those after the point, as one row.
+struct DigitRow : ICopyable {
+    nint wholeFrom
+    nint wholeCount
+    nint partFrom
+
+    // The digit at `index` of the row.
+    uint at(read this, read string text, nint index) {
+        var written = index < this.wholeCount ? text[this.wholeFrom + index] : text[this.partFrom + index - this.wholeCount]
+        return written - '0'
+    }
+}
+
+// The number a text writes, as `decimal.parse` reads it; with `rounds`, digits past the 28th after
+// the point are rounded, a tie to the even digit, as a cast from a `double` rounds them.
+Result<decimal, NumberError> digitsOf(read string text, bool rounds) {
+    nint at = 0
+    bool negative = false
+    if at < text.length() && (text[at] == '-' || text[at] == '+') {
+        negative = text[at] == '-'
+        at += 1
+    }
+    nint wholeFrom = at
+    while at < text.length() && text[at] >= '0' && text[at] <= '9' {
+        at += 1
+    }
+    nint wholeTo = at
+    nint partFrom = at
+    nint partTo = at
+    if at < text.length() && text[at] == '.' {
+        at += 1
+        partFrom = at
+        while at < text.length() && text[at] >= '0' && text[at] <= '9' {
+            at += 1
+        }
+        partTo = at
+    }
+    if wholeTo == wholeFrom && partTo == partFrom {
+        return Error(NumberError.Invalid(at))
+    }
+    // The exponent, held below a size past which every number is out of range or zero.
+    long exponent = 0
+    if at < text.length() && (text[at] == 'e' || text[at] == 'E') {
+        at += 1
+        bool below = false
+        if at < text.length() && (text[at] == '-' || text[at] == '+') {
+            below = text[at] == '-'
+            at += 1
+        }
+        nint exponentFrom = at
+        while at < text.length() && text[at] >= '0' && text[at] <= '9' {
+            if exponent < 100000 {
+                exponent = exponent * 10 + (text[at] - '0')
+            }
+            at += 1
+        }
+        if at == exponentFrom {
+            return Error(NumberError.Invalid(at))
+        }
+        if below {
+            exponent = -exponent
+        }
+    }
+    if at < text.length() {
+        return Error(NumberError.Invalid(at))
+    }
+    // The digits as one row, the whole ones first.
+    var row = DigitRow { wholeFrom = wholeFrom, wholeCount = wholeTo - wholeFrom, partFrom = partFrom }
+    nint count = row.wholeCount + (partTo - partFrom)
+    long places = partTo - partFrom - exponent
+    // The digits that say something: from the first that is not 0 to the last that is not.
+    nint first = 0
+    while first < count && row.at(text, first) == 0 {
+        first += 1
+    }
+    if first == count {
+        long kept = places < 0 ? 0 : (places > 28 ? 28 : places)
+        return Ok(decimal { low = 0, high = 0, places = (byte)kept, negative = false })
+    }
+    nint end = count
+    while places > 28 && row.at(text, end - 1) == 0 {
+        end -= 1
+        places -= 1
+    }
+    var limbs = uint[7]
+    if places > 28 {
+        if !rounds {
+            return Error(NumberError.OutOfRange)
+        }
+        // The digits up to the 28th after the point, and the next one rounds them.
+        long over = places - 28
+        nint keep = end - first - (nint)over
+        nint taken = keep < 0 ? 0 : keep
+        if taken > 29 {
+            return Error(NumberError.OutOfRange)
+        }
+        for i in first..first + taken {
+            wideMultiplyAdd(ref limbs, 10, row.at(text, i))
+        }
+        uint last = keep >= 0 ? row.at(text, first + keep) : 0
+        bool beyond = keep < 0
+        for i in first + taken + 1..end {
+            beyond = beyond || row.at(text, i) != 0
+        }
+        if roundsUp(last, beyond, (limbs[0] & 1) == 1, negative, Rounding.HalfEven) {
+            wideMultiplyAdd(ref limbs, 1, 1)
+        }
+        if !wideFits(limbs) {
+            return Error(NumberError.OutOfRange)
+        }
+        return Ok(made(limbs, 28, negative))
+    }
+    // A number past the point to the left: zeros after the digits.
+    long zeros = places < 0 ? -places : 0
+    if end - first + zeros > 29 {
+        return Error(NumberError.OutOfRange)
+    }
+    for i in first..end {
+        wideMultiplyAdd(ref limbs, 10, row.at(text, i))
+    }
+    wideScaleUp(ref limbs, (int)zeros)
+    if !wideFits(limbs) {
+        return Error(NumberError.OutOfRange)
+    }
+    return Ok(made(limbs, places < 0 ? 0 : (int)places, negative))
+}

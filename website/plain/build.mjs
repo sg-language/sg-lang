@@ -891,7 +891,7 @@ const manCommand = (page) =>
 const REFERENCE_GROUPS = [
   ['Variables and values', ['const', 'false', 'interpolation', 'lambda', 'null', 'operators', 'static', 'this', 'true', 'var']],
   ['Control flow', ['break', 'conditional', 'continue', 'else', 'for', 'if', 'in', 'is', 'match', 'not', 'or', 'range', 'return', 'when', 'while', 'yield']],
-  ['Built-in types', ['array', 'bool', 'byte', 'char', 'double', 'float', 'func', 'index-from-end', 'int', 'list', 'long', 'nint', 'nuint', 'sbyte', 'short', 'slice', 'string', 'tuple', 'uint', 'ulong', 'ushort', 'void']],
+  ['Built-in types', ['array', 'bool', 'byte', 'char', 'decimal', 'double', 'float', 'func', 'index-from-end', 'int', 'list', 'long', 'nint', 'nuint', 'sbyte', 'short', 'slice', 'string', 'tuple', 'uint', 'ulong', 'ushort', 'void']],
   ['Your own types', ['alias', 'distinct', 'enum', 'flags', 'interface', 'open', 'readonly', 'skip', 'struct', 'type-parameter', 'union', 'where', 'with']],
   ['Ownership and borrowing', ['as', 'checked', 'new', 'read', 'ref', 'same', 'share', 'shared', 'swap', 'weak']],
   ['Errors and null', ['not-implemented', 'null-coalescing', 'null-conditional', 'nullable', 'panic', 'try']],
@@ -1083,7 +1083,7 @@ nothing installs the manual pages. What it prints for <code>read</code>: <a href
       const heading = line.match(/^(#{2,3}) (.+)$/);
       if (heading) {
         id = slug(plainText(heading[2]));
-        const named = [...heading[2].matchAll(/`([^`]+)`/g)].map((m) => m[1]).filter((t) => /^((shared locked|atomic) )?([A-Z][A-Za-z0-9]*(<[^>]*>)?|T\[N\]|T\[\]|char|string|bool)$/.test(t) || /^(shared locked|atomic) T$/.test(t));
+        const named = [...heading[2].matchAll(/`([^`]+)`/g)].map((m) => m[1]).filter((t) => /^((shared locked|atomic) )?([A-Z][A-Za-z0-9]*(<[^>]*>)?|T\[N\]|T\[\]|char|string|bool|decimal)$/.test(t) || /^(shared locked|atomic) T$/.test(t));
         // A heading of level 3 that names no type is a part of the type above it.
         if (named.length) owners = named.map(owner);
         else if (plainText(heading[2]) in HEADING_OWNER) owners = [HEADING_OWNER[plainText(heading[2])]];

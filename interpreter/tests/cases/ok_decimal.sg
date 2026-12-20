@@ -1,0 +1,160 @@
+// `decimal` (choices 3891 to 3903): a number of 28 or 29 digits held exactly, with up to 28 of
+// them after the point. A number written where one is expected is exact, a whole number widens
+// into one, and it has the operators of arithmetic, `==` and the order, by its value.
+distinct Money = decimal
+
+const decimal Fee = 2.50
+const decimal Refund = -2.50
+const decimal Same = Fee
+
+struct Line {
+    string name
+    decimal price
+    int count
+}
+
+decimal total(read List<Line> lines) {
+    decimal sum = 0
+    for line in lines {
+        sum += line.price * line.count
+    }
+    return sum
+}
+
+decimal? half(decimal value, bool given) {
+    if given {
+        return value / 2
+    }
+    return null
+}
+
+void main() {
+    // Written numbers, exactly, with the places they are written with.
+    decimal price = 12.50
+    decimal tiny = 0.0000000000000000000000000001
+    decimal top = 79228162514264337593543950335
+    print($"{price} {tiny} {top} {decimal.MaxValue} {decimal.MinValue}")
+    print($"{Fee} {Refund} {Same}")
+
+    // Whole numbers widen, of every size.
+    int count = 3
+    long big = 9000000000
+    byte small = 7
+    ulong huge = ulong.MaxValue
+    decimal fromInt = count
+    decimal fromLong = big
+    decimal fromByte = small
+    decimal fromUlong = huge
+    print($"{fromInt} {fromLong} {fromByte} {fromUlong}")
+
+    // Arithmetic: exact while it fits, with the places of its sides.
+    print(price * count + 4.99)
+    print(price - 0.5)
+    print(2 * price)
+    // Two numbers written alone are fractional ones; beside a `decimal` they are decimals.
+    decimal tenth = 0.1
+    decimal oneTen = 1.10
+    decimal oneFive = 1.5
+    print($"{0.1 + 0.2} {tenth + 0.2} {oneTen + 2.205} {oneFive * 1.5}")
+
+    // Division as C# does it: the places of the sides, then digits while there is a rest.
+    decimal one = 1
+    decimal fourHundredths = 4.00
+    print($"{fourHundredths / 2} {one / 4} {one / 3} {one / 3 * 3} {one / 8}")
+    decimal twoFive = 2.5
+    print($"{twoFive / 0.5} {10 / one} {1e-28 / one}")
+
+    // The rest has the sign of the left side.
+    decimal fiveFive = 5.5
+    decimal sevenFive = 7.50
+    decimal noughts = 0.00
+    decimal under = 1.36
+    print($"{fiveFive % 2} {-fiveFive % 2} {fiveFive % -2} {under % 20} {sevenFive % 7.5} {noughts % 3}")
+
+    // Negation, the absolute value, and a zero that is never negative.
+    decimal negative = -0.5
+    decimal zero = 0
+    print($"{-price} {negative.abs()} {-zero} {negative + 0.5}")
+
+    // `+=` and the others, on a variable, a field and an item.
+    decimal running = 10
+    running += 2.5
+    running -= count
+    running *= 2
+    running /= 4
+    running %= 3
+    print(running)
+    var lines = List<Line> { Line { name = "pen", price = 1.25, count = 4 }, Line { name = "pad", price = 3.10, count = 2 } }
+    lines[0].price += 0.05
+    print(total(lines))
+
+    // `==` and the order by the value; the places only in how it is written.
+    decimal oneAndHalf = 1.5
+    decimal oneAndHalfAgain = 1.50
+    print($"{oneAndHalf == oneAndHalfAgain} {oneAndHalf < 2} {oneAndHalf >= 1.50} {oneAndHalf != 1.51}")
+    print($"{oneAndHalf.scale()} {oneAndHalfAgain.scale()} {oneAndHalf.compare(oneAndHalfAgain)}")
+
+    // A key by its value.
+    var names = HashMap<decimal, string>()
+    names.add(1.5, "one and a half")
+    names.add(0, "nothing")
+    print($"{names[oneAndHalfAgain]} {names[0.000]}")
+    var seen = HashSet<decimal> { 1.5, 1.50, 2, 2.0 }
+    print(seen.length())
+
+    // Sorted, kept in a list, a `T?` and a tuple.
+    var prices = List<decimal> { 3, 1.5, -2.25, 0.1, 1.50 }
+    prices.sort()
+    print(prices)
+    print(half(price, true) ?? 0)
+    print(half(price, false) ?? -1)
+    decimal? maybe = 3.25
+    print(maybe ?? 0)
+
+    // The zero value is 0.
+    var row = decimal[3]
+    var empty = Line { name = "none", count = 1 }
+    print($"{row[1]} {empty.price}")
+
+    // Casts both ways.
+    double rate = 0.1
+    float small_rate = 0.25
+    print($"{(decimal)rate} {(decimal)small_rate} {(decimal)count} {(decimal)1e20}")
+    print($"{(double)price} {(float)price} {(long)price} {(int)(price * 3)} {(byte)fromByte}")
+    print($"{(long)-2.75} {decimal.MaxValue.scale()} {decimal.MinValue.toString().length()} {price.toString()}")
+    print(rate.tryToDecimal() ?? 0)
+    print(double.NaN.tryToDecimal() ?? -1)
+
+    // What does not fit gives `null` from the `try` methods.
+    print(top.tryAdd(1) ?? 0)
+    print(top.tryMultiply(2) ?? 0)
+    print(price.tryDivide(0) ?? 0)
+    print(price.tryToByte() ?? 0)
+    print(top.tryToLong() ?? 0)
+    print(price.tryAdd(0.5) ?? 0)
+
+    // Rounding, each way named.
+    decimal tie = 2.345
+    decimal minus = -2.345
+    var ways = List<Rounding> { Rounding.HalfEven, Rounding.HalfAwayFromZero, Rounding.TowardZero, Rounding.AwayFromZero, Rounding.Floor, Rounding.Ceiling }
+    for way in ways {
+        print($"{way}: {tie.round(2, way)} {minus.round(2, way)} {tie.round(0, way)}")
+    }
+
+    // Text: `F` and its count, and `parse`.
+    print($"{price:F2} {price:F0} {tie:F2} {minus:F1} {tiny:F28} {(decimal)count:F2}")
+    print($"[{price,8}] [{price,-8}]")
+    var texts = List<string> { "12.50", "-0.5", ".5", "5.", "1e3", "1.5E-2", "79228162514264337593543950336", "1.00000000000000000000000000001", "1.2.3", "", "abc" }
+    for text in texts {
+        match decimal.parse(text) {
+            Ok(value) => print($"{text}: {value}")
+            Error(error) => print($"{text}: {error}")
+        }
+    }
+
+    // A distinct type of it.
+    Money cost = 12.5
+    Money tip = (Money)1
+    var sum = cost + tip
+    print($"{sum} {sum > cost} {(decimal)sum} {(double)sum} {cost * 2}")
+}

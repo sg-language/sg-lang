@@ -1,0 +1,6 @@
+error: operator `*` is not defined for `decimal` and `double`
+  a `decimal` holds the digits written, and a fractional number only the nearest binary fraction
+  --> error_decimal_with_double.sg:4:11
+ 4 |     print(price * rate)
+   |           ^^^^^^^^^^^^
+  hint: make it a `decimal` first: `(decimal)rate`

@@ -1,0 +1,6 @@
+error: `Money` and `decimal` do not mix: `Money` is a type of its own
+  a distinct type takes a number written in the program, and no other number without a cast
+  --> error_decimal_distinct_mix.sg:6:11
+ 6 |     print(cost + plain)
+   |           ^^^^^^^^^^^^
+  hint: convert one side to the type of the other: `(Money)plain`

@@ -14,6 +14,15 @@
 
 (primitive_type) @type.builtin
 
+; `decimal`, a number type of the language that the grammar reads as a name: as a type, and
+; in front of its functions and constants (`decimal.parse(text)`, `decimal.MaxValue`).
+((type_identifier) @type.builtin
+  (#eq? @type.builtin "decimal"))
+
+(member_expression
+  object: (identifier) @type.builtin
+  (#eq? @type.builtin "decimal"))
+
 (this) @variable.special
 
 (wildcard_pattern) @variable.special

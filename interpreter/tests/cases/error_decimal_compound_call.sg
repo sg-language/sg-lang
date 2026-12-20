@@ -1,0 +1,9 @@
+int next() {
+    return 1
+}
+
+void main() {
+    var values = List<decimal> { 1, 2 }
+    values[next()] += 0.5
+    print(values)
+}

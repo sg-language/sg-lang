@@ -1,0 +1,6 @@
+void main() {
+    int paid = 7
+    int people = 2
+    decimal each = paid / people
+    print(each)
+}

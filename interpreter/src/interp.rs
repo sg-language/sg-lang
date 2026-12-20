@@ -2685,6 +2685,7 @@ fn key_of(value: &Value) -> Key {
 /// The key of a value that is not made of parts; `None` for any other.
 fn leaf_key(value: &Value) -> Option<Key> {
     Some(match value {
+        Value::Struct(name, fields) if &**name == crate::check::DECIMAL => decimal_key(fields),
         Value::Bool(value) => Key::Bool(*value),
         Value::Int(_, value) => Key::Int(*value),
         Value::Char(value) => Key::Int(*value as i128),
@@ -2693,6 +2694,23 @@ fn leaf_key(value: &Value) -> Option<Key> {
         Value::Null => Key::Null,
         _ => return None,
     })
+}
+
+/// The key of a `decimal`, which is its value (choice 3896): `1.5` and `1.50` are one key. Its
+/// digits without the zeros at their end past the point, and the places left.
+fn decimal_key(fields: &Fields) -> Key {
+    let field = |at: usize| match *fields.cells[at].borrow() {
+        Value::Int(_, value) => value,
+        Value::Bool(value) => i128::from(value),
+        _ => unreachable!("the fields of `decimal` are numbers and a `bool`"),
+    };
+    let (mut digits, mut places) = (field(0) | (field(1) << 64), field(2));
+    while places > 0 && digits % 10 == 0 {
+        digits /= 10;
+        places -= 1;
+    }
+    let negative = field(3) == 1 && digits != 0;
+    Key::Parts(vec![Key::Int(if negative { -digits } else { digits }), Key::Int(places)])
 }
 
 /// The key of a struct or an enum whose fields are all of one part, or of a list whose items
@@ -2739,6 +2757,8 @@ fn behind_pointers(mut value: Value) -> Value {
 fn open_parts(value: &Value, parts: &mut Vec<Key>, left: &mut Vec<Option<Cell>>) -> bool {
     let list;
     let fields: &[Cell] = match value {
+        // A `decimal` is one part, its value.
+        Value::Struct(name, _) if &**name == crate::check::DECIMAL => return false,
         Value::Struct(_, fields) => &fields.cells,
         Value::Enum(_, index, fields) => {
             parts.push(Key::Int(*index as i128));
@@ -6455,10 +6475,11 @@ impl<'a, 'e> Interp<'a, 'e> {
                 if matches!(&*stop, Stop::Diag(diag) if diag.kind == crate::diag::Kind::Panic && in_library(self.libraries, diag.span.start))
                     && !in_library(self.libraries, call_span.start) =>
             {
-                // A hint there would name code the caller cannot see.
+                // A hint there would name code the caller cannot see; one the checker wrote for
+                // the call names what the program can write (a `decimal`, choice 3894).
                 let Stop::Diag(diag) = &mut *stop else { unreachable!() };
                 diag.span = call_span;
-                diag.hint = None;
+                diag.hint = self.hints.get(&(call_span.start, call_span.end)).cloned();
                 Err(Unwind::Stop(stop))
             }
             Err(other) => Err(other),
