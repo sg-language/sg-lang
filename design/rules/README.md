@@ -13,7 +13,7 @@ top of the repository, checks them before a commit.
 |---|---|---|
 | [The foundations](foundations.md) | What the language is built on: the choices about safety, memory and notation that every other decision follows. | 8 |
 | [Ownership and borrowing](ownership.md) | Four core rules, and the cases that follow from them: owners, moves and borrows; shared and weak values and `checked`; copying and cleanup. | 66 |
-| [Types](types.md) | Structs, unions, enums, interfaces and methods; missing values (`T?`); type aliases, function values, consts and statics. | 72 |
+| [Types](types.md) | Structs, unions, enums, interfaces and methods; missing values (`T?`); type aliases, function values, consts and statics. | 73 |
 | [`match`, `is` and narrowing](patterns.md) | Patterns, `match` and `is`, and the names a condition opens. | 41 |
 | [Errors and panics](errors.md) | Errors as values (`Result`, `try`, `??`) and what a panic does. | 17 |
 | [Statements, variables and names](statements.md) | How a program is laid out: lines, blocks, loops, assignments, the order things run in, and values and names that are not used; the naming rule. | 35 |

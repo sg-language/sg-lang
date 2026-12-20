@@ -10,8 +10,11 @@ a column as its type, async and cancellation all the way through, and no ORM. So
 started, on 8 December 2026, each marked where it stands: the names of the contracts (proposals 1 and 2, choice
 3113), the pool's defaults (proposal 4, choice 3112), a command run by the source itself (proposal 5, choice
 3095), the text of a command (proposal 6, choices 3110 and 3111), procedures and functions (proposal 18, choice
-3114), and `DbValue` and `DbError` open (proposals 7 and 16, choice 3148). A driver of PostgreSQL on these contracts
-is [part 13](postgres.md).*
+3114), and `DbValue` and `DbError` open (proposals 7 and 16, choice 3148). The part started on 20 December 2026,
+and the page was gone over then ([choices 3862 to 3870](../../decisions/2026-12-20.md#the-doors-of-a-database)):
+async alone (3862), two layers (3863), the rows read on the connection (3864), a token on every call (3865), the
+command (3866), the errors (3867), bodies of standard SQL (3868), the order (3869) and the proof (3870), each marked
+where it stands. A driver of PostgreSQL on these contracts is [part 13](postgres.md).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The contracts](#the-contracts) ·
@@ -43,7 +46,7 @@ from the values put into it by the way it is written.
 - Missing: closing a connection, async, a token, a time limit, a pool, transactions, a statement prepared, names of
   parameters, a column read as its type, rows read into a struct, several results, batches, and an error with its
   code. Everything waits on the thread.
-- The names of the three interfaces stay, as they were kept before.
+- `IDriver` and `IConnection` keep their names; `IRows` goes, its rows read on the connection (proposal 3).
 
 ## How others do it
 
@@ -54,29 +57,79 @@ from the values put into it by the way it is written.
 | sqlx (Rust) | `Pool`, with its own limits and checks | `query!` checks the text against the database while compiling; `$1` | `query_as` and `FromRow` into structs | A transaction rolled back when dropped without a commit | All async |
 | JDBC (Java) | A pool from a library (HikariCP) | `PreparedStatement`, `?` | `ResultSet.getLong(i)` | On the connection | None until R2DBC |
 
-SG takes ADO.NET's shape, as 3072 said: the source, the connection, the command, the transaction, the reader;
+SG takes ADO.NET's shape, as 3072 said: the source, the connection, the command, the transaction, the reader,
+as types of `std` over Go's two layers (proposal 1);
 Go's limits of a pool; sqlx's transaction that cannot stay open and its rows into structs, which `fields.md` makes
 as Dapper reads them; and a command that cannot be written with a value inside its text, which none of them has.
 
 ## The contracts
 
-1. **The three interfaces stay, and grow.** *Their names were decided before the part started ([choice
-   3113](../../decisions/2026-12-08.md#commands-of-a-database)): `IDriver`, `IConnection` and `IRows`, with
-   `IAsyncConnection` and `IAsyncRows` beside them (proposal 2).* `IDriver` opens, `IConnection` runs commands and
-   begins transactions, `IRows` reads; each gains what ADO.NET's classes have (proposals 2 to 15). A program and a
-   package write against them and never against a driver.
+1. **Two layers, as Go's `database/sql` over `database/sql/driver`.** *Decided when the part started ([choice
+   3863](../../decisions/2026-12-20.md#the-doors-of-a-database)); the names of [3113](../../decisions/2026-12-08.md#commands-of-a-database)
+   read again.* A program uses the types of `std`: `SqlText` (proposal 6), `DbConnection`, `DbReader`
+   (proposal 11), `DbTransaction` (proposal 14) and `DbSource` (proposal 4). A driver writes two interfaces,
+   `IDriver`, which opens, and `IConnection`, which runs commands, reads their rows and begins transactions, and a
+   program reaches a driver only through the types of `std`. Two rules of the language ask it: a method of an
+   interface has no type parameters of its own, so `queryAsync<Order>` is a method of `std`'s types; and an async
+   function gives back no borrow, so what lends the connection is made by `std` without waiting (proposal 3). What
+   is the same over every driver, the pool, the transaction and its retries, reading into structs, is written once.
 
-2. **Two sides, as every contract of SG has them:** `IConnection` and `IRows` wait on the thread, for a tool or a
-   script; `IAsyncConnection` and `IAsyncRows` have the same methods, async and each with a token, for a server
-   (an interface has its sync and its async side apart, choices
-   [2936 to 2942](../../decisions/2026-12-06.md#async-methods-of-an-interface)). A driver writes both: SQLite's
-   async side runs its calls as they are, since a file of the machine answers at once, and PostgreSQL's sync side
-   waits on its socket.
+   ```sg
+   public interface IDriver : ISendable {
+       read string scheme(read this)
+       async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token)
+   }
 
-3. **A connection is opened and closed.** `IConnection` is `IClosable`: `closeAsync` ends it, and a local owner is
-   closed before it ends, which the compiler holds a program to; a connection of a pool is given back by its
-   close. A driver's `openAsync` takes the address and a token, and `Sql.open` keeps choosing the driver by the
-   scheme (choice 2958).
+   public interface IConnection : ISendable {
+       async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token)
+       // the rows of a command, read on the connection, one command at a time
+       async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token)
+       async Result<bool, DbError> nextAsync(ref this, read CancellationToken token)
+       async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token)
+       nint columns(read this)
+       read string name(read this, nint column)
+       read DbValue value(read this, nint column)
+       // a transaction, and what a pool asks
+       async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token)
+       async Result<void, DbError> commitAsync(ref this, read CancellationToken token)
+       async Result<void, DbError> rollbackAsync(ref this, read CancellationToken token)
+       void rollbackLater(ref this)
+       async Result<void, DbError> resetAsync(ref this, read CancellationToken token)
+       async Result<void, DbError> closeAsync(this)
+   }
+   ```
+
+   A method that standard SQL writes the same way for most databases comes with a body ([choice
+   3868](../../decisions/2026-12-20.md#the-doors-of-a-database), the bodies of [3855](../../decisions/2026-12-20.md#methods-of-an-interface-with-a-body)):
+   `savepointAsync`, `rollbackToAsync` and `releaseAsync` send `savepoint`, `rollback to savepoint` and `release
+   savepoint`, and `pingAsync` sends `select 1`; a driver whose database writes one otherwise writes its own. The
+   exact methods are set by the pull requests of the slices, each with its tests on every driver.
+
+2. **Async alone.** *Decided when the part started ([choice 3862](../../decisions/2026-12-20.md#the-doors-of-a-database));
+   3113's `IAsyncConnection` and `IAsyncRows` are not made.* No contract of `std.sql` waits on the thread. With two
+   sides, a package written on the side that waits, a tool of migrations or a repository, would not compile inside
+   a server, since an async function holds no thread, and the compiler itself would split the packages, as JDBC and
+   R2DBC are split. What it costs, each tried on the compiler:
+
+   | | What async alone costs | What a program does |
+   |---|---|---|
+   | 1 | Code that is not async does not call an async method through an interface, with `.wait()` either | A tool or a script writes an async `main`, and `File.readTextAsync` where it would write `File.readText` |
+   | 2 | A `test` block does not await ([3711](../../decisions/2026-12-17.md#nothing-of-the-language-for-a-test)) | A test gives its connection, owned, to an async function, and waits for it with `.wait()` |
+   | 3 | An async function gives back no value that carries a borrow | A reader and a transaction are made without waiting (proposal 3) |
+   | 4 | `dispose` does not await | A transaction ended by an error is rolled back later (proposal 14) |
+   | 5 | No `await` in a `lock` block, in `format`, `equals`, `hash`, `compare` or `dispose`, through a function value that does not wait, in an iterator that does not wait, or in a call from C | What a lock guards is read from the database before the lock is taken |
+   | 6 | A call of C holds its thread while it runs; the rule of C and async does not count it | A long statement of SQLite keeps the tasks of its thread waiting, where Go's scheduler moves them: looked at when the module is measured |
+   | 7 | Each row is an async call through an interface: nothing allocated after the first ([2940](../../decisions/2026-12-06.md#async-methods-of-an-interface)), more than a call that does not wait | Looked at when the module is measured |
+
+3. **The rows are read on the connection, one command at a time.** *Decided when the part started ([choice
+   3864](../../decisions/2026-12-20.md#the-doors-of-a-database)).* `conn.reader(command)` and `conn.begin(options)`
+   are made without waiting and lend the connection; the query, or the `BEGIN`, goes with the first call that
+   awaits, as Npgsql sends `BEGIN` with the next command. So the compiler refuses a command run on the connection
+   beside a reader or a transaction, which ADO.NET throws as a reader already open and Go's `database/sql` waits
+   for. What it costs: SQLite, which reads two statements of one connection at once, does not here; PostgreSQL
+   cannot. A connection is opened by `Sql.openAsync(drivers, address, token)`, which chooses the driver by the
+   scheme (choice 2958), or taken from a source (proposal 4); `closeAsync` ends it and says how, and a connection
+   of a pool goes back to it when its owner ends.
 
 ## A source with a pool
 
@@ -85,9 +138,9 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    3112](../../decisions/2026-12-08.md#commands-of-a-database)): one pool, in `std`, with the defaults below.*
 
    ```sg
-   var db = try await DbSource.openAsync(drivers, settings.database.url, PoolOptions { max = 50 })
+   var db = try await DbSource.openAsync(drivers, settings.database.url, PoolOptions { max = 50 }, token)
    var conn = try await db.connectAsync(ctx.aborted)
-   var orders = try await conn.queryAsync<Order>($"select id, customer from orders where customer = {name}")
+   var orders = try await conn.queryAsync<Order>($"select id, customer from orders where customer = {name}", ctx.aborted)
    ```
 
    | Option | Default | What it is |
@@ -107,10 +160,10 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 5. **What a source is for a program's state, and a command run on it.** *Decided before the part started
    ([choice 3095](../../decisions/2026-12-08.md#the-state-of-a-program-and-commands-on-the-pool)).* A `DbSource`
    is shared by every task (its count is atomic and its list is locked only while a connection is taken or given
-   back), so it is a field of the state of [part 6](http-framework.md#the-program). It runs a command itself, as
-   Go's `sql.DB` and ADO.NET's `DbDataSource` do: `queryAsync`, `queryFirstAsync`, `queryValueAsync`,
-   `executeAsync` and `batch()` of a source take a connection of the pool for that command alone and give it back
-   when it ends, on every way out, and `rowsAsync` gives a reader that holds its connection until it ends:
+   back), so a program keeps one, `shared`, and gives it to every task. It runs a command itself, as Go's `sql.DB`
+   and ADO.NET's `DbDataSource` do: `queryAsync`, `queryFirstAsync`, `queryValueAsync` and `executeAsync` of a
+   source take a connection of the pool for that command alone and give it back when it ends, on every way out.
+   Rows read one by one, a reader (proposal 11), lend a connection, so they are read on one taken for them:
 
    ```sg
    // one command: a connection of the pool for it alone
@@ -118,14 +171,16 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 
    // what must run on one connection: taken, and given back when conn ends
    var conn = try await shop.db.connectAsync(ctx.aborted)
-   var tx = try await conn.beginAsync(Isolation.ReadCommitted)
+   var tx = conn.begin(DbTransactionOptions { isolation = DbIsolation.ReadCommitted })
    ```
 
-   So an endpoint that runs one command at a time takes no connection, and a long query holds one connection of
-   the pool, never the others: six endpoints on one source wait for each other only when every connection is
-   busy, and then for `wait` at most. A connection is taken for what must run on one: a transaction, a state of
-   the session (`set`), a temporary table. It is a value of the endpoint that takes it, given back on every way
-   out by ownership.
+   So a request that runs one command at a time takes no connection, and a long query holds one connection of
+   the pool, never the others: six requests on one source wait for each other only when every connection is
+   busy, and then for `wait` at most. A connection is taken for what must run on one: a transaction, a reader, a
+   state of the session (`set`), a temporary table. It is a value of the function that takes it, given back on
+   every way out by ownership; the pool resets it, in a task of its own, as soon as it comes back ([choice
+   3869](../../decisions/2026-12-20.md#the-doors-of-a-database)), so that a transaction an error left open holds
+   no lock of the database while the connection waits to be taken again.
 
 ## Commands
 
@@ -135,7 +190,7 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    never parts of its text:
 
    ```sg
-   var rows = try await conn.queryAsync<Order>($"select * from orders where customer = {name} and total > {min}")
+   var rows = try await conn.queryAsync<Order>($"select * from orders where customer = {name} and total > {min}", token)
    // sent as: select * from orders where customer = $1 and total > $2, with name and min apart
    ```
 
@@ -165,7 +220,18 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    Without it, a part that holds values would reach a command only as text, through `SqlText.trusted`, which
    takes a text and no values.
 
-7. **Values of a parameter** are the types `std` has: a whole number, a fraction, a [`decimal`](decimal.md), a
+   *How a driver reads it was decided when the part started ([choice 3866](../../decisions/2026-12-20.md#the-doors-of-a-database)).*
+   A `SqlText` is made by the template of the language ([choice 3392](../../decisions/2026-12-12.md#a-template-made-at-once)):
+   each value is taken by its kind in the model of the fields (`where T : IEncodable`), and a driver reads
+   `pieces()` and `values()`, one piece more than values, and writes each place its own way: `?1` for SQLite, `$1`
+   for PostgreSQL. A driver that reads pieces never takes a `?` inside a string of SQL, or PostgreSQL's operator
+   `?`, for a place.
+
+7. **Values of a parameter** are the types `std` has. *Which come first was decided when the part started ([choice
+   3866](../../decisions/2026-12-20.md#the-doors-of-a-database)): a whole number, a fraction, a `bool`, a text, a
+   `char`, bytes, a `T?` that holds nothing, a variant of an enum by its name, a `DbValue`, a `DateTime`, and another
+   kind of its own by its text; a struct, a list, a map and a union are a panic at their line until they are opened,
+   a struct as JSON and a list for `= any(...)`. `DbValue` gains `Bool` and `Time` (3867).* In the end: a whole number, a fraction, a [`decimal`](decimal.md), a
    `bool`, a text, bytes, a [`Uuid`](uuid.md), a `DateTime`, `null` through `T?`, and a list of one of them (for
    `= any({ids})`), each by its kind in the model ([`fields.md`, proposal 15](fields.md#kinds-of-their-own)); a
    value of a program's type that names `IEncodable` goes as JSON. `DbValue` gains `Bool`, `Decimal`, `Uuid` and
@@ -179,10 +245,13 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    parsing, as Npgsql's automatic preparation does. `prepareAsync` prepares one explicitly. Since a text holds no
    value, the same command run with other values is the same text, and is prepared once.
 
-9. **A time and a token for each command.** Every async call takes a token; a command has a time limit, 30 s by
-   default, as ADO.NET's `CommandTimeout`. When either ends, the driver asks the database to cancel the command
-   (PostgreSQL's cancel request), and the call gives `DbError.Cancelled` or `Timeout`; a connection whose command
-   could not be cancelled cleanly is dropped by the pool, not given again.
+9. **A time and a token for each command.** *Decided when the part started ([choice
+   3865](../../decisions/2026-12-20.md#the-doors-of-a-database)).* Every async call takes a token, with no default,
+   as the client of HTTP does ([3395](../../decisions/2026-12-12.md#a-template-made-at-once)); a command has a time
+   limit, 30 s unless the source says otherwise, as ADO.NET's `CommandTimeout`, given by a token of the source
+   linked to the caller's. When either ends, the driver asks the database to cancel the command (PostgreSQL's
+   cancel request) where the database can, and the call gives `DbError.Cancelled`; a connection whose command could
+   not be cancelled cleanly is dropped by the pool, not given again.
 
 10. **Several commands in one trip.** `conn.batch()` gathers commands and sends them together, their results read
     in order, ADO.NET's `DbBatch` and PostgreSQL's pipeline: what a program saves is the time of each trip to the
@@ -190,10 +259,23 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 
 ## Reading rows
 
-11. **A column read as its type, its text lent:** `getLong(i)`, `getDouble(i)`, `getDecimal(i)`, `getBool(i)`,
-    `getText(i)` (a `read string` lent until the next row, no copy), `getBytes(i)`, `getUuid(i)`, `getTime(i)`,
-    `isNull(i)`, `ordinal(name)`, and `value(i)`, a `DbValue`, as today. A column of another type than asked is an
-    error, never a value turned.
+11. **A reader, and a column read as its type, its text lent.** *Where the rows are read was decided when the
+    part started ([choice 3864](../../decisions/2026-12-20.md#the-doors-of-a-database)).* `conn.reader(command)`
+    gives a `DbReader` without waiting, which lends the connection, and its first `nextAsync` sends the command:
+
+    ```sg
+    var reader = conn.reader($"select id, title, salary from jobs where salary > {min}")
+    while try await reader.nextAsync(token) {
+        long id = try reader.getLong(0)
+        read string title = try reader.getText(1)       // lent until the next row, no copy
+    }
+    ```
+
+    `getLong(i)`, `getDouble(i)`, `getDecimal(i)`, `getBool(i)`, `getText(i)`, `getBytes(i)`, `getUuid(i)`,
+    `getTime(i)`, `isNull(i)`, `ordinal(name)`, `name(i)`, `columns()`, and `value(i)`, a `DbValue`. They are code
+    of `std` over the `value` of the driver, which lends the value of the row it stands at. A column of another type
+    than asked is an error, never a value turned. A reader ended before its last row leaves its rows to the driver,
+    which lets them go before the next command of the connection.
 
 12. **Rows read into a struct,** by the names of its columns, as Dapper does:
 
@@ -204,37 +286,43 @@ as Dapper reads them; and a command that cannot be written with a value inside i
         DateTime placedAt
     }
 
-    List<Order> orders = try await conn.queryAsync<Order>($"select id, customer, placed_at from orders")
-    Order? one = try await conn.queryFirstAsync<Order>($"select ... where id = {id}")
-    long count = try await conn.queryValueAsync<long>($"select count(*) from orders")
+    List<Order> orders = try await conn.queryAsync<Order>($"select id, customer, placed_at from orders", token)
+    Order? one = try await conn.queryFirstAsync<Order>($"select ... where id = {id}", token)
+    long count = try await conn.queryValueAsync<long>($"select count(*) from orders", token)
     ```
 
     A row is a format of [`fields.md`](fields.md#what-uses-it): the columns are matched to the fields once for
     each query, not for each row, with snake_case columns matched to camelCase fields by the table of names; a
     column with no field is passed over, a field with no column takes its default or is an error. A struct that
-    borrows (`Order<from rows>`) reads its texts lent from the row, read one row at a time with `rowsAsync<T>()`.
+    borrows (`Order<from reader>`) reads its texts lent from the row, read one row at a time from a reader.
     Parameters may come from a struct the same way, its fields named in the text (`@customer`).
 
-13. **Several results.** `nextResultAsync()` moves to the next result of a command that gives several, ADO.NET's
-    `NextResult`.
+13. **Several results.** `reader.nextResultAsync(token)` moves to the next result of a command that gives several,
+    ADO.NET's `NextResult`.
 
 ## Transactions
 
-14. **A transaction cannot be left open:**
+14. **A transaction cannot be left open.** *How it is begun and ended was decided when the part started ([choice
+    3864](../../decisions/2026-12-20.md#the-doors-of-a-database)).*
 
     ```sg
-    var tx = try await conn.beginAsync(Isolation.ReadCommitted)
-    _ = try await tx.executeAsync($"update stock set count = count - {n} where item = {item}")
-    _ = try await tx.executeAsync($"insert into lines (order_id, item, n) values ({id}, {item}, {n})")
-    try await tx.commitAsync()
+    var tx = conn.begin(DbTransactionOptions { isolation = DbIsolation.Serializable })   // nothing sent yet
+    _ = try await tx.executeAsync($"update stock set count = count - {n} where item = {item}", token)
+    _ = try await tx.executeAsync($"insert into lines (order_id, item, n) values ({id}, {item}, {n})", token)
+    try await tx.commitAsync(token)
     ```
 
-    `beginAsync` lends the connection to the transaction, so the compiler refuses a command run on the connection
-    beside it; a transaction that ends without `commitAsync` (an error given back by `try`, a panic, a `return`) is
-    rolled back, as sqlx's is when dropped. Savepoints by name (`savepointAsync`, `rollbackToAsync`,
-    `releaseAsync`), the isolation levels of SQL, read only and deferrable where the database has them.
+    `begin` lends the connection to the transaction without waiting, and its `BEGIN` goes with its first command,
+    as Npgsql sends it: an async function gives back no borrow, so the transaction is not what an `await` gives. The
+    compiler refuses a command run on the connection beside it, and a transaction left at a normal exit without
+    `commitAsync` or `rollbackAsync`, since `DbTransaction` is `IClosable`. One ended by an error (a `try`, a
+    `return Error(...)`) is rolled back later, since `dispose` does not await: before the next command of its
+    connection, as sqlx's is when dropped, and by the pool as soon as the connection comes back to it (proposal 5);
+    a connection that closes is rolled back by the database. Savepoints by name (`savepointAsync`,
+    `rollbackToAsync`, `releaseAsync`, with bodies of standard SQL, proposal 1), the isolation levels of SQL, read
+    only and deferrable where the database has them.
 
-15. **A transaction tried again when the database says it may work.** `db.transactionAsync(work)` takes a lent
+15. **A transaction tried again when the database says it may work.** `db.transactionAsync(work, token)` takes a lent
     async function that does the work in a transaction, and runs it again, a few times with a pause that grows,
     when the database refuses it for a conflict that a second try may not meet (a failure of serialization, a
     deadlock), as EF Core's strategy of execution does. Only the work of the function is run again, so what it does
@@ -242,19 +330,19 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 
 ## Errors
 
-16. **An error says what refused, and whether to try again:**
+16. **An error says what refused, and whether to try again.** *Its variants were decided when the part started
+    ([choice 3867](../../decisions/2026-12-20.md#the-doors-of-a-database)).*
 
     ```sg
     public open union DbError {
         NoDriver(string address)
-        CannotConnect(string message)
-        PoolTimeout
+        CannotConnect(DbFailure failure)
         Statement(DbFailure failure)       // the text, a type, a value
         Constraint(DbFailure failure)      // unique, foreign key, not null, check: the name of the rule
         Conflict(DbFailure failure)        // serialization, deadlock: may work again
-        Cancelled
-        Timeout
-        Lost(string message)               // the connection broke
+        Cancelled                          // the token, or the time of the command
+        PoolTimeout
+        Lost(DbFailure failure)            // the connection broke
         Io(IoError cause)
     }
     ```
@@ -264,9 +352,9 @@ as Dapper reads them; and a command that cannot be written with a value inside i
     with `_`, so a variant a later version adds breaks no program, and what a variant may come to carry more of goes
     in a struct, `DbFailure` ([choice 3149](../../decisions/2026-12-08.md#growing-without-breaking)). A `DbFailure`
     holds the database's code (SQLSTATE: `23505` for a unique key), the name of the rule, the table and the column
-    when the database gives them, and its message. `isTransient()` says whether trying again may work. Part 6's
-    `HttpError` gains `Db(DbError)`: a 500 by default, with nothing of it in the answer; a program turns
-    `Constraint` with the name of its rule into the 409 it means.
+    when the database gives them, and its message; SQLite gives its extended code. `isTransient()` says whether
+    trying again may work. A program turns `Constraint` with the name of its rule into the 409 it means, and
+    answers 500 for the rest with nothing of it in the answer.
 
 17. **The log of a command** ([`observability.md`](observability.md)) writes its text, never the values of its
     parameters, and its time; the values of a command are the data of the program's users.
@@ -307,6 +395,7 @@ as Dapper reads them; and a command that cannot be written with a value inside i
   the database; a test that runs every command against it finds the same.
 - **A text built with `+` or `.toString()`** given to a command: only `SqlText` (proposal 6).
 - **A pool inside each driver** (ADO.NET's): one pool, in `std`, for every driver.
+- **A contract that waits on the thread** beside the async one, 3113's second side: async alone (proposal 2).
 - **Bulk copy as a contract** (`COPY`, `SqlBulkCopy`): a driver gives it as its own; batches (proposal 10) cover
   most of what it is used for.
 - **Transactions across databases** (`TransactionScope`, two-phase commit).
@@ -321,7 +410,8 @@ as Dapper reads them; and a command that cannot be written with a value inside i
   for [`Message`](localization.md#what-the-language-gains), `SqlText` and the others, with [a page of its
   own](template.md). A text made while the program runs reaches a command only through `SqlText.trusted`, and a
   `SqlText` written into another's `$"..."` joins it with its values, as a value of a template's own type joins any
-  template.
+  template. Its first slice is built ([choice 3392](../../decisions/2026-12-12.md#a-template-made-at-once)), and
+  `SqlText` asks nothing more of it.
 - Nothing else: the contracts, the pool and the transactions are code of `std`; rows into structs are a format of
   `fields.md`; a transaction tried again takes a lent async function, which the language has.
 
@@ -332,19 +422,27 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 - **A row read into a struct** against the same row read by hand, column by column: the same, a difference is a
   fault of `fields.md`.
 - **A command run again:** prepared once, measured against the same text parsed each time.
+- **What async alone costs** (proposal 2, 6 and 7): a long statement of SQLite and the tasks of its thread, and a
+  row read through an async call against one read through a call that does not wait.
 - **At the end,** with the driver of [part 13](postgres.md), in [`benchmarks.md`](benchmarks.md):
   the cases of TechEmpower (a query, twenty queries, updates, fortunes) against ASP.NET Core with Npgsql, Go with
   pgx, and Rust with sqlx and tokio-postgres.
 
 ## The slices
 
-1. **The contracts:** async and sync sides, close, tokens and time limits, the two drivers of the example taught
-   them.
-2. **`SqlText`,** with `Message` of part 9 or before it, and the values of parameters.
-3. **Reading:** columns as their types, rows into structs, several results.
-4. **Transactions** and their retry.
-5. **The pool.**
-6. **Prepared statements and batches,** with the driver of part 13, where they pay.
+*In the order of [choice 3869](../../decisions/2026-12-20.md#the-doors-of-a-database), four pull requests before
+the preview.*
 
-Each slice runs its tests on every driver of `std`'s tests, interpreted and compiled, under the sanitizers; each
-is measured before and after, the two taken in turns.
+1. **The contract, async, and `SqlText`:** `IDriver` and `IConnection`, the reader on the connection, closing,
+   tokens, the errors of proposal 16, the values of parameters.
+2. **Reading:** columns as their types, `isNull`, `ordinal`, several results, rows into structs.
+3. **Transactions:** isolation, read only, savepoints, the rollback later, and their retry.
+4. **The pool:** `DbSource`, a connection reset in a task of its own, the time of a command.
+5. **Prepared statements and batches,** with the driver of part 13, where they pay.
+
+Each slice runs its tests on the drivers of the example, SQLite and the one in memory, and on a driver of the
+tests that serves the tables in memory over a socket from a task of its own ([choice
+3870](../../decisions/2026-12-20.md#the-doors-of-a-database)), so that a command waits on the wire, a token
+cancels it there, and a transaction ended by an error is rolled back over it; interpreted and compiled, under the
+sanitizers. The module is measured with the others before the preview ([choice
+3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)).
