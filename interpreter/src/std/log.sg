@@ -1,8 +1,9 @@
 // Lines of a log: `Log.info($"listening on {port}")` writes `2026-11-19T20:15:03.123Z INFO  listening
 // on 8080` to the standard error, the time in UTC to the millisecond, or, after
 // `Log.setFormat(LogFormat.Json)`, one line of JSON with the template and each value apart. Written in
-// SG and brought along by the language (choices 1412, 1416, 1417, 1448-1455, 3973-3976, 3994-3998).
-// `Log.toFile(path)` writes them to the end of a file instead (3009-3011, 3981).
+// SG and brought along by the language (choices 1412, 1416, 1417, 1448-1455, 3973-3987, 3994-4013).
+// `Log.toFile(path)` writes them to the end of a file instead (3009-3011, 3981), and `Log.sendTo`
+// gives them to an output of the program's too (3977, 3987).
 //
 // A line is a `$"..."` lent to the function of its level, a `LogText` (3973): a level that is off
 // returns before the template is made, so none of its values is read and a call inside it does not
@@ -45,7 +46,7 @@ static atomic int LogShape = atomic 0
 // `TERM=dumb` asks for no colour (1455).
 static bool LogColour = logColourOn()
 // The lines of `Log` itself: no category, no field, and the program's level.
-static Logger LogPlain = Logger { name = "", number = -1, fields = List<LogField>() }
+static Logger LogPlain = Logger { name = "", number = -1, fields = List<LogKept>() }
 
 public struct Log {
     public void trace(LogText text) {
@@ -83,7 +84,7 @@ public struct Log {
     public Logger of(read string category) {
         // Found first, so the levels `SG_LOG` names for categories are given before this one is.
         _ = LogFrom.load(MemoryOrder.Relaxed)
-        return Logger { name = category.clone(), number = System.logCategory(category), fields = List<LogField>() }
+        return Logger { name = category.clone(), number = System.logCategory(category), fields = List<LogKept>() }
     }
 
     // From now on, lines of `level` and above are written; `Off` writes none. Any task may set
@@ -121,6 +122,32 @@ public struct Log {
         return LogFormat.fromValue((byte)LogShape.load(MemoryOrder.Relaxed)) ?? LogFormat.Text
     }
 
+    // From now on, the console, the standard error or the file of `Log.toFile`, takes the lines
+    // of `level` and above; `Off` writes none there. It takes lines away and never adds any: a
+    // line the program's level or its category's keeps from being made goes nowhere. The outputs
+    // of `Log.sendTo` have levels of their own, and one that fails is told on the console whatever
+    // its level (choice 4013).
+    public void setConsoleLevel(LogLevel level) {
+        System.logConsole((byte)level)
+    }
+
+    // From now on, the lines go to `output` too, a batch at a time, until the `LogFeed` it gives
+    // ends (choices 3977, 3987). One call for each output, at any time; an output that falls
+    // behind loses its own lines alone.
+    public LogFeed sendTo<T>(T output, LogOutputOptions options = LogOutputOptions {}) where T : ILogOutput {
+        logAtLeast("capacity", options.capacity, 1)
+        logAtLeast("capacityBytes", options.capacityBytes, 1)
+        logAtLeast("batch", options.batch, 1)
+        logAtLeast("batchTime", options.batchTime, 0)
+        logAtLeast("closeTime", options.closeTime, 0)
+        int left = 0
+        long id = System.logFeedOpen((byte)options.level, options.capacity, options.capacityBytes, logTemplateOf($"{left} line was left out"), logTemplateOf($"{left} lines were left out"))
+        var closing = CancellationSource()
+        int closeTime = options.closeTime
+        long work = System.taskKeep(logFeedAsync(output, options, id, closing.token()))
+        return LogFeed { id = id, end = LogFeedEnd { id = id, work = work, closing = closing }, closeTime = closeTime }
+    }
+
     // From now on, lines are written to the end of the file at `path`, made if it is not there
     // with only its owner to read and write it, in place of the standard error (choices 3009,
     // 3981). The lines made before the call are written where they went first; then each batch
@@ -153,7 +180,7 @@ public struct Logger : IClonable {
     string name
     // The category's number in the runtime, which keeps its level; -1 for the lines of `Log`.
     int number
-    List<LogField> fields
+    List<LogKept> fields
 
     public void trace(read this, LogText text) {
         if this.isOn(LogLevel.Trace) {
@@ -206,7 +233,7 @@ public struct Logger : IClonable {
     // replaced, and one the line's template names is the template's.
     public Logger with<T>(read this, read string name, read T value) where T : IFormattable {
         var made = this.clone()
-        var field = LogField { name = name.clone(), value = logValueOf(value) }
+        var field = LogKept { name = name.clone(), value = logKeptValue(value) }
         for at in 0..made.fields.length() {
             if made.fields[at].name == name {
                 made.fields[at] = field
@@ -267,54 +294,349 @@ public struct LogLine : IFromTemplate {
     }
 }
 
-// A field of a line: its name and its value.
-struct LogField : IClonable {
+// A field of a logger: its name and its value.
+struct LogKept : IClonable {
     string name
-    LogValue value
+    LogKeptValue value
 }
 
-// The value of a field (choice 3975): a whole number, a fraction and a `bool` as their kinds, any
-// other value as its text, as `print` writes it.
-union LogValue : IClonable {
+// The value of a field a logger keeps, as a `LogValue` that owns its text.
+union LogKeptValue : IClonable {
     Text(string text)
     Whole(long value)
     Fraction(double value)
     Truth(bool value)
 }
 
-LogValue logValueOf<T>(read T value) where T : IFormattable {
+LogKeptValue logKeptValue<T>(read T value) where T : IFormattable {
     if System.typeIs<T, int>() {
-        return LogValue.Whole(value)
+        return LogKeptValue.Whole(value)
     } else if System.typeIs<T, long>() {
-        return LogValue.Whole(value)
+        return LogKeptValue.Whole(value)
     } else if System.typeIs<T, nint>() {
-        return LogValue.Whole(value)
+        return LogKeptValue.Whole(value)
     } else if System.typeIs<T, short>() {
-        return LogValue.Whole(value)
+        return LogKeptValue.Whole(value)
     } else if System.typeIs<T, sbyte>() {
-        return LogValue.Whole(value)
+        return LogKeptValue.Whole(value)
     } else if System.typeIs<T, byte>() {
-        return LogValue.Whole(value)
+        return LogKeptValue.Whole(value)
     } else if System.typeIs<T, ushort>() {
-        return LogValue.Whole(value)
+        return LogKeptValue.Whole(value)
     } else if System.typeIs<T, uint>() {
-        return LogValue.Whole(value)
+        return LogKeptValue.Whole(value)
     } else if System.typeIs<T, ulong>() {
         if value <= 9223372036854775807 {
-            return LogValue.Whole((long)value)
+            return LogKeptValue.Whole((long)value)
         }
     } else if System.typeIs<T, nuint>() {
         if value <= 9223372036854775807 {
-            return LogValue.Whole((long)value)
+            return LogKeptValue.Whole((long)value)
         }
     } else if System.typeIs<T, double>() {
-        return LogValue.Fraction(value)
+        return LogKeptValue.Fraction(value)
     } else if System.typeIs<T, float>() {
-        return LogValue.Fraction(value)
+        return LogKeptValue.Fraction(value)
     } else if System.typeIs<T, bool>() {
-        return LogValue.Truth(value)
+        return LogKeptValue.Truth(value)
     }
-    return LogValue.Text($"{value}".toString())
+    return LogKeptValue.Text($"{value}".toString())
+}
+
+// Where the lines of a log go beside the console: a table of a database, a collector over the
+// network, a list a test reads (choice 3977). `Log.sendTo` gives the output a task of its own, and
+// the task gives it the lines a batch at a time. One that holds what must be closed is `IDisposable`
+// too, ended after its last batch.
+public interface ILogOutput : ISendable {
+    // Writes the lines of `batch`, in their order. A batch that gives `Io` or `Other` is given
+    // again a second later, the lines made meanwhile kept behind it (choice 4003); one that gives
+    // `Refused` is left out. `token` is cancelled when the time to close is over. What this logs
+    // itself goes to the console alone.
+    async Result<void, LogOutputError> writeAsync(ref this, read LogBatch batch, read CancellationToken token)
+}
+
+// Why an output did not take a batch (choices 3977, 4011).
+public open union LogOutputError : IFormattable {
+    // The system failed under it: a connection that broke, a full disk. The batch is given again.
+    Io(IoError cause)
+    // What it writes to failed, said in its own words. The batch is given again.
+    Other(string cause)
+    // What it writes to will never take this batch: a row too long for its column, an answer of
+    // 400. The batch is not given again; its lines are left out and counted.
+    Refused(string cause)
+
+    // Its cause alone, as the console tells it.
+    public void format(read this, ref Formatter f) {
+        match this {
+            Io(cause) => f.write($"{cause}")
+            Other(cause) => f.write(cause)
+            Refused(cause) => f.write(cause)
+        }
+    }
+}
+
+// How an output takes the lines (choices 4002 to 4004, 4012). Times are in milliseconds.
+public struct LogOutputOptions : IClonable {
+    // The least level it takes, among the lines that are made.
+    public LogLevel level = LogLevel.Trace
+    // The most lines kept for it, the batch it is writing among them, and the most bytes they
+    // take. Past either, the newest lines are left out, and one says how many.
+    public int capacity = 2048
+    public int capacityBytes = 8388608
+    // A batch is given at this many lines, or this long after its first line.
+    public int batch = 512
+    public int batchTime = 1000
+    // What is left is written within this time when its `LogFeed` ends.
+    public int closeTime = 5000
+}
+
+// What `Log.sendTo` gives: the output takes the lines until this ends, at the end of its block, at
+// a `return` or at a `try` that leaves it. What is left is written then, within `closeTime`, and the
+// output is ended, before the function goes on (choice 3987).
+public struct LogFeed : IDisposable {
+    long id
+    LogFeedEnd end
+    int closeTime
+
+    async void disposeAsync(ref this) {
+        System.logFeedStop(this.id)
+        this.end.closing.cancelAfter(this.closeTime)
+        long work = this.end.work
+        this.end.work = 0
+        await System.taskKept(work)
+    }
+}
+
+// What cancels the writes of a feed. A panic under a `TaskGroup` awaits no `disposeAsync` (choice
+// 3951) but ends what the feed holds: its output is given nothing more, and its task ends alone.
+struct LogFeedEnd : IDisposable {
+    long id
+    // The task of the output, kept by the runtime; 0 once it is waited for.
+    long work
+    CancellationSource closing
+
+    void dispose(ref this) {
+        if this.work != 0 {
+            this.closing.cancel()
+            System.logFeedStop(this.id)
+            System.taskLeave(this.work)
+        }
+    }
+}
+
+// The lines an output is given at once, in the order they were made. Read in a `for`, each a
+// `LogRecord` lent from the batch.
+public struct LogBatch {
+    long feed
+    int count = 0
+    // The texts of the lines one after the other, and where each is with the numbers between them,
+    // as `System.logFeedTake` lays them out.
+    string texts = ""
+    List<long> numbers = List<long>()
+
+    public nint length(read this) {
+        return this.count
+    }
+
+    // The line at `index`, 0 for the first.
+    public LogRecord at(read this, nint index) from this {
+        if index < 0 || index >= this.count {
+            panic($"line {index} of a batch of {this.count}")
+        }
+        return LogRecord { batch = this, index = index, start = (nint)this.numbers[index] }
+    }
+
+    public yield LogRecord readItems(read this) from this {
+        for index in 0..(nint)this.count {
+            yield this.at(index)
+        }
+    }
+
+    // The text whose place and length are the numbers at `at`.
+    read string textAt(read this, nint at) from this {
+        nint start = (nint)this.numbers[at]
+        return this.texts[start..start + (nint)this.numbers[at + 1]]
+    }
+}
+
+// A line of a log as an output reads it, lent from its batch (choice 3975).
+public struct LogRecord<from batch> {
+    read LogBatch batch
+    nint index
+    // Where its numbers start: the time, the level, the category, the message, the template, how
+    // many fields, and five for each field.
+    nint start
+
+    // When it was made, in UTC.
+    public DateTime time(read this) {
+        return DateTime { ns = this.batch.numbers[this.start] }
+    }
+
+    public LogLevel level(read this) {
+        return LogLevel.fromValue((byte)this.batch.numbers[this.start + 1]) ?? LogLevel.Error
+    }
+
+    // The category of its logger; `null` for a line of `Log` itself.
+    public read string? category(read this) from batch {
+        if this.batch.numbers[this.start + 3] < 0 {
+            return null
+        }
+        return this.batch.textAt(this.start + 2)
+    }
+
+    // The line's text, its values written in it.
+    public read string message(read this) from batch {
+        return this.batch.textAt(this.start + 4)
+    }
+
+    // The template as it is written in the program, with its file and its line: the same for
+    // every line of one call, whatever its values.
+    public TemplateText template(read this) {
+        return System.logTemplate(this.batch.numbers[this.start + 6])
+    }
+
+    // The fields: the values of the template, each named by the text it is written by, then those
+    // of the logger. No name is there twice.
+    public yield LogField fields(read this) from batch {
+        for at in 0..(nint)this.batch.numbers[this.start + 7] {
+            yield logFieldAt(this.batch, this.start + 8 + at * 5)
+        }
+    }
+
+    // The value of the field `name`; `null` where the line has none.
+    public LogValue? field(read this, read string name) from batch {
+        for at in 0..(nint)this.batch.numbers[this.start + 7] {
+            nint place = this.start + 8 + at * 5
+            if this.batch.textAt(place) == name {
+                return logFieldAt(this.batch, place).value
+            }
+        }
+        return null
+    }
+
+    // The line as text, as the console writes it, at the end of `into`; no end of line after it.
+    public void writeText(read this, ref string into) {
+        System.logFeedWrite(this.batch.feed, this.index, false, ref into)
+    }
+
+    // The line as one object of JSON, as `LogFormat.Json` writes it, at the end of `into`; no end
+    // of line after it.
+    public void writeJson(read this, ref string into) {
+        System.logFeedWrite(this.batch.feed, this.index, true, ref into)
+    }
+}
+
+// A field of a line: its name and its value.
+public struct LogField<from batch> {
+    public read string name
+    public LogValue value
+}
+
+// The value of a field (choice 3975): a whole number, a fraction and a `bool` as their kinds, any
+// other value as its text, as `print` writes it. Written, it is the value alone.
+public open union LogValue<from batch> : ICopyable, IEquatable, IFormattable {
+    Text(read string text)
+    Whole(long value)
+    Fraction(double value)
+    Truth(bool value)
+
+    public void format(read this, ref Formatter f) {
+        match this {
+            Text(text) => f.write(text)
+            Whole(value) => f.write($"{value}")
+            Fraction(value) => f.write($"{value}")
+            Truth(value) => f.write($"{value}")
+        }
+    }
+}
+
+LogField logFieldAt(read LogBatch batch, nint at) from batch {
+    var name = batch.textAt(at)
+    long first = batch.numbers[at + 3]
+    long kind = batch.numbers[at + 2]
+    if kind == 1 {
+        return LogField { name = name, value = LogValue.Whole(first) }
+    } else if kind == 2 {
+        return LogField { name = name, value = LogValue.Fraction(double.fromBits((ulong)first)) }
+    } else if kind == 3 {
+        return LogField { name = name, value = LogValue.Truth(first != 0) }
+    }
+    return LogField { name = name, value = LogValue.Text(batch.textAt(at + 3)) }
+}
+
+// The task of an output (choice 3987): the lines its feed keeps, given to it a batch at a time.
+// What it logs, and what the output does, goes to the console alone.
+async void logFeedAsync<T>(T given, LogOutputOptions options, long id, CancellationToken token) where T : ILogOutput {
+    System.logOutputTask()
+    var output = given
+    int most = options.batch < options.capacity ? options.batch : options.capacity
+    var batch = LogBatch { feed = id }
+    bool failing = false
+    while !token.isCancelled() {
+        if batch.count == 0 {
+            _ = await System.logFeedNextAsync(id, 1, CancellationToken.None)
+            var wait = CancellationSource.after(options.batchTime)
+            _ = await System.logFeedNextAsync(id, most, wait.token())
+            batch.count = System.logFeedTake(id, most, ref batch.texts, ref batch.numbers)
+            if batch.count == 0 || token.isCancelled() {
+                break
+            }
+        }
+        match await output.writeAsync(batch, token) {
+            Ok => {
+                if failing {
+                    failing = false
+                    logTell($"an output of the log takes its lines again")
+                }
+                System.logFeedDone(id, false)
+                batch.count = 0
+            }
+            Error(Refused(error)) => {
+                if !failing {
+                    failing = true
+                    logTell($"an output of the log refused a batch ({error}); its lines are left out")
+                }
+                System.logFeedDone(id, true)
+                batch.count = 0
+            }
+            Error(error) => {
+                if !failing {
+                    failing = true
+                    logTell($"an output of the log failed ({error}); its lines are kept until it takes them")
+                }
+                // Given again a second later, or at once when the feed is to end, and then each second.
+                if System.logFeedStopped(id) {
+                    _ = await Task.delay(1000, token)
+                } else {
+                    var wait = CancellationSource.after(1000)
+                    _ = await System.logFeedNextAsync(id, int.MaxValue, wait.token())
+                }
+            }
+        }
+    }
+    long left = System.logFeedClose(id)
+    if left > 0 {
+        logTell($"an output of the log ended before it took all its lines: {left} left")
+    }
+}
+
+// A line about an output, on the console whatever its level.
+void logTell(LogText text) {
+    System.logBegin((byte)LogLevel.Warn, System.logCategory("std.log"), LogShape.load(MemoryOrder.Relaxed) == (byte)LogFormat.Json, LogColour, text.template())
+    var line = LogLine {}
+    text.into(ref line)
+    System.logAlways()
+    System.logEnd()
+}
+
+TemplateText logTemplateOf(LogText text) {
+    return text.template()
+}
+
+void logAtLeast(read string name, int value, int least) {
+    if value < least {
+        panic($"LogOutputOptions.{name} is {value}: it is at least {least}")
+    }
 }
 
 // The line made in the ring of the thread (choice 3978): its level, its category, its shape, its

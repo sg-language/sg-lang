@@ -1437,6 +1437,12 @@ struct Shared<'e> {
     /// A line did not go into the file of the log, and none has since: the first was told, and the
     /// lines go to the standard error until the file takes one (choice 3010).
     log_failing: Flag<bool>,
+    /// The level the console's lines are written from (choice 4013).
+    log_console: Flag<u8>,
+    /// What the outputs of the log keep of its lines.
+    log_feeds: RefCell<crate::log_feed::Feeds>,
+    /// The tasks kept outside every function (`System.taskKeep`), by number.
+    tasks_kept: RefCell<BTreeMap<i64, Rc<RefCell<Task>>>>,
     sched: Sched,
     /// The functions of C the program calls (see `ffi`).
     ffi: crate::ffi::Library,
@@ -2910,6 +2916,14 @@ fn same_bits(found: &Value, expected: &Value) -> bool {
     }
 }
 
+/// The time a line of the log is made, in nanoseconds since 1970.
+fn log_now() -> i128 {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(since) => since.as_nanos() as i128,
+        Err(before) => -(before.duration().as_nanos() as i128),
+    }
+}
+
 fn ok(value: Value) -> Value {
     Value::Enum("Result".into(), 0, Rc::new(vec![cell(value)]))
 }
@@ -4081,7 +4095,7 @@ impl Frame {
 fn shared<'a>(out: &'a mut dyn Write, mut world: World<'a>, ffi: crate::ffi::Library, sources: &'a crate::source::Sources) -> Shared<'a> {
     let source = std::mem::replace(&mut world.input, Box::new(std::io::empty()));
     let input = crate::input::Input::new(source, world.input_waits);
-    Shared { out: RefCell::new(out), world: RefCell::new(world), input: RefCell::new(input), test_err: RefCell::new(String::new()), log_file: RefCell::new(None), log_levels: RefCell::new(LogLevels::default()), log_failing: Flag::new(false), sched: Sched::new(), ffi, children: RefCell::new(HashMap::new()), sources, handles: RefCell::new(HashMap::new()), holders: RefCell::new(Vec::new()) }
+    Shared { out: RefCell::new(out), world: RefCell::new(world), input: RefCell::new(input), test_err: RefCell::new(String::new()), log_file: RefCell::new(None), log_levels: RefCell::new(LogLevels::default()), log_failing: Flag::new(false), log_console: Flag::new(0), log_feeds: RefCell::default(), tasks_kept: RefCell::default(), sched: Sched::new(), ffi, children: RefCell::new(HashMap::new()), sources, handles: RefCell::new(HashMap::new()), holders: RefCell::new(Vec::new()) }
 }
 
 pub fn run_program<'a>(prog: &'a Program, sources: &'a crate::source::Sources, out: &'a mut dyn Write, world: World<'a>) -> Result<(), Stop> {
@@ -4103,7 +4117,7 @@ pub fn run_program<'a>(prog: &'a Program, sources: &'a crate::source::Sources, o
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new() };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new(), quiet: false };
         // A fault of the interpreter itself still ends the tasks that wait, so that the scope
         // does not wait for their threads forever; then it goes on as the fault it is.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_main(&mut interp)));
@@ -4173,7 +4187,7 @@ pub fn run_tests<'a>(prog: &'a Program, sources: &'a crate::source::Sources, out
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: true, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new() };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: true, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new(), quiet: false };
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_each_test(&mut interp, prog, sources)));
         interp.end_fibers();
         result.unwrap_or_else(|crash| std::panic::resume_unwind(crash))
@@ -4190,6 +4204,10 @@ fn run_each_test<'a>(interp: &mut Interp<'a, '_>, prog: &'a Program, sources: &c
         // The lines of `Log` go to the standard error again, as in a process of its own.
         *interp.io.log_file.borrow_mut() = None;
         interp.io.log_failing.set(false);
+        interp.io.log_console.set(0);
+        interp.io.log_feeds.borrow_mut().clear();
+        interp.io.tasks_kept.borrow_mut().clear();
+        interp.quiet = false;
         // A line a test was making when it panicked is left, as compiled code leaves it.
         interp.log_lines.clear();
         interp.io.sched.lock().panicked = false;
@@ -4350,6 +4368,9 @@ struct Interp<'a, 'e> {
     /// The lines of `Log` this fiber is making (`System.logBegin` to `System.logEnd`), one inside
     /// another where a value logs as it writes itself.
     log_lines: Vec<crate::log_line::Made>,
+    /// This fiber writes to an output of the log, or was started by one that does: what it logs
+    /// goes to the console alone (choice 3978).
+    quiet: bool,
     /// The borrows of `shared checked` values in progress, the latest last. Each part of the
     /// program that lends one drops what it added when it ends.
     guards: Vec<Guard>,
@@ -4600,7 +4621,7 @@ fn run_consts(prog: &Program, src: &str, given: &BTreeMap<String, (Ty, ConstVal)
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new() };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new(), quiet: false };
         let mut found = BTreeMap::new();
         for decl in decls {
             let name = decl.local.clone().unwrap_or_else(|| short_name(&decl.name).to_string());
@@ -6378,6 +6399,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             iter_run: false,
             lambdas: HashMap::new(),
             log_lines: Vec::new(),
+            quiet: self.quiet,
         };
         let weak = Rc::downgrade(task);
         let name: Rc<str> = func.name.as_str().into();
@@ -11058,6 +11080,9 @@ impl<'a, 'e> Interp<'a, 'e> {
         ) {
             return self.signals(call, args, frame);
         }
+        if call.feeds_an_output() {
+            return self.log_feeds(call, args, frame);
+        }
         if matches!(call, SystemCall::WatchNext | SystemCall::WatchWaitAsync | SystemCall::WatchStop) {
             return self.watching(call, args, frame);
         }
@@ -11141,14 +11166,14 @@ impl<'a, 'e> Interp<'a, 'e> {
             };
             let category = usize::try_from(int(1)).ok().and_then(|at| self.io.log_levels.borrow().categories.get(at).map(|(name, _)| String::from_utf8_lossy(name).into_owned()));
             let deep = self.log_lines.len() >= DEPTH;
-            self.log_lines.push(Made::new(u8::try_from(int(0)).unwrap_or(4), category, *json, *colour, self.templates[*template].text.clone(), deep));
+            self.log_lines.push(Made::new(u8::try_from(int(0)).unwrap_or(4), category, *json, *colour, self.templates[*template].text.clone(), deep).of(*template));
             return Ok(Value::Void);
         }
         if call == SystemCall::LogEnd {
             let Some(made) = self.log_lines.pop() else { return Ok(Value::Void) };
             match made.dropped() {
-                true => self.log_put(&crate::log_line::left_out(&made))?,
-                false => self.log_put(&made)?,
+                true => self.log_put(crate::log_line::left_out(&made))?,
+                false => self.log_put(made)?,
             }
             return Ok(Value::Void);
         }
@@ -11215,11 +11240,15 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// to the standard error as `printError` writes, its level coloured on a terminal (1455). A
     /// line the file does not take goes to the standard error, the first of a run after a line
     /// that tells why (3010).
-    fn log_put(&mut self, made: &crate::log_line::Made) -> Res<()> {
-        let ns = match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-            Ok(since) => since.as_nanos() as i128,
-            Err(before) => -(before.duration().as_nanos() as i128),
-        };
+    fn log_put(&mut self, made: crate::log_line::Made) -> Res<()> {
+        let ns = log_now();
+        let made = Rc::new(made);
+        if !self.quiet {
+            self.io.log_feeds.borrow_mut().line(&made, ns);
+        }
+        if made.level() < self.io.log_console.get() && !made.always() {
+            return Ok(());
+        }
         let mut line = String::new();
         let failed = match self.io.log_file.borrow_mut().as_mut() {
             Some(log) => {
@@ -11245,6 +11274,102 @@ impl<'a, 'e> Interp<'a, 'e> {
         }
         made.write(ns, true, &mut line);
         self.log_to_error(&line)
+    }
+
+    /// The calls of the outputs of the log (choices 3987, 4002 to 4004, 4011 to 4013), as
+    /// `runtime/log_feed.c` makes them, and the two that keep a task outside every function.
+    fn log_feeds(&mut self, call: SystemCall, args: &'a [Expr], frame: &mut Frame) -> Res<Value> {
+        let mut values = Vec::with_capacity(args.len());
+        for arg in args {
+            values.push(self.expr(arg, frame)?);
+        }
+        let number = |at: usize| match strip(values[at].clone()) {
+            Value::Int(_, number) => number,
+            _ => unreachable!("the checker makes it a whole number"),
+        };
+        let truth = |at: usize| matches!(strip(values[at].clone()), Value::Bool(true));
+        let record = |at: usize| match strip(values[at].clone()) {
+            Value::Record(template, None) => template,
+            _ => unreachable!("the checker makes it a `TemplateText`"),
+        };
+        let place = |at: usize| match &values[at] {
+            Value::Borrow(target) => behind_borrows(target.clone()),
+            _ => unreachable!("the checker makes it a `ref`"),
+        };
+        let long = |number: i64| Value::Int(IntTy::Long, i128::from(number));
+        let feeds = &self.io.log_feeds;
+        Ok(match call {
+            SystemCall::LogConsole => {
+                self.io.log_console.set(number(0) as u8);
+                Value::Void
+            }
+            SystemCall::LogAlways => {
+                if let Some(made) = self.log_lines.last_mut() {
+                    made.set_always();
+                }
+                Value::Void
+            }
+            SystemCall::LogOutputTask => {
+                self.quiet = true;
+                Value::Void
+            }
+            SystemCall::LogFeedOpen => long(feeds.borrow_mut().open(number(0) as u8, number(1) as usize, number(2) as i64, record(3), record(4))),
+            SystemCall::LogFeedNextAsync => {
+                let at = args[0].span;
+                let (id, least) = (number(0) as i64, number(1) as usize);
+                let Value::Token(source) = owned(values[2].clone()) else { unreachable!("the checker makes it a token") };
+                let over = loop {
+                    if source.as_ref().is_some_and(|source| source.borrow().cancelled) {
+                        break false;
+                    }
+                    let (work, done) = self.work(at)?;
+                    if self.io.log_feeds.borrow_mut().of(id).ready_or_wait(least, work, done) {
+                        break true;
+                    }
+                    if self.wait_for(Outside::Work(work), source.as_ref(), at)? {
+                        self.io.log_feeds.borrow_mut().of(id).forget_waiter();
+                        break false;
+                    }
+                };
+                self.ended_task(if over { ok(Value::Void) } else { failed(cancelled()) }, at)
+            }
+            SystemCall::LogFeedTake => {
+                let (texts, numbers, count) = feeds.borrow_mut().of(number(0) as i64).take(number(1) as usize, log_now());
+                *place(2).borrow_mut() = Value::Str(Rc::new(texts));
+                *place(3).borrow_mut() = Value::List(Items::of(numbers.into_iter().map(|number| cell(long(number))).collect()));
+                Value::Int(IntTy::Int, count as i128)
+            }
+            SystemCall::LogFeedWrite => {
+                let into = place(3);
+                let Value::Str(text) = &mut *into.borrow_mut() else { unreachable!("the checker makes it text") };
+                feeds.borrow_mut().of(number(0) as i64).write(number(1) as usize, truth(2), Rc::make_mut(text));
+                Value::Void
+            }
+            SystemCall::LogFeedDone => {
+                feeds.borrow_mut().of(number(0) as i64).done(truth(1), log_now());
+                Value::Void
+            }
+            SystemCall::LogFeedStop => {
+                feeds.borrow_mut().of(number(0) as i64).stop();
+                Value::Void
+            }
+            SystemCall::LogFeedStopped => Value::Bool(feeds.borrow_mut().of(number(0) as i64).stopped()),
+            SystemCall::LogFeedClose => long(feeds.borrow_mut().close(number(0) as i64)),
+            SystemCall::LogTemplate => Value::Record(number(0) as usize, None),
+            SystemCall::TaskKeep => {
+                let Value::Task(task) = strip(values[0].clone()) else { unreachable!("the checker makes it a task") };
+                self.started.retain(|other| !Rc::ptr_eq(other, &task));
+                let mut kept = self.io.tasks_kept.borrow_mut();
+                let id = kept.last_key_value().map_or(1, |(id, _)| id + 1);
+                kept.insert(id, task);
+                long(id)
+            }
+            SystemCall::TaskLeave => {
+                self.io.tasks_kept.borrow_mut().remove(&(number(0) as i64));
+                Value::Void
+            }
+            _ => Value::Task(self.io.tasks_kept.borrow_mut().remove(&(number(0) as i64)).expect("a task kept is given back once")),
+        })
     }
 
     /// A line of the log to the standard error, after what was printed; a standard error whose
@@ -11749,6 +11874,21 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::LogCategory
             | SystemCall::LogLevelOf
             | SystemCall::LogSetLevelOf
+            | SystemCall::LogConsole
+            | SystemCall::LogAlways
+            | SystemCall::LogOutputTask
+            | SystemCall::LogFeedOpen
+            | SystemCall::LogFeedNextAsync
+            | SystemCall::LogFeedTake
+            | SystemCall::LogFeedWrite
+            | SystemCall::LogFeedDone
+            | SystemCall::LogFeedStop
+            | SystemCall::LogFeedStopped
+            | SystemCall::LogFeedClose
+            | SystemCall::LogTemplate
+            | SystemCall::TaskKeep
+            | SystemCall::TaskKept
+            | SystemCall::TaskLeave
             | SystemCall::StackLow
             | SystemCall::CharCategory
             | SystemCall::NameBytes

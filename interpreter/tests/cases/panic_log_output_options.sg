@@ -1,0 +1,10 @@
+// The bounds of an output are checked where it is given.
+struct Nothing : ILogOutput {
+    public async Result<void, LogOutputError> writeAsync(ref this, read LogBatch batch, read CancellationToken token) {
+        return Ok()
+    }
+}
+
+async void main() {
+    var feed = Log.sendTo(Nothing {}, LogOutputOptions { batch = 0 })
+}

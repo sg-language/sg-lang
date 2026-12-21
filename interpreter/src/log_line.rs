@@ -51,6 +51,10 @@ pub struct Made {
     over: bool,
     /// Made inside more lines than `DEPTH`: dropped at its end.
     deep: bool,
+    /// The number of its template among the program's; none for a line of the runtime's own.
+    of: Option<usize>,
+    /// It goes to the console whatever its level (choice 4013).
+    always: bool,
 }
 
 /// The byte at which a text of `len` bytes is cut to hold no more than `most`, at the start of a
@@ -71,7 +75,102 @@ fn cut_at(text: &str, most: i64) -> usize {
 
 impl Made {
     pub fn new(level: u8, category: Option<String>, json: bool, colour: bool, template: String, deep: bool) -> Self {
-        Made { level, category, json, colour, template, items: Vec::new(), used: HEAD, over: false, deep }
+        Made { level, category, json, colour, template, items: Vec::new(), used: HEAD, over: false, deep, of: None, always: false }
+    }
+
+    /// The line is made from the program's template `of`.
+    pub fn of(mut self, of: usize) -> Self {
+        self.of = Some(of);
+        self
+    }
+
+    pub fn level(&self) -> u8 {
+        self.level
+    }
+
+    /// The line goes to the console whatever its level.
+    pub fn set_always(&mut self) {
+        self.always = true;
+    }
+
+    pub fn always(&self) -> bool {
+        self.always
+    }
+
+    /// The bytes it takes in a ring of compiled code.
+    pub fn size(&self) -> i64 {
+        (self.used + 7) & !7
+    }
+
+    /// The line as an output reads it, at the end of `texts` and `numbers`, laid out as
+    /// `sg_log_read_line` lays it out; `own` is the template of a line of the runtime's own.
+    pub fn read(&self, ns: i128, own: usize, texts: &mut String, numbers: &mut Vec<i64>) {
+        fn text(text: &str, texts: &mut String, numbers: &mut Vec<i64>) {
+            numbers.extend([texts.len() as i64, text.len() as i64]);
+            texts.push_str(text);
+        }
+        numbers.extend([i64::try_from(ns).unwrap_or(0), i64::from(self.level)]);
+        match &self.category {
+            Some(category) => text(category, texts, numbers),
+            None => numbers.extend([texts.len() as i64, -1]),
+        }
+        text(&self.message(), texts, numbers);
+        numbers.push(self.of.unwrap_or(own) as i64);
+        let fields = self.fields();
+        numbers.push(fields.len() as i64);
+        for (name, value) in fields {
+            text(name, texts, numbers);
+            match value {
+                Field::Whole(value) => numbers.extend([1, *value, 0]),
+                Field::Unsigned(value) => match i64::try_from(*value) {
+                    Ok(value) => numbers.extend([1, value, 0]),
+                    Err(_) => {
+                        numbers.push(0);
+                        text(&value.to_string(), texts, numbers);
+                    }
+                },
+                Field::Fraction(value) => numbers.extend([2, value.to_bits() as i64, 0]),
+                Field::Truth(value) => numbers.extend([3, i64::from(*value), 0]),
+                Field::Text(value) => {
+                    numbers.push(0);
+                    text(value, texts, numbers);
+                }
+            }
+        }
+    }
+
+    fn message(&self) -> String {
+        let mut message = String::new();
+        for item in &self.items {
+            match item {
+                Item::Piece(piece) => message.push_str(piece),
+                Item::Value { shown, .. } => message.push_str(shown),
+                Item::Field { .. } => {}
+            }
+        }
+        message
+    }
+
+    /// The values of the template, a name written twice kept once, then the fields of the logger
+    /// the template does not name.
+    fn fields(&self) -> Vec<(&str, &Field)> {
+        let mut fields: Vec<(&str, &Field)> = Vec::new();
+        for item in &self.items {
+            if let Item::Value { name, field, .. } = item {
+                if !fields.iter().any(|(seen, _)| seen == name) {
+                    fields.push((name, field));
+                }
+            }
+        }
+        let named = fields.len();
+        for item in &self.items {
+            if let Item::Field { name, value } = item {
+                if !fields[..named].iter().any(|(seen, _)| seen == name) {
+                    fields.push((name, value));
+                }
+            }
+        }
+        fields
     }
 
     fn fits(&mut self, n: i64) -> bool {
@@ -195,15 +294,13 @@ impl Made {
     /// The line, as text or as one line of JSON, at the end of `out`, at the time `ns` since 1970;
     /// with `colour`, its level coloured where the line goes to the standard error.
     pub fn write(&self, ns: i128, colour: bool, out: &mut String) {
-        let mut message = String::new();
-        for item in &self.items {
-            match item {
-                Item::Piece(piece) => message.push_str(piece),
-                Item::Value { shown, .. } => message.push_str(shown),
-                Item::Field { .. } => {}
-            }
-        }
-        if self.json {
+        self.write_as(ns, self.json, colour, out);
+    }
+
+    /// The same, as JSON or as text whatever the line was made as.
+    pub fn write_as(&self, ns: i128, json: bool, colour: bool, out: &mut String) {
+        let message = self.message();
+        if json {
             out.push_str("{\"time\":\"");
             time(out, ns);
             out.push_str("\",\"level\":\"");
@@ -217,30 +314,13 @@ impl Made {
             json_text(out, &message);
             out.push_str(",\"template\":");
             json_text(out, &self.template);
-            let named: Vec<&str> = self.items.iter().filter_map(|item| if let Item::Value { name, .. } = item { Some(name.as_str()) } else { None }).collect();
             let mut any = false;
-            let mut put = |out: &mut String, name: &str, value: &Field| {
+            for (name, value) in self.fields() {
                 out.push_str(if any { "," } else { ",\"fields\":{" });
                 any = true;
                 json_text(out, name);
                 out.push(':');
                 field_value(out, value, true);
-            };
-            let mut seen = Vec::new();
-            for item in &self.items {
-                if let Item::Value { name, field, .. } = item {
-                    if !seen.contains(&name.as_str()) {
-                        seen.push(name);
-                        put(out, name, field);
-                    }
-                }
-            }
-            for item in &self.items {
-                if let Item::Field { name, value } = item {
-                    if !named.contains(&name.as_str()) {
-                        put(out, name, value);
-                    }
-                }
             }
             if any {
                 out.push('}');
@@ -286,6 +366,18 @@ pub fn left_out(line: &Made) -> Made {
     let mut made = Made::new(3, Some("std.log".to_string()), line.json, line.colour, template.to_string(), false);
     made.number("left", "1".to_string(), Field::Whole(1));
     made.piece(" line was left out");
+    made
+}
+
+/// The line that says `count` lines were left out of an output (choice 4006).
+pub fn left_many(count: i64) -> Made {
+    let (template, rest) = match count {
+        1 => ("{left} line was left out", " line was left out"),
+        _ => ("{left} lines were left out", " lines were left out"),
+    };
+    let mut made = Made::new(3, Some("std.log".to_string()), false, false, template.to_string(), false);
+    made.number("left", count.to_string(), Field::Whole(count));
+    made.piece(rest);
     made
 }
 

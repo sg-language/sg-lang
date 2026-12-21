@@ -1,6 +1,7 @@
 // What a program may count on whichever driver it is given: each test runs on SQLite, on the tables in
 // memory, and on the same tables over a socket, and asks the same of the three. A `test` block does not
 // await, so each gives an async function to `onEach` and waits for it with `wait()`.
+use logtable
 use memory
 use sqlite
 use wire
@@ -1494,4 +1495,44 @@ async Result<void, DbError> batchCancelled(string address) {
 
 test "a cancelled token runs no command of a batch" {
     try onEach(batchCancelled).wait()
+}
+
+// The lines of the log into a table, by an output of the program (`logtable`): a batch in one trip,
+// each value of a line where the table wants it.
+async Result<void, DbError> logIntoTable(string address) {
+    var token = CancellationToken.None
+    var drivers = List<IDriver*> { new SqliteDriver() }
+    var db = try await Sql.openAsync(drivers, address, token)
+    _ = try await db.executeAsync($"create table log (level integer, category text, message text, template text, number integer check (number is null or number < 3), line text)", token)
+    if true {
+        var table = Log.sendTo(TableOutput.into(try await Sql.openAsync(drivers, address, token)), LogOutputOptions { level = LogLevel.Info, batch = 2 })
+        var orders = Log.of("shop.orders")
+        for order in 1..5 {
+            orders.info($"order {order} placed")
+        }
+        orders.debug($"not made")
+        Log.warn($"stock of {"tea"} is low")
+    }
+    var rows = db.reader($"select level, category, message, template, number from log order by rowid")
+    var seen = List<string>()
+    while try await rows.nextAsync(token) {
+        seen.add($"{rows.value(0)} {rows.value(1)} | {rows.value(2)} | {rows.value(3)} | {rows.value(4)}".toString())
+    }
+    // The table refuses the third order, and with it the batch it is in, which is said in its place.
+    assert(seen.length() == 4)
+    assert(seen[0] == "2 shop.orders | order 1 placed | order {order} placed | 1")
+    assert(seen[1] == "2 shop.orders | order 2 placed | order {order} placed | 2")
+    assert(seen[2] == "3 std.log | 2 lines were left out | {left} lines were left out | null")
+    assert(seen[3] == "3  | stock of tea is low | stock of {\"tea\"} is low | null")
+    return Ok()
+}
+
+test "lines of the log into a table" {
+    Log.setConsoleLevel(LogLevel.Off)
+    var folder = Directory.createTemp() ?? panic("no folder to write in")
+    var ended = logIntoTable($"sqlite:{Path.join(folder, "log.db")}".toString()).wait()
+    _ = Directory.deleteAll(folder)
+    if ended is Error(why) {
+        panic($"{why}")
+    }
 }

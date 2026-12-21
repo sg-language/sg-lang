@@ -1251,6 +1251,9 @@ fn std_makers(short: &str) -> &'static str {
         "Checks" => "nothing: the `decode` the compiler writes gives one to `validate`",
         "Secret" => "`Secret(text)`, or read from a text, as a decoder of JSON reads one",
         "Logger" => "`Log.of(\"shop.orders\")`, then `logger.with(\"traceId\", id)` for one with a field more",
+        "LogFeed" => "`Log.sendTo(output)`",
+        "LogBatch" => "nothing is made: an output of the log is given one, in `writeAsync`",
+        "LogRecord" | "LogField" => "nothing is made: read from the `LogBatch` an output of the log is given",
         "LogLine" => "nothing: a `$\"...\"` given as a `LogText` is made into one inside `std`",
         "Random" => "`Random.fromSeed(seed)` gives the same numbers for the same seed, `Random.fromSystem()` different ones on every run",
         "SecureRandom" => "nothing is made: the functions are called on the type, `SecureRandom.fill(ref bytes)`, `SecureRandom.hexString(32)`",
@@ -26851,6 +26854,33 @@ impl<'a> Checker<'a> {
             "logCategory" => (SystemCall::LogCategory, vec![text()], Ty::Int(IntTy::Int)),
             "logLevelOf" => (SystemCall::LogLevelOf, vec![Ty::Int(IntTy::Int)], Ty::Int(IntTy::Int)),
             "logSetLevelOf" => (SystemCall::LogSetLevelOf, vec![text(), Ty::Int(IntTy::Int)], Ty::Void),
+            "logConsole" => (SystemCall::LogConsole, vec![Ty::Int(IntTy::Int)], Ty::Void),
+            "logAlways" => (SystemCall::LogAlways, Vec::new(), Ty::Void),
+            "logOutputTask" => (SystemCall::LogOutputTask, Vec::new(), Ty::Void),
+            "logFeedOpen" => (
+                SystemCall::LogFeedOpen,
+                vec![Ty::Int(IntTy::Int), Ty::Int(IntTy::Int), Ty::Int(IntTy::Long), Ty::TemplateText, Ty::TemplateText],
+                Ty::Int(IntTy::Long),
+            ),
+            "logFeedNextAsync" => (
+                SystemCall::LogFeedNextAsync,
+                vec![Ty::Int(IntTy::Long), Ty::Int(IntTy::Int), Ty::Read(Box::new(Ty::Token))],
+                Ty::Task(Box::new(Ty::Result(Box::new(Ty::Void), Box::new(Ty::Struct(CANCELLED.to_string()))))),
+            ),
+            "logFeedTake" => (
+                SystemCall::LogFeedTake,
+                vec![Ty::Int(IntTy::Long), Ty::Int(IntTy::Int), Ty::Ref(Box::new(Ty::Str)), Ty::Ref(Box::new(Ty::List(Box::new(Ty::Int(IntTy::Long)))))],
+                Ty::Int(IntTy::Int),
+            ),
+            "logFeedWrite" => (SystemCall::LogFeedWrite, vec![Ty::Int(IntTy::Long), Ty::Int(IntTy::Long), Ty::Bool, Ty::Ref(Box::new(Ty::Str))], Ty::Void),
+            "logFeedDone" => (SystemCall::LogFeedDone, vec![Ty::Int(IntTy::Long), Ty::Bool], Ty::Void),
+            "logFeedStop" => (SystemCall::LogFeedStop, vec![Ty::Int(IntTy::Long)], Ty::Void),
+            "logFeedStopped" => (SystemCall::LogFeedStopped, vec![Ty::Int(IntTy::Long)], Ty::Bool),
+            "logFeedClose" => (SystemCall::LogFeedClose, vec![Ty::Int(IntTy::Long)], Ty::Int(IntTy::Long)),
+            "logTemplate" => (SystemCall::LogTemplate, vec![Ty::Int(IntTy::Long)], Ty::TemplateText),
+            "taskKeep" => (SystemCall::TaskKeep, vec![Ty::Task(Box::new(Ty::Void))], Ty::Int(IntTy::Long)),
+            "taskKept" => (SystemCall::TaskKept, vec![Ty::Int(IntTy::Long)], Ty::Task(Box::new(Ty::Void))),
+            "taskLeave" => (SystemCall::TaskLeave, vec![Ty::Int(IntTy::Long)], Ty::Void),
             "stackLow" => (SystemCall::StackLow, Vec::new(), Ty::Bool),
             // Answered when the function is compiled, as the whole condition of an `if`, which
             // `type_asked` takes away before the condition is read.
@@ -27019,7 +27049,7 @@ impl<'a> Checker<'a> {
         self.args(name, args, &params, span)?;
         if matches!(
             call,
-            SystemCall::WaitAsync | SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::SocketWaitAsync | SystemCall::LookupAsync | SystemCall::TrustAsync | SystemCall::SignalNextAsync | SystemCall::WatchWaitAsync | SystemCall::YieldAsync
+            SystemCall::WaitAsync | SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::SocketWaitAsync | SystemCall::LookupAsync | SystemCall::TrustAsync | SystemCall::SignalNextAsync | SystemCall::WatchWaitAsync | SystemCall::YieldAsync | SystemCall::LogFeedNextAsync
         ) {
             if !self.is_async {
                 return Err(Diag::error(span, format!("`System.{name}` is awaited in an async function")));

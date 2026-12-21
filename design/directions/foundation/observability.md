@@ -129,10 +129,10 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
 6. **Where lines go.** *Decided when the log was gone over ([choices 3975 and 3977 to
    3981](../../decisions/2026-12-21.md#the-door-of-the-log), [3986 and
    3987](../../decisions/2026-12-21.md#the-order-of-the-console-and-the-end-of-an-output), [4001 to
-   4010](../../decisions/2026-12-21.md#the-rings-of-the-log-and-the-console-fed-by-them)); the rings and the
-   console are built, the door is next.* The console, the
+   4010](../../decisions/2026-12-21.md#the-rings-of-the-log-and-the-console-fed-by-them), [4011 to
+   4017](../../decisions/2026-12-21.md#the-outputs-of-the-log)), and built.* The console, the
    standard error unless `Log.toFile` names a file ([3009](../../decisions/2026-12-06.md#the-log-into-a-file)),
-   takes every line, as text or as JSON. Any other place is an output of the program's or of a package, through
+   takes every line, as text or as JSON, or those from the level `Log.setConsoleLevel` gives it. Any other place is an output of the program's or of a package, through
    one door:
 
    ```sg
@@ -151,7 +151,8 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
    An output takes the lines a batch at a time, and writes them as it can: a table of a database with
    `executeBatchAsync`, one trip for each batch; a collector over a socket. One that holds what must be closed is
    `IDisposable` ([3947](../../decisions/2026-12-21.md#an-end-that-waits-disposeasync)), and the interface grows
-   by methods with bodies. `LogOutputError` is an open union of `Io(IoError)` and `Other(string)`. Each line of a
+   by methods with bodies. `LogOutputError` is an open union of `Io(IoError)` and `Other(string)`, after which the
+   batch is given again, and `Refused(string)`, after which it is left out. Each line of a
    batch is a `LogRecord`, a view lent from it and never kept past it: the time in UTC, the level, the category,
    the message, the template with its file and its line, and the fields, each a `LogValue` (`Text`, `Whole`,
    `Fraction`, `Truth`, open). `writeText` and `writeJson` write one at the end of a text the output keeps, as the
@@ -166,9 +167,9 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
    most, fits in an empty ring. `Log.sendTo` gives an output a task of the runtime, at any time and one call for
    each output; each reads from a place of its own, so one that falls behind drops its own lines alone, counted,
    and its next batch says how many in a `Warn` of the category `std.log` (`412 lines were left out`). An output
-   is given a batch each second or at 512 lines; a batch it did not take goes with the next one, within its
-   `capacity` of 2048 lines, the newest left out past it, and the console is told once when it fails and once
-   when it takes lines again. A thread that finds its ring full writes the rings out itself, then puts its line
+   is given a batch a second after its first line or at 512 lines; a batch it did not take is given again each
+   second, the lines after it kept within its `capacity` of 2048 lines and its `capacityBytes` of 8 MiB, the newest
+   left out past either, and the console is told once when it fails and once when it takes lines again. A thread that finds its ring full writes the rings out itself, then puts its line
    in, so the console loses no line; a line too large, or made while eight lines are being made on its thread,
    has `1 line was left out` in its place.
    `Log.sendTo` gives back a `LogFeed`, which ends with `disposeAsync`:
@@ -303,8 +304,8 @@ building anything goes. Nothing else: the rings are the runtime's, as its schedu
    pull requests: `Template<R>` (built); then `LogText`, the records, `Logger`, the categories, the levels and JSON (built, [3994 to 3997](../../decisions/2026-12-21.md#lines-with-fields-loggers-and-json)); then
    the rings and the console fed by them in the order of what the program writes (built, [4001 to
    4010](../../decisions/2026-12-21.md#the-rings-of-the-log-and-the-console-fed-by-them)); then the door, `sendTo`
-   and its `LogFeed`, the output of a test, and the proof outside `std`, an output into a table of SQLite and one
-   over TCP.
+   and its `LogFeed`, and the proof outside `std`, an output into a table of SQLite and one over TCP (built, [4011 to
+   4017](../../decisions/2026-12-21.md#the-outputs-of-the-log)).
 2. **Metrics:** counters, gauges and histograms by worker, `/metrics`, the names of `std`'s parts.
 3. **Traces:** spans of `std`, sampling, the queue, OTLP's messages in Protocol Buffers over HTTP for traces and
    metrics.

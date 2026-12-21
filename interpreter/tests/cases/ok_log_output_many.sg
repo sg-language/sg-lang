@@ -1,0 +1,47 @@
+// Two outputs and four tasks: every line is given to each output or counted among those left out, the
+// one with little room as well (choice 4003).
+struct Count : ILogOutput {
+    shared atomic long lines
+    shared atomic long largest
+
+    public async Result<void, LogOutputError> writeAsync(ref this, read LogBatch batch, read CancellationToken token) {
+        long lines = 0
+        for record in read batch {
+            match record.field("left") {
+                Whole(n) => lines += n
+                _ => lines += 1
+            }
+        }
+        _ = this.lines.fetchAdd(lines, MemoryOrder.Relaxed)
+        if batch.length() > this.largest.load(MemoryOrder.Relaxed) {
+            this.largest.store(batch.length(), MemoryOrder.Relaxed)
+        }
+        return Ok()
+    }
+}
+
+async void write(int task) {
+    for i in 0..5000 {
+        Log.info($"task {task} line {i}")
+        if i % 500 == 0 {
+            await Task.delay(1)
+        }
+    }
+}
+
+async void main() {
+    Log.setConsoleLevel(LogLevel.Off)
+    shared atomic long a = new shared atomic 0
+    shared atomic long b = new shared atomic 0
+    shared atomic long largest = new shared atomic 0
+    if true {
+        var first = Log.sendTo(Count { lines = share a, largest = share largest }, LogOutputOptions { capacity = 1000000, capacityBytes = 100000000 })
+        var second = Log.sendTo(Count { lines = share b, largest = share largest }, LogOutputOptions { capacity = 100, batch = 100 })
+        var tasks = List<Task<void>>()
+        for t in 0..4 {
+            tasks.add(write(t))
+        }
+        await Task.whenAll(tasks)
+    }
+    print($"{a.load(MemoryOrder.Relaxed)} {b.load(MemoryOrder.Relaxed)} {largest.load(MemoryOrder.Relaxed) <= 512}")
+}

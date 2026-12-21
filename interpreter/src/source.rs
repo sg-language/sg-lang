@@ -27,7 +27,7 @@ static STD_FILES: &[(&str, &str, &[&str])] = &[
     ("random.sg", include_str!("std/random.sg"), &["Random", "SecureRandom"]),
     ("secret.sg", include_str!("std/secret.sg"), &["Secret"]),
     ("atomic.sg", include_str!("std/atomic.sg"), &["MemoryOrder"]),
-    ("log.sg", include_str!("std/log.sg"), &["Log", "LogLevel", "LogFormat", "LogText", "LogLine", "Logger"]),
+    ("log.sg", include_str!("std/log.sg"), &["Log", "LogLevel", "LogFormat", "LogText", "LogLine", "Logger", "ILogOutput", "LogOutputError", "LogOutputOptions", "LogFeed", "LogBatch", "LogRecord", "LogField", "LogValue"]),
     ("streams.sg", include_str!("std/streams.sg"), &["IReader", "IWriter", "IAsyncReader", "IAsyncWriter", "ISeekableReader", "IStream", "MemoryReader", "MemoryWriter"]),
     ("decimal.sg", include_str!("std/decimal.sg"), &["decimal", "Rounding"]),
     ("uuid.sg", include_str!("std/uuid.sg"), &["Uuid", "UuidError"]),

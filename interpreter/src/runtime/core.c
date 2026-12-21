@@ -56,6 +56,9 @@
 #ifndef SG_LOG
 #define SG_LOG 0
 #endif
+#ifndef SG_LOG_FEEDS
+#define SG_LOG_FEEDS 0
+#endif
 #if SG_LOG
 static void sg_log_before(void);
 static void sg_log_panic(void);
@@ -1389,6 +1392,11 @@ typedef struct sg_task {
     bool aligned;
     /* The task holds the input (choice 1746, `sg_in_hold`). In the room after `aligned`. */
     bool holds_in;
+#if SG_LOG_FEEDS
+    /* The task writes the lines of the log to an output, or was started by one that does: what it
+       logs goes to the console alone (choice 3978). */
+    bool quiet;
+#endif
     /* The task is under a `TaskGroup`: given to one where it is started, or started by a task
        that is (choice 2632). A panic in it ends it alone, and `panicked` says so. */
 #if SG_UNWIND

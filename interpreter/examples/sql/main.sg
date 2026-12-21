@@ -2,8 +2,8 @@
 // kept in memory are two drivers, each a module here with a type that implements `IDriver`. Which one
 // runs is chosen by the address: `sg examples/sql sqlite:app.db`, `sg examples/sql memory:`. Without an
 // address the program runs on both, one after the other. Its tests: `sg test examples/sql`, which run
-// on a third driver too, `wire`, whose commands go over a socket. SQLite is found as it is for
-// `examples/sqlite`.
+// on a third driver too, `wire`, whose commands go over a socket, and those of `logtable`, an output of the log that writes its lines
+// into a table. SQLite is found as it is for `examples/sqlite`.
 use memory
 use sqlite
 

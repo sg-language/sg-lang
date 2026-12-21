@@ -238,7 +238,7 @@ const C_LIBRARY: &[&str] = &[
 const RUNTIME_PARTS: &[&str] = &[
     FREESTANDING_PRELUDE, FREESTANDING_RUNTIME, FREESTANDING_DIVISION, RUNTIME, RAW_RUNTIME, CLOCK_RUNTIME, FFI_RUNTIME, TABLE,
     STATIC_RUNTIME, TEST_SUPPORT, SHARED_RUNTIME, TASK_RUNTIME, WHEN_TOLD_RUNTIME, CHAN_RUNTIME, SELECT_RUNTIME, NET_RUNTIME, UDP_RUNTIME, SIGNALS_RUNTIME,
-    UDP_ASYNC_RUNTIME, SOCKET_WAIT_RUNTIME, NET_ASYNC_RUNTIME, PROCESS_PIPES_RUNTIME, PROCESS_ASYNC_RUNTIME, PROCESS_RUNTIME, FILES_RUNTIME, ROOT_RUNTIME, IO_RUNTIME, LOG_RUNTIME,
+    UDP_ASYNC_RUNTIME, SOCKET_WAIT_RUNTIME, NET_ASYNC_RUNTIME, PROCESS_PIPES_RUNTIME, PROCESS_ASYNC_RUNTIME, PROCESS_RUNTIME, FILES_RUNTIME, ROOT_RUNTIME, IO_RUNTIME, LOG_RUNTIME, LOG_FEED_RUNTIME,
     ASYNC_IO_RUNTIME, TRUST_RUNTIME, TEST_RUNNER, LEAKS,
 ];
 
@@ -627,6 +627,10 @@ const IO_RUNTIME: &str = concat!("\n", include_str!("runtime/io.c"));
 /// makes the same lines in `log_line.rs`.
 const LOG_RUNTIME: &str = concat!("\n", include_str!("runtime/log.c"));
 
+/// The outputs of the log (`Log.sendTo`, choices 3987 and 4002 to 4013): what each keeps of the
+/// lines the rings give, and how its task waits for them.
+const LOG_FEED_RUNTIME: &str = concat!("\n", include_str!("runtime/log_feed.c"));
+
 /// `sg_log_cause`: the sentence an `IoError` is written with, for a code of the system, from the
 /// table `print` writes one by (`check::IO_ERROR_TEXTS`), for a file of the log that does not take
 /// its lines (choice 3010).
@@ -711,7 +715,12 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     // A tuple is a struct of C (see `tuples`).
     crate::tuples::lower(prog);
     // A function nothing calls is not written (see `reach`).
-    prog.left_out = crate::reach::left_out(prog, tests);
+    let (left_out, nowhere) = crate::reach::nowhere(prog, tests);
+    prog.left_out = left_out;
+    // Nor are the fields of a type of `std` that has no value here, and what they need.
+    for decl in prog.structs.iter_mut().filter(|decl| nowhere.contains(&decl.name)) {
+        decl.fields.clear();
+    }
     let prog: &Program = prog;
     let structs = prog.structs.iter().map(|decl| (decl.name.as_str(), decl)).collect();
     let enums = prog.enums.iter().map(|decl| (decl.name.as_str(), decl)).collect();
@@ -1211,6 +1220,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     }
     let _ = writeln!(out, "#define SG_SYNC {}", u8::from(sync));
     let _ = writeln!(out, "#define SG_LOG {}", u8::from(emitter.made.contains("log")));
+    let _ = writeln!(out, "#define SG_LOG_FEEDS {}", u8::from(emitter.made.contains("log feeds")));
     // A debug build counts the blocks of its values; without an operating system nothing ends
     // to report them.
     let _ = writeln!(out, "#define SG_COUNT {}", u8::from(checked && !prog.freestanding));
@@ -1324,6 +1334,9 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     }
     if emitter.made.contains("async io") {
         out.push_str(ASYNC_IO_RUNTIME);
+    }
+    if emitter.made.contains("log feeds") {
+        out.push_str(LOG_FEED_RUNTIME);
     }
     if emitter.made.contains("net async") {
         out.push_str(NET_ASYNC_RUNTIME);
@@ -13719,6 +13732,7 @@ impl<'a> Emitter<'a> {
             | SystemCall::LookupAsync
             | SystemCall::TrustAsync
             | SystemCall::SignalNextAsync
+            | SystemCall::LogFeedNextAsync
             | SystemCall::WatchWaitAsync
             | SystemCall::YieldAsync => {
                 unreachable!("the checker has the async calls of `System` awaited where they are written")
@@ -13849,6 +13863,56 @@ impl<'a> Emitter<'a> {
                     SystemCall::LogFieldTruth => ("sg_system_log_field_truth", vec![text(), Ty::Bool], "sg_log_field_truth(a0, a1);".to_string()),
                     _ => ("sg_system_log_end", Vec::new(), "sg_log_end();".to_string()),
                 }
+            }
+            // The console's level, and the outputs of the log (choices 3987, 4011 to 4013, `log_feed.c`).
+            SystemCall::LogConsole => {
+                self.made.insert("log".to_string());
+                ("sg_system_log_console", vec![Ty::Int(IntTy::Int)], "sg_log_set_console(a0);".to_string())
+            }
+            SystemCall::LogAlways => {
+                self.made.insert("log".to_string());
+                ("sg_system_log_always", Vec::new(), "sg_log_always();".to_string())
+            }
+            SystemCall::LogOutputTask
+            | SystemCall::LogFeedOpen
+            | SystemCall::LogFeedTake
+            | SystemCall::LogFeedWrite
+            | SystemCall::LogFeedDone
+            | SystemCall::LogFeedStop
+            | SystemCall::LogFeedStopped
+            | SystemCall::LogFeedClose => {
+                self.made.extend(["log", "log feeds", "async io", "tasks"].map(str::to_string));
+                let int = || Ty::Int(IntTy::Int);
+                let long = || Ty::Int(IntTy::Long);
+                let out = || Ty::Ref(Box::new(Ty::Str));
+                match call {
+                    SystemCall::LogOutputTask => ("sg_system_log_output_task", Vec::new(), "sg_log_output_task();".to_string()),
+                    SystemCall::LogFeedOpen => ("sg_system_log_feed_open", vec![int(), int(), long(), Ty::TemplateText, Ty::TemplateText], "return sg_log_feed_open(a0, a1, a2, a3, a4);".to_string()),
+                    SystemCall::LogFeedTake => (
+                        "sg_system_log_feed_take",
+                        vec![long(), int(), out(), Ty::Ref(Box::new(Ty::List(Box::new(long()))))],
+                        "return sg_log_feed_take(a0, a1, a2, &a3->ptr, &a3->len, &a3->cap);".to_string(),
+                    ),
+                    SystemCall::LogFeedWrite => ("sg_system_log_feed_write", vec![long(), long(), Ty::Bool, out()], "sg_log_feed_write(a0, a1, a2, a3);".to_string()),
+                    SystemCall::LogFeedDone => ("sg_system_log_feed_done", vec![long(), Ty::Bool], "sg_log_feed_done(a0, a1);".to_string()),
+                    SystemCall::LogFeedStop => ("sg_system_log_feed_stop", vec![long()], "sg_log_feed_stop(a0);".to_string()),
+                    SystemCall::LogFeedStopped => ("sg_system_log_feed_stopped", vec![long()], "return sg_log_feed_stopped(a0);".to_string()),
+                    _ => ("sg_system_log_feed_close", vec![long()], "return sg_log_feed_close(a0);".to_string()),
+                }
+            }
+            SystemCall::LogTemplate => ("sg_system_log_template", vec![Ty::Int(IntTy::Long)], "return (const sg_template*)(intptr_t)a0;".to_string()),
+            SystemCall::TaskKeep => {
+                self.made.insert("tasks".to_string());
+                ("sg_system_task_keep", vec![Ty::Task(Box::new(Ty::Void))], "return (int64_t)(intptr_t)a0;".to_string())
+            }
+            SystemCall::TaskLeave => {
+                self.made.insert("tasks".to_string());
+                ("sg_system_task_leave", vec![Ty::Int(IntTy::Long)], "sg_task_leave((sg_task*)(intptr_t)a0);".to_string())
+            }
+            SystemCall::TaskKept => {
+                self.made.insert("tasks".to_string());
+                let task = self.ctype(&Ty::Task(Box::new(Ty::Void)), span)?;
+                ("sg_system_task_kept", vec![Ty::Int(IntTy::Long)], format!("return ({task})(intptr_t)a0;"))
             }
             SystemCall::CharCategory => {
                 self.made.insert("unicode".to_string());
@@ -14752,6 +14816,20 @@ impl<'a> Emitter<'a> {
                 self.resume_point(expr.span);
                 self.pre.push(format!("if (!sg_sig_wait_ready(&{wait})) return false;"));
                 self.pre.push(format!("if ({wait}.state == SG_OVER && ({kind}).len > 0) ({kind}).ptr[0] = {wait}.kind;"));
+                let ctype = self.ctype(&expr.ty, expr.span)?;
+                result(self, format!("({wait}.state == SG_CANCELLED ? ({ctype}){{ .tag = 1 }} : ({ctype}){{ .tag = 0 }})"))
+            }
+            // `await System.logFeedNextAsync(id, atLeast, token)`: the task waits until its feed holds
+            // so many lines or is stopped, or the token is cancelled.
+            ExprKind::Method { args, callee: Callee::System(SystemCall::LogFeedNextAsync), .. } => {
+                self.made.extend(["log", "log feeds", "async io", "tasks"].map(str::to_string));
+                let id = self.value_as(&args[0], &Ty::Int(IntTy::Long))?;
+                let least = self.value_as(&args[1], &Ty::Int(IntTy::Int))?;
+                let token = format!("(*{})", self.value(&args[2])?);
+                let wait = self.temp();
+                self.pre.push(format!("sg_log_wait {wait}; sg_log_wait_start(&{wait}, {id}, {least}, {token});"));
+                self.resume_point(expr.span);
+                self.pre.push(format!("if (!sg_log_wait_ready(&{wait})) return false;"));
                 let ctype = self.ctype(&expr.ty, expr.span)?;
                 result(self, format!("({wait}.state == SG_CANCELLED ? ({ctype}){{ .tag = 1 }} : ({ctype}){{ .tag = 0 }})"))
             }

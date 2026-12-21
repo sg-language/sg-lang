@@ -1,0 +1,54 @@
+// The end of a `LogFeed` (choices 3987, 4004): an output that hangs is told to stop after `closeTime`
+// and ended; a function that fails gives its lines first; and the level of the console alone, which
+// says that an output failed whatever its level (choice 4013).
+struct Slow : ILogOutput, IDisposable {
+    public async Result<void, LogOutputError> writeAsync(ref this, read LogBatch batch, read CancellationToken token) {
+        match await Task.delay(60000, token) {
+            Ok => return Ok()
+            Error(_) => return Error(LogOutputError.Other("told to stop"))
+        }
+    }
+
+    async void disposeAsync(ref this) {
+        await Task.delay(5)
+        print("ended")
+    }
+}
+
+async void talk() {
+    Log.info($"from a task of the output")
+}
+
+struct Chatty : ILogOutput {
+    public async Result<void, LogOutputError> writeAsync(ref this, read LogBatch batch, read CancellationToken token) {
+        print($"{batch.length()} given")
+        Log.info($"from the output")
+        await talk()
+        var other = talk()
+        await other
+        return Ok()
+    }
+}
+
+async Result<void, string> fails() {
+    var feed = Log.sendTo(Chatty {}, LogOutputOptions { batchTime = 5 })
+    Log.info($"why it failed")
+    return Error("failed")
+}
+
+async void main() {
+    var start = Instant.now()
+    if true {
+        var feed = Log.sendTo(Slow {}, LogOutputOptions { closeTime = 50, batchTime = 0 })
+        Log.info($"one")
+        Log.info($"two")
+        await Task.delay(20)
+        Log.info($"three")
+    }
+    print($"{start.elapsed().milliseconds() < 5000}")
+    _ = await fails()
+    Log.setConsoleLevel(LogLevel.Warn)
+    Log.info($"not on the console")
+    Log.warn($"on the console")
+    print("end")
+}

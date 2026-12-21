@@ -6852,3 +6852,16 @@ fn the_c_of_std_is_not_taken_from_a_cache_others_can_write() {
     assert_eq!(ran(&Command::new(program(&dir, "agree")).current_dir(&dir).finished()), (0, AGREED.to_string(), String::new()));
     assert_eq!(objects_in(&cache), Vec::new());
 }
+
+/// A program that writes lines of the log, and gives it no output, holds nothing of the outputs of
+/// the log, whose types are in the same file of `std`, nor of the tasks they run on.
+#[test]
+fn a_program_that_logs_holds_no_tasks() {
+    let dir = work("a_program_that_logs_holds_no_tasks");
+    std::fs::write(dir.join("logs.sg"), "void main() {\n    Log.info($\"hi\")\n}\n").unwrap();
+    let made = sg(&dir, &["emit-c", "logs.sg"]);
+    let c = text(&made.stdout);
+    assert!(made.status.success(), "{}", text(&made.stderr));
+    assert!(c.contains("#define SG_LOG 1\n") && c.contains("#define SG_LOG_FEEDS 0\n"));
+    assert!(!c.contains("static void sg_job_start("), "the runtime of tasks is in a program that has none");
+}

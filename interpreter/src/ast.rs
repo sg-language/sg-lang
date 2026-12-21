@@ -1515,6 +1515,46 @@ pub enum SystemCall {
     /// (`name.` and more) have `level`, unless a longer name given matches them; -1 takes the
     /// name's level away.
     LogSetLevelOf,
+    /// `System.logConsole(level)`: the lines made from now on go to the console from `level`, a
+    /// `LogLevel`'s number (choice 4013).
+    LogConsole,
+    /// `System.logAlways()`: the line being made goes to the console whatever its level.
+    LogAlways,
+    /// `System.logOutputTask()`: this task writes to an output of the log: what it logs, and what
+    /// the tasks it starts log, goes to the console alone (choice 3978).
+    LogOutputTask,
+    /// `System.logFeedOpen(level, capacity, bytes, one, many)`: the lines made from now on, from
+    /// `level`, are kept for an output, no more than `capacity` of them nor than `bytes` (choices
+    /// 4003, 4012); `one` and `many` are the templates of the line that says how many were left
+    /// out. Gives its number.
+    LogFeedOpen,
+    /// `System.logFeedNextAsync(id, atLeast, token)`: waits until so many lines are kept or the
+    /// feed is stopped.
+    LogFeedNextAsync,
+    /// `System.logFeedTake(id, most, ref texts, ref numbers)`: up to `most` of the lines kept
+    /// become the batch, read into the two; gives how many.
+    LogFeedTake,
+    /// `System.logFeedWrite(id, index, json, ref text)`: that line of the batch, as the console
+    /// writes it, at the end of `text`.
+    LogFeedWrite,
+    /// `System.logFeedDone(id, refused)`: the batch is done with; one refused is left out and
+    /// counted (choice 4011).
+    LogFeedDone,
+    /// `System.logFeedStop(id)`: no line made from now on is the feed's.
+    LogFeedStop,
+    /// `System.logFeedStopped(id)`
+    LogFeedStopped,
+    /// `System.logFeedClose(id)`: the feed is let go; gives how many lines no output took.
+    LogFeedClose,
+    /// `System.logTemplate(number)`: the template `logFeedTake` gave as that number.
+    LogTemplate,
+    /// `System.taskKeep(task)`: the task is kept outside every function, as a number, until
+    /// `taskKept` gives it back; a `LogFeed` holds the one of its output so (choice 3987).
+    TaskKeep,
+    /// `System.taskKept(number)`: the task `taskKeep` kept, given back once.
+    TaskKept,
+    /// `System.taskLeave(number)`: the task `taskKeep` kept is left to end by itself.
+    TaskLeave,
     /// `System.stackLow()`: no more than an eighth of this thread's stack is left (choice 1833),
     /// where `std.json` goes on with a list of its own what it walked by calling itself (1832, 2970).
     StackLow,
@@ -1838,9 +1878,31 @@ impl SystemCall {
         )
     }
 
+    /// One of the calls of an output of the log (`System.logFeedOpen` and the others).
+    pub fn feeds_an_output(self) -> bool {
+        matches!(
+            self,
+            SystemCall::LogConsole
+                | SystemCall::LogAlways
+                | SystemCall::LogOutputTask
+                | SystemCall::LogFeedOpen
+                | SystemCall::LogFeedNextAsync
+                | SystemCall::LogFeedTake
+                | SystemCall::LogFeedWrite
+                | SystemCall::LogFeedDone
+                | SystemCall::LogFeedStop
+                | SystemCall::LogFeedStopped
+                | SystemCall::LogFeedClose
+                | SystemCall::LogTemplate
+                | SystemCall::TaskKeep
+                | SystemCall::TaskKept
+                | SystemCall::TaskLeave
+        )
+    }
+
     /// How many of the arguments are paths.
     pub fn paths(self) -> usize {
-        if self.makes_a_line() {
+        if self.makes_a_line() || self.feeds_an_output() {
             return 0;
         }
         match self {

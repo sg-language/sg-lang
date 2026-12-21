@@ -1,0 +1,39 @@
+// An output of the log from a package: the lines of the program go, as lines of JSON, to a collector
+// that listens on TCP (choice 3983). The feed ends with its block, so what was made in it has arrived
+// when the collector's side is read.
+use netlog
+
+static Logger Orders = Log.of("shop.orders")
+
+async Result<string, IoError> collect(TcpListener listener) {
+    var connection = try await listener.acceptAsync()
+    var bytes = List<byte>()
+    var buffer = byte[512](0)
+    while true {
+        var count = try await connection.readBytesAsync(ref buffer)
+        if count == 0 {
+            break
+        }
+        for at in 0..count {
+            bytes.add(buffer[at])
+        }
+    }
+    return Ok((string.fromUtf8(bytes) ?? "not text").clone())
+}
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var collected = collect(listener)
+    if true {
+        var net = Log.sendTo(NetOutput.to(address), LogOutputOptions { level = LogLevel.Warn })
+        Orders.info($"order {1} placed")
+        Orders.with("job", 7).warn($"stock of {"tea"} is low")
+        Log.error($"no more")
+    }
+    var sent = try await collected
+    for line in sent.lines() {
+        print(line)
+    }
+    return Ok()
+}

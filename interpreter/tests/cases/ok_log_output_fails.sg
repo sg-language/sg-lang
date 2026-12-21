@@ -1,0 +1,70 @@
+// An output that fails is given its batch again, and one that refuses a batch is not (choices 4003,
+// 4011); a batch holds no more than `batch` lines, and what waits no more than `capacity` lines and
+// `capacityBytes` bytes, the line that says how many were left out standing where they would have.
+struct Script : ILogOutput {
+    List<LogOutputError?> answers
+    nint calls = 0
+    shared locked List<string> lines
+    // The first batch is held until every line of the program is made.
+    shared locked bool made
+
+    public async Result<void, LogOutputError> writeAsync(ref this, read LogBatch batch, read CancellationToken token) {
+        nint call = this.calls
+        this.calls += 1
+        var got = $"call {call}:".toString()
+        for record in read batch {
+            got.write($" {record.message()};")
+        }
+        lock this.lines as lines {
+            lines.add(got)
+        }
+        await lock this.made as made when made {}
+        if call < this.answers.length() {
+            match read this.answers[call] {
+                null => {}
+                Io(_) => return Error(LogOutputError.Io(IoError.ConnectionReset))
+                Other(why) => return Error(LogOutputError.Other(why.clone()))
+                Refused(why) => return Error(LogOutputError.Refused(why.clone()))
+                _ => {}
+            }
+        }
+        return Ok()
+    }
+}
+
+async void show(List<LogOutputError?> answers, LogOutputOptions options, int count) {
+    var lines = new shared locked List<string>()
+    var made = new shared locked false
+    if true {
+        var feed = Log.sendTo(Script { answers = answers, lines = share lines, made = share made }, options)
+        for i in 0..count {
+            Log.info($"{i}")
+        }
+        // Writes out the lines made before it: the output's too.
+        Log.toStandardError()
+        lock made as m {
+            m = true
+        }
+    }
+    lock lines as all {
+        for line in read all {
+            print(line)
+        }
+    }
+}
+
+async void main() {
+    Log.setConsoleLevel(LogLevel.Off)
+    // Nothing but the count of lines, and the end of the feed, gives a batch.
+    int never = 600000
+    print("fails twice")
+    await show(List<LogOutputError?> { LogOutputError.Io(IoError.ConnectionReset), LogOutputError.Other("busy") }, LogOutputOptions { batch = 2, batchTime = never }, 4)
+    print("refused")
+    await show(List<LogOutputError?> { LogOutputError.Refused("400"), null }, LogOutputOptions { batch = 2, batchTime = never }, 4)
+    print("batches of two")
+    await show(List<LogOutputError?>(), LogOutputOptions { batch = 2, batchTime = never }, 5)
+    print("room for three")
+    await show(List<LogOutputError?>(), LogOutputOptions { capacity = 3, batchTime = never }, 6)
+    print("few bytes")
+    await show(List<LogOutputError?>(), LogOutputOptions { capacityBytes = 200, batchTime = never }, 6)
+}

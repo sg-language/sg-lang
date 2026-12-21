@@ -162,6 +162,10 @@ typedef struct {
 /* The shape of a line: JSON, and the level coloured where it goes to the standard error. */
 #define SG_LOG_JSON 1
 #define SG_LOG_COLOUR 2
+/* Written by an output while it writes (choice 3978): for the console alone. */
+#define SG_LOG_QUIET 4
+/* Tells of an output: on the console whatever its level (choice 4013). */
+#define SG_LOG_ALWAYS 8
 /* What follows the head: the pieces of the template, its values, each with its place, and the
    fields of the logger (`SG_LOG_FIELD` or-ed in), each with its name. */
 enum { SG_LOG_PIECE = 1, SG_LOG_SIGNED, SG_LOG_UNSIGNED, SG_LOG_FRACTION, SG_LOG_TRUTH, SG_LOG_TEXT, SG_LOG_SHOWN };
@@ -195,6 +199,13 @@ static bool sg_log_failing = false;
 static _Thread_local bool sg_log_inside = false;
 /* The writer waits for lines: a thread that puts one in wakes it. */
 static int sg_log_asleep = 0;
+/* The level the console's lines are written from (`Log.setConsoleLevel`, choice 4013), under
+   `sg_log_lock`. */
+static int sg_log_console = 0;
+/* The outputs of the log (`log_feed.c`): a line is given to each, under `sg_log_lock`. */
+#if SG_LOG_FEEDS
+static void sg_log_feed_line(const uint8_t* line);
+#endif
 /* `IoError`'s sentence for an error of the system, from the table of `check.rs` (the glue). */
 static void sg_log_cause(sg_string* out, int code);
 static void sg_log_flush(void);
@@ -530,6 +541,9 @@ static void sg_log_put_in(sg_log_block* b, int64_t at) {
     h.used = (int32_t)size;
     h.time = sg_clock(CLOCK_REALTIME);
     h.stamp = sg_monotonic();
+#if SG_LOG_FEEDS
+    if (sg_task_now && sg_task_now->quiet) h.shape |= SG_LOG_QUIET;
+#endif
     memcpy(b->bytes + at, &h, sizeof h);
     sg_log_commit(b->bytes + at, size, h.size);
 }
@@ -898,9 +912,9 @@ static void sg_log_time(sg_string* out, int64_t ns) {
 static const char* const sg_log_names[] = { "TRACE", "DEBUG", "INFO ", "WARN ", "ERROR" };
 static const char* const sg_log_json_names[] = { "trace", "debug", "info", "warn", "error", "off" };
 static const char* const sg_log_colours[] = { "\x1b[90m", "\x1b[34m", "\x1b[32m", "\x1b[33m", "\x1b[1;31m" };
-/* A line, as text (choice 3995) or as one line of JSON (3974, 3994), at the end of `out`; with
+/* A line, as text (choice 3995) or with `json` as one line of JSON (3974, 3994), at the end of `out`; with
    `colour`, its level coloured. `scratch` is a text the writer keeps for the values. */
-static void sg_log_format(sg_string* out, const uint8_t* line, bool colour, sg_string* scratch) {
+static void sg_log_format(sg_string* out, const uint8_t* line, bool json, bool colour, sg_string* scratch) {
     sg_log_head h;
     memcpy(&h, line, sizeof h);
     const uint8_t* items = line + sizeof h;
@@ -909,7 +923,7 @@ static void sg_log_format(sg_string* out, const uint8_t* line, bool colour, sg_s
     sg_log_reader r = { items };
     sg_log_value v;
     int level = h.level < 5 ? h.level : 4;
-    if (h.shape & SG_LOG_JSON) {
+    if (json) {
         sg_put(out, "{\"time\":\"", 9);
         sg_log_time(out, h.time);
         sg_put(out, "\",\"level\":\"", 11);
@@ -989,26 +1003,39 @@ static void sg_log_format(sg_string* out, const uint8_t* line, bool colour, sg_s
     if (value.cap > 0) free(value.ptr);
 }
 
-static void sg_log_own_line(sg_string* out, sg_log_block* b, bool colour) {
+/* A line of the runtime made in `b`: its size and its time are put in. */
+static void sg_log_own_made(sg_log_block* b) {
     sg_log_head h;
     memcpy(&h, b->bytes, sizeof h);
-    h.size = (uint32_t)b->len;
     h.used = (int32_t)b->len;
+    h.size = (uint32_t)((b->len + 7) & ~(int64_t)7);
+    (void)sg_log_room(b, h.size - b->len);
     h.time = sg_clock(CLOCK_REALTIME);
     memcpy(b->bytes, &h, sizeof h);
+}
+static void sg_log_own_line(sg_string* out, sg_log_block* b, bool colour) {
+    sg_log_own_made(b);
+    sg_log_head h;
+    memcpy(&h, b->bytes, sizeof h);
     sg_string scratch = { NULL, 0, 0 };
-    sg_log_format(out, b->bytes, colour, &scratch);
+    sg_log_format(out, b->bytes, (h.shape & SG_LOG_JSON) != 0, colour, &scratch);
     if (scratch.cap > 0) free(scratch.ptr);
-    b->depth = 0;
-    b->len = 0;
+}
+/* The line that says `count` lines were left out, made in `b`. */
+static void sg_log_left_make(sg_log_block* b, int64_t count, int shape) {
+    bool one = count == 1;
+    sg_log_begin_in(b, 3, sg_log_own_category(), shape, one ? &sg_log_left_one : &sg_log_left_many);
+    sg_log_whole_in(b, SG_LOG_SIGNED, (uint64_t)count, one ? &sg_log_left_one_place : &sg_log_left_many_place, NULL, 8);
+    sg_log_piece_in(b, one ? SG_STR(" line was left out", 18) : SG_STR(" lines were left out", 20));
 }
 static void sg_log_left_out(sg_string* out, int64_t count, bool colour) {
     sg_log_block b = { NULL, 0, 0, { 0 }, 0, 0, NULL };
-    bool one = count == 1;
-    sg_log_begin_in(&b, 3, sg_log_own_category(), sg_log_shape_last & SG_LOG_JSON, one ? &sg_log_left_one : &sg_log_left_many);
-    sg_log_whole_in(&b, SG_LOG_SIGNED, (uint64_t)count, one ? &sg_log_left_one_place : &sg_log_left_many_place, NULL, 8);
-    sg_log_piece_in(&b, one ? SG_STR(" line was left out", 18) : SG_STR(" lines were left out", 20));
-    sg_log_own_line(out, &b, colour);
+    sg_log_left_make(&b, count, sg_log_shape_last & SG_LOG_JSON);
+    if (sg_log_console <= 3) sg_log_own_line(out, &b, colour);
+    else sg_log_own_made(&b);
+#if SG_LOG_FEEDS
+    sg_log_feed_line(b.bytes);
+#endif
     if (b.bytes) {
         SG_KEPT(-1);
         free(b.bytes);
@@ -1106,7 +1133,10 @@ static bool sg_log_round(bool colour, sg_string* scratch) {
         sg_log_head h;
         memcpy(&h, line, sizeof h);
         sg_log_shape_last = h.shape;
-        sg_log_format(&sg_log_batch, line, colour && (h.shape & SG_LOG_COLOUR) != 0, scratch);
+        if (h.level >= sg_log_console || (h.shape & SG_LOG_ALWAYS)) sg_log_format(&sg_log_batch, line, (h.shape & SG_LOG_JSON) != 0, colour && (h.shape & SG_LOG_COLOUR) != 0, scratch);
+#if SG_LOG_FEEDS
+        if (!(h.shape & SG_LOG_QUIET)) sg_log_feed_line(line);
+#endif
         __atomic_store_n(&first->tail, first->tail + h.size, __ATOMIC_RELEASE);
         any = true;
         if (sg_log_batch.len >= SG_LOG_BATCH) sg_log_put_out();
@@ -1144,6 +1174,21 @@ static void sg_log_flush(void) {
     sg_log_flush_held();
     sg_log_inside = inside;
     sg_mtx_unlock(&sg_log_lock);
+}
+/* `Log.setConsoleLevel`: the lines made before the call are written by the level before it. */
+static void sg_log_set_console(int32_t level) {
+    sg_mtx_lock(&sg_log_lock);
+    bool inside = sg_log_inside;
+    sg_log_inside = true;
+    sg_log_flush_held();
+    sg_log_console = level;
+    sg_log_inside = inside;
+    sg_mtx_unlock(&sg_log_lock);
+}
+/* `System.logAlways()`: the line this thread is making goes to the console whatever its level. */
+static void sg_log_always(void) {
+    sg_log_block* b = &sg_log_made;
+    if (b->depth > 0 && b->depth <= SG_LOG_DEPTH) b->bytes[b->marks[b->depth - 1] + offsetof(sg_log_head, shape)] |= SG_LOG_ALWAYS;
 }
 /* Before the program writes to the output or the standard error: the lines made before it are
    written out first, where the log goes to the standard error (choice 3986). Each ring is read, its

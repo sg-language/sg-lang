@@ -356,6 +356,9 @@ static void sg_task_start(sg_task* task, void (*run)(sg_task*), const char* name
     task->kind = SG_THREAD;
     task->cut = 0;
     task->holds_in = false;
+#if SG_LOG_FEEDS
+    task->quiet = sg_task_now && sg_task_now->quiet;
+#endif
 #if SG_UNWIND
     task->bounded = sg_task_bounded(grouped);
     task->panicked = false;
@@ -1148,6 +1151,9 @@ static void sg_job_start(sg_task* job, bool (*poll)(sg_task*), const char* name,
     job->kind = SG_ASYNC;
     job->cut = 0;
     job->holds_in = false;
+#if SG_LOG_FEEDS
+    job->quiet = sg_task_now && sg_task_now->quiet;
+#endif
 #if SG_UNWIND
     job->bounded = sg_task_bounded(grouped);
     job->panicked = false;
@@ -1850,6 +1856,12 @@ static void sg_tgroup_add(sg_tgroup* g, sg_task* t) {
     (void)sg_ended_settle(t, none);
     if (t->kind == SG_THREAD) sg_thread_join(t->thread);
     sg_task_free(t);
+}
+/* `System.taskLeave(task)`: a task kept outside every function that nobody will wait for, as the
+   `LogFeed` that kept it ended in a panic: it is freed when it ends, as a group frees its tasks. */
+__attribute__((unused)) static void sg_task_leave(sg_task* t) {
+    static sg_tgroup left = { .m = SG_MTX_INIT, .c = SG_CND_INIT };
+    sg_tgroup_add(&left, t);
 }
 /* `group.count()`. */
 static int64_t sg_tgroup_count(sg_tgroup* g) {

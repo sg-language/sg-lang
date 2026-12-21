@@ -1,0 +1,38 @@
+// An output of the log that sends its lines to a collector over TCP, one object of JSON on each line
+// (choice 3983). It connects when it has lines to send, and again after the connection broke.
+public struct NetOutput : ILogOutput {
+    string address
+    TcpStream? connection = null
+    // The text of a batch, kept so that it is not taken anew for each.
+    string text = ""
+
+    public NetOutput to(string address) {
+        return NetOutput { address = address }
+    }
+
+    public async Result<void, LogOutputError> writeAsync(ref this, read LogBatch batch, read CancellationToken token) {
+        this.text.clear()
+        for record in read batch {
+            record.writeJson(ref this.text)
+            this.text.write('\n')
+        }
+        match await this.sendAsync(token) {
+            Ok => return Ok()
+            Error(error) => {
+                this.connection = null
+                return Error(LogOutputError.Io(error))
+            }
+        }
+    }
+
+    async Result<void, IoError> sendAsync(ref this, read CancellationToken token) {
+        if this.connection is null {
+            this.connection = try await TcpStream.connectAsync(this.address, token)
+        }
+        var connection = ref this.connection
+        if connection is not null {
+            try await connection.writeBytesAsync(this.text.asBytes(), token)
+        }
+        return Ok()
+    }
+}
