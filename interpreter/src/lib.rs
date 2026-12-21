@@ -43,6 +43,7 @@ pub mod input;
 pub mod lent;
 pub mod lexer;
 pub mod link;
+pub mod log_feed;
 pub mod log_line;
 pub mod net;
 pub mod parser;
