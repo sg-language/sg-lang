@@ -2819,4 +2819,12 @@ impl Expr {
             _ => false,
         }
     }
+
+    /// Whether a `??` on a `Result` whose success is lent gives a copy of the value lent, as
+    /// the checker decided where that value is copied (`pick(box) ?? 0`, choice 4000): the
+    /// back end reads the value behind the borrow.
+    pub fn copies_success(&self) -> bool {
+        let ExprKind::Coalesce { left, on_result: true, .. } = &self.kind else { return false };
+        matches!(&left.ty, Ty::Result(ok, _) if matches!(**ok, Ty::Read(_))) && !self.ty.is_borrow()
+    }
 }

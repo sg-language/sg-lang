@@ -341,7 +341,7 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `#[must_use]` on `Result` | always | built | A `Result` nobody looks at is an error |
 | `#[must_use]` on a function | nothing to write | built | The value of every call is an error when nobody uses it (`xs.removeLast()`, `try cmd.status()`, a function of your own alone); `_ = f()` drops it, as Rust's `let _ =` |
 | `let _ = f();` | `_ = f()` | built | |
-| `r.unwrap_or(d)` | `r ?? d` | built | |
+| `r.unwrap_or(d)` | `r ?? d` | built | On a `Result<&i32, E>`, `r.copied().unwrap_or(0)` is `r ?? 0`: `??` on a `Result<read T, E>` gives a copy where `T` is copied (4000) |
 | `.unwrap()` | `?? panic("...")` | built | The reason is written |
 
 ## Ownership and borrowing

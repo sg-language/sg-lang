@@ -7486,6 +7486,8 @@ impl<'a, 'e> Interp<'a, 'e> {
             }
             ExprKind::Coalesce { on_result: false, .. } => self.coalesce_value(expr, frame),
             ExprKind::Coalesce { left, right, on_result: true } => match self.expr(left, frame)? {
+                // A success lent, of a type that is copied: a copy of the value (choice 4000).
+                Value::Enum(_, 0, fields) if expr.copies_success() => Ok(fresh(&owned(fields[0].borrow().clone()))),
                 Value::Enum(_, 0, fields) => Ok(fields[0].borrow().clone()),
                 _ => self.part(right, frame),
             },

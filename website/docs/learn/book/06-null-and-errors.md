@@ -212,8 +212,10 @@ It prints:
 big half: 4
 ```
 
-`match` and `is` see the two variants, `Ok` and `Error`, and `??` gives a fallback in place of the error. A
-`Result` can never be dropped without a word, since the error would be lost:
+`match` and `is` see the two variants, `Ok` and `Error`, and `??` gives a fallback in place of the error. Where
+the value is lent, a `Result<read int, string>`, `??` gives a copy of a value that is copied, so the fallback is a
+plain number too: `first(scores) ?? 0`. A `Result` can never be dropped without a word, since the error would be
+lost:
 
 ```sg error
 Result<void, string> save() {

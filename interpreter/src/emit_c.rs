@@ -16563,7 +16563,9 @@ impl<'a> Emitter<'a> {
                 let exit = self.return_lines(returned.as_deref(), &pending, right.span);
                 self.set_gone(&before);
                 (self.pre, self.post) = (pre, post);
-                self.open(&left.ty, &temp, value, exit?, left.span)
+                let opened = self.open(&left.ty, &temp, value, exit?, left.span)?;
+                // A success lent, of a type that is copied, gives a copy of the value (choice 4000).
+                Ok(if expr.copies_success() { format!("(*{opened})") } else { opened })
             }
             // `cached ?? await fallback()`, `found ?? try load()` (choice 2261): a right side
             // that can wait or leave the function runs in an `if` of its own before the
@@ -16579,6 +16581,7 @@ impl<'a> Emitter<'a> {
                 let value = self.first(left, head)?;
                 let (ctype, temp) = (self.ctype(&left.ty, left.span)?, self.temp());
                 let (holds, held) = self.held_in(&left.ty, &temp).expect("tested above");
+                let held = if expr.copies_success() { format!("(*{held})") } else { held };
                 let (result_ctype, result) = (self.ctype(&expr.ty, expr.span)?, self.temp());
                 self.pre.push(format!("{ctype} {temp} = {value};"));
                 self.pre.push(format!("{result_ctype} {result};"));
@@ -16628,6 +16631,7 @@ impl<'a> Emitter<'a> {
                         let post: String = self.post.drain(before.1..).rev().map(|line| format!(" {line}")).collect();
                         let (ctype, temp) = (self.ctype(&left.ty, left.span)?, self.temp());
                         let (holds, held) = self.held_in(&left.ty, &temp).expect("tested above");
+                        let held = if expr.copies_success() { format!("(*{held})") } else { held };
                         let (result_ctype, result) = (self.ctype(&expr.ty, expr.span)?, self.temp());
                         let dropped = match error.filter(|error| self.droppable(error)) {
                             Some(error) => format!("{} ", self.drop_of(error, &format!("{temp}.u.v1.m_cause"))),
@@ -16643,6 +16647,7 @@ impl<'a> Emitter<'a> {
                 };
                 let (ctype, temp) = (self.ctype(&left.ty, left.span)?, self.temp());
                 let (holds, held) = self.held_in(&left.ty, &temp).expect("tested above");
+                let held = if expr.copies_success() { format!("(*{held})") } else { held };
                 // A right side that never gives a value (`panic`) still has to have the type in C.
                 let fallback = if right.ty == Ty::Never { format!("({fallback}, {held})") } else { fallback };
                 let fallback = match error.filter(|error| self.droppable(error)) {
