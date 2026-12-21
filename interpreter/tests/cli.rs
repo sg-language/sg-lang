@@ -2395,6 +2395,54 @@ fn a_log_file_that_fails() {
     }
 }
 
+const LOG_WAITS: &str = "Result<void, IoError> main(List<string> args) {\n    for at in 0..1000 {\n        Log.info($\"line {at}\")\n    }\n    try File.writeText(args[0], \"ready\")\n    var line = \"\"\n    _ = try Stdin.readLine(ref line)\n    return Ok()\n}\n";
+
+/// A signal that ends the program, SIGTERM, SIGINT or SIGHUP with no listener, has the lines of
+/// `Log` made before it written first (choice 4008), and the program still ends by that signal.
+/// The same interpreted and compiled.
+#[cfg(unix)]
+#[test]
+fn a_signal_writes_the_log_first() {
+    use std::os::unix::process::ExitStatusExt;
+    let dir = work("a_signal_writes_the_log_first");
+    let (ready, err_path) = (dir.join("ready"), dir.join("err.txt"));
+    let expected: Vec<String> = (0..1000).map(|at| format!("INFO  line {at}")).collect();
+    for (command, way) in both_ways(&dir, &[("logwaits", LOG_WAITS)]) {
+        for (signal, number) in [("TERM", 15), ("INT", 2), ("HUP", 1)] {
+            let _ = std::fs::remove_file(&ready);
+            let err = std::fs::File::create(&err_path).unwrap();
+            let mut child = Command::new(command.get_program())
+                .args(command.get_args())
+                .arg(&ready)
+                .current_dir(&dir)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(err)
+                .spawn()
+                .unwrap();
+            let start = std::time::Instant::now();
+            while !std::fs::read_to_string(&ready).is_ok_and(|text| text == "ready") {
+                assert!(start.elapsed() < PROGRAM_LIMIT, "{way}: it did not log its lines");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            assert!(Command::new("kill").args([&format!("-{signal}"), &child.id().to_string()]).status().unwrap().success());
+            let start = std::time::Instant::now();
+            let status = loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    break status;
+                }
+                if start.elapsed() > PROGRAM_LIMIT {
+                    let _ = child.kill();
+                    panic!("{way}: {signal} did not end it");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
+            assert_eq!(status.signal(), Some(number), "{way}: {signal}");
+            assert_eq!(log_lines(&std::fs::read_to_string(&err_path).unwrap()), expected, "{way}: {signal}");
+        }
+    }
+}
+
 /// `sg build` compiles with the C compiler `CC` names, on every system (1533): one that is not
 /// there is told by its name, and an empty `CC` is no compiler named.
 #[test]

@@ -244,10 +244,12 @@ built of the framework, routing and the middleware leaves `std` for packages, ke
    3987](../../decisions/2026-12-21.md#the-order-of-the-console-and-the-end-of-an-output)): a template lent to a
    function, `Template<R>`, first, and built ([3988 to 3993](../../decisions/2026-12-21.md#a-template-lent)); a line
    given only as a `$"..."` whose values are fields; a `Logger` of a
-   category and its fields; a ring of each thread that the caller writes without a lock, and the console fed by
-   the rings in the order of what the program writes; and `ILogOutput`, an output given the lines in batches on a
-   task of its own, ended by the `LogFeed` that `Log.sendTo` gives, at a `try` too; in three pull requests, proven
-   by an output into a table of SQLite and one over TCP.
+   category and its fields (built, [3994 to 3997](../../decisions/2026-12-21.md#lines-with-fields-loggers-and-json));
+   a ring of each thread that the caller writes without a lock, and the console fed by the rings in the order of
+   what the program writes (built, [4001 to
+   4010](../../decisions/2026-12-21.md#the-rings-of-the-log-and-the-console-fed-by-them)); and `ILogOutput`, an
+   output given the lines in batches on a task of its own, ended by the `LogFeed` that `Log.sendTo` gives, at a
+   `try` too; in four pull requests, proven by an output into a table of SQLite and one over TCP.
 
 Then each module of the library is measured ([choice
 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), the server's memory of a connection,

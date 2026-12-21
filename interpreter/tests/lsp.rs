@@ -2622,9 +2622,9 @@ fn checks_the_sources_of_the_language_own_module_as_the_module() {
         let found = client.diagnostics(&uri_of(name));
         assert!(found.is_empty(), "{name}: {found:?}");
     }
-    let (log, time) = (text_of("log.sg"), text_of("time.sg"));
-    let declared = time.find("long floorDivide(").unwrap() + "long ".len();
-    let found = client.goes("textDocument/definition", &uri_of("log.sg"), &log, "floorDivide", 0).expect("the function in time.sg");
+    let (uuid, time) = (text_of("uuid.sg"), text_of("time.sg"));
+    let declared = time.find("public long unixMilliseconds(").unwrap() + "public long ".len();
+    let found = client.goes("textDocument/definition", &uri_of("uuid.sg"), &uuid, "unixMilliseconds", 0).expect("the method in time.sg");
     assert_eq!((found.0, found.1), (uri_of("time.sg"), time[..declared].matches('\n').count() as u64));
     let signals = text_of("os/signals.sg");
     let broken = format!("{signals}\nvoid broken() {{\n    int count = \"many\"\n}}\n");

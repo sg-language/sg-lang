@@ -1,0 +1,11 @@
+1
+2
+<time> INFO  one
+two
+<time> WARN  three
+four
+<time> INFO  task 1 logs
+<time> INFO  task 2 logs
+after the tasks
+<time> INFO  last, written as the program ends
+exit code 3

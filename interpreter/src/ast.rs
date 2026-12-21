@@ -1472,11 +1472,38 @@ pub enum SystemCall {
     LogToFile,
     /// `System.logToStandardError()`: the lines of `Log` go to the standard error again.
     LogToStandardError,
-    /// `System.logWrite(line, at, end, colour, standardError)`: a whole line of `Log` where the
-    /// lines go, or to the standard error with `standardError`; there the level, `line[at..end]`,
-    /// is coloured when `colour` is not empty. An error, naming the file, when the file did not
-    /// take the line, which is then written nowhere (choice 3010).
-    LogWrite,
+    /// `System.logBegin(level, category, json, colour, template)`: a line of `Log` begun on the
+    /// thread, of the category of that number (-1 for none), as JSON or as text with its level
+    /// coloured on a terminal, from `template` (choice 3978). The calls after it give its pieces,
+    /// its values and the fields of its logger, and `logEnd` puts it where the runtime writes it.
+    LogBegin,
+    /// `System.logPiece(text)`: a piece of the template between two values, as it is.
+    LogPiece,
+    /// `System.logSigned(value, place, bytes)`: a value of the template, a signed integer of that
+    /// many bytes, at its place.
+    LogSigned,
+    /// `System.logUnsigned(value, place, bytes)`: the same, unsigned.
+    LogUnsigned,
+    /// `System.logFraction(value, place, single)`: a fractional value, a `float` with `single`.
+    LogFraction,
+    /// `System.logTruth(value, place)`: a `bool`.
+    LogTruth,
+    /// `System.logText(text, place)`: a text, its width applied where it is written.
+    LogText,
+    /// `System.logShown(shown, plain, place)`: a value of another type, as its place writes it
+    /// (`shown`) and as it writes itself (`plain`), its field's value.
+    LogShown,
+    /// `System.logFieldText(name, value)`: a field of the logger, a text.
+    LogFieldText,
+    /// `System.logFieldWhole(name, value)`: a field of the logger, a whole number.
+    LogFieldWhole,
+    /// `System.logFieldFraction(name, value)`: a field of the logger, a fraction.
+    LogFieldFraction,
+    /// `System.logFieldTruth(name, value)`: a field of the logger, a `bool`.
+    LogFieldTruth,
+    /// `System.logEnd()`: the line made is timed and goes where the runtime writes it out, in the
+    /// order of the lines of all threads (choices 3978, 3979).
+    LogEnd,
     /// `System.logCategory(name)`: the number of the category `name` of `Log.of`, given it the
     /// first time it is asked for, with the level the longest name given to `logSetLevelOf` that
     /// matches it decides (choice 3996).
@@ -1791,10 +1818,33 @@ impl SystemCall {
         }
     }
 
+    /// One of the calls a line of `Log` is made with (`System.logBegin` to `System.logEnd`).
+    pub fn makes_a_line(self) -> bool {
+        matches!(
+            self,
+            SystemCall::LogBegin
+                | SystemCall::LogPiece
+                | SystemCall::LogSigned
+                | SystemCall::LogUnsigned
+                | SystemCall::LogFraction
+                | SystemCall::LogTruth
+                | SystemCall::LogText
+                | SystemCall::LogShown
+                | SystemCall::LogFieldText
+                | SystemCall::LogFieldWhole
+                | SystemCall::LogFieldFraction
+                | SystemCall::LogFieldTruth
+                | SystemCall::LogEnd
+        )
+    }
+
     /// How many of the arguments are paths.
     pub fn paths(self) -> usize {
+        if self.makes_a_line() {
+            return 0;
+        }
         match self {
-            SystemCall::Current | SystemCall::TempFolder | SystemCall::Unmap | SystemCall::LogToStandardError | SystemCall::LogWrite | SystemCall::LogCategory | SystemCall::LogLevelOf | SystemCall::LogSetLevelOf | SystemCall::VariableNames => 0,
+            SystemCall::Current | SystemCall::TempFolder | SystemCall::Unmap | SystemCall::LogToStandardError | SystemCall::LogCategory | SystemCall::LogLevelOf | SystemCall::LogSetLevelOf | SystemCall::VariableNames => 0,
             SystemCall::Move | SystemCall::Replace | SystemCall::Copy | SystemCall::CreateLink | SystemCall::CreateHardLink => 2,
             _ => 1,
         }

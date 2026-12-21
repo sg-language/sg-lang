@@ -49,6 +49,24 @@
 #endif
 #endif
 
+/* A program that logs (`std.log`) writes its lines through rings that a thread of the runtime
+   empties (`log.c`, choices 3978 and 3979): the output and the standard error write out the lines
+   made before them first (3986), a panic and a fault have them written before they speak, and a
+   thread that ends gives its ring back. */
+#ifndef SG_LOG
+#define SG_LOG 0
+#endif
+#if SG_LOG
+static void sg_log_before(void);
+static void sg_log_panic(void);
+static void sg_log_panic_ends(void);
+static void sg_log_thread_end(void);
+static void sg_log_wait_out(void);
+#define SG_LOG_BEFORE() sg_log_before()
+#else
+#define SG_LOG_BEFORE() ((void)0)
+#endif
+
 #if !SG_FREESTANDING
 /* The address below which no more than an eighth of this thread's stack is left (choice 1832), set
    with the guard of the stack; 0 on a thread that did not set it, which is never short. */
@@ -317,6 +335,9 @@ static wchar_t* sg_split_command_line(const wchar_t* line, wchar_t*** words, int
    the handler to run on. */
 static LONG CALLBACK sg_on_overflow(EXCEPTION_POINTERS* e) {
     if (e->ExceptionRecord->ExceptionCode != EXCEPTION_STACK_OVERFLOW) return EXCEPTION_CONTINUE_SEARCH;
+#if SG_LOG
+    sg_log_wait_out();
+#endif
     static const char said[] = "panic: stack overflow: calls are nested deeper than the stack of this thread holds\n"
         "  a recursion that does not end, or one as deep as data nested a million levels; a loop, or a stack of the program's own on the heap, takes no room here\n";
     DWORD written;
@@ -420,6 +441,9 @@ static void sg_on_fault(int sig, siginfo_t* info, void* context) {
     (void)context;
     uintptr_t at = (uintptr_t)info->si_addr, low = sg_stack_low;
     /* The guard below the stack, and a frame that a probe found past it. */
+#if SG_LOG
+    sg_log_wait_out();
+#endif
     if (low != 0 && at < low + ((uintptr_t)64 << 10) && at + ((uintptr_t)1 << 20) >= low) {
         static const char said[] = "panic: stack overflow: calls are nested deeper than the stack of this thread holds\n"
             "  a recursion that does not end, or one as deep as data nested a million levels; a loop, or a stack of the program's own on the heap, takes no room here\n";
@@ -675,6 +699,7 @@ static void sg_out_at_exit(void) {
 /* Taken before a call writes; the first time the block is given at the end, and whether the
    output is a terminal is asked. */
 static inline void sg_out_begin(void) {
+    SG_LOG_BEFORE();
     sg_out_lock();
     if (__builtin_expect(!sg_out_hooked, 0)) {
         sg_out_errors kept = sg_out_keep();
@@ -762,6 +787,7 @@ static int sg_out_bytes(const void* bytes, int64_t count) {
     return sg_out_done();
 }
 static int sg_out_flushed(void) {
+    SG_LOG_BEFORE();
     if (__atomic_load_n(&sg_out_ended, __ATOMIC_ACQUIRE)) {
         (void)fflush(stdout);
         return 0;
@@ -773,6 +799,7 @@ static int sg_out_flushed(void) {
     return code ? code : pushed;
 }
 static void sg_out_flush(void) {
+    SG_LOG_BEFORE();
     if (__atomic_load_n(&sg_out_ended, __ATOMIC_ACQUIRE)) {
         (void)fflush(stdout);
         return;
@@ -890,6 +917,12 @@ static bool sg_blocks_left(const char* ended, int64_t before) {
     fputs("  note: safe SG gives back every block it takes, so this is a mistake in sg\n", stderr);
     return true;
 }
+#if SG_LOG
+static bool sg_log_blocks_left(const char* ended, int64_t before);
+#define SG_BLOCKS_LEFT(ended, before) sg_log_blocks_left(ended, before)
+#else
+#define SG_BLOCKS_LEFT(ended, before) sg_blocks_left(ended, before)
+#endif
 #else
 #define SG_KEPT(n) ((void)0)
 #endif
@@ -1169,7 +1202,11 @@ static unsigned __stdcall sg_thread_guarded(void* given) {
     sg_thread_begin begin = *(sg_thread_begin*)given;
     (free)(given);
     sg_guard_thread();
-    return begin.body(begin.arg);
+    unsigned out = begin.body(begin.arg);
+#if SG_LOG
+    sg_log_thread_end();
+#endif
+    return out;
 }
 static int sg_thread_start(sg_thread* thread, sg_thread_body body, void* arg, bool detached) {
     sg_thread_begin* begin = (malloc)(sizeof(sg_thread_begin));
@@ -1281,6 +1318,9 @@ static void* sg_thread_guarded(void* given) {
     sg_guard_thread();
 #endif
     void* out = begin.body(begin.arg);
+#if SG_LOG
+    sg_log_thread_end();
+#endif
 #if !SG_FREESTANDING
     sg_unguard_thread();
 #endif
@@ -1411,6 +1451,9 @@ static inline bool sg_isolates(void) {
 #define SG_HELD(n) ((void)0)
 #endif
 static void sg_panic_start(void) {
+#if SG_LOG
+    sg_log_panic();
+#endif
 #if SG_UNWIND
     /* The output is given on and held while the message is written, then let go. */
     if (sg_isolates()) {
@@ -1427,6 +1470,9 @@ static void sg_panic_start(void) {
         fflush(stdout);
         return;
     }
+#endif
+#if SG_LOG
+    sg_log_panic_ends();
 #endif
     sg_out_end();
 #if defined(_WIN32)
@@ -3680,6 +3726,9 @@ static bool sg_scratch_kept = false;
    as a task's is (`sg_task_main`); on the first thread it was kept until the process ended. */
 #if !SG_FREESTANDING
 static void sg_main_thread_end(void) {
+#if SG_LOG
+    sg_log_thread_end();
+#endif
 #if SG_THREADS
     if (sg_scratch.cap > 0) free(sg_scratch.ptr);
     sg_scratch = (sg_string){ (uint8_t*)"", 0, 0 };

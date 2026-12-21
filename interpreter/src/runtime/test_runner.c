@@ -45,7 +45,7 @@ static int sg_run_test(const sg_test* test) {
     if (sg_test_error == 0 && sg_leaks("the test")) return 1;
 #endif
 #if SG_COUNT
-    if (sg_test_error == 0 && sg_blocks_left("the test", before)) return 1;
+    if (sg_test_error == 0 && SG_BLOCKS_LEFT("the test", before)) return 1;
 #endif
 #if SG_UNWIND
     /* A task of a group panicked: told where it did, and the test fails (choice 2627). */

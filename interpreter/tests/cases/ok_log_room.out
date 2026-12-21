@@ -1,0 +1,16 @@
+<time> INFO  big aéééééé... 16439 bytes, ["…(20001 bytes, cut)"]
+<time> INFO  two aéééééé... 32844 bytes, ["…(20001 bytes, cut) a", "…(20001 bytes, cut)"]
+<time> WARN  std.log: 1 line was left out
+<time> INFO  after it
+{"time":"<time>","level":"info... 32918 bytes, ["…(20001 bytes, cut)\",\"template\":\"big {big}\",\"fields\":{\"big\":\"a", "…(20001 bytes, cut)\"}}"]
+{"time":"<time>","level":"warn","category":"std.log","message":"1 line was left out","template":"{left} line was left out","fields":{"left":1}}
+<time> WARN  std.log: 1 line was left out
+<time> WARN  std.log: 1 line was left out
+<time> INFO  inside nested 2
+<time> INFO  inside nested 3
+<time> INFO  inside nested 4
+<time> INFO  inside nested 5
+<time> INFO  inside nested 6
+<time> INFO  inside nested 7
+<time> INFO  inside nested 8
+<time> INFO  outer nested 9

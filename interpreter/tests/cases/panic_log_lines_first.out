@@ -1,0 +1,8 @@
+1
+<time> INFO  made before the panic
+<time> INFO  task 1 logs
+panic: index 3 is out of range: the length is 0
+  --> panic_log_lines_first.sg:11:11
+ 11 |     print(list[3])
+    |           ^^^^^^^
+  hint: `.get(i)` reads with `null` instead; before a write, compare the index with `.length()`

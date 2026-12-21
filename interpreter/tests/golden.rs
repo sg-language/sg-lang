@@ -3447,7 +3447,7 @@ fn block_count_sees_a_leak() {
     std::fs::create_dir_all(&work).unwrap();
     let program = "void main() {\n    var words = List<string>()\n    words.add(\"one\".repeat(3))\n    print(words.length())\n}\n";
     let tests = "test \"a test\" {\n    var words = List<string>()\n    words.add(\"one\".repeat(3))\n    assert(words.length() == 1)\n}\n";
-    let check = "#if SG_COUNT\n    if (sg_blocks_left(\"the program\", 0)) return 1;";
+    let check = "#if SG_COUNT\n    if (SG_BLOCKS_LEFT(\"the program\", 0)) return 1;";
     let cases = [
         ("taken", program, false, check, format!("    (void)malloc(24);\n{check}"), "leak: the program ended with 1 block of memory never given back"),
         ("given", program, false, check, format!("    free((malloc)(24));\n{check}"), "leak: the program gave back 1 block of memory more than it took"),

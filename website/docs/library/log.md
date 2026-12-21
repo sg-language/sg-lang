@@ -7,8 +7,8 @@ sidebar_position: 14
 # Log
 
 `Log` writes lines of a log to the standard error, or to the end of a file, each with the time in UTC and its
-level. A line is a `$"..."`, whose values are its fields. It is written in SG in the module `std`. There is
-nothing to set up: the first line written makes it ready.
+level. A line is a `$"..."`, whose values are its fields. It is in the module `std`. There is nothing to set
+up: the first line written makes it ready.
 
 ```sg
 void main() {
@@ -43,9 +43,9 @@ The time is RFC 3339 with milliseconds, and the level is padded to five letters 
 | `bool Log.isOn(LogLevel level)` | Whether a line of `level` would be written |
 | `void Log.setFormat(LogFormat format)` | From now on, lines are written as text or as JSON |
 | `LogFormat Log.format()` | How lines are written |
-| `Result<void, IoError> Log.toFile(read string path)` | From now on, lines go to the end of the file; called again, it opens the file again |
+| `Result<void, IoError> Log.toFile(read string path)` | Writes out the lines made before it where they went; from now on, lines go to the end of the file; called again, it opens the file again |
 | `async Result<void, IoError> Log.toFileAsync(read string path, read CancellationToken token = CancellationToken.None)` | The same, from an async function |
-| `void Log.toStandardError()` | From now on, lines go to the standard error again |
+| `void Log.toStandardError()` | Writes out the lines made before it where they went; from now on, lines go to the standard error again |
 
 `LogLevel` is `Trace`, `Debug`, `Info`, `Warn`, `Error` or `Off`, in that order: `LogLevel.Warn >
 LogLevel.Info`. Any task may set the level, and every task's next line follows it. `LogFormat` is `Text`, the
@@ -239,11 +239,41 @@ It prints `written`, and on the standard error:
 2026-11-19T20:15:03.123Z WARN  ${jndi:ldap://example.com/a}
 ```
 
-Each line is made whole and written at once, in one write of the system however long it is, so the lines
-of tasks never mix, with each other or with `printError`, nor do the lines of programs that append to one
-file. A standard error whose reader is gone ends the program by `SIGPIPE` on Linux and macOS, as `print`
-does; on Windows the line is lost. A line goes out when it is written: nothing waits in a buffer to be lost when the program
-stops.
+## How a line goes out
+
+`Log.info` does not write the line itself. It puts the line, its template and its values as they are, into a
+ring of its thread and goes on, with no lock taken: it waits for nothing, in a `lock` block and in an async
+function as anywhere. A thread of the runtime puts the lines of all threads in the order they were made,
+formats them, and writes many at a time in one write of the system. A thread that finds its ring full, as
+when it logs faster than the lines can be written, writes them out itself and then goes on, so no line is
+lost.
+
+The lines never mix, with each other, with `printError`, or with the lines of programs that append to one
+file. What the program writes keeps its place among them: a `print`, a `printError` and a write to `Stdout` or
+`Stderr` first have the lines made before them written out, so the two streams come out in the order they
+were written, on a terminal, in a pipe or in one file. The lines made before the program ends are written
+out before it ends: at the end of `main`, at `exit`, before a panic says why, and at a signal that ends it
+(`SIGINT`, `SIGTERM`, `SIGHUP`, `SIGQUIT`, Ctrl-C on Windows) that the program does not listen for, for half
+a second at most. Only a kill that cannot be caught (`SIGKILL`) or a loss of power loses a line. A standard
+error whose reader is gone ends the program by `SIGPIPE` on Linux and macOS, as `print` does; on Windows the
+line is lost.
+
+## Long values
+
+A value's text is cut at 16 KiB, at the start of a character, and its end says how many bytes it had, so a
+line is never larger than about 60 KiB:
+
+```console
+2026-11-19T20:15:03.123Z INFO  body {"items":[{"id":1,...…(1048576 bytes, cut)
+```
+
+A line that has no room left at all, as one with thousands of fields, is left out, and so is one made
+while eight others are being made on its thread (a value that logs as it writes itself, inside a value that
+does). A line of the category `std.log` says so in its place:
+
+```console
+2026-11-19T20:15:03.123Z WARN  std.log: 1 line was left out
+```
 
 ## Lines of JSON
 
@@ -283,6 +313,7 @@ rights.
 Result<void, IoError> main() {
     try Log.toFile("server.log")
     Log.info($"listening on 8080")
+    Log.toStandardError()                    // the lines before it are in the file now
     print(try File.readText("server.log"))
     return Ok()
 }
@@ -294,9 +325,11 @@ It prints:
 2026-11-19T20:15:03.123Z INFO  listening on 8080
 ```
 
-Each line is one write, as on the standard error, and nothing waits in a buffer: the file needs no
-closing, a line is in it however the program stops, and the lines of programs that append to one file do
-not mix. Its lines are never coloured.
+Lines go into the file as they go to the standard error, many at a time in one write of whole lines: the
+file needs no closing, the lines made before the program ends are in it however it ends but by `SIGKILL`,
+and the lines of programs that append to one file do not mix. A program that reads the file it logs to
+reads it after `Log.toFile` or `Log.toStandardError`, which write out the lines made before them. Its lines
+are never coloured.
 
 Calling `Log.toFile` again opens the file again: that is how a log is rotated. A tool such as `logrotate`
 moves the file away; the lines still go into the file that was moved until the program, on a signal it
@@ -322,8 +355,8 @@ an old one that refuses them shows no colour.
 
 ## How fast
 
-On an Apple M3 Max a million lines into a file take 1.86 seconds, as Rust's `env_logger`, and a hundred
-million lines that are off take 0.05 seconds ([the tables](../benchmarks/library.md#log)).
+On an Apple M3 Max a hundred million lines that are off take 0.05 seconds ([the
+tables](../benchmarks/library.md#log)).
 
 ## Not here yet
 
