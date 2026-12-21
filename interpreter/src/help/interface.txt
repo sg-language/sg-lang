@@ -38,7 +38,8 @@ SYNOPSIS
 
      IClosable
             your Result<void, E> close(this) must be called before the value
-            ends
+            ends; with no close, one of its methods that takes this and gives
+            a Result
 
      IEncodable
             a format writes it field by field; your own public void
@@ -192,8 +193,10 @@ DESCRIPTION
      IDisposable and IClosable are about the end of a value. dispose is never
      called by the program; it runs once, where the last owner ends. close is
      called by the program, and a local or a parameter left unclosed is a
-     compile error, so the error that closing gives is never lost. Both are
-     for structs for now.
+     compile error, so the error that closing gives is never lost. A value
+     ended in more than one way, a transaction committed or rolled back, has
+     no close: each of its methods that takes this and gives a Result, an
+     async one too, closes it. Both are for structs for now.
 
      A method of the right name does not take the interface: the name after
      the colon does. A format in a struct that is not IFormattable is a method
@@ -527,6 +530,44 @@ EXAMPLES
      The program closes the report itself, and try hands on the error closing
      may give. Nothing calls dispose: it runs when lease ends, at the end of
      main.
+
+     A value ended in more than one way writes no close. Each method that
+     takes it and gives a Result ends it, and one left open is an error that
+     names them all:
+
+         struct Upload : IClosable {
+             List<string> parts
+
+             Result<nint, string> complete(this) {
+                 print($"{this.parts.length()} parts sent")
+                 return Ok(this.parts.length())
+             }
+
+             async Result<void, string> abortAsync(this, string why) {
+                 print($"given up: {why}")
+                 return Ok()
+             }
+         }
+
+         async Result<void, string> send(bool whole) {
+             var upload = Upload { parts = List<string> { "a", "b" } }
+             if whole {
+                 _ = try upload.complete()
+             } else {
+                 try await upload.abortAsync("the user went away")
+             }
+             return Ok()
+         }
+
+         void main() {
+             _ = send(true).wait()
+             _ = send(false).wait()
+         }
+
+         2 parts sent
+         given up: the user went away
+
+     A DbTransaction of std.sql is closed so, by commitAsync or rollbackAsync.
 
    An interface of your own
          interface IShape {

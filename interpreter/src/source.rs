@@ -323,7 +323,7 @@ const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue", "I
 /// writes, given when a program has both (`add_std`).
 const ADDRESS_TEXT: &str = "#SocketAddress";
 const COMMAND_LINE: &[&str] = &["CommandLine", "CommandLineArguments", "CommandLineError"];
-const SQL: &[&str] = &["Sql", "DbValue", "DbOther", "DbFailure", "DbReadFailure", "DbError", "IDriver", "IConnection", "DbConnection", "DbReader", "SqlText"];
+const SQL: &[&str] = &["Sql", "DbValue", "DbOther", "DbFailure", "DbReadFailure", "DbError", "IDriver", "IConnection", "DbConnection", "DbReader", "DbTransaction", "DbTransactionOptions", "DbIsolation", "SqlText"];
 
 /// The module inside `std` kept as `module`, `std.json`.
 pub fn std_module(module: &str) -> Option<&'static StdModule> {

@@ -1,0 +1,9 @@
+error: `upload` is not closed at this `return`, so the error its `abortAsync` or `complete` gives would be lost
+  --> error_closable_ended_two_ways_left.sg:17:5
+ 17 |     return Ok()
+    |     ^^^^^^^^^^^
+  it is made here:
+  --> error_closable_ended_two_ways_left.sg:15:9
+ 15 |     var upload = Upload { name = "photos" }
+    |         ^^^^^^
+  hint: end it by one of them: `try await upload.abortAsync(...)` or `try upload.complete()`

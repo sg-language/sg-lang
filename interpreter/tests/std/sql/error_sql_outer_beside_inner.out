@@ -1,0 +1,9 @@
+error: `tx` cannot be changed here: `inner` borrows from it and is used again later
+  --> sql/error_sql_outer_beside_inner.sg:6:19
+ 6 |     _ = try await tx.executeAsync($"insert into log values ({id})", token)
+   |                   ^^
+  `inner` borrowed it here:
+  --> sql/error_sql_outer_beside_inner.sg:4:17
+ 4 |     var inner = tx.begin()
+   |                 ^^
+  hint: finish with `inner` before this line: a borrow ends at its last use

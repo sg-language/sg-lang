@@ -1,4 +1,4 @@
 panic: the command of a reader is sent by its first nextAsync, and its columns are known from then on
-  --> sql/panic_sql_reader_before_next.sg:39:11
- 39 |     print(rows.columns())
+  --> sql/panic_sql_reader_before_next.sg:42:11
+ 42 |     print(rows.columns())
     |           ^^^^^^^^^^^^^^

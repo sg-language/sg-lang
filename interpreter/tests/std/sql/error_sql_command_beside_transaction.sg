@@ -1,0 +1,10 @@
+// A command run on a connection while a transaction lends it: it would run outside the transaction.
+async Result<void, DbError> pay(ref DbConnection db, long id, read CancellationToken token) {
+    var tx = db.begin()
+    _ = try await tx.executeAsync($"update orders set paid = true where id = {id}", token)
+    _ = try await db.executeAsync($"insert into log values ({id})", token)
+    try await tx.commitAsync(token)
+    return Ok()
+}
+
+void main() {}

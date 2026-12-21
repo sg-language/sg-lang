@@ -1,0 +1,23 @@
+// A value ended in more than one way, given another before it is ended.
+struct Upload : IClosable {
+    string name
+
+    Result<void, string> complete(this) {
+        return Ok()
+    }
+
+    Result<void, string> abort(this) {
+        return Ok()
+    }
+}
+
+Result<void, string> send() {
+    var upload = Upload { name = "photos" }
+    upload = Upload { name = "videos" }
+    try upload.complete()
+    return Ok()
+}
+
+void main() {
+    _ = send()
+}

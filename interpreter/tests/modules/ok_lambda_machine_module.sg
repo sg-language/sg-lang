@@ -1,0 +1,8 @@
+// A lambda that awaits, written in an async function of another module, reaches its variables
+// through a struct of its own, compiled too.
+use lambdas
+
+async void main() {
+    print(await lambdas.run(3))
+    print(lambdas.plain(4))
+}

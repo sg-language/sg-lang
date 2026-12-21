@@ -1,0 +1,9 @@
+error: `db` cannot be changed here: `tx` borrows from it and is used again later
+  --> sql/error_sql_command_beside_transaction.sg:5:19
+ 5 |     _ = try await db.executeAsync($"insert into log values ({id})", token)
+   |                   ^^
+  `tx` borrowed it here:
+  --> sql/error_sql_command_beside_transaction.sg:3:14
+ 3 |     var tx = db.begin()
+   |              ^^
+  hint: finish with `tx` before this line: a borrow ends at its last use

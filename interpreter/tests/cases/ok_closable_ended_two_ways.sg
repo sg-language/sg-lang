@@ -1,0 +1,57 @@
+// A value ended in more than one way: an upload is completed or given up, and each says how it went.
+// With no `close`, the methods that take the value and give a `Result` are what closes it.
+struct Upload : IClosable, IDisposable {
+    string name
+    List<string> parts
+    bool ended
+
+    Result<nint, string> complete(this) {
+        if this.parts.length() == 0 {
+            return Error("nothing to send")
+        }
+        this.ended = true
+        print($"{this.name}: {this.parts.length()} parts sent")
+        return Ok(this.parts.length())
+    }
+
+    async Result<void, string> abortAsync(this, string why) {
+        this.ended = true
+        print($"{this.name}: given up, {why}")
+        return Ok()
+    }
+
+    // An error ends it without either.
+    void dispose(ref this) {
+        if !this.ended {
+            print($"{this.name}: left by an error")
+        }
+    }
+}
+
+async Result<void, string> send(bool whole) {
+    var upload = Upload { name = "photos", parts = List<string> { "a", "b" }, ended = false }
+    if whole {
+        _ = try upload.complete()
+    } else {
+        try await upload.abortAsync("the user went away")
+    }
+    return Ok()
+}
+
+Result<void, string> failing() {
+    var upload = Upload { name = "empty", parts = List<string>(), ended = false }
+    if upload.parts.length() == 0 {
+        return Error("no parts")
+    }
+    _ = try upload.complete()
+    return Ok()
+}
+
+void main() {
+    _ = send(true).wait()
+    _ = send(false).wait()
+    match failing() {
+        Ok => {}
+        Error(e) => print(e)
+    }
+}

@@ -1,9 +1,9 @@
 // The contracts of a database, in two layers, as Go's `database/sql` over its `driver` (choice 3863):
-// a program uses the types of this module, `DbConnection`, `DbReader` and `SqlText`, and a driver
-// writes `IDriver` and `IConnection`, which a program reaches only through them. Every call that
-// reaches the database waits without holding a thread, and takes a token (choices 3862 and 3865). SG
-// has no globals, so there is no list where a driver registers itself: a program gives
-// `Sql.openAsync` the drivers it has.
+// a program uses the types of this module, `DbConnection`, `DbReader`, `DbTransaction` and
+// `SqlText`, and a driver writes `IDriver` and `IConnection`, which a program reaches only through
+// them. Every call that reaches the database waits without holding a thread, and takes a token
+// (choices 3862 and 3865). SG has no globals, so there is no list where a driver registers itself:
+// a program gives `Sql.openAsync` the drivers it has.
 
 // A value of a column, or of a parameter of a command. It is written as what it carries is: `null`,
 // `90000`, `2.5`, `12.50`, `true`, the text itself, `3 bytes` for bytes, a moment in RFC 3339, and
@@ -199,30 +199,104 @@ public interface IConnection : ISendable {
         return Ok(false)
     }
 
+    // Begins a transaction with `options`, a level of isolation the database has not given as a
+    // stronger one it has, as SQL lets it be; one it cannot give at all is an error. `std` calls it
+    // only when no transaction is open, with the first command of the transaction.
+    async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token)
+    // Ends the transaction and keeps what it did. One that fails may leave it open: `std` rolls it
+    // back before the next command.
+    async Result<void, DbError> commitAsync(ref this, read CancellationToken token) {
+        _ = try await this.executeAsync(SqlText.trusted("commit"), token)
+        return Ok()
+    }
+    // Ends the transaction and undoes what it did; with no transaction open, it does nothing. A
+    // driver whose database refuses `rollback` there writes its own.
+    async Result<void, DbError> rollbackAsync(ref this, read CancellationToken token) {
+        _ = try await this.executeAsync(SqlText.trusted("rollback"), token)
+        return Ok()
+    }
+    // A savepoint inside the transaction, and going back to it and letting it go: what an inner
+    // transaction is (choice 3868). `name` is one `std` makes, `sg_savepoint_2`.
+    async Result<void, DbError> savepointAsync(ref this, read string name, read CancellationToken token) {
+        _ = try await this.executeAsync(SqlText.trusted($"savepoint {name}".toString()), token)
+        return Ok()
+    }
+    async Result<void, DbError> rollbackToAsync(ref this, read string name, read CancellationToken token) {
+        _ = try await this.executeAsync(SqlText.trusted($"rollback to savepoint {name}".toString()), token)
+        return Ok()
+    }
+    async Result<void, DbError> releaseAsync(ref this, read string name, read CancellationToken token) {
+        _ = try await this.executeAsync(SqlText.trusted($"release savepoint {name}".toString()), token)
+        return Ok()
+    }
+
     // Ends the connection, and says whether it ended cleanly. One that ends without it lets go of
-    // what it holds as well.
+    // what it holds as well, and the database rolls back a transaction left open.
     async Result<void, DbError> closeAsync(this)
 }
 
-// A connection to a database, opened by `Sql.openAsync`. A reader lends it, so the compiler refuses
-// a command run on it while a reader still reads (choice 3864). It may be given to another task;
-// it ends when its owner ends, and `closeAsync` ends it and says how.
+// How a transaction is begun.
+public struct DbTransactionOptions : ICopyable {
+    // Its level of isolation, or `null` for the database's own. A database that has not the level
+    // gives a stronger one, as SQL lets it: every level of SQLite is `Serializable`.
+    public DbIsolation? isolation = null
+    // Whether it only reads: the database refuses a command that writes.
+    public bool readOnly = false
+}
+
+// The levels of isolation of SQL, from the weakest. It is open: a later version may add one, as SQL
+// Server's snapshot, so a `match` on it outside `std` ends with `_`. It is written as SQL writes it,
+// `repeatable read`.
+public open enum DbIsolation : ICopyable, IFormattable {
+    ReadUncommitted
+    ReadCommitted
+    RepeatableRead
+    Serializable
+
+    public void format(read this, ref Formatter f) {
+        match this {
+            ReadUncommitted => f.write("read uncommitted")
+            ReadCommitted => f.write("read committed")
+            RepeatableRead => f.write("repeatable read")
+            Serializable => f.write("serializable")
+        }
+    }
+}
+
+// A connection to a database, opened by `Sql.openAsync`. A reader and a transaction lend it, so the
+// compiler refuses a command run on it while one of them is still used (choice 3864). It may be given
+// to another task; it ends when its owner ends, and `closeAsync` ends it and says how.
 public struct DbConnection {
-    IConnection* connection
+    IConnection* inner
+    // The transaction the program holds: how it was begun, how many levels of it are open (none, 1
+    // for a transaction, one more for each inner one), how many levels the database has begun, and
+    // how many of those are of the levels open, the others left by a level that ended without its
+    // end reaching the database. They differ between a `begin` and its first command, and after a
+    // level an error ended: `settleAsync` makes them the same before each command.
+    DbTransactionOptions options = DbTransactionOptions {}
+    nint open = 0
+    nint begun = 0
+    nint kept = 0
+    // Whether the database ended a command for a conflict since `transactionAsync` began a try.
+    bool conflicted = false
 
     // Runs one command that gives no rows, and gives how many rows it changed.
     public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
-        return await this.connection.executeAsync(command, token)
+        if !this.settled() {
+            try await this.settleAsync(token)
+        }
+        var changed = await this.inner.executeAsync(command, token)
+        return this.notedValue(changed)
     }
 
     // The rows of `command`, each read into a `T`: a struct by the names of its columns, any other type
     // from the first column.
     public async Result<List<T>, DbError> queryAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable {
-        try await this.connection.queryAsync(command, token)
+        try await this.sendAsync(command, token)
         var rows = List<T>()
         var fields = List<nint>()
-        while try await this.connection.nextAsync(token) {
-            rows.add(try rowOf<T>(this.connection, ref fields))
+        while try await this.nextAsync(token) {
+            rows.add(try rowOf<T>(this.inner, ref fields))
         }
         return Ok(rows)
     }
@@ -230,40 +304,257 @@ public struct DbConnection {
     // The first row of `command` read into a `T`, or `null` when it gives none; the other rows are
     // left.
     public async Result<T?, DbError> queryFirstAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable {
-        try await this.connection.queryAsync(command, token)
-        if !try await this.connection.nextAsync(token) {
+        try await this.sendAsync(command, token)
+        if !try await this.nextAsync(token) {
             return Ok(null)
         }
         var fields = List<nint>()
-        return Ok(try rowOf<T>(this.connection, ref fields))
+        return Ok(try rowOf<T>(this.inner, ref fields))
     }
 
     // The first column of the first row of `command`, read as a `T`: `count(*)`. A command that gives
     // no row is an error.
     public async Result<T, DbError> queryValueAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable {
-        try await this.connection.queryAsync(command, token)
-        if !try await this.connection.nextAsync(token) {
+        try await this.sendAsync(command, token)
+        if !try await this.nextAsync(token) {
             return Error(DbError.Read(DbReadFailure { column = "", code = DecodeError.Missing, message = "the command gave no row" }))
         }
-        return columnOf<T>(this.connection, 0)
+        return columnOf<T>(this.inner, 0)
     }
 
     // A reader of the rows of `command`, made without waiting: its first `nextAsync` sends the
     // command. It lends the connection until it is last used.
     public DbReader reader(ref this, SqlText command) from this {
-        return DbReader { connection = ref this.connection, command = command, sent = false }
+        return DbReader { connection = ref this, command = command, sent = false }
+    }
+
+    // A transaction, made without waiting: its `BEGIN` goes with its first command, so one that runs
+    // none sends nothing. It lends the connection until it is ended by `commitAsync` or
+    // `rollbackAsync`, which the compiler asks for. One an error ends is rolled back before the next
+    // command of the connection, or by the database when the connection closes.
+    public DbTransaction begin(ref this, DbTransactionOptions options = DbTransactionOptions {}) from this {
+        this.options = options
+        this.open = 1
+        return DbTransaction { connection = ref this, level = 1 }
+    }
+
+    // Runs `work` in a transaction begun with `options`, and runs it again when the database ended a
+    // command of it for a conflict that a second try may not meet, a failure of serialization or a
+    // deadlock, and `work` gave an error: five tries at most, with a pause before each that grows,
+    // from up to 10 ms to up to 80 ms, a random time so that two programs that met do not meet again.
+    // `work` ends the transaction, as the compiler asks, and what it gives is what this gives, the
+    // error of the last try when the token is cancelled. Only what `work` does is run again, so what
+    // it does besides the database must bear it. A transaction an error ended is rolled back here.
+    public async Result<R, E> transactionAsync<R, E>(ref this, DbTransactionOptions options, read Func<DbTransaction, async Result<R, E>> work, read CancellationToken token) where R : ISendable where E : ISendable {
+        nint tries = 0
+        Random? pauses = null
+        while true {
+            tries += 1
+            this.conflicted = false
+            var result = await work(this.begin(options))
+            if result is Ok(_) {
+                return result
+            }
+            _ = await this.undoAsync(0, token)
+            if !this.conflicted || tries == DbTries {
+                return result
+            }
+            var random = pauses ?? Random.fromSystem()
+            int pause = random.nextInt(0, (DbFirstPause << (tries - 1)) + 1)
+            pauses = random
+            if await Task.delay(pause, token) is Error(_) {
+                return result
+            }
+        }
     }
 
     // Ends the connection, and says whether it ended cleanly.
     public async Result<void, DbError> closeAsync(this) {
-        return await this.connection.closeAsync()
+        return await this.inner.closeAsync()
+    }
+
+    // Sends `command`, whose rows `nextAsync` reads.
+    async Result<void, DbError> sendAsync(ref this, read SqlText command, read CancellationToken token) {
+        if !this.settled() {
+            try await this.settleAsync(token)
+        }
+        var sent = await this.inner.queryAsync(command, token)
+        return this.noted(sent)
+    }
+
+    async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
+        var next = await this.inner.nextAsync(token)
+        return this.notedValue(next)
+    }
+
+    // Whether what the database has begun is what the program holds open.
+    bool settled(read this) {
+        return this.kept == this.open && this.begun == this.open
+    }
+
+    // Makes what the database has begun what the program holds open: the levels left by those that
+    // ended are rolled back, and those opened since are begun.
+    async Result<void, DbError> settleAsync(ref this, read CancellationToken token) {
+        try await this.undoAsync(this.kept, token)
+        while this.begun < this.open {
+            if this.begun == 0 {
+                // A begin that failed may have begun all the same, its answer cancelled or lost: it
+                // is counted, and left, so a rollback goes before the next command, which does
+                // nothing when it had not.
+                this.begun = 1
+                var begun = await this.inner.beginAsync(this.options, token)
+                try this.noted(begun)
+            } else {
+                var saved = await this.inner.savepointAsync(savepointName(this.begun + 1), token)
+                try this.noted(saved)
+                this.begun += 1
+            }
+            this.kept = this.begun
+        }
+        return Ok()
+    }
+
+    // A level ends: the program holds the ones under it, and one the database began is left to roll
+    // back until the end reaches it.
+    void ended(ref this, nint level) {
+        this.open = level - 1
+        if this.kept > level - 1 {
+            this.kept = level - 1
+        }
+    }
+
+    // Rolls back the levels begun above `level`.
+    async Result<void, DbError> undoAsync(ref this, nint level, read CancellationToken token) {
+        while this.begun > level {
+            if this.begun == 1 {
+                var undone = await this.inner.rollbackAsync(token)
+                try this.noted(undone)
+            } else {
+                var name = savepointName(this.begun)
+                var undone = await this.inner.rollbackToAsync(name, token)
+                try this.noted(undone)
+                var released = await this.inner.releaseAsync(name, token)
+                try this.noted(released)
+            }
+            this.begun -= 1
+            if this.kept > this.begun {
+                this.kept = this.begun
+            }
+        }
+        return Ok()
+    }
+
+    // `result`, with a conflict noted for `transactionAsync`.
+    Result<void, DbError> noted(ref this, Result<void, DbError> result) {
+        if result is Error(Conflict(_)) {
+            this.conflicted = true
+        }
+        return result
+    }
+
+    Result<T, DbError> notedValue<T>(ref this, Result<T, DbError> result) {
+        if result is Error(Conflict(_)) {
+            this.conflicted = true
+        }
+        return result
+    }
+}
+
+// How many times `transactionAsync` runs its work at most, and the longest pause before its second
+// try, in milliseconds, which doubles for each try after it.
+const nint DbTries = 5
+const int DbFirstPause = 10
+
+// The name of the savepoint of an inner transaction, by its level.
+string savepointName(nint level) {
+    return $"sg_savepoint_{level}".toString()
+}
+
+// A transaction on a connection, which it lends until it is ended (choice 3864). It runs commands as
+// the connection does, and `begin` makes an inner one, a savepoint, which lends it in turn. It is
+// ended by `commitAsync` or `rollbackAsync`, which the compiler asks for before it is left at a
+// normal exit; one an error ends is rolled back before the next command of its connection.
+public struct DbTransaction<from connection> : IClosable, IDisposable {
+    ref DbConnection connection
+    nint level
+
+    // Runs one command that gives no rows, and gives how many rows it changed.
+    public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
+        return await this.connection.executeAsync(command, token)
+    }
+
+    // The rows of `command`, each read into a `T`.
+    public async Result<List<T>, DbError> queryAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable {
+        return await this.connection.queryAsync<T>(command, token)
+    }
+
+    // The first row of `command` read into a `T`, or `null` when it gives none.
+    public async Result<T?, DbError> queryFirstAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable {
+        return await this.connection.queryFirstAsync<T>(command, token)
+    }
+
+    // The first column of the first row of `command`, read as a `T`.
+    public async Result<T, DbError> queryValueAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable {
+        return await this.connection.queryValueAsync<T>(command, token)
+    }
+
+    // A reader of the rows of `command`, made without waiting. It lends the transaction until it is
+    // last used.
+    public DbReader reader(ref this, SqlText command) from this {
+        return this.connection.reader(command)
+    }
+
+    // An inner transaction, a savepoint, made without waiting: it goes with its first command. Rolled
+    // back, it undoes what was done since it began, and the transaction goes on.
+    public DbTransaction begin(ref this) from this {
+        this.connection.open = this.level + 1
+        return DbTransaction { connection = ref this.connection, level = this.level + 1 }
+    }
+
+    // Ends the transaction and keeps what it did; an inner one lets its savepoint go. One never begun
+    // on the database sends nothing. One whose commit fails is rolled back before the next command.
+    public async Result<void, DbError> commitAsync(this, read CancellationToken token) {
+        bool begun = this.connection.kept >= this.level
+        this.connection.ended(this.level)
+        if !begun {
+            return Ok()
+        }
+        // What an inner one left is rolled back first.
+        try await this.connection.undoAsync(this.level, token)
+        if this.level == 1 {
+            var committed = await this.connection.inner.commitAsync(token)
+            if committed is Ok {
+                this.connection.begun = 0
+                // What was kept ran once: a conflict it met before is not a reason to run it again.
+                this.connection.conflicted = false
+            }
+            return this.connection.noted(committed)
+        }
+        var released = await this.connection.inner.releaseAsync(savepointName(this.level), token)
+        if released is Ok {
+            this.connection.begun = this.level - 1
+        }
+        return this.connection.noted(released)
+    }
+
+    // Ends the transaction and undoes what it did; an inner one goes back to its savepoint.
+    public async Result<void, DbError> rollbackAsync(this, read CancellationToken token) {
+        this.connection.ended(this.level)
+        return await this.connection.undoAsync(this.level - 1, token)
+    }
+
+    // Left by an error: it is rolled back before the next command of its connection.
+    public void dispose(ref this) {
+        if this.connection.open >= this.level {
+            this.connection.ended(this.level)
+        }
     }
 }
 
 // The rows of a command, read one after the other on the connection that lends them. One left before
 // its last row leaves its rows to the driver, which lets them go before the next command.
 public struct DbReader<from connection> {
-    ref IConnection connection
+    ref DbConnection connection
     SqlText command
     bool sent
 
@@ -272,7 +563,7 @@ public struct DbReader<from connection> {
     public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
         if !this.sent {
             this.sent = true
-            try await this.connection.queryAsync(this.command, token)
+            try await this.connection.sendAsync(this.command, token)
         }
         return await this.connection.nextAsync(token)
     }
@@ -280,26 +571,26 @@ public struct DbReader<from connection> {
     // How many columns each row has, known once `nextAsync` has sent the command.
     public nint columns(read this) {
         this.mustBeSent()
-        return this.connection.columns()
+        return this.connection.inner.columns()
     }
 
     // The name of a column, counted from 0.
     public read string name(read this, nint column) from this {
         this.mustBeSent()
-        return this.connection.name(column)
+        return this.connection.inner.name(column)
     }
 
     // A value of the row `nextAsync` stopped at, lent until the next call; `clone()` keeps it. A
     // panic when there is no such row, or no such column.
     public read DbValue value(read this, nint column) from this {
         this.mustBeSent()
-        return this.connection.value(column)
+        return this.connection.inner.value(column)
     }
 
     // Whether the value of a column is null.
     public bool isNull(read this, nint column) {
         this.mustBeSent()
-        return match this.connection.value(column) {
+        return match this.connection.inner.value(column) {
             Null => true
             _ => false
         }
@@ -309,14 +600,14 @@ public struct DbReader<from connection> {
     // column has it.
     public nint? ordinal(read this, read string name) {
         this.mustBeSent()
-        nint count = this.connection.columns()
+        nint count = this.connection.inner.columns()
         for column in 0..count {
-            if this.connection.name(column) == name {
+            if this.connection.inner.name(column) == name {
                 return column
             }
         }
         for column in 0..count {
-            if this.connection.name(column).equalsIgnoreCase(name) {
+            if this.connection.inner.name(column).equalsIgnoreCase(name) {
                 return column
             }
         }
@@ -328,27 +619,27 @@ public struct DbReader<from connection> {
     // never a value turned into another.
     public Result<T, DbError> get<T>(read this, nint column) where T : IDecodable {
         this.mustBeSent()
-        return columnOf<T>(this.connection, column)
+        return columnOf<T>(this.connection.inner, column)
     }
 
     // The text of a column, lent until the next row: read without a copy.
     public Result<read string, DbError> getText(read this, nint column) from this {
         this.mustBeSent()
-        match this.connection.value(column) {
+        match this.connection.inner.value(column) {
             Text(text) => return Ok(text)
             _ => {}
         }
-        return Error(lentFailure(this.connection, column, "a text"))
+        return Error(lentFailure(this.connection.inner, column, "a text"))
     }
 
     // The bytes of a column, lent until the next row.
     public Result<read byte[], DbError> getBytes(read this, nint column) from this {
         this.mustBeSent()
-        match this.connection.value(column) {
+        match this.connection.inner.value(column) {
             Bytes(bytes) => return Ok(bytes[..])
             _ => {}
         }
-        return Error(lentFailure(this.connection, column, "bytes"))
+        return Error(lentFailure(this.connection.inner, column, "bytes"))
     }
 
     // The row read into a `T`: a struct by the names of its columns, any other type from the first
@@ -356,14 +647,15 @@ public struct DbReader<from connection> {
     public Result<T, DbError> row<T>(read this) where T : IDecodable {
         this.mustBeSent()
         var fields = List<nint>()
-        return rowOf<T>(this.connection, ref fields)
+        return rowOf<T>(this.connection.inner, ref fields)
     }
 
     // Goes to the next result of a command that gives several: `false` when there is none. The rows
     // of the result before, read or not, are let go of.
     public async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token) {
         this.mustBeSent()
-        return await this.connection.nextResultAsync(token)
+        var next = await this.connection.inner.nextResultAsync(token)
+        return this.connection.notedValue(next)
     }
 
     void mustBeSent(read this) {
@@ -380,7 +672,7 @@ public struct Sql {
             var scheme = driver.scheme()
             nint length = scheme.length()
             if address.length() > length && address[length] == ':' && address.startsWith(scheme) {
-                return Ok(DbConnection { connection = try await driver.openAsync(address, token) })
+                return Ok(DbConnection { inner = try await driver.openAsync(address, token) })
             }
         }
         return Error(DbError.NoDriver(address.clone()))

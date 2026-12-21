@@ -2,18 +2,20 @@
 
 The module `std.sql`, inside the language's own module (see [`std`](../README.md)). What a program uses to reach a
 database, and the two contracts a driver writes, in two layers as Go's `database/sql` over its `driver`: a program
-runs a `SqlText` on a `DbConnection` and reads rows with a `DbReader`, and a driver writes `IDriver` and
-`IConnection`. Every call that reaches the database is async and takes a token. A row is read as the types of the
-program, a column by `get<T>` and a whole row into a struct, through the model of the fields. Code written against
-it runs on every driver, and a test gives it a driver that keeps its tables in memory.
+runs a `SqlText` on a `DbConnection`, reads rows with a `DbReader` and groups commands in a `DbTransaction`, and a
+driver writes `IDriver` and `IConnection`. Every call that reaches the database is async and takes a token. A row
+is read as the types of the program, a column by `get<T>` and a whole row into a struct, through the model of the
+fields. A transaction cannot be left open, an inner one is a savepoint, one an error ended is rolled back before
+the next command, and `transactionAsync` runs one again that a conflict ended. Code written against it runs on
+every driver, and a test gives it a driver that keeps its tables in memory.
 
-Types: `Sql`, `SqlText`, `DbConnection`, `DbReader`, `DbValue`, `DbOther`, `DbFailure`, `DbReadFailure`, `DbError`,
-`IDriver`, `IConnection`.
+Types: `Sql`, `SqlText`, `DbConnection`, `DbReader`, `DbTransaction`, `DbTransactionOptions`, `DbIsolation`,
+`DbValue`, `DbOther`, `DbFailure`, `DbReadFailure`, `DbError`, `IDriver`, `IConnection`.
 Every method, with a program that runs: [Databases](https://sg-lang.org/library/sql) on the site.
 
 | File | What it holds |
 |---|---|
-| `sql.sg` | `DbValue`, `DbOther`, `DbFailure`, `DbError`, `DbReadFailure`, the two contracts, `DbConnection`, `DbReader` and `Sql.openAsync` |
+| `sql.sg` | `DbValue`, `DbOther`, `DbFailure`, `DbError`, `DbReadFailure`, the two contracts, `DbConnection`, `DbTransaction` with its options and the levels of isolation, `DbReader` and `Sql.openAsync`; the connection counts the levels of a transaction open, begun and kept, and makes them the same before each command |
 | `text.sg` | `SqlText`, a command made from a `$"..."`, and how a value of the program becomes a parameter |
 | `read.sg` | The decoder of a row: a column read as the type asked for, never turned into another kind, and a row into a struct by the names of its columns |
 
@@ -57,7 +59,8 @@ struct Job : IDecodable {
 ```
 
 `sqlite` and `memory` are two drivers of [`interpreter/examples/sql`](../../../examples/sql/main.sg), each a module
-of that program: SQLite through its library of C, and tables kept in memory that know four statements. A third,
+of that program: SQLite through its library of C, and tables kept in memory that know a few statements, a
+transaction and its savepoints among them. A third,
 `wire`, sends the commands of a connection over a socket to a server in a task of its own, which runs them on
 another driver, so that a command waits and a token cancels it on the wire. They are examples of a driver, not
 packages; the tests there run the same checks on the three.
@@ -77,7 +80,11 @@ packages; the tests there run the same checks on the three.
 - `value(column)` lends a value until the next `nextAsync`, so a driver keeps the values of the row it stands at; it
   panics when there is no row or no such column.
 - A cancelled token gives `DbError.Cancelled`, and a failure of the database a `DbFailure` with its code, `Conflict`
-  and `transient` where a second try may work.
+  and `transient` where a second try may work, on which `transactionAsync` runs a transaction again.
+- `beginAsync` begins a transaction with what its database writes for the options, a level it has not given as a
+  stronger one; `std` calls it only when no transaction is open. `commitAsync`, `rollbackAsync` and the three of a
+  savepoint have bodies of standard SQL; a rollback with no transaction open does nothing, so a driver whose
+  database refuses it there writes its own, as the SQLite of the example does.
 - A kind the database has and `DbValue` has not is `DbValue.Other`, a `DbOther` of the kind's name and its text; the
   driver's package writes the type that reads and writes it by that name (`writeNamed`, `readNamed`). A driver does
   not turn values into other kinds: reading as the type asked for is the work of `std`.

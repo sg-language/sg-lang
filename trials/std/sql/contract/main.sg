@@ -7,11 +7,11 @@ async Result<void, DbError> main(List<string> args) {
     long count = long.parse(args[0]) ?? 1000000
     _ = try await db.executeAsync($"create table t (id integer primary key, word text, n integer)", token)
     var start = Instant.now()
-    _ = try await db.executeAsync($"begin", token)
+    var tx = db.begin()
     for i in 0..count {
-        _ = try await db.executeAsync($"insert into t (word, n) values ({$"word {i}".toString()}, {i})", token)
+        _ = try await tx.executeAsync($"insert into t (word, n) values ({$"word {i}".toString()}, {i})", token)
     }
-    _ = try await db.executeAsync($"commit", token)
+    try await tx.commitAsync(token)
     var inserted = start.elapsed().milliseconds()
     start = Instant.now()
     var rows = db.reader($"select word, n from t")

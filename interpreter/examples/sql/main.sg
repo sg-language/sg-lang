@@ -61,6 +61,16 @@ async Result<void, DbError> jobs(read List<IDriver*> drivers, read string addres
     }
     string gone = "intern"
     print($"  {try await db.executeAsync($"delete from jobs where title = {gone}", token)} row deleted")
+
+    // Two rows in a transaction: both, or neither. Its BEGIN goes with its first command.
+    var hiring = db.begin()
+    _ = try await hiring.executeAsync($"insert into jobs values ({"designer"}, {70000})", token)
+    _ = try await hiring.executeAsync($"insert into jobs values ({"tester"}, {65000})", token)
+    try await hiring.rollbackAsync(token)
+    var hired = db.begin()
+    _ = try await hired.executeAsync($"insert into jobs values ({"designer"}, {70000})", token)
+    try await hired.commitAsync(token)
+    print($"  jobs: {try await db.queryAsync<string>($"select title from jobs", token)}")
     try await db.closeAsync()
     return Ok()
 }

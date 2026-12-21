@@ -1,0 +1,9 @@
+error: `upload` is given another `Upload` while the one it holds is not closed, so the error its `abort` or `complete` gives would be lost
+  --> error_closable_ended_two_ways_given_another.sg:16:5
+ 16 |     upload = Upload { name = "videos" }
+    |     ^^^^^^
+  it is declared here:
+  --> error_closable_ended_two_ways_given_another.sg:15:9
+ 15 |     var upload = Upload { name = "photos" }
+    |         ^^^^^^
+  hint: end it first, by one of them: `try upload.abort()` or `try upload.complete()`

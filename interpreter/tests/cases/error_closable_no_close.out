@@ -2,4 +2,4 @@ error: `Sink` is `IClosable`, so it has a `close` that takes the value and says 
   --> error_closable_no_close.sg:1:28
  1 | struct Sink : IDisposable, IClosable {
    |                            ^^^^^^^^^
-  hint: `Result<void, E> close(this) { ... }`, with the error type `Sink` gives
+  hint: `Result<void, E> close(this) { ... }`, with the error type `Sink` gives; a value ended in more than one way has a method for each, which takes the value and gives a `Result`, as a transaction has `commitAsync(this)` and `rollbackAsync(this)`

@@ -1,6 +1,6 @@
-// The four statements the driver knows, read from the pieces of their text: a value of the command
-// stands between each two pieces, as a token of its own, so that nothing written in the text is taken
-// for a value. A text holds one statement, or, for a query, several selects, each ended by a `;`.
+// The statements the driver knows, read from the pieces of their text: a value of the command stands
+// between each two pieces, as a token of its own, so that nothing written in the text is taken for a
+// value. A text holds one statement, or, for a query, several selects, each ended by a `;`.
 
 struct Filter {
     string column
@@ -13,6 +13,14 @@ union Statement {
     // No column named means every column of the table (`select *`).
     Select(string table, List<string> columns, Filter? filter)
     Delete(string table, Filter? filter)
+    // `begin`, `begin read only`, and the end of a transaction: `commit`, `rollback`.
+    Begin(bool readOnly)
+    Commit
+    Rollback
+    // `savepoint name`, `rollback to savepoint name`, `release savepoint name`.
+    Savepoint(string name)
+    RollbackTo(string name)
+    Release(string name)
 }
 
 union Token : IFormattable {
@@ -334,5 +342,29 @@ Result<Statement, DbError> parseOne(ref Parser p, read List<DbValue> values) {
         var table = try p.name("the name of a table")
         return Ok(Statement.Delete(table, try p.filter(values)))
     }
-    return Error(p.expected("create, insert, select or delete"))
+    if p.word("begin") {
+        if p.word("read") {
+            try p.needWord("only")
+            return Ok(Statement.Begin(true))
+        }
+        return Ok(Statement.Begin(false))
+    }
+    if p.word("commit") {
+        return Ok(Statement.Commit)
+    }
+    if p.word("rollback") {
+        if p.word("to") {
+            try p.needWord("savepoint")
+            return Ok(Statement.RollbackTo(try p.name("the name of a savepoint")))
+        }
+        return Ok(Statement.Rollback)
+    }
+    if p.word("savepoint") {
+        return Ok(Statement.Savepoint(try p.name("the name of a savepoint")))
+    }
+    if p.word("release") {
+        try p.needWord("savepoint")
+        return Ok(Statement.Release(try p.name("the name of a savepoint")))
+    }
+    return Error(p.expected("create, insert, select, delete, begin, commit, rollback, savepoint or release"))
 }

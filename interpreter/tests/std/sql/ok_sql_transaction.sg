@@ -1,0 +1,268 @@
+// The transactions of `sql` with a driver that writes each command it is given, so that what goes to the
+// database, and when, shows: the `BEGIN` with the first command, the savepoints of an inner
+// transaction, what an error left rolled back before the next command, and the tries of
+// `transactionAsync`. What a driver that holds a database does is tested with `examples/sql`.
+
+struct LogDriver : IDriver {
+    public read string scheme(read this) {
+        return "log"
+    }
+
+    // `log:` and how many commits fail with a conflict: `log:2`.
+    public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
+        nint conflicts = nint.parse(address["log:".length()..]) ?? 0
+        return Ok(new Log { conflicts = conflicts, given = false, seven = DbValue.Integer(7) })
+    }
+}
+
+struct Log : IConnection {
+    // How many commits are still to fail with a conflict.
+    nint conflicts
+    // Whether the one row of a query was given, and its value.
+    bool given
+    DbValue seven
+
+    public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        print($"  > {command}")
+        var text = command.pieces()[0]
+        if (text == "commit" && this.conflicts > 0) || text.startsWith("update contested") {
+            if text == "commit" {
+                this.conflicts -= 1
+            }
+            return Error(DbError.Conflict(DbFailure { message = "could not serialize access", code = "40001", transient = true }))
+        }
+        return Ok(1)
+    }
+
+    public async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token) {
+        var level = match options.isolation {
+            null => ""
+            var given => $" isolation level {given}".toString()
+        }
+        print($"  > begin{level}{(options.readOnly ? " read only" : "")}")
+        return Ok()
+    }
+
+    // Every query gives one row of one column, 7.
+    public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
+        print($"  > {command}")
+        this.given = false
+        return Ok()
+    }
+
+    public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
+        var next = !this.given
+        this.given = true
+        return Ok(next)
+    }
+
+    public nint columns(read this) {
+        return 1
+    }
+
+    public read string name(read this, nint column) {
+        return "n"
+    }
+
+    public read DbValue value(read this, nint column) {
+        return this.seven
+    }
+
+    public async Result<void, DbError> closeAsync(this) {
+        return Ok()
+    }
+}
+
+union AppError : IFormattable {
+    Db(DbError cause)
+    TooLow(long left)
+
+    public void format(read this, ref Formatter f) {
+        match this {
+            Db(cause) => f.write($"{cause}")
+            TooLow(left) => f.write($"only {left} left")
+        }
+    }
+}
+
+async Result<DbConnection, DbError> open(read string address) {
+    var drivers = List<IDriver*> { new LogDriver {} }
+    return await Sql.openAsync(drivers, address, CancellationToken.None)
+}
+
+// Ended by the error of its second command.
+async Result<void, DbError> failing(ref DbConnection db, read CancellationToken token) {
+    var tx = db.begin()
+    _ = try await tx.executeAsync($"insert into t values (1)", token)
+    _ = try await tx.executeAsync($"update contested", token)
+    try await tx.commitAsync(token)
+    return Ok()
+}
+
+// An inner transaction ended by an error.
+async Result<void, DbError> innerFailing(ref DbTransaction tx, read CancellationToken token) {
+    var inner = tx.begin()
+    _ = try await inner.executeAsync($"insert into inner values (2)", token)
+    _ = try await inner.executeAsync($"update contested", token)
+    try await inner.commitAsync(token)
+    return Ok()
+}
+
+// Takes `n` of the stock in a transaction tried again on a conflict, as many times as it takes.
+async Result<long, AppError> take(ref DbConnection db, long n, ref nint tries, read CancellationToken token) {
+    return await db.transactionAsync<long, AppError>(DbTransactionOptions { isolation = DbIsolation.Serializable }, tx => {
+        tries += 1
+        long left = try await tx.queryValueAsync<long>($"select count from stock", token)
+        if left < n {
+            return Error(AppError.TooLow(left))
+        }
+        _ = try await tx.executeAsync($"update stock set count = count - {n}", token)
+        try await tx.commitAsync(token)
+        return Ok(left - n)
+    }, token)
+}
+
+async Result<void, AppError> main() {
+    var token = CancellationToken.None
+    var db = try await open("log:0")
+
+    print("a transaction: its BEGIN goes with its first command")
+    var tx = db.begin(DbTransactionOptions { isolation = DbIsolation.Serializable })
+    _ = try await tx.executeAsync($"update stock set count = count - {2}", token)
+    _ = try await tx.executeAsync($"insert into lines values ({2})", token)
+    try await tx.commitAsync(token)
+
+    print("one that runs no command sends nothing")
+    var idle = db.begin()
+    try await idle.commitAsync(token)
+    var unused = db.begin()
+    try await unused.rollbackAsync(token)
+
+    print("one that only reads, at the database's own level, and its rows")
+    var reading = db.begin(DbTransactionOptions { readOnly = true })
+    var rows = reading.reader($"select n from t")
+    while try await rows.nextAsync(token) {
+        print($"  n = {rows.value(0)}")
+    }
+    print($"  count = {try await reading.queryValueAsync<long>($"select count(*) from t", token)}")
+    try await reading.rollbackAsync(token)
+
+    print("an inner transaction rolled back, and the outer committed")
+    var outer = db.begin()
+    _ = try await outer.executeAsync($"insert into t values (1)", token)
+    var inner = outer.begin()
+    _ = try await inner.executeAsync($"insert into t values (2)", token)
+    var deeper = inner.begin()
+    _ = try await deeper.executeAsync($"insert into t values (3)", token)
+    try await deeper.commitAsync(token)
+    try await inner.rollbackAsync(token)
+    var kept = outer.begin()
+    _ = try await kept.executeAsync($"insert into t values (4)", token)
+    try await kept.commitAsync(token)
+    var never = outer.begin()
+    try await never.rollbackAsync(token)
+    try await outer.commitAsync(token)
+
+    print("one an error ended is rolled back before the next command")
+    match await failing(ref db, token) {
+        Ok => print("  committed")
+        Error(e) => print($"  {e}")
+    }
+    _ = try await db.executeAsync($"insert into t values (5)", token)
+
+    print("and before the BEGIN of the next transaction, begun at once")
+    match await failing(ref db, token) {
+        Ok => print("  committed")
+        Error(e) => print($"  {e}")
+    }
+    var next = db.begin()
+    _ = try await next.executeAsync($"insert into t values (11)", token)
+    try await next.commitAsync(token)
+
+    print("an inner one an error ended is rolled back, and the outer goes on")
+    var going = db.begin()
+    _ = try await going.executeAsync($"insert into t values (6)", token)
+    match await innerFailing(ref going, token) {
+        Ok => print("  committed")
+        Error(e) => print($"  {e}")
+    }
+    _ = try await going.executeAsync($"insert into t values (7)", token)
+    match await innerFailing(ref going, token) {
+        Ok => print("  committed")
+        Error(e) => print($"  {e}")
+    }
+    var nextInner = going.begin()
+    _ = try await nextInner.executeAsync($"insert into inner values (12)", token)
+    try await nextInner.commitAsync(token)
+    try await going.commitAsync(token)
+
+    print("one whose commit fails is rolled back before the next command")
+    var refused = try await open("log:1")
+    var contested = refused.begin()
+    _ = try await contested.executeAsync($"insert into t values (8)", token)
+    match await contested.commitAsync(token) {
+        Ok => print("  committed")
+        Error(e) => print($"  {e}")
+    }
+    _ = try await refused.executeAsync($"insert into t values (9)", token)
+    var refusedAgain = try await open("log:1")
+    var first = refusedAgain.begin()
+    _ = try await first.executeAsync($"insert into t values (13)", token)
+    match await first.commitAsync(token) {
+        Ok => print("  committed")
+        Error(e) => print($"  {e}")
+    }
+    var second = refusedAgain.begin()
+    _ = try await second.executeAsync($"insert into t values (14)", token)
+    try await second.commitAsync(token)
+
+    print("tried again after two conflicts")
+    var busy = try await open("log:2")
+    nint tries = 0
+    print($"  {try await take(ref busy, 3, ref tries, token)} left after {tries} tries")
+
+    print("five tries at most, and the error of the last")
+    var stuck = try await open("log:9")
+    tries = 0
+    match await take(ref stuck, 3, ref tries, token) {
+        Ok(left) => print($"  {left} left")
+        Error(e) => print($"  {e}, after {tries} {(tries == 1 ? "try" : "tries")}")
+    }
+
+    print("an error of the program's own is not tried again, and is rolled back at once")
+    tries = 0
+    match await take(ref db, 50, ref tries, token) {
+        Ok(left) => print($"  {left} left")
+        Error(e) => print($"  {e}, after {tries} {(tries == 1 ? "try" : "tries")}")
+    }
+
+    print("a conflict in a transaction that committed is no reason to run it again")
+    tries = 0
+    var settled = await db.transactionAsync<long, AppError>(DbTransactionOptions {}, work => {
+        tries += 1
+        _ = await work.executeAsync($"update contested", token)
+        try await work.commitAsync(token)
+        return Error(AppError.TooLow(0))
+    }, token)
+    print($"  {(settled is Error(_) ? "an error" : "a value")} after {tries} try")
+
+    print("a token cancelled ends the pause, with the error of the last try")
+    var cancelled = try await open("log:9")
+    var source = CancellationSource()
+    tries = 0
+    var stopped = await cancelled.transactionAsync<long, AppError>(DbTransactionOptions {}, work => {
+        tries += 1
+        _ = try await work.executeAsync($"insert into t values (10)", token)
+        source.cancel()
+        try await work.commitAsync(token)
+        return Ok(1)
+    }, source.token())
+    match stopped {
+        Ok(n) => print($"  {n}")
+        Error(e) => print($"  {e}, after {tries} try")
+    }
+    return Ok()
+}

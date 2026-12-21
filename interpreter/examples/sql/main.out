@@ -5,6 +5,7 @@ sqlite::memory:
   title = frontend, salary = 85000
   refused: NOT NULL constraint failed: jobs.title
   1 row deleted
+  jobs: ["backend", "frontend", "designer"]
 memory:
   backend: 90000
   frontend: 85000
@@ -12,6 +13,7 @@ memory:
   title = frontend, salary = 85000
   refused: NOT NULL constraint failed: jobs.title
   1 row deleted
+  jobs: ["backend", "frontend", "designer"]
 no driver for postgres://localhost/jobs
 sqlite::memory: no such table: jobs
 memory: no such table: jobs

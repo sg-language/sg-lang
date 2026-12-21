@@ -74,7 +74,7 @@ async Result<void, DbError> wholeText() {
     var select = await failureOf(ref db, $"select * from t")
     assert(select.message == "a select gives rows: run it with a reader" && select.code == "42809")
     var drop = await failureOf(ref db, $"drop table t")
-    assert(drop.message == "expected create, insert, select or delete, found drop")
+    assert(drop.message == "expected create, insert, select, delete, begin, commit, rollback, savepoint or release, found drop")
     var open = await failureOf(ref db, $"insert into t values (1")
     assert(open.message == "expected `,` or `)`, found the end of the statement")
     var placed = await failureOf(ref db, $"insert into {"t"} values (1, 2)")

@@ -19,7 +19,7 @@ learn: ../docs/learn/book/05-structs-and-enums.md#built-in-interfaces
 | `IHashable` | a key of a `HashMap`, an item of a `HashSet`; the type is `IEquatable` too |
 | `IComparable` | `<`, `>`, `sort`, `binarySearch`; always your own `int compare(read this, read T other)`; another order is a function given to `sortBy` |
 | `IDisposable` | your `void dispose(ref this)` runs where the last owner ends |
-| `IClosable` | your `Result<void, E> close(this)` must be called before the value ends |
+| `IClosable` | your `Result<void, E> close(this)` must be called before the value ends; with no `close`, one of its methods that takes `this` and gives a `Result` |
 | `IEncodable` | a format writes it field by field; your own `public void encode<E>(read this, ref E to) where E : IEncoder` |
 | `IDecodable` | a format reads it back, `Order.decode(ref from)`; your own `public Result<Order, DecodeError> decode<D>(ref D from) where D : IDecoder`, and for a type that borrows from its input `... decode<D>(ref D from) from from.source where D : ILendingDecoder` |
 | `IFromTemplate` | a `$"..."` given where the struct is asked for is made into it by calls of its own: `Self begin(TemplateText template)`, `void text(ref this, read string piece)`, `void value<T>(ref this, read T value, Place place)`, and when needed `join` and `end`, none `public` |
@@ -103,7 +103,9 @@ reaches the struct as a piece ([Kept apart from its values](#kept-apart-from-its
 
 `IDisposable` and `IClosable` are about the end of a value. `dispose` is never called by the program; it runs
 once, where the last owner ends. `close` is called by the program, and a local or a parameter left unclosed
-is a compile error, so the error that closing gives is never lost. Both are for structs for now.
+is a compile error, so the error that closing gives is never lost. A value ended in more than one way, a
+transaction committed or rolled back, has no `close`: each of its methods that takes `this` and gives a `Result`,
+an async one too, closes it. Both are for structs for now.
 
 A method of the right name does not take the interface: the name after the colon does. A `format` in a struct
 that is not `IFormattable` is a method like any other, and `print` does not use it.
@@ -419,6 +421,47 @@ B12 is free again
 
 The program closes the report itself, and `try` hands on the error closing may give. Nothing calls `dispose`:
 it runs when `lease` ends, at the end of `main`.
+
+A value ended in more than one way writes no `close`. Each method that takes it and gives a `Result` ends it, and
+one left open is an error that names them all:
+
+```sg
+struct Upload : IClosable {
+    List<string> parts
+
+    Result<nint, string> complete(this) {
+        print($"{this.parts.length()} parts sent")
+        return Ok(this.parts.length())
+    }
+
+    async Result<void, string> abortAsync(this, string why) {
+        print($"given up: {why}")
+        return Ok()
+    }
+}
+
+async Result<void, string> send(bool whole) {
+    var upload = Upload { parts = List<string> { "a", "b" } }
+    if whole {
+        _ = try upload.complete()
+    } else {
+        try await upload.abortAsync("the user went away")
+    }
+    return Ok()
+}
+
+void main() {
+    _ = send(true).wait()
+    _ = send(false).wait()
+}
+```
+
+```text
+2 parts sent
+given up: the user went away
+```
+
+A `DbTransaction` of `std.sql` is closed so, by `commitAsync` or `rollbackAsync`.
 
 ### An interface of your own
 
