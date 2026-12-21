@@ -1,0 +1,76 @@
+// A value chosen by `?:`, `match` or `??`, given to a parameter `read T` of a generic function: it
+// says what `T` is, and is lent as where the parameter is a `read string`: a value with no name
+// as it is, a place with `read` in front of it.
+
+struct Line : IFromTemplate {
+    string made
+
+    Line begin(TemplateText template) {
+        return Line { made = "" }
+    }
+
+    void text(ref this, read string piece) {
+        this.made.write(piece)
+    }
+
+    void value<T>(ref this, read T value) where T : IFormattable {
+        this.made.write($"[{value}]")
+    }
+}
+
+struct Box {
+    string kept
+
+    void add<T>(ref this, read T value) where T : IFormattable {
+        this.kept.write($"<{value}>")
+    }
+}
+
+void take<T>(read T value) where T : IFormattable {
+    print($"took {value}")
+}
+
+void both<T>(read T first, read T second) where T : IFormattable {
+    print($"{first} and {second}")
+}
+
+void lent(Template<Line> text) {
+    var line = Line { made = "" }
+    text.into(ref line)
+    print(line.made)
+}
+
+string named(int n) {
+    return $"n{n}".toString()
+}
+
+void main() {
+    bool ok = true
+    string sent = "sent"
+    string refused = "refused"
+    string? maybe = null
+    int n = 2
+
+    take(ok ? "sent" : "refused")
+    take(!ok ? read sent : read refused)
+    take(match n {
+        1 => "one"
+        2 => "two"
+        _ => "many"
+    })
+    take(read maybe ?? "none")
+    take(read maybe ?? read sent)
+    both(ok ? "a" : "b", sent)
+    both(sent, ok ? "a" : "b")
+    // The places stay their owners': each was lent, none moved.
+    print($"{sent} {refused}")
+
+    var box = Box { kept = "" }
+    box.add(ok ? "sent" : "refused")
+    box.add(read maybe ?? read refused)
+    print(box.kept)
+
+    Line made = $"answer {(ok ? "sent" : "refused")}, {(read maybe ?? "none")}"
+    print(made.made)
+    lent($"answer {(ok ? read sent : read refused)}, {(read maybe ?? "none")}")
+}
