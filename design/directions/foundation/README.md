@@ -232,7 +232,12 @@ built of the framework, routing and the middleware leaves `std` for packages, ke
    ([3891 to 3903](../../decisions/2026-12-20.md#a-decimal-number),
    [3904 to 3915](../../decisions/2026-12-20.md#a-uuid-an-identifier-made-anywhere)), and so are a day, `Date`,
    and a time of day, `TimeOfDay` ([3918 to 3929](../../decisions/2026-12-20.md#a-day-and-a-time-of-day), [their
-   page](date-and-time-of-day.md)); transactions come next.
+   page](date-and-time-of-day.md)). Transactions are built ([3931 to
+   3937](../../decisions/2026-12-21.md#transactions-of-a-database)), with an end of a value that waits,
+   `disposeAsync` ([3947 to 3952](../../decisions/2026-12-21.md#an-end-that-waits-disposeasync)), and so is the
+   pool, `DbSource`, with the time of a command ([3953 to
+   3962](../../decisions/2026-12-21.md#a-pool-of-a-database-and-the-time-of-a-command)); prepared statements and
+   batches, the sixth slice of [`sql.md`](sql.md#the-slices), are decided when that slice starts.
 
 Then each module of the library is measured ([choice
 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), the server's memory of a connection,
