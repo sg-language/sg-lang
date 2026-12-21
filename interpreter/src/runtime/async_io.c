@@ -558,12 +558,20 @@ static bool sg_ends_poll(sg_ending* e, const char* loc) {
         }
         if (e->t) {
             if (!sg_ready(e->t, loc)) return false;
+#if SG_UNWIND
+            bool panicked = e->t->panicked;
+#endif
             sg_task_free(e->t);
             e->t = NULL;
-            sg_closing* c = e->value;
+            sg_closing one = *e->value;
+            free(e->value);
             e->value = NULL;
-            c->rest(c->held);
-            free(c);
+            one.rest(one.held);
+#if SG_UNWIND
+            /* Its `disposeAsync` panicked: who waits for it panics in turn, once what the value
+               holds has ended. */
+            if (__builtin_expect(panicked, 0)) sg_repanic();
+#endif
         }
         sg_closing* head = (sg_closing*)sg_job_now->closing;
         if (!head) return true;

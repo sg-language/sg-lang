@@ -1,0 +1,21 @@
+// `Task.whenAny` takes a task that panicked as one that has ended, and panics in turn.
+async int breaks(int n) {
+    await Task.delay(1)
+    panic($"task {n} broke")
+}
+
+async void work() {
+    var tasks = List<Task<int>>()
+    tasks.add(breaks(1))
+    while tasks.length() > 0 {
+        print(await Task.whenAny(ref tasks))
+        print("never")
+    }
+}
+
+async void main() {
+    var group = TaskGroup()
+    group.add(work())
+    _ = await group.whenAll(CancellationToken.None)
+    print("after the group")
+}

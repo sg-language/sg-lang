@@ -1,0 +1,27 @@
+error: `texts` cannot be changed in a `when` condition
+  if the condition does not hold, the arms below still need the value
+  --> error_when_changes.sg:21:33
+ 21 |         Say(texts) when cut(ref texts) => 1
+    |                                 ^^^^^
+  hint: a condition only looks: change the value inside the arm, once it is chosen
+
+error: `texts` cannot be changed in a `when` condition
+  if the condition does not hold, the arms below still need the value
+  --> error_when_changes.sg:28:25
+ 28 |         Say(texts) when texts.removeLast() is null => 1
+    |                         ^^^^^
+  hint: a condition only looks: change the value inside the arm, once it is chosen
+
+error: `n` cannot be changed in a `when` condition
+  if the condition does not hold, the arms below still need the value
+  --> error_when_changes.sg:35:30
+ 35 |         Count(n) when up(ref n) => 1
+    |                              ^
+  hint: a condition only looks: change the value inside the arm, once it is chosen
+
+error: `n` cannot be changed in a `when` condition
+  if the condition does not hold, the arms below still need the value
+  --> error_when_changes.sg:43:27
+ 43 |         var n when up(ref n) => 1
+    |                           ^
+  hint: a condition only looks: change the value inside the arm, once it is chosen

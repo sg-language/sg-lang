@@ -1005,7 +1005,8 @@ stopping
 ```
 
 An arm with `when` does not count as covering its variant, since the condition may be false: without the plain
-`Circle(_)` arm, the compiler would say that `Circle` is not handled.
+`Circle(_)` arm, the compiler would say that `Circle` is not handled. The condition only looks: moving a name of its
+arm in it, or changing one, is an error, since the arms below still need the value when the condition is false.
 
 Patterns go inside each other, and a value written in a pattern must be equal for the arm to run. An arm can be
 a block of statements:

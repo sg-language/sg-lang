@@ -243,7 +243,8 @@ clients misbehave or the machine is asked to stop, and none of them costs a serv
   half written.
 
 A bug that panics in one connection ends that connection's task alone, as above; what it held of the
-locked values it shared was not half changed, since a panic inside a `lock` block ends the server.
+locked values it shared was not half changed, since a panic inside a `lock` block ends the server. So does
+one inside an `export` function that C called, since nothing unwinds through C.
 
 A request is read where it lies: `conn.reader()` gives a block that starts at 4 KB and grows only as far as a
 request needs, `buffered()` lends it, the parser takes what is whole, `consume(n)` gives that out, and

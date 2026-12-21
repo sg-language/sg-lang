@@ -1459,15 +1459,20 @@ typedef struct sg_closing {
     struct sg_task* (*start)(void*);
     void (*rest)(void*);
 } sg_closing;
+/* `c` at the end of the list of the task. The end is kept beside the list, and is read only while
+   the list holds something: what takes from its front leaves it. */
+static void sg_closing_add(sg_closing* c) {
+    if (sg_job_now->closing) ((sg_closing*)sg_job_now->closing_end)->next = c;
+    else sg_job_now->closing = c;
+    sg_job_now->closing_end = c;
+}
 static void sg_closing_put(sg_writer* w) {
     sg_closing* c = malloc(sizeof *c);
     if (!c) abort();
     c->next = NULL;
     c->held = NULL;
     c->w = *w;
-    sg_closing** at = (sg_closing**)&sg_job_now->closing;
-    while (*at) at = &(*at)->next;
-    *at = c;
+    sg_closing_add(c);
     w->fd = -1;
     w->buf = (sg_string){ (uint8_t*)"", 0, 0 };
 }
@@ -1475,22 +1480,26 @@ static void sg_closing_put(sg_writer* w) {
    as the task ends. The compiler puts that await after every place a writer can be dropped, so
    this is a net under it. */
 static void sg_closing_left(sg_task* job) {
-    sg_closing* c = (sg_closing*)job->closing;
-    job->closing = NULL;
-    while (c) {
-        sg_closing* next = c->next;
-        if (c->held) c->rest(c->held);
-        else sg_drop_writer_now(&c->w);
+    sg_closing* c;
+    while ((c = (sg_closing*)job->closing)) {
+        sg_closing one = *c;
+        job->closing = one.next;
         free(c);
-        c = next;
+        if (one.held) one.rest(one.held);
+        else sg_drop_writer_now(&one.w);
     }
 }
 /* A value that ends with `disposeAsync` ends, which only an async function does: its task puts
    it at the end of its list, and awaits its `disposeAsync` where it awaits the list
-   (`sg_ends_poll`). Then what it holds ends. Outside a task one ends only as a panic unwinds a thread of
-   `Task.run`, and a panic awaits nothing: what it holds ends at once, without its `disposeAsync`. */
+   (`sg_ends_poll`). Then what it holds ends. A panic awaits nothing: as one unwinds the task, or a
+   thread of `Task.run`, what the value holds ends at once, without its `disposeAsync`, and before
+   what it may borrow from, which the unwinding drops after it. */
 static void sg_end_put(void* held, struct sg_task* (*start)(void*), void (*rest)(void*)) {
-    if (!sg_job_now) {
+    bool unwinds = !sg_job_now;
+#if SG_UNWIND
+    unwinds |= sg_panic_now == 2;
+#endif
+    if (unwinds) {
         rest(held);
         return;
     }
@@ -1501,9 +1510,7 @@ static void sg_end_put(void* held, struct sg_task* (*start)(void*), void (*rest)
     c->start = start;
     c->rest = rest;
     c->w.fd = -1;
-    sg_closing** at = (sg_closing**)&sg_job_now->closing;
-    while (*at) at = &(*at)->next;
-    *at = c;
+    sg_closing_add(c);
 }
 #endif
 static inline void sg_drop_writer(sg_writer* w) {

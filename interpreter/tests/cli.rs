@@ -271,6 +271,52 @@ fn an_output_that_cannot_be_written() {
     }
 }
 
+/// An output that cannot be written, a file at the limit of its size, ends a program that logs too:
+/// the line of the log is written, then the error, and the program ends with 1 (1547). A thread of
+/// the runtime writes the log, which gives the output on first; or `print` meets the error on a
+/// thread while others log. Neither waits for the other: a program still there after 20 seconds
+/// hangs.
+#[cfg(unix)]
+#[test]
+fn a_program_that_logs_ends_when_its_output_cannot_be_written() {
+    let dir = work("a_program_that_logs_ends_when_its_output_cannot_be_written");
+    let programs = [
+        ("kept", "void main() {\n    for _ in 0..100 {\n        print(\"what the block of the output keeps, past the limit in all\")\n    }\n    Log.info($\"a line\")\n    print(\"end\")\n}\n"),
+        ("threads", "void lines() {\n    for i in 0..200000 {\n        Log.info($\"line {i}\")\n    }\n}\n\nasync void main() {\n    var logs = Task.run(lines)\n    for i in 0..200000 {\n        print($\"what is printed, {i}\")\n    }\n    await logs\n}\n"),
+    ];
+    for (command, way) in both_ways(&dir, &programs) {
+        let program = std::iter::once(command.get_program()).chain(command.get_args()).map(|word| format!("'{}'", word.to_string_lossy())).collect::<Vec<_>>().join(" ");
+        let line = format!("trap '' XFSZ; ulimit -f 1; exec {program} > out.txt");
+        for _ in 0..5 {
+            // The standard error is a pipe: the limit is on files.
+            let mut child = Command::new("sh").args(["-c", &line]).current_dir(&dir).stderr(Stdio::piped()).spawn().unwrap();
+            let mut pipe = child.stderr.take().unwrap();
+            let reader = std::thread::spawn(move || {
+                let mut told = Vec::new();
+                std::io::Read::read_to_end(&mut pipe, &mut told).unwrap();
+                String::from_utf8_lossy(&told).into_owned()
+            });
+            let start = std::time::Instant::now();
+            let status = loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    break status;
+                }
+                if start.elapsed().as_secs() >= 20 {
+                    child.kill().unwrap();
+                    child.wait().unwrap();
+                    panic!("{way}: hangs");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            };
+            let told = reader.join().unwrap();
+            let last: Vec<&str> = told.lines().rev().take(2).collect();
+            assert_eq!(status.code(), Some(1), "{way}: {last:?}");
+            assert!(told.contains("error: cannot write output: File too large"), "{way}: {last:?}");
+            assert!(way.starts_with("threads") || last.iter().any(|line| line.ends_with(" INFO  a line")), "{way}: {last:?}");
+        }
+    }
+}
+
 /// `isTerminal()` on a real terminal (choice 1901), interpreted and compiled: `script` runs the
 /// program on a terminal of its own (a pty), where the input, the output, the standard error and
 /// `/dev/tty` opened as a file are terminals; sent into files they are not, `/dev/tty` still is.
@@ -6851,6 +6897,32 @@ fn the_c_of_std_is_not_taken_from_a_cache_others_can_write() {
     assert_eq!(ran(&built), (0, String::new(), String::new()));
     assert_eq!(ran(&Command::new(program(&dir, "agree")).current_dir(&dir).finished()), (0, AGREED.to_string(), String::new()));
     assert_eq!(objects_in(&cache), Vec::new());
+}
+
+/// A program whose name starts with `@` or `-` is built under that name: the C compiler and the
+/// tools of the system read `@name` as a file of options, and `-name` as an option.
+#[test]
+fn a_program_named_as_an_option() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_program_named_as_an_option");
+    write(&dir, "@flags.sg", HELLO);
+    write(&dir, "flags", "-o elsewhere.out");
+    write(&dir, "plain.sg", HELLO);
+    write(&dir, "kit.sg", "export int twice(int n) {\n    return n * 2\n}\n");
+    for (args, made) in [
+        (&["build", "@flags.sg"][..], program(&dir, "@flags")),
+        (&["build", "plain.sg", "-o", "-y"], program(&dir, "-y")),
+        (&["build", "--library", "kit.sg", "-o", "@flags"], dir.join("@flags")),
+        (&["build", "--shared", "kit.sg", "-o", "-kit"], dir.join("-kit")),
+    ] {
+        let _ = std::fs::remove_file(&made);
+        let built = sg(&dir, args);
+        assert_eq!((built.status.code(), text(&built.stderr).as_str()), (Some(0), ""), "{args:?}");
+        assert!(made.is_file(), "{args:?}");
+        assert!(!dir.join("elsewhere.out").exists(), "{args:?}: the options of a file were read");
+    }
 }
 
 /// A program that writes lines of the log, and gives it no output, holds nothing of the outputs of

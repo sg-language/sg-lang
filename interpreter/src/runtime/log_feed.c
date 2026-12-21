@@ -24,6 +24,9 @@ typedef struct sg_log_feed {
     int64_t left;
     /* Its `LogFeed` ends: the lines made from now on are not its. */
     bool stopped;
+    /* Its task has ended. The feed is let go by the later of the two: a panic under a `TaskGroup`
+       cancels the task, which may end before the feed is stopped (choice 3951). */
+    bool closed;
     /* The task that waits for lines, under the clock's lock, and for how many. */
     struct sg_log_wait* waiter;
     int64_t wants;
@@ -125,14 +128,20 @@ static int64_t sg_log_feed_open(int32_t level, int32_t capacity, int64_t bytes, 
     sg_mtx_unlock(&sg_log_feeds_lock);
     return (int64_t)(intptr_t)f;
 }
+static void sg_log_feed_free(sg_log_feed* f) {
+    SG_KEPT(-1);
+    free(f);
+}
 /* `System.logFeedStop(id)`: every line made before the call is the output's, and none after it. */
 static void sg_log_feed_stop(int64_t id) {
     sg_log_feed* f = (sg_log_feed*)(intptr_t)id;
     sg_log_flush();
     sg_mtx_lock(&sg_log_feeds_lock);
+    bool last = f->closed;
     f->stopped = true;
-    sg_log_feed_tell(f);
+    if (!last) sg_log_feed_tell(f);
     sg_mtx_unlock(&sg_log_feeds_lock);
+    if (last) sg_log_feed_free(f);
 }
 static bool sg_log_feed_stopped(int64_t id) {
     sg_log_feed* f = (sg_log_feed*)(intptr_t)id;
@@ -313,7 +322,8 @@ static void sg_log_feed_done(int64_t id, bool refused) {
     f->given.len = f->given.lines = 0;
     sg_mtx_unlock(&sg_log_feeds_lock);
 }
-/* `System.logFeedClose(id)`: the feed is let go; gives how many lines its output never took. */
+/* `System.logFeedClose(id)`: the task of the output ends, and what the feed holds is let go; gives
+   how many lines the output never took. */
 static int64_t sg_log_feed_close(int64_t id) {
     sg_log_feed* f = (sg_log_feed*)(intptr_t)id;
     sg_mtx_lock(&sg_log_feeds_lock);
@@ -324,11 +334,12 @@ static int64_t sg_log_feed_close(int64_t id) {
         }
     }
     int64_t left = f->left + sg_log_lines_said(&f->waiting) + sg_log_lines_said(&f->given);
-    sg_mtx_unlock(&sg_log_feeds_lock);
     sg_log_lines_free(&f->waiting);
     sg_log_lines_free(&f->given);
-    SG_KEPT(-1);
-    free(f);
+    bool last = f->stopped;
+    f->closed = true;
+    sg_mtx_unlock(&sg_log_feeds_lock);
+    if (last) sg_log_feed_free(f);
     return left;
 }
 /* `await System.logFeedNextAsync(id, atLeast, token)`, in the frame of the task: until the feed holds

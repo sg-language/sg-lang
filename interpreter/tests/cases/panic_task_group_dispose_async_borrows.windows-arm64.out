@@ -1,0 +1,8 @@
+panic: stop
+  --> panic_task_group_dispose_async_borrows.sg:33:9
+ 33 |         panic("stop")
+    |         ^^^^^^^^^^^^^
+  in the task `breaks` started here:
+  --> panic_task_group_dispose_async_borrows.sg:48:15
+ 48 |     first.add(breaks())
+    |               ^^^^^^^^

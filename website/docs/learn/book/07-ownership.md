@@ -741,5 +741,6 @@ error: `tx` ends with its block, in a function that is not async, and `Transacti
 ```
 
 It ends only from a name, too: a value with no name would end inside its line, between two parts of it, so
-`print(conn.begin().count())` is an error whose hint names it first, `var value = conn.begin()`. A panic does not await
-it: what the value holds ends without it.
+`print(conn.begin().count())` is an error whose hint names it first, `var value = conn.begin()`. So is
+`result ?? 0` when the error it passes over holds such a value: a `match` gives that error a name. A panic does not
+await it: what the value holds ends without it.

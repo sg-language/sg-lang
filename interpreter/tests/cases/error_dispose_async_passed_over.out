@@ -1,0 +1,20 @@
+error: the error `??` passes over, a `Tx`, ends inside its line, and `Tx` ends with `disposeAsync`
+  `disposeAsync` is awaited where its value ends, which is where a variable ends
+  --> error_dispose_async_passed_over.sg:30:12
+ 30 |     return count() ?? 3
+    |            ^^^^^^^
+  hint: give the error a name: `var result = count()`, then `match result { Ok(value) => ...  Error(error) => ... }`
+
+error: the error `??` passes over, a `Refused`, which holds a `Tx` (the field `tx` of `Refused`), ends inside its line, and `Tx` ends with `disposeAsync`
+  `disposeAsync` is awaited where its value ends, which is where a variable ends
+  --> error_dispose_async_passed_over.sg:35:12
+ 35 |     return result ?? 4
+    |            ^^^^^^
+  hint: give the error a name: `match result { Ok(value) => ...  Error(error) => ... }`
+
+error: the error `??` passes over, a `Tx`, ends inside its line, and `Tx` ends with `disposeAsync`
+  `disposeAsync` is awaited where its value ends, which is where a variable ends
+  --> error_dispose_async_passed_over.sg:41:13
+ 41 |     var n = count() ?? return
+    |             ^^^^^^^
+  hint: give the error a name: `var result = count()`, then `match result { Ok(value) => ...  Error(error) => ... }`

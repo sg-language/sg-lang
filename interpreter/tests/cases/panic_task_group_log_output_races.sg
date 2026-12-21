@@ -1,0 +1,48 @@
+// A panic under a `TaskGroup` cancels the task of an output and then stops its feed (choice 3951).
+// Stopping waits for the lines that are being written, here many of another thread, and the task
+// may end meanwhile: what the two hold together is let go by the later of them.
+struct Waits : ILogOutput {
+    public async Result<void, LogOutputError> writeAsync(ref this, read LogBatch batch, read CancellationToken token) {
+        _ = await Task.delay(60000, token)
+        return Ok()
+    }
+}
+
+async void holds() {
+    var feed = Log.sendTo(Waits {}, LogOutputOptions { batchTime = 0 })
+    Log.info($"given to the output")
+    await Task.delay(1)
+    panic("the task gives up")
+}
+
+void writes(int lines) {
+    for i in 0..lines {
+        Log.info($"line {i}")
+    }
+}
+
+async void other(int rounds) {
+    for _ in 0..rounds {
+        await Task.delay(1)
+    }
+}
+
+async void rounds() {
+    for _ in 0..10 {
+        var group = TaskGroup()
+        var lines = Task.run(writes, 10000)
+        for _ in 0..6 {
+            group.add(other(5))
+        }
+        group.add(holds())
+        await group.whenAll()
+        await lines
+    }
+}
+
+Result<void, IoError> main(List<string> args) {
+    try Log.toFile(Path.join(args[0], "races.log"))
+    rounds().wait()
+    print("the program goes on")
+    return Ok()
+}

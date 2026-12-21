@@ -1,0 +1,31 @@
+// The numbers of a record as an output reads them (choice 3977): each value a field has, the
+// negative ones, the ends of the types and the fractions that are no number among them.
+struct Shows : ILogOutput {
+    public async Result<void, LogOutputError> writeAsync(ref this, read LogBatch batch, read CancellationToken token) {
+        for record in read batch {
+            for field in record.fields() {
+                print($"{field.name} = {field.value}")
+            }
+        }
+        return Ok()
+    }
+}
+
+async void main() {
+    if true {
+        var feed = Log.sendTo(Shows {})
+        double longitude = -0.1276
+        double zero = -0.0
+        double below = -double.Infinity
+        double above = double.Infinity
+        double none = double.NaN
+        double least = double.MinValue
+        float half = -0.5
+        Log.info($"{longitude} {zero} {below} {above} {none} {least} {half}")
+        long lowest = long.MinValue
+        ulong highest = ulong.MaxValue
+        sbyte small = -128
+        Log.info($"{lowest} {highest} {small}")
+    }
+    print("ended")
+}

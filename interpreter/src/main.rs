@@ -184,6 +184,9 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         Made::Program | Made::Tests => sg::cc::program_file(&out),
         _ => out,
     };
+    // A C compiler, a linker and `ar` read `@name` as a file of options and `-name` as an option,
+    // wherever it stands: such a file is given to them as `./@name`.
+    let out = if out.starts_with(['@', '-']) { format!("./{out}") } else { out };
     // A library is code that may be placed anywhere, so that the static one goes into a
     // program that is (PIE) and into a shared library too.
     let object = work.path().join(format!("{name}.o"));

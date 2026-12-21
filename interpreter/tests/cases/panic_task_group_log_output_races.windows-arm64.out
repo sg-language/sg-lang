@@ -1,0 +1,8 @@
+panic: the task gives up
+  --> panic_task_group_log_output_races.sg:15:5
+ 15 |     panic("the task gives up")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `holds` started here:
+  --> panic_task_group_log_output_races.sg:37:19
+ 37 |         group.add(holds())
+    |                   ^^^^^^^

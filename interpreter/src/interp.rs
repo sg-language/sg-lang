@@ -691,6 +691,9 @@ pub struct Cancel {
     /// The sources linked to it (`CancellationSource.linked`, 1775), cancelled with it; those
     /// that are gone are let go of now and then.
     linked: Vec<std::rc::Weak<RefCell<Cancel>>>,
+    /// The source it is linked to, which it keeps until it is cancelled: a cancel passes a source
+    /// that only the one linked to it still holds.
+    parent: Option<Rc<RefCell<Cancel>>>,
 }
 
 /// A `TaskGroup` (1716 to 1719): its tasks, of which those that have ended are let go of the next
@@ -1294,6 +1297,7 @@ impl Sched {
                 return;
             }
             source.cancelled = true;
+            source.parent = None;
             (std::mem::take(&mut source.delays), std::mem::take(&mut source.waits))
         };
         // The sources linked to it go first, as compiled code ends them: before its own waits.
@@ -1758,6 +1762,18 @@ fn isolates_now() -> bool {
 /// Whether the task of this fiber is under a group, so that the tasks it starts are too.
 fn bounded_now() -> bool {
     FIBER_TASK.with(|task| task.borrow().as_ref().and_then(|(task, _, _)| task.upgrade()).is_some_and(|task| task.try_borrow().is_ok_and(|task| task.bounded)))
+}
+
+/// A panic of this fiber with the place its task was started, unless it shows a second place already:
+/// the line of a task started inside this one, or the borrow it met.
+fn in_its_task(diag: Diag) -> Diag {
+    if diag.related.is_some() {
+        return diag;
+    }
+    match FIBER_TASK.with(|task| task.borrow().as_ref().map(|(_, started, name)| (*started, name.clone()))) {
+        Some((started, name)) => diag.related(started, format!("in the task `{}` started here", short_name(&name))),
+        None => diag,
+    }
 }
 
 /// Whether this fiber unwinds a panic that ends its task alone, with no other stop of the run.
@@ -5140,6 +5156,10 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// Ends the process from inside a function C called, where nothing can be unwound: what
     /// was printed goes out, then the panic or the error, shown as at the end of a run.
     fn die(&self, stop: Stop) -> ! {
+        let stop = match stop {
+            Stop::Diag(diag) if diag.kind == crate::diag::Kind::Panic => Stop::Diag(in_its_task(diag)),
+            other => other,
+        };
         ending();
         crate::sys::terminal_back();
         if let Ok(mut out) = self.io.out.try_borrow_mut() {
@@ -5173,12 +5193,8 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// as it unwinds, as compiled code tells it where it panics. A panic tells which task, as one
     /// that ends the run does (see `start_fiber`).
     fn tell_untold(&mut self) {
-        let Some(mut diag) = UNTOLD.with(|untold| untold.borrow_mut().take()) else { return };
-        if diag.related.is_none() {
-            if let Some((started, name)) = FIBER_TASK.with(|task| task.borrow().as_ref().map(|(_, started, name)| (*started, name.clone()))) {
-                diag = diag.related(started, format!("in the task `{}` started here", short_name(&name)));
-            }
-        }
+        let Some(diag) = UNTOLD.with(|untold| untold.borrow_mut().take()) else { return };
+        let diag = in_its_task(diag);
         let text = diag.render_in(self.io.sources);
         if self.in_test {
             self.io.test_err.borrow_mut().push_str(&text);
@@ -5263,7 +5279,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                     _ => unreachable!("a list of tasks"),
                 })
                 .collect();
-            if let Some(first) = tasks.iter().position(|task| matches!(task.borrow().state, TaskState::Done(_))) {
+            if let Some(first) = tasks.iter().position(|task| matches!(task.borrow().state, TaskState::Done(_) | TaskState::Panicked)) {
                 list.cells_mut().remove(first);
                 let value = self.await_task(&tasks[first], at)?;
                 return Ok(self.ended_task(value, at));
@@ -8797,11 +8813,12 @@ impl<'a, 'e> Interp<'a, 'e> {
             Callee::Cancel(CancelCall::Linked) => {
                 let parent = self.token(&args[0], frame)?;
                 let source = Rc::new(RefCell::new(Cancel::default()));
-                if let Some(parent) = parent {
-                    let mut parent = parent.borrow_mut();
+                if let Some(held) = parent {
+                    let mut parent = held.borrow_mut();
                     if parent.cancelled {
                         source.borrow_mut().cancelled = true;
                     } else {
+                        source.borrow_mut().parent = Some(held.clone());
                         if parent.linked.len() >= 64 && parent.linked.len().is_power_of_two() {
                             parent.linked.retain(|child| child.strong_count() > 0);
                         }
@@ -11372,18 +11389,19 @@ impl<'a, 'e> Interp<'a, 'e> {
         })
     }
 
-    /// A line of the log to the standard error, after what was printed; a standard error whose
-    /// reader is gone ends the program, as with `printError`.
+    /// A line of the log to the standard error, after what was printed. An output that takes nothing
+    /// ends the program once the line is written; a standard error whose reader is gone ends it, as
+    /// with `printError`.
     fn log_to_error(&mut self, line: &str) -> Res<()> {
         if self.in_test {
             self.io.test_err.borrow_mut().push_str(line);
             return Ok(());
         }
-        self.flush_out()?;
+        let flushed = self.flush_out();
         let written = self.io.world.borrow_mut().err.write_all(line.as_bytes());
         match written {
             Err(error) if cfg!(unix) && error.kind() == std::io::ErrorKind::BrokenPipe => Err(output_failed(error)),
-            _ => Ok(()),
+            _ => flushed,
         }
     }
 

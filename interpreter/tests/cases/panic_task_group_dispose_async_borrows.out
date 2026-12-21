@@ -1,0 +1,21 @@
+inner 1 ends with a text that lies on the heap 1
+guard 2 ends with another that lies on the heap 2
+inner 2 ends with another that lies on the heap 2
+inner 3 ends with another that lies on the heap 2
+after both
+panic: stop
+  --> panic_task_group_dispose_async_borrows.sg:33:9
+ 33 |         panic("stop")
+    |         ^^^^^^^^^^^^^
+  in the task `breaks` started here:
+  --> panic_task_group_dispose_async_borrows.sg:48:15
+ 48 |     first.add(breaks())
+    |               ^^^^^^^^
+panic: as it ends
+  --> panic_task_group_dispose_async_borrows.sg:11:13
+ 11 |             panic("as it ends")
+    |             ^^^^^^^^^^^^^^^^^^^
+  in the task `clears` started here:
+  --> panic_task_group_dispose_async_borrows.sg:51:16
+ 51 |     second.add(clears())
+    |                ^^^^^^^^

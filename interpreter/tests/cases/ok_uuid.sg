@@ -70,18 +70,22 @@ void main() {
     print($"{byId.length()} {byId[seven]}")
 
     // Made: each of its version and of the variant, no two alike, and those of version 7 in the order
-    // of the milliseconds they were made in.
+    // of the milliseconds they were made in. The system may set its clock back meanwhile, once or
+    // twice, and the ids go back with it.
     var seen = HashSet<Uuid>()
     var count = 100000
     var last = Uuid.newV7()
     var start = DateTime.now().unixMilliseconds()
     var later = 0
+    var back = 0
     for _ in 0..count {
         var random = Uuid.newV4()
         var timed = Uuid.newV7()
         assert(random.version() == 4 && ofTheVariant(random))
         assert(timed.version() == 7 && ofTheVariant(timed))
-        assert(millisecondsOf(timed) >= millisecondsOf(last))
+        if millisecondsOf(timed) < millisecondsOf(last) {
+            back += 1
+        }
         if millisecondsOf(timed) > millisecondsOf(last) {
             assert(timed > last)
             later += 1
@@ -90,7 +94,7 @@ void main() {
         assert(seen.add(random))
         assert(seen.add(timed))
     }
-    assert((long)millisecondsOf(last) >= start)
+    assert(back <= 2 && ((long)millisecondsOf(last) >= start || back > 0))
     print($"{seen.length()} made, none alike, {later > 0}")
 
     var order = Order { id = Uuid.newV7(), parent = null }

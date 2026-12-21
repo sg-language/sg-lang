@@ -1,0 +1,23 @@
+// A panic in an `export` function that C called ends the process under a `TaskGroup` too, as one in
+// a `lock` block does: nothing unwinds through the frames of C, which may hold a lock or have
+// changed half of what they work on.
+extern {
+    void qsort(raw void base, nuint count, nuint size, CFunc<raw void, raw void, int> compare)
+}
+
+export int compareInts(raw void a, raw void b) {
+    panic("compared")
+}
+
+async void sorts() {
+    var items = Memory.allocate<int>(2)
+    unsafe qsort((raw void)items, 2, 4, compareInts)
+}
+
+async void main() {
+    print("before")
+    var group = TaskGroup()
+    group.add(sorts())
+    await group.whenAll()
+    print("after")
+}

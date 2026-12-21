@@ -1,0 +1,13 @@
+longitude = -0.1276
+zero = -0
+below = -Infinity
+above = Infinity
+none = NaN
+least = -1.7976931348623157e+308
+half = -0.5
+lowest = -9223372036854775808
+highest = 18446744073709551615
+small = -128
+ended
+<time> INFO  -0.1276 -0 -Infinity Infinity NaN -1.7976931348623157e+308 -0.5
+<time> INFO  -9223372036854775808 18446744073709551615 -128

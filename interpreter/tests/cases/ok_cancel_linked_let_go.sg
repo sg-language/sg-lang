@@ -1,0 +1,36 @@
+// A cancel passes a linked source that nothing but the source linked to it still holds, however many
+// such sources lie between, and reaches a wait at the end of them.
+CancellationSource past(read CancellationToken token, int between) {
+    var last = CancellationSource.linked(token)
+    for _ in 0..between {
+        var next = CancellationSource.linked(last.token())
+        last = next
+    }
+    return last
+}
+
+async void waits(CancellationToken token, int between) {
+    var waited = await Task.delay(60000, token)
+    print($"past {between}: {waited is Error(_)}")
+}
+
+async void main() {
+    for between in 0..4 {
+        var outer = CancellationSource()
+        var last = past(outer.token(), between)
+        var beside = past(outer.token(), between)
+        var task = waits(last.token(), between)
+        outer.cancel()
+        await task
+        print($"{last.isCancelled()} {beside.isCancelled()}")
+    }
+    // The clock cancels as `cancel` does.
+    var limit = CancellationSource.after(1)
+    var last = past(limit.token(), 3)
+    await waits(last.token(), 3)
+    // One whose sources are let go of in the other order, and none of them cancelled.
+    var kept = CancellationSource()
+    var ends = past(kept.token(), 3)
+    _ = kept
+    print(ends.isCancelled())
+}

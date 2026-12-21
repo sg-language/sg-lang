@@ -1,0 +1,39 @@
+// A panic in `disposeAsync` is a panic of the task its value ends in: the rest of that task does
+// not run, and its other values end.
+struct Session : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"ending {this.name}")
+        if this.name == "bad" {
+            panic("it does not end")
+        }
+        print($"ended {this.name}")
+    }
+}
+
+struct Plain : IDisposable {
+    string name
+
+    public void dispose(ref this) {
+        print($"plain {this.name}")
+    }
+}
+
+async void work() {
+    var plain = Plain { name = "p".clone() }
+    if plain.name == "p" {
+        var first = Session { name = "first".clone() }
+        var bad = Session { name = "bad".clone() }
+        print($"{first.name} and {bad.name}")
+    }
+    print("never")
+}
+
+async void main() {
+    var group = TaskGroup()
+    group.add(work())
+    _ = await group.whenAll(CancellationToken.None)
+    print("after the group")
+}

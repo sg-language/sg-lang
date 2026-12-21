@@ -1,0 +1,123 @@
+// The names of an arm in its `when` condition look at the value where it lies: what they show is what
+// the arms below are given, also of a value that counts as it is looked at, and a way out from the
+// condition ends the whole value once.
+struct Seen {
+    atomic int looks
+    string text
+
+    bool look(read this, int most) {
+        return this.looks.fetchAdd(1) >= most
+    }
+}
+
+struct Loud : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        print($"end of {this.name}")
+    }
+}
+
+union Kind {
+    Watched(Seen seen)
+    Pair(Loud first, Loud second)
+    Either(Loud one)
+    Empty
+}
+
+Loud loud(read string name) {
+    return Loud { name = name.clone() }
+}
+
+Result<bool, string> check(read Loud loud, read string name) {
+    if name.length() == 0 {
+        return Error($"no name for {loud.name}".toString())
+    }
+    return Ok(loud.name == name)
+}
+
+string look(Kind kind) {
+    return match kind {
+        Watched(seen) when seen.look(2) => "at once".clone()
+        Watched(seen) when seen.look(2) => "at the second".clone()
+        Watched(seen) when seen.look(2) => $"at the third, {seen.text}".toString()
+        Watched(seen) => $"{seen.looks.load()} looks".toString()
+        Pair(first, _) when first.name == "b" => $"b: {first.name}".toString()
+        Pair(first, second) when first.name == "a" && second.name == "c" => $"a and {second.name}".toString()
+        Pair(first, _) or Either(first) when first.name == "d" => $"d: {first.name}".toString()
+        var other when other is Either(one) && one.name == "e" => "e".clone()
+        _ => "another".clone()
+    }
+}
+
+Result<string, string> tried(Kind kind, read string name) {
+    match kind {
+        Pair(first, second) when try check(second, name) => {
+            return Ok($"found {first.name} and {second.name}".toString())
+        }
+        Pair(first, _) => {
+            return Ok($"kept {first.name}".toString())
+        }
+        _ => {}
+    }
+    return Ok("nothing".clone())
+}
+
+async Result<string, string> triedLater(Kind kind, read string name) {
+    match kind {
+        Pair(first, second) when try check(second, name) => {
+            await Task.delay(1)
+            return Ok($"found {first.name} and {second.name}".toString())
+        }
+        Pair(first, _) => {
+            await Task.delay(1)
+            return Ok($"kept {first.name}".toString())
+        }
+        _ => {}
+    }
+    return Ok("nothing".clone())
+}
+
+string size(int n) {
+    return match n {
+        var small when small < 10 => $"{small} is small".toString()
+        var big when big % 2 == 0 => $"{big} is even".toString()
+        var any => $"{any}".toString()
+    }
+}
+
+string nullable(string? text) {
+    return match text {
+        null => "none".clone()
+        var held when held.length() > 3 => $"long: {held}".toString()
+        var held => held
+    }
+}
+
+async void main() {
+    print(look(Kind.Watched(Seen { looks = atomic 0, text = "seen".clone() })))
+    print(look(Kind.Watched(Seen { looks = atomic 2, text = "seen".clone() })))
+    print(look(Kind.Pair(loud("b"), loud("c"))))
+    print(look(Kind.Pair(loud("a"), loud("c"))))
+    print(look(Kind.Pair(loud("d"), loud("c"))))
+    print(look(Kind.Either(loud("d"))))
+    print(look(Kind.Either(loud("e"))))
+    print(look(Kind.Either(loud("f"))))
+    print(look(Kind.Empty))
+    for name in (List<string> { "y".clone(), "z".clone(), "".clone() }) {
+        match tried(Kind.Pair(loud("x"), loud("y")), name) {
+            Ok(text) => print(text)
+            Error(why) => print(why)
+        }
+        match await triedLater(Kind.Pair(loud("x"), loud("y")), name) {
+            Ok(text) => print(text)
+            Error(why) => print(why)
+        }
+    }
+    print(size(4))
+    print(size(12))
+    print(size(13))
+    print(nullable("text".clone()))
+    print(nullable("abc".clone()))
+    print(nullable(null))
+}
