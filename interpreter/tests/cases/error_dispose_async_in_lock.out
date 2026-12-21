@@ -1,0 +1,10 @@
+error: a value may end here, and its end calls `Own.disposeAsync`, which waits, and a `lock` block does not wait
+  a task that holds a lock waits for no other lock, task or channel, so locks, tasks and channels cannot deadlock one another
+  --> error_dispose_async_in_lock.sg:18:19
+ 18 |         var own = Own { name = "in lock" }
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^
+  `disposeAsync` awaits a task here:
+  --> error_dispose_async_in_lock.sg:6:9
+ 6 |         await Task.delay(1)
+   |         ^^^^^^^^^^^^^^^^^^^
+  hint: let the value end before the block or after it

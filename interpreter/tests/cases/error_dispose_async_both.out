@@ -1,0 +1,6 @@
+error: `Own` ends one way: it writes `dispose` or `disposeAsync`, not both
+  the language calls the one the type writes where the value ends, so the other would never run
+  --> error_dispose_async_both.sg:9:23
+ 9 |     public async void disposeAsync(ref this) {
+   |                       ^^^^^^^^^^^^
+  hint: keep `disposeAsync` when ending the value waits, `dispose` when it does not

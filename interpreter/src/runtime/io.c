@@ -1541,7 +1541,7 @@ static void sg_drop_writer_now(sg_writer* w) {
 /* A writer an async task drops is put at the end of the task's list (`sg_task.closing`), and
    the task awaits its closing on a thread of input and output where it was dropped (see
    `sg_closing_run`): the threads of the pool never write a file. */
-/* A value whose `dispose` is async goes on the same list, in the order of what was dropped
+/* A value that ends with `disposeAsync` goes on the same list, in the order of what was dropped
    (`held`, with `start`, which starts its `dispose` as a task, and `rest`, which ends what it
    holds and frees it); a writer has no `held`. */
 typedef struct sg_closing {
@@ -1577,27 +1577,25 @@ static void sg_closing_left(sg_task* job) {
         c = next;
     }
 }
-/* A value whose `dispose` is async ends: an async task puts it at the end of its list, and
-   awaits its `dispose` where it awaits the list (`sg_ends_poll`); outside a task its `dispose`
-   is waited for here. Then what it holds ends. */
+/* A value that ends with `disposeAsync` ends, which only an async function does: its task puts
+   it at the end of its list, and awaits its `disposeAsync` where it awaits the list
+   (`sg_ends_poll`). Then what it holds ends. Outside a task one ends only as a panic unwinds a thread of
+   `Task.run`, and a panic awaits nothing: what it holds ends at once, without its `disposeAsync`. */
 static void sg_end_put(void* held, struct sg_task* (*start)(void*), void (*rest)(void*)) {
-    if (sg_job_now) {
-        sg_closing* c = malloc(sizeof *c);
-        if (!c) abort();
-        c->next = NULL;
-        c->held = held;
-        c->start = start;
-        c->rest = rest;
-        c->w.fd = -1;
-        sg_closing** at = (sg_closing**)&sg_job_now->closing;
-        while (*at) at = &(*at)->next;
-        *at = c;
+    if (!sg_job_now) {
+        rest(held);
         return;
     }
-    struct sg_task* t = start(held);
-    sg_task_join(t, NULL);
-    sg_task_free(t);
-    rest(held);
+    sg_closing* c = malloc(sizeof *c);
+    if (!c) abort();
+    c->next = NULL;
+    c->held = held;
+    c->start = start;
+    c->rest = rest;
+    c->w.fd = -1;
+    sg_closing** at = (sg_closing**)&sg_job_now->closing;
+    while (*at) at = &(*at)->next;
+    *at = c;
 }
 #endif
 static inline void sg_drop_writer(sg_writer* w) {

@@ -1,0 +1,28 @@
+// The way out of a `try` ends a value whose `dispose` is async, in a function that is not async.
+struct Own : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end {this.name}")
+    }
+
+    public nint size(read this) {
+        return this.name.length()
+    }
+}
+
+Result<int, string> fails() {
+    return Error("no")
+}
+
+Result<Own, string> make() {
+    var own = Own { name = "x" }
+    var n = try fails()
+    return Ok(own)
+}
+
+async Result<void, string> main() {
+    var own = try make()
+    return Ok()
+}

@@ -1,0 +1,5 @@
+error: `disposeAsync` is not called by the program: it runs by itself, once, when the last owner of the value ends
+  --> error_dispose_async_called.sg:12:15
+ 12 |     await own.disposeAsync()
+    |               ^^^^^^^^^^^^
+  hint: to end it sooner, hand it to a function or a method that takes it by value; it ends where that one does

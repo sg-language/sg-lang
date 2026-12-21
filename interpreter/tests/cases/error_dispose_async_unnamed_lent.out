@@ -1,0 +1,6 @@
+error: this `Own` has no name and ends inside its line, and `Own` ends with `disposeAsync`
+  `disposeAsync` is awaited where its value ends, which is where a variable ends
+  --> error_dispose_async_unnamed_lent.sg:20:16
+ 20 |     print(size(Own { name = "x" }))
+    |                ^^^^^^^^^^^^^^^^^^
+  hint: give it a name first: `var value = Own { name = "x" }`

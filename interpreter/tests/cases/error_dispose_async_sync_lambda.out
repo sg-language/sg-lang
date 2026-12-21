@@ -1,0 +1,6 @@
+error: `own` ends with its block, in a function that is not async, and `Own` ends with `disposeAsync`
+  `disposeAsync` is awaited where its value ends, and only an async function awaits; one that is not async may make such a value, give it back and lend it
+  --> error_dispose_async_sync_lambda.sg:21:13
+ 21 |         var own = Own { name = "x" }
+    |             ^^^
+  hint: make the function async, or give `own` on: return it, or pass it to an async function

@@ -1,0 +1,5 @@
+error: an end of a value that waits is named `disposeAsync`: an async method has the name of the one that does not wait, with `Async` at the end
+  --> error_dispose_async_named_dispose.sg:5:23
+ 5 |     public async void dispose(ref this) {
+   |                       ^^^^^^^
+  hint: `async void disposeAsync(ref this) { ... }`

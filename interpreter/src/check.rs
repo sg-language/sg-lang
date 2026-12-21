@@ -2146,7 +2146,7 @@ fn func_sig(func: &Func, names: &Names, owner: Option<&str>) -> Res<FuncSig> {
         }
         if owner.is_some() && LANGUAGE_CALLS.contains(&func.name.as_str()) {
             return Err(Diag::error(func.name_span, format!("`{}` is not an iterator function: the language calls it where no call is written, and no `for` goes over it", func.name))
-                .note("`dispose`, `close`, `format`, `equals`, `compare`, `hash` and `clone` are the methods the language calls for a type"));
+                .note("`dispose`, `disposeAsync`, `close`, `format`, `equals`, `compare`, `hash` and `clone` are the methods the language calls for a type"));
         }
         if func.ret.name == "void" && func.ret.suffixes.is_empty() {
             return Err(Diag::error(Span::new(word.start, func.ret.span.end), "an iterator function gives a value at each `yield`: `void` is not one")
@@ -4600,6 +4600,7 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
         // A writer given to the function by value is closed before its end.
         if !leaves(&func.body, false) {
             checker.unclosed(0, None)?;
+            checker.ended_unawaited(0, None)?;
         }
         checker.borrow_conflicts()?;
         // What reads the body from here on takes a distinct type as the number it is.
@@ -5948,30 +5949,50 @@ fn closable<'s>(ty: &'s Ty, structs: &Structs, names: &Names) -> Option<Option<&
 }
 
 /// `: IDisposable` and `: IClosable` on a struct of the program: `dispose` is the one method that
-/// runs when the last owner ends, written as `void dispose(ref this)`, and only there; `close`
-/// takes the value and says how closing went.
+/// runs when the last owner ends, written as `void dispose(ref this)`, or `disposeAsync`, written
+/// `async void disposeAsync(ref this)` and awaited there (choice 3947), one of the two and only
+/// there; `close` takes the value and says how closing went.
 fn disposal_rules(prog: &Program, structs: &Structs, copyable: &Said, names: &Names) -> Res<()> {
     for decl in &prog.structs {
         let info = &structs[&decl.name];
         let short = short_name(&decl.name);
         let said = |interface: &str| decl.interfaces.iter().find(|(name, _)| name == interface).map(|(_, span)| *span);
-        let dispose = decl.methods.iter().find(|method| method.name == "dispose");
+        let written = |name: &str| decl.methods.iter().find(|method| method.name == name);
+        if let (Some(_), Some(later)) = (written("dispose"), written("disposeAsync")) {
+            return Err(Diag::error(later.name_span, format!("`{short}` ends one way: it writes `dispose` or `disposeAsync`, not both"))
+                .note("the language calls the one the type writes where the value ends, so the other would never run")
+                .hint("keep `disposeAsync` when ending the value waits, `dispose` when it does not"));
+        }
+        let dispose = written("dispose").or_else(|| written("disposeAsync"));
         match (said("IDisposable"), dispose) {
             (Some(span), None) => {
                 return Err(Diag::error(span, format!("`{short}` is `IDisposable`, so it says what is done when it ends"))
-                    .hint("a method `void dispose(ref this) { ... }`"));
+                    .hint("a method `void dispose(ref this) { ... }`, or `async void disposeAsync(ref this) { ... }` when ending it waits"));
             }
             (None, Some(method)) => {
-                return Err(Diag::error(method.name_span, "`dispose` runs by itself only on an `IDisposable` type, and it is called by nothing else")
+                return Err(Diag::error(method.name_span, format!("`{}` runs by itself only on an `IDisposable` type, and it is called by nothing else", method.name))
                     .hint(format!("`struct {short} : IDisposable`, or another name for the method")));
             }
             (Some(_), Some(method)) => {
-                let sig = &info.methods["dispose"];
-                // An async `dispose` is awaited where the value ends in an async task, and waited
-                // for where it ends outside one.
+                let name = method.name.as_str();
+                let sig = &info.methods[name];
+                // `disposeAsync` is awaited where the value ends, which only an async function
+                // does (choice 3949); `dispose` runs in place.
+                match (name, sig.is_async) {
+                    ("dispose", true) => {
+                        return Err(Diag::error(method.name_span, "an end of a value that waits is named `disposeAsync`: an async method has the name of the one that does not wait, with `Async` at the end")
+                            .hint("`async void disposeAsync(ref this) { ... }`"));
+                    }
+                    ("disposeAsync", false) => {
+                        return Err(Diag::error(method.name_span, "`disposeAsync` is async: it is awaited where the value ends")
+                            .hint("`async void disposeAsync(ref this) { ... }`, or `void dispose(ref this) { ... }` when ending the value does not wait"));
+                    }
+                    _ => {}
+                }
                 let shaped = sig.this == Some(This::Ref) && sig.holder.is_none() && sig.params.is_empty() && sig.ret == Ty::Void;
                 if !shaped {
-                    let diag = Diag::error(method.name_span, "`dispose` is written `void dispose(ref this)`: it takes the value it ends and nothing else, and gives nothing");
+                    let written = if sig.is_async { "async void disposeAsync(ref this)" } else { "void dispose(ref this)" };
+                    let diag = Diag::error(method.name_span, format!("`{name}` is written `{written}`: it takes the value it ends and nothing else, and gives nothing"));
                     return Err(match sig.ret == Ty::Void {
                         false => diag.note("nobody calls it, so there is nobody to give a value or an error to; a `close(this)` that gives a `Result` can, with `: IClosable`"),
                         true => diag,
@@ -6049,7 +6070,7 @@ fn default_method_rules(prog: &Program) -> Res<()> {
                 "equals" if said("IEquatable") => "`==` and `!=`",
                 "hash" if said("IHashable") => "a `HashMap` and a `HashSet`",
                 "compare" if said("IComparable") => "`<` and `sort`",
-                "dispose" if said("IDisposable") => "the end of the value",
+                "dispose" | "disposeAsync" if said("IDisposable") => "the end of the value",
                 _ => continue,
             };
             return Err(Diag::error(param.span, format!("`{}` is called by {used_by}, which gives it every argument, so `{}` has no default value", method.name, param.name)));
@@ -6161,6 +6182,64 @@ fn kept_open(ty: &Ty, structs: &Structs, enums: &Enums, names: &Names, seen: &mu
             })
         }
         _ => None,
+    }
+}
+
+/// The part of a type that ends with `disposeAsync`, and where it lies: a value of it ends only in an
+/// async function, which awaits that `dispose` where the value ends.
+fn ends_async(ty: &Ty, structs: &Structs, enums: &Enums, names: &Names, seen: &mut Vec<String>) -> Option<(Ty, String)> {
+    let inner = |ty: &Ty, seen: &mut Vec<String>| ends_async(ty, structs, enums, names, seen);
+    match ty {
+        // Behind an interface: a value of any type that names it, or an interface over it.
+        Ty::Interface(wanted) => {
+            if seen.contains(wanted) {
+                return None;
+            }
+            seen.push(wanted.clone());
+            let mut having: Vec<&String> = names.implements.iter().filter(|(_, said)| names.names_interface(said, wanted)).map(|(name, _)| name).collect();
+            having.sort();
+            having.into_iter().find_map(|name| {
+                let behind = if enums.contains_key(name) { Ty::Enum(name.clone()) } else { Ty::Struct(name.clone()) };
+                inner(&behind, seen).map(|(part, at)| match at.is_empty() {
+                    true => (part, format!(" (a `{}` may be behind an `{}`)", short_name(name), short_name(wanted))),
+                    false => (part, at),
+                })
+            })
+        }
+        Ty::Struct(name) if structs.get(name).is_some_and(|info| info.disposable && info.methods.contains_key("disposeAsync")) => Some((ty.clone(), String::new())),
+        // A channel holds the items sent and not received, until its last owner lets it go.
+        Ty::Shared(item, _) | Ty::Locked(item) | Ty::Ptr(item) | Ty::Nullable(item) | Ty::List(item) | Ty::Set(item) | Ty::Array(item, _) | Ty::Channel(item) | Ty::Sender(item) | Ty::Task(item) => {
+            inner(item, seen)
+        }
+        Ty::Result(a, b) | Ty::Map(a, b) => inner(a, seen).or_else(|| inner(b, seen)),
+        Ty::Tuple(items, _) => items.iter().find_map(|item| inner(item, seen)),
+        Ty::Struct(name) | Ty::Enum(name) => {
+            if seen.contains(name) {
+                return None;
+            }
+            seen.push(name.clone());
+            fields_of(name, structs, enums).find_map(|(field, field_ty)| {
+                inner(field_ty, seen).map(|(part, at)| match at.is_empty() {
+                    true => (part, format!(" (the field `{field}` of `{}`)", short_name(name))),
+                    false => (part, at),
+                })
+            })
+        }
+        _ => None,
+    }
+}
+
+/// The parts of an expression that give its value on, by where they are written: what is
+/// taken there takes them (`Checker::carried`).
+fn carried_parts(expr: &Expr) -> Vec<(usize, usize)> {
+    let at = |part: &Expr| (part.span.start, part.span.end);
+    match &expr.kind {
+        ExprKind::Try { expr: inner, .. } | ExprKind::Await(inner) | ExprKind::Unsafe(inner) | ExprKind::New(inner) | ExprKind::NewShared { value: inner, .. } => vec![at(inner)],
+        ExprKind::Cond { then, els, .. } => vec![at(then), at(els)],
+        ExprKind::Coalesce { left, right, .. } => vec![at(left), at(right)],
+        ExprKind::Match { arms, .. } => arms.iter().filter_map(|arm| arm.value.as_ref()).map(at).collect(),
+        ExprKind::Select { arms, .. } => arms.iter().filter_map(|arm| arm.value.as_ref()).map(at).collect(),
+        _ => Vec::new(),
     }
 }
 
@@ -7960,7 +8039,7 @@ const OVER: &str = "#over";
 /// bodies of its lambdas (`lambda_bodies`): no name can be written so.
 const LENT: &str = "#lent";
 
-const LANGUAGE_CALLS: [&str; 7] = ["dispose", "close", "format", "equals", "compare", "hash", "clone"];
+const LANGUAGE_CALLS: [&str; 8] = ["dispose", "disposeAsync", "close", "format", "equals", "compare", "hash", "clone"];
 
 /// Notes each method of a copy of a generic struct that a body, read to its end, calls.
 fn methods_called(body: &mut Block) {
@@ -8971,7 +9050,7 @@ fn type_methods<'t>(
         // What the language calls where no call is written is given no types (choice 2813).
         if let (Some(param), true) = (method.generics.first(), LANGUAGE_CALLS.contains(&method.name.as_str())) {
             return Err(Diag::error(param.span, format!("`{}` has no type parameters of its own: the language calls it where no call is written, and gives it no types", method.name))
-                .note("`dispose`, `close`, `format`, `equals`, `compare`, `hash` and `clone` are the methods the language calls for a type"));
+                .note("`dispose`, `disposeAsync`, `close`, `format`, `equals`, `compare`, `hash` and `clone` are the methods the language calls for a type"));
         }
         if methods.insert(method.name.clone(), func_sig(method, names, Some(owner))?).is_some() {
             return Err(Diag::error(method.name_span, format!("method `{}` is defined twice", method.name)));
@@ -10855,6 +10934,14 @@ struct Checker<'a> {
     /// lent, not moved. The declaration says it, so nothing is written in front of the value
     /// (choice 3354).
     lent_arg: Option<Span>,
+    /// The value about to be checked is taken where it is given (a variable, a parameter that
+    /// is not lent, a field, an item, what is returned), not left to end inside its line: a value
+    /// that ends with `disposeAsync` may be one with no name there.
+    taking: bool,
+    /// For each expression being checked, the parts that give its value on, which take a value
+    /// as it does: the inside of `try` and `await`, the arms of `?:` and `match`, the sides of
+    /// `??`.
+    carried: Vec<Vec<(usize, usize)>>,
     /// Where the value of an arm of `?:`, of a `match` or of a `select`, or of the right side
     /// of `??`, is written, while it is made to fit the type of its place. One with no name
     /// ends with that part (see `unnamed_in_arm`), so no hint writes `read` in front of it.
@@ -11259,6 +11346,8 @@ impl<'a> Checker<'a> {
             is_async: false,
             awaiting: false,
             lent_arg: None,
+            taking: false,
+            carried: Vec::new(),
             arm: None,
             unsafe_at: None,
             log_guarded: HashSet::new(),
@@ -11573,6 +11662,83 @@ impl<'a> Checker<'a> {
             return Err(diag.hint(hint));
         }
         Ok(())
+    }
+
+    /// A value that ends with `disposeAsync` ends only in an async function, which awaits it where
+    /// the value ends (choice 3949): in a function that does not wait, a variable of the
+    /// scopes from `from` on that still holds one where they end is a mistake. `exit`: the way
+    /// out that ends them, or `None` for the end of the innermost block. A panic ends them
+    /// without their `dispose`, as `exit` does.
+    fn ended_unawaited(&self, from: usize, exit: Option<(Span, &str)>) -> Res<()> {
+        if self.is_async || matches!(exit, Some((_, "exit"))) {
+            return Ok(());
+        }
+        for var in self.scopes[from..].iter().flat_map(|scope| &scope.vars) {
+            if var.declared.is_borrow() || (var.moved.whole.is_some() && !var.moved.partly) {
+                continue;
+            }
+            let Some((part, at)) = ends_async(&var.declared, self.structs, self.enums, self.names, &mut Vec::new()) else { continue };
+            let name = &var.name;
+            let holds = match part == var.declared {
+                true => String::new(),
+                false => format!(", which holds a `{part}`{at},"),
+            };
+            let diag = match exit {
+                Some((span, word)) => Diag::error(span, format!("`{name}`{holds} ends at this `{word}`, in a function that is not async, and `{part}` ends with `disposeAsync`"))
+                    .related(var.at, "it is made here"),
+                None => {
+                    let ends = if var.param { "the function" } else { "its block" };
+                    Diag::error(var.at, format!("`{name}`{holds} ends with {ends}, in a function that is not async, and `{part}` ends with `disposeAsync`"))
+                }
+            };
+            let hint = match self.in_test {
+                true => format!("a `test` block does not wait: give `{name}` to an async function, and wait for that with `.wait()`"),
+                false => format!("make the function async, or give `{name}` on: return it, or pass it to an async function"),
+            };
+            return Err(diag
+                .note("`disposeAsync` is awaited where its value ends, and only an async function awaits; one that is not async may make such a value, give it back and lend it")
+                .hint(hint));
+        }
+        Ok(())
+    }
+
+    /// A value that ends with `disposeAsync` ends only from a name (choice 3950): a value with no name
+    /// that holds one, and ends where it is (`value`), is a mistake. The `dispose` is awaited
+    /// where a variable ends, as its block ends, and not inside a line.
+    fn unnamed_ends(&self, value: &Expr, ty: &Ty) -> Res<()> {
+        if value.is_place() || ty.is_borrow() {
+            return Ok(());
+        }
+        let Some((part, at)) = ends_async(ty, self.structs, self.enums, self.names, &mut Vec::new()) else { return Ok(()) };
+        let text = &self.src[value.span.start..value.span.end];
+        let holds = match part == *ty {
+            true => String::new(),
+            false => format!(", which holds a `{part}`{at},"),
+        };
+        Err(Diag::error(value.span, format!("this `{ty}`{holds} has no name and ends inside its line, and `{part}` ends with `disposeAsync`"))
+            .note("`disposeAsync` is awaited where its value ends, which is where a variable ends")
+            .hint(format!("give it a name first: `var value = {text}`")))
+    }
+
+    /// `ended_unawaited` for the value an assignment writes over, in a function that is not
+    /// async: it ends there, unless it was moved out before.
+    fn written_over_unawaited(&self, target: &Expr, ty: &Ty) -> Res<()> {
+        let Some((part, at)) = ends_async(ty, self.structs, self.enums, self.names, &mut Vec::new()) else { return Ok(()) };
+        let gone = path_of(target).and_then(|(root, path)| self.var_named(root).map(|var| (var, path))).is_some_and(|(var, path)| {
+            let whole = var.moved.whole.is_some() && !var.moved.partly;
+            whole || (!path.is_empty() && var.moved.parts.iter().any(|(moved, _)| within(&path, moved)))
+        });
+        if gone {
+            return Ok(());
+        }
+        let text = &self.src[target.span.start..target.span.end];
+        let holds = match part == *ty.strip_borrow() {
+            true => String::new(),
+            false => format!(", which holds a `{part}`{at},"),
+        };
+        Err(Diag::error(target.span, format!("the value `{text}` holds{holds} ends where it is written over, in a function that is not async, and `{part}` ends with `disposeAsync`"))
+            .note("`disposeAsync` is awaited where its value ends, and only an async function awaits; one that is not async may make such a value, give it back and lend it")
+            .hint(format!("make the function async, or move the value out of `{text}` first")))
     }
 
     /// What a `shared locked` value holds, reached outside a `lock` block.
@@ -13755,6 +13921,7 @@ impl<'a> Checker<'a> {
     fn pop_scope(&mut self, reached: bool) -> Res<()> {
         if reached {
             self.unclosed(self.scopes.len() - 1, None)?;
+            self.ended_unawaited(self.scopes.len() - 1, None)?;
         }
         let scope = self.scopes.pop().expect("an open scope");
         // An `IDisposable` value that borrows is used once more where its block ends: its
@@ -14186,10 +14353,16 @@ impl<'a> Checker<'a> {
                         }
                         self.hole_in_count(written);
                         let ty = resolve_type(written, self.names, false)?;
+                        self.taking = !ty.is_borrow();
                         self.typed(init, &ty).map_err(|diag| self.declared_hint(diag, name, Some(&ty), init))?;
                         ty
                     }
-                    None => match self.expr(init, None).map_err(|diag| self.declared_hint(diag, name, None, init))? {
+                    None => match {
+                        self.taking = true;
+                        self.expr(init, None)
+                    }
+                    .map_err(|diag| self.declared_hint(diag, name, None, init))?
+                    {
                         // A borrowed variable used as a value is the value behind it.
                         Ty::Read(inner) | Ty::Ref(inner) if matches!(init.kind, ExprKind::Var(_) | ExprKind::Const(_) | ExprKind::Static(_)) && inner.is_copyable(self.copyable) => {
                             wrap(init, ExprKind::Load);
@@ -14269,7 +14442,15 @@ impl<'a> Checker<'a> {
                         .note("every task is waited for, and none is cancelled without being told")
                         .hint("keep it in a variable and wait for it: `task.wait()`"));
                 }
-                _ => {}
+                ty => {
+                    if !self.is_async {
+                        if let Some((part, at)) = ends_async(&ty, self.structs, self.enums, self.names, &mut Vec::new()) {
+                            return Err(Diag::error(value.span, format!("`_ =` ends this value here, in a function that is not async, and `{part}`{at} ends with `disposeAsync`"))
+                                .note("`disposeAsync` is awaited where its value ends, and only an async function awaits; one that is not async may make such a value, give it back and lend it")
+                                .hint("make the function async"));
+                        }
+                    }
+                }
             },
             StmtKind::Assign { target, op, value, through } => {
                 // The right side is computed first; then the place is found and written (Rust's
@@ -14390,6 +14571,10 @@ impl<'a> Checker<'a> {
                     if let Some(declared) = self.find(name).map(|var| var.declared.clone()) {
                         target.ty = declared;
                     }
+                }
+                // The value written over ends here, unless it was moved out before.
+                if op.is_none() && !self.is_async {
+                    self.written_over_unawaited(target, &target_ty)?;
                 }
                 // Pointing a `read` variable at something else changes nothing it looked at.
                 let rebinds = match &target.kind {
@@ -14546,6 +14731,7 @@ impl<'a> Checker<'a> {
                         self.given(value, &target_ty, how)?;
                     }
                     _ => {
+                        self.taking = op.is_none() && !target_ty.is_borrow();
                         self.typed(value, &target_ty)?;
                     }
                 }
@@ -15351,7 +15537,7 @@ impl<'a> Checker<'a> {
         if !error {
             self.unclosed(self.lambda.map_or(0, |(_, base)| base), Some((span, "return")))?;
         }
-        Ok(())
+        self.ended_unawaited(self.lambda.map_or(0, |(_, base)| base), Some((span, "return")))
     }
 
     /// How a `for` is given a value of this type, and the type behind its borrows, boxes and
@@ -15953,6 +16139,7 @@ impl<'a> Checker<'a> {
         }
         if reached {
             self.unclosed(base, None)?;
+            self.ended_unawaited(base, None)?;
         }
         self.pop_scope(reached)
     }
@@ -16404,6 +16591,7 @@ impl<'a> Checker<'a> {
         }
         let depth = self.loop_cx[index].depth;
         self.unclosed(depth, Some((stmt_span, word)))?;
+        self.ended_unawaited(depth, Some((stmt_span, word)))?;
         // The blocks between here and the loop end here, as they would at their ends: a
         // variable outside that borrows an owner of theirs holds a borrow of nothing when the
         // loop goes on or is left (choice 1592). The state saved below still names the borrow,
@@ -16587,6 +16775,7 @@ impl<'a> Checker<'a> {
         let lends = matches!(declared, Ty::Read(_));
         let written = if lends { read_written(value) } else { None };
         let outer = std::mem::replace(&mut self.lent_arg, lends.then_some(value.span));
+        self.taking = !declared.is_borrow();
         let checked = self.typed(value, declared);
         self.lent_arg = outer;
         checked?;
@@ -16608,6 +16797,7 @@ impl<'a> Checker<'a> {
         let lends = matches!(declared, Ty::Read(_));
         let written = if lends { read_written(value) } else { None };
         let outer = std::mem::replace(&mut self.lent_arg, lends.then_some(value.span));
+        self.taking = !declared.is_borrow();
         let found = self.expr(value, expected);
         self.lent_arg = outer;
         let found = found?;
@@ -18545,6 +18735,7 @@ impl<'a> Checker<'a> {
     }
 
     fn expr(&mut self, expr: &mut Expr, expected: Option<&Ty>) -> Res<Ty> {
+        let taking = std::mem::take(&mut self.taking) || self.carried.last().is_some_and(|parts| parts.contains(&(expr.span.start, expr.span.end)));
         self.size_asked(expr)?;
         if matches!(&expr.kind, ExprKind::Method { name, .. } if name == "compare" || name == "equals") {
             Self::named_of_param(expr);
@@ -18574,7 +18765,14 @@ impl<'a> Checker<'a> {
         }
         let mark = self.borrows.touched.len();
         let stored = self.borrows.stored.len();
-        let mut ty = self.expr_untyped(expr, expected)?;
+        self.carried.push(carried_parts(expr));
+        let found = self.expr_untyped(expr, expected);
+        self.carried.pop();
+        let mut ty = found?;
+        // A value with no name that nothing takes ends inside its line.
+        if !taking {
+            self.unnamed_ends(expr, &ty)?;
+        }
         // What the generic function lent as what a box owns, a copy lends so too (choice 3230).
         if let Some(boxes) = unboxed_in_copy(expr.span) {
             expr.ty = ty.clone();
@@ -19783,6 +19981,11 @@ impl<'a> Checker<'a> {
                     }
                 }
                 let ty = found?;
+                // A value with no name the method is called on ends inside the line, unless the
+                // method takes it.
+                if !recv.is_place() && !matches!(callee, Callee::Method { this: This::Value, .. } | Callee::Wait) {
+                    self.unnamed_ends(recv, &recv.ty.clone())?;
+                }
                 self.no_read_at_the_call(&written)?;
                 // `(read name).length()`: the method says how it takes what it is called on.
                 self.no_read_in_front(on, "a method is lent the value it is called on")?;
@@ -20823,6 +21026,13 @@ impl<'a> Checker<'a> {
     /// `try e`: on a `Result` gives the value or returns the error to the caller; on a `T?`
     /// gives the value or returns `null`.
     fn try_expr(&mut self, inner: &mut Expr, kind: &mut TryKind, span: Span) -> Res<Ty> {
+        let ty = self.try_expr_in(inner, kind, span)?;
+        // The way out with the error ends what the function holds.
+        self.ended_unawaited(self.lambda.map_or(0, |(_, base)| base), Some((span, "try")))?;
+        Ok(ty)
+    }
+
+    fn try_expr_in(&mut self, inner: &mut Expr, kind: &mut TryKind, span: Span) -> Res<Ty> {
         if is_to_find(&self.ret) {
             return Err(Diag::error(span, "`try` returns from this lambda what its type says, and the type is found from the first value it returns")
                 .hint("write the types of the call after its name: then the lambda's type is known before its body is read"));
@@ -27206,6 +27416,7 @@ impl<'a> Checker<'a> {
             ExprKind::Slice { .. } if matches!(name, "sort" | "sortBy" | "sortByKey" | "reverse" | "copyFrom") => (recv.ty.clone(), true, false),
             _ if when => {
                 self.awaiting = true;
+                self.taking = true;
                 let ty = self.expr(recv, None);
                 self.awaiting = false;
                 (ty?, true, false)
@@ -27213,8 +27424,12 @@ impl<'a> Checker<'a> {
             _ => match self.place(recv)? {
                 Some((ty, writable)) => (ty, writable, true),
                 // A value made for the call may be changed by it; a const may not: the
-                // method would change a copy and the const would read as before.
-                None => (self.expr(recv, None)?, !constant, false),
+                // method would change a copy and the const would read as before. Whether it
+                // is taken or lent is known once the method is (see the call of `method`).
+                None => {
+                    self.taking = true;
+                    (self.expr(recv, None)?, !constant, false)
+                }
             },
         };
         let recv_ty = self.param_unboxed(recv, recv_ty, name, name_span);
@@ -27574,8 +27789,8 @@ impl<'a> Checker<'a> {
             if owner == &crate::source::std_type("UdpSocket") && matches!(name, "close" | "shutdown") {
                 return Err(Diag::error(name_span, format!("`UdpSocket` has no method `{name}`")).note("a `UdpSocket` has nothing to lose: it is closed when it ends"));
             }
-            if name == "dispose" && structs.get(owner).is_some_and(|info| info.disposable) {
-                let diag = Diag::error(name_span, "`dispose` is not called by the program: it runs by itself, once, when the last owner of the value ends");
+            if matches!(name, "dispose" | "disposeAsync") && structs.get(owner).is_some_and(|info| info.disposable) {
+                let diag = Diag::error(name_span, format!("`{name}` is not called by the program: it runs by itself, once, when the last owner of the value ends"));
                 let text = &self.src[recv.span.start..recv.span.end];
                 let with = closings(target, structs, self.names, self.is_async);
                 return Err(match structs[owner].closable {
@@ -28686,6 +28901,21 @@ impl<'a> Checker<'a> {
         let changing = matches!(name, "add" | "addAll" | "clear" | "removeLast" | "reverse" | "remove" | "getOrAdd" | "sort" | "sortBy" | "sortByKey" | "copyFrom" | "removeAll" | "insert" | "removeAt");
         if changing && writable {
             self.not_locked(recv, Access::Write)?;
+        }
+        // The methods that let items go: those they take out and drop, and in a set or a map one
+        // given that it holds already, or that it has under the key.
+        let ends = match target {
+            Ty::List(_) | Ty::Array(..) => matches!(name, "clear" | "removeAll" | "copyFrom"),
+            Ty::Map(..) => matches!(name, "remove" | "clear" | "add"),
+            Ty::Set(_) => matches!(name, "remove" | "clear" | "add" | "unionWith" | "intersectWith" | "exceptWith"),
+            _ => false,
+        };
+        if ends && !self.is_async {
+            if let Some((part, at)) = ends_async(target, self.structs, self.enums, self.names, &mut Vec::new()) {
+                return Err(Diag::error(name_span, format!("`{name}` may end items of this {what}, in a function that is not async, and `{part}`{at} ends with `disposeAsync`"))
+                    .note("`disposeAsync` is awaited where its value ends, and only an async function awaits; one that is not async may make such a value, give it back and lend it")
+                    .hint("make the function async"));
+            }
         }
         if changing && !writable {
             if let Some(diag) = self.readonly(recv) {

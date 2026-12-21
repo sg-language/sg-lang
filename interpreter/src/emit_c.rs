@@ -798,7 +798,6 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         frames: Vec::new(),
         closing: None,
         ending_starts: String::new(),
-        ending_calls: HashSet::new(),
         tracked: HashSet::new(),
         show_places: HashMap::new(),
         at: false,
@@ -824,7 +823,6 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         kept_types: Vec::new(),
         kept_records: Vec::new(),
     };
-    emitter.find_ending_calls(prog);
     // Every struct and enum is named first, so that a type can point at itself or at a later
     // one. Then the types themselves, each after the types it holds by value.
     for decl in &prog.structs {
@@ -1752,14 +1750,14 @@ fn tracks(sources: &Sources, func: &Func, owner: Option<&str>) -> bool {
 }
 
 /// The methods the runtime calls on its own: `format` when a value is written, `equals`,
-/// `compare` and `hash` in a collection, `dispose` when a value ends.
-pub const RUNTIME_METHODS: [&str; 5] = ["format", "equals", "compare", "hash", "dispose"];
+/// `compare` and `hash` in a collection, `dispose` or `disposeAsync` when a value ends.
+pub const RUNTIME_METHODS: [&str; 6] = ["format", "equals", "compare", "hash", "dispose", "disposeAsync"];
 
 /// Those of them the runtime calls with no place to give (see `tracks`): through what a
 /// collection compares and hashes with, and where a value ends, which no call of the program
 /// names. A panic in one of a library is shown at its own line, as the body of one is where the
 /// place of a call inside it is; the interpreter shows the same (`interp::unplaced`).
-pub const UNPLACED_METHODS: [&str; 4] = ["equals", "compare", "hash", "dispose"];
+pub const UNPLACED_METHODS: [&str; 5] = ["equals", "compare", "hash", "dispose", "disposeAsync"];
 
 /// `(void)v;` for the variable of a `for` written `_`, which the body cannot use: SG reads
 /// every other name it declares, so C is not told that one is used.
@@ -3559,13 +3557,9 @@ struct Emitter<'a> {
     /// While an async function that may drop a writer is written: where it is, for the thread
     /// that closes the writers it drops (see `closing_line`).
     closing: Option<String>,
-    /// What starts the async `dispose` of a type, written after the records of the tasks it
+    /// What starts the `disposeAsync` of a type, written after the records of the tasks it
     /// names (`sg_site_N`).
     ending_starts: String,
-    /// The functions that do not wait and may end a value whose `dispose` is async, by full
-    /// name: their body names such a value, or calls one of them. A statement of an async
-    /// function that calls one awaits those ends after it (`stmt_mentions_writer`).
-    ending_calls: HashSet<String>,
     /// The functions of the language's own module that take where they were called from, as
     /// a last parameter `sg_caller`: a panic in them is shown at the call of the program that led
     /// there (see `tracks`).
@@ -4184,6 +4178,11 @@ impl<'a> Emitter<'a> {
     /// it is (`deep`), a field whose type holds itself is dropped one call deeper.
     fn chain_link(&mut self, owner: &Ty, inner: &Ty, deep: bool) -> Res<Option<(String, String)>> {
         let Ty::Struct(of) = inner else { return Ok(None) };
+        // A link that ends with `disposeAsync` goes on the list of its task, which ends the next one
+        // after it (see `deep`).
+        if self.disposes_async(of) {
+            return Ok(None);
+        }
         let decl: &'a StructDecl = self.structs[of.as_str()];
         let is_link = |field: &FieldDecl| self.written(&field.ty).is_ok_and(|field| field == *owner || field == Ty::Nullable(Box::new(owner.clone())));
         let mut links = decl.fields.iter().filter(|field| is_link(field));
@@ -5283,6 +5282,11 @@ impl<'a> Emitter<'a> {
         if matches!(ty, Ty::Ptr(inner) if matches!(**inner, Ty::Interface(_))) || *ty == Ty::Item {
             return true;
         }
+        // A value that ends with `disposeAsync` goes on the list of its task, and what it holds ends
+        // from there, one value after the other: its drop goes no deeper than one call.
+        if matches!(ty, Ty::Struct(name) if self.disposes_async(name)) {
+            return false;
+        }
         let Some(name) = mangle(ty) else { return false };
         // What an `Items` keeps may be of any type, this one too: a type that owns an `Items`
         // counts how deep its drop is.
@@ -5746,11 +5750,12 @@ impl<'a> Emitter<'a> {
                 seen.push(name.clone());
                 self.having(name).iter().any(|ty| self.owns_writer(ty, seen))
             }
-            Ty::Ptr(inner) | Ty::Shared(inner, _) | Ty::Locked(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Nullable(inner) | Ty::Array(inner, _) | Ty::Task(inner) => {
+            // A channel holds the items sent and not received, until its last owner lets it go.
+            Ty::Ptr(inner) | Ty::Shared(inner, _) | Ty::Locked(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Nullable(inner) | Ty::Array(inner, _) | Ty::Task(inner) | Ty::Channel(inner) | Ty::Sender(inner) => {
                 self.owns_writer(inner, seen)
             }
             Ty::Map(key, value) | Ty::Entry(key, value) | Ty::Result(key, value) => self.owns_writer(key, seen) || self.owns_writer(value, seen),
-            // A value whose `dispose` is async goes on the list of its task as a writer does.
+            // A value that ends with `disposeAsync` goes on the list of its task as a writer does.
             Ty::Struct(name) if self.disposes_async(name) => true,
             Ty::Struct(name) | Ty::Enum(name) => {
                 if seen.contains(name) {
@@ -5767,47 +5772,9 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// The functions that do not wait and may end a value whose `dispose` is async
-    /// (`ending_calls`), found by going over the calls until no more are found.
-    fn find_ending_calls(&mut self, prog: &'a Program) {
-        if !prog.structs.iter().any(|decl| self.disposes_async(&decl.name)) {
-            return;
-        }
-        let methods = prog.structs.iter().map(|decl| (&decl.name, &decl.methods)).chain(prog.enums.iter().map(|decl| (&decl.name, &decl.methods)));
-        let bodies: Vec<(String, &Block)> = prog
-            .funcs
-            .iter()
-            .filter(|func| !func.is_async)
-            .map(|func| (func.name.clone(), &func.body))
-            .chain(methods.flat_map(|(owner, methods)| methods.iter().filter(|method| !method.is_async).map(move |method| (format!("{owner}.{}", method.name), &method.body))))
-            .collect();
-        loop {
-            let mut grew = false;
-            for (name, body) in &bodies {
-                if !self.ending_calls.contains(name) && self.mentions_writer(body) {
-                    self.ending_calls.insert(name.clone());
-                    grew = true;
-                }
-            }
-            if !grew {
-                return;
-            }
-        }
-    }
-
-    /// The full name of the function a call names, when it names one of the program.
-    fn called_name(expr: &Expr) -> Option<String> {
-        match &expr.kind {
-            ExprKind::Call { name, callee: Callee::Plain, .. } => Some(name.clone()),
-            ExprKind::Call { callee: Callee::Static { owner, name }, .. } | ExprKind::Method { callee: Callee::Static { owner, name }, .. } => Some(format!("{owner}.{name}")),
-            ExprKind::Method { name, callee: Callee::Method { owner, .. }, .. } => Some(format!("{owner}.{name}")),
-            _ => None,
-        }
-    }
-
-    /// Whether the struct of this name has an async `dispose`, awaited where the value ends.
+    /// Whether the struct of this name ends with `disposeAsync`, awaited where the value ends.
     fn disposes_async(&self, name: &str) -> bool {
-        self.structs.get(name).is_some_and(|decl| decl.disposable() && decl.methods.iter().any(|method| method.name == "dispose" && method.is_async))
+        self.structs.get(name).is_some_and(|decl| decl.disposable() && decl.methods.iter().any(|method| method.name == "disposeAsync"))
     }
 
     /// Whether a value that owns a writer, or a borrow of one, is anywhere in the body: a
@@ -5824,7 +5791,7 @@ impl<'a> Emitter<'a> {
         let mut found = false;
         let mut each = |expr: &Expr| {
             if !found {
-                found = self.owns_writer(&reached(&expr.ty), &mut Vec::new()) || Self::called_name(expr).is_some_and(|name| self.ending_calls.contains(&name));
+                found = self.owns_writer(&reached(&expr.ty), &mut Vec::new());
             }
         };
         match (&stmt.kind, whole) {
@@ -8031,18 +7998,19 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(fields, "    uint8_t sg_gone;");
             // A `dispose` left out of the C (one that needs what this system does not run yet)
             // has no value to run on: nothing makes one there.
-            let call = match self.left_out.contains(&format!("{}.dispose", decl.name)) {
+            let ending = if self.disposes_async(&decl.name) { "disposeAsync" } else { "dispose" };
+            let call = match self.left_out.contains(&format!("{}.{ending}", decl.name)) {
                 true => String::new(),
                 false => format!("    f_{name}_dispose(v);\n"),
             };
             if !call.is_empty() && self.disposes_async(&decl.name) {
-                // An async `dispose` is awaited where the value ends: the value is moved to a
+                // A `disposeAsync` is awaited where the value ends: the value is moved to a
                 // block of its own, which the task's list holds until its `dispose` has ended,
                 // and then what it holds ends (`sg_end_put`).
                 self.made.extend(["closing".to_string(), "io".to_string(), "async io".to_string(), "tasks".to_string()]);
-                let method = decl.methods.iter().find(|method| method.name == "dispose").expect("it is disposable");
-                let site = self.site(c_string("dispose"), method.name_span).value;
-                let start = cname(&format!("{}.dispose", decl.name));
+                let method = decl.methods.iter().find(|method| method.name == "disposeAsync").expect("it is disposable");
+                let site = self.site(c_string("disposeAsync"), method.name_span).value;
+                let start = cname(&format!("{}.disposeAsync", decl.name));
                 let _ = writeln!(self.glue_protos, "static sg_task* sg_ends_S_{name}(void* p);\nstatic void sg_endr_S_{name}(void* p);");
                 let _ = writeln!(self.ending_starts, "static sg_task* sg_ends_S_{name}(void* p) {{ return &a_start_{start}({site}, (S_{name}*)p)->head; }}");
                 let _ = writeln!(self.glue, "static void sg_endr_S_{name}(void* p) {{\n    S_{name}* v = p;\n{drops}    free(p);\n}}");

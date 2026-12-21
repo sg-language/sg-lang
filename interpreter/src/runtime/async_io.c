@@ -541,7 +541,7 @@ static void sg_closing_run(sg_io* io) {
 }
 /* Where an async function awaits what its task dropped, in the order it was dropped: the
    writers at the head of the list are written and closed on a thread of input and output, and
-   a value whose `dispose` is async has its `dispose` awaited, then what it holds ends, which may
+   a value that ends with `disposeAsync` has it awaited, then what it holds ends, which may
    put more on the list. In the frame of the function, from `sg_ends_begin`; `sg_ends_poll` is
    false while it waits. */
 typedef struct { sg_closing_io cl; struct sg_task* t; sg_closing* value; } sg_ending;

@@ -1,0 +1,68 @@
+// A value whose `dispose` is async may be one with no name where it is taken: given to a
+// parameter that is not lent, to a method that takes `this`, to a field, to an item, to a
+// variable, or given back. A function that is not async makes such values and gives them back.
+struct Own : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end {this.name}")
+    }
+
+    public async void finishAsync(this) {
+        print($"finish {this.name}")
+    }
+}
+
+struct Holder {
+    Own own
+}
+
+Own make(string name) {
+    return Own { name = name }
+}
+
+Own? maybe(bool some) {
+    if some {
+        return Own { name = "maybe" }
+    }
+    return null
+}
+
+Result<Own, string> made(bool fine) {
+    if fine {
+        return Ok(Own { name = "made" })
+    }
+    return Error("not made")
+}
+
+async Own later(string name) {
+    await Task.delay(1)
+    return Own { name = name }
+}
+
+async void take(Own own) {
+    print($"take {own.name}")
+}
+
+async Result<void, string> main() {
+    await make("receiver").finishAsync()
+    await take(make("argument"))
+    if true {
+        var holder = Holder { own = make("field") }
+    }
+    var list = List<Own>()
+    list.add(make("item"))
+    list.clear()
+    var coalesced = maybe(false) ?? make("fallback")
+    var chosen = list.isEmpty() ? make("then") : make("else")
+    var tried = try made(true)
+    var awaited = await later("awaited")
+    var matched = match list.length() {
+        0 => make("arm")
+        _ => make("other arm")
+    }
+    var boxed = new Own { name = "boxed" }
+    print("end of main")
+    return Ok()
+}

@@ -1,0 +1,6 @@
+error: the value `own` holds ends where it is written over, in a function that is not async, and `Own` ends with `disposeAsync`
+  `disposeAsync` is awaited where its value ends, and only an async function awaits; one that is not async may make such a value, give it back and lend it
+  --> error_dispose_async_sync_assign.sg:16:5
+ 16 |     own = Own { name = "y" }
+    |     ^^^
+  hint: make the function async, or move the value out of `own` first

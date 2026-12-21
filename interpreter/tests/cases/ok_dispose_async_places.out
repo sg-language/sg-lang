@@ -1,6 +1,3 @@
--- sync main
-async end in sync main
-after sync main block
 -- order of a block
 sync end c
 async end b
@@ -18,13 +15,19 @@ async end shared
 after last share
 -- lock
 after lock
--- sync callee
-async end made in a sync callee
-after sync callee
--- thread
-async end on a thread
-after thread
+-- lent to a function that does not wait
+19
+-- dropped on purpose
 async end taken out of a lock
+after drop
+-- a channel
+got one
+async end received
+async end left in the channel
+after channel
+-- a task
+async end in a task
+after task
 async end shared 3
 async end shared 2
 end

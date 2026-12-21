@@ -1,7 +1,7 @@
 struct Tx : IDisposable {
     string name
 
-    public async void dispose(ref this) {
+    public async void disposeAsync(ref this) {
         await Task.delay(1)
         print($"async end {this.name}")
     }
@@ -19,7 +19,7 @@ struct Outer : IDisposable {
     string name
     Tx inner
 
-    public async void dispose(ref this) {
+    public async void disposeAsync(ref this) {
         await Task.delay(1)
         print($"async end {this.name}")
     }
@@ -29,12 +29,9 @@ struct Count {
     int n
 }
 
-void makesItself() {
-    var tx = Tx { name = "made in a sync callee" }
-}
-
-void onThread(string name) {
-    var tx = Tx { name = name }
+// A function that does not wait lends one.
+nint length(read Tx tx) {
+    return tx.name.length()
 }
 
 async void inAsync() {
@@ -68,21 +65,33 @@ async void inAsync() {
         c.n += 1
     }
     print("after lock")
-    print("-- sync callee")
-    makesItself()
-    print("after sync callee")
-    print("-- thread")
-    var th = Task.run(onThread, "on a thread")
-    await th
-    print("after thread")
+    print("-- lent to a function that does not wait")
+    print(length(tx))
+    print("-- dropped on purpose")
+    _ = tx
+    print("after drop")
+    print("-- a channel")
+    if true {
+        var jobs = Channel<Tx>(4)
+        var sender = jobs.sender()
+        _ = await sender.sendAsync(Tx { name = "received" })
+        _ = await sender.sendAsync(Tx { name = "left in the channel" })
+        var got = await jobs.receiveAsync()
+        print("got one")
+    }
+    print("after channel")
+    print("-- a task")
+    var task = inTask("in a task")
+    await task
+    print("after task")
 }
 
-void main() {
-    print("-- sync main")
-    if true {
-        var tx = Tx { name = "in sync main" }
-    }
-    print("after sync main block")
-    inAsync().wait()
+async void inTask(string name) {
+    var tx = Tx { name = name }
+    await Task.delay(1)
+}
+
+async void main() {
+    await inAsync()
     print("end")
 }

@@ -1,0 +1,23 @@
+// A list with no name that holds values whose `dispose` is async ends inside its line.
+struct Own : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end {this.name}")
+    }
+
+    public nint size(read this) {
+        return this.name.length()
+    }
+}
+
+List<Own> owns() {
+    var list = List<Own>()
+    list.add(Own { name = "x" })
+    return list
+}
+
+async void main() {
+    print(owns().length())
+}

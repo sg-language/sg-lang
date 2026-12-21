@@ -1,7 +1,7 @@
 struct Conn : IDisposable {
     string label
 
-    public async void dispose(ref this) {
+    public async void disposeAsync(ref this) {
         await Task.delay(1)
         print($"async end {this.label}")
     }

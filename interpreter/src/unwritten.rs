@@ -17,7 +17,7 @@ use crate::diag::Span;
 use crate::types::Ty;
 
 /// The methods the language calls without a call written.
-pub const UNWRITTEN: &[&str] = &["format", "equals", "hash", "compare", "clone", "dispose"];
+pub const UNWRITTEN: &[&str] = &["format", "equals", "hash", "compare", "clone", "dispose", "disposeAsync"];
 
 /// The types each struct and enum holds in its fields, an enum in those of every variant: what
 /// `==`, `format` and the end of a value reach inside it. Filled in by the checker.
@@ -155,7 +155,7 @@ impl<'a> Finder<'a> {
         // A value that is made here or moved here may end here, and is ended when it is written
         // over. What is borrowed is not ended by who borrows it.
         if !expr.ty.is_borrow() && !self.in_place.contains(&(expr.span.start, expr.span.end)) {
-            add(self, &expr.ty, &["dispose"], expr.span, Site::Ends);
+            add(self, &expr.ty, &["dispose", "disposeAsync"], expr.span, Site::Ends);
         }
         found
     }

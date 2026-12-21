@@ -1,7 +1,7 @@
 struct Tx : IDisposable {
     string name
 
-    public async void dispose(ref this) {
+    public async void disposeAsync(ref this) {
         await Task.delay(1)
         print($"rolled back {this.name}")
     }
@@ -24,8 +24,13 @@ Result<int, string> failing() {
     return Error("boom")
 }
 
-void endsInSync(Tx tx) {
-    print($"sync end of {tx.name}")
+async void endsInCallee(Tx tx) {
+    print($"callee has {tx.name}")
+}
+
+// A function that does not wait makes one and gives it back.
+Tx made(string name) {
+    return Tx { name = name }
 }
 
 async void main() {
@@ -42,8 +47,8 @@ async void main() {
         var unit = Unit { tx = Tx { name = "field" }, n = 1 }
     }
     print("after field")
-    endsInSync(Tx { name = "sync callee" })
-    print("after sync callee")
+    await endsInCallee(made("callee"))
+    print("after callee")
     var tx = Tx { name = "first" }
     tx = Tx { name = "second" }
     print("after reassign")

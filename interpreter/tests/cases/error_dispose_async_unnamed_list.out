@@ -1,0 +1,6 @@
+error: this `List<Own>`, which holds an `Own`, has no name and ends inside its line, and `Own` ends with `disposeAsync`
+  `disposeAsync` is awaited where its value ends, which is where a variable ends
+  --> error_dispose_async_unnamed_list.sg:22:11
+ 22 |     print(owns().length())
+    |           ^^^^^^
+  hint: give it a name first: `var value = owns()`

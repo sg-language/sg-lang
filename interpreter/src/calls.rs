@@ -12,7 +12,7 @@ use crate::index::{Index, Origin, SymbolKind, Target};
 
 /// What each interface of the language asks a type that says it for: a method the language
 /// calls by its name. `ICopyable` asks for none.
-pub const ASKED: &[(&str, &str)] = &[("IFormattable", "format"), ("IEquatable", "equals"), ("IHashable", "hash"), ("IComparable", "compare"), ("IClonable", "clone"), ("IDisposable", "dispose"), ("IClosable", "close")];
+pub const ASKED: &[(&str, &str)] = &[("IFormattable", "format"), ("IEquatable", "equals"), ("IHashable", "hash"), ("IComparable", "compare"), ("IClonable", "clone"), ("IDisposable", "dispose"), ("IDisposable", "disposeAsync"), ("IClosable", "close")];
 
 /// The interface that asks for a method of this name, if one does.
 pub fn asking(method: &str) -> Option<&'static str> {

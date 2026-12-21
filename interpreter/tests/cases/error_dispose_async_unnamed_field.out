@@ -1,0 +1,6 @@
+error: this `Tx` has no name and ends inside its line, and `Tx` ends with `disposeAsync`
+  `disposeAsync` is awaited where its value ends, which is where a variable ends
+  --> error_dispose_async_unnamed_field.sg:25:11
+ 25 |     print(conn.begin().conn.name)
+    |           ^^^^^^^^^^^^
+  hint: give it a name first: `var value = conn.begin()`

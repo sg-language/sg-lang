@@ -1,0 +1,21 @@
+// A value with no name lent to a `read` parameter ends with its line.
+struct Own : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end {this.name}")
+    }
+
+    public nint size(read this) {
+        return this.name.length()
+    }
+}
+
+nint size(read Own own) {
+    return own.size()
+}
+
+async void main() {
+    print(size(Own { name = "x" }))
+}

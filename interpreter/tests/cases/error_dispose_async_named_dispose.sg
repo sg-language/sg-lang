@@ -1,0 +1,12 @@
+// An async end of a value is named `disposeAsync`, as the library names an async method.
+struct Own : IDisposable {
+    string name
+
+    public async void dispose(ref this) {
+        await Task.delay(1)
+    }
+}
+
+async void main() {
+    var own = Own { name = "x" }
+}

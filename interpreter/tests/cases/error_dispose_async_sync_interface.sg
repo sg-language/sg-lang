@@ -1,0 +1,26 @@
+// A value behind an interface may be one whose `dispose` is async: it ends only in an async
+// function too.
+interface IHandle : IDisposable {
+    nint size(read this)
+}
+
+struct Own : IHandle {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end {this.name}")
+    }
+
+    public nint size(read this) {
+        return this.name.length()
+    }
+}
+
+void show(IHandle* handle) {
+    print(handle.size())
+}
+
+async void main() {
+    show(new Own { name = "x" })
+}

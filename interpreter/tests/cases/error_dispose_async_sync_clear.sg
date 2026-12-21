@@ -1,0 +1,22 @@
+// `clear` ends the items of a list whose `dispose` is async, in a function that is not async.
+struct Own : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end {this.name}")
+    }
+
+    public nint size(read this) {
+        return this.name.length()
+    }
+}
+
+void empty(ref List<Own> list) {
+    list.clear()
+}
+
+async void main() {
+    var list = List<Own>()
+    empty(ref list)
+}

@@ -1,0 +1,25 @@
+// A struct that holds a value whose `dispose` is async ends in a function that is not async.
+struct Own : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end {this.name}")
+    }
+
+    public nint size(read this) {
+        return this.name.length()
+    }
+}
+
+struct Holder {
+    Own own
+}
+
+void hold() {
+    var holder = Holder { own = Own { name = "x" } }
+}
+
+async void main() {
+    hold()
+}

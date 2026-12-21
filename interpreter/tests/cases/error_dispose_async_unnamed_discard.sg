@@ -1,0 +1,26 @@
+// `_ =` on a value with no name whose `dispose` is async: it ends inside its line.
+struct Conn {
+    string name
+
+    public Tx begin(ref this) from this {
+        return Tx { conn = ref this }
+    }
+}
+
+struct Tx<from conn> : IDisposable {
+    ref Conn conn
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end through {this.conn.name}")
+    }
+
+    public int peek(read this) {
+        return 1
+    }
+}
+
+async void main() {
+    var conn = Conn { name = "c".clone() }
+    _ = conn.begin()
+}

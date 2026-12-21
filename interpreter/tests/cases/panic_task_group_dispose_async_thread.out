@@ -1,0 +1,10 @@
+after, with on a thread
+end on a thread
+panic: the thread gives up
+  --> panic_task_group_dispose_async_thread.sg:15:9
+ 15 |         panic("the thread gives up")
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `makes` started here:
+  --> panic_task_group_dispose_async_thread.sg:21:16
+ 21 |     var task = Task.run(makes, n)
+    |                ^^^^^^^^^^^^^^^^^^

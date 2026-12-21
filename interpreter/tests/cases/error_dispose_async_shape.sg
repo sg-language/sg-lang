@@ -1,0 +1,12 @@
+// `disposeAsync` takes the value it ends and nothing else.
+struct Own : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this, int code) {
+        await Task.delay(code)
+    }
+}
+
+async void main() {
+    var own = Own { name = "x" }
+}
