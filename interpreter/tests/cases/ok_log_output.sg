@@ -1,0 +1,48 @@
+// An output of the log (choices 3975, 3977, 3987): a batch of records, each with its level, its
+// category, its message, its template and its fields, until the `LogFeed` ends; what the output logs
+// itself goes to the console alone.
+struct Kept : ILogOutput, IDisposable {
+    shared locked List<string> lines
+
+    public async Result<void, LogOutputError> writeAsync(ref this, read LogBatch batch, read CancellationToken token) {
+        Log.info($"writing {batch.length()}")
+        for record in read batch {
+            var text = ""
+            record.writeJson(ref text)
+            var fields = ""
+            for field in record.fields() {
+                fields.write($" {field.name}={field.value}")
+            }
+            var category = record.category() ?? "-"
+            lock this.lines as lines {
+                lines.add($"{record.level()} {category} {record.message()} [{record.template().text()}]{fields}".toString())
+                lines.add($"{text.length() > 40} {record.time().year()}".toString())
+            }
+        }
+        return Ok()
+    }
+
+    void dispose(ref this) {
+        print("output ended")
+    }
+}
+
+async void main() {
+    var lines = new shared locked List<string>()
+    var orders = Log.of("shop.orders").with("trace", "4bf9 x")
+    Log.info($"before the output")
+    if true {
+        var feed = Log.sendTo(Kept { lines = share lines }, LogOutputOptions { level = LogLevel.Info })
+        int id = 7
+        orders.info($"order {id} costs {12.5:F2}, paid {true}")
+        Log.debug($"not made")
+        Log.warn($"plain")
+        print("work")
+    }
+    Log.info($"after the output")
+    lock lines as all {
+        for line in read all {
+            print(line)
+        }
+    }
+}

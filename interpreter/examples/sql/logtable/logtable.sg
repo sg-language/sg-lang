@@ -1,0 +1,38 @@
+// An output of the log that writes its lines into a table of a database, the lines of a batch in one
+// trip (`executeBatchAsync`, choice 3983). It holds its connection, on whatever driver the program
+// opened it, and a batch goes in whole or not at all, so one given again adds no line twice.
+public struct TableOutput : ILogOutput {
+    DbConnection db
+
+    public TableOutput into(DbConnection db) {
+        return TableOutput { db = db }
+    }
+
+    public async Result<void, LogOutputError> writeAsync(ref this, read LogBatch batch, read CancellationToken token) {
+        var commands = List<SqlText>()
+        for record in read batch {
+            var line = ""
+            record.writeJson(ref line)
+            long? order = null
+            match record.field("order") {
+                Whole(number) => order = number
+                _ => {}
+            }
+            var category = record.category() ?? ""
+            commands.add($"insert into log (level, category, message, template, number, line) values ({(byte)record.level()}, {category}, {record.message()}, {record.template().text()}, {order}, {line})")
+        }
+        match await this.writeAllAsync(commands, token) {
+            Ok => return Ok()
+            // A rule of the table refused a line, and will refuse it each time.
+            Error(Constraint(failure)) => return Error(LogOutputError.Refused(failure.message.clone()))
+            Error(error) => return Error(LogOutputError.Other($"{error}".toString()))
+        }
+    }
+
+    async Result<void, DbError> writeAllAsync(ref this, read List<SqlText> commands, read CancellationToken token) {
+        var work = this.db.begin()
+        _ = try await work.executeBatchAsync(commands, token)
+        try await work.commitAsync(token)
+        return Ok()
+    }
+}

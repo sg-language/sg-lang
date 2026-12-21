@@ -1,0 +1,5 @@
+{"time":"<time>","level":"warn","category":"shop.orders","message":"stock of tea is low","template":"stock of {\"tea\"} is low","fields":{"\"tea\"":"tea","job":7}}
+{"time":"<time>","level":"error","message":"no more","template":"no more"}
+<time> INFO  shop.orders: order 1 placed
+<time> WARN  shop.orders: stock of tea is low job=7
+<time> ERROR no more

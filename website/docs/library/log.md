@@ -1,6 +1,6 @@
 ---
 title: Log
-description: Log, Logger and LogLevel, lines of a log whose values are fields, written as text or as JSON to the standard error or to a file, with a level for each category, a level that is off reading no value.
+description: Log, Logger and LogLevel, lines of a log whose values are fields, written as text or as JSON to the standard error, to a file or to an output of the program's own (ILogOutput), with a level for each category.
 sidebar_position: 14
 ---
 
@@ -45,6 +45,8 @@ The time is RFC 3339 with milliseconds, and the level is padded to five letters 
 | `LogFormat Log.format()` | How lines are written |
 | `Result<void, IoError> Log.toFile(read string path)` | Writes out the lines made before it where they went; from now on, lines go to the end of the file; called again, it opens the file again |
 | `async Result<void, IoError> Log.toFileAsync(read string path, read CancellationToken token = CancellationToken.None)` | The same, from an async function |
+| `void Log.setConsoleLevel(LogLevel level)` | From now on, the standard error or the file takes lines of `level` and above; `Off` writes none there |
+| `LogFeed Log.sendTo<T>(T output, LogOutputOptions options = LogOutputOptions {}) where T : ILogOutput` | From now on, the lines go to `output` too, until the `LogFeed` ends |
 | `void Log.toStandardError()` | Writes out the lines made before it where they went; from now on, lines go to the standard error again |
 
 `LogLevel` is `Trace`, `Debug`, `Info`, `Warn`, `Error` or `Off`, in that order: `LogLevel.Warn >
@@ -358,9 +360,123 @@ an old one that refuses them shows no colour.
 On an Apple M3 Max a hundred million lines that are off take 0.05 seconds ([the
 tables](../benchmarks/library.md#log)).
 
+## An output of your own
+
+A struct that is an `ILogOutput` takes the lines anywhere else: a table of a database, a collector over the
+network, a list a test reads. `Log.sendTo` gives it a task of its own, which gives it the lines a batch at a time,
+so an output that waits keeps no line of the program waiting.
+
+```sg
+struct Kept : ILogOutput {
+    shared locked List<string> lines
+
+    public async Result<void, LogOutputError> writeAsync(ref this, read LogBatch batch, read CancellationToken token) {
+        lock this.lines as lines {
+            for record in read batch {
+                lines.add($"{record.level()} {record.message()}".toString())
+                for field in record.fields() {
+                    lines.add($"  {field.name} = {field.value}".toString())
+                }
+            }
+        }
+        return Ok()
+    }
+}
+
+async void main() {
+    var lines = new shared locked List<string>()
+    if true {
+        var feed = Log.sendTo(Kept { lines = share lines }, LogOutputOptions { level = LogLevel.Warn })
+        int percent = 91
+        Log.info($"not for this output")
+        Log.of("disk").with("host", "a1").warn($"disk {percent}% full")
+    }                                        // `feed` ends: what is left is written first
+    lock lines as all {
+        for line in read all {
+            print(line)
+        }
+    }
+}
+```
+
+It prints:
+
+```text
+Warn disk 91% full
+  percent = 91
+  host = a1
+```
+
+The output takes lines until its `LogFeed` ends: at the end of the block it is made in, at a `return`, or at a
+`try` that leaves. What is left is then written, and the output ended (its `dispose` or `disposeAsync`, if it has
+one), before the function goes on, so the line that says why a program fails reaches it. A feed made in `main`
+serves the whole program. It is kept in a variable of an async function; anything else is a compile error:
+
+```text
+error: this `LogFeed` has no name and ends inside its line, and `LogFeed` ends with `disposeAsync`
+```
+
+There may be several outputs, one call of `Log.sendTo` for each; one that is slow loses its own lines alone. The
+lines still go to the standard error or the file; `Log.setConsoleLevel(LogLevel.Off)` keeps them from it, but for a
+line that says an output failed.
+
+### `LogOutputOptions`
+
+| Field | Default | What it is |
+|---|---|---|
+| `level` | `LogLevel.Trace` | The least level the output takes, among the lines that are made |
+| `batch` | `512` | The most lines of a batch |
+| `batchTime` | `1000` | The most milliseconds a line waits for others before its batch is given |
+| `capacity` | `2048` | The most lines kept for the output, the batch it is writing among them |
+| `capacityBytes` | `8388608` | The most bytes those lines take |
+| `closeTime` | `5000` | The most milliseconds the end of the feed waits for what is left to be written |
+
+Past `capacity` or `capacityBytes`, the newest lines are left out, and a line of the category `std.log` stands in
+their place, `412 lines were left out`, its field `left` the number.
+
+### When it fails
+
+What `writeAsync` gives says what comes next. `LogOutputError` is an open union:
+
+| | |
+|---|---|
+| `Ok()` | The next batch |
+| `Io(IoError)`, `Other(string)` | The same batch again a second later; the lines made meanwhile wait behind it |
+| `Refused(string)` | Its lines are left out and counted, for a batch that would fail each time: a row too long for its column, an answer of 400 |
+
+The standard error, or the file, is told once when an output starts to fail, once when it takes its lines again,
+and how many lines it never took if its feed ends first:
+
+```console
+2026-11-19T20:15:03.123Z WARN  std.log: an output of the log failed (connection reset); its lines are kept until it takes them
+2026-11-19T20:15:09.127Z WARN  std.log: an output of the log takes its lines again
+```
+
+`token` is cancelled when `closeTime` is over; an output gives it to what it waits for. What an output logs
+itself goes to the standard error or the file alone. After a panic that ends the program, an output is given
+nothing more.
+
+### `LogBatch`, `LogRecord` and `LogValue`
+
+A batch is read with a `for`, or by `length()` and `at(index)`. Each line is a `LogRecord`, lent from the batch:
+it cannot be kept after `writeAsync` ends, so an output copies what it keeps.
+
+| Signature of `LogRecord` | What it gives |
+|---|---|
+| `DateTime time(read this)` | When the line was made, in UTC |
+| `LogLevel level(read this)` | Its level |
+| `read string? category(read this)` | The category of its logger; `null` for a line of `Log` itself |
+| `read string message(read this)` | The text, with the values in it |
+| `TemplateText template(read this)` | The template as written, `text()`, with its `file()` and its `line()`: the same for each line of one call |
+| `yield LogField fields(read this)` | The fields, each a `name` and a `value`: those of the template, then those of the logger |
+| `LogValue? field(read this, read string name)` | The value of one field; `null` where the line has none of that name |
+| `void writeText(read this, ref string into)` | Adds the line as text, without the end of the line |
+| `void writeJson(read this, ref string into)` | Adds the line as one object of JSON, without the end of the line |
+
+`LogValue` is an open union of `Text(read string)`, `Whole(long)`, `Fraction(double)` and `Truth(bool)`. Written in
+a `$"..."`, it is its value alone.
+
 ## Not here yet
 
-Outputs of the program's own, which take the lines in batches into a database or a collector, lines kept in
-memory by such an output for a test, the logs of the system (syslog, the journal of systemd, the event log of
-Windows), and a way to force colours on. A program that needs them writes its own lines with `Stderr` or a
-`StreamWriter`.
+The logs of the system (syslog, the journal of systemd, the event log of Windows), which a package can write
+through an output, and a way to force colours on.

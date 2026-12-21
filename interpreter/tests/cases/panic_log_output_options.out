@@ -1,0 +1,4 @@
+panic: LogOutputOptions.batch is 0: it is at least 1
+  --> panic_log_output_options.sg:9:16
+ 9 |     var feed = Log.sendTo(Nothing {}, LogOutputOptions { batch = 0 })
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -1,0 +1,22 @@
+fails twice
+call 0: 0; 1;
+call 1: 0; 1;
+call 2: 0; 1;
+call 3: 2; 3;
+refused
+call 0: 0; 1;
+call 1: 2 lines were left out; 2;
+call 2: 3;
+batches of two
+call 0: 0; 1;
+call 1: 2; 3;
+call 2: 4;
+room for three
+call 0: 0; 1; 2;
+call 1: 3 lines were left out;
+few bytes
+call 0: 0; 1; 2; 3 lines were left out;
+<time> WARN  std.log: an output of the log failed (connection reset); its lines are kept until it takes them
+<time> WARN  std.log: an output of the log takes its lines again
+<time> WARN  std.log: an output of the log refused a batch (400); its lines are left out
+<time> WARN  std.log: an output of the log takes its lines again

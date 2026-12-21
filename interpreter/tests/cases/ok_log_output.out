@@ -1,0 +1,11 @@
+work
+output ended
+Info shop.orders order 7 costs 12.50, paid true [order {id} costs {12.5:F2}, paid {true}] id=7 12.5=12.5 true=true trace=4bf9 x
+true 2026
+Warn - plain [plain]
+true 2026
+<time> INFO  before the output
+<time> INFO  shop.orders: order 7 costs 12.50, paid true trace="4bf9 x"
+<time> WARN  plain
+<time> INFO  writing 2
+<time> INFO  after the output

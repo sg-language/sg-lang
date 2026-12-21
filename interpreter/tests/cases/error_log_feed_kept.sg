@@ -1,0 +1,15 @@
+// A `LogFeed` ends where its variable does, awaited: one with no name, and one in a function that is not
+// async, do not compile (choices 3949, 3950, 3987).
+struct Nothing : ILogOutput {
+    public async Result<void, LogOutputError> writeAsync(ref this, read LogBatch batch, read CancellationToken token) {
+        return Ok()
+    }
+}
+
+async void unnamed() {
+    _ = Log.sendTo(Nothing {})
+}
+
+void main() {
+    var feed = Log.sendTo(Nothing {})
+}

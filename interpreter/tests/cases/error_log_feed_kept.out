@@ -1,0 +1,13 @@
+error: this `LogFeed` has no name and ends inside its line, and `LogFeed` ends with `disposeAsync`
+  `disposeAsync` is awaited where its value ends, which is where a variable ends
+  --> error_log_feed_kept.sg:10:9
+ 10 |     _ = Log.sendTo(Nothing {})
+    |         ^^^^^^^^^^^^^^^^^^^^^^
+  hint: give it a name first: `var value = Log.sendTo(Nothing {})`
+
+error: `feed` ends with its block, in a function that is not async, and `LogFeed` ends with `disposeAsync`
+  `disposeAsync` is awaited where its value ends, and only an async function awaits; one that is not async may make such a value, give it back and lend it
+  --> error_log_feed_kept.sg:14:9
+ 14 |     var feed = Log.sendTo(Nothing {})
+    |         ^^^^
+  hint: make the function async, or give `feed` on: return it, or pass it to an async function

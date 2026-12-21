@@ -1,0 +1,4 @@
+package example.com/ada/logs
+
+require netlog example.com/bob/netlog 1.0.0
+local netlog ../lib/netlog

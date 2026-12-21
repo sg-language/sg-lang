@@ -1,0 +1,12 @@
+after the panic
+<time> INFO  in the group
+panic: stops here
+  --> :14:5
+ 14 |     panic("stops here")
+    |     ^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> :19:15
+ 19 |     group.add(work())
+    |               ^^^^^^
+<time> WARN  std.log: an output of the log ended before it took all its lines: 1 left
+Panicked

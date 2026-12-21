@@ -36,6 +36,7 @@ carries it, byte for byte, comments too. So a note about a whole file goes into 
 | `static.c` | `STATIC_RUNTIME` | A `static` found where it is first used | a program with such a static |
 | `io.c` | `IO_RUNTIME` | Files read and written, the input, the command line, `exit` | a program that reads or writes files or reads its input |
 | `log.c` | `LOG_RUNTIME` | `Log`: the categories and their levels, a ring of each thread its lines are made into, the thread that formats them in order and writes them to the standard error or the file of `Log.toFile`, and what writes them out first (a `print`, a panic, the end, a signal, a fault) | a program that logs |
+| `log_feed.c` | `LOG_FEED_RUNTIME` | The outputs of the log (`Log.sendTo`): what each keeps of the lines the rings give, in lines and in bytes, the lines left out, and the wait of its task | a program that gives the log an output |
 | `files.c` | `FILES_RUNTIME` | The file system beyond reading and writing, and the environment | a program that lists, moves or deletes, or reads the environment |
 | `root.c` | `ROOT_RUNTIME` | `DirectoryRoot` | a program with `DirectoryRoot` |
 | `process.c` | `PROCESS_RUNTIME` | Other programs (`Command`, `Process`, `Pipeline`) and the terminal | a program that starts another or uses the terminal |

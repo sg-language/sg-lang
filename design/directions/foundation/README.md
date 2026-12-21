@@ -249,7 +249,8 @@ built of the framework, routing and the middleware leaves `std` for packages, ke
    what the program writes (built, [4001 to
    4010](../../decisions/2026-12-21.md#the-rings-of-the-log-and-the-console-fed-by-them)); and `ILogOutput`, an
    output given the lines in batches on a task of its own, ended by the `LogFeed` that `Log.sendTo` gives, at a
-   `try` too; in four pull requests, proven by an output into a table of SQLite and one over TCP.
+   `try` too (built, [4011 to 4017](../../decisions/2026-12-21.md#the-outputs-of-the-log)); in four pull requests,
+   proven by an output into a table of SQLite and one over TCP.
 
 Then each module of the library is measured ([choice
 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), the server's memory of a connection,

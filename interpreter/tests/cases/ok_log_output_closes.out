@@ -1,0 +1,14 @@
+ended
+true
+1 given
+end
+<time> INFO  one
+<time> INFO  two
+<time> INFO  three
+<time> WARN  std.log: an output of the log failed (told to stop); its lines are kept until it takes them
+<time> WARN  std.log: an output of the log ended before it took all its lines: 3 left
+<time> INFO  why it failed
+<time> INFO  from the output
+<time> INFO  from a task of the output
+<time> INFO  from a task of the output
+<time> WARN  on the console

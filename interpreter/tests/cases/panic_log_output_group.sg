@@ -1,0 +1,23 @@
+// A panic under a `TaskGroup` ends a feed with no wait (choice 3951): its output is given nothing more,
+// and its task ends by itself, freed as it does.
+struct Nothing : ILogOutput {
+    public async Result<void, LogOutputError> writeAsync(ref this, read LogBatch batch, read CancellationToken token) {
+        print($"{batch.length()} given")
+        return Ok()
+    }
+}
+
+async void work() {
+    var feed = Log.sendTo(Nothing {})
+    Log.info($"in the group")
+    await Task.delay(5)
+    panic("stops here")
+}
+
+async void main() {
+    var group = TaskGroup()
+    group.add(work())
+    await group.whenAll()
+    await Task.delay(200)
+    print("after the panic")
+}
