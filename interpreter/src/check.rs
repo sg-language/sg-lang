@@ -8965,6 +8965,32 @@ fn wanted_float(ty: &Ty) -> Option<FloatTy> {
     }
 }
 
+/// `text`, a number with a point or an exponent, as `str::parse` reads it exactly: Rust stops
+/// counting an exponent at 65,536, whatever the digits before it undo. A number with a large one is
+/// written again as `0.` and its digits from the first that is not 0, with the exponent that is
+/// left; past 400 either way it is an infinity or 0.
+pub fn with_small_exponent(text: &str) -> std::borrow::Cow<'_, str> {
+    let Some((mantissa, written)) = text.split_once(['e', 'E']) else { return text.into() };
+    let below = written.starts_with('-');
+    let digits = written.trim_start_matches(['+', '-']).trim_start_matches('0');
+    if digits.len() < 4 {
+        return text.into();
+    }
+    // Counted past the length of any text.
+    let size = digits.bytes().take(18).fold(0i64, |size, digit| size * 10 + i64::from(digit - b'0'));
+    let sign = if mantissa.starts_with('-') { "-" } else { "" };
+    let mantissa = mantissa.trim_start_matches(['+', '-']);
+    let (whole, part) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let row = format!("{whole}{part}");
+    let kept = row.trim_start_matches('0');
+    if kept.is_empty() {
+        return format!("{sign}0").into();
+    }
+    let point = whole.len() as i64 - (row.len() - kept.len()) as i64;
+    let left = (point + if below { -size } else { size }).clamp(-400, 400);
+    format!("{sign}0.{kept}e{left}").into()
+}
+
 /// A fractional number written in the program must not turn into infinity or into zero
 /// in its type: `1e400` is an error, as in C# and Rust.
 fn fractional_literal(text: &str, ty: FloatTy, span: Span) -> Res<()> {
@@ -8974,8 +9000,8 @@ fn fractional_literal(text: &str, ty: FloatTy, span: Span) -> Res<()> {
         return Err(Diag::error(span, "number does not fit in any integer type").note("a `decimal` holds whole numbers up to 79228162514264337593543950335"));
     }
     let (infinite, zero) = match ty {
-        FloatTy::Float => text.parse::<f32>().map(|v| (v.is_infinite(), v == 0.0)),
-        FloatTy::Double => text.parse::<f64>().map(|v| (v.is_infinite(), v == 0.0)),
+        FloatTy::Float => with_small_exponent(text).parse::<f32>().map(|v| (v.is_infinite(), v == 0.0)),
+        FloatTy::Double => with_small_exponent(text).parse::<f64>().map(|v| (v.is_infinite(), v == 0.0)),
     }
     .expect("the lexer read it");
     let mantissa = text.split('e').next().unwrap_or(text);

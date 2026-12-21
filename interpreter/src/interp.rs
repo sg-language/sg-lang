@@ -2705,8 +2705,8 @@ fn fewest_digits<T: std::fmt::LowerExp + std::str::FromStr + PartialEq>(value: T
 /// A fractional number written in the program, read in its type.
 fn float_literal(text: &str, ty: FloatTy) -> f64 {
     match ty {
-        FloatTy::Float => text.parse::<f32>().expect("the lexer read it") as f64,
-        FloatTy::Double => text.parse::<f64>().expect("the lexer read it"),
+        FloatTy::Float => crate::check::with_small_exponent(text).parse::<f32>().expect("the lexer read it") as f64,
+        FloatTy::Double => crate::check::with_small_exponent(text).parse::<f64>().expect("the lexer read it"),
     }
 }
 
@@ -14102,7 +14102,7 @@ fn parse_number(text: &[u8], ty: &Ty, radix: u32) -> Result<Value, Option<usize>
             if at < text.len() {
                 return Err(Some(at));
             }
-            let written = std::str::from_utf8(text).expect("only ASCII is left");
+            let written = crate::check::with_small_exponent(std::str::from_utf8(text).expect("only ASCII is left"));
             let value = match ty {
                 FloatTy::Float => f64::from(written.parse::<f32>().expect("checked above")),
                 FloatTy::Double => written.parse::<f64>().expect("checked above"),

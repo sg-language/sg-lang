@@ -2163,7 +2163,8 @@ static int64_t sg_read_fraction(const uint8_t* p, int64_t n, bool single, double
         bool below = at < n && p[at] == '-';
         if (at < n && (p[at] == '-' || p[at] == '+')) at++;
         int64_t from = at;
-        while (at < n && p[at] >= '0' && p[at] <= '9') { if (exponent < 100000) exponent = exponent * 10 + (p[at] - '0'); at++; }
+        /* Counted past the length of any text: the digits before it move the point too. */
+        while (at < n && p[at] >= '0' && p[at] <= '9') { if (exponent < 100000000000000000) exponent = exponent * 10 + (p[at] - '0'); at++; }
         if (at == from) return at;
         if (below) exponent = -exponent;
     }
@@ -2194,10 +2195,33 @@ static int64_t sg_read_fraction(const uint8_t* p, int64_t n, bool single, double
     (void)cut;
 #endif
     char small[64];
-    char* text = n < 64 ? small : malloc((size_t)n + 1);
+    char* text = n < 48 ? small : malloc((size_t)n + 16);
     if (!text) abort();
-    memcpy(text, p, (size_t)n);
-    text[n] = 0;
+    if (exponent > 999 || exponent < -999) {
+        /* A C library stops counting an exponent, one at 5,200 and one at 19,999, whatever the digits
+           before it undo. The number is written again as `0.` and its digits from the first that is
+           not 0, with the exponent that is left; past 400 either way it is an infinity or 0. */
+        int64_t to = 0, left = e + kept;
+        if (negative) text[to++] = '-';
+        text[to++] = '0';
+        text[to++] = '.';
+        bool begun = false;
+        for (int64_t i = start; p[i] != 'e' && p[i] != 'E'; i++) {
+            begun |= p[i] >= '1' && p[i] <= '9';
+            if (begun && p[i] != '.') text[to++] = (char)p[i];
+        }
+        if (begun) {
+            left = left > 400 ? 400 : left < -400 ? -400 : left;
+            text[to++] = 'e';
+            text[to++] = left < 0 ? '-' : '+';
+            if (left < 0) left = -left;
+            for (int64_t unit = 100; unit; unit /= 10) text[to++] = (char)('0' + left / unit % 10);
+        } else text[to++] = '0';
+        text[to] = 0;
+    } else {
+        memcpy(text, p, (size_t)n);
+        text[n] = 0;
+    }
     double v = single ? (double)strtof(text, NULL) : strtod(text, NULL);
     if (text != small) free(text);
     *out = v;

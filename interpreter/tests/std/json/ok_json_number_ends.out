@@ -1,0 +1,65 @@
+5, 100000 zeros, e-1000000
+  double 0
+  decimal $.amount: a decimal does not hold it (line 1, column 11)
+  value 0.0
+  whole {"amount":0.0}
+0., 99999 zeros, 5e1000000
+  double $.amount: is out of the range of its type (line 1, column 11)
+  decimal $.amount: a decimal does not hold it (line 1, column 11)
+  value $.amount: is out of the range of its type (line 1, column 11)
+  whole $.amount: is out of the range of its type (line 1, column 11)
+0., 100000 zeros, 25e100001
+  double 2.5
+  decimal 2.5
+  value 2.5
+  whole {"amount":2.5}
+25, 100000 zeros, e-100001
+  double 2.5
+  decimal 2.5000000000000000000000000000
+  value 2.5
+  whole {"amount":2.5}
+-0
+  double -0
+  decimal 0
+  value -0.0
+  whole {"amount":-0.0}
+-9223372036854775808
+  double -9223372036854776000
+  decimal -9223372036854775808
+  value -9223372036854775808
+  whole {"amount":-9223372036854775808}
+-9223372036854775809
+  double -9223372036854776000
+  decimal -9223372036854775809
+  value $.amount: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 11)
+  whole $.amount: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 11)
+-18446744073709551615
+  double -18446744073709552000
+  decimal -18446744073709551615
+  value $.amount: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 11)
+  whole $.amount: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 11)
+-18446744073709551616
+  double -18446744073709552000
+  decimal -18446744073709551616
+  value $.amount: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 11)
+  whole $.amount: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 11)
+-18446744073709551617
+  double -18446744073709552000
+  decimal -18446744073709551617
+  value $.amount: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 11)
+  whole $.amount: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 11)
+18446744073709551616
+  double 18446744073709552000
+  decimal 18446744073709551616
+  value $.amount: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 11)
+  whole $.amount: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 11)
+-36893488147419103232
+  double -36893488147419103000
+  decimal -36893488147419103232
+  value $.amount: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 11)
+  whole $.amount: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 11)
+-340282366920938463463374607431768211456
+  double -3.402823669209385e+38
+  decimal $.amount: a decimal does not hold it (line 1, column 11)
+  value $.amount: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 11)
+  whole $.amount: must be from -9223372036854775808 to 9223372036854775807 (line 1, column 11)

@@ -1,0 +1,79 @@
+// An exponent is counted however many digits come before it: they move the point too, so
+// `0.000…1e1000001` with a million zeros is 1. The libraries under `parse` stop counting (C's at
+// 5,200 or at 19,999, Rust's at 65,536), so a number with a large exponent reaches them written
+// again with a small one, and says the same interpreted and compiled.
+
+string zeros(nint count) {
+    return "0".repeat(count)
+}
+
+void show(read string name, read string text) {
+    var wide = match double.parse(text) {
+        Ok(value) => $"{value} {value.toBits():x}".toString()
+        Error(e) => $"{e}".toString()
+    }
+    var narrow = match float.parse(text) {
+        Ok(value) => $"{value}".toString()
+        Error(e) => $"{e}".toString()
+    }
+    var exact = match decimal.parse(text) {
+        Ok(value) => $"{value}".toString()
+        Error(e) => $"{e}".toString()
+    }
+    print($"{name}: {wide}, {narrow}, {exact}")
+}
+
+ulong step(ref ulong state) {
+    state ^= state << 13
+    state ^= state >> 7
+    state ^= state << 17
+    return state
+}
+
+void main() {
+    // Past what is counted, and undone by nothing: 0 and infinity.
+    show("5, 100000 zeros, e-1000000", $"5{zeros(100000)}e-1000000".toString())
+    show("-5, 100000 zeros, e-1000000", $"-5{zeros(100000)}e-1000000".toString())
+    show("0., 99999 zeros, 5e1000000", $"0.{zeros(99999)}5e1000000".toString())
+    show("-0., 99999 zeros, 5e1000000", $"-0.{zeros(99999)}5e1000000".toString())
+    show("1e30 digits of exponent", "1e999999999999999999999999999999")
+    show("1e-30 digits of exponent", "1E-999999999999999999999999999999")
+    // Undone by the digits before it.
+    var counts = nint[8] { 1000, 5200, 5201, 19999, 20000, 65536, 100001, 1000000 }
+    for count in counts {
+        show($"1 and {count} zeros".toString(), $"1{zeros(count)}e-{count}".toString())
+        show($"0. and {count} zeros".toString(), $"0.{zeros(count)}25e{count + 1}".toString())
+    }
+    // Zeros before the exponent's digits, and a number that is 0 whatever its exponent.
+    show("1e000000000002", "1e000000000002")
+    show("0e1000000", "0e1000000")
+    show("-0.000e-1000000", "-0.000e-1000000")
+    // The ends of a `double` and of a `float`, moved 6,000 places.
+    show("the largest double", $"0.{zeros(6000)}17976931348623157e6309".toString())
+    show("past the largest double", $"0.{zeros(6000)}18e6309".toString())
+    show("the smallest double", $"49{zeros(6000)}e-6325".toString())
+    show("half the smallest double", $"24703282292062327{zeros(6000)}e-6340".toString())
+    show("the largest float", $"0.{zeros(6000)}34028235e6039".toString())
+    // Many numbers, each written short and moved: both ways give the same bits.
+    ulong state = 4018
+    nint same = 0
+    for _ in 0..500 {
+        ulong digits = step(ref state)
+        ulong more = step(ref state)
+        nint away = (nint)(step(ref state) % 300)
+        nint moved = 1000 + (nint)(step(ref state) % 3000)
+        string row = $"{digits}{more}".toString()
+        string near = $"{row}e-{away}".toString()
+        string far = $"{row}{zeros(moved)}e-{away + moved}".toString()
+        string part = $"0.{zeros(moved)}{row}e{moved + row.length() - away}".toString()
+        var a = double.parse(near) ?? panic("a number")
+        var b = double.parse(far) ?? panic("a number")
+        var c = double.parse(part) ?? panic("a number")
+        var d = float.parse(near) ?? panic("a number")
+        var e = float.parse(far) ?? panic("a number")
+        if a.toBits() == b.toBits() && a.toBits() == c.toBits() && d.toBits() == e.toBits() {
+            same += 1
+        }
+    }
+    print($"{same} of 500 the same")
+}

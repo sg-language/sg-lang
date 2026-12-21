@@ -1305,7 +1305,7 @@ const double[23] JsonTens = { 1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 
 // `Caller` names who asks, as it does for a step: each has a copy, put where it is called.
 JsonValue jsonNumberOf<Caller>(read byte[] bytes, read JsonScan s, ref int wrong) {
     bool negative = bytes[s.from] == '-'
-    if s.whole && !(negative && s.value == 0) {
+    if s.whole && !(negative && s.digits == 1 && s.value == 0) {
         // Up to 19 digits are held as they were read; past them the number is past a `long`.
         if s.digits <= 19 {
             if s.value <= 9223372036854775807 {
@@ -1652,8 +1652,8 @@ bool jsonScanNumber<Caller>(read byte[] bytes, ref nint position, ref JsonScan s
         }
         long exponent = 0
         while at < length && bytes[at] >= '0' && bytes[at] <= '9' {
-            // Past any exponent a `double` has, more digits change nothing.
-            if exponent < 100000 {
+            // The digits before it move the point too, so it is counted past the length of any text.
+            if exponent < 100000000000000000 {
                 exponent = exponent * 10 + (bytes[at] - '0')
             }
             at += 1

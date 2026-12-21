@@ -501,6 +501,13 @@ static sg_log_ring* sg_log_take_ring(void) {
     sg_log_made.ring = r;
     return r;
 }
+/* The `room` bytes left before the end of the ring are passed over; gives the head after them. */
+static int64_t sg_log_skip_end(sg_log_ring* r, int64_t head, int64_t room) {
+    uint32_t skip[2] = { (uint32_t)room, SG_LOG_SKIP };
+    memcpy(r->bytes + (head & (SG_LOG_RING - 1)), skip, 8);
+    __atomic_store_n(&r->head, head + room, __ATOMIC_RELEASE);
+    return head + room;
+}
 /* The line made into the ring of the thread, `size` bytes of it, `padded` with its end. */
 static void sg_log_commit(const uint8_t* line, int64_t size, int64_t padded) {
     sg_log_ring* r = sg_log_made.ring;
@@ -513,6 +520,15 @@ static void sg_log_commit(const uint8_t* line, int64_t size, int64_t padded) {
         if (!sg_log_inside) {
             sg_log_flush();
             tail = __atomic_load_n(&r->tail, __ATOMIC_ACQUIRE);
+            if (room < padded && tail == head) {
+                /* The ring is empty, and the line fits neither before its end nor after it with the
+                   end counted: the end is skipped and let go first, and the line has the whole ring. */
+                head = sg_log_skip_end(r, head, room);
+                sg_log_flush();
+                tail = __atomic_load_n(&r->tail, __ATOMIC_ACQUIRE);
+                at = 0;
+                room = SG_LOG_RING;
+            }
         }
         if (head + padded + (room < padded ? room : 0) - tail > SG_LOG_RING) {
             __atomic_fetch_add(&r->dropped, 1, __ATOMIC_RELAXED);
@@ -521,9 +537,7 @@ static void sg_log_commit(const uint8_t* line, int64_t size, int64_t padded) {
         }
     }
     if (room < padded) {
-        uint32_t skip[2] = { (uint32_t)room, SG_LOG_SKIP };
-        memcpy(r->bytes + at, skip, 8);
-        head += room;
+        head = sg_log_skip_end(r, head, room);
         at = 0;
     }
     memcpy(r->bytes + at, line, (size_t)size);
