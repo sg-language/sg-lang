@@ -20797,8 +20797,24 @@ impl<'a> Checker<'a> {
                             .hint("pass the error on with `try`, or drop it on purpose with `_ = ...`"));
                     }
                     *on_result = true;
-                    self.fallback(right, ok).map_err(|diag| self.loosely(left, right, diag))?;
-                    return Ok((**ok).clone());
+                    // A success lent to look at, of a type that is copied, gives a copy of the
+                    // value, as a borrowed `T?` does (choice 4000): `pick(box) ?? 0`. Where a
+                    // borrow is wanted, or the right side is lent (`?? read other`), the borrow
+                    // is given; a `ref` is given as it is, a name that holds it writing into
+                    // what it lends.
+                    let ok = match &**ok {
+                        Ty::Read(behind)
+                            if behind.is_copyable(self.copyable)
+                                && !matches!(**behind, Ty::Nullable(_))
+                                && !expected.is_some_and(Ty::is_borrow)
+                                && !matches!(peel_widen(right).kind, ExprKind::Borrow { .. }) =>
+                        {
+                            (**behind).clone()
+                        }
+                        ok => ok.clone(),
+                    };
+                    self.fallback(right, &ok).map_err(|diag| self.loosely(left, right, diag))?;
+                    return Ok(ok);
                 }
                 if matches!(found.strip_borrow(), Ty::Result(..)) {
                     let diag = Diag::error(left.span, format!("`??` takes the value out of the `Result`, and this `{found}` is only borrowed"));

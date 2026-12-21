@@ -1,0 +1,93 @@
+// `??` on a `Result` whose success is lent, of a type that is copied, gives a copy of the
+// value lent, as on a borrowed `T?`: the right side is a plain value (`pick(box) ?? 0`).
+// Where a borrow is wanted, or the right side is lent (`?? read other`), the borrow is given.
+struct Point : ICopyable {
+    int x
+    int y
+}
+
+struct Box {
+    List<int> items
+    List<Point> points
+}
+
+Result<read int, string> pick(read Box box) from box {
+    if box.items.length() == 0 {
+        return Error("empty".clone())
+    }
+    return Ok(box.items[0])
+}
+
+Result<read Point, string> corner(read Box box) from box {
+    if box.points.length() == 0 {
+        return Error("no points".clone())
+    }
+    return Ok(box.points[0])
+}
+
+Result<int, string> parse(read string text) {
+    if text == "x" {
+        return Error("not a number".clone())
+    }
+    return Ok((int)text.length())
+}
+
+void show(read int n) {
+    print(n)
+}
+
+int firstOr(read Box box, read int other) {
+    return pick(box) ?? other
+}
+
+int firstOrLeave(read Box box) {
+    var n = pick(box) ?? return -5
+    return n + 1
+}
+
+Result<int, string> firstOrTry(read Box box, read string text) {
+    var n = pick(box) ?? try parse(text)
+    return Ok(n * 10)
+}
+
+Result<read T, string> firstOf<T>(read List<T> items) from items where T : ICopyable {
+    if items.length() == 0 {
+        return Error("empty".clone())
+    }
+    return Ok(items[0])
+}
+
+void main() {
+    var full = Box { items = List<int> { 7, 8 }, points = List<Point> { Point { x = 1, y = 2 } } }
+    var none = Box { items = List<int>(), points = List<Point>() }
+    show(pick(full) ?? 0)
+    show(pick(none) ?? 0)
+    var other = 42
+    var lent = pick(none) ?? read other
+    print(lent)
+    print((firstOr(full, 3), firstOr(none, 3)))
+    print((firstOrLeave(full), firstOrLeave(none)))
+    print(firstOrTry(full, "x") ?? -1)
+    print(firstOrTry(none, "abc") ?? -1)
+    print(firstOrTry(none, "x") ?? -1)
+    long wide = pick(full) ?? 0
+    print(wide)
+    print($"{pick(full) ?? 0} {pick(none) ?? 9}")
+    var p = corner(full) ?? Point { x = 0, y = 0 }
+    p.x = 100
+    var q = corner(none) ?? Point { x = 5, y = 6 }
+    print((p.x, p.y, q.x, q.y, full.points[0].x))
+    var made = pick(none) ?? (int)List<int> { 1, 2, 3 }.length()
+    print(made)
+    var sure = pick(full) ?? panic("never")
+    print(sure)
+    var picked = pick(full) ?? 0
+    full.items[0] = 99
+    print((picked, full.items[0]))
+    var numbers = List<int> { 4, 5 }
+    var empty = List<int>()
+    print((firstOf(numbers) ?? 0, firstOf(empty) ?? 0))
+    var first = firstOf(numbers) ?? 0
+    numbers[0] = 11
+    print((first, numbers[0]))
+}
