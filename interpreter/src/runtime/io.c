@@ -1459,15 +1459,20 @@ typedef struct sg_closing {
     struct sg_task* (*start)(void*);
     void (*rest)(void*);
 } sg_closing;
+/* `c` at the end of the list of the task. The end is kept beside the list, and is read only while
+   the list holds something: what takes from its front leaves it. */
+static void sg_closing_add(sg_closing* c) {
+    if (sg_job_now->closing) ((sg_closing*)sg_job_now->closing_end)->next = c;
+    else sg_job_now->closing = c;
+    sg_job_now->closing_end = c;
+}
 static void sg_closing_put(sg_writer* w) {
     sg_closing* c = malloc(sizeof *c);
     if (!c) abort();
     c->next = NULL;
     c->held = NULL;
     c->w = *w;
-    sg_closing** at = (sg_closing**)&sg_job_now->closing;
-    while (*at) at = &(*at)->next;
-    *at = c;
+    sg_closing_add(c);
     w->fd = -1;
     w->buf = (sg_string){ (uint8_t*)"", 0, 0 };
 }
@@ -1501,9 +1506,7 @@ static void sg_end_put(void* held, struct sg_task* (*start)(void*), void (*rest)
     c->start = start;
     c->rest = rest;
     c->w.fd = -1;
-    sg_closing** at = (sg_closing**)&sg_job_now->closing;
-    while (*at) at = &(*at)->next;
-    *at = c;
+    sg_closing_add(c);
 }
 #endif
 static inline void sg_drop_writer(sg_writer* w) {

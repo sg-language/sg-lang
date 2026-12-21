@@ -6899,6 +6899,32 @@ fn the_c_of_std_is_not_taken_from_a_cache_others_can_write() {
     assert_eq!(objects_in(&cache), Vec::new());
 }
 
+/// A program whose name starts with `@` or `-` is built under that name: the C compiler and the
+/// tools of the system read `@name` as a file of options, and `-name` as an option.
+#[test]
+fn a_program_named_as_an_option() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_program_named_as_an_option");
+    write(&dir, "@flags.sg", HELLO);
+    write(&dir, "flags", "-o elsewhere.out");
+    write(&dir, "plain.sg", HELLO);
+    write(&dir, "kit.sg", "export int twice(int n) {\n    return n * 2\n}\n");
+    for (args, made) in [
+        (&["build", "@flags.sg"][..], program(&dir, "@flags")),
+        (&["build", "plain.sg", "-o", "-y"], program(&dir, "-y")),
+        (&["build", "--library", "kit.sg", "-o", "@flags"], dir.join("@flags")),
+        (&["build", "--shared", "kit.sg", "-o", "-kit"], dir.join("-kit")),
+    ] {
+        let _ = std::fs::remove_file(&made);
+        let built = sg(&dir, args);
+        assert_eq!((built.status.code(), text(&built.stderr).as_str()), (Some(0), ""), "{args:?}");
+        assert!(made.is_file(), "{args:?}");
+        assert!(!dir.join("elsewhere.out").exists(), "{args:?}: the options of a file were read");
+    }
+}
+
 /// A program that writes lines of the log, and gives it no output, holds nothing of the outputs of
 /// the log, whose types are in the same file of `std`, nor of the tasks they run on.
 #[test]

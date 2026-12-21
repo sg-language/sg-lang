@@ -1,0 +1,29 @@
+// Very many values that end with `disposeAsync` at once: each goes to the end of the list of its
+// task, which ends them in the order they were dropped, in a time that grows as their number does.
+static atomic int Ended = atomic 0
+static atomic int Out = atomic 0
+
+struct Slot : IDisposable {
+    int id
+
+    async void disposeAsync(ref this) {
+        if Ended.fetchAdd(1) != this.id {
+            _ = Out.fetchAdd(1)
+        }
+    }
+}
+
+async void ends(int count) {
+    Ended.store(0)
+    var slots = List<Slot>()
+    for id in 0..count {
+        slots.add(Slot { id = id })
+    }
+}
+
+async void main() {
+    await ends(200000)
+    print($"{Ended.load()} ended, {Out.load()} out of their order")
+    await ends(3)
+    print($"{Ended.load()} ended, {Out.load()} out of their order")
+}

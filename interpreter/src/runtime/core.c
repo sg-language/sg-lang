@@ -1396,6 +1396,10 @@ typedef struct sg_task {
     struct sg_task* before;
     void* waiter;
     void* closing;
+#if SG_CLOSING
+    /* The last of `closing`, while it holds something. */
+    void* closing_end;
+#endif
     int kind;
     int state;
     /* Whether the block of the task came aligned beyond 16 bytes, by what it holds: its
