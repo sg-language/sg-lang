@@ -27,6 +27,10 @@ the access to the authority's information empty: the certificate cannot be read:
 a constraint of names with a minimum: the certificate cannot be read: a constraint of names has a minimum or a maximum, which RFC 5280 leaves out
 constraints of names empty: the certificate cannot be read: the constraints of names are not a SEQUENCE that holds some
 a constraint of addresses of 5 bytes: the certificate cannot be read: a constraint of addresses is neither 8 nor 32 bytes
+a constraint of names that ends in a point: the certificate cannot be read: a constraint of names of DNS has an empty part
+a constraint of names with an empty part: the certificate cannot be read: a constraint of names of DNS has an empty part
+a constraint of a name of no kind: the certificate cannot be read: a constraint of names holds no name
+a constraint of the names below one, and one of a URI (read): read
 an unknown extension, critical (read, refused when checked): read
 no subject, and alternative names not critical: the certificate cannot be read: the certificate names no subject, and its alternative names are not marked critical
 no subject, and alternative names critical (read): read

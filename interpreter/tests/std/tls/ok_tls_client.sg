@@ -28,6 +28,8 @@ struct Plan : IClonable {
     string server = "p256"
     bool retry = false
     bool retryCookie = false
+    // The cookie says it is longer than what is there.
+    bool cookiePast = false
     bool retryTwice = false
     bool tls12 = false
     bool wrongSession = false
@@ -434,7 +436,7 @@ async Result<string, IoError> play(ref Server server, read Plan plan, read HashM
         var extensions = extension(43, byte[2] { 3, 4 })
         if plan.retryCookie {
             var cookie = List<byte>()
-            put16(ref cookie, 5)
+            put16(ref cookie, plan.cookiePast ? 65535 : 5)
             cookie.addAll("crumb".asBytes())
             extensions.addAll(extension(44, cookie))
         } else {
@@ -447,6 +449,10 @@ async Result<string, IoError> play(ref Server server, read Plan plan, read HashM
         server.transcript.addAll(hash)
         server.transcript.addAll(retry)
         try await server.sendHandshake(retry, false)
+        if plan.cookiePast {
+            _ = try await server.next()
+            return Ok("asked to try again")
+        }
         var second = try await server.message(ref pending)
         if plan.retryTwice {
             try await server.sendHandshake(retry, false)
@@ -950,6 +956,7 @@ async Result<void, IoError> main() {
     try await run(Plan { name = "a suite not offered", otherSuite = true }, pems)
     try await run(Plan { name = "a message past the change of keys", helloWithMore = true }, pems)
     try await run(Plan { name = "asked twice to try again", retryTwice = true }, pems)
+    try await run(Plan { name = "a cookie longer than its extension", retryCookie = true, cookiePast = true }, pems)
     try await run(Plan { name = "the extensions of RFC 8448", rfc8448Extensions = true }, pems)
     try await run(Plan { name = "a protocol not offered", alpn = "spdy/3", protocols = List<string> { "h2" } }, pems)
     try await run(Plan { name = "a protocol never offered", alpn = "h2" }, pems)

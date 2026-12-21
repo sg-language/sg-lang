@@ -1,0 +1,107 @@
+// A task that panics while it uses a place of the client's pool gives it back: in a body that is a
+// stream, before there is an answer, and with an answer in its hands, over HTTP/1.1 and HTTP/2. The
+// origin has one place here, so that the call that follows would otherwise wait for it for good.
+
+struct Lines : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        if ctx.request.path() == "/log" {
+            var buffer = byte[100]
+            var body = ctx.request.bodyReader()
+            while await body.readBytesAsync(ref buffer[..]) is Ok(n) && n > 0 {}
+            return await ctx.response.respondAsync(200, "text/plain", "kept".asBytes())
+        }
+        var line = List<byte>.repeat('a', 100000)
+        return await ctx.response.respondAsync(200, "text/plain", line[..])
+    }
+}
+
+struct Breaks : IHttpBodyStream {
+    int pieces
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        if this.pieces == 0 {
+            panic("the source of the body broke")
+        }
+        this.pieces -= 1
+        buffer[0] = 'x'
+        return Ok(1)
+    }
+}
+
+Url at(int port, string path) {
+    return Url.parse($"http://127.0.0.1:{port}{path}".toString()) ?? panic("not an address")
+}
+
+async void sends(shared HttpClient api, int port, int pieces) {
+    var request = HttpRequestMessage(HttpMethod.Post, at(port, "/log"))
+    request.body = HttpBody.Stream(new Breaks { pieces = pieces }, null)
+    match await api.sendAsync(request, CancellationToken.None) {
+        Ok(answer) => {
+            _ = await answer.closeAsync()
+            print("sent, which was not to be")
+        }
+        Error(e) => print($"not sent: {e}")
+    }
+}
+
+async void reads(shared HttpClient api, int port) {
+    match await api.sendAsync(HttpRequestMessage(HttpMethod.Get, at(port, "/lines")), CancellationToken.None) {
+        Ok(got) => {
+            var answer = got
+            var buffer = byte[10]
+            _ = await answer.readBytesAsync(ref buffer[..])
+            var bytes = 0
+            if buffer[0] == 'a' {
+                bytes = 100 / bytes
+            }
+            _ = await answer.closeAsync()
+        }
+        Error(e) => print($"not read: {e}")
+    }
+}
+
+async void asks(shared HttpClient api, int port) {
+    match await api.sendAsync(HttpRequestMessage(HttpMethod.Get, at(port, "/lines")), CancellationToken.None) {
+        Ok(answer) => {
+            var status = answer.status()
+            match await answer.readAllBytesAsync(CancellationToken.None) {
+                Ok(body) => print($"an honest call: {status}, {body.length()} bytes")
+                Error(e) => print($"an honest call lost its answer: {e}")
+            }
+        }
+        Error(e) => print($"an honest call: {e}")
+    }
+}
+
+async void calls(int first, int second, CancellationSource stop) {
+    var protocols = HttpProtocols[2] { HttpProtocols.Http1, HttpProtocols.Http2 }
+    for protocol in protocols {
+        var port = protocol == HttpProtocols.Http1 ? first : second
+        var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, maxConnectionsPerOrigin = 1, timeout = 5000, protocols = protocol })
+        for step in 0..4 {
+            var tasks = TaskGroup()
+            if step < 2 {
+                // The first makes the connection, the second takes one there may be.
+                tasks.add(sends(share api, port, step))
+            } else {
+                tasks.add(reads(share api, port))
+            }
+            await tasks.whenAll()
+            await asks(share api, port)
+        }
+    }
+    stop.cancel()
+}
+
+async Result<void, IoError> main() {
+    var server = HttpServer(Lines {}, HttpServerOptions { stopOnSignals = false })
+    // Over plain TCP a port speaks one of the two.
+    try server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http1 })
+    try server.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
+    var stop = CancellationSource()
+    var token = stop.token()
+    var calling = calls(server.ports()[0], server.ports()[1], stop)
+    try await server.runAsync(token)
+    await calling
+    return Ok()
+}

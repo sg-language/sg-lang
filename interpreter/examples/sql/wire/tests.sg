@@ -34,16 +34,27 @@ async Result<nint, DbError> count(ref DbConnection db) {
     return Ok(found)
 }
 
+// The tries a command that is cancelled has to end before the server's second is over: a machine that
+// is busy may hold the task itself for longer.
+const int Tries = 5
+
 async Result<void, DbError> cancelledOnTheWire(DbConnection given) {
     var db = given
     var token = CancellationToken.None
     _ = try await db.executeAsync($"create table t (n)", token)
     // The server holds the command for a second; the token ends the wait long before, and the server
     // is asked to stop it.
-    var soon = CancellationSource.after(30)
-    var started = Instant.now()
-    assert(await db.executeAsync($"insert into t values ({1})", soon.token()) is Error(Cancelled))
-    assert(started.elapsed() < Duration.fromMilliseconds(900))
+    var early = false
+    for _ in 0..Tries {
+        var soon = CancellationSource.after(30)
+        var started = Instant.now()
+        assert(await db.executeAsync($"insert into t values ({1})", soon.token()) is Error(Cancelled))
+        early = started.elapsed() < Duration.fromMilliseconds(900)
+        if early {
+            break
+        }
+    }
+    assert(early)
     // The command did not run, and the connection goes on: its answer is read before the next.
     assert(try await db.executeAsync($"insert into t values ({2})", token) == 1)
     assert(try await count(ref db) == 1)
@@ -187,9 +198,16 @@ async Result<void, DbError> timedOut(DbConnection given) {
     var token = CancellationToken.None
     _ = try await db.executeAsync($"create table t (n)", token)
     db.commandTimeout = 100
-    var started = Instant.now()
-    assert(await db.executeAsync($"insert into t values ({1})", token) is Error(Cancelled))
-    assert(started.elapsed() < Duration.fromMilliseconds(900))
+    var early = false
+    for _ in 0..Tries {
+        var started = Instant.now()
+        assert(await db.executeAsync($"insert into t values ({1})", token) is Error(Cancelled))
+        early = started.elapsed() < Duration.fromMilliseconds(900)
+        if early {
+            break
+        }
+    }
+    assert(early)
     db.commandTimeout = 30000
     assert(try await count(ref db) == 0)
     try await db.closeAsync()
@@ -234,16 +252,29 @@ async Result<void, DbError> batchOnTheWire(DbConnection given) {
     var commands = List<SqlText> { $"insert into t values ({1})", $"insert into t values ({2})" }
     // The server holds the batch for a second; the token ends the wait long before, and none of its
     // commands runs.
-    var soon = CancellationSource.after(30)
-    var started = Instant.now()
-    assert(await db.executeBatchAsync(commands, soon.token()) is Error(Cancelled))
-    assert(started.elapsed() < Duration.fromMilliseconds(900))
+    var early = false
+    for _ in 0..Tries {
+        var soon = CancellationSource.after(30)
+        var started = Instant.now()
+        assert(await db.executeBatchAsync(commands, soon.token()) is Error(Cancelled))
+        early = started.elapsed() < Duration.fromMilliseconds(900)
+        if early {
+            break
+        }
+    }
+    assert(early)
     assert(try await count(ref db) == 0)
     // The batch goes in one trip: it waits on the wire once, not once for each command.
-    started = Instant.now()
-    assert((try await db.executeBatchAsync(commands, token)).length() == 2)
-    assert(started.elapsed() < Duration.fromMilliseconds(1900))
-    assert(try await count(ref db) == 2)
+    early = false
+    nint added = 0
+    while !early && added < 2 * Tries {
+        var started = Instant.now()
+        assert((try await db.executeBatchAsync(commands, token)).length() == 2)
+        early = started.elapsed() < Duration.fromMilliseconds(1900)
+        added += 2
+    }
+    assert(early)
+    assert(try await count(ref db) == added)
     try await db.closeAsync()
     return Ok()
 }

@@ -1,6 +1,8 @@
 // The client of TLS 1.3 of `std.tls` fuzzed compiled (choices 3379 to 3382): a `TlsStream` opened over
 // a stream in memory that gives the input after its first byte as what the server sends, a read at
-// a time, and takes in what the client writes. The client's secrets are random, so what the fuzzer
+// a time, and takes in what the client writes. The session of the client's hello is written into the
+// hellos of the server at the head of the input, which would be refused for another before they were
+// read any further. The client's secrets are random, so what the fuzzer
 // reaches is what a server sends before its keys: records, alerts, changes of cipher spec, the
 // server's hello and a request to try again, and records that do not open. Each handshake ends
 // with a `TlsError`, never a panic. The first byte chooses how:
@@ -32,7 +34,26 @@ struct Given : IStream {
         return this.readBytes(ref buffer)
     }
 
+    // The client's hello is a record of one message: its session of 32 bytes is at 44, as it is in
+    // each hello of the server. A request to try again is one, and a change of cipher spec may
+    // follow it.
+    void echo(ref this, read byte[] hello) {
+        nint from = this.at
+        while from + 76 <= this.input.length() {
+            nint length = (nint)this.input[from + 3] << 8 | this.input[from + 4]
+            if this.input[from] == 22 && this.input[from + 5] == 2 && this.input[from + 43] == 32 {
+                this.input[from + 44..from + 76].copyFrom(hello[44..76])
+            } else if this.input[from] != 20 {
+                return
+            }
+            from += 5 + length
+        }
+    }
+
     public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        if this.written == 0 && bytes.length() >= 76 {
+            this.echo(bytes)
+        }
         this.written += bytes.length()
         return Ok()
     }

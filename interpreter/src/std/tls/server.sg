@@ -192,7 +192,7 @@ void helloOf(ref TlsSide side, read byte[] message, read TlsServerOptions option
     // The extensions, each once; `pre_shared_key` last (RFC 8446 section 4.2.11). What the server
     // does not know is passed over, as GREASE's values are.
     var parts = HelloParts {}
-    var seen = List<ushort>()
+    var seen = HashSet<ushort>()
     var list = Wire.over(body[extensionsAt..extensionsAt + extensionsLength])
     while !list.atEnd() {
         ushort type = list.u16()
@@ -202,12 +202,11 @@ void helloOf(ref TlsSide side, read byte[] message, read TlsServerOptions option
             side.fail(TlsAlert.DecodeError)
             return
         }
-        if seen.contains(type) {
+        if !seen.add(type) {
             // An extension twice is not written as TLS writes a hello, as Go and BoringSSL say.
             side.fail(TlsAlert.DecodeError)
             return
         }
-        seen.add(type)
         if type == ServerNameExtension {
             parts.names = at
             parts.namesLength = length
@@ -316,7 +315,13 @@ void helloOf(ref TlsSide side, read byte[] message, read TlsServerOptions option
         side.fail(TlsAlert.DecodeError)
         return
     }
-    var sharesSeen = List<ushort>()
+    // A hello may name thousands of groups and shares: each is looked up, and not searched for.
+    var groupsOffered = HashSet<ushort>()
+    var groupList = Wire.over(offered)
+    while !groupList.atEnd() {
+        _ = groupsOffered.add(groupList.u16())
+    }
+    var sharesSeen = HashSet<ushort>()
     while !shareWire.atEnd() {
         ushort entry = shareWire.u16()
         nint length = shareWire.u16()
@@ -325,11 +330,10 @@ void helloOf(ref TlsSide side, read byte[] message, read TlsServerOptions option
             side.fail(TlsAlert.DecodeError)
             return
         }
-        if sharesSeen.contains(entry) || !offers(offered, entry) {
+        if !groupsOffered.contains(entry) || !sharesSeen.add(entry) {
             side.fail(TlsAlert.IllegalParameter)
             return
         }
-        sharesSeen.add(entry)
         shareCount += 1
         if better(entry, group) {
             group = entry

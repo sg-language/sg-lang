@@ -227,6 +227,7 @@ roots where it has not.
     | Certificates in a chain | 10 | Work to check them |
     | Handshakes at once, for each worker | 4 × the processors | Signatures of RSA as a weapon: a server signs, a client only sends |
     | Records with nothing in them, in a row | 16, as Go's | A connection kept busy for nothing |
+    | Requests to renegotiate, with no text between | 4 | An answer made for each, which is longer than the request |
     | Key updates | 32 for each gigabyte read | A peer that asks for nothing else |
 
     A handshake past its time or its limit ends with its alert, is counted for

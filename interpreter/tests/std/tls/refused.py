@@ -163,6 +163,10 @@ def main():
     case("a constraint of names with a minimum", changed(add(extension("2.5.29.30", [0x30, [[0xa0, [[0x30, [[0x82, b"example.com"], [0x80, b"\x01"]]]]]]], True))))
     case("constraints of names empty", changed(add(extension("2.5.29.30", [0x30, []], True))))
     case("a constraint of addresses of 5 bytes", changed(add(extension("2.5.29.30", [0x30, [[0xa0, [[0x30, [[0x87, b"\x01\x02\x03\x04\x05"]]]]]]], True))))
+    case("a constraint of names that ends in a point", changed(add(extension("2.5.29.30", [0x30, [[0xa1, [[0x30, [[0x82, b"example.com."]]]]]]], True))))
+    case("a constraint of names with an empty part", changed(add(extension("2.5.29.30", [0x30, [[0xa1, [[0x30, [[0x82, b"a..example.com"]]]]]]], True))))
+    case("a constraint of a name of no kind", changed(add(extension("2.5.29.30", [0x30, [[0xa1, [[0x30, [[0x89, b"example.com"]]]]]]], True))))
+    case("a constraint of the names below one, and one of a URI (read)", changed(add(extension("2.5.29.30", [0x30, [[0xa1, [[0x30, [[0x82, b".example.com"]]], [0x30, [[0x86, b".example.com"]]]]]]], True))))
     case("an unknown extension, critical (read, refused when checked)", changed(add(extension("1.3.6.1.4.1.99999.1", [0x05, b""], True))))
 
     def empty_subject(cert, tbs):

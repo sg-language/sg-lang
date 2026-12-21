@@ -725,6 +725,46 @@ async void http2End(shared locked Http2Line line) {
     }
 }
 
+// As `http2End` where nothing can be waited for: the connection closes with no `GOAWAY`.
+void http2Drop(read shared locked Http2Line line) {
+    Http2Driver? taken = null
+    lock line as l {
+        l.s.over = true
+        l.s.wake.cancel()
+        taken = l.driver.take()
+    }
+    _ = taken
+}
+
+// While a task drives a connection: `done()` says its turn came to an end. A task that panics in
+// its turn takes the driver with it, and the connection ends for the others, who would wait for
+// their turn for good.
+struct Http2Turning : IDisposable {
+    shared locked Http2Line? line
+
+    void done(ref this) {
+        this.line = null
+    }
+
+    void dispose(ref this) {
+        var line = this.line.take()
+        if line is not null {
+            lock line as l {
+                http2Over(ref l.s)
+            }
+        }
+    }
+}
+
+// The connection is over for all its streams.
+void http2Over(ref Http2Shared s) {
+    s.over = true
+    for i in 0..s.streams.length() {
+        s.streams[i].abortion.cancel()
+    }
+    s.wake.cancel()
+}
+
 // Puts the driver back after a turn; a connection that broke ends: its streams are reset, and what
 // it has to say, a `GOAWAY`, is sent before it closes.
 async void http2PutBack(read shared locked Http2Line line, Http2Driver d) {
@@ -735,11 +775,7 @@ async void http2PutBack(read shared locked Http2Line line, Http2Driver d) {
         return
     }
     lock line as l {
-        l.s.over = true
-        for i in 0..l.s.streams.length() {
-            l.s.streams[i].abortion.cancel()
-        }
-        l.s.wake.cancel()
+        http2Over(ref l.s)
     }
     if d.control.length() > 0 {
         var limit = CancellationSource()
@@ -758,7 +794,9 @@ async void http2Flush(shared locked Http2Line line) {
     }
     if taken is not null {
         var d = taken
+        var turning = Http2Turning { line = share line }
         await http2Turn(line, ref d, false, CancellationToken.None)
+        turning.done()
         await http2PutBack(line, d)
     }
 }
@@ -884,7 +922,9 @@ async Result<nint, IoError> http2Read(read shared locked Http2Line line, uint ke
         }
         if taken is not null {
             var d = taken
+            var turning = Http2Turning { line = share line }
             await http2Turn(line, ref d, true, token)
+            turning.done()
             await http2PutBack(line, d)
             if token.isCancelled() {
                 return Error(IoError.Cancelled(Cancelled {}))
@@ -924,7 +964,9 @@ async Result<void, IoError> http2Room(read shared locked Http2Line line, uint ke
         }
         if taken is not null {
             var d = taken
+            var turning = Http2Turning { line = share line }
             await http2Turn(line, ref d, true, token)
+            turning.done()
             await http2PutBack(line, d)
         }
     }

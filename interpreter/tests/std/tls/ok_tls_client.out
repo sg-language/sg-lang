@@ -91,6 +91,9 @@ a message past the change of keys
 asked twice to try again
   client: refused: this side sent the alert UnexpectedMessage
   server: asked twice
+a cookie longer than its extension
+  client: refused: this side sent the alert DecodeError
+  server: asked to try again
 the extensions of RFC 8448
   client: refused: this side sent the alert UnsupportedExtension
   server: the client sent the alert UnsupportedExtension

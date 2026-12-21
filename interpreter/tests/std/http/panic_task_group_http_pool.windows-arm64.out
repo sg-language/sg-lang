@@ -1,0 +1,8 @@
+panic: the source of the body broke
+  --> http/panic_task_group_http_pool.sg:23:13
+ 23 |             panic("the source of the body broke")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `sends` started here:
+  --> http/panic_task_group_http_pool.sg:85:27
+ 85 |                 tasks.add(sends(share api, port, step))
+    |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^

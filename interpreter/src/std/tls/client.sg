@@ -96,6 +96,8 @@ const nint MostCertificates = 10
 const int MostEmptyRecords = 16
 // The warning alerts of TLS 1.2, and `UserCanceled`, taken in a row, as BoringSSL takes them.
 const int MostWarningAlerts = 4
+// The requests of TLS 1.2 to renegotiate answered in a row, with no application data between.
+const int MostRenegotiations = 4
 const long KeyUpdatesPerGigabyte = 32
 // Records sealed under one key before this side updates it: AES-GCM is safe for 2^24.5 (RFC 8446
 // section 5.5).
@@ -158,6 +160,7 @@ struct TlsSide {
     Protection pendingWriting
     Signature serverSignature
     int warningAlerts
+    int renegotiations
     bool retried
     List<byte> cookie
     bool certificateRequested
@@ -226,7 +229,7 @@ struct TlsSide {
             suite = Suite.Aes128GcmSha256, suiteKnown = false,
             handshakeSecret = Secret.none(), clientHandshake = Secret.none(),
             group = X25519Group, x25519 = null, p256 = null, p384 = null, random = byte[32], theirRandom = byte[32], sessionId = byte[32],
-            agreed = Secret.none(), point = List<byte>(), master = Secret.none(), pending = Protection.clear(), pendingWriting = Protection.clear(), serverSignature = Signature.Ed25519, warningAlerts = 0,
+            agreed = Secret.none(), point = List<byte>(), master = Secret.none(), pending = Protection.clear(), pendingWriting = Protection.clear(), serverSignature = Signature.Ed25519, warningAlerts = 0, renegotiations = 0,
             retried = false, cookie = List<byte>(), certificateRequested = false, requestContext = List<byte>(),
             chain = List<Certificate>(), serverKey = null, protocol = null, sentChangeCipherSpec = false, tookChangeCipherSpec = false, checkWanted = false,
             emptyRecords = 0, bytesRead = 0, keyUpdates = 0, updateAnswered = false, sendingClosed = false, failure = null,
@@ -501,7 +504,7 @@ struct TlsSide {
         nint at = 0
         while true {
             nint count = (text.length() - at).min(MostPlainBytes)
-            this.room(count + RecordHeaderBytes + 1 + TagBytes)
+            this.room(count + this.writing.addedBytes())
             nint written = this.writing.seal(kind, text[at..at + count], ref this.out[this.outLength..], ref this.scratch[..])
             this.outLength += written
             at += count
@@ -541,6 +544,13 @@ struct TlsSide {
 
     void sent(ref this) {
         this.outLength = 0
+    }
+
+    // The stream did not take what waited, or took a part of it: a record cut short is on its way,
+    // and nothing may follow it. This side sends no more, as after its `CloseNotify`.
+    void cut(ref this) {
+        this.outLength = 0
+        this.sendingClosed = true
     }
 
     // Seals the application data `text`, as records of 16 KB at most, after a key update when the
@@ -757,6 +767,7 @@ struct TlsSide {
             this.warningAlerts = 0
         }
         if kind == RecordApplicationData {
+            this.renegotiations = 0
             if this.step != Step.Connected {
                 this.fail(TlsAlert.UnexpectedMessage)
                 return
@@ -848,6 +859,19 @@ struct TlsSide {
         this.failure = TlsError.AlertReceived(alert)
     }
 
+    // The answer to a request of TLS 1.2 to renegotiate: the warning `NoRenegotiation`, for
+    // `MostRenegotiations` in a row, since each is 4 bytes in and up to 31 out; one more ends the
+    // connection.
+    void refuseRenegotiation(ref this) {
+        this.renegotiations += 1
+        if this.renegotiations > MostRenegotiations {
+            this.fail(TlsAlert.UnexpectedMessage)
+            return
+        }
+        var warning = byte[2] { 1, (byte)TlsAlert.NoRenegotiation }
+        this.send(RecordAlert, warning)
+    }
+
     // One whole message of the handshake, its kind and length first.
     void message(ref this, read byte[] message, read TlsClientOptions options) {
         byte kind = message[0]
@@ -864,8 +888,7 @@ struct TlsSide {
                 this.fail(TlsAlert.UnexpectedMessage)
                 return
             }
-            var warning = byte[2] { 1, (byte)TlsAlert.NoRenegotiation }
-            this.send(RecordAlert, warning)
+            this.refuseRenegotiation()
             return
         }
         match this.step {
@@ -1002,8 +1025,7 @@ struct TlsSide {
                 if this.legacy && this.server && kind == ClientHelloMessage {
                     // A client's request to renegotiate, never taken (choice 3507): answered with
                     // the warning `NoRenegotiation`, and the connection goes on.
-                    var warning = byte[2] { 1, (byte)TlsAlert.NoRenegotiation }
-                    this.send(RecordAlert, warning)
+                    this.refuseRenegotiation()
                     return
                 }
                 if this.legacy {
@@ -1136,7 +1158,7 @@ struct TlsSide {
             } else if type == CookieExtension && retry {
                 nint cookieLength = data.u16()
                 nint cookieAt = data.take(cookieLength)
-                if cookieLength == 0 {
+                if data.bad || cookieLength == 0 {
                     this.fail(TlsAlert.DecodeError)
                     return
                 }

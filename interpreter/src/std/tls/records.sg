@@ -305,7 +305,7 @@ struct Protection {
     // Writes `text` as one record of the kind `kind` at the start of `out`, and gives its length:
     // as it is while the direction has no key, else sealed, with its kind after it and the header
     // as what is sealed with it. `scratch` is a place for the text and its kind. `out` has room
-    // for the record, 22 bytes more than the text.
+    // for the record, `addedBytes()` more than the text.
     nint seal(ref this, byte kind, read byte[] text, ref byte[] out, ref byte[] scratch) {
         nint length = text.length()
         if this.isClear() {
@@ -393,6 +393,15 @@ struct Protection {
     }
 
     // The 8 bytes AES-GCM sends before the text in TLS 1.2, none for ChaCha20-Poly1305.
+    // What a record holds beside its text: the header, and once there is a key the tag, with the
+    // kind of the text in TLS 1.3 and the explicit part of the nonce in TLS 1.2.
+    nint addedBytes(read this) {
+        if this.isClear() {
+            return RecordHeaderBytes
+        }
+        return RecordHeaderBytes + TagBytes + (this.legacy ? this.explicitBytes() : 1)
+    }
+
     nint explicitBytes(read this) {
         match read this.key {
             ChaCha(_) => return 0
