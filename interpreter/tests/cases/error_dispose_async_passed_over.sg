@@ -1,0 +1,43 @@
+// The error `??` passes over ends inside its line: one that ends with `disposeAsync` is not awaited
+// there, whether the `Result` has a name or not.
+struct Busy {
+    string name
+}
+
+struct Tx : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end of {this.name}")
+    }
+}
+
+struct Refused {
+    Tx tx
+    int code
+}
+
+Result<int, Tx> count() {
+    return Error(Tx { name = "count".clone() })
+}
+
+Result<int, Refused> refused() {
+    return Error(Refused { tx = Tx { name = "refused".clone() }, code = 3 })
+}
+
+int plain() {
+    return count() ?? 3
+}
+
+async int named() {
+    var result = refused()
+    return result ?? 4
+}
+
+async void main() {
+    print(plain())
+    print(await named())
+    var n = count() ?? return
+    print(n)
+}

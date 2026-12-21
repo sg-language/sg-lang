@@ -1,0 +1,142 @@
+// What an arm of a `match` or of an `await select` hands over is let go once when the task panics
+// later: the names of the arm have it, or the channel, and the value it was taken from is empty.
+// So it is behind a `when`, whose names look at the value: a condition that does not hold leaves it
+// whole to the arms below, and one that panics leaves it to the unwinding.
+struct Count {
+    atomic long open
+}
+
+struct Slot : IDisposable {
+    shared Count count
+    string text
+
+    void dispose(ref this) {
+        _ = this.count.open.fetchSub(1)
+    }
+}
+
+union Kind {
+    One(Slot slot)
+    Two(Slot slot, Slot other, int n)
+    Boxed(Slot* slot)
+    None
+}
+
+Slot slotOf(shared Count count, int n) {
+    _ = count.open.fetchAdd(1)
+    return Slot { count = share count, text = $"slot {n}, long enough to lie on the heap".toString() }
+}
+
+async Kind kind(shared Count count, int n) {
+    await Task.delay(1)
+    return match n {
+        1 => Kind.One(slotOf(share count, n))
+        2 => Kind.Two(slotOf(share count, n), slotOf(share count, 20), n)
+        3 => Kind.Boxed(new slotOf(share count, n))
+        _ => Kind.None
+    }
+}
+
+async Result<Slot, Slot> result(shared Count count, bool ok) {
+    await Task.delay(1)
+    return ok ? Ok(slotOf(share count, 4)) : Error(slotOf(share count, 5))
+}
+
+async (Slot, int) pair(shared Count count) {
+    await Task.delay(1)
+    return (slotOf(share count, 6), 6)
+}
+
+bool starts(read string text, int n, bool fails) {
+    if fails {
+        panic("broke in the condition")
+    }
+    return text.startsWith($"slot {n}".toString())
+}
+
+async void work(shared Count count, int way) {
+    match way {
+        0 => match await kind(share count, 1) {
+            One(slot) => print(slot.text)
+            _ => print("another")
+        }
+        1 => match await kind(share count, 2) {
+            Two(slot, _, n) => print($"{slot.text} {n}")
+            _ => print("another")
+        }
+        2 => match await kind(share count, 2) {
+            Boxed(slot) => print(slot.text)
+            _ => print("another")
+        }
+        3 => match await kind(share count, 3) {
+            Boxed(slot) => print(slot.text)
+            _ => print("another")
+        }
+        4 => match await result(share count, true) {
+            Ok(slot) => print(slot.text)
+            _ => print("an error")
+        }
+        5 => match await result(share count, false) {
+            Ok(_) => print("a slot")
+            Error(slot) => print(slot.text)
+        }
+        6 => match await pair(share count) {
+            (slot, 6) => print(slot.text)
+            _ => print("another")
+        }
+        7 => {
+            var slot = match await kind(share count, 1) {
+                One(slot) => slot
+                _ => slotOf(share count, 7)
+            }
+            print(slot.text)
+        }
+        8 => match await kind(share count, 1) {
+            One(slot) or Two(slot, _, _) => print(slot.text)
+            _ => print("another")
+        }
+        9 => match await kind(share count, 1) {
+            One(slot) when starts(slot.text, 9, false) => print($"not {slot.text}")
+            One(slot) when starts(slot.text, 1, false) => print(slot.text)
+            _ => print("another")
+        }
+        10 => match await kind(share count, 2) {
+            One(slot) or Two(slot, _, _) when starts(slot.text, 9, false) => print($"not {slot.text}")
+            var kind when kind is Two(_, _, 3) => print("three")
+            _ => print("another")
+        }
+        11 => match await kind(share count, 2) {
+            Two(slot, other, _) when starts(other.text, 20, true) => print($"not {slot.text}")
+            _ => print("another")
+        }
+        12 => {
+            for n in 1..4 {
+                match await kind(share count, n) {
+                    One(slot) => print(slot.text)
+                    Two(_, slot, _) => print(slot.text)
+                    _ => print("another")
+                }
+            }
+        }
+        _ => {
+            var slots = Channel<Slot>(1)
+            var out = slots.sender()
+            await select {
+                out.send(slotOf(share count, 8)) => print("sent")
+                ended => print("ended")
+            }
+            print(await slots.receiveAsync() is null)
+        }
+    }
+    panic($"broke after way {way}")
+}
+
+async void main() {
+    var count = new shared Count { open = atomic 0 }
+    for way in 0..14 {
+        var group = TaskGroup()
+        group.add(work(share count, way))
+        _ = await group.whenAll(CancellationToken.None)
+        print($"left open: {count.open.load()}")
+    }
+}

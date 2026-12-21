@@ -1,0 +1,142 @@
+slot 1, long enough to lie on the heap
+left open: 0
+slot 2, long enough to lie on the heap 2
+left open: 0
+another
+left open: 0
+slot 3, long enough to lie on the heap
+left open: 0
+slot 4, long enough to lie on the heap
+left open: 0
+slot 5, long enough to lie on the heap
+left open: 0
+slot 6, long enough to lie on the heap
+left open: 0
+slot 1, long enough to lie on the heap
+left open: 0
+slot 1, long enough to lie on the heap
+left open: 0
+slot 1, long enough to lie on the heap
+left open: 0
+another
+left open: 0
+left open: 0
+slot 1, long enough to lie on the heap
+slot 20, long enough to lie on the heap
+another
+left open: 0
+sent
+false
+left open: 0
+panic: broke after way 0
+  --> panic_task_group_match_taken.sg:131:5
+ 131 |     panic($"broke after way {way}")
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_match_taken.sg:138:19
+ 138 |         group.add(work(share count, way))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^
+panic: broke after way 1
+  --> panic_task_group_match_taken.sg:131:5
+ 131 |     panic($"broke after way {way}")
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_match_taken.sg:138:19
+ 138 |         group.add(work(share count, way))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^
+panic: broke after way 2
+  --> panic_task_group_match_taken.sg:131:5
+ 131 |     panic($"broke after way {way}")
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_match_taken.sg:138:19
+ 138 |         group.add(work(share count, way))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^
+panic: broke after way 3
+  --> panic_task_group_match_taken.sg:131:5
+ 131 |     panic($"broke after way {way}")
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_match_taken.sg:138:19
+ 138 |         group.add(work(share count, way))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^
+panic: broke after way 4
+  --> panic_task_group_match_taken.sg:131:5
+ 131 |     panic($"broke after way {way}")
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_match_taken.sg:138:19
+ 138 |         group.add(work(share count, way))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^
+panic: broke after way 5
+  --> panic_task_group_match_taken.sg:131:5
+ 131 |     panic($"broke after way {way}")
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_match_taken.sg:138:19
+ 138 |         group.add(work(share count, way))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^
+panic: broke after way 6
+  --> panic_task_group_match_taken.sg:131:5
+ 131 |     panic($"broke after way {way}")
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_match_taken.sg:138:19
+ 138 |         group.add(work(share count, way))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^
+panic: broke after way 7
+  --> panic_task_group_match_taken.sg:131:5
+ 131 |     panic($"broke after way {way}")
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_match_taken.sg:138:19
+ 138 |         group.add(work(share count, way))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^
+panic: broke after way 8
+  --> panic_task_group_match_taken.sg:131:5
+ 131 |     panic($"broke after way {way}")
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_match_taken.sg:138:19
+ 138 |         group.add(work(share count, way))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^
+panic: broke after way 9
+  --> panic_task_group_match_taken.sg:131:5
+ 131 |     panic($"broke after way {way}")
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_match_taken.sg:138:19
+ 138 |         group.add(work(share count, way))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^
+panic: broke after way 10
+  --> panic_task_group_match_taken.sg:131:5
+ 131 |     panic($"broke after way {way}")
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_match_taken.sg:138:19
+ 138 |         group.add(work(share count, way))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^
+panic: broke in the condition
+  --> panic_task_group_match_taken.sg:52:9
+ 52 |         panic("broke in the condition")
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_match_taken.sg:138:19
+ 138 |         group.add(work(share count, way))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^
+panic: broke after way 12
+  --> panic_task_group_match_taken.sg:131:5
+ 131 |     panic($"broke after way {way}")
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_match_taken.sg:138:19
+ 138 |         group.add(work(share count, way))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^
+panic: broke after way 13
+  --> panic_task_group_match_taken.sg:131:5
+ 131 |     panic($"broke after way {way}")
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_match_taken.sg:138:19
+ 138 |         group.add(work(share count, way))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^

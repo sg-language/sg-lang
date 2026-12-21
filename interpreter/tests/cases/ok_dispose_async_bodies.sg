@@ -1,0 +1,54 @@
+// A value that ends with `disposeAsync` in a body with no `await` of its own: of a loop over an
+// iterator function, of `await for`, of a lambda an async function calls, of a loop over a list. It
+// is awaited where the body ends, before the next round.
+struct Session : IDisposable {
+    int n
+
+    async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end of {this.n}")
+    }
+}
+
+yield int names(int count) {
+    for i in 0..count {
+        yield i
+    }
+}
+
+async yield int waited(int count) {
+    var session = Session { n = 100 }
+    for i in 0..count {
+        await Task.delay(1)
+        yield i + session.n
+    }
+}
+
+async int each(read Func<int, async int> gives) {
+    return await gives(1) + await gives(2)
+}
+
+async void main() {
+    for n in names(3) {
+        var session = Session { n = n }
+        print($"in {session.n}")
+        if n == 1 {
+            break
+        }
+    }
+    await for n in waited(2) {
+        var session = Session { n = n + 50 }
+        print($"in {session.n}")
+    }
+    print(await each(n => {
+        var session = Session { n = n + 60 }
+        return session.n
+    }))
+    for n in (List<int> { 1, 2 }) {
+        var session = Session { n = n + 80 }
+        if session.n == 81 {
+            continue
+        }
+        print($"in {session.n}")
+    }
+}

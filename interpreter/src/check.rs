@@ -11144,6 +11144,8 @@ struct Lock {
     text: String,
     /// It is a `List`, so its positions can be gone over instead.
     positions: bool,
+    /// Not a loop: a name of the arm whose `when` condition is being read, which only looks.
+    looks: bool,
     span: Span,
 }
 
@@ -11882,6 +11884,28 @@ impl<'a> Checker<'a> {
         Err(Diag::error(value.span, format!("this `{ty}`{holds} has no name and ends inside its line, and `{part}` ends with `disposeAsync`"))
             .note("`disposeAsync` is awaited where its value ends, which is where a variable ends")
             .hint(format!("give it a name first: `var value = {text}`")))
+    }
+
+    /// The error `??` passes over ends inside its line, where nothing awaits it: one that ends
+    /// with `disposeAsync` is a mistake (choice 3950), also of a `Result` that has a name, which
+    /// `??` takes apart.
+    fn passed_over_ends(&self, value: &Expr, error: &Ty) -> Res<()> {
+        if self.names.hole().is_some() {
+            return Ok(());
+        }
+        let Some((part, at)) = ends_async(error, self.structs, self.enums, self.names, &mut Vec::new()) else { return Ok(()) };
+        let holds = match part == *error {
+            true => ",".to_string(),
+            false => format!(", which holds a `{part}`{at},"),
+        };
+        let text = &self.src[value.span.start..value.span.end];
+        let hint = match value.is_place() {
+            true => format!("give the error a name: `match {text} {{ Ok(value) => ...  Error(error) => ... }}`"),
+            false => format!("give the error a name: `var result = {text}`, then `match result {{ Ok(value) => ...  Error(error) => ... }}`"),
+        };
+        Err(Diag::error(value.span, format!("the error `??` passes over, a `{error}`{holds} ends inside its line, and `{part}` ends with `disposeAsync`"))
+            .note("`disposeAsync` is awaited where its value ends, which is where a variable ends")
+            .hint(hint))
     }
 
     /// `ended_unawaited` for the value an assignment writes over, in a function that is not
@@ -14104,8 +14128,14 @@ impl<'a> Checker<'a> {
         let Some((name, path)) = store_path(expr) else { return Ok(()) };
         let Some(id) = self.var_id(name) else { return Ok(()) };
         let overlaps = |lock: &Lock| path.is_empty() || lock.path.is_empty() || within(&path, &lock.path) || within(&lock.path, &path);
-        let Some(lock) = self.locks.iter().find(|lock| lock.var == id && overlaps(lock)) else { return Ok(()) };
+        // A move in a condition is told by `only_looked`, with the moves a call makes.
+        let Some(lock) = self.locks.iter().find(|lock| lock.var == id && overlaps(lock) && (!lock.looks || access == Access::Write)) else { return Ok(()) };
         let text = &self.src[expr.span.start..expr.span.end];
+        if lock.looks {
+            return Err(Diag::error(expr.span, format!("`{text}` cannot be changed in a `when` condition"))
+                .note("if the condition does not hold, the arms below still need the value")
+                .hint("a condition only looks: change the value inside the arm, once it is chosen"));
+        }
         let over = &lock.text;
         let diag = Diag::error(expr.span, format!("`{text}` cannot be changed or moved while a `for` goes over `{over}`"))
             .related(lock.span, "the loop is here");
@@ -15157,7 +15187,7 @@ impl<'a> Checker<'a> {
                 let source_text = self.src[source.span.start..source.span.end].to_string();
                 let lock = store_path(source).and_then(|(name, path)| {
                     let text = self.src[source.span.start..source.span.end].to_string();
-                    Some(Lock { var: self.var_id(name)?, path, text, positions: false, span: iter.span })
+                    Some(Lock { var: self.var_id(name)?, path, text, positions: false, looks: false, span: iter.span })
                 });
                 // A channel in a variable is received from, not handed over to the loop.
                 let in_variable = match &iter.kind {
@@ -15370,7 +15400,7 @@ impl<'a> Checker<'a> {
                     for loan in &loans {
                         let Some(at) = self.var_at(loan.root) else { continue };
                         let text = format!("{}{}{}", self.scopes[at.0].vars[at.1].name, if loan.path.is_empty() { "" } else { "." }, loan.path);
-                        self.locks.push(Lock { var: at, path: loan.path.clone(), text, positions: false, span: iter.span });
+                        self.locks.push(Lock { var: at, path: loan.path.clone(), text, positions: false, looks: false, span: iter.span });
                         text_locks += 1;
                     }
                     self.borrows.binds = loans;
@@ -15395,7 +15425,7 @@ impl<'a> Checker<'a> {
                             }
                             let text = source_text.clone();
                             let positions = matches!(found.strip_borrow(), Ty::List(_) | Ty::Ptr(_) | Ty::Array(..) | Ty::Slice(_));
-                            self.locks.push(Lock { var: at, path: loan.path.clone(), text, positions, span: iter.span });
+                            self.locks.push(Lock { var: at, path: loan.path.clone(), text, positions, looks: false, span: iter.span });
                             text_locks += 1;
                         }
                     }
@@ -15868,7 +15898,7 @@ impl<'a> Checker<'a> {
         for loan in lent.iter().filter(|loan| !loan.held) {
             let Some(at) = self.var_at(loan.root) else { continue };
             let text = format!("{}{}{}", self.scopes[at.0].vars[at.1].name, if loan.path.is_empty() { "" } else { "." }, loan.path);
-            self.locks.push(Lock { var: at, path: loan.path.clone(), text, positions: false, span: iter.span });
+            self.locks.push(Lock { var: at, path: loan.path.clone(), text, positions: false, looks: false, span: iter.span });
             locks += 1;
         }
         // And the function holds its borrows until it ends: a variable no one can name keeps
@@ -20820,11 +20850,12 @@ impl<'a> Checker<'a> {
                     }
                 }
                 // On a `Result` the error is dropped and the right side stands in.
-                if let Ty::Result(ok, _) = &found {
+                if let Ty::Result(ok, error) = &found {
                     if **ok == Ty::Void {
                         return Err(Diag::error(left.span, format!("this is `{found}`: success carries no value, so `??` has nothing to give"))
                             .hint("pass the error on with `try`, or drop it on purpose with `_ = ...`"));
                     }
+                    self.passed_over_ends(left, error)?;
                     *on_result = true;
                     // A success lent to look at, of a type that is copied, gives a copy of the
                     // value, as a borrowed `T?` does (choice 4000): `pick(box) ?? 0`. Where a
@@ -22167,12 +22198,25 @@ impl<'a> Checker<'a> {
                 }
             }
             self.borrows.binds = subject_loans.clone();
+            // The names that hold a part of the value, which a condition only looks at: a borrow
+            // changes what it was lent from, and is no part of what the arms below are given.
+            let own: Vec<(String, Span)> = match arm.guard {
+                Some(_) => binds.iter().filter(|(_, ty, _)| !ty.is_borrow()).map(|(name, _, span)| (name.clone(), *span)).collect(),
+                None => Vec::new(),
+            };
             self.declare_binds(binds)?;
             match &mut arm.guard {
                 Some(guard) => {
                     let unmoved = self.moves();
                     let written = read_written(guard);
-                    self.typed(guard, &Ty::Bool)?;
+                    let locks = self.locks.len();
+                    for (name, span) in own {
+                        let var = self.var_id(&name).expect("just declared");
+                        self.locks.push(Lock { var, path: String::new(), text: name, positions: false, looks: true, span });
+                    }
+                    let read = self.typed(guard, &Ty::Bool);
+                    self.locks.truncate(locks);
+                    read?;
                     self.no_read_in_front(written, CONDITION_LOOKS)?;
                     self.only_looked(&unmoved)?;
                 }

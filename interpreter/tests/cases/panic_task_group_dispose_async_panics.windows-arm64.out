@@ -1,0 +1,10 @@
+first and bad
+ending bad
+panic: it does not end
+  --> panic_task_group_dispose_async_panics.sg:10:13
+ 10 |             panic("it does not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_dispose_async_panics.sg:36:15
+ 36 |     group.add(work())
+    |               ^^^^^^

@@ -747,6 +747,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         frame_drops: std::cell::RefCell::new(Vec::new()),
         asked: std::cell::RefCell::new(HashMap::new()),
         cleaned: HashSet::new(),
+        looks: false,
         layouts: &prog.value_layouts,
         frame: 0,
         scopes: Vec::new(),
@@ -3403,6 +3404,9 @@ struct Emitter<'a> {
     asked: std::cell::RefCell<HashMap<(&'static str, String), bool>>,
     /// The variables freed by C's `cleanup` attribute, whose drop is not written.
     cleaned: HashSet<String>,
+    /// The names being written are those of the condition of an arm, which only looks: each
+    /// stands for its place in the subject (`taken_name`).
+    looks: bool,
     /// The size and the alignment of each struct and enum (`Program::value_layouts`).
     layouts: &'a HashMap<String, (u64, u64)>,
     /// The bytes the values of the function being written may take on the stack, at most: its
@@ -5814,21 +5818,27 @@ impl<'a> Emitter<'a> {
     /// its file when it is dropped. `seen`: the structs and enums looked into, for a type that
     /// holds itself.
     fn owns_writer(&self, ty: &Ty, seen: &mut Vec<String>) -> bool {
+        self.owns_closing(ty, seen, true)
+    }
+
+    /// The same for a value whose end is awaited: one with `disposeAsync` anywhere in it, and with
+    /// `writers` a `StreamWriter` too.
+    fn owns_closing(&self, ty: &Ty, seen: &mut Vec<String>, writers: bool) -> bool {
         match ty {
-            Ty::Writer => true,
+            Ty::Writer => writers,
             // Behind an interface: a value of any type that has it.
             Ty::Interface(name) => {
                 if seen.contains(name) {
                     return false;
                 }
                 seen.push(name.clone());
-                self.having(name).iter().any(|ty| self.owns_writer(ty, seen))
+                self.having(name).iter().any(|ty| self.owns_closing(ty, seen, writers))
             }
             // A channel holds the items sent and not received, until its last owner lets it go.
             Ty::Ptr(inner) | Ty::Shared(inner, _) | Ty::Locked(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Nullable(inner) | Ty::Array(inner, _) | Ty::Task(inner) | Ty::Channel(inner) | Ty::Sender(inner) => {
-                self.owns_writer(inner, seen)
+                self.owns_closing(inner, seen, writers)
             }
-            Ty::Map(key, value) | Ty::Entry(key, value) | Ty::Result(key, value) => self.owns_writer(key, seen) || self.owns_writer(value, seen),
+            Ty::Map(key, value) | Ty::Entry(key, value) | Ty::Result(key, value) => self.owns_closing(key, seen, writers) || self.owns_closing(value, seen, writers),
             // A value that ends with `disposeAsync` goes on the list of its task as a writer does.
             Ty::Struct(name) if self.disposes_async(name) => true,
             Ty::Struct(name) | Ty::Enum(name) => {
@@ -5840,10 +5850,21 @@ impl<'a> Emitter<'a> {
                     Some(decl) => decl.fields.iter().collect(),
                     None => self.enums[name.as_str()].variants.iter().flat_map(|variant| &variant.fields).collect(),
                 };
-                fields.into_iter().any(|field| self.written(&field.ty).is_ok_and(|ty| self.owns_writer(&ty, seen)))
+                fields.into_iter().any(|field| self.written(&field.ty).is_ok_and(|ty| self.owns_closing(&ty, seen, writers)))
             }
             _ => false,
         }
+    }
+
+    /// Whether a value that ends with `disposeAsync`, or a borrow of one, is anywhere in the body:
+    /// one that ends there is awaited there, with no `await` written.
+    fn mentions_awaited_end(&self, body: &Block) -> bool {
+        if !self.structs.values().any(|decl| decl.disposable() && self.disposes_async(&decl.name)) {
+            return false;
+        }
+        let mut found = false;
+        crate::waits::walk_block(body, &mut |expr| found = found || self.owns_closing(&reached(&expr.ty), &mut Vec::new(), false), &mut |_| {});
+        found
     }
 
     /// Whether the struct of this name ends with `disposeAsync`, awaited where the value ends.
@@ -8107,12 +8128,13 @@ impl<'a> Emitter<'a> {
                 // and then what it holds ends (`sg_end_put`).
                 self.made.extend(["closing".to_string(), "io".to_string(), "async io".to_string(), "tasks".to_string()]);
                 let method = decl.methods.iter().find(|method| method.name == "disposeAsync").expect("it is disposable");
+                // It is a part of the task the value ends in: a panic in it names that one.
                 let site = self.site(c_string("disposeAsync"), method.name_span).value;
                 let start = cname(&format!("{}.disposeAsync", decl.name));
                 let _ = writeln!(self.glue_protos, "static sg_task* sg_ends_S_{name}(void* p);\nstatic void sg_endr_S_{name}(void* p);");
-                let _ = writeln!(self.ending_starts, "static sg_task* sg_ends_S_{name}(void* p) {{ return &a_start_{start}({site}, (S_{name}*)p)->head; }}");
+                let _ = writeln!(self.ending_starts, "static sg_task* sg_ends_S_{name}(void* p) {{ sg_site site = *{site}; site.name = sg_job_now->name; site.at = sg_job_now->at; return &a_start_{start}(&site, (S_{name}*)p)->head; }}");
                 // What ends after it: nothing when no field of the value holds anything to end.
-                let _ = writeln!(self.glue, "static void sg_endr_S_{name}(void* p) {{\n    S_{name}* v = p;\n    (void)v;\n{drops}    free(p);\n}}");
+                let _ = writeln!(self.glue, "static void sg_endr_S_{name}(void* p) {{\n    S_{name} held = *(S_{name}*)p;\n    S_{name}* v = &held;\n    (void)v;\n    free(p);\n{drops}}}");
                 drops = format!("    if (v->sg_gone) return;\n    v->sg_gone = 1;\n    S_{name}* held = malloc(sizeof *held);\n    if (!held) abort();\n    *held = *v;\n    sg_end_put(held, sg_ends_S_{name}, sg_endr_S_{name});\n");
             } else {
                 drops.insert_str(0, &format!("    if (v->sg_gone) return;\n    v->sg_gone = 1;\n{call}"));
@@ -8910,6 +8932,9 @@ impl<'a> Emitter<'a> {
     {frame}* sg_f = *sg_g;
     (void)sg_f;
 ");
+        // What ended before the panic, and waits for its `disposeAsync`, may borrow from what the
+        // frame drops: it goes first.
+        text.push_str("#if SG_CLOSING\n    if (sg_job_now->closing) sg_closing_left(sg_job_now);\n#endif\n");
         for (cname, ty) in drops.iter().rev() {
             if !fields.iter().any(|field| field.name == *cname) && !params.iter().any(|(_, param)| param == cname) {
                 continue;
@@ -9366,6 +9391,15 @@ impl<'a> Emitter<'a> {
                     closes = false;
                 }
                 match &local.drop {
+                    // A name of the condition of an arm (`(*v_n)`) stands for its place in the
+                    // subject, which ends after it: the place is left empty.
+                    None if local.cname.starts_with("(*") => {
+                        if !local.gone && self.droppable(&local.ty) {
+                            let held = mangle(&local.ty).expect("what is dropped has a C type");
+                            lines.push(format!("{{ __typeof__({0}) sg_out_value = sg_move_{held}(&{0}); sg_drop_{held}(&sg_out_value); }}", local.cname));
+                            closes |= self.owns_writer(&local.ty, &mut Vec::new());
+                        }
+                    }
                     Some(line) => {
                         lines.push(line.clone());
                         if local.name == "lock" {
@@ -10414,9 +10448,10 @@ impl<'a> Emitter<'a> {
             return Err(Diag::error(iter.span, "the copies of the iterator functions of this loop ask for one another without end"));
         }
         // A body that waits is an async machine of its own (choice 3043): one that awaits, or
-        // gives to a body that is one. Its copy is a machine then, and so is the copy of a
+        // gives to a body that is one; or one a value with `disposeAsync` may end in, which is
+        // awaited there. Its copy is a machine then, and so is the copy of a
         // function that waits.
-        let body_machine = crate::waits::block_waits(body) || (block_yields(body) && self.copy.is_some_and(|to| self.machine_bodies.contains(&to)));
+        let body_machine = crate::waits::block_waits(body) || (self.awaits.is_some() && self.mentions_awaited_end(body)) || (block_yields(body) && self.copy.is_some_and(|to| self.machine_bodies.contains(&to)));
         if body_machine {
             self.machine_bodies.insert(id);
         }
@@ -10661,9 +10696,9 @@ impl<'a> Emitter<'a> {
     /// the function around it waits (`lasting`): it is then in the frame of that function.
     fn lambda_fn(&mut self, lambda: &'a Lambda, lasting: bool, span: Span) -> Res<(Lent, String)> {
         let Ty::Func(params, ret, waits) = &lambda.func else { unreachable!("the checker gives a lambda the function it is given as") };
-        // One given to a `read Func<..., async R>` that awaits is a machine of its own (choice 3041); one
-        // that does not is a body as any other.
-        if *waits && lambda_waits(lambda) {
+        // One given to a `read Func<..., async R>` that awaits is a machine of its own (choice 3041),
+        // as is one a value with `disposeAsync` may end in; any other is a body as any other.
+        if *waits && (lambda_waits(lambda) || self.mentions_awaited_end(&lambda.body)) {
             return self.lambda_machine(lambda, params, ret, span);
         }
         self.lambdas += 1;
@@ -11449,13 +11484,7 @@ impl<'a> Emitter<'a> {
             PatternKind::Bind(name) => {
                 let span = pattern.span;
                 match mode {
-                    None => {
-                        let ctype = self.ctype(ty, span)?;
-                        self.temps += 1;
-                        let cname = format!("v_{}_{}", local_cname(name), self.temps);
-                        let line = format!("{ctype} {cname} = {place};");
-                        names.push((Local { name: name.clone(), cname, ty: ty.clone(), gone: false, drop: None }, line));
-                    }
+                    None => names.push(self.taken_name(name, place, ty, span)?),
                     Some(mode) => {
                         let held = Box::new(ty.clone());
                         let ty = if mode == Mode::Ref { Ty::Ref(held) } else { Ty::Read(held) };
@@ -11633,6 +11662,40 @@ impl<'a> Emitter<'a> {
         Ok((names, chosen))
     }
 
+    /// The names of the pattern of an arm, each with the C line that declares it (not in scope
+    /// yet), and the lines that drop what the arm takes and gives no name (see `take_apart`).
+    /// `not_null`: an arm above took `null`, so that a name here is what the `T?` holds.
+    fn arm_names(&mut self, pattern: &Pattern, held: &str, ty: &Ty, mode: Option<Mode>, not_null: bool, span: Span) -> Res<(Names, Vec<String>)> {
+        // `var other` takes the value as it was given; any other pattern looks inside.
+        if let PatternKind::Bind(name) = &pattern.kind {
+            let (at, ty) = match not_null {
+                true => self.nullable_at(held, ty).map(|(_, inner, ty)| (inner, ty)).expect("`null` is taken only from a `T?`"),
+                false => (held.to_string(), ty.clone()),
+            };
+            self.on_stack(&ty);
+            return Ok((vec![self.taken_name(name, &at, &ty, span)?], Vec::new()));
+        }
+        if has_choice(pattern) && !pattern.names().is_empty() {
+            return self.take_apart_choices(pattern, held, ty, mode, span);
+        }
+        let (mut names, mut chosen) = (Vec::new(), Vec::new());
+        self.take_apart(pattern, held, ty, mode, &mut names, &mut chosen)?;
+        Ok((names, chosen))
+    }
+
+    /// A name that takes what is at `place`, and the C line that declares it; for the condition
+    /// of an arm (`looks`), the address of the place, but for a number or a borrow.
+    fn taken_name(&mut self, name: &str, place: &str, ty: &Ty, span: Span) -> Res<(Local, String)> {
+        let ctype = self.ctype(ty, span)?;
+        self.temps += 1;
+        let cname = format!("v_{}_{}", local_cname(name), self.temps);
+        let line = match self.looks && !looked_as_copy(ty) {
+            true => format!("{ctype}* {cname} = &{place};"),
+            false => format!("{ctype} {cname} = {place};"),
+        };
+        Ok((Local { name: name.to_string(), cname, ty: ty.clone(), gone: false, drop: None }, line))
+    }
+
     /// `match`, written as statements: a chain of tests on the tag (or on the number), each
     /// arm a block. An arm with `when` that does not hold goes on to the arms below it.
     ///
@@ -11680,6 +11743,12 @@ impl<'a> Emitter<'a> {
             (true, _) => Some(Mode::Read),
         };
 
+        // In an async function that unwinds the subject is a variable of the frame, which drops it
+        // as a panic unwinds it, until an arm has taken it apart.
+        let in_frame = self.unwinds && self.awaits.is_some() && mode.is_none() && self.droppable(&subject.ty);
+        if in_frame {
+            self.frame_dropped(&held, &subject.ty);
+        }
         let guarded = arms.iter().any(|arm| arm.guard.is_some());
         let end = format!("{held}_end");
         // The label after the arms is written only if an arm jumps to it.
@@ -11703,48 +11772,23 @@ impl<'a> Emitter<'a> {
             let before = self.gone();
             self.scopes.push(Vec::new());
 
-            // The names of the pattern, and what an owned subject still has to give up once
-            // the arm is chosen.
-            let mut chosen = Vec::new();
-            match &arm.pattern.kind {
-                PatternKind::Bind(name) if null_taken => {
-                    let (_, inner, inner_ty) = self.nullable_at(&held, &subject.ty).expect("`null` is taken only from a `T?`");
-                    let inner_ctype = self.ctype(&inner_ty, subject.span)?;
-                    let cname = self.declare(name, inner_ty.clone());
-                    let attr = self.cleanup(&cname, &inner_ty);
-                    let _ = writeln!(out, "{body_pad}{inner_ctype} {cname}{attr} = {inner};");
-                }
-                PatternKind::Bind(name) => {
-                    let cname = self.declare(name, subject.ty.clone());
-                    let attr = self.cleanup(&cname, &subject.ty);
-                    let _ = writeln!(out, "{body_pad}{ctype} {cname}{attr} = {held};");
-                }
-                _ if has_choice(&arm.pattern) && !arm.pattern.names().is_empty() => {
-                    let (names, drops) = self.take_apart_choices(&arm.pattern, &held, &subject.ty, mode, subject.span)?;
-                    for (local, line) in names {
-                        let _ = writeln!(out, "{body_pad}{line}");
-                        self.scopes.last_mut().expect("an open scope").push(local);
-                    }
-                    chosen = drops;
-                }
-                _ => {
-                    let mut names = Vec::new();
-                    self.take_apart(&arm.pattern, &held, &subject.ty, mode, &mut names, &mut chosen)?;
-                    for (local, line) in names {
-                        // Behind a `when` the value is the arm's only once the test holds: one
-                        // that does not leaves it to the next arm, so no cleanup holds it yet.
-                        let line = match arm.guard {
-                            None => self.owned_name(&local, line),
-                            Some(_) => line,
-                        };
-                        let _ = writeln!(out, "{body_pad}{line}");
-                        self.scopes.last_mut().expect("an open scope").push(local);
-                    }
-                }
-            }
-
-            null_taken |= arm.guard.is_none() && takes_null(&arm.pattern);
             if let Some(guard) = &arm.guard {
+                // Behind a `when` the value is the arm's only once the test holds: one that does
+                // not leaves it to the next arm. The names of the condition look at the value
+                // where it lies, and what leaves the function in it ends the value whole.
+                if mode.is_none() {
+                    self.scopes.last_mut().expect("an open scope").push(Local { name: String::new(), cname: held.clone(), ty: subject.ty.clone(), gone: false, drop: None });
+                }
+                self.looks = mode.is_none();
+                let names = self.arm_names(&arm.pattern, &held, &subject.ty, mode, null_taken, subject.span);
+                self.looks = false;
+                for (mut local, line) in names?.0 {
+                    let _ = writeln!(out, "{body_pad}{line}");
+                    if mode.is_none() && !looked_as_copy(&local.ty) {
+                        local.cname = format!("(*{})", local.cname);
+                    }
+                    self.scopes.last_mut().expect("an open scope").push(local);
+                }
                 let mut cond = self.value(guard)?;
                 self.flush_pre(&body_pad, out);
                 if !self.post.is_empty() {
@@ -11756,10 +11800,45 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(out, "{body_pad}if ({cond}) {{");
                 body += 1;
                 body_pad = "    ".repeat(body);
+                if mode.is_none() {
+                    self.scopes.last_mut().expect("an open scope").clear();
+                }
             }
-            for line in chosen {
-                let _ = writeln!(out, "{body_pad}{line}");
+            // The names of the pattern, and what an owned subject still has to give up now that
+            // the arm is chosen.
+            if arm.guard.is_none() || mode.is_none() {
+                let (names, chosen) = self.arm_names(&arm.pattern, &held, &subject.ty, mode, null_taken, subject.span)?;
+                for (local, line) in names {
+                    let line = self.owned_name(&local, line);
+                    let _ = writeln!(out, "{body_pad}{line}");
+                    if in_frame && self.droppable(&local.ty) {
+                        self.frame_dropped(&local.cname, &local.ty);
+                    }
+                    self.scopes.last_mut().expect("an open scope").push(local);
+                }
+                let whole = in_frame && matches!(chosen.as_slice(), [line] if *line == self.drop_of(&subject.ty, &held));
+                match in_frame && !whole {
+                    // The names have their parts: the frame, which drops the subject as a panic
+                    // unwinds it, finds it empty from here on, before what the pattern passed over
+                    // ends, whose `dispose` may panic.
+                    true if chosen.is_empty() => {
+                        let _ = writeln!(out, "{body_pad}(void){};", self.move_of(&subject.ty, &held));
+                    }
+                    true => {
+                        let rest = self.temp();
+                        let _ = writeln!(out, "{body_pad}{ctype} {rest} = {};", self.move_of(&subject.ty, &held));
+                        for line in self.arm_names(&arm.pattern, &rest, &subject.ty, mode, null_taken, subject.span)?.1 {
+                            let _ = writeln!(out, "{body_pad}{line}");
+                        }
+                    }
+                    false => {
+                        for line in chosen {
+                            let _ = writeln!(out, "{body_pad}{line}");
+                        }
+                    }
+                }
             }
+            null_taken |= arm.guard.is_none() && takes_null(&arm.pattern);
             self.stmts(&arm.body, body, out)?;
             if let Some(value) = &arm.value {
                 self.arm_value(value, dest, body, out)?;
@@ -11890,7 +11969,13 @@ impl<'a> Emitter<'a> {
         // The items computed for the arms that send and were not chosen end here.
         for (wait, slot, item) in slots.iter().zip(arms).filter_map(|(slot, arm)| matches!(arm.op, SelectOp::Send { kept: false, .. }).then_some(slot.as_ref()).flatten()) {
             if self.droppable(item) {
-                let _ = writeln!(out, "{inner}if ({chosen} != {wait}) {{ {} }}", self.drop_of(item, slot));
+                // The channel has the item of the arm chosen: the frame, which drops the slot as a
+                // panic unwinds it, finds it empty.
+                let sent = match self.unwinds && self.awaits.is_some() {
+                    true => format!(" else {{ (void){}; }}", self.move_of(item, slot)),
+                    false => String::new(),
+                };
+                let _ = writeln!(out, "{inner}if ({chosen} != {wait}) {{ {} }}{sent}", self.drop_of(item, slot));
             }
         }
         for (position, arm) in arms.iter().enumerate() {
@@ -19371,6 +19456,12 @@ type Names = Vec<(Local, String)>;
 /// Whether the type is the struct of C made of a tuple (see `tuples`).
 fn is_tuple_struct(ty: &Ty) -> bool {
     matches!(ty, Ty::Struct(owner) if owner.starts_with(crate::tuples::PREFIX))
+}
+
+/// Whether a name of the condition of an arm holds a copy of its part of the subject, and not
+/// the place of it: a number, which stays in a register so, and a borrow.
+fn looked_as_copy(ty: &Ty) -> bool {
+    ty.is_borrow() || matches!(ty, Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char | Ty::Distinct(..))
 }
 
 /// What is at `place`, of type `ty`, past the borrows, the boxes and the `shared` it is

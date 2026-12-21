@@ -1,0 +1,50 @@
+// A `when` condition only looks at values. If it changed one and then did not hold, the arms below
+// would be given another value than the `match` was.
+union Message {
+    Say(List<string> texts)
+    Count(int n)
+    Quit
+}
+
+bool cut(ref List<string> texts) {
+    texts.clear()
+    return false
+}
+
+bool up(ref int n) {
+    n += 1
+    return n > 5
+}
+
+int lent(Message m) {
+    return match m {
+        Say(texts) when cut(ref texts) => 1
+        _ => 0
+    }
+}
+
+int called(Message m) {
+    return match m {
+        Say(texts) when texts.removeLast() is null => 1
+        _ => 0
+    }
+}
+
+int number(Message m) {
+    return match m {
+        Count(n) when up(ref n) => 1
+        Count(n) => n
+        _ => 0
+    }
+}
+
+int whole(List<string> texts) {
+    return match texts.length() {
+        var n when up(ref n) => 1
+        _ => 0
+    }
+}
+
+void main() {
+    print(lent(Message.Quit) + called(Message.Quit) + number(Message.Quit) + whole(List<string>()))
+}

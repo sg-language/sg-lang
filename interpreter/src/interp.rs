@@ -691,6 +691,9 @@ pub struct Cancel {
     /// The sources linked to it (`CancellationSource.linked`, 1775), cancelled with it; those
     /// that are gone are let go of now and then.
     linked: Vec<std::rc::Weak<RefCell<Cancel>>>,
+    /// The source it is linked to, which it keeps until it is cancelled: a cancel passes a source
+    /// that only the one linked to it still holds.
+    parent: Option<Rc<RefCell<Cancel>>>,
 }
 
 /// A `TaskGroup` (1716 to 1719): its tasks, of which those that have ended are let go of the next
@@ -1294,6 +1297,7 @@ impl Sched {
                 return;
             }
             source.cancelled = true;
+            source.parent = None;
             (std::mem::take(&mut source.delays), std::mem::take(&mut source.waits))
         };
         // The sources linked to it go first, as compiled code ends them: before its own waits.
@@ -5275,7 +5279,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                     _ => unreachable!("a list of tasks"),
                 })
                 .collect();
-            if let Some(first) = tasks.iter().position(|task| matches!(task.borrow().state, TaskState::Done(_))) {
+            if let Some(first) = tasks.iter().position(|task| matches!(task.borrow().state, TaskState::Done(_) | TaskState::Panicked)) {
                 list.cells_mut().remove(first);
                 let value = self.await_task(&tasks[first], at)?;
                 return Ok(self.ended_task(value, at));
@@ -8809,11 +8813,12 @@ impl<'a, 'e> Interp<'a, 'e> {
             Callee::Cancel(CancelCall::Linked) => {
                 let parent = self.token(&args[0], frame)?;
                 let source = Rc::new(RefCell::new(Cancel::default()));
-                if let Some(parent) = parent {
-                    let mut parent = parent.borrow_mut();
+                if let Some(held) = parent {
+                    let mut parent = held.borrow_mut();
                     if parent.cancelled {
                         source.borrow_mut().cancelled = true;
                     } else {
+                        source.borrow_mut().parent = Some(held.clone());
                         if parent.linked.len() >= 64 && parent.linked.len().is_power_of_two() {
                             parent.linked.retain(|child| child.strong_count() > 0);
                         }

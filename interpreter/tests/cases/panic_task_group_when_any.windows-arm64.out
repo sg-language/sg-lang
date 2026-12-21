@@ -1,0 +1,8 @@
+panic: task 1 broke
+  --> panic_task_group_when_any.sg:4:5
+ 4 |     panic($"task {n} broke")
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `breaks` started here:
+  --> panic_task_group_when_any.sg:9:15
+ 9 |     tasks.add(breaks(1))
+   |               ^^^^^^^^^

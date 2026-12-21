@@ -262,7 +262,11 @@ static int sg_chan_block(sg_chan* c, bool sends, void* item, sg_cancel* token, c
             s.counted = false;
             slept = true;
         }
+        /* From the second round on the wait is on its token's list: a cancel that comes from here
+           on finds `woken` cleared and sets it, and one that came before is seen by `sg_chan_park`. */
+        sg_mtx_lock(&s.m);
         s.woken = false;
+        sg_mtx_unlock(&s.m);
         if (sg_chan_park(c, &w)) {
             result = -1;
             w.dropped = sends ? item : NULL;

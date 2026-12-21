@@ -1,0 +1,54 @@
+// A value with `disposeAsync` that borrows, in a task a panic unwinds: its `disposeAsync` is left out,
+// and what it holds ends before what it borrows from. So do the values that ended before the panic
+// and still waited for their `disposeAsync`, when what one of them holds panics as it ends.
+struct Inner<from names> : IDisposable {
+    read List<string> names
+    int n
+
+    public void dispose(ref this) {
+        print($"inner {this.n} ends with {this.names[0]}")
+        if this.n == 2 {
+            panic("as it ends")
+        }
+    }
+}
+
+struct Guard<from names> : IDisposable {
+    Inner inner
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"guard {this.inner.n} ends with {this.inner.names[0]}")
+    }
+}
+
+Guard guard(read List<string> names, int n) from names {
+    return Guard { inner = Inner { names = names, n = n } }
+}
+
+async void breaks() {
+    var names = List<string> { $"a text that lies on the heap {1}".toString() }
+    var held = guard(names, 1)
+    if held.inner.names.length() == 1 {
+        panic("stop")
+    }
+}
+
+async void clears() {
+    var names = List<string> { $"another that lies on the heap {2}".toString() }
+    var guards = List<Guard>()
+    guards.add(guard(names, 2))
+    guards.add(guard(names, 3))
+    guards.clear()
+    print("never")
+}
+
+async void main() {
+    var first = TaskGroup()
+    first.add(breaks())
+    _ = await first.whenAll(CancellationToken.None)
+    var second = TaskGroup()
+    second.add(clears())
+    _ = await second.whenAll(CancellationToken.None)
+    print("after both")
+}

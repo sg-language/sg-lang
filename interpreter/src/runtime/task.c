@@ -1568,6 +1568,7 @@ static inline sg_cancel* sg_cancel_more(sg_cancel* c) {
 }
 static void sg_cancel_free(sg_cancel* c, bool held);
 static void sg_cancel_last(sg_cancel* c);
+static void sg_cancel_less_held(sg_cancel* c);
 /* A source the clock alone still holds, set to cancel itself later, can be seen by no one: no
    variable, token or linked source is left to look at it. It leaves the clock and is freed now,
    not when its time comes (a server that sets a source of each connection to 60 seconds would
@@ -1615,9 +1616,15 @@ static void sg_cancel_unlink(sg_cancel* c) {
 }
 /* The clock's lock is held: a linked source leaves its parent (1775), which it needs no more;
    the sources linked to this one are cancelled first, then every delay that looks at it ends,
-   each in the order they were started, as the interpreter does it. */
+   each in the order they were started, as the interpreter does it.
+   A source linked to this one that is cancelled lets this one go, which it may have been the
+   last to hold: a reference is held here for as long as the list is gone over. One whose last
+   reference is gone already is being freed by who let that go, who waits for the clock's lock:
+   it holds nothing linked to it, and is left to them. */
 static void sg_cancel_held(sg_cancel* c) {
     if (c->cancelled) return;
+    int64_t refs = __atomic_load_n(&c->refs, __ATOMIC_RELAXED);
+    while (refs > 0 && !__atomic_compare_exchange_n(&c->refs, &refs, refs + 1, true, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {}
     /* Before its own lock is taken: a parent's lock comes first. */
     sg_cancel_unlink(c);
     sg_mtx_lock(&c->lock);
@@ -1635,6 +1642,7 @@ static void sg_cancel_held(sg_cancel* c) {
         }
     }
     sg_mtx_unlock(&c->lock);
+    if (refs > 0) sg_cancel_less_held(c);
 }
 /* The clock's lock and the parent's are held: the source of `link` is cancelled with the source
    whose list it was on, and has left that list. */
@@ -1687,6 +1695,10 @@ static void sg_cancel_free(sg_cancel* c, bool held) {
    let it go already. The reference let go here kept the source alive until the lock was held. */
 static void sg_cancel_last(sg_cancel* c) {
     sg_mtx_lock(&sg_clock_lock);
+    sg_cancel_less_held(c);
+    sg_mtx_unlock(&sg_clock_lock);
+}
+static void sg_cancel_less_held(sg_cancel* c) {
     int64_t left = __atomic_sub_fetch(&c->refs, 1, __ATOMIC_ACQ_REL);
     if (left == 0) {
         sg_cancel_free(c, true);
@@ -1698,7 +1710,6 @@ static void sg_cancel_last(sg_cancel* c) {
         SG_KEPT(-1);
         sg_cancel_free(c, true);
     }
-    sg_mtx_unlock(&sg_clock_lock);
 }
 static void sg_cancel_now(sg_cancel* c) {
     sg_mtx_lock(&sg_clock_lock);

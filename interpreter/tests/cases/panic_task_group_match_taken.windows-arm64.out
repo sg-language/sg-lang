@@ -1,0 +1,9 @@
+slot 1, long enough to lie on the heap
+panic: broke after way 0
+  --> panic_task_group_match_taken.sg:131:5
+ 131 |     panic($"broke after way {way}")
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_match_taken.sg:138:19
+ 138 |         group.add(work(share count, way))
+     |                   ^^^^^^^^^^^^^^^^^^^^^^
