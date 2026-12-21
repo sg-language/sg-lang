@@ -705,8 +705,8 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         checked,
         debug: checked,
         tag_words: HashSet::new(),
-        locs: Vec::new(),
-        loc_hints: HashMap::new(),
+        locs: std::cell::RefCell::new(Vec::new()),
+        loc_hints: std::cell::RefCell::new(HashMap::new()),
         widened: Vec::new(),
         sums: Vec::new(),
         temps: 0,
@@ -796,7 +796,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         written_in: String::new(),
         exit_blocks: Vec::new(),
         frames: Vec::new(),
-        closing: None,
+        closing: std::cell::RefCell::new(None),
         ending_starts: String::new(),
         tracked: HashSet::new(),
         show_places: HashMap::new(),
@@ -1352,8 +1352,9 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     out.push_str(&static_defs);
     out.push_str(&emitter.glue);
     // The byte after the terminating zero says whether the place is a call of the module (see `sg_called`).
-    for (number, (text, called)) in emitter.locs.iter().enumerate() {
-        match emitter.loc_hints.get(&number) {
+    let loc_hints = emitter.loc_hints.borrow();
+    for (number, (text, called)) in emitter.locs.borrow().iter().enumerate() {
+        match loc_hints.get(&number) {
             Some(hint) => {
                 let _ = writeln!(out, "static const char sg_loc_{number}[] = {} \"\\0\\2\" {};", c_string(text), c_string(hint));
             }
@@ -3321,9 +3322,10 @@ struct Emitter<'a> {
     tag_words: HashSet<String>,
     /// The place of each line that can panic, as it is printed under the message.
     /// The places panics are shown at, and whether each is a call of the language's own module.
-    locs: Vec<(String, bool)>,
+    /// In a cell, so that a place is made where it is first written in C (see `closing_line`).
+    locs: std::cell::RefCell<Vec<(String, bool)>>,
     /// The hint a place gives in place of the one its panic names (see `sg_die_hint`), by its number.
-    loc_hints: HashMap<usize, String>,
+    loc_hints: std::cell::RefCell<HashMap<usize, String>>,
     /// The arithmetic being written that is widened afterwards: its operations and the hint an
     /// overflow there gives (see `check::widened_arithmetic`).
     widened: Vec<(Vec<Span>, String)>,
@@ -3555,8 +3557,9 @@ struct Emitter<'a> {
     /// and the type of the task it becomes, written after every frame.
     frames: Vec<(String, String, Vec<String>, String)>,
     /// While an async function that may drop a writer is written: where it is, for the thread
-    /// that closes the writers it drops (see `closing_line`).
-    closing: Option<String>,
+    /// that closes the writers it drops (see `closing_line`), and its place in C, made where it
+    /// is first awaited: a function that only gives such a value back awaits nothing.
+    closing: std::cell::RefCell<Option<(Span, Option<String>)>>,
     /// What starts the `disposeAsync` of a type, written after the records of the tasks it
     /// names (`sg_site_N`).
     ending_starts: String,
@@ -3609,20 +3612,20 @@ impl<'a> Emitter<'a> {
     }
 
     /// The name of the C constant that holds where `span` is in the source.
-    fn loc(&mut self, span: Span) -> String {
+    fn loc(&self, span: Span) -> String {
         // In a function of the language's own module or a package, the place is where the
         // program called it.
         if self.at {
             return "sg_caller".to_string();
         }
-        self.locs.push((self.sources.snippet(span), false));
+        self.locs.borrow_mut().push((self.sources.snippet(span), false));
         if let Some((_, hint)) = self.widened.iter().rev().find(|(spans, _)| spans.contains(&span)) {
-            self.loc_hints.insert(self.locs.len() - 1, hint.clone());
+            self.loc_hints.borrow_mut().insert(self.locs.borrow().len() - 1, hint.clone());
         } else if let Some(hint) = self.hints.get(&(span.start, span.end)) {
             // Arithmetic on a distinct type: the hint casts to the base, which has the methods.
-            self.loc_hints.insert(self.locs.len() - 1, hint.clone());
+            self.loc_hints.borrow_mut().insert(self.locs.borrow().len() - 1, hint.clone());
         }
-        format!("sg_loc_{}", self.locs.len() - 1)
+        format!("sg_loc_{}", self.locs.borrow().len() - 1)
     }
 
     /// The place given to a function of the language's own module or a package that the program calls:
@@ -3631,13 +3634,13 @@ impl<'a> Emitter<'a> {
         if self.at {
             return "sg_caller".to_string();
         }
-        self.locs.push((self.sources.snippet(span), true));
+        self.locs.borrow_mut().push((self.sources.snippet(span), true));
         // One the checker wrote for the call names what the program can write instead (a
         // `decimal`, choice 3894).
         if let Some(hint) = self.hints.get(&(span.start, span.end)) {
-            self.loc_hints.insert(self.locs.len() - 1, hint.clone());
+            self.loc_hints.borrow_mut().insert(self.locs.borrow().len() - 1, hint.clone());
         }
-        format!("sg_loc_{}", self.locs.len() - 1)
+        format!("sg_loc_{}", self.locs.borrow().len() - 1)
     }
 
     /// An index or an end of a range in a checked build written `a + c` (or `c + a`), with `c`
@@ -3657,7 +3660,7 @@ impl<'a> Emitter<'a> {
         let loc = self.loc(sum.span);
         // A sum of a narrower type names the wider one, as a widened sum does elsewhere.
         if let Some((_, hint)) = widened.and_then(|widened| crate::check::widened_arithmetic(&self.sources.text, widened, sum)) {
-            self.loc_hints.insert(self.locs.len() - 1, hint);
+            self.loc_hints.borrow_mut().insert(self.locs.borrow().len() - 1, hint);
         }
         self.sums.push(format!("{{ {c}LL, \"{}\", {}, {}, {loc} }}", ty.name(), ty.bits(), first as u8));
         Ok(Some((wrapped, format!("sg_sum_{}", self.sums.len() - 1))))
@@ -5818,7 +5821,15 @@ impl<'a> Emitter<'a> {
     /// Where an async function that may drop a writer awaits the closing of those it dropped
     /// (`sg_closing_run` on a thread of input and output), in the order they were dropped.
     fn closing_line(&self) -> Option<String> {
-        let loc = self.closing.as_ref()?;
+        let (span, made) = self.closing.borrow().clone()?;
+        let loc = match made {
+            Some(loc) => loc,
+            None => {
+                let loc = self.loc(span);
+                *self.closing.borrow_mut() = Some((span, Some(loc.clone())));
+                loc
+            }
+        };
         Some(format!("if (sg_job_now->closing) {{ sg_ending sg_en; sg_ends_begin(&sg_en); SG_RESUME(0); if (!sg_ends_poll(&sg_en, {loc})) return false; }}"))
     }
 
@@ -8578,10 +8589,10 @@ impl<'a> Emitter<'a> {
         self.ret = ret.clone();
         self.temps = 0;
         self.cleaned.clear();
-        self.closing = None;
+        *self.closing.get_mut() = None;
         if scope.iter().any(|local| self.owns_writer(&local.ty, &mut Vec::new())) || self.mentions_writer(&func.body) {
             self.made.extend(["closing".to_string(), "async io".to_string(), "tasks".to_string()]);
-            self.closing = Some(self.loc(func.name_span));
+            *self.closing.get_mut() = Some((func.name_span, None));
         }
         self.scopes = vec![scope];
         self.awaits = Some(vec![func.name_span]);
@@ -8613,7 +8624,7 @@ impl<'a> Emitter<'a> {
             body.push_str(&block);
         }
         self.scopes.clear();
-        self.closing = None;
+        *self.closing.get_mut() = None;
         self.at = false;
         let awaits = self.awaits.take().expect("set above");
         written?;
@@ -9226,8 +9237,8 @@ impl<'a> Emitter<'a> {
         for scope in self.scopes[from..].iter().rev() {
             for local in scope.iter().rev() {
                 // An async function awaits the closing of a writer where it is dropped.
-                if let Some(line) = self.closing_line().filter(|_| closes && locks == 0) {
-                    lines.push(line);
+                if closes && locks == 0 {
+                    lines.extend(self.closing_line());
                     closes = false;
                 }
                 match &local.drop {
@@ -9285,8 +9296,8 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        if let Some(line) = self.closing_line().filter(|_| closes && locks == 0) {
-            lines.push(line);
+        if closes && locks == 0 {
+            lines.extend(self.closing_line());
         }
         lines
     }
@@ -9471,8 +9482,10 @@ impl<'a> Emitter<'a> {
         self.end_guards(from);
         // The writers the statement dropped are closed before the next one.
         let leaves = matches!(stmt.kind, StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue(_));
-        if let Some(line) = self.closing_line().filter(|_| !leaves && !self.in_lock() && self.stmt_mentions_writer(stmt, false)) {
-            let _ = writeln!(out, "{}{line}", "    ".repeat(depth));
+        if !leaves && !self.in_lock() && self.stmt_mentions_writer(stmt, false) {
+            if let Some(line) = self.closing_line() {
+                let _ = writeln!(out, "{}{line}", "    ".repeat(depth));
+            }
         }
         written
     }
@@ -10320,12 +10333,12 @@ impl<'a> Emitter<'a> {
                     std::mem::take(&mut self.exit_blocks),
                     std::mem::take(&mut *self.frame_drops.borrow_mut()),
                     std::mem::take(&mut self.cleaned),
-                    self.closing.take(),
+                    self.closing.get_mut().take(),
                     std::mem::take(&mut self.guard_decls),
                 );
                 if self.mentions_writer(body) {
                     self.made.extend(["closing".to_string(), "async io".to_string(), "tasks".to_string()]);
-                    self.closing = Some(self.loc(iter.span));
+                    *self.closing.get_mut() = Some((iter.span, None));
                 }
                 if owned {
                     self.frame_dropped(&item_name, &item);
@@ -10365,7 +10378,7 @@ impl<'a> Emitter<'a> {
             self.written_in = written_in;
             self.exit_blocks = exit_blocks;
             self.cleaned = cleaned;
-            let own_closing = std::mem::replace(&mut self.closing, closing);
+            let own_closing = std::mem::replace(self.closing.get_mut(), closing);
             (guards, waited, own_drops, own_closing)
         });
         written?;
@@ -10409,10 +10422,10 @@ impl<'a> Emitter<'a> {
                 let params = vec![(format!("struct sg_E{id}*"), "sg_e".to_string()), (item_c.clone(), item_name.clone())];
                 let (mut protos, mut bodies) = (std::mem::take(&mut self.side_protos), std::mem::take(&mut self.side_bodies));
                 let drops_was = std::mem::replace(&mut *self.frame_drops.borrow_mut(), own_drops);
-                let closing_was = std::mem::replace(&mut self.closing, own_closing);
+                let closing_was = std::mem::replace(self.closing.get_mut(), own_closing);
                 let made = self.machine_of(&machine_name, &Ty::Int(IntTy::Int), &params, Polled::default(), format!("{guards}{text}"), &waited, iter.span, false, &mut protos, &mut bodies);
                 *self.frame_drops.borrow_mut() = drops_was;
-                self.closing = closing_was;
+                *self.closing.get_mut() = closing_was;
                 self.side_protos = protos;
                 self.side_bodies = bodies;
                 made?;
@@ -10669,11 +10682,11 @@ impl<'a> Emitter<'a> {
         let exit_blocks = std::mem::take(&mut self.exit_blocks);
         let frame_drops = std::mem::take(&mut *self.frame_drops.borrow_mut());
         let cleaned = std::mem::take(&mut self.cleaned);
-        let closing = self.closing.take();
+        let closing = self.closing.get_mut().take();
         let guard_decls = std::mem::take(&mut self.guard_decls);
         if self.mentions_writer(&lambda.body) {
             self.made.extend(["closing".to_string(), "async io".to_string(), "tasks".to_string()]);
-            self.closing = Some(self.loc(span));
+            *self.closing.get_mut() = Some((span, None));
         }
         for (cname, ty) in &owned {
             self.frame_dropped(cname, ty);
@@ -10704,7 +10717,7 @@ impl<'a> Emitter<'a> {
         self.written_in = written_in;
         self.exit_blocks = exit_blocks;
         self.cleaned = cleaned;
-        let own_closing = std::mem::replace(&mut self.closing, closing);
+        let own_closing = std::mem::replace(self.closing.get_mut(), closing);
         self.guard_decls = guard_decls;
         result?;
         // What the body reaches of the functions around it, as for a body that does not wait.
@@ -10722,12 +10735,12 @@ impl<'a> Emitter<'a> {
         // panic unwinds it and the writers it closes.
         let (mut protos, mut bodies) = (std::mem::take(&mut self.side_protos), std::mem::take(&mut self.side_bodies));
         let drops_was = std::mem::replace(&mut *self.frame_drops.borrow_mut(), own_drops);
-        let closing_was = std::mem::replace(&mut self.closing, own_closing);
+        let closing_was = std::mem::replace(self.closing.get_mut(), own_closing);
         // What it reaches is given to its `a_poll_` each time it is polled (choice 3056).
         let polled = Polled { fixed: Vec::new(), env: Some(format!("{env}*")) };
         let made = self.machine_of(&name, ret, &fields, polled, format!("{guards}{text}"), &waited, span, false, &mut protos, &mut bodies);
         *self.frame_drops.borrow_mut() = drops_was;
-        self.closing = closing_was;
+        *self.closing.get_mut() = closing_was;
         self.side_protos = protos;
         self.side_bodies = bodies;
         made?;
@@ -14238,8 +14251,8 @@ impl<'a> Emitter<'a> {
         // where it is started there, not where the program called the module (`sg_caller`).
         let loc = match self.at {
             true => {
-                self.locs.push((self.sources.snippet(span), false));
-                format!("sg_loc_{}", self.locs.len() - 1)
+                self.locs.borrow_mut().push((self.sources.snippet(span), false));
+                format!("sg_loc_{}", self.locs.borrow().len() - 1)
             }
             false => self.loc(span),
         };
