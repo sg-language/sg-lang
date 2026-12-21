@@ -7,8 +7,9 @@ was decided with the last measurement ([choice
 3143](../../decisions/2026-12-08.md#the-last-measurement-and-html-from-a-template)). Written on 8 December 2026.
 Its first slice, made at once, was gone over together when the client of HTTP started, and is built ([choices 3392
 and 3396 to 3404](../../decisions/2026-12-12.md#a-template-made-at-once)); proposals 1 to 6, 10 and 12 are decided,
-each marked where it stands. The rest, a template lent (proposals 7 to 9) and the types of the other parts, is gone
-over with the slice that takes it.*
+each marked where it stands. Its second slice, a template lent (proposals 7 to 9), is built next, before the
+log, whose `LogText` takes it ([choices 3973 and 3974](../../decisions/2026-12-21.md#the-door-of-the-log)); the
+types of the other parts are gone over with the slice that takes them.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The calls](#the-calls) · [The values](#the-values) ·
@@ -195,8 +196,10 @@ What SG takes from them, by what they had to take back ([choice
 
 ## A template lent to a function
 
-7. **`Template<R>` is a template lent to a function, made into an `R` when the function asks for it.** `R` is a type
-   that names `IFromTemplate`. A sketch of the log; the names are [part 17](observability.md#the-log)'s:
+7. **`Template<R>` is a template lent to a function, made into an `R` when the function asks for it.** *Built
+   before the log ([choice 3973](../../decisions/2026-12-21.md#the-door-of-the-log)), with proposals 8 and 9, and
+   gone over as it is built.* `R` is a type that names `IFromTemplate`. A sketch of the log; the names are [part
+   17](observability.md#the-log)'s:
 
    ```sg
    public alias LogText = Template<LogLine>
@@ -220,7 +223,8 @@ What SG takes from them, by what they had to take back ([choice
    type declines a text before any of it is made (3137).
 
    A `$"..."` is a `Template<R>` where the parameter says so, and an `R` made at once where it asks for an `R`: the
-   function says which, as `Log` says it today by a rule of the compiler. A place of a template given as a
+   function says which, where `Log` says it today by a rule of the compiler, which goes with this (3973). A place
+   of a template given as a
    `Template<R>` holds no `await` and no `try`, since its value is read inside another function; the hint reads the
    value into a variable before the call. A `Template<R>` is two words, as a lent function is: where its values are,
    and a record the compiler writes for each such `$"..."` with its `TemplateText` and the code of its calls, so
@@ -259,9 +263,10 @@ What SG takes from them, by what they had to take back ([choice
     `alias LogText = Template<LogLine>`, the names of the writers being their parts'. `ctx.text(message)` finds the
     translation by the hash of the template, and makes the text with `into`, through a writer that knows the
     reader's language: each value is written as that language writes it and put where the translation names it
-    (`{user.name}`). `ctx.log.info(text)` is the sketch of proposal 7. A line of the log that is off and a message
-    without a catalog cost what they cost today, and `Log` may take the same type instead of its rule of the
-    compiler, in [part 17](observability.md#the-log).
+    (`{user.name}`). `Log.info(text)` and the methods of a `Logger` are the sketch of proposal 7, in place of the
+    rule of the compiler, and a line is given only as a `$"..."` (*decided when the log was gone over, [choices
+    3973 and 3974](../../decisions/2026-12-21.md#the-door-of-the-log)*). A line of the log that is off and a
+    message without a catalog cost what they cost today.
 
 12. **`SqlText` and `Url` are made at once, and kept:** a command put together in parts (choice 3111), an address
     given to the client. *`Url` decided when the client started (choice 3403).*
@@ -386,10 +391,11 @@ What SG takes from them, by what they had to take back ([choice
    `$"..."` made at once, `join`, a format given or refused, and the errors of a value the `where` refuses and of a
    member called outside the module of its type; interpreted and compiled. The rules of text and of types, the
    pages of the site and the page from Rust to SG gain it.
-2. **Lent.** `Template<R>`: given on, `template`, `into`, the values read then, `await` and `try` refused in its
-   places, and a kept `$"..."` made later.
+2. **Lent.** *Next, before the log ([choice 3973](../../decisions/2026-12-21.md#the-door-of-the-log)).*
+   `Template<R>`: given on, `template`, `into`, the values read then, `await` and `try` refused in its places, and
+   a kept `$"..."` made later; the rule of the compiler of 1447 goes, as `Log` takes it.
 
 Each type of `std` comes with its part: `Message` with part 9, `SqlText` with part 10, `Url` with part 14, `LogText`
-and `Log` with part 17, and `HtmlText` with the first part that writes a page, at the latest the fortunes of part
-18. Each slice is tested interpreted and compiled, under the sanitizers, and measured before and after, the two
-taken in turns.
+and `Log` with the door of the log (3985), and `HtmlText` with the first part that writes a page, at the latest
+the fortunes of part 18. Each slice is tested interpreted and compiled, under the sanitizers, and measured before
+and after, the two taken in turns.

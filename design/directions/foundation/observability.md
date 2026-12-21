@@ -3,14 +3,17 @@
 *Part 17 of [the foundation](README.md). Written on 8 December 2026, before any of it is built. Nothing here is
 decided until the part starts and this page is gone over together (choice
 [3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page, and
-get the numbers of choices then. The log keeps what choices
-[3008 to 3012](../../decisions/2026-12-06.md#the-log-into-a-file) decided: no writer behind an interface, each line
-one write, a file of its own that the log reopens, a full disk that does not stop a server; 3011 left structured
-lines, lines kept for a test, and the logs of the systems, which this page takes up. Some were decided before the
-part started, on 8 December 2026, each marked where it stands: the template of a line (proposal 1, choice 3137),
-what is never written (proposal 4, choice 3144), metrics as fields of the state, counted without a lock (proposals 8
-and 9, choice 3138), OTLP in Protocol Buffers (proposal 11, choice 3140), and baggage not passed on (proposal 12,
-choice 3139).*
+get the numbers of choices then. Some were decided before the part started, on 8 December 2026, each marked
+where it stands: the template of a line (proposal 1, choice 3137), what is never written (proposal 4, choice 3144),
+metrics as fields of the state, counted without a lock (proposals 8 and 9, choice 3138), OTLP in Protocol Buffers
+(proposal 11, choice 3140), and baggage not passed on (proposal 12, choice 3139). The log was gone over on 21
+December 2026, as the door of the module `log` comes before the preview ([choices 3973 to
+3985](../../decisions/2026-12-21.md#the-door-of-the-log)): a line given only as a `$"..."` whose values are
+fields (3974), a logger of a category and its fields (3976), a ring of each thread that the caller writes without
+a lock (3978), the console fed by the rings (3979), and the door of an output (3977), which change what choices
+[3008, 3009 and 3012](../../decisions/2026-12-06.md#the-log-into-a-file) decided (3980, 3981); 3010, a full disk
+that does not stop a server, stands. Proposals 1 to 7 are marked where they stand. The rest of the part comes
+after the preview (3984).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The log](#the-log) · [Metrics](#metrics) · [Traces](#traces) ·
@@ -36,7 +39,8 @@ little, and when off, nothing.
   off costs half a nanosecond.
 - The server of part 5 keeps counts named as Kestrel's ([part 5, proposal 23](http-server.md#what-it-counts)); the
   context of a request has W3C's trace identifier ([part 6, proposal 13](http-framework.md#the-context-of-a-request));
-  part 8 writes a line for each request ([part 8, proposal 20](http-middleware.md#the-log-of-requests)); a pool of
+  the line of part 8 for each request ([part 8, proposal 20](http-middleware.md#the-log-of-requests)) left `std`
+  with the middleware (3838); a pool of
   connections, a client and a database count what they do (parts 10, 13, 14). None of it is sent anywhere yet.
 
 ## How others do it
@@ -52,33 +56,46 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
 
 ## The log
 
-1. **A line's values become its fields:**
+1. **A line's values become its fields.** *Decided before the part started ([choice
+   3137](../../decisions/2026-12-08.md#a-template-one-feature-for-texts-kept-apart)), and when the log was gone over
+   ([choices 3973 and 3974](../../decisions/2026-12-21.md#the-door-of-the-log)).*
 
    ```sg
-   ctx.log.info($"order {order.id} placed for {customer.id}, total {total}")
+   static Logger Orders = Log.of("shop.orders")
+
+   var log = Orders.with("traceId", ctx.traceId)
+   log.info($"order {order.id} placed for {customer.id}, total {total:F2}")
    ```
 
-   written as text, `info order 7 placed for 42, total 99.50`, or, when the settings say `json`, as one line of
-   JSON with the template and each value apart:
+   written as text, or, after `Log.setFormat(LogFormat.Json)`, as one line of JSON with the template and each
+   value apart:
 
    ```json
-   {"time":"2026-12-08T09:14:03.120Z","level":"info","message":"order 7 placed for 42, total 99.50","template":"order {order.id} placed for {customer.id}, total {total}","order.id":7,"customer.id":42,"total":99.5,"traceId":"4bf92f35...","route":"orders.place"}
+   {"time":"2026-12-08T09:14:03.120Z","level":"info","category":"shop.orders","message":"order 7 placed for 42, total 99.50","template":"order {order.id} placed for {customer.id}, total {total:F2}","order.id":7,"customer.id":42,"total":99.5,"traceId":"4bf92f35..."}
    ```
 
    It is the template of [`Message`](localization.md#a-message), [`SqlText`](sql.md#commands) and
-   [`Url`](http-client.md#addresses) a fourth time, decided before the part started ([choice
-   3137](../../decisions/2026-12-08.md#a-template-one-feature-for-texts-kept-apart)): a `$"..."` given to `LogText`
-   keeps its template and its values apart, each value with the name it is written by (`order.id`), so a collector
-   counts the lines of one template whatever their values. A line that is off formats nothing, as today. Each line
-   is still one write (3009).
+   [`Url`](http-client.md#addresses) a fourth time: `alias LogText = Template<LogLine>`, a template lent to the
+   function ([`template.md`, proposal 7](template.md#a-template-lent-to-a-function)). Each value is a field named
+   by the text it is written by (`order.id`): a whole number, a fraction and a `bool` as their kinds, any other
+   value as its text. A format shapes the message, and the field keeps the value. A collector counts the lines of
+   one template whatever their values. A line is given only as a `$"..."`, `Log.info($"started")`; a `string` is
+   a compile error whose hint is `Log.info($"{message}")`, so no text made while the program runs becomes a
+   template, as no text becomes a command of a database. A line whose level is off reads none of its values,
+   since its function never calls `into`: a call inside the template does not run.
 
-2. **The fields of a request:** `ctx.log` is a value that carries the trace, the span, the route and the user's
-   identifier (never a name or an email), added to each line written through it; `Log.info` stays as it is for a
-   program with no request. A program makes its own (`log.with("job", job.id)`) for work of its own.
+2. **A logger and its fields.** *Decided when the log was gone over ([choice
+   3976](../../decisions/2026-12-21.md#the-door-of-the-log)).* `Log.of("shop.orders")` gives a `Logger` of a
+   category, kept in a static or given on; `logger.with("job", job.id)` gives one whose lines all carry the field,
+   encoded once when it is made. No context of a task carries fields: the language has no globals and nothing
+   local to a thread, so a logger is a value given on, as in Go. A framework gives each request one with its trace,
+   its route and its user's identifier (never a name or an email); `ctx.log` left `std` with the framework (3838).
 
-3. **Levels for each part of a program:** `Log.of("shop.orders")` names a category, and the settings give a level
-   for each (`"log": { "levels": { "std.http": "warn", "shop.orders": "debug" } }`), the longest name that
-   matches deciding.
+3. **Levels for each part of a program.** *Decided when the log was gone over ([choice
+   3976](../../decisions/2026-12-21.md#the-door-of-the-log)).* `Log.setLevel(LogLevel.Info)` sets the program's
+   level and `Log.setLevelOf("std.http", LogLevel.Warn)` a category's, the longest name that matches deciding, as
+   Serilog does; either may be called at any time, and a framework calls them from its settings. An output may
+   raise the level for itself, never lower it. The lines of `std` have the categories `std.http` and `std.sql`.
 
 4. **What is never written.** *Decided before the part started ([choice
    3144](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)).* A line writes the values
@@ -93,16 +110,66 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
    14, proposal 13](http-client.md#limits)), and no address of a client, no query, no header and no body, as parts
    5, 8, 10 and 14 say.
 
-5. **The same line in a storm:** a template written more than 100 times a second has the rest counted, and a line
-   says how many were left out (`... and 4,812 more like it in the last second`), so that a loop that fails cannot
-   fill a disk or a collector. The first lines of every second are always written.
+5. **The same line in a storm.** *After the preview ([choice
+   3984](../../decisions/2026-12-21.md#the-door-of-the-log)), as an option of an output.* A template written more
+   than 100 times a second has the rest counted, and a line says how many were left out (`... and 4,812 more like
+   it in the last second`), so that a loop that fails cannot fill a disk or a collector. The first lines of every
+   second are always written.
 
-6. **Where lines go:** the standard error (the default, which a container's collector reads) or a file (3009), and
-   now the journal of systemd, with each field a field of the journal, and the event log of Windows. Syslog over
-   its socket is taken when a program asks; there is still no writer of the program's own (3008).
+6. **Where lines go.** *Decided when the log was gone over ([choices 3975 and 3977 to
+   3981](../../decisions/2026-12-21.md#the-door-of-the-log)).* The console, the standard error unless
+   `Log.toFile` names a file ([3009](../../decisions/2026-12-06.md#the-log-into-a-file)), takes every line, as
+   text or as JSON. Any other place is an output of the program's or of a package, through one door:
 
-7. **Lines kept for a test:** in a `test` block, `Log.capture()` keeps the lines its task writes, to be read and
-   checked; outside one it does not compile.
+   ```sg
+   public interface ILogOutput : ISendable {
+       async Result<void, LogOutputError> writeAsync(ref this, read LogBatch batch, read CancellationToken token)
+   }
+
+   async Result<void, string> main() {
+       var stop = CancellationSource()
+       var options = LogOutputOptions { level = LogLevel.Warn }
+       var toTable = Log.sendToAsync(TableOutput { db = db }, options, stop.token())
+       var done = await serveAsync(stop.token())    // the program's work
+       stop.cancel()                                // what is left is written, then the output is ended
+       _ = await toTable
+       return done
+   }
+   ```
+
+   An output takes the lines a batch at a time, and writes them as it can: a table of a database with
+   `executeBatchAsync`, one trip for each batch; a collector over a socket. One that holds what must be closed is
+   `IDisposable` ([3947](../../decisions/2026-12-21.md#an-end-that-waits-disposeasync)), and the interface grows
+   by methods with bodies. `LogOutputError` is an open union of `Io(IoError)` and `Other(string)`. Each line of a
+   batch is a `LogRecord`, a view lent from it and never kept past it: the time in UTC, the level, the category,
+   the message, the template with its file and its line, and the fields, each a `LogValue` (`Text`, `Whole`,
+   `Fraction`, `Truth`, open). `writeText` and `writeJson` write one at the end of a text the output keeps, as the
+   console does.
+
+   **The path of a line.** The caller writes the level, the time, the address of the template and its values as
+   they are into a ring of its thread, about 64 KiB, made at its first line: no lock, no allocation, no format and
+   no call of the system, so `Log.info` waits for nothing, in a `lock` block and in an async function as anywhere.
+   A thread of the runtime puts the lines of the threads in order by a monotonic stamp, formats each batch once,
+   writes it to the console with one `write`, and gives it to each output. `Log.sendToAsync` gives an output a
+   task of its own, at any time and one call for each output; each reads from a place of its own, so one that
+   falls behind drops its own lines alone, counted, and its next batch says how many (`412 lines were left out`).
+   A full ring drops the line and counts it. The task is waited for, as every task is, so a program cannot forget
+   to empty it: when its token is cancelled, what is left is written within `closeTime`, then the output is ended.
+   An error that leaves the function that started it cancels it first, as it cancels every task, and what is left
+   goes to the console alone; a program starts its outputs around the function that does its work, as above. A
+   line an output writes while it writes goes to the console alone, and an output that fails is told on the
+   console once, as a file that fails is ([3010](../../decisions/2026-12-06.md#the-log-into-a-file)). On a panic,
+   at a normal end and on a signal that ends the program, the rings are written out first: only `SIGKILL` or a
+   loss of power loses a line. `print` and `printError` are one `write` each, so a line of the log may come out
+   after a `printError` written after it. `Log.toFile` and `Log.toFileAsync` change the file at the place of the
+   call among the lines. Interpreted, the rings are one queue behind a lock, with the same behaviour.
+
+   The journal of systemd, syslog and the event log of Windows are outputs of packages through this door, after
+   the preview ([3984](../../decisions/2026-12-21.md#the-door-of-the-log)).
+
+7. **Lines kept for a test.** *Not taken ([choice 3982](../../decisions/2026-12-21.md#the-door-of-the-log)).* A
+   test gives the lines to an output of its own that keeps them in memory, and reads them after waiting for its
+   task with `.wait()`; a function only a test calls would be an addition for tests (3711).
 
 ## Metrics
 
@@ -160,7 +227,14 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
 
 ## Not taken
 
-- **A writer of the log behind an interface:** 3008.
+- **A writer of the log called on the caller's thread,** as Go's `slog.Handler`, .NET's `ILoggerProvider` and
+  Rust's `log::Log` are: an output that waits would make the caller wait (3977).
+- **A context of a task that carries fields** (.NET's scopes over `AsyncLocal`, Java's MDC): the language has no
+  globals and nothing local to a thread (3976).
+- **A plain text as a line:** 3974.
+- **`trySend` on a channel, to queue the lines in SG:** a full queue cannot wait, and the rings of the runtime take
+  no lock (3978); 1283 stands.
+- **`Log.capture`:** 3982.
 - **A global registry of metrics, or a global tracer:** SG has no globals; each is a value of the state.
 - **OpenTelemetry's whole SDK and API:** its views, its exemplars, its logs sent by OTLP; a collector reads the lines
   of proposal 1 from the standard error.
@@ -168,7 +242,6 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
   `http/protobuf`, must send one of them, and may send `http/json`; Grafana Cloud takes JSON ideally only for
   testing with little traffic.
 - **Baggage:** proposal 12.
-- **Levels changed while the program runs:** settings are read once (part 6).
 - **A word on a field for the log alone** (`[sensitive]`, proposed first): the same field would still be written by
   `print`, by the message of an error and in an answer. *Decided before the part started ([choice
   3144](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)).*
@@ -180,15 +253,17 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
 
 ## What the language gains
 
-Nothing new: `LogText` takes a template ([choice
-3137](../../decisions/2026-12-08.md#a-template-one-feature-for-texts-kept-apart)), a feature of the language with a
-[page of its own](template.md), as `Message`, `SqlText` and `Url` do; `Log.capture` is a function only a `test`
-block may call, as other functions of tests are.
+`Template<R>`, the second slice of [the template](template.md#the-slices), a template lent to a function, built
+first as a feature any program can use ([choice 3973](../../decisions/2026-12-21.md#the-door-of-the-log)):
+`LogText` takes it, as `Message` will, and the rule of the compiler of 1447 that kept a line that is off from
+building anything goes. Nothing else: the rings are the runtime's, as its scheduler is.
 
 ## What it costs, and how it is measured
 
-- **A line:** text and JSON, a million lines from one task and from eight, against .NET's `ILogger` with its JSON
-  console, Go's `slog` and Rust's `tracing`; a line that is off, as today.
+- **A line:** text and JSON, a million lines from one task and from eight, to the console and to an output,
+  against .NET's `ILogger` with its JSON console, Go's `slog`, Rust's `tracing` and `Log` before the rings; a line
+  that is off, as today. Measured with the modules
+  ([3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)).
 - **A count and a time in a histogram,** from one thread and from all of them at once, against .NET's `Meter`, Go's
   Prometheus client and Rust's `metrics`.
 - **The server of part 5 with all of it on** (a line for each request in JSON, the metrics, traces sampled at 1 in
@@ -196,12 +271,16 @@ block may call, as other functions of tests are.
 
 ## The slices
 
-1. **The log:** `LogText`, JSON lines, `ctx.log` and its fields, categories and their levels, lines in a storm,
-   `Log.capture`.
+1. **The log, before the preview** ([choice 3985](../../decisions/2026-12-21.md#the-door-of-the-log)), in three
+   pull requests: `Template<R>`; then `LogText`, the records, `Logger`, the categories, the levels and JSON; then
+   the rings, the console fed by them, the door, `sendToAsync`, the output of a test, and the proof outside
+   `std`, an output into a table of SQLite and one over TCP.
 2. **Metrics:** counters, gauges and histograms by worker, `/metrics`, the names of `std`'s parts.
 3. **Traces:** spans of `std`, sampling, the queue, OTLP's messages in Protocol Buffers over HTTP for traces and
    metrics.
-4. **The journal of systemd and the event log of Windows,** the runtime's own metrics.
+4. **The same line in a storm, and the journal of systemd, syslog and the event log of Windows,** outputs of
+   packages through the door (3984), and the runtime's own metrics.
 
 Each slice is tested interpreted and compiled, under the sanitizers; what is sent is read back by OpenTelemetry's
-collector and by Prometheus in the tests; each is measured before and after, the two taken in turns.
+collector and by Prometheus in the tests; each is measured before and after, the two taken in turns, the first
+with the modules (3310).

@@ -239,20 +239,27 @@ built of the framework, routing and the middleware leaves `std` for packages, ke
    3962](../../decisions/2026-12-21.md#a-pool-of-a-database-and-the-time-of-a-command)); so is the sixth slice of
    [`sql.md`](sql.md#the-slices), batches ([3963 to 3967](../../decisions/2026-12-21.md#batches-of-a-database))
    and statements the driver prepares by itself ([3968 to
-   3972](../../decisions/2026-12-21.md#statements-prepared-by-the-driver)).
+   3972](../../decisions/2026-12-21.md#statements-prepared-by-the-driver)). `log` was gone over on 21 December
+   2026 ([3973 to 3985](../../decisions/2026-12-21.md#the-door-of-the-log)): a template lent to a function,
+   `Template<R>`, first; a line given only as a `$"..."` whose values are fields; a `Logger` of a category and its
+   fields; a ring of each thread that the caller writes without a lock, and the console fed by the rings; and
+   `ILogOutput`, an output given the lines in batches on a task of its own; in three pull requests, proven by an
+   output into a table of SQLite and one over TCP.
 
 Then each module of the library is measured ([choice
 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), the server's memory of a connection,
 slowest answers and speed (its slices 2, 3 and 6) with it, and then comes the preview.
 
 The other parts, and the other slices of the parts above, come after the preview in the order of the table:
-WebSocket, the translation of messages, and the log, the metrics and the traces among them (3584), several
+WebSocket, the translation of messages, and the metrics, the traces and what of the log is not its door among
+them (3584, 3984), several
 processes of the server (3583), and a certificate of development, a cache of the program's values and passkeys
 (3597). Until the preview the language gains a feature only when any program can use it;
 one that would serve `std` alone is done without (3306, as
 [3392](../../decisions/2026-12-12.md#a-template-made-at-once) reads it). Of [what the pages ask of the
 language](#what-the-pages-ask-of-the-language), that leaves the barrier of cryptography, which only `std` calls
-and which is built (3316), the template that `Url` takes, whose first slice is built (3392), the async function
+and which is built (3316), the template that `Url` takes, whose first slice is built (3392) and whose second, a template lent to a
+function, comes first with the log (3973), the async function
 kept as a value (3582), and what the framework and routing ask (a record of a type, built under `Items` (3724),
 `IValidatable`, a description of a type, put off with the description of the API (3798), the name of a function
 in its record), as the inventory left them;
