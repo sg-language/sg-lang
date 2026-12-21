@@ -51,10 +51,10 @@ written, and gives a text made while the program runs no way in.
   text](../../rules/text.md#raw-text)).
 - **Kept in a variable,** `var line = $"hi {name}"` lends each place written in it until the last use of `line`
   (choice 2110); a value with no name, other than a literal or a const, cannot be kept.
-- **`Log` alone makes a line only when its level is on** ([the log](../../rules/library.md#log)): the compiler
-  writes `Log.debug(text)` as `if Log.isOn(LogLevel.Debug) { ... }`, so the text of a level that is off is never
-  made and a call in it does not run. A program's own text made only when it is needed is a `read Func<string>`
-  given a lambda (3064).
+- **A line of `Log` is made only when its level is on** ([the log](../../rules/library.md#log)): it is a
+  `LogText`, a template lent, and a level that is off returns before `into`, so a call in it does not run. A
+  program's own text made only when it is needed is a `Template<R>` too, or a `read Func<string>` given a lambda
+  (3064).
 - **A struct that names `IFromTemplate` takes a `$"..."` apart** ([the rules of
   types](../../rules/types.md#a-type-made-from-a-template)): given where the struct is asked for, the template is
   made into it at once, by calls of the struct (slice 1); given where a `Template<R>` is asked for, it is lent to
@@ -271,7 +271,8 @@ What SG takes from them, by what they had to take back ([choice
     reader's language: each value is written as that language writes it and put where the translation names it
     (`{user.name}`). `Log.info(text)` and the methods of a `Logger` are the sketch of proposal 7, in place of the
     rule of the compiler, and a line is given only as a `$"..."` (*decided when the log was gone over, [choices
-    3973 and 3974](../../decisions/2026-12-21.md#the-door-of-the-log)*). A line of the log that is off and a
+    3973 and 3974](../../decisions/2026-12-21.md#the-door-of-the-log); built, [choices 3994 to
+    3997](../../decisions/2026-12-21.md#lines-with-fields-loggers-and-json)*). A line of the log that is off and a
     message without a catalog cost what they cost today.
 
 12. **`SqlText` and `Url` are made at once, and kept:** a command put together in parts (choice 3111), an address

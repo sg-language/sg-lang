@@ -3,7 +3,7 @@
 
 int logLines(int task) {
     for _ in 0..200 {
-        Log.info("a line that four tasks write at the same time, whole each time")
+        Log.info($"a line that four tasks write at the same time, whole each time")
     }
     return task
 }

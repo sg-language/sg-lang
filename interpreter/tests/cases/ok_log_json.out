@@ -1,0 +1,9 @@
+Text
+Json
+{"time":"<time>","level":"info","message":"order 7 placed, total 99.5, part 0.2, 7, -9007199254740993, true","template":"{order} placed, total {order.total}, part {part:F1}, {order.id}, {big}, {true}","fields":{"order":"order 7","order.total":"99.5","part":0.25,"order.id":7,"big":-9007199254740993,"true":true}}
+{"time":"<time>","level":"info","message":"no values","template":"no values"}
+{"time":"<time>","level":"warn","message":"255 18446744073709551615 0.5 Infinity -Infinity NaN 1e+301","template":"{small} {huge} {half} {part / 0.0} {-part / 0.0} {0.0 / 0.0} {1e300 * 10.0}","fields":{"small":255,"huge":"18446744073709551615","half":0.5,"part / 0.0":"Infinity","-part / 0.0":"-Infinity","0.0 / 0.0":"NaN","1e300 * 10.0":1e+301}}
+{"time":"<time>","level":"error","category":"shop.orders","message":"3 then 3","template":"{id} then {id}","fields":{"id":3,"traceId":"4bf9"}}
+{"time":"<time>","level":"info","message":"quote \" back \\ line \n tab \t esc \u001b[31m rlo \u202e tag \udb40\udc41 é 😀","template":"{text}","fields":{"text":"quote \" back \\ line \n tab \t esc \u001b[31m rlo \u202e tag \udb40\udc41 é 😀"}}
+{"time":"<time>","level":"info","category":"a \"category\"","message":"x","template":"x","fields":{"a \"name\"":"quote \" back \\ line \n tab \t esc \u001b[31m rlo \u202e tag \udb40\udc41 é 😀"}}
+<time> ERROR shop.orders: 3 as text id=99 traceId=4bf9

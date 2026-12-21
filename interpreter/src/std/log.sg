@@ -1,10 +1,12 @@
-// Lines of a log, written to the standard error: `Log.info($"listening on {port}")` writes
-// `2026-11-19T20:15:03.123Z INFO  listening on 8080`, the time in UTC to the millisecond. Written
-// in SG and brought along by the language (choices 1412, 1416, 1417, 1447-1455). `Log.toFile(path)`
-// writes them to the end of a file instead (3009-3011).
+// Lines of a log: `Log.info($"listening on {port}")` writes `2026-11-19T20:15:03.123Z INFO  listening
+// on 8080` to the standard error, the time in UTC to the millisecond, or, after
+// `Log.setFormat(LogFormat.Json)`, one line of JSON with the template and each value apart. Written in
+// SG and brought along by the language (choices 1412, 1416, 1417, 1448-1455, 3973-3976, 3994-3998).
+// `Log.toFile(path)` writes them to the end of a file instead (3009-3011).
 //
-// The compiler writes `Log.debug(text)` as `if Log.isOn(LogLevel.Debug) { Log.debug(text) }`, so
-// the text of a level that is off is never built: a call inside it does not run either (1447).
+// A line is a `$"..."` lent to the function of its level, a `LogText` (3973): a level that is off
+// returns before the template is made, so none of its values is read and a call inside it does not
+// run. Each value is a field, named by the text it is written by (3974).
 //
 // The text of a message is never read for anything in it: no `${...}` is looked up and no
 // pattern takes arguments; what is given is written, its control characters escaped, so that
@@ -20,42 +22,84 @@ public enum LogLevel : byte, ICopyable, IEquatable, IHashable, IComparable, IFor
     Off
 }
 
+// How a line is written: as text for a person, or as one line of JSON for a collector (choice
+// 3974).
+public enum LogFormat : byte, ICopyable, IEquatable, IHashable, IFormattable {
+    Text = 0
+    Json
+}
+
+// A line of a log, a `$"..."` lent to `Log.info` and the other levels (choices 3973, 3974).
+public alias LogText = Template<LogLine>
+
 // The level lines are written from, as its number: `SG_LOG` the first time a line is asked for
 // (`Info` when it is not set), then what `Log.setLevel` gives. A line that is off costs the load
-// and the branch of a static found the first time it is read, one load and a compare.
+// and the branch of a static found the first time it is read, one load and a compare. Finding it
+// gives the runtime the levels `SG_LOG` names for categories (choice 3996).
 static atomic int LogFrom = atomic logStartLevel()
+// The format of the lines, a `LogFormat` as its number.
+static atomic int LogShape = atomic 0
 // The level is coloured: the standard error is a terminal, and neither `NO_COLOR` nor
 // `TERM=dumb` asks for no colour (1455).
 static bool LogColour = logColourOn()
 // A line did not go into the file of the log, and none has since: the first such line was told,
 // and the lines go to the standard error until the file takes one again (choice 3010).
 static atomic bool LogFailing = atomic false
+// The lines of `Log` itself: no category, no field, and the program's level.
+static Logger LogPlain = Logger { name = "", number = -1, fields = List<LogField>() }
 
 public struct Log {
-    public void trace(read string message) {
-        logWrite(LogLevel.Trace, message)
+    public void trace(LogText text) {
+        if Log.isOn(LogLevel.Trace) {
+            logWrite(LogLevel.Trace, LogPlain, text, false)
+        }
     }
 
-    public void debug(read string message) {
-        logWrite(LogLevel.Debug, message)
+    public void debug(LogText text) {
+        if Log.isOn(LogLevel.Debug) {
+            logWrite(LogLevel.Debug, LogPlain, text, false)
+        }
     }
 
-    public void info(read string message) {
-        logWrite(LogLevel.Info, message)
+    public void info(LogText text) {
+        if Log.isOn(LogLevel.Info) {
+            logWrite(LogLevel.Info, LogPlain, text, false)
+        }
     }
 
-    public void warn(read string message) {
-        logWrite(LogLevel.Warn, message)
+    public void warn(LogText text) {
+        if Log.isOn(LogLevel.Warn) {
+            logWrite(LogLevel.Warn, LogPlain, text, false)
+        }
     }
 
-    public void error(read string message) {
-        logWrite(LogLevel.Error, message)
+    public void error(LogText text) {
+        if Log.isOn(LogLevel.Error) {
+            logWrite(LogLevel.Error, LogPlain, text, false)
+        }
+    }
+
+    // A logger of the category `category`, `shop.orders`, whose lines name it and whose level is
+    // the category's (choice 3976). It may be a static, and is given to tasks.
+    public Logger of(read string category) {
+        // Found first, so the levels `SG_LOG` names for categories are given before this one is.
+        _ = LogFrom.load(MemoryOrder.Relaxed)
+        return Logger { name = category.clone(), number = System.logCategory(category), fields = List<LogField>() }
     }
 
     // From now on, lines of `level` and above are written; `Off` writes none. Any task may set
-    // it, and what it set is seen by the others' next lines.
+    // it, and what it set is seen by the others' next lines. A category given a level of its own
+    // keeps it.
     public void setLevel(LogLevel level) {
         LogFrom.store((byte)level, MemoryOrder.Relaxed)
+    }
+
+    // From now on, the lines of `category` and of the categories under it (`shop` takes
+    // `shop.orders`, not `shopping`) are written from `level`, whatever the program's level; the
+    // longest name given that matches a category decides (choice 3976).
+    public void setLevelOf(read string category, LogLevel level) {
+        _ = LogFrom.load(MemoryOrder.Relaxed)
+        System.logSetLevelOf(category, (byte)level)
     }
 
     public LogLevel level() {
@@ -66,6 +110,16 @@ public struct Log {
     // done only for the log.
     public bool isOn(LogLevel level) {
         return level != LogLevel.Off && (byte)level >= LogFrom.load(MemoryOrder.Relaxed)
+    }
+
+    // From now on, lines are written as `format` says: `LogFormat.Json` writes each as one line of
+    // JSON (choice 3974).
+    public void setFormat(LogFormat format) {
+        LogShape.store((byte)format, MemoryOrder.Relaxed)
+    }
+
+    public LogFormat format() {
+        return LogFormat.fromValue((byte)LogShape.load(MemoryOrder.Relaxed)) ?? LogFormat.Text
     }
 
     // From now on, lines are written to the end of the file at `path`, made if it is not there
@@ -95,58 +149,225 @@ public struct Log {
     }
 }
 
-void logWrite(LogLevel level, read string message) {
-    if Log.isOn(level) {
-        logLine(level, message, false)
+// The lines of a category, `Log.of("shop.orders")`, each with the fields `with` gave the logger
+// (choice 3976). Its level is the one `Log.setLevelOf` gave the longest name that matches the
+// category, else the program's: one load of the runtime's, or two.
+public struct Logger : IClonable {
+    string name
+    // The category's number in the runtime, which keeps its level; -1 for the lines of `Log`.
+    int number
+    List<LogField> fields
+
+    public void trace(read this, LogText text) {
+        if this.isOn(LogLevel.Trace) {
+            logWrite(LogLevel.Trace, this, text, false)
+        }
+    }
+
+    public void debug(read this, LogText text) {
+        if this.isOn(LogLevel.Debug) {
+            logWrite(LogLevel.Debug, this, text, false)
+        }
+    }
+
+    public void info(read this, LogText text) {
+        if this.isOn(LogLevel.Info) {
+            logWrite(LogLevel.Info, this, text, false)
+        }
+    }
+
+    public void warn(read this, LogText text) {
+        if this.isOn(LogLevel.Warn) {
+            logWrite(LogLevel.Warn, this, text, false)
+        }
+    }
+
+    public void error(read this, LogText text) {
+        if this.isOn(LogLevel.Error) {
+            logWrite(LogLevel.Error, this, text, false)
+        }
+    }
+
+    // A line of `level` of this category would be written.
+    public bool isOn(read this, LogLevel level) {
+        if level == LogLevel.Off {
+            return false
+        }
+        int given = System.logLevelOf(this.number)
+        if given >= 0 {
+            return (byte)level >= given
+        }
+        return (byte)level >= LogFrom.load(MemoryOrder.Relaxed)
+    }
+
+    public read string category(read this) from this {
+        return this.name
+    }
+
+    // A logger of the same category whose lines all carry the field `name` with `value`, read now
+    // and kept as a template keeps a value (choice 3976); a field of the same name given before is
+    // replaced, and one the line's template names is the template's.
+    public Logger with<T>(read this, read string name, read T value) where T : IFormattable {
+        var made = this.clone()
+        var field = LogField { name = name.clone(), value = logValueOf(value) }
+        for at in 0..made.fields.length() {
+            if made.fields[at].name == name {
+                made.fields[at] = field
+                return made
+            }
+        }
+        made.fields.add(field)
+        return made
     }
 }
 
-// The line is made whole, then written at once, so that lines of tasks never mix: where the lines
+// A line as its template makes it (choice 3974): the message, each value written as `$"..."` writes
+// it, and, for a line of JSON, each value a field named by the text it is written by, a name
+// written twice kept once.
+public struct LogLine : IFromTemplate {
+    string message
+    List<LogField> fields
+    // The fields are kept: the line is written as JSON.
+    bool keep
+
+    void text(ref this, read string piece) {
+        this.message.write(piece)
+    }
+
+    void value<T>(ref this, read T value, Place place) where T : IFormattable {
+        this.message.write(place.format(value))
+        if !this.keep {
+            return
+        }
+        var name = place.written()
+        for at in 0..this.fields.length() {
+            if this.fields[at].name == name {
+                return
+            }
+        }
+        this.fields.add(LogField { name = name, value = logValueOf(value) })
+    }
+}
+
+// A field of a line: its name and its value.
+struct LogField : IClonable {
+    string name
+    LogValue value
+}
+
+// The value of a field (choice 3975): a whole number, a fraction and a `bool` as their kinds, any
+// other value as its text, as `print` writes it.
+union LogValue : IClonable {
+    Text(string text)
+    Whole(long value)
+    Fraction(double value)
+    Truth(bool value)
+}
+
+LogValue logValueOf<T>(read T value) where T : IFormattable {
+    if System.typeIs<T, int>() {
+        return LogValue.Whole(value)
+    } else if System.typeIs<T, long>() {
+        return LogValue.Whole(value)
+    } else if System.typeIs<T, nint>() {
+        return LogValue.Whole(value)
+    } else if System.typeIs<T, short>() {
+        return LogValue.Whole(value)
+    } else if System.typeIs<T, sbyte>() {
+        return LogValue.Whole(value)
+    } else if System.typeIs<T, byte>() {
+        return LogValue.Whole(value)
+    } else if System.typeIs<T, ushort>() {
+        return LogValue.Whole(value)
+    } else if System.typeIs<T, uint>() {
+        return LogValue.Whole(value)
+    } else if System.typeIs<T, ulong>() {
+        if value <= 9223372036854775807 {
+            return LogValue.Whole((long)value)
+        }
+    } else if System.typeIs<T, nuint>() {
+        if value <= 9223372036854775807 {
+            return LogValue.Whole((long)value)
+        }
+    } else if System.typeIs<T, double>() {
+        return LogValue.Fraction(value)
+    } else if System.typeIs<T, float>() {
+        return LogValue.Fraction(value)
+    } else if System.typeIs<T, bool>() {
+        return LogValue.Truth(value)
+    }
+    return LogValue.Text($"{value}".toString())
+}
+
+// The line made whole, then written at once, so that lines of tasks never mix: where the lines
 // go, or with `standardError` to the standard error. A line the file of the log does not take goes
 // to the standard error, and the first of a run of them is told there first (choice 3010): the
 // program goes on, as a server whose disk is full should.
-void logLine(LogLevel level, read string message, bool standardError) {
-    var line = string.withCapacity(message.length() + 48)
-    var now = DateTime.now()
-    long seconds = floorDivide(now.ns, 1000000000)
-    long millis = floorModulo(now.ns, 1000000000) / 1000000
-    var date = civilFromDays(floorDivide(seconds, 86400))
-    var time = floorModulo(seconds, 86400)
-    line.write($"{date.year:D4}-{date.month:D2}-{date.day:D2}T{time / 3600:D2}:{time / 60 % 60:D2}:{time % 60:D2}.{millis:D3}Z ")
-    var name = "TRACE"
-    var colour = "\u{1b}[90m"
-    match level {
-        Trace => {}
-        Debug => {
-            name = "DEBUG"
-            colour = "\u{1b}[34m"
+void logWrite(LogLevel level, read Logger logger, LogText text, bool standardError) {
+    bool json = LogShape.load(MemoryOrder.Relaxed) == (byte)LogFormat.Json
+    var line = LogLine { message = string.withCapacity(64), fields = List<LogField>(), keep = json }
+    text.into(ref line)
+    var out = string.withCapacity(line.message.length() + 64)
+    nint at = 0
+    nint end = 0
+    var colour = ""
+    if json {
+        logJson(ref out, level, logger, line, text.template())
+    } else {
+        logTime(ref out)
+        out.write(' ')
+        var name = "TRACE"
+        colour = "\u{1b}[90m"
+        match level {
+            Trace => {}
+            Debug => {
+                name = "DEBUG"
+                colour = "\u{1b}[34m"
+            }
+            Info => {
+                name = "INFO "
+                colour = "\u{1b}[32m"
+            }
+            Warn => {
+                name = "WARN "
+                colour = "\u{1b}[33m"
+            }
+            Error => {
+                name = "ERROR"
+                colour = "\u{1b}[1;31m"
+            }
+            Off => return
         }
-        Info => {
-            name = "INFO "
-            colour = "\u{1b}[32m"
+        // The level is coloured only where it goes to the standard error, so the runtime puts the
+        // colour around `out[at..end]` there and nowhere else (1455).
+        if !LogColour {
+            colour = ""
         }
-        Warn => {
-            name = "WARN "
-            colour = "\u{1b}[33m"
+        at = out.length()
+        end = at + name.trimEnd().length()
+        out.write(name)
+        out.write(' ')
+        // The category, then the message, then the fields of the logger as `name=value` (choice
+        // 3995); the values of the template are in the message.
+        if logger.name.length() > 0 {
+            logEscaped(ref out, logger.name)
+            out.write(": ")
         }
-        Error => {
-            name = "ERROR"
-            colour = "\u{1b}[1;31m"
+        logEscaped(ref out, line.message)
+        for field in read logger.fields {
+            out.write(' ')
+            logPairText(ref out, field.name)
+            out.write('=')
+            match read field.value {
+                Text(value) => logPairText(ref out, value)
+                Whole(value) => out.write($"{value}")
+                Fraction(value) => out.write($"{value}")
+                Truth(value) => out.write($"{value}")
+            }
         }
-        Off => return
     }
-    // The level is coloured only where it goes to the standard error, so the runtime puts the
-    // colour around `line[at..end]` there and nowhere else (1455).
-    if !LogColour {
-        colour = ""
-    }
-    nint at = line.length()
-    nint end = at + name.trimEnd().length()
-    line.write(name)
-    line.write(' ')
-    logEscaped(ref line, message)
-    line.write('\n')
-    match System.logWrite(line, at, end, colour, standardError) {
+    out.write('\n')
+    match System.logWrite(out, at, end, colour, standardError) {
         Ok => {
             if !standardError && LogFailing.load(MemoryOrder.Relaxed) {
                 LogFailing.store(false, MemoryOrder.Relaxed)
@@ -154,11 +375,169 @@ void logLine(LogLevel level, read string message, bool standardError) {
         }
         Error(error) => {
             if !LogFailing.exchange(true, MemoryOrder.Relaxed) {
-                logLine(LogLevel.Warn, $"the log cannot write to its file ({error}); its lines go to the standard error until it can".toString(), true)
+                logWrite(LogLevel.Warn, LogPlain, $"the log cannot write to its file ({error}); its lines go to the standard error until it can", true)
             }
-            _ = System.logWrite(line, at, end, colour, true)
+            _ = System.logWrite(out, at, end, colour, true)
         }
     }
+}
+
+// The time now, in UTC to the millisecond: `2026-11-19T20:15:03.123Z`.
+void logTime(ref string out) {
+    var now = DateTime.now()
+    long seconds = floorDivide(now.ns, 1000000000)
+    long millis = floorModulo(now.ns, 1000000000) / 1000000
+    var date = civilFromDays(floorDivide(seconds, 86400))
+    var time = floorModulo(seconds, 86400)
+    out.write($"{date.year:D4}-{date.month:D2}-{date.day:D2}T{time / 3600:D2}:{time / 60 % 60:D2}:{time % 60:D2}.{millis:D3}Z")
+}
+
+// A line of JSON (choices 3974, 3994): the time, the level, the category when there is one, the
+// message, the template as written, and the fields apart, under `fields`: those of the template,
+// then those of the logger the template does not name.
+void logJson(ref string out, LogLevel level, read Logger logger, read LogLine line, TemplateText template) {
+    out.write("{\"time\":\"")
+    logTime(ref out)
+    out.write("\",\"level\":\"")
+    match level {
+        Trace => out.write("trace")
+        Debug => out.write("debug")
+        Info => out.write("info")
+        Warn => out.write("warn")
+        Error => out.write("error")
+        Off => out.write("off")
+    }
+    out.write('"')
+    if logger.name.length() > 0 {
+        out.write(",\"category\":")
+        logJsonText(ref out, logger.name)
+    }
+    out.write(",\"message\":")
+    logJsonText(ref out, line.message)
+    out.write(",\"template\":")
+    logJsonText(ref out, template.text())
+    bool any = false
+    for field in read line.fields {
+        logJsonField(ref out, field, any)
+        any = true
+    }
+    for field in read logger.fields {
+        bool named = false
+        for own in read line.fields {
+            if own.name == field.name {
+                named = true
+                break
+            }
+        }
+        if !named {
+            logJsonField(ref out, field, any)
+            any = true
+        }
+    }
+    if any {
+        out.write('}')
+    }
+    out.write('}')
+}
+
+void logJsonField(ref string out, read LogField field, bool after) {
+    out.write(after ? "," : ",\"fields\":{")
+    logJsonText(ref out, field.name)
+    out.write(':')
+    match read field.value {
+        Text(text) => logJsonText(ref out, text)
+        Whole(value) => out.write($"{value}")
+        Fraction(value) => {
+            // JSON has no number for these: they are written as text.
+            if value.isFinite() {
+                out.write($"{value}")
+            } else {
+                out.write('"')
+                out.write($"{value}")
+                out.write('"')
+            }
+        }
+        Truth(value) => out.write($"{value}")
+    }
+}
+
+// A text of JSON, in quotes: the quote and the backslash escaped, and every character `logEscaped`
+// escapes written as `\u` and four digits, a pair past U+FFFF, so a line of JSON is one line and
+// drives no terminal.
+void logJsonText(ref string out, read string text) {
+    out.write('"')
+    var bytes = text.asBytes()
+    nint run = 0
+    nint at = 0
+    while at < bytes.length() {
+        byte c = bytes[at]
+        int code = c
+        nint size = 1
+        if c >= 0x80 {
+            size = logCharAt(bytes, at, ref code)
+        }
+        if code != '"' && code != '\\' && !UnicodeCategory.hides(code) {
+            at += size
+            continue
+        }
+        out.write(text[run..at])
+        if code == '"' {
+            out.write("\\\"")
+        } else if code == '\\' {
+            out.write("\\\\")
+        } else if code == '\n' {
+            out.write("\\n")
+        } else if code == '\r' {
+            out.write("\\r")
+        } else if code == '\t' {
+            out.write("\\t")
+        } else if code > 0xFFFF {
+            int over = code - 0x10000
+            out.write($"\\u{0xD800 + (over >> 10):x4}\\u{0xDC00 + (over & 0x3FF):x4}")
+        } else {
+            out.write($"\\u{code:x4}")
+        }
+        at += size
+        run = at
+    }
+    out.write(text[run..])
+    out.write('"')
+}
+
+// A name or a text value of a field in a line of text: as it is, or in quotes where it is empty or
+// holds a space, a quote, an `=` or a character `logEscaped` escapes, the quote escaped too, so a
+// line of text is read back into its fields (choice 3995).
+void logPairText(ref string out, read string text) {
+    bool plain = text.length() > 0
+    var bytes = text.asBytes()
+    nint at = 0
+    while plain && at < bytes.length() {
+        byte c = bytes[at]
+        int code = c
+        nint size = 1
+        if c >= 0x80 {
+            size = logCharAt(bytes, at, ref code)
+        }
+        if code == ' ' || code == '"' || code == '=' || code == '\\' || UnicodeCategory.hides(code) {
+            plain = false
+        }
+        at += size
+    }
+    if plain {
+        out.write(text)
+        return
+    }
+    out.write('"')
+    nint run = 0
+    for i in 0..bytes.length() {
+        if bytes[i] == '"' {
+            logEscaped(ref out, text[run..i])
+            out.write("\\\"")
+            run = i + 1
+        }
+    }
+    logEscaped(ref out, text[run..])
+    out.write('"')
 }
 
 // The text with a backslash and every character that is not seen or that drives a terminal
@@ -207,8 +586,10 @@ nint logCharAt(read byte[] bytes, nint at, ref int code) {
     return 2
 }
 
-// The level `SG_LOG` names, any case; `Info` when it is not set or empty. A value that names no
-// level is told in a line of its own, and `Info` is used: the program goes on (1449).
+// The level `SG_LOG` names, any case, `Info` when it is not set or empty; and the categories it
+// gives a level, `SG_LOG=info,shop.orders=debug,std.http=warn`, given to the runtime (choice 3996).
+// A part that names no level, or no category and its level, is told in a line of its own and passed
+// over: the program goes on (1449).
 int logStartLevel() {
     var given = ""
     // A value that is not UTF-8 comes as a name of the system does (choice 1950) and names no level.
@@ -216,21 +597,47 @@ int logStartLevel() {
         Ok(text) => given = text
         Error(Missing) => return (byte)LogLevel.Info
     }
-    var names = string[6] { "trace", "debug", "info", "warn", "error", "off" }
-    if given.length() == 0 {
-        return (byte)LogLevel.Info
+    int level = (byte)LogLevel.Info
+    for written in given.split(',') {
+        var part = written.trim()
+        if part.length() == 0 {
+            continue
+        }
+        var sides = part.split('=')
+        var name = (sides.next() ?? "").trim()
+        var named = sides.next()
+        int found = -1
+        if named is null {
+            found = logLevelNamed(name)
+            if found >= 0 {
+                level = found
+                continue
+            }
+        } else if name.length() > 0 && sides.next() is null {
+            found = logLevelNamed(named.trim())
+            if found >= 0 {
+                System.logSetLevelOf(name, found)
+                continue
+            }
+        }
+        var quoted = string.withCapacity(part.length() + 2)
+        quoted.write('"')
+        quoted.write(part)
+        quoted.write('"')
+        logWrite(LogLevel.Warn, LogPlain, $"SG_LOG has {quoted}, which is neither a level (trace, debug, info, warn, error, off) nor a category and its level (std.http=warn); it is passed over", false)
     }
+    return level
+}
+
+// The number of the level `name` names, any case; -1 for none.
+int logLevelNamed(read string name) {
+    var names = string[6] { "trace", "debug", "info", "warn", "error", "off" }
     for i in 0..6 {
-        if given.equalsIgnoreAsciiCase(names[i]) {
+        if name.equalsIgnoreAsciiCase(names[i]) {
             return i
         }
     }
-    var quoted = string.withCapacity(given.length() + 2)
-    quoted.write('"')
-    quoted.write(given)
-    quoted.write('"')
-    logLine(LogLevel.Warn, $"SG_LOG is {quoted}, which is not a level (trace, debug, info, warn, error, off); Info is used".toString(), false)
-    return (byte)LogLevel.Info
+    return -1
 }
 
 bool logColourOn() {

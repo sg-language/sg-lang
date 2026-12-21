@@ -557,7 +557,7 @@ fn error_lines_are_whole() {
 fn an_error_output_closed_early() {
     use std::os::unix::process::ExitStatusExt;
     let dir = work("an_error_output_closed_early");
-    let source = "void main(List<string> args) {\n    var line = \"\"\n    _ = Stdin.readLine(ref line)\n    if args[0] == \"log\" {\n        Log.error(\"no one reads this\")\n    } else if args[0] == \"writer\" {\n        _ = Stderr.write(\"no one reads this\\n\")\n        _ = Stderr.flush()\n    } else {\n        printError(\"no one reads this\")\n    }\n    print(\"went on\")\n}\n";
+    let source = "void main(List<string> args) {\n    var line = \"\"\n    _ = Stdin.readLine(ref line)\n    if args[0] == \"log\" {\n        Log.error($\"no one reads this\")\n    } else if args[0] == \"writer\" {\n        _ = Stderr.write(\"no one reads this\\n\")\n        _ = Stderr.flush()\n    } else {\n        printError(\"no one reads this\")\n    }\n    print(\"went on\")\n}\n";
     for (command, way) in both_ways(&dir, &[("closed", source)]) {
         for (kind, ignored) in [("log", false), ("printError", false), ("printError", true), ("writer", false), ("writer", true)] {
             let trap = if ignored { "trap '' PIPE; " } else { "" };
@@ -2283,16 +2283,17 @@ fn a_zip_suite() {
     }
 }
 
-const LOGS: &str = "void main() {\n    print(Log.level())\n    Log.debug(\"debug\")\n    Log.warn(\"warn\")\n}\n";
+const LOGS: &str = "static Logger Shop = Log.of(\"shop.orders\")\n\nvoid main() {\n    print(Log.level())\n    Log.debug($\"debug\")\n    Log.warn($\"warn\")\n    Shop.debug($\"shop debug\")\n    Shop.info($\"shop info\")\n}\n";
 
 /// The lines of standard error with the time of each left out: what follows `Z `.
 fn log_lines(err: &str) -> Vec<String> {
     err.lines().map(|line| line.split_once("Z ").map_or(line, |(_, rest)| rest).to_string()).collect()
 }
 
-/// `SG_LOG` sets the level a program starts at, in any case; empty is not set; a value that names
-/// no level is told in a line of `Log`'s own, escaped, and `Info` is used (choice 1449). The same
-/// interpreted and compiled.
+/// `SG_LOG` sets the level a program starts at, in any case; empty is not set; a part
+/// `category=level` gives a category and those under it a level, the longest name deciding
+/// (choice 3996); a part that names no level is told in a line of `Log`'s own, escaped, and passed
+/// over (choice 1449). The same interpreted and compiled.
 #[test]
 fn log_level_from_the_environment() {
     let dir = work("log_level_from_the_environment");
@@ -2302,22 +2303,26 @@ fn log_level_from_the_environment() {
         assert_eq!(ran(&sg(&dir, &["build", "logs.sg"])).0, 0);
         ways.push(vec![program(&dir, "logs").to_string_lossy().into_owned()]);
     }
-    let bad = "SG_LOG is \"verbose\", which is not a level (trace, debug, info, warn, error, off); Info is used";
-    let cases: [(Option<&str>, &str, Vec<String>); 7] = [
-        (None, "Info", vec!["WARN  warn".into()]),
-        (Some("debug"), "Debug", vec!["DEBUG debug".into(), "WARN  warn".into()]),
-        (Some("DeBuG"), "Debug", vec!["DEBUG debug".into(), "WARN  warn".into()]),
+    let bad = |part: &str| format!("WARN  SG_LOG has \"{part}\", which is neither a level (trace, debug, info, warn, error, off) nor a category and its level (std.http=warn); it is passed over");
+    let lines = |lines: &[&str]| lines.iter().map(|line| line.to_string()).collect::<Vec<_>>();
+    let all = ["DEBUG debug", "WARN  warn", "DEBUG shop.orders: shop debug", "INFO  shop.orders: shop info"];
+    let cases: [(Option<&str>, &str, Vec<String>); 12] = [
+        (None, "Info", lines(&["WARN  warn", "INFO  shop.orders: shop info"])),
+        (Some("debug"), "Debug", lines(&all)),
+        (Some("DeBuG"), "Debug", lines(&all)),
         (Some("off"), "Off", vec![]),
-        (Some(""), "Info", vec!["WARN  warn".into()]),
-        (Some("verbose"), "Info", vec![format!("WARN  {bad}"), "WARN  warn".into()]),
+        (Some(""), "Info", lines(&["WARN  warn", "INFO  shop.orders: shop info"])),
+        (Some("verbose"), "Info", vec![bad("verbose"), "WARN  warn".into(), "INFO  shop.orders: shop info".into()]),
         (
             Some("x\n2026-11-19T20:15:03.123Z INFO  forged"),
             "Info",
-            vec![
-                "WARN  SG_LOG is \"x\\n2026-11-19T20:15:03.123Z INFO  forged\", which is not a level (trace, debug, info, warn, error, off); Info is used".into(),
-                "WARN  warn".into(),
-            ],
+            vec![bad("x\\n2026-11-19T20:15:03.123Z INFO  forged"), "WARN  warn".into(), "INFO  shop.orders: shop info".into()],
         ),
+        (Some("warn,shop=debug"), "Warn", lines(&["WARN  warn", "DEBUG shop.orders: shop debug", "INFO  shop.orders: shop info"])),
+        (Some("shop.orders=off"), "Info", lines(&["WARN  warn"])),
+        (Some("debug,shop=warn,shop.orders=info"), "Debug", lines(&["DEBUG debug", "WARN  warn", "INFO  shop.orders: shop info"])),
+        (Some(" info , shopping=debug,shop.orders.x=trace,"), "Info", lines(&["WARN  warn", "INFO  shop.orders: shop info"])),
+        (Some("shop=loud,=debug,debug"), "Debug", vec![bad("shop=loud"), bad("=debug"), "DEBUG debug".into(), "WARN  warn".into(), "DEBUG shop.orders: shop debug".into(), "INFO  shop.orders: shop info".into()]),
     ];
     for way in &ways {
         for (value, level, lines) in &cases {
@@ -2336,7 +2341,7 @@ fn log_level_from_the_environment() {
 /// A program that logs into the file its first word names, reads a line of its input, logs two
 /// lines more, then logs into the file of its second word, and with a third word into that one.
 #[cfg(unix)]
-const LOG_FAILS: &str = "Result<void, IoError> main(List<string> args) {\n    try Log.toFile(args[0])\n    Log.info(\"one\")\n    var line = \"\"\n    _ = try Stdin.readLine(ref line)\n    Log.info(\"two\")\n    Log.info(\"three\")\n    try Log.toFile(args[1])\n    Log.info(\"four\")\n    if args.length() > 2 {\n        try Log.toFile(args[2])\n        Log.info(\"five\")\n    }\n    print(\"done\")\n    return Ok()\n}\n";
+const LOG_FAILS: &str = "Result<void, IoError> main(List<string> args) {\n    try Log.toFile(args[0])\n    Log.info($\"one\")\n    var line = \"\"\n    _ = try Stdin.readLine(ref line)\n    Log.info($\"two\")\n    Log.info($\"three\")\n    try Log.toFile(args[1])\n    Log.info($\"four\")\n    if args.length() > 2 {\n        try Log.toFile(args[2])\n        Log.info($\"five\")\n    }\n    print(\"done\")\n    return Ok()\n}\n";
 
 /// A file of the log that stops taking lines (choice 3010): its lines go to the standard error, the
 /// first of a run told there in a line of `Log`'s own that names the file, and the program goes

@@ -73,8 +73,13 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
    value apart:
 
    ```json
-   {"time":"2026-12-08T09:14:03.120Z","level":"info","category":"shop.orders","message":"order 7 placed for 42, total 99.50","template":"order {order.id} placed for {customer.id}, total {total:F2}","order.id":7,"customer.id":42,"total":99.5,"traceId":"4bf92f35..."}
+   {"time":"2026-12-08T09:14:03.120Z","level":"info","category":"shop.orders","message":"order 7 placed for 42, total 99.50","template":"order {order.id} placed for {customer.id}, total {total:F2}","fields":{"order.id":7,"customer.id":42,"total":99.5,"traceId":"4bf92f35..."}}
    ```
+
+   The fields are under `fields`, those of the template first, so none meets a name of the line itself ([choice
+   3994](../../decisions/2026-12-21.md#lines-with-fields-loggers-and-json)). A line of text writes the category
+   before the message and the fields of the logger after it, `shop.orders: order 7 placed for 42, total 99.50
+   traceId=4bf92f35...` (3995).
 
    It is the template of [`Message`](localization.md#a-message), [`SqlText`](sql.md#commands) and
    [`Url`](http-client.md#addresses) a fourth time: `alias LogText = Template<LogLine>`, a template lent to the
@@ -96,7 +101,9 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
 3. **Levels for each part of a program.** *Decided when the log was gone over ([choice
    3976](../../decisions/2026-12-21.md#the-door-of-the-log)).* `Log.setLevel(LogLevel.Info)` sets the program's
    level and `Log.setLevelOf("std.http", LogLevel.Warn)` a category's, the longest name that matches deciding, as
-   Serilog does; either may be called at any time, and a framework calls them from its settings. An output may
+   Serilog does; either may be called at any time, and a framework calls them from its settings. `SG_LOG` takes
+   the same, `SG_LOG=info,shop.orders=debug,std.http=warn`, as Rust's `RUST_LOG` ([choice
+   3996](../../decisions/2026-12-21.md#lines-with-fields-loggers-and-json)). An output may
    raise the level for itself, never lower it. The lines of `std` have the categories `std.http` and `std.sql`.
 
 4. **What is never written.** *Decided before the part started ([choice
@@ -280,7 +287,7 @@ building anything goes. Nothing else: the rings are the runtime's, as its schedu
 ## The slices
 
 1. **The log, before the preview** ([choice 3985](../../decisions/2026-12-21.md#the-door-of-the-log)), in three
-   pull requests: `Template<R>` (built); then `LogText`, the records, `Logger`, the categories, the levels and JSON; then
+   pull requests: `Template<R>` (built); then `LogText`, the records, `Logger`, the categories, the levels and JSON (built, [3994 to 3997](../../decisions/2026-12-21.md#lines-with-fields-loggers-and-json)); then
    the rings, the console fed by them in the order of what the program writes, the door, `sendTo` and its
    `LogFeed`, the output of a test, and the proof outside `std`, an output into a table of SQLite and one over
    TCP.

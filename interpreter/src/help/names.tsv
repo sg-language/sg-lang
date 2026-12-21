@@ -251,7 +251,11 @@ JsonValues	library type	Types of the library	a type of the library, in JSON		htt
 JsonWriter	library type	Types of the library	a type of the library, in JSON		https://sg-lang.org/library/json#tokens-written-one-by-one
 List	library type	Types of the library	a list of items that grows, kept in one block of memory	list	https://sg-lang.org/reference/list
 ListenOptions	library type	Types of the library	a type of the library, in HTTP		https://sg-lang.org/library/http#listenoptions
+LogFormat	library type	Types of the library	a type of the library, in Log		https://sg-lang.org/library/log#lines-of-json
+Logger	library type	Types of the library	a type of the library, in Log		https://sg-lang.org/library/log#logger
 LogLevel	library type	Types of the library	a type of the library, in Log		https://sg-lang.org/library/log
+LogLine	library type	Types of the library	a type of the library, in Log		https://sg-lang.org/library/log#a-line-is-a-logtext
+LogText	library type	Types of the library	a type of the library, in Log		https://sg-lang.org/library/log#a-line-is-a-logtext
 MappedFile	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#a-file-in-memory
 Memory	library type	Types of the library	a type of the library, in Memory and C		https://sg-lang.org/library/memory#memory
 MemoryOrder	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#atomic-t
@@ -357,7 +361,7 @@ Files and folders	module	Modules of the library	File, StreamReader and StreamWri
 Hex, Base64 and percent	module	Modules of the library	Hex, Base64 and the percent-encoding of URLs, bytes written as text and read back, strictly; and the model every format implements		https://sg-lang.org/library/encoding
 HTTP	module	Modules of the library	HttpServer, which serves an application of the program over HTTP/1.1, stops in order and answers an error or a panic itself, and reads forms and files sent as parts; HttpConnection, the server's side of HTTP/1.1 beneath it, a request pulled and answered at a time, read where it lies, with the limits a server on the internet needs on from the start; HttpClient, the client shared by a program, over a pool of connections and a policy of the addresses it may reach, HTTPS through the TLS of std, and the forms and parts it sends; HttpClientConnection, the client's side of one connection; Url, HttpHeaders and HttpMethod, which both sides share		https://sg-lang.org/library/http
 JSON	module	Modules of the library	Json, JsonValue and JsonObject, JSON read strictly into values or straight into the types of a program, from a text or a stream, looked into, built and changed, and a value of any type written as JSON, whole, to a stream, or token by token		https://sg-lang.org/library/json
-Log	module	Modules of the library	Log and LogLevel, lines of a log written to the standard error or to a file, a level that is off costing almost nothing, and a message never read for anything in it		https://sg-lang.org/library/log
+Log	module	Modules of the library	Log, Logger and LogLevel, lines of a log whose values are fields, written as text or as JSON to the standard error or to a file, with a level for each category, a level that is off reading no value		https://sg-lang.org/library/log
 Memory and C	module	Modules of the library	Memory for raw memory, the address of the items of a list for C, CString and string.fromCString for text, and C for errno and the last error of the system		https://sg-lang.org/library/memory
 Normal forms of Unicode	module	Modules of the library	Unicode.normalize and Unicode.isNormalized, a text in NFC, NFD, NFKC or NFKD		https://sg-lang.org/library/unicode
 Numbers	module	Modules of the library	the integer and fractional types and decimal, their constants, conversions, arithmetic that cannot panic, bits, math and parsing		https://sg-lang.org/library/numbers

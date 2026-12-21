@@ -1,0 +1,12 @@
+shop.orders false true calls 0
+calls 2
+<time> INFO  shop.orders: order 7 placed
+<time> INFO  shop.orders: order 7 costs 00070 traceId=4bf9 job=13
+<time> INFO  shop.orders: quoted empty="" space="a b" quote="say \"hi\"" equals="a=b" line="a\nb" ok=true fraction=0.5
+<time> DEBUG shop.orders: shop is at debug, 70
+<time> DEBUG shop.orders.payments: payments are under shop
+<time> DEBUG shop.stock: shop.stock is under shop
+<time> ERROR shop.orders: written: a category's level holds over the program's
+<time> ERROR shop.orders: job 5 done worker=1
+<time> ERROR shop.orders: job 6 done
+<time> ERROR shop.orders: after the tasks worker=2

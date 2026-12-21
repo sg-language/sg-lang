@@ -1,0 +1,41 @@
+// Lines of JSON (choices 3974, 3994): the time, the level, the category of a logger, the message, the
+// template as written, and the fields under `fields`, each value of the template by the text it is
+// written by, a number and a `bool` as their kinds, any other value as its text.
+
+struct Order : IFormattable {
+    int id
+    decimal total
+
+    void format(read this, ref Formatter f) {
+        f.write($"order {this.id}")
+    }
+}
+
+void main() {
+    print(Log.format())
+    Log.setFormat(LogFormat.Json)
+    print(Log.format())
+    var order = Order { id = 7, total = 99.5 }
+    double part = 0.25
+    long big = -9007199254740993
+    Log.info($"{order} placed, total {order.total}, part {part:F1}, {order.id}, {big}, {true}")
+    Log.info($"no values")
+    // Whole numbers of every size; one past `long` as its text; a fraction that JSON has no number
+    // for as its text.
+    byte small = 255
+    ulong huge = ulong.MaxValue
+    float half = 0.5
+    Log.warn($"{small} {huge} {half} {part / 0.0} {-part / 0.0} {0.0 / 0.0} {1e300 * 10.0}")
+    // A name written twice is one field, the first; a field of the logger the template names too
+    // is the template's.
+    int id = 3
+    var log = Log.of("shop.orders").with("id", 99).with("traceId", "4bf9")
+    log.error($"{id} then {id}")
+    // What JSON escapes, and what drives a terminal or turns text around, as `\u` and four digits.
+    string text = "quote \" back \\ line \n tab \t esc \u{1b}[31m rlo \u{202e} tag \u{e0041} é 😀"
+    Log.info($"{text}")
+    var named = Log.of("a \"category\"").with("a \"name\"", text)
+    named.info($"x")
+    Log.setFormat(LogFormat.Text)
+    log.error($"{id} as text")
+}

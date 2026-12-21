@@ -1,0 +1,6 @@
+// A line of the log is a `$"..."` (choice 3974): a text made while the program runs is never a
+// template, so it is given as a value of one.
+void main() {
+    var message = "started"
+    Log.info(message)
+}

@@ -59,4 +59,4 @@
 /who | x-set-remote: 192.0.2.1:0
     -> 200, connection 1, http://shop.example, base ``, path /who, target /who, query -, client 192.0.2.1, peer none, unix true, cut false
 stopped
-<time> ERROR HttpServer: the application gave an error before it answered: invalid data
+<time> ERROR std.http: the application gave an error before it answered: invalid data

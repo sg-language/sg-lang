@@ -316,7 +316,7 @@ Result<string, HttpHeaderError> httpSetCookie(read string name, read string valu
         }
     }
     if options.sameSite == SameSite.None && !options.secure {
-        Log.warn($"HttpServer: the cookie `{name}` is `SameSite.None` without `secure`, and a browser throws it away".toString())
+        HttpLog.warn($"the cookie `{name}` is `SameSite.None` without `secure`, and a browser throws it away")
     }
     var line = List<byte>.withCapacity(name.length() + value.length() + 96)
     line.addAll(name.asBytes())

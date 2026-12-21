@@ -766,8 +766,9 @@ fn under_tests(text: &str) -> String {
 /// On Windows the place of an error is written with `\` (`--> stock\items.sg:3:5`); the
 /// output of the program is compared with these written as on Linux and macOS.
 /// The time at the start of a line of `Log` (`2026-11-19T20:15:03.123Z INFO  `) as `<time> `, so that
-/// the output of a program that logs is the same on every run (choice 1453). Only a time of
-/// exactly that form is replaced: one written otherwise shows in the difference.
+/// the output of a program that logs is the same on every run (choice 1453), and the time of a line
+/// of JSON (`{"time":"2026-11-19T20:15:03.123Z"`, choice 3974) as `<time>`. Only a time of exactly
+/// that form is replaced: one written otherwise shows in the difference.
 fn log_times(text: &str) -> String {
     const FORM: &[u8] = b"0000-00-00T00:00:00.000Z ";
     let mut shown = String::with_capacity(text.len());
@@ -779,12 +780,24 @@ fn log_times(text: &str) -> String {
                 other => other == byte,
             })
             && ["TRACE ", "DEBUG ", "INFO  ", "WARN  ", "ERROR "].iter().any(|level| line[FORM.len()..].starts_with(level));
-        match stamped {
-            true => {
+        // A line of JSON (choice 3974): `{"time":"...Z"` first.
+        const JSON: &[u8] = b"{\"time\":\"";
+        let json = bytes.starts_with(JSON)
+            && bytes.len() >= JSON.len() + FORM.len()
+            && FORM[..FORM.len() - 1].iter().zip(&bytes[JSON.len()..]).all(|(form, byte)| match form {
+                b'0' => byte.is_ascii_digit(),
+                other => other == byte,
+            });
+        match (stamped, json) {
+            (true, _) => {
                 shown.push_str("<time> ");
                 shown.push_str(&line[FORM.len()..]);
             }
-            false => shown.push_str(line),
+            (false, true) => {
+                shown.push_str("{\"time\":\"<time>");
+                shown.push_str(&line[JSON.len() + FORM.len() - 1..]);
+            }
+            (false, false) => shown.push_str(line),
         }
     }
     shown
@@ -3711,7 +3724,7 @@ fn ports_are_held_alone() {
 /// colours again in codes of its own, so only that the colour is there is looked at.
 #[test]
 fn log_colours() {
-    const SOURCE: &str = "void main() {\n    Log.info(\"green\")\n    Log.error(\"red\")\n}\n";
+    const SOURCE: &str = "void main() {\n    Log.info($\"green\")\n    Log.error($\"red\")\n}\n";
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let work = root.join("target").join("log-colours");
     let _ = std::fs::remove_dir_all(&work);

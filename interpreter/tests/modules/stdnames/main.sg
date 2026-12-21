@@ -14,8 +14,8 @@ void main() {
     print($"{log.lines.length()} {LogLevel.Loud}")
     var doc = Json { text = "{}" }
     print(doc.text)
-    std.Log.info("written by the language")
-    // Written with the module in front, a level that is off still builds nothing (choice 1447).
+    std.Log.info($"written by the language")
+    // Written with the module in front, a level that is off still reads no value (choice 3973).
     var calls = 0
     std.Log.debug($"{counted(ref calls)}")
     print($"calls: {calls}")

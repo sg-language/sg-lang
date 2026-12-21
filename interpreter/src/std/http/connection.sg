@@ -154,7 +154,7 @@ async void httpServeChained<A>(shared HttpServerCore<A> core, HttpStream stream,
     var rest = HttpRest { core = share core, setup = share setup }
     var next = ConnectionNext { links = setup.links, at = 0, rest = rest }
     if await next.runAsync(ref conn) is Error(e) {
-        Log.error($"HttpServer: a link of connection {conn.info.number} gave an error: {e}".toString())
+        HttpLog.error($"a link of connection {conn.info.number} gave an error: {e}")
     }
     // A connection a link refused, or that the chain did not reach the end of.
     var left = conn.stream.take()
@@ -414,7 +414,7 @@ struct HttpLoggedStream : IStream {
     long number
 
     void logged(read this, read string way, read byte[] bytes) {
-        Log.debug($"connection {this.number} {way} {bytes.length()} bytes: {httpBytesText(bytes)}".toString())
+        HttpLog.debug($"connection {this.number} {way} {bytes.length()} bytes: {httpBytesText(bytes)}")
     }
 
     public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {

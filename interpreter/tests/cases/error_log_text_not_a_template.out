@@ -1,0 +1,6 @@
+error: expected `Template<LogLine>`, found `string`
+  a `Template<LogLine>` is a `$"..."` written where it is given, which keeps its text and its values apart; a text has them together
+  --> error_log_text_not_a_template.sg:5:14
+ 5 |     Log.info(message)
+   |              ^^^^^^^
+  hint: `$"{message}"`, a template whose one value is the text
