@@ -100,6 +100,9 @@ typedef struct sg_wait {
     bool write;
     /* The end of a program (`fd` its number on macOS, its pidfd on Linux), see `PROCESS_ASYNC_RUNTIME`. */
     bool proc;
+    /* What the loop found ready for a wait of `SystemSocket.waitAsync` (`SOCKET_WAIT_RUNTIME`): 1 to
+       be read, 2 to be written. */
+    uint8_t got;
     bool told;
     /* The token it was put on the list of, kept when it leaves the list: whose lock the loop and
        an end of the wait by its own task take to end it (1874). */
@@ -178,6 +181,7 @@ static void sg_wait_init(sg_wait* w, void (*over)(sg_delay*)) {
     w->settled = 0;
     w->cut = NULL;
     w->proc = false;
+    w->got = 0;
     w->listed = false;
     w->after = NULL;
     w->told_by = NULL;

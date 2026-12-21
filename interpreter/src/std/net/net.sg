@@ -1,5 +1,6 @@
 // The network beyond a TCP connection: where a socket is (`SocketAddress`), a socket that sends and
-// receives datagrams (`UdpSocket`), and what one receive gave (`Received`). An address is read and
+// receives datagrams (`UdpSocket`), what one receive gave (`Received`), and the wait for a socket a
+// function of C keeps (`SystemSocket`, `SocketReady`). An address is read and
 // written here, in SG, so it is the same in every program; only the calls of the system under these
 // types (`System.udpBind`, `System.udpSend`, `System.udpReceive`, `System.lookup` and the others) are
 // the compiler's own, and only this module can call them.
@@ -614,6 +615,41 @@ public struct UdpSocket : IDisposable {
 
     void dispose(ref this) {
         System.closeSocket(this.fd)
+    }
+}
+
+// The ways a socket is waited for and found ready: to be read, to be written, or either. Given to
+// `SystemSocket.waitAsync`, `Either` waits for the first of the two; given back, it says both are.
+public enum SocketReady : ICopyable, IEquatable, IFormattable {
+    Read
+    Write
+    Either
+}
+
+// A socket of the system that a function of C made and keeps: libpq's connection, a transfer of
+// libcurl's multi, a query of c-ares. The library reads and writes it itself, and says which way it
+// waits; `waitAsync` waits so without holding the thread (choice 3939).
+public struct SystemSocket {
+    // Waits until the socket `handle` is ready the way `wanted` asks, and gives the way it is ready,
+    // `Either` when both are. To be read is bytes to read, the other side's close or a failure, which
+    // the next call of the library meets; to be written is room to write, or a failure. A socket ready
+    // now gives at once, whatever came before: the library may have left bytes it did not read. The
+    // handle is a `long`, as `handle()` gives one: a descriptor on Linux and macOS, a `SOCKET` on
+    // Windows. Nothing is kept of it after the call, and a socket a type of `std` owns is not touched.
+    // A number that is not open, or on Windows not a socket, is the error of the system; a cancel ends
+    // the wait at once.
+    public async Result<SocketReady, IoError> waitAsync(long handle, SocketReady wanted, read CancellationToken token = CancellationToken.None) {
+        int asked = 3
+        match wanted {
+            Read => asked = 1
+            Write => asked = 2
+            Either => asked = 3
+        }
+        var ready = try await System.socketWaitAsync(handle, asked, token)
+        if ready == 3 {
+            return Ok(SocketReady.Either)
+        }
+        return Ok(ready == 2 ? SocketReady.Write : SocketReady.Read)
     }
 }
 

@@ -379,6 +379,12 @@ const POLLIN: i16 = 0x1;
 const POLLOUT: i16 = 0x4;
 #[cfg(target_os = "linux")]
 const POLLRDHUP: i16 = 0x2000;
+#[cfg(unix)]
+const POLLERR: i16 = 0x8;
+#[cfg(unix)]
+const POLLHUP: i16 = 0x10;
+#[cfg(unix)]
+const POLLNVAL: i16 = 0x20;
 
 /// Whether a connection that a wait found ready was closed by the other side or broken off. On
 /// Linux a wait for `Want::Close` (`told`) said so; otherwise a byte is looked at without being
@@ -403,13 +409,14 @@ extern "C" {
     fn poll(fds: *mut PollFd, nfds: Nfds, timeout: std::ffi::c_int) -> std::ffi::c_int;
 }
 
-/// What a wait looks for on a socket: bytes to read, room to write, or the other side's close
-/// (choice 3433), which Linux tells of apart from the bytes (`POLLRDHUP`) and the other systems
-/// as bytes to read, told apart by `closed`.
+/// What a wait looks for on a socket: bytes to read, room to write, either (a socket a function
+/// of C keeps, choice 3939), or the other side's close (choice 3433), which Linux tells of apart
+/// from the bytes (`POLLRDHUP`) and the other systems as bytes to read, told apart by `closed`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Want {
     Read,
     Write,
+    Either,
     Close,
 }
 
@@ -426,6 +433,7 @@ pub fn wait(sockets: &[(RawFd, Want)], limit: Option<Duration>) -> Vec<bool> {
     let events = |want: Want| match want {
         Want::Read => POLLIN,
         Want::Write => POLLOUT,
+        Want::Either => POLLIN | POLLOUT,
         #[cfg(target_os = "linux")]
         Want::Close => POLLRDHUP,
         #[cfg(not(target_os = "linux"))]
@@ -443,6 +451,42 @@ pub fn wait(sockets: &[(RawFd, Want)], limit: Option<Duration>) -> Vec<bool> {
         return vec![false; fds.len()];
     }
     fds.iter().map(|fd| fd.revents != 0).collect()
+}
+
+/// `System.socketWaitAsync` (choice 3939): how socket `fd`, which a function of C keeps, is ready
+/// now for what `wanted` asks (1 to be read, 2 written, 3 either): the same bits, 0 for not yet. To
+/// be read is bytes, the other side's close or a failure; to be written is room, or a failure. A
+/// number that is not open is the system's error.
+#[cfg(unix)]
+pub fn ready_now(fd: RawFd, wanted: u8) -> io::Result<u8> {
+    let events = if wanted & 1 != 0 { POLLIN } else { 0 } | if wanted & 2 != 0 { POLLOUT } else { 0 };
+    let mut fds = [PollFd { fd, events, revents: 0 }];
+    loop {
+        // SAFETY: `fds` holds one initialised entry, and `poll` writes only `revents`.
+        let count = unsafe { poll(fds.as_mut_ptr(), 1, 0) };
+        if count >= 0 {
+            break;
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+    let got = fds[0].revents;
+    if got & POLLNVAL != 0 {
+        return Err(io::Error::from_raw_os_error(9));
+    }
+    #[cfg(target_os = "linux")]
+    let read = POLLIN | POLLRDHUP | POLLHUP | POLLERR;
+    #[cfg(not(target_os = "linux"))]
+    let read = POLLIN | POLLHUP | POLLERR;
+    let bits = if got & read != 0 { 1 } else { 0 } | if got & (POLLOUT | POLLHUP | POLLERR) != 0 { 2 } else { 0 };
+    Ok(bits & wanted)
+}
+
+#[cfg(windows)]
+pub fn ready_now(fd: RawFd, wanted: u8) -> io::Result<u8> {
+    crate::sys::net::ready_now(fd, wanted)
 }
 
 /// The descriptor a wait looks at.

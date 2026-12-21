@@ -34,6 +34,10 @@ const SIO_UDP_CONNRESET: u32 = 0x9800_000C;
 const SIO_UDP_NETRESET: u32 = 0x9800_000F;
 const POLLRDNORM: i16 = 0x0100;
 const POLLWRNORM: i16 = 0x0010;
+const POLLERR: i16 = 0x0001;
+const POLLHUP: i16 = 0x0002;
+const POLLNVAL: i16 = 0x0004;
+const WSAENOTSOCK: i32 = 10038;
 const WSAECONNRESET: i32 = 10054;
 const WSAECONNREFUSED: i32 = 10061;
 
@@ -394,7 +398,11 @@ pub(crate) fn keep_alive(stream: &std::net::TcpStream, ms: u32) -> io::Result<()
 /// As `crate::net::wait`.
 pub(crate) fn wait(sockets: &[(i32, crate::net::Want)], limit: Option<Duration>) -> Vec<bool> {
     // A close is told as bytes to read, told apart by `crate::net::closed`.
-    let events = |want: crate::net::Want| if want == crate::net::Want::Write { POLLWRNORM } else { POLLRDNORM };
+    let events = |want: crate::net::Want| match want {
+        crate::net::Want::Write => POLLWRNORM,
+        crate::net::Want::Either => POLLRDNORM | POLLWRNORM,
+        _ => POLLRDNORM,
+    };
     let mut fds: Vec<PollFd> = sockets.iter().map(|&(fd, want)| PollFd { fd: socket_of(fd), events: events(want), revents: 0 }).collect();
     let timeout = match limit {
         Some(limit) => limit.as_nanos().div_ceil(1_000_000).min(i32::MAX as u128) as c_int,
@@ -406,6 +414,23 @@ pub(crate) fn wait(sockets: &[(i32, crate::net::Want)], limit: Option<Duration>)
         return vec![false; fds.len()];
     }
     fds.iter().map(|fd| fd.revents != 0).collect()
+}
+
+/// As `crate::net::ready_now`. A number that is not a socket is `WSAENOTSOCK`, as `WSAPoll` gives it.
+pub(crate) fn ready_now(fd: i32, wanted: u8) -> io::Result<u8> {
+    let events = if wanted & 1 != 0 { POLLRDNORM } else { 0 } | if wanted & 2 != 0 { POLLWRNORM } else { 0 };
+    let mut fds = [PollFd { fd: socket_of(fd), events, revents: 0 }];
+    // SAFETY: `fds` holds one initialised entry, and `WSAPoll` writes only `revents`.
+    let count = unsafe { WSAPoll(fds.as_mut_ptr(), 1, 0) };
+    if count < 0 {
+        return Err(wsa_error());
+    }
+    let got = fds[0].revents;
+    if got & POLLNVAL != 0 {
+        return Err(io::Error::from_raw_os_error(WSAENOTSOCK));
+    }
+    let bits = if got & (POLLRDNORM | POLLHUP | POLLERR) != 0 { 1 } else { 0 } | if got & (POLLWRNORM | POLLHUP | POLLERR) != 0 { 2 } else { 0 };
+    Ok(bits & wanted)
 }
 
 /// The addresses of `host`, with `port`, in the order the system gives them; `None` when it has

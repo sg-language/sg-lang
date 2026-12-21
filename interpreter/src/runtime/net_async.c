@@ -39,6 +39,9 @@ typedef struct sg_afd_poll {
     int fd;
     uint32_t gen;
     uint8_t bits;
+    /* A question of `SystemSocket.waitAsync` (`SOCKET_WAIT_RUNTIME`), whose `fd` is -1: the wait
+       it ends, NULL once a cancel ended it. */
+    sg_wait* waiter;
 } sg_afd_poll;
 static sg_mtx sg_loop_lock = SG_MTX_INIT;
 static int sg_loop_open_now = 0;
@@ -306,7 +309,40 @@ static int sg_slot_arm(int fd, sg_slot* s, int bit);
    tasks that wait for it are woken; it is asked again of what tasks still wait for. An answer of
    a socket closed since, or of a question called back, is only let go of. When the question cannot
    be asked again, the tasks that wait are woken, and meet the error as they try their calls. */
+/* The answer to a question of `SystemSocket.waitAsync`: under the clock's lock, which a cancel of
+   the wait holds, the wait still there gets what is ready and its task goes on; the block is let go
+   of either way, as a cancel leaves it to the answer. */
+static void sg_ready_answer(sg_afd_poll* p) {
+    LONG status = p->io.u.status;
+    ULONG events = p->info.count > 0 ? p->info.handles[0].events : 0;
+    int bits = 0;
+    if (status < 0 && status != SG_STATUS_CANCELLED) bits = 3;
+    if (events & (SG_AFD_RECEIVE | SG_AFD_ACCEPT | SG_AFD_DISCONNECT | SG_AFD_ABORT | SG_AFD_CONNECT_FAIL | SG_AFD_LOCAL_CLOSE)) bits |= 1;
+    if (events & (SG_AFD_SEND | SG_AFD_ABORT | SG_AFD_CONNECT_FAIL | SG_AFD_LOCAL_CLOSE)) bits |= 2;
+    sg_mtx_lock(&sg_clock_lock);
+    sg_wait* w = p->waiter;
+    p->waiter = NULL;
+    sg_task* job = NULL;
+    if (w) {
+        w->got = (uint8_t)(bits & p->bits);
+        sg_wait_unlink(w);
+        __atomic_store_n(&w->d.state, SG_OVER, __ATOMIC_RELEASE);
+        job = w->d.job;
+        __atomic_store_n(&w->settled, 2, __ATOMIC_RELEASE);
+    }
+    sg_mtx_unlock(&sg_clock_lock);
+    if (job) {
+        SG_WAKE_PAUSE();
+        sg_wake(job);
+        sg_wait_end(w);
+    }
+    (free)(p);
+}
 static void sg_afd_done(sg_afd_poll* p) {
+    if (p->fd < 0) {
+        sg_ready_answer(p);
+        return;
+    }
     int fd = p->fd;
     sg_slot* s = sg_slot_at(fd);
     sg_wait* woken = NULL;
@@ -480,7 +516,8 @@ static int sg_slot_arm(int fd, sg_slot* s, int bit) {
    sleeps until a socket is ready or the loop is woken (with `wait`; without it, every 61 tasks of
    a busy thread or for the watch, it only looks), and wakes the tasks. An event names a socket (an
    odd tag: its number and `gen`), the end of a program (the wait itself, see
-   `PROCESS_ASYNC_RUNTIME`), or the wake (0). One thread at a time is in a round of a loop, so the
+   `PROCESS_ASYNC_RUNTIME`), a socket a function of C keeps (the wait itself, see
+   `SOCKET_WAIT_RUNTIME`), or the wake (0). One thread at a time is in a round of a loop, so the
    waits for a program that a cancel ended are let go of after the events of the first loop that
    could name them. */
 static void sg_loop_round(int i, bool wait) {
@@ -512,7 +549,26 @@ static void sg_loop_round(int i, bool wait) {
         if (tag & 1) {
             sg_slot_event(tag, bits);
         } else if (tag) {
-            sg_proc_ready((sg_wait*)(uintptr_t)tag);
+            sg_wait* w = (sg_wait*)(uintptr_t)tag;
+            (void)__atomic_load_n(&w->posted, __ATOMIC_ACQUIRE);
+            if (!w->proc) {
+#if !defined(__linux__)
+                /* A wait for either way has a filter for each: the other comes off the loop, and
+                   one of it in this round is taken here, as the wait may be gone once its task
+                   goes on. The copy of the number it names is closed only by that task. */
+                for (int j = k + 1; j < n; j++) {
+                    if ((uint64_t)(uintptr_t)events[j].udata != tag) continue;
+                    bits |= events[j].filter == EVFILT_READ ? 1 : events[j].filter == EVFILT_WRITE ? 2 : 0;
+                    events[j].udata = NULL;
+                    events[j].filter = EVFILT_USER;
+                }
+                struct kevent off;
+                EV_SET(&off, w->on.fd, events[k].filter == EVFILT_READ ? EVFILT_WRITE : EVFILT_READ, EV_DELETE, 0, 0, NULL);
+                (void)kevent(sg_loops[i].fd, &off, 1, NULL, 0, NULL);
+#endif
+                w->got = (uint8_t)(bits & 3);
+            }
+            sg_proc_ready(w);
         } else {
 #if defined(__linux__)
             uint64_t count;

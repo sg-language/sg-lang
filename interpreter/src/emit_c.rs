@@ -43,7 +43,8 @@
 //! `PROCESS_PIPES_RUNTIME` and the async wait in `PROCESS_ASYNC_RUNTIME`), and so are the datagrams
 //! of `UdpSocket` and the addresses of `SocketAddress`, whose sockets are C (see `UDP_RUNTIME`, the
 //! async calls on the loop of the network in `NET_ASYNC_RUNTIME`, and a lookup on a thread in
-//! `UDP_ASYNC_RUNTIME`). An async method is
+//! `UDP_ASYNC_RUNTIME`), and the wait for a socket a function of C keeps (`SOCKET_WAIT_RUNTIME`). An
+//! async method is
 //! an async function with `this` in front of its parameters. A function of the module takes the
 //! place of its call as one more parameter, so a panic inside it is shown at the program's line
 //! (see `Emitter::tracked`), and so does the helper that writes a value as text when the
@@ -237,7 +238,7 @@ const C_LIBRARY: &[&str] = &[
 const RUNTIME_PARTS: &[&str] = &[
     FREESTANDING_PRELUDE, FREESTANDING_RUNTIME, FREESTANDING_DIVISION, RUNTIME, RAW_RUNTIME, CLOCK_RUNTIME, FFI_RUNTIME, TABLE,
     STATIC_RUNTIME, TEST_SUPPORT, SHARED_RUNTIME, TASK_RUNTIME, WHEN_TOLD_RUNTIME, CHAN_RUNTIME, SELECT_RUNTIME, NET_RUNTIME, UDP_RUNTIME, SIGNALS_RUNTIME,
-    UDP_ASYNC_RUNTIME, NET_ASYNC_RUNTIME, PROCESS_PIPES_RUNTIME, PROCESS_ASYNC_RUNTIME, PROCESS_RUNTIME, FILES_RUNTIME, ROOT_RUNTIME, IO_RUNTIME,
+    UDP_ASYNC_RUNTIME, SOCKET_WAIT_RUNTIME, NET_ASYNC_RUNTIME, PROCESS_PIPES_RUNTIME, PROCESS_ASYNC_RUNTIME, PROCESS_RUNTIME, FILES_RUNTIME, ROOT_RUNTIME, IO_RUNTIME,
     ASYNC_IO_RUNTIME, TRUST_RUNTIME, TEST_RUNNER, LEAKS,
 ];
 
@@ -573,6 +574,7 @@ const TRUST_RUNTIME: &str = concat!("\n", include_str!("runtime/trust.c"));
 /// `System.lookupAsync`: the name is looked up on a thread of input and output, as for
 /// `connectAsync`, and a cancel leaves it to the thread. After `NET_ASYNC_RUNTIME`.
 const UDP_ASYNC_RUNTIME: &str = concat!("\n", include_str!("runtime/udp_async.c"));
+const SOCKET_WAIT_RUNTIME: &str = concat!("\n", include_str!("runtime/socket_wait.c"));
 
 /// The network for async tasks: each thread of the pool has a loop, epoll (Linux), kqueue (macOS)
 /// or AFD on an I/O completion port (Windows), waits on it when it has nothing to do, and wakes the
@@ -1296,6 +1298,9 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     }
     if emitter.made.contains("udp async") {
         out.push_str(UDP_ASYNC_RUNTIME);
+    }
+    if emitter.made.contains("socket wait") {
+        out.push_str(SOCKET_WAIT_RUNTIME);
     }
     if emitter.made.contains("trust") {
         out.push_str(TRUST_RUNTIME);
@@ -13570,6 +13575,7 @@ impl<'a> Emitter<'a> {
             SystemCall::WaitAsync
             | SystemCall::UdpSendAsync
             | SystemCall::UdpReceiveAsync
+            | SystemCall::SocketWaitAsync
             | SystemCall::LookupAsync
             | SystemCall::TrustAsync
             | SystemCall::SignalNextAsync
@@ -14472,6 +14478,23 @@ impl<'a> Emitter<'a> {
                     self.pre.push(format!("if (!{op}.code) sg_udp_got({op}.done, &{op}.at, {bits}.ptr, {bits}.len);"));
                 }
                 result(self, format!("({op}.code ? ({gives}){{ .tag = 1, .u.v1 = {{ {op}.code == SG_CUT ? sg_io_cancelled() : sg_io_error({op}.code) }} }} : ({gives}){{ .tag = 0 }})"))
+            }
+            // `await System.socketWaitAsync(handle, wanted, token)` (choice 3939): a socket a function
+            // of C keeps, ready now or waited for on the first loop through a copy of its number.
+            ExprKind::Method { args, callee: Callee::System(SystemCall::SocketWaitAsync), .. } => {
+                self.made.extend(["net", "net async", "socket wait", "async io", "tasks"].map(str::to_string));
+                self.io_error(inner.span)?;
+                let gives = self.ctype(&expr.ty, expr.span)?;
+                let (wait, loc) = (self.temp(), self.loc(inner.span));
+                let handle = self.value_as(&args[0], &Ty::Int(IntTy::Long))?;
+                let wanted = self.value_as(&args[1], &Ty::Int(IntTy::Int))?;
+                let token = format!("(*{})", self.value(&args[2])?);
+                self.pre.push(format!("sg_io_ready {wait}; sg_ready_wait_start(&{wait}, {handle}, {wanted}, {token}, {loc});"));
+                self.resume_point(expr.span);
+                self.pre.push(format!("if (!sg_ready_wait_ready(&{wait})) return false;"));
+                result(self, format!(
+                    "({wait}.state == SG_CANCELLED ? ({gives}){{ .tag = 1, .u.v1 = {{ sg_io_cancelled() }} }} : {wait}.code ? ({gives}){{ .tag = 1, .u.v1 = {{ sg_io_error({wait}.code) }} }} : ({gives}){{ .tag = 0, .u.v0 = {{ sg_ready_got(&{wait}) }} }})"
+                ))
             }
             // `await System.lookupAsync(host, ref bits, token)`: the name is looked up on a thread
             // of input and output while the task waits.

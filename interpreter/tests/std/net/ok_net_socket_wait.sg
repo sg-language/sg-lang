@@ -1,0 +1,151 @@
+// `SystemSocket.waitAsync` (choice 3939), on a socket a type of `std` owns and on one a function of
+// C made and keeps. The first is not touched: two waits see a datagram that its own receive takes,
+// and its next receive takes the next. The second, a connection C makes to a listener of `std`, is filled until it
+// takes no more: a wait to write is cancelled, a wait for either way ends when a byte comes to read,
+// and once the other side has read everything there is room again, and both ways are ready.
+extern {
+    int socket(int family, int kind, int protocol)
+    long WSASocketW(int family, int kind, int protocol, raw void info, uint group, uint flags)
+    int connect(long socket, raw byte address, int length)
+    nint send(long socket, raw byte bytes, nint length, int flags)
+    int fcntl(int fd, int command, ...)
+    int ioctlsocket(long socket, int command, ref uint value)
+    int close(int fd)
+    int closesocket(long socket)
+}
+
+async Result<void, IoError> main() {
+    try await ownSocket()
+    try await socketOfC()
+    var cancelled = CancellationSource()
+    cancelled.cancel()
+    match await SystemSocket.waitAsync(0, SocketReady.Read, cancelled.token()) {
+        Ok(ready) => print($"a cancelled token: {ready}")
+        Error(e) => print($"a cancelled token: {e}")
+    }
+    match await SystemSocket.waitAsync(987654, SocketReady.Read) {
+        Ok(ready) => print($"a number that is not open: {ready}")
+        Error(_) => print("a number that is not open: the error of the system")
+    }
+    return Ok()
+}
+
+// The socket's own receives, two, in a task that owns it.
+async Result<string, IoError> receiveTwo(UdpSocket socket) {
+    var buffer = byte[16]
+    var count = try await socket.receiveAsync(ref buffer)
+    var first = (string.fromUtf8(buffer[0..count]) ?? "?").clone()
+    count = try await socket.receiveAsync(ref buffer)
+    return Ok($"{first}, then {string.fromUtf8(buffer[0..count]) ?? "?"}".toString())
+}
+
+// A wait started as a task of its own, which takes nothing borrowed.
+async Result<SocketReady, IoError> waitFor(long handle, SocketReady wanted) {
+    return await SystemSocket.waitAsync(handle, wanted)
+}
+
+async Result<void, IoError> ownSocket() {
+    var socket = try UdpSocket.bind("127.0.0.1:0")
+    var handle = socket.handle()
+    print($"room to write: {try await SystemSocket.waitAsync(handle, SocketReady.Write)}")
+    print($"either, nothing to read: {try await SystemSocket.waitAsync(handle, SocketReady.Either)}")
+    var stop = CancellationSource()
+    stop.cancelAfter(50)
+    match await SystemSocket.waitAsync(handle, SocketReady.Read, stop.token()) {
+        Ok(ready) => print($"nothing to read: {ready}")
+        Error(e) => print($"nothing to read: {e}")
+    }
+    var sender = try UdpSocket.bind("127.0.0.1:0")
+    var to = try SocketAddress.parse($"127.0.0.1:{socket.port()}".toString())
+    var own = receiveTwo(socket)
+    var first = waitFor(handle, SocketReady.Read)
+    var second = waitFor(handle, SocketReady.Read)
+    try await sender.sendToAsync("hi".asBytes(), to)
+    print($"first wait: {try await first}")
+    print($"second wait: {try await second}")
+    try await sender.sendToAsync("again".asBytes(), to)
+    print($"its own receives: {try await own}")
+    return Ok()
+}
+
+// A connection C makes to `port` of this machine, which then does not block.
+long connectFromC(int port) {
+    var address = byte[16]
+    if OperatingSystem.isMacOS() {
+        address[0] = 16
+        address[1] = 2
+    } else {
+        address[0] = 2
+    }
+    address[2] = (byte)(port >> 8)
+    address[3] = (byte)(port & 0xff)
+    address[4] = 127
+    address[7] = 1
+    long handle = -1
+    if OperatingSystem.isWindows() {
+        // WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT, as `std` makes its sockets.
+        handle = unsafe WSASocketW(2, 1, 6, null, 0, 0x81)
+    } else {
+        handle = unsafe socket(2, 1, 0)
+    }
+    assert(handle >= 0)
+    assert(unsafe connect(handle, address.pointer(), 16) == 0)
+    if OperatingSystem.isWindows() {
+        uint on = 1
+        // FIONBIO, 0x8004667E.
+        assert(unsafe ioctlsocket(handle, -2147195266, ref on) == 0)
+    } else {
+        var flags = unsafe fcntl((int)handle, 3)
+        int nonblocking = OperatingSystem.isMacOS() ? 0x4 : 0x800
+        assert(unsafe fcntl((int)handle, 4, flags | nonblocking) == 0)
+    }
+    return handle
+}
+
+void closeFromC(long handle) {
+    if OperatingSystem.isWindows() {
+        _ = unsafe closesocket(handle)
+    } else {
+        _ = unsafe close((int)handle)
+    }
+}
+
+async Result<void, IoError> socketOfC() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var handle = connectFromC(listener.port())
+    var peer = try await listener.acceptAsync()
+    var block = byte[65536]
+    long sent = 0
+    // Full once a send takes nothing three times, a pause between: the system of the other side
+    // may take more meanwhile.
+    var refused = 0
+    while refused < 3 {
+        var count = (int)unsafe send(handle, block.pointer(), 65536, 0)
+        if count > 0 {
+            sent += count
+            refused = 0
+        } else {
+            refused += 1
+            await Task.delay(20)
+        }
+    }
+    print($"full: {sent > 0}")
+    var stop = CancellationSource()
+    stop.cancelAfter(100)
+    match await SystemSocket.waitAsync(handle, SocketReady.Write, stop.token()) {
+        Ok(ready) => print($"no room to write: {ready}")
+        Error(e) => print($"no room to write: {e}")
+    }
+    var either = waitFor(handle, SocketReady.Either)
+    try await peer.writeBytesAsync("x".asBytes())
+    print($"either, a byte to read: {try await either}")
+    var room = byte[65536]
+    long taken = 0
+    while taken < sent {
+        taken += try await peer.readBytesAsync(ref room)
+    }
+    print($"room to write again: {try await SystemSocket.waitAsync(handle, SocketReady.Write)}")
+    print($"either, both: {try await SystemSocket.waitAsync(handle, SocketReady.Either)}")
+    closeFromC(handle)
+    return Ok()
+}

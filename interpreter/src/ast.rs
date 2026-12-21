@@ -1719,6 +1719,11 @@ pub enum SystemCall {
     /// `System.lookupAsync(host, ref bits, token)`: the same on a thread of its own, which a
     /// cancel leaves.
     LookupAsync,
+    /// `System.socketWaitAsync(handle, wanted, token)` (choice 3939): waits until a socket a
+    /// function of C keeps can be read (`wanted` 1), written (2) or either (3), as it is now; gives
+    /// the ways it is ready, 1, 2 or 3. Compiled, a copy of the number goes on the first loop once
+    /// and comes off as the wait ends (see `SOCKET_WAIT_RUNTIME`).
+    SocketWaitAsync,
     /// `System.trustAsync(chain, lengths, ref message, token)`: the system's check of a server's
     /// chain of certificates (`chain`, the DER of each one after the other, `lengths` long each),
     /// on macOS and Windows, on a thread of its own, which a cancel leaves (choices 3388 and
