@@ -25,18 +25,27 @@ an inner transaction rolled back, and the outer committed
   > insert into t values (4)
   > release savepoint sg_savepoint_2
   > commit
-one an error ended is rolled back before the next command
+one an error ended is rolled back as it ends
   > begin
   > insert into t values (1)
   > update contested
-  could not serialize access
   > rollback
+  could not serialize access
   > insert into t values (5)
+one whose rollback failed is rolled back before the next command
+  > begin
+  > insert into t values (1)
+  > update unreachable
+  > rollback
+  the connection was lost: the connection broke
+  > rollback
+  > insert into t values (15)
 and before the BEGIN of the next transaction, begun at once
   > begin
   > insert into t values (1)
-  > update contested
-  could not serialize access
+  > update unreachable
+  > rollback
+  the connection was lost: the connection broke
   > rollback
   > begin
   > insert into t values (11)
@@ -47,32 +56,32 @@ an inner one an error ended is rolled back, and the outer goes on
   > savepoint sg_savepoint_2
   > insert into inner values (2)
   > update contested
-  could not serialize access
   > rollback to savepoint sg_savepoint_2
   > release savepoint sg_savepoint_2
+  could not serialize access
   > insert into t values (7)
   > savepoint sg_savepoint_2
   > insert into inner values (2)
   > update contested
-  could not serialize access
   > rollback to savepoint sg_savepoint_2
   > release savepoint sg_savepoint_2
+  could not serialize access
   > savepoint sg_savepoint_2
   > insert into inner values (12)
   > release savepoint sg_savepoint_2
   > commit
-one whose commit fails is rolled back before the next command
+one whose commit fails is rolled back at once
   > begin
   > insert into t values (8)
   > commit
-  could not serialize access
   > rollback
+  could not serialize access
   > insert into t values (9)
   > begin
   > insert into t values (13)
   > commit
-  could not serialize access
   > rollback
+  could not serialize access
   > begin
   > insert into t values (14)
   > commit
@@ -129,8 +138,9 @@ a conflict in a transaction that committed is no reason to run it again
   > update contested
   > commit
   an error after 1 try
-a token cancelled ends the pause, with the error of the last try
+a token cancelled ends the pause, with the error of the last try; the rollback goes all the same
   > begin
   > insert into t values (10)
   > commit
+  > rollback
   could not serialize access, after 1 try

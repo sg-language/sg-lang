@@ -1,0 +1,25 @@
+// A value that ends with `disposeAsync` and holds nothing else to end, numbers alone, as a transaction of `sql`
+// holds a level and a borrow: what ends after its `disposeAsync` is the block alone.
+struct Level : IDisposable {
+    int depth
+    bool open
+
+    async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"ended at {this.depth}, open {this.open}")
+    }
+}
+
+async void work(int depth) {
+    var level = Level { depth = depth, open = depth % 2 == 0 }
+    var inner = Level { depth = depth + 1, open = false }
+    print($"work at {depth}")
+}
+
+async void main() {
+    await work(1)
+    for depth in 3..5 {
+        var level = Level { depth = depth, open = true }
+    }
+    print("end of main")
+}

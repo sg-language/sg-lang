@@ -1282,7 +1282,8 @@ fn std_makers(short: &str) -> &'static str {
         "Url" => "`Url url = $\"https://example.com/users/{id}\"`, each value encoded for its place; or `Url.parse(text)` for a text made while the program runs",
         "HttpHeaders" => "`HttpHeaders.create()`, then `headers.add(name, value)`",
         "SqlText" => "`SqlText command = $\"select * from orders where customer = {name}\"`, each value a parameter; or `SqlText.trusted(text)` for a text made while the program runs",
-        "DbConnection" => "`await Sql.openAsync(drivers, address, token)`",
+        "DbConnection" => "`await Sql.openAsync(drivers, address, token)`, or `await db.connectAsync(token)` from a `DbSource`",
+        "DbSource" => "`await DbSource.openAsync(drivers, address, DbSourceOptions {}, token)`",
         "DbReader" => "`conn.reader(command)`, lent from the connection",
         "DbTransaction" => "`conn.begin(options)`, lent from the connection, or `tx.begin()`, an inner one lent from a transaction",
         "HttpClient" => "`new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })`, made once and shared",
@@ -22817,6 +22818,10 @@ impl<'a> Checker<'a> {
                 Ok(if op.is_comparison() { Ty::Bool } else { common })
             }
             (Ty::Str, Ty::Str) if op.is_comparison() => Ok(Ty::Bool),
+            // Two tokens are equal when they are of one source, or both `None`, as C#'s are
+            // (choice 3962); they have no order.
+            (Ty::Token, Ty::Token) if matches!(op, BinOp::Eq | BinOp::Ne) => Ok(Ty::Bool),
+            (Ty::Token, Ty::Token) if op.is_comparison() => Err(undefined().note("a token has no order: `==` and `!=` tell whether two tokens are of one source")),
             (Ty::Char, Ty::Char) if op.is_comparison() => {
                 self.coerce(left, left_ty.clone(), &Ty::Char)?;
                 self.coerce(right, right_ty.clone(), &Ty::Char)?;

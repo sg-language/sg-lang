@@ -585,6 +585,7 @@ A source cancels; its tokens are looked at by the work, where the work chooses.
 | `bool canBeCancelled(read this)` on a token | `false` for `CancellationToken.None`, `true` for a token of a source (C#'s `CanBeCanceled`): a library that sets a time limit of its own links a source only to a token that can cancel |
 | `Result<void, Cancelled> check(read this)` on a token | `Error(Cancelled { })` once it is cancelled |
 | `CancellationToken clone(read this)` | One more token |
+| `a == b`, `a != b` on two tokens | Equal when they are of one source, cancelled or not, or both `CancellationToken.None`, as C#'s are: a library that made something for a token keeps it while the same token comes again. A linked source's token is of another source; tokens have no order |
 | `CancellationToken.None` | A token never cancelled |
 
 In a function that returns an `IoError`, `try token.check()` turns `Cancelled` into `IoError.Cancelled(...)`.

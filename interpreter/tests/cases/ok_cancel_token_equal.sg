@@ -1,0 +1,21 @@
+// Two tokens are equal when they are of one source, or both `None`, as C#'s are (choice 3962): a
+// library keeps what it made for a token while the same one comes again. A linked source's token is
+// of another source; a token made by a call and compared at once is let go of after the line.
+bool alike(read CancellationToken a, read CancellationToken b) {
+    return a == b
+}
+
+void main() {
+    var first = CancellationSource()
+    var second = CancellationSource()
+    var a = first.token()
+    var b = first.token()
+    var c = second.token()
+    var linked = CancellationSource.linked(a)
+    print($"{a == b} {a != b} {a == c} {a != c}")
+    print($"{CancellationToken.None == CancellationToken.None} {a == CancellationToken.None} {CancellationToken.None != c}")
+    print($"{alike(a, b)} {alike(a, c)} {alike(a, first.token())} {first.token() == second.token()}")
+    print($"{linked.token() == a} {a.clone() == b}")
+    first.cancel()
+    print($"{a == b}, cancelled or not")
+}

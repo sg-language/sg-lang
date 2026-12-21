@@ -75,7 +75,8 @@ async Result<void, DbError> beginOnTheWire(DbConnection given) {
     _ = try await db.executeAsync($"create table t (n)", token)
     var started = Instant.now()
     assert(await beginCancelled(ref db) is Error(Cancelled))
-    assert(started.elapsed() < Duration.fromMilliseconds(900))
+    // Its rollback went as it ended, though its token was cancelled, and was awaited there.
+    assert(started.elapsed() >= Duration.fromMilliseconds(900))
     // The server began nothing: a transaction begins again, and what it rolls back is gone.
     var tx = db.begin()
     _ = try await tx.executeAsync($"insert into t values ({2})", token)
@@ -85,7 +86,7 @@ async Result<void, DbError> beginOnTheWire(DbConnection given) {
     return Ok()
 }
 
-test "a transaction whose begin is cancelled on the wire begins nothing there" {
+test "a transaction whose begin is cancelled on the wire begins nothing there, and its rollback is awaited as it ends" {
     try served(1000, beginOnTheWire).wait()
 }
 
@@ -178,4 +179,50 @@ async Result<void, DbError> serverGone() {
 
 test "a server that goes away leaves its connections lost" {
     try serverGone().wait()
+}
+
+// A command longer than `commandTimeout`, cancelled on the wire, and the connection going on.
+async Result<void, DbError> timedOut(DbConnection given) {
+    var db = given
+    var token = CancellationToken.None
+    _ = try await db.executeAsync($"create table t (n)", token)
+    db.commandTimeout = 100
+    var started = Instant.now()
+    assert(await db.executeAsync($"insert into t values ({1})", token) is Error(Cancelled))
+    assert(started.elapsed() < Duration.fromMilliseconds(900))
+    db.commandTimeout = 30000
+    assert(try await count(ref db) == 0)
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a command longer than commandTimeout is cancelled on the wire, and the connection goes on" {
+    try served(1000, timedOut).wait()
+}
+
+// A connection of a source whose server went away: the pool closes it, and gives it no more.
+async Result<void, DbError> poolOfAServerGone() {
+    var server = match WireServer.bind(new MemoryDriver(), "memory:", 0) {
+        Ok(bound) => bound
+        Error(e) => return Error(DbError.Io(e))
+    }
+    var drivers = List<IDriver*> { new WireDriver() }
+    var address = server.address()
+    var stop = CancellationSource()
+    var serving = server.serveAsync(stop.token())
+    var db = try await DbSource.openAsync(drivers, address, DbSourceOptions {}, CancellationToken.None)
+    var conn = try await db.connectAsync(CancellationToken.None)
+    _ = try await conn.executeAsync($"create table t (n)", CancellationToken.None)
+    stop.cancel()
+    try await serving
+    assert(await conn.executeAsync($"insert into t values (1)", CancellationToken.None) is Error(Lost(_)))
+    try await conn.closeAsync()
+    var stats = db.stats()
+    assert(stats.open == 0 && stats.closed == 1)
+    assert(await db.connectAsync(CancellationToken.None) is Error(CannotConnect(_)))
+    return Ok()
+}
+
+test "a pool closes a connection its server dropped, and gives it no more" {
+    try poolOfAServerGone().wait()
 }

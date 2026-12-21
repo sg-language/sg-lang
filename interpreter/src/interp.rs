@@ -10167,7 +10167,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             return Ok(Value::Bool(same == (op == BinOp::Eq)));
         }
         let (left, right) = (as_list(left), as_list(right));
-        let by_method = |value: &Value| matches!(value, Value::Struct(..) | Value::Enum(..) | Value::List(_) | Value::Set(_) | Value::Map(_));
+        let by_method = |value: &Value| matches!(value, Value::Struct(..) | Value::Enum(..) | Value::List(_) | Value::Set(_) | Value::Map(_) | Value::Token(_));
         // A `T?` that is `null` on a side (choice 2131): equal only to another `null`.
         let null_side = matches!(left, Value::Null) || matches!(right, Value::Null);
         if (!by_method(&left) && !null_side) || matches!(op, BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor) {
@@ -10353,6 +10353,14 @@ impl<'a, 'e> Interp<'a, 'e> {
             }
             (Value::Enum(_, a_index, a), Value::Enum(_, b_index, b)) if a_index == b_index => pairs(a, b),
             (Value::Enum(..), Value::Enum(..)) => return Ok(false),
+            // Two tokens are equal when they are of one source, or both `None` (choice 3962).
+            (Value::Token(a), Value::Token(b)) => {
+                return Ok(match (a, b) {
+                    (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                    (None, None) => true,
+                    _ => false,
+                });
+            }
             // A `T?` that holds a value on one side only: the value may be one that is no key.
             (Value::Null, Value::Null) => {}
             (Value::Null, _) | (_, Value::Null) => return Ok(false),

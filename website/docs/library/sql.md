@@ -1,15 +1,15 @@
 ---
 title: Databases
-description: SqlText, DbConnection, DbReader, DbTransaction, DbValue, DbOther, DbFailure, DbReadFailure and DbError, over the two contracts a driver writes, IDriver and IConnection; a command never holds a value in its text, rows are read as the types of the program, a transaction cannot be left open, every call waits without holding a thread, and code written against them runs on every driver, chosen by an address.
+description: SqlText, DbConnection, DbSource, DbReader, DbTransaction, DbValue, DbOther, DbFailure, DbReadFailure and DbError, over the two contracts a driver writes, IDriver and IConnection; a command never holds a value in its text, rows are read as the types of the program, a transaction cannot be left open, every command ends within a time, a pool of connections serves every task, every call waits without holding a thread, and code written against them runs on every driver, chosen by an address.
 sidebar_position: 25
 ---
 
 # Databases
 
 `std.sql` holds what a program uses to reach a database, and what a driver writes, in two layers as Go's
-`database/sql` over its `driver`: a program runs a `SqlText` on a `DbConnection`, reads rows with a `DbReader` and
-groups commands in a `DbTransaction`, and a driver writes `IDriver` and `IConnection`, which a program reaches only
-through them. It holds no driver.
+`database/sql` over its `driver`: a program runs a `SqlText` on a `DbConnection`, reads rows with a `DbReader`,
+groups commands in a `DbTransaction` and takes its connections from a pool, a `DbSource`, and a driver writes
+`IDriver` and `IConnection`, which a program reaches only through them. It holds no driver.
 Code written against it runs on SQLite, on a server, or on tables kept in memory by a test, and nothing in it
 changes. Every call that reaches the database is async and takes a token. The types are in `std.sql`, inside the
 module `std`, and a program names them with no `use` line.
@@ -61,6 +61,9 @@ through libpq is
 [`examples/postgres`](https://github.com/sg-language/sg-lang/tree/main/interpreter/examples/postgres), an example
 too, whose tests run against a server.
 
+A server, whose tasks each need a connection, opens a [`DbSource`](#dbsource) in place of one connection: a pool
+that gives each task one and takes it back.
+
 Code that is not async does not call an async method through an interface, so a tool or a script that uses a
 database writes an async `main`. A `test` block does not await: it gives its connection, owned, to an async
 function, or opens one there, and waits for that with `wait()`.
@@ -69,7 +72,80 @@ function, or opens one there, and waits for that with `wait()`.
 
 | Signature | What it does |
 |---|---|
-| `async Result<DbConnection, DbError> Sql.openAsync(read List<IDriver*> drivers, read string address, read CancellationToken token)` | Opens the address with the first driver whose `scheme()` stands before its first `:`; `NoDriver` when none does |
+| `async Result<DbConnection, DbError> Sql.openAsync(read List<IDriver*> drivers, read string address, read CancellationToken token)` | Opens the address with the first driver whose `scheme()` stands before its first `:`; `NoDriver` when none does. One connection, with no pool: a [`DbSource`](#dbsource) keeps a pool |
+
+## `DbSource`
+
+A source of connections to one database, with a pool, as ADO.NET's `DbDataSource` and Go's `sql.DB`: a server
+keeps one in the state its tasks share, and each task takes a connection for what must run on one, a transaction
+or a reader, or lets the source run a command on a connection taken for that command alone. Every task may use
+it at once, and one that waits for a connection holds no thread.
+
+| Signature | What it does |
+|---|---|
+| `async Result<DbSource, DbError> DbSource.openAsync(List<IDriver*> drivers, read string address, DbSourceOptions options, read CancellationToken token)` | A source of the address, with the first driver whose `scheme()` stands before its first `:`. Its first connection is opened at once, so a wrong address or password is an error here, not at the first command |
+| `async Result<DbConnection, DbError> connectAsync(read this, read CancellationToken token)` | A connection of the pool, which goes back to it when its owner ends |
+| `async Result<long, DbError> executeAsync(read this, read SqlText command, read CancellationToken token)` | Runs one command that gives no rows on a connection taken for it alone |
+| `queryAsync<T>(...)`, `queryFirstAsync<T>(...)`, `queryValueAsync<T>(...)` | Read rows as a connection's do, on a connection taken for the command alone |
+| `DbSourceStats stats(read this)` | What the pool holds now, and has done since the source was opened |
+
+`connectAsync` gives the idle connection given back last, so that the others stay idle and are closed; else a new
+one, opened while fewer than `max` are open; else the first that comes back, waited for `wait` at most, and then
+`PoolTimeout`. A token cancelled while it waits gives `Cancelled` at once. A connection taken again puts its
+session back, with `resetAsync` of its driver, before its first command, so that what one owner set, a role or a
+setting, does not reach the next.
+
+A connection goes back to the pool when its owner ends, when it is clean. It is closed instead when a transaction
+of it is still owed a rollback, one whose rollback failed or one a panic left, when its driver says that it can no
+longer be used, or when it is older than `life`. A connection idle longer than `idle` is closed when the pool is
+next used, `min` of them kept: nothing runs in the background, and nothing is opened before it is asked for. The
+source ends when its owner ends: its idle connections are closed then, and those taken when they come back.
+
+```sg nocheck
+use sqlite
+
+async Result<void, DbError> main(List<string> args) {
+    var token = CancellationToken.None
+    var drivers = List<IDriver*> { new SqliteDriver() }
+    var db = try await DbSource.openAsync(drivers, args[0], DbSourceOptions { max = 20 }, token)
+    long jobs = try await db.queryValueAsync<long>($"select count(*) from jobs", token)   // a connection for one command
+    try await raise(db, 1000, token)
+    print($"{jobs} jobs; {db.stats()}")
+    return Ok()
+}
+
+// A transaction runs on a connection of its own, which goes back to the pool when the function ends.
+async Result<void, DbError> raise(read DbSource db, long amount, read CancellationToken token) {
+    var connection = try await db.connectAsync(token)
+    var tx = connection.begin()
+    _ = try await tx.executeAsync($"update jobs set salary = salary + {amount}", token)
+    try await tx.commitAsync(token)
+    return Ok()
+}
+```
+
+```text
+3 jobs; open 1, idle 1, busy 0, waiting 0; given 2, waited 0, timed out 0, closed 0
+```
+
+`DbSourceOptions` says how the pool keeps its connections. Its times are in milliseconds, each at least 1, and
+`min` is at most `max`: a value out of these bounds is a panic at `openAsync`. No value means "for ever".
+
+| Field | Default | What it is |
+|---|---|---|
+| `int max` | `100` | Connections open at most, taken or idle |
+| `int min` | `0` | Idle connections kept however long they stay idle |
+| `int wait` | `15000` | How long `connectAsync` waits when every connection is taken, before `PoolTimeout` |
+| `int idle` | `300000` | A connection idle that long is closed |
+| `int life` | `3600000` | A connection that old is closed when it comes back or is next taken, so that a database behind a balancer, or at a new address, is reached again |
+| `int commandTimeout` | `30000` | The [`commandTimeout`](#dbconnection) of each connection, and the longest the opening of one takes |
+
+`DbSourceStats` is what `stats()` gives, for the logs and the metrics of a program; `print` writes it as above.
+
+| Field | What it holds |
+|---|---|
+| `nint open`, `idle`, `busy`, `waiting` | Connections open, idle and taken, and tasks waiting for one |
+| `long given`, `waited`, `timedOut`, `closed` | Since the source was opened: connections given, those that had to wait, those that waited `wait` in vain, and those closed for being idle, old, broken or owed a rollback |
 
 ## `SqlText`
 
@@ -132,9 +208,10 @@ select * from orders_2026
 
 ## `DbConnection`
 
-A connection to a database, opened by `Sql.openAsync`. It runs one command at a time: a reader and a transaction
-lend it, so the compiler refuses a command run on it while one of them is still used. It may be given to another
-task, and it ends when its owner ends.
+A connection to a database, opened by `Sql.openAsync` or taken from a [`DbSource`](#dbsource) by `connectAsync`. It
+runs one command at a time: a reader and a transaction lend it, so the compiler refuses a command run on it while
+one of them is still used. It may be given to another task, and it ends when its owner ends; one of a source goes
+back to it then.
 
 | Signature | What it does |
 |---|---|
@@ -145,7 +222,13 @@ task, and it ends when its owner ends.
 | `DbReader reader(ref this, SqlText command)` | A reader of the rows of the command, made without waiting: its first `nextAsync` sends the command. It lends the connection until it is last used |
 | `DbTransaction begin(ref this, DbTransactionOptions options = DbTransactionOptions {})` | A transaction ([below](#dbtransaction)), made without waiting: its `BEGIN` goes with its first command. It lends the connection until it is ended |
 | `async Result<R, E> transactionAsync<R, E>(ref this, DbTransactionOptions options, read Func<DbTransaction, async Result<R, E>> work, read CancellationToken token) where R : ISendable where E : ISendable` | Runs `work` in a transaction, and runs it again when the database ended it for a conflict ([below](#a-transaction-tried-again)) |
-| `async Result<void, DbError> closeAsync(this)` | Ends the connection, and says whether it ended cleanly; the database rolls back a transaction left open |
+| `async Result<void, DbError> closeAsync(this)` | Ends the connection, and says whether it ended cleanly; the database rolls back a transaction left open. One of a source goes back to it, as when its owner ends |
+| `int commandTimeout` | A field: the milliseconds within which each command ends (below); 30000 unless its source says otherwise, at least 1 |
+
+Every call that reaches the database, and each `nextAsync` of a reader, ends within `commandTimeout` milliseconds
+or gives `Cancelled`, as ADO.NET's `CommandTimeout`: the driver is given a token that the program's token cancels,
+and the time too, whichever comes first. A program that waits longer for one command sets the field before it, and
+a value below 1 is a panic at the next command: there is no value for "for ever".
 
 What an async function gives back goes out of its task, so the `T` of the three is `ISendable` too, as every type
 is that holds no raw pointer.
@@ -239,11 +322,14 @@ async Result<void, DbError> order(ref DbConnection db, long item, long n, read C
 }
 ```
 
-A transaction that an error ends, a `try` or a `return Error(...)`, is rolled back before the next command of its
-connection, an inner one back to its savepoint, since `dispose` does not await; one that ends with its
-connection is rolled back by the database. So is one whose commit fails while the database still holds it open,
-as SQLite does when another connection reads the file. The compiler refuses a transaction left open, and a
-command run on its connection, or on a transaction an inner one lends, while it is used:
+A transaction that an error ends, a `try` or a `return Error(...)`, is rolled back where it ends, an inner one back
+to its savepoint: its [`disposeAsync`](../learn/book/07-ownership.md#an-end-that-waits-disposeasync) awaits the rollback before the function goes on, with
+no token of the program's, within the connection's `commandTimeout`. So a transaction ends only in an async
+function, and from a name. One whose commit fails while the database still holds it open, as SQLite does when
+another connection reads the file, is rolled back at once. A rollback that fails is sent again before the next
+command of the connection, and the database rolls back one that ends with its connection; a connection of a
+source that still owes one is closed, not given back. The compiler refuses a transaction left open, and a command
+run on its connection, or on a transaction an inner one lends, while it is used:
 
 ```sg error
 async Result<void, DbError> pay(ref DbConnection db, long id, read CancellationToken token) {
@@ -537,6 +623,8 @@ What a value of a row could not be read as. `print` writes the message.
 | `async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token)` | Begins a transaction, a level of isolation the database has not given as a stronger one; `std` calls it with the first command of a transaction, never while one is open |
 | `async Result<void, DbError> commitAsync(ref this, read CancellationToken token)`, `rollbackAsync(...)` | End the transaction. Their bodies send `commit` and `rollback`; a rollback with no transaction open does nothing, so a driver whose database refuses it there writes its own |
 | `async Result<void, DbError> savepointAsync(ref this, read string name, read CancellationToken token)`, `rollbackToAsync(...)`, `releaseAsync(...)` | The savepoint of an inner transaction, named by `std`; their bodies send `savepoint`, `rollback to savepoint` and `release savepoint` |
+| `bool isValid(read this)` | Whether the connection can still be used: a source asks before it gives one again, and closes one that cannot. Its body gives `true`, so a driver that does not know does not write it |
+| `async Result<void, DbError> resetAsync(ref this, read CancellationToken token)` | Puts the session back as the connection opened it, before the first command of one a source gives again. Its body does nothing |
 | `async Result<void, DbError> closeAsync(this)` | Ends the connection, and says whether it ended cleanly |
 
 A driver is two types, one for each interface. This one keeps a list of notes: `executeAsync` adds the values of
@@ -642,7 +730,8 @@ What a driver keeps to:
 - It reads `pieces()` and `values()` of a command and writes a place of its own between each two pieces, `?1`
   for SQLite, `$1` for PostgreSQL, so that nothing written in the text is taken for a value; a place written in
   the text itself is refused. The command is only read: a driver that keeps a value copies it with `clone()`.
-- A cancelled token gives `DbError.Cancelled`; a driver whose database can stop a command asks it to.
+- A cancelled token gives `DbError.Cancelled`; a driver whose database can stop a command asks it to. The token
+  is cancelled by the program's and by `commandTimeout`, so a driver sets no time limit of its own.
 - The rows of a query left unread are let go of before the next command, and `value` lends a value until the
   next `nextAsync`, so a driver keeps the values of the row it stands at.
 - A failure of the database is a `DbFailure` with its code, and `Conflict` with `transient` where a second try
@@ -659,3 +748,6 @@ What a driver keeps to:
   declared `boolean`, a `Time` for a moment written in one declared `datetime` or `timestamp`, as mattn's driver
   of Go does, a `Date` for a day written in one declared `date`, and a `TimeOfDay` for a time written in one
   declared `time`. Any other value is given as it is.
+- A connection whose database is gone says so with `isValid`, so that a source does not give it again; one whose
+  database keeps a session puts it back with `resetAsync`: the PostgreSQL of the example sends `discard all`,
+  then sends again what it set as it opened, its zone and its formats.

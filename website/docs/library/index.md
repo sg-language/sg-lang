@@ -33,7 +33,7 @@ it can say, for example, that `name.trim()` alone does nothing.
 | `std.http` | The server: `HttpServer`, `IHttpApplication`, `HttpContext`, `IAnswerFilter`; the server's side of one connection: `HttpConnection`, `HttpRequest`; the client: `HttpClient` over a pool, `HttpRequestMessage`, `HttpAnswer`, `AddressPolicy`, `IHttpClientHandler`, `IHttpBodyStream`, `IConnector`, and the client's side of a connection: `HttpClientConnection`, `HttpAnswerHead`, `HttpClientError`; and what both sides share: `Url`, `HttpHeaders`, `HttpMethod` |
 | `std.encoding` | Hex, Base64 and percent: `Hex`, `Base64`, `Percent`; the model every format implements: `IEncoder`, `IDecoder`, `ILendingDecoder`; the checks of what was read: `IValidatable`, `Checks` |
 | `std.commandline` | The command line: `CommandLine`, `CommandLineArguments` |
-| `std.sql` | A database: `Sql`, `SqlText`, `DbConnection`, `DbReader`, `DbTransaction`, and `IDriver`, `IConnection` for a driver |
+| `std.sql` | A database: `Sql`, `SqlText`, `DbConnection`, `DbSource`, `DbReader`, `DbTransaction`, and `IDriver`, `IConnection` for a driver |
 
 The modules keep their names apart, and nothing more: a program writes none of them. It names a type, from
 every module of its own, and only the files that hold the types it names are compiled with it. `use std`, like
@@ -158,7 +158,7 @@ with neither is called on the type (`Duration.fromSeconds(1)`). A `Result<T, E>`
   a text in NFC, NFD, NFKC or NFKD.
 - [Socket options](./netoptions.md): `UdpOptions` and `Multicast`, broadcast, the time to
   live, the buffers, a shared port and multicast of a datagram socket.
-- [Databases](./sql.md): `SqlText`, `DbConnection`, `DbReader`, `DbTransaction`, `DbValue`, `DbFailure` and
-  `DbError`, over `IDriver` and `IConnection`, which a driver writes; a command never holds a value in its text, a
-  transaction cannot be left open, every call is async, and code written against them runs on every driver,
-  chosen by an address.
+- [Databases](./sql.md): `SqlText`, `DbConnection`, `DbSource`, `DbReader`, `DbTransaction`, `DbValue`,
+  `DbFailure` and `DbError`, over `IDriver` and `IConnection`, which a driver writes; a command never holds a value
+  in its text, a transaction cannot be left open, every command ends within a time, a pool serves every task,
+  every call is async, and code written against them runs on every driver, chosen by an address.

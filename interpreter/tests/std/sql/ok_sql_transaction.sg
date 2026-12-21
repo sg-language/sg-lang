@@ -1,7 +1,7 @@
 // The transactions of `sql` with a driver that writes each command it is given, so that what goes to the
 // database, and when, shows: the `BEGIN` with the first command, the savepoints of an inner
-// transaction, what an error left rolled back before the next command, and the tries of
-// `transactionAsync`. What a driver that holds a database does is tested with `examples/sql`.
+// transaction, what an error left rolled back as it ends, or before the next command when that
+// rollback failed, and the tries of `transactionAsync`. What a driver that holds a database does is tested with `examples/sql`.
 
 struct LogDriver : IDriver {
     public read string scheme(read this) {
@@ -21,6 +21,8 @@ struct Log : IConnection {
     // Whether the one row of a query was given, and its value.
     bool given
     DbValue seven
+    // Whether the next rollback fails, as one on a connection that broke for a moment.
+    bool refusing = false
 
     public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
         if token.isCancelled() {
@@ -28,6 +30,14 @@ struct Log : IConnection {
         }
         print($"  > {command}")
         var text = command.pieces()[0]
+        if text == "rollback" && this.refusing {
+            this.refusing = false
+            return Error(DbError.Lost(DbFailure { message = "the connection broke", code = "08006", transient = true }))
+        }
+        if text.startsWith("update unreachable") {
+            this.refusing = true
+            return Error(DbError.Lost(DbFailure { message = "the connection broke", code = "08006", transient = true }))
+        }
         if (text == "commit" && this.conflicts > 0) || text.startsWith("update contested") {
             if text == "commit" {
                 this.conflicts -= 1
@@ -102,6 +112,15 @@ async Result<void, DbError> failing(ref DbConnection db, read CancellationToken 
     return Ok()
 }
 
+// Ended by an error after which its rollback fails too.
+async Result<void, DbError> unreachable(ref DbConnection db, read CancellationToken token) {
+    var tx = db.begin()
+    _ = try await tx.executeAsync($"insert into t values (1)", token)
+    _ = try await tx.executeAsync($"update unreachable", token)
+    try await tx.commitAsync(token)
+    return Ok()
+}
+
 // An inner transaction ended by an error.
 async Result<void, DbError> innerFailing(ref DbTransaction tx, read CancellationToken token) {
     var inner = tx.begin()
@@ -166,15 +185,22 @@ async Result<void, AppError> main() {
     try await never.rollbackAsync(token)
     try await outer.commitAsync(token)
 
-    print("one an error ended is rolled back before the next command")
+    print("one an error ended is rolled back as it ends")
     match await failing(ref db, token) {
         Ok => print("  committed")
         Error(e) => print($"  {e}")
     }
     _ = try await db.executeAsync($"insert into t values (5)", token)
 
+    print("one whose rollback failed is rolled back before the next command")
+    match await unreachable(ref db, token) {
+        Ok => print("  committed")
+        Error(e) => print($"  {e}")
+    }
+    _ = try await db.executeAsync($"insert into t values (15)", token)
+
     print("and before the BEGIN of the next transaction, begun at once")
-    match await failing(ref db, token) {
+    match await unreachable(ref db, token) {
         Ok => print("  committed")
         Error(e) => print($"  {e}")
     }
@@ -199,7 +225,7 @@ async Result<void, AppError> main() {
     try await nextInner.commitAsync(token)
     try await going.commitAsync(token)
 
-    print("one whose commit fails is rolled back before the next command")
+    print("one whose commit fails is rolled back at once")
     var refused = try await open("log:1")
     var contested = refused.begin()
     _ = try await contested.executeAsync($"insert into t values (8)", token)
@@ -249,7 +275,7 @@ async Result<void, AppError> main() {
     }, token)
     print($"  {(settled is Error(_) ? "an error" : "a value")} after {tries} try")
 
-    print("a token cancelled ends the pause, with the error of the last try")
+    print("a token cancelled ends the pause, with the error of the last try; the rollback goes all the same")
     var cancelled = try await open("log:9")
     var source = CancellationSource()
     tries = 0

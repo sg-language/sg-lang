@@ -664,3 +664,38 @@ async Result<void, DbError> session() {
 test "a connection reads its text in UTF-8, its moments in ISO and its zone as UTC" {
     try session().wait()
 }
+
+// A connection of a source given back and taken again: its session put back, and the zone of the
+// driver with it, as a new connection has them.
+async Result<void, DbError> pooled() {
+    var token = CancellationToken.None
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    var db = try await DbSource.openAsync(drivers, server(), DbSourceOptions { max = 1 }, token)
+    var conn = try await db.connectAsync(token)
+    var name = try await conn.queryValueAsync<string>($"show application_name", token)
+    _ = try await conn.executeAsync($"set application_name to 'taken before'", token)
+    _ = try await conn.executeAsync($"set time zone 'Asia/Tokyo'", token)
+    _ = try await conn.executeAsync($"create temporary table scratch (n integer)", token)
+    long pid = try await conn.queryValueAsync<long>($"select pg_backend_pid()", token)
+    try await conn.closeAsync()
+    var again = try await db.connectAsync(token)
+    assert(try await again.queryValueAsync<long>($"select pg_backend_pid()", token) == pid)
+    assert(try await again.queryValueAsync<string>($"show application_name", token) == name)
+    var zone = try await again.queryValueAsync<string>($"show timezone", token)
+    assert(zone == "UTC" || zone == "Etc/UTC")
+    assert(try await again.queryValueAsync<string?>($"select to_regclass('scratch')::text", token) is null)
+    // A transaction an error ended is rolled back as it ends, and the connection stays in the pool.
+    var tx = again.begin()
+    _ = try await tx.executeAsync($"create temporary table kept (n integer)", token)
+    assert(await tx.executeAsync($"select 1 / 0", token) is Error(Statement(_)))
+    try await tx.rollbackAsync(token)
+    try await again.closeAsync()
+    var stats = db.stats()
+    assert(stats.open == 1 && stats.closed == 0)
+    assert(try await db.queryValueAsync<long>($"select pg_backend_pid()", token) == pid)
+    return Ok()
+}
+
+test "a connection of a source taken again has its session put back, and the zone of the driver with it" {
+    try pooled().wait()
+}

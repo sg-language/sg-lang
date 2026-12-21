@@ -8024,7 +8024,8 @@ impl<'a> Emitter<'a> {
                 let start = cname(&format!("{}.disposeAsync", decl.name));
                 let _ = writeln!(self.glue_protos, "static sg_task* sg_ends_S_{name}(void* p);\nstatic void sg_endr_S_{name}(void* p);");
                 let _ = writeln!(self.ending_starts, "static sg_task* sg_ends_S_{name}(void* p) {{ return &a_start_{start}({site}, (S_{name}*)p)->head; }}");
-                let _ = writeln!(self.glue, "static void sg_endr_S_{name}(void* p) {{\n    S_{name}* v = p;\n{drops}    free(p);\n}}");
+                // What ends after it: nothing when no field of the value holds anything to end.
+                let _ = writeln!(self.glue, "static void sg_endr_S_{name}(void* p) {{\n    S_{name}* v = p;\n    (void)v;\n{drops}    free(p);\n}}");
                 drops = format!("    if (v->sg_gone) return;\n    v->sg_gone = 1;\n    S_{name}* held = malloc(sizeof *held);\n    if (!held) abort();\n    *held = *v;\n    sg_end_put(held, sg_ends_S_{name}, sg_endr_S_{name});\n");
             } else {
                 drops.insert_str(0, &format!("    if (v->sg_gone) return;\n    v->sg_gone = 1;\n{call}"));
@@ -16851,6 +16852,25 @@ impl<'a> Emitter<'a> {
                 let same = self.same_at(&lent, &a, &b, expr.span)?;
                 let not = if *op == BinOp::Ne { "!" } else { "" };
                 Ok(sequence(&names, format!("({{ {ctype} {a} = {}; {ctype} {b} = {}; {not}({same}); }})", values[0], values[1])))
+            }
+            // Two tokens are equal when they are of one source, or both `None` (choice 3962): a
+            // token is its source, or NULL. A token a call has just made is dropped after the
+            // statement, as any value with no name is.
+            ExprKind::Binary(op @ (BinOp::Eq | BinOp::Ne), left, right) if matches!(left.ty.strip_borrow(), Ty::Token) => {
+                let mut sides = Vec::new();
+                for side in [left, right] {
+                    let mut value = match side.is_place() || side.ty.is_borrow() {
+                        true => self.value(side)?,
+                        false => self.look(side)?,
+                    };
+                    let mut ty = &side.ty;
+                    while let Ty::Read(inner) | Ty::Ref(inner) | Ty::Shared(inner, _) = ty {
+                        value = format!("(*{value})");
+                        ty = inner;
+                    }
+                    sides.push(value);
+                }
+                Ok(format!("({} {} {})", sides[0], op.symbol(), sides[1]))
             }
             ExprKind::Binary(op, left, right) if is_text(&left.ty) => {
                 let view = Ty::Read(Box::new(Ty::Str));

@@ -2,20 +2,24 @@
 
 The module `std.sql`, inside the language's own module (see [`std`](../README.md)). What a program uses to reach a
 database, and the two contracts a driver writes, in two layers as Go's `database/sql` over its `driver`: a program
-runs a `SqlText` on a `DbConnection`, reads rows with a `DbReader` and groups commands in a `DbTransaction`, and a
-driver writes `IDriver` and `IConnection`. Every call that reaches the database is async and takes a token. A row
+runs a `SqlText` on a `DbConnection`, reads rows with a `DbReader`, groups commands in a `DbTransaction` and takes
+its connections from a pool, a `DbSource`, and a driver writes `IDriver` and `IConnection`. Every call that reaches
+the database is async, takes a token and ends within the connection's `commandTimeout`. A row
 is read as the types of the program, a column by `get<T>` and a whole row into a struct, through the model of the
-fields. A transaction cannot be left open, an inner one is a savepoint, one an error ended is rolled back before
-the next command, and `transactionAsync` runs one again that a conflict ended. Code written against it runs on
-every driver, and a test gives it a driver that keeps its tables in memory.
+fields. A transaction cannot be left open, an inner one is a savepoint, one an error ended is rolled back where it
+ends, by its `disposeAsync`, and `transactionAsync` runs one again that a conflict ended. A source gives each task
+a connection of its pool and takes it back when its owner ends, clean, or closes it. Code written against it runs
+on every driver, and a test gives it a driver that keeps its tables in memory.
 
-Types: `Sql`, `SqlText`, `DbConnection`, `DbReader`, `DbTransaction`, `DbTransactionOptions`, `DbIsolation`,
-`DbValue`, `DbOther`, `DbFailure`, `DbReadFailure`, `DbError`, `IDriver`, `IConnection`.
+Types: `Sql`, `SqlText`, `DbConnection`, `DbSource`, `DbSourceOptions`, `DbSourceStats`, `DbReader`,
+`DbTransaction`, `DbTransactionOptions`, `DbIsolation`, `DbValue`, `DbOther`, `DbFailure`, `DbReadFailure`,
+`DbError`, `IDriver`, `IConnection`.
 Every method, with a program that runs: [Databases](https://sg-lang.org/library/sql) on the site.
 
 | File | What it holds |
 |---|---|
 | `sql.sg` | `DbValue`, `DbOther`, `DbFailure`, `DbError`, `DbReadFailure`, the two contracts, `DbConnection`, `DbTransaction` with its options and the levels of isolation, `DbReader` and `Sql.openAsync`; the connection counts the levels of a transaction open, begun and kept, and makes them the same before each command |
+| `pool.sg` | `DbSource`, its options and its stats, and the pool under its lock: the idle connections, the given back last at the end, what is open and who waits; `idle`, `life` and `min` are looked at when a connection is taken or given back |
 | `text.sg` | `SqlText`, a command made from a `$"..."`, and how a value of the program becomes a parameter |
 | `read.sg` | The decoder of a row: a column read as the type asked for, never turned into another kind, and a row into a struct by the names of its columns |
 
@@ -25,7 +29,8 @@ The types are seen from every file of a program, with no `require` line and no `
 (see [`std`](../README.md#naming-a-type)).
 
 The module holds no driver. A driver is a package or a module of its own with a type that implements `IDriver`;
-SG has no globals, so none registers itself, and the program gives `Sql.openAsync` the drivers it has.
+SG has no globals, so none registers itself, and the program gives `Sql.openAsync` or `DbSource.openAsync` the
+drivers it has.
 
 ## An example
 
@@ -84,7 +89,12 @@ and 19.
 - `value(column)` lends a value until the next `nextAsync`, so a driver keeps the values of the row it stands at; it
   panics when there is no row or no such column.
 - A cancelled token gives `DbError.Cancelled`, and a failure of the database a `DbFailure` with its code, `Conflict`
-  and `transient` where a second try may work, on which `transactionAsync` runs a transaction again.
+  and `transient` where a second try may work, on which `transactionAsync` runs a transaction again. `std` gives
+  the driver a token that `commandTimeout` cancels too, so a driver sets no time limit of its own.
+- `isValid()` says whether a connection can still be used, which a source asks before it gives one again; its body
+  gives `true`. `resetAsync` puts the session back as the connection opened it, before the first command of one a
+  source gives again, so that what one owner set does not reach the next; its body does nothing, and the
+  PostgreSQL of the example sends `discard all` and then what it set as it opened.
 - `beginAsync` begins a transaction with what its database writes for the options, a level it has not given as a
   stronger one; `std` calls it only when no transaction is open. `commitAsync`, `rollbackAsync` and the three of a
   savepoint have bodies of standard SQL; a rollback with no transaction open does nothing, so a driver whose
@@ -114,4 +124,6 @@ command takes, each read back as a type or as the error that names its column, a
 and `panic_sql_*` cases beside it are what the compiler and the module refuse. `cargo test` in `interpreter/` runs them interpreted and compiled. What a driver that holds a
 database does (every kind of value there and back, the errors with their codes, a reader left early, a connection
 in another task, a token cancelled while a command waits on the wire, a column read as each type, rows into
-structs, several results) is tested on the three drivers by `sg test interpreter/examples/sql`.
+structs, several results, a source and its pool) is tested on the three drivers by `sg test
+interpreter/examples/sql`. `ok_sql_pool.sg` tests the pool on a driver of the test: what is taken, given back,
+waited for, reset and closed, and when.

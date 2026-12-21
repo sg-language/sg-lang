@@ -1,0 +1,5 @@
+error: operator `<` is not defined for `CancellationToken` and `CancellationToken`
+  a token has no order: `==` and `!=` tell whether two tokens are of one source
+  --> error_cancel_token_order.sg:5:11
+ 5 |     print(first.token() < second.token())
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

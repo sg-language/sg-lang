@@ -1,0 +1,6 @@
+// A token is equal to another or not, and has no order (choice 3962).
+void main() {
+    var first = CancellationSource()
+    var second = CancellationSource()
+    print(first.token() < second.token())
+}

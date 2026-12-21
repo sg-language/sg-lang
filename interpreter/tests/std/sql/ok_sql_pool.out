@@ -1,0 +1,91 @@
+a source opens its first connection at once
+  a#1 opened
+  open 1, idle 1, busy 0, waiting 0; given 0, waited 0, timed out 0, closed 0
+one the database refuses is an error of openAsync, as is an address no driver takes
+  cannot connect: password authentication failed
+  no driver for mysql://host/shop
+  a#1 closed
+the idle one is taken, and a second at once is a new one
+  b#1 opened
+  b#1 > select 1
+  b#1 > select 2
+  b#2 opened
+  b#2 > select 3
+  open 2, idle 0, busy 2, waiting 0; given 2, waited 0, timed out 0, closed 0
+each goes back when its owner ends, the second first; the one given back last is taken first, its session put back
+  open 2, idle 2, busy 0, waiting 0; given 2, waited 0, timed out 0, closed 0
+  b#1 > discard all
+  b#1 > select 4
+a transaction an error ended is rolled back as it ends, and its connection stays in the pool; a session is put back once
+  b#1 > discard all
+  b#1 > begin
+  b#1 > insert into t values (1)
+  b#1 > update missing
+  b#1 > rollback
+  relation "missing" does not exist
+  b#1 > select 5
+closeAsync gives one of a source back
+  open 2, idle 2, busy 0, waiting 0; given 4, waited 0, timed out 0, closed 0
+one whose rollback failed is closed when it comes back, and the database rolls back
+  b#1 > discard all
+  b#1 > begin
+  b#1 > insert into t values (1)
+  b#1 > update unreachable
+  b#1 > rollback
+  the connection was lost: the connection broke
+  b#1 closed
+so is one its driver says may not be used again
+  b#2 > discard all
+  b#2 > break
+  b#2 closed
+  open 0, idle 0, busy 0, waiting 0; given 6, waited 0, timed out 0, closed 2
+the source runs a command on a connection taken for it alone
+  b#3 opened
+  b#3 > select count(*) from t
+  7
+  b#3 > discard all
+  b#3 > delete from t
+a source that ends closes its idle connections, and one taken when it comes back
+  b#3 > discard all
+  b#3 > select 6
+  b#4 opened
+  open 2, idle 1, busy 1, waiting 0; given 10, waited 0, timed out 0, closed 2
+  b#4 closed
+  and now the last
+  b#3 closed
+a command longer than commandTimeout is cancelled
+  c#1 opened
+  c#1 > select pg_sleep(1)
+  cancelled, from the source's options, before a second: true
+  c#1 > discard all
+  c#1 > select pg_sleep(1)
+  ran, with the time of the connection made longer
+one that has lived its life is closed when it comes back
+  d#1 opened
+  d#1 closed
+  open 0, idle 0, busy 0, waiting 0; given 1, waited 0, timed out 0, closed 1
+one idle for its time is closed when the pool is next used, beyond min
+  e#1 opened
+  e#1 closed
+  e#2 opened
+  e#2 > select 1
+  open 1, idle 1, busy 0, waiting 0; given 1, waited 0, timed out 0, closed 1
+  f#1 opened
+  f#1 > select 1
+  open 1, idle 1, busy 0, waiting 0; given 1, waited 0, timed out 0, closed 0
+  f#1 closed
+  e#2 closed
+  c#1 closed
+with max taken, connectAsync waits for wait, then PoolTimeout; a token cancelled ends it at once
+  g#1 opened
+  no connection of the pool came free in time
+  cancelled
+  open 1, idle 0, busy 1, waiting 0; given 1, waited 2, timed out 1, closed 0
+a waiter takes the first that comes back
+  h#1 opened
+  h#1 > select 1
+  h#1 > discard all
+  h#1 > select 2
+  open 1, idle 1, busy 0, waiting 0; given 2, waited 1, timed out 0, closed 0
+  h#1 closed
+  g#1 closed
