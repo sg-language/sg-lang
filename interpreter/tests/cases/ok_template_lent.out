@@ -1,17 +1,20 @@
 0
 1
-["184: order [id=7] costs [counter.counted(id)=00070]."]
+["200: order [id=7] costs [counter.counted(id)=00070]."]
 twice [counter.counted(1)=10].
 twice [counter.counted(1)=10].
 3
 <tr><td><7></td><td><bob></td></tr><p><b><7></b></p>
 2
-/* 200 */ select * from orders where id = ?
+/* 216 */ select * from orders where id = ?
 show ? ? ["7", "bob"]
 run ? ["7"]
 ["[noted {id}] noted ? [\"7\"]"]
 <i><7></i><i><7></i><i><7></i>
 3
 2.5: generic ?
+held ? ["7"]
+in a list ? ["7"]
+to a lambda ? ["7"]
 after 2: select ?, ? ["ann", "30"]
 in async ? ["6"]

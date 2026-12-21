@@ -134,6 +134,22 @@ void show(Template<Command> text) {
     print($"{made.sql} {made.parameters}")
 }
 
+// A function that takes a template, held as a value, and a lambda that takes one.
+void throughValues(int id) {
+    Func<Template<Command>, void> held = show
+    held($"held {id}")
+    var kept = List<Func<Template<Command>, void>>()
+    kept.add(show)
+    for function in read kept {
+        function($"in a list {id}")
+    }
+    lend(text => show(text), id)
+}
+
+void lend(read Func<Template<Command>, void> given, int id) {
+    given($"to a lambda {id}")
+}
+
 void each(read List<int> xs, read Func<int, void> keep) {
     for x in read xs {
         keep(x)
@@ -208,5 +224,6 @@ void main() {
 
     rows(List<int> { 1, 2, 3 }, $"<i>{id}</i>")
     generic(2.5, $"generic {who}")
+    throughValues(id)
     caller().wait()
 }

@@ -6469,7 +6469,7 @@ fn vector_of(item: Ty, count: usize, span: Span) -> Res<Ty> {
 fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
     let async_param = ASYNC_PARAM.with(|set| set.take());
     // A `Template<R>` is the whole type of a parameter, or what an alias names (choice 3973).
-    let template_here = async_param.is_some() || TEMPLATE_NAMED.with(|set| set.take());
+    let template_here = TEMPLATE_NAMED.with(|set| set.take()) || async_param.is_some();
     // `std.List<int>`, `std.StreamReader`: the language's type, also where the program has a
     // type of that name (choice 2251).
     let language;
@@ -6687,7 +6687,15 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
                     None => diag.hint("an async function kept in a value is a `Func<..., async R>`, without `read`"),
                 });
             }
-            let resolved = params.iter().map(|param| resolve_type(param, names, false)).collect::<Res<Vec<_>>>()?;
+            // A parameter of the function may be a template lent, as one of a function is (choice
+            // 3988).
+            let resolved = params
+                .iter()
+                .map(|param| {
+                    TEMPLATE_NAMED.with(|set| set.set(true));
+                    resolve_type(param, names, false)
+                })
+                .collect::<Res<Vec<_>>>()?;
             Ty::Func(resolved.into(), Box::new(resolve_type(ret, names, true)?), ty.is_async)
         }
         // A template lent to a function (choice 3973): made into the `R` it names when the
