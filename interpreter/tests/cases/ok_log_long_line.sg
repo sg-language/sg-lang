@@ -1,0 +1,42 @@
+// A line as long as a line may be is written wherever the ring of its thread stands (choices 4005
+// and 4010): the ring holds a line in one piece, so one that fits neither before the end of the
+// ring nor after it, with that end counted, has the whole ring once what is there is written out.
+// Lines of every size follow one another, to the file of the log, each whole and in its order.
+
+Result<void, IoError> main(List<string> args) {
+    var path = Path.join(args[0], "long.log")
+    try Log.toFile(path)
+    string big = "x".repeat(16384)
+    Log.info($"first {big}")
+    Log.warn($"again {big}, {big}, {big}")
+    Log.info($"third")
+    // From a seed: what is before a long line leaves the ring at another place each time.
+    ulong state = 4005
+    var wanted = List<nint>()
+    for i in 0..400 {
+        state ^= state << 13
+        state ^= state >> 7
+        state ^= state << 17
+        var a = big[0..(nint)(state % 16385)]
+        var b = big[0..(nint)((state >> 20) % 16385)]
+        var c = big[0..(nint)((state >> 40) % 16385)]
+        Log.info($"{i} {a}{b}{c}")
+        wanted.add($"{i} ".toString().length() + a.length() + b.length() + c.length())
+    }
+    Log.toStandardError()
+    var text = try File.readText(path)
+    nint at = 0
+    nint whole = 0
+    for line in text.lines() {
+        // The time and the level come before what the program says.
+        var said = line[31..]
+        if at < 3 {
+            print($"{said[0..5]}: {said.length()} bytes")
+        } else if at - 3 < wanted.length() && said.startsWith($"{at - 3} ".toString()) && said.length() == wanted[at - 3] {
+            whole += 1
+        }
+        at += 1
+    }
+    print($"{at} lines, {whole} of 400 whole and in order")
+    return Ok()
+}

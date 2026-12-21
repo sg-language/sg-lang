@@ -830,7 +830,7 @@ Result<decimal, NumberError> digitsOf(read string text, bool rounds) {
     if wholeTo == wholeFrom && partTo == partFrom {
         return Error(NumberError.Invalid(at))
     }
-    // The exponent, held below a size past which every number is out of range or zero.
+    // The exponent, counted past the length of any text: the digits before it move the point too.
     long exponent = 0
     if at < text.length() && (text[at] == 'e' || text[at] == 'E') {
         at += 1
@@ -841,7 +841,7 @@ Result<decimal, NumberError> digitsOf(read string text, bool rounds) {
         }
         nint exponentFrom = at
         while at < text.length() && text[at] >= '0' && text[at] <= '9' {
-            if exponent < 100000 {
+            if exponent < 100000000000000000 {
                 exponent = exponent * 10 + (text[at] - '0')
             }
             at += 1

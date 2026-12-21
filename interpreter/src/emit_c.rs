@@ -2263,6 +2263,7 @@ fn float_ctype(ty: FloatTy) -> &'static str {
 /// A fractional number in C, in its type: `1.5`, `1e9`, `2.0f`. A whole number made
 /// fractional by the checker gets its point.
 fn float_literal(text: &str, ty: FloatTy) -> String {
+    let text = crate::check::with_small_exponent(text);
     let point = if text.contains(['.', 'e']) { "" } else { ".0" };
     let suffix = if ty == FloatTy::Float { "f" } else { "" };
     format!("({text}{point}{suffix})")

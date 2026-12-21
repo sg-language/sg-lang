@@ -1,0 +1,47 @@
+// The ends of what a number of JSON says: an exponent is counted however many digits come before
+// it, since they move the point too; and a whole number past a `long` is `OutOfRange` for a
+// `JsonValue` (choice 3233) whatever its digits, a negative multiple of 2^64 like its neighbours.
+// Only `-0` is a `Number` for its sign.
+struct Payment : IDecodable {
+    double amount
+}
+
+struct Paid : IDecodable {
+    decimal amount
+}
+
+struct Kept : IDecodable {
+    JsonValue amount
+}
+
+void show(read string name, read string text) {
+    var json = $"{{\"amount\":{text}}}".toString()
+    var wide = match Json.decode<Payment>(json) {
+        Ok(p) => $"{p.amount}".toString()
+        Error(e) => $"{e}".toString()
+    }
+    var exact = match Json.decode<Paid>(json) {
+        Ok(p) => $"{p.amount}".toString()
+        Error(e) => $"{e}".toString()
+    }
+    var kept = match Json.decode<Kept>(json) {
+        Ok(p) => $"{p.amount}".toString()
+        Error(e) => $"{e}".toString()
+    }
+    var value = match Json.decode<JsonValue>(json) {
+        Ok(v) => $"{v}".toString()
+        Error(e) => $"{e}".toString()
+    }
+    print($"{name}\n  double {wide}\n  decimal {exact}\n  value {kept}\n  whole {value}")
+}
+
+void main() {
+    show("5, 100000 zeros, e-1000000", $"5{"0".repeat(100000)}e-1000000".toString())
+    show("0., 99999 zeros, 5e1000000", $"0.{"0".repeat(99999)}5e1000000".toString())
+    show("0., 100000 zeros, 25e100001", $"0.{"0".repeat(100000)}25e100001".toString())
+    show("25, 100000 zeros, e-100001", $"25{"0".repeat(100000)}e-100001".toString())
+    var whole = string[9] { "-0", "-9223372036854775808", "-9223372036854775809", "-18446744073709551615", "-18446744073709551616", "-18446744073709551617", "18446744073709551616", "-36893488147419103232", "-340282366920938463463374607431768211456" }
+    for text in whole {
+        show(text, text)
+    }
+}

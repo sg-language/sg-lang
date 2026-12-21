@@ -360,7 +360,7 @@ struct JsonDecoder<from source> : IDecoder {
             Number => {
                 // `-0` is a number no whole number holds: only a fraction keeps its sign.
                 kind = ValueKind.Number
-                if this.s.whole && !(this.s.value == 0 && this.bytes[this.s.from] == '-') {
+                if this.s.whole && !(this.s.digits == 1 && this.s.value == 0 && this.bytes[this.s.from] == '-') {
                     kind = ValueKind.Integer
                 }
             }
