@@ -1,0 +1,293 @@
+// The pool of a `DbSource` with a driver that writes what is done to each connection, by the name of
+// its source and its number: opened, put back as new, a command, closed. What shows: the first connection opened at once, the
+// one given back last taken first, a session put back before the first command of one taken again,
+// a transaction an error ended rolled back as it ends and its connection kept, one left broken or
+// with a rollback that failed closed, the times of the options, waiting, and what the source counts.
+
+struct PoolDriver : IDriver {
+    // How many connections were opened, which numbers each.
+    atomic nint opened
+
+    public read string scheme(read this) {
+        return "pool"
+    }
+
+    // `pool:` and the name of the source, or `pool:refused`, which the database refuses.
+    public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
+        if address == "pool:refused" {
+            return Error(DbError.CannotConnect(DbFailure { message = "password authentication failed", code = "28P01" }))
+        }
+        nint number = this.opened.fetchAdd(1) + 1
+        var id = $"{address["pool:".length()..]}#{number}".toString()
+        print($"  {id} opened")
+        return Ok(new Counted { id = id, broken = false, refusing = false, given = false, seven = DbValue.Integer(7) })
+    }
+}
+
+struct Counted : IConnection, IDisposable {
+    string id
+    // Whether it says it may not be used again, and whether its next rollback fails.
+    bool broken
+    bool refusing
+    // Whether the one row of a query was given, and its value.
+    bool given
+    DbValue seven
+
+    public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        print($"  {this.id} > {command}")
+        var text = command.pieces()[0]
+        if text == "break" {
+            this.broken = true
+        }
+        if text == "rollback" && this.refusing {
+            this.refusing = false
+            return Error(DbError.Lost(DbFailure { message = "the connection broke", code = "08006", transient = true }))
+        }
+        if text == "update unreachable" {
+            this.refusing = true
+            return Error(DbError.Lost(DbFailure { message = "the connection broke", code = "08006", transient = true }))
+        }
+        if text == "update missing" {
+            return Error(DbError.Statement(DbFailure { message = "relation \"missing\" does not exist", code = "42P01" }))
+        }
+        if text == "select pg_sleep(1)" {
+            if await Task.delay(1000, token) is Error(_) {
+                return Error(DbError.Cancelled)
+            }
+        }
+        return Ok(1)
+    }
+
+    public async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token) {
+        print($"  {this.id} > begin")
+        return Ok()
+    }
+
+    // Every query gives one row of one column, 7.
+    public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
+        print($"  {this.id} > {command}")
+        this.given = false
+        return Ok()
+    }
+
+    public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
+        var next = !this.given
+        this.given = true
+        return Ok(next)
+    }
+
+    public nint columns(read this) {
+        return 1
+    }
+
+    public read string name(read this, nint column) {
+        return "n"
+    }
+
+    public read DbValue value(read this, nint column) {
+        return this.seven
+    }
+
+    public bool isValid(read this) {
+        return !this.broken
+    }
+
+    public async Result<void, DbError> resetAsync(ref this, read CancellationToken token) {
+        print($"  {this.id} > discard all")
+        return Ok()
+    }
+
+    public async Result<void, DbError> closeAsync(this) {
+        return Ok()
+    }
+
+    void dispose(ref this) {
+        print($"  {this.id} closed")
+    }
+}
+
+async Result<DbSource, DbError> open(read string name, DbSourceOptions options) {
+    var drivers = List<IDriver*> { new PoolDriver { opened = atomic 0 } }
+    return await DbSource.openAsync(drivers, $"pool:{name}".toString(), options, CancellationToken.None)
+}
+
+// Ended by the error of its second command.
+async Result<void, DbError> failing(ref DbConnection db, read SqlText second, read CancellationToken token) {
+    var tx = db.begin()
+    _ = try await tx.executeAsync($"insert into t values (1)", token)
+    _ = try await tx.executeAsync(second, token)
+    try await tx.commitAsync(token)
+    return Ok()
+}
+
+// Takes a connection, runs `command` on it, and gives it back.
+async Result<void, DbError> once(read DbSource db, read SqlText command, read CancellationToken token) {
+    var conn = try await db.connectAsync(token)
+    _ = try await conn.executeAsync(command, token)
+    return Ok()
+}
+
+void ended(DbSource db) {
+    print($"  {db.stats()}")
+}
+
+async Result<void, DbError> opening(read CancellationToken token) {
+    print("a source opens its first connection at once")
+    var db = try await open("a", DbSourceOptions {})
+    print($"  {db.stats()}")
+    print("one the database refuses is an error of openAsync, as is an address no driver takes")
+    match await open("refused", DbSourceOptions {}) {
+        Ok(_) => print("  opened")
+        Error(e) => print($"  {e}")
+    }
+    var drivers = List<IDriver*> { new PoolDriver { opened = atomic 0 } }
+    match await DbSource.openAsync(drivers, "mysql://host/shop", DbSourceOptions {}, token) {
+        Ok(_) => print("  opened")
+        Error(e) => print($"  {e}")
+    }
+    return Ok()
+}
+
+// Two connections at once: the idle one, and a new one.
+async Result<void, DbError> two(read DbSource db, read CancellationToken token) {
+    var first = try await db.connectAsync(token)
+    _ = try await first.executeAsync($"select 1", token)
+    _ = try await first.executeAsync($"select 2", token)
+    var second = try await db.connectAsync(token)
+    _ = try await second.executeAsync($"select 3", token)
+    print($"  {db.stats()}")
+    return Ok()
+}
+
+async Result<void, DbError> taking(read CancellationToken token) {
+    print("the idle one is taken, and a second at once is a new one")
+    var db = try await open("b", DbSourceOptions {})
+    try await two(db, token)
+    print("each goes back when its owner ends, the second first; the one given back last is taken first, its session put back")
+    print($"  {db.stats()}")
+    try await once(db, $"select 4", token)
+
+    print("a transaction an error ended is rolled back as it ends, and its connection stays in the pool; a session is put back once")
+    var conn = try await db.connectAsync(token)
+    match await failing(ref conn, $"update missing", token) {
+        Ok => print("  committed")
+        Error(e) => print($"  {e}")
+    }
+    _ = try await conn.executeAsync($"select 5", token)
+    print("closeAsync gives one of a source back")
+    try await conn.closeAsync()
+    print($"  {db.stats()}")
+
+    print("one whose rollback failed is closed when it comes back, and the database rolls back")
+    var lost = try await db.connectAsync(token)
+    match await failing(ref lost, $"update unreachable", token) {
+        Ok => print("  committed")
+        Error(e) => print($"  {e}")
+    }
+    try await lost.closeAsync()
+    print("so is one its driver says may not be used again")
+    try await once(db, $"break", token)
+    print($"  {db.stats()}")
+
+    print("the source runs a command on a connection taken for it alone")
+    print($"  {try await db.queryValueAsync<long>($"select count(*) from t", token)}")
+    _ = try await db.executeAsync($"delete from t", token)
+    print("a source that ends closes its idle connections, and one taken when it comes back")
+    var out = try await db.connectAsync(token)
+    _ = try await out.executeAsync($"select 6", token)
+    var spare = try await db.connectAsync(token)
+    try await spare.closeAsync()
+    ended(db)
+    print("  and now the last")
+    return Ok()
+}
+
+async Result<void, DbError> times(read CancellationToken token) {
+    print("a command longer than commandTimeout is cancelled")
+    var db = try await open("c", DbSourceOptions { commandTimeout = 50 })
+    var started = Instant.now()
+    match await db.executeAsync($"select pg_sleep(1)", token) {
+        Ok(_) => print("  ran")
+        Error(e) => print($"  {e}, from the source's options, before a second: {started.elapsed() < Duration.fromMilliseconds(900)}")
+    }
+    var conn = try await db.connectAsync(token)
+    conn.commandTimeout = 2000
+    _ = try await conn.executeAsync($"select pg_sleep(1)", token)
+    print("  ran, with the time of the connection made longer")
+    try await conn.closeAsync()
+
+    print("one that has lived its life is closed when it comes back")
+    var aging = try await open("d", DbSourceOptions { life = 30 })
+    var old = try await aging.connectAsync(token)
+    _ = await Task.delay(60, token)
+    try await old.closeAsync()
+    print($"  {aging.stats()}")
+
+    print("one idle for its time is closed when the pool is next used, beyond min")
+    var quiet = try await open("e", DbSourceOptions { idle = 30 })
+    _ = await Task.delay(60, token)
+    try await once(quiet, $"select 1", token)
+    print($"  {quiet.stats()}")
+    var kept = try await open("f", DbSourceOptions { idle = 30, min = 1 })
+    _ = await Task.delay(60, token)
+    try await once(kept, $"select 1", token)
+    print($"  {kept.stats()}")
+    return Ok()
+}
+
+// Holds a connection of `db` for `ms` milliseconds, and gives it back.
+async void holding(shared DbSource db, int ms) {
+    _ = await held(db, ms)
+}
+
+async Result<void, DbError> held(read DbSource db, int ms) {
+    var conn = try await db.connectAsync(CancellationToken.None)
+    _ = await Task.delay(ms, CancellationToken.None)
+    _ = try await conn.executeAsync($"select 1", CancellationToken.None)
+    return Ok()
+}
+
+// Waits for a connection of `db`, which another holds.
+async void waiting(shared DbSource db) {
+    _ = await Task.delay(20, CancellationToken.None)
+    _ = await once(db, $"select 2", CancellationToken.None)
+}
+
+async Result<void, DbError> waits(read CancellationToken token) {
+    print("with max taken, connectAsync waits for wait, then PoolTimeout; a token cancelled ends it at once")
+    var full = try await open("g", DbSourceOptions { max = 1, wait = 30 })
+    var held = try await full.connectAsync(token)
+    match await full.connectAsync(token) {
+        Ok(_) => print("  taken")
+        Error(e) => print($"  {e}")
+    }
+    var cancelling = CancellationSource()
+    cancelling.cancel()
+    match await full.connectAsync(cancelling.token()) {
+        Ok(_) => print("  taken")
+        Error(e) => print($"  {e}")
+    }
+    print($"  {full.stats()}")
+
+    print("a waiter takes the first that comes back")
+    var one = try await open("h", DbSourceOptions { max = 1 })
+    var busy = new shared one
+    var group = TaskGroup()
+    group.add(holding(share busy, 100))
+    group.add(waiting(share busy))
+    await group.whenAll()
+    print($"  {busy.stats()}")
+    return Ok()
+}
+
+async Result<void, DbError> main() {
+    var token = CancellationToken.None
+    try await opening(token)
+    try await taking(token)
+    try await times(token)
+    try await waits(token)
+    return Ok()
+}

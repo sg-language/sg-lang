@@ -1209,9 +1209,9 @@ async Result<void, DbError> endedByAnError(string address) {
     var db = try await connect(address)
     _ = try await db.executeAsync($"create table t (n)", token)
     assert(await halfDone(ref db, token) is Error(Statement(_)))
-    // The row it wrote is rolled back before the next command.
+    // The row it wrote was rolled back as it ended.
     assert(try await held(ref db) == "")
-    // Before the first command of the next transaction too, when it is begun at once.
+    // And the next transaction, begun at once, begins on a connection with none open.
     assert(await halfDone(ref db, token) is Error(Statement(_)))
     var again = db.begin()
     _ = try await again.executeAsync($"insert into t values ({3})", token)
@@ -1220,7 +1220,7 @@ async Result<void, DbError> endedByAnError(string address) {
     return Ok()
 }
 
-test "a transaction an error ended is rolled back before the next command" {
+test "a transaction an error ended is rolled back as it ends" {
     try onEach(endedByAnError).wait()
 }
 
@@ -1352,4 +1352,31 @@ async Result<void, DbError> cancelledBegin(string address) {
 
 test "a transaction whose first command is cancelled begins nothing" {
     try onEach(cancelledBegin).wait()
+}
+
+// ---- a source with a pool
+
+// Each connection of these drivers is a database of its own: a table one made is seen again only on
+// the same connection, given back to the pool and taken again.
+async Result<void, DbError> pooled(string address) {
+    var token = CancellationToken.None
+    var drivers = List<IDriver*> { new SqliteDriver(), new MemoryDriver(), new WireDriver() }
+    var db = try await DbSource.openAsync(drivers, address, DbSourceOptions { max = 1 }, token)
+    _ = try await db.executeAsync($"create table t (n)", token)
+    var conn = try await db.connectAsync(token)
+    assert(await halfDone(ref conn, token) is Error(Statement(_)))
+    try await conn.closeAsync()
+    // The connection came back with the transaction rolled back, and was given again.
+    var none = try await db.queryAsync<long>($"select n from t", token)
+    assert(none.length() == 0)
+    _ = try await db.executeAsync($"insert into t values ({1})", token)
+    var found = try await db.queryAsync<long>($"select n from t", token)
+    assert(found.length() == 1 && found[0] == 1)
+    var stats = db.stats()
+    assert(stats.open == 1 && stats.idle == 1 && stats.closed == 0 && stats.given == 5)
+    return Ok()
+}
+
+test "a source gives its connection back, and a transaction an error ended leaves it rolled back in the pool" {
+    try onEach(pooled).wait()
 }

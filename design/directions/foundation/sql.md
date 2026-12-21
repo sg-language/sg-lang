@@ -15,8 +15,10 @@ and the page was gone over then ([choices 3862 to 3870](../../decisions/2026-12-
 async alone (3862), two layers (3863), the rows read on the connection (3864), a token on every call (3865), the
 command (3866), the errors (3867), bodies of standard SQL (3868), the order (3869) and the proof (3870), each marked
 where it stands. Reading was decided as it was built ([choices 3876 to
-3890](../../decisions/2026-12-20.md#reading-the-rows-of-a-database)), and transactions too ([choices 3931 to
-3937](../../decisions/2026-12-21.md#transactions-of-a-database)). [Slices 1 to 4](#the-slices) are built. The
+3890](../../decisions/2026-12-20.md#reading-the-rows-of-a-database)), transactions too ([choices 3931 to
+3937](../../decisions/2026-12-21.md#transactions-of-a-database)), and the pool and the time of a command ([choices
+3953 to 3962](../../decisions/2026-12-21.md#a-pool-of-a-database-and-the-time-of-a-command)). [Slices 1 to
+5](#the-slices) are built. The
 driver of PostgreSQL of the example, over libpq, tests these contracts against a server ([part 13](postgres.md)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
@@ -96,7 +98,7 @@ as Dapper reads them; and a command that cannot be written with a value inside i
        async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token)
        async Result<void, DbError> commitAsync(ref this, read CancellationToken token)
        async Result<void, DbError> rollbackAsync(ref this, read CancellationToken token)
-       void rollbackLater(ref this)
+       bool isValid(read this)
        async Result<void, DbError> resetAsync(ref this, read CancellationToken token)
        async Result<void, DbError> closeAsync(this)
    }
@@ -119,7 +121,7 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    | 1 | Code that is not async does not call an async method through an interface, with `.wait()` either | A tool or a script writes an async `main`, and `File.readTextAsync` where it would write `File.readText` |
    | 2 | A `test` block does not await ([3711](../../decisions/2026-12-17.md#nothing-of-the-language-for-a-test)) | A test gives its connection, owned, to an async function, and waits for it with `.wait()` |
    | 3 | An async function gives back no value that carries a borrow | A reader and a transaction are made without waiting (proposal 3) |
-   | 4 | `dispose` does not await | A transaction ended by an error is rolled back later (proposal 14) |
+   | 4 | `dispose` does not await | A transaction ended by an error is rolled back later (proposal 14). *Since 21 December 2026 a struct may end with `disposeAsync`, awaited where it ends ([choices 3947 to 3952](../../decisions/2026-12-21.md#an-end-that-waits-disposeasync)): a transaction is rolled back there (3953), and ends only in an async function* |
    | 5 | No `await` in a `lock` block, in `format`, `equals`, `hash`, `compare` or `dispose`, through a function value that does not wait, in an iterator that does not wait, or in a call from C | What a lock guards is read from the database before the lock is taken |
    | 6 | A call of C holds its thread while it runs; the rule of C and async does not count it | A long statement of SQLite keeps the tasks of its thread waiting, where Go's scheduler moves them: looked at when the module is measured |
    | 7 | Each row is an async call through an interface: nothing allocated after the first ([2940](../../decisions/2026-12-06.md#async-methods-of-an-interface)), more than a call that does not wait | Looked at when the module is measured |
@@ -138,10 +140,18 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 
 4. **`DbSource` gives connections from a pool,** ADO.NET's `DbDataSource` and Go's `sql.DB`, written once in
    `std` over any driver. *Decided before the part started ([choice
-   3112](../../decisions/2026-12-08.md#commands-of-a-database)): one pool, in `std`, with the defaults below.*
+   3112](../../decisions/2026-12-08.md#commands-of-a-database)): one pool, in `std`, with the defaults below. Built
+   on 21 December 2026 ([choices 3953 to
+   3962](../../decisions/2026-12-21.md#a-pool-of-a-database-and-the-time-of-a-command)): the options are
+   `DbSourceOptions`, each an `int` of milliseconds, with `commandTimeout` beside them; `openAsync` opens the first
+   connection at once (3956); `connectAsync` gives the idle one given back last, and `idle` and `life` are looked at
+   when one is taken or given back, with no task in the background (3957); a connection goes back only clean, and
+   is closed when a rollback is owed, when its driver's `isValid()` is `false` or when it is older than `life`
+   (3954); one taken again is put back by `resetAsync` before its first command (3958); the counts are
+   `db.stats()` (3960).*
 
    ```sg
-   var db = try await DbSource.openAsync(drivers, settings.database.url, PoolOptions { max = 50 }, token)
+   var db = try await DbSource.openAsync(drivers, settings.database.url, DbSourceOptions { max = 50 }, token)
    var conn = try await db.connectAsync(ctx.aborted)
    var orders = try await conn.queryAsync<Order>($"select id, customer from orders where customer = {name}", ctx.aborted)
    ```
@@ -183,7 +193,11 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    state of the session (`set`), a temporary table. It is a value of the function that takes it, given back on
    every way out by ownership; the pool resets it, in a task of its own, as soon as it comes back ([choice
    3869](../../decisions/2026-12-20.md#the-doors-of-a-database)), so that a transaction an error left open holds
-   no lock of the database while the connection waits to be taken again.
+   no lock of the database while the connection waits to be taken again. *As built ([choices 3953 and
+   3959](../../decisions/2026-12-21.md#a-pool-of-a-database-and-the-time-of-a-command)), no task of its own: the
+   transaction an error ended is rolled back where it ends, by its `disposeAsync`, before its connection goes
+   back, and a connection that still owes a rollback is closed. The source has no `transactionAsync` and no
+   `reader`, which lend a connection taken with `connectAsync`.*
 
 ## Commands
 
@@ -264,7 +278,11 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    limit, 30 s unless the source says otherwise, as ADO.NET's `CommandTimeout`, given by a token of the source
    linked to the caller's. When either ends, the driver asks the database to cancel the command (PostgreSQL's
    cancel request) where the database can, and the call gives `DbError.Cancelled`; a connection whose command could
-   not be cancelled cleanly is dropped by the pool, not given again.
+   not be cancelled cleanly is dropped by the pool, not given again. *Built on 21 December 2026 ([choices 3955 and
+   3962](../../decisions/2026-12-21.md#a-pool-of-a-database-and-the-time-of-a-command)): `DbConnection.commandTimeout`,
+   a field of 30000 ms unless its source says otherwise, at least 1, bounds every call to the driver, and each
+   `nextAsync` of a reader; a connection keeps the source it linked while the program gives the same token. A
+   connection is dropped by the pool when its driver says it cannot be used.*
 
 10. **Several commands in one trip.** `conn.batch()` gathers commands and sends them together, their results read
     in order, ADO.NET's `DbBatch` and PostgreSQL's pipeline: what a program saves is the time of each trip to the
@@ -354,7 +372,10 @@ as Dapper reads them; and a command that cannot be written with a value inside i
     `commitAsync` or `rollbackAsync`, since `DbTransaction` is `IClosable`. One ended by an error (a `try`, a
     `return Error(...)`) is rolled back later, since `dispose` does not await: before the next command of its
     connection, as sqlx's is when dropped, and by the pool as soon as the connection comes back to it (proposal 5);
-    a connection that closes is rolled back by the database. Savepoints by name (`savepointAsync`,
+    a connection that closes is rolled back by the database. *Since 21 December 2026 ([choice
+    3953](../../decisions/2026-12-21.md#a-pool-of-a-database-and-the-time-of-a-command)) it is rolled back where
+    it ends, awaited by its `disposeAsync`, with no token of the program's and within `commandTimeout`, and so is
+    one whose commit failed; only a rollback that fails is sent before the next command.* Savepoints by name (`savepointAsync`,
     `rollbackToAsync`, `releaseAsync`, with bodies of standard SQL, proposal 1), the isolation levels of SQL, read
     only and deferrable where the database has them.
 
@@ -491,7 +512,9 @@ the second and the third.*
 4. **Transactions:** isolation, read only, savepoints, the rollback later, and their retry. *Built on 21 December
    2026 ([choices 3931 to 3937](../../decisions/2026-12-21.md#transactions-of-a-database)): the page
    [Databases](../../../website/docs/library/sql.md#dbtransaction) shows it.*
-5. **The pool:** `DbSource`, a connection reset in a task of its own, the time of a command.
+5. **The pool:** `DbSource`, a connection reset in a task of its own, the time of a command. *Built on 21 December
+   2026 ([choices 3953 to 3962](../../decisions/2026-12-21.md#a-pool-of-a-database-and-the-time-of-a-command)),
+   with no task of its own: the page [Databases](../../../website/docs/library/sql.md#dbsource) shows it.*
 6. **Prepared statements and batches,** with a driver of PostgreSQL, where they pay: part 13 is the driver of the
    example over libpq (3938), and whether the slice is built on it is decided when the slice starts.
 

@@ -585,7 +585,7 @@ async Result<void, DbError> commitRefused(string address) {
         _ => panic("a commit while another connection reads the file")
     }
     while try await rows.nextAsync(token) {}
-    // SQLite left the transaction open; it is rolled back before the next command.
+    // SQLite left the transaction open; it was rolled back at once, and the next command runs alone.
     _ = try await first.executeAsync($"insert into t values ({3})", token)
     assert(try await second.queryValueAsync<long>($"select sum(n) from t", token) == 4)
     try await first.closeAsync()
@@ -593,7 +593,7 @@ async Result<void, DbError> commitRefused(string address) {
     return Ok()
 }
 
-test "a commit SQLite refuses leaves its transaction to be rolled back before the next command" {
+test "a commit SQLite refuses has its transaction rolled back at once" {
     var folder = try Directory.createTemp()
     try commitRefused($"sqlite:{Path.join(folder, "refused.db")}".toString()).wait()
     try Directory.deleteAll(folder)

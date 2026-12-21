@@ -232,7 +232,7 @@ pub static STD_MODULES: &[StdModule] = &[
         ],
         types: &["SocketAddress", "UdpSocket", "Received", "IpNetwork", "SocketReady", "SystemSocket", "UdpOptions", "Multicast"],
     },
-    StdModule { name: "sql", module: "std.sql", files: &[("sql/sql.sg", include_str!("std/sql/sql.sg"), SQL), ("sql/text.sg", include_str!("std/sql/text.sg"), SQL), ("sql/read.sg", include_str!("std/sql/read.sg"), SQL)], types: SQL },
+    StdModule { name: "sql", module: "std.sql", files: &[("sql/sql.sg", include_str!("std/sql/sql.sg"), SQL), ("sql/text.sg", include_str!("std/sql/text.sg"), SQL), ("sql/read.sg", include_str!("std/sql/read.sg"), SQL), ("sql/pool.sg", include_str!("std/sql/pool.sg"), SQL)], types: SQL },
     StdModule {
         name: "files",
         module: "std.files",
@@ -323,7 +323,7 @@ const MODEL: &[&str] = &["IEncoder", "NameCase", "TypeNames", "SpecialValue", "I
 /// writes, given when a program has both (`add_std`).
 const ADDRESS_TEXT: &str = "#SocketAddress";
 const COMMAND_LINE: &[&str] = &["CommandLine", "CommandLineArguments", "CommandLineError"];
-const SQL: &[&str] = &["Sql", "DbValue", "DbOther", "DbFailure", "DbReadFailure", "DbError", "IDriver", "IConnection", "DbConnection", "DbReader", "DbTransaction", "DbTransactionOptions", "DbIsolation", "SqlText"];
+const SQL: &[&str] = &["Sql", "DbValue", "DbOther", "DbFailure", "DbReadFailure", "DbError", "IDriver", "IConnection", "DbConnection", "DbReader", "DbTransaction", "DbTransactionOptions", "DbIsolation", "SqlText", "DbSource", "DbSourceOptions", "DbSourceStats"];
 
 /// The module inside `std` kept as `module`, `std.json`.
 pub fn std_module(module: &str) -> Option<&'static StdModule> {

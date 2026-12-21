@@ -1,0 +1,301 @@
+// A source of connections with a pool, ADO.NET's `DbDataSource` and Go's `sql.DB`, written once here
+// over any driver (choices 3112 and 3953 to 3961). A program keeps one, in its state that every task
+// shares, and takes a connection for what must run on one, or lets the source run a command on one
+// it takes for that command alone.
+
+// How a source keeps its connections. The times are in milliseconds, and each is at least 1.
+public struct DbSourceOptions : ICopyable {
+    // Connections open at most, taken or idle, as Npgsql's.
+    public int max = 100
+    // Idle connections kept open however long they stay idle.
+    public int min = 0
+    // How long `connectAsync` waits for a connection when every one is taken, then
+    // `DbError.PoolTimeout`.
+    public int wait = 15000
+    // A connection idle that long is closed.
+    public int idle = 300000
+    // A connection that old is closed when it comes back or is next taken, so that a database
+    // behind a balancer, or at a new address, is reached again.
+    public int life = 3600000
+    // The `commandTimeout` of each connection of the source, which the opening of one takes at most
+    // as well.
+    public int commandTimeout = 30000
+}
+
+// What a source holds and has done, for the logs and the metrics of a program (choice 3960).
+public struct DbSourceStats : ICopyable, IFormattable {
+    // Connections open, idle and taken, and tasks waiting for one.
+    public nint open
+    public nint idle
+    public nint busy
+    public nint waiting
+    // Since the source was opened: connections given by `connectAsync` and by the commands of the
+    // source, those that had to wait, those that waited `wait` in vain, and those closed for being
+    // idle, old, broken, or left with a transaction its rollback did not end.
+    public long given
+    public long waited
+    public long timedOut
+    public long closed
+
+    public void format(read this, ref Formatter f) {
+        f.write($"open {this.open}, idle {this.idle}, busy {this.busy}, waiting {this.waiting}; given {this.given}, waited {this.waited}, timed out {this.timedOut}, closed {this.closed}")
+    }
+}
+
+// A source of connections to one database, with a pool: `connectAsync` gives one, which goes back to
+// the pool when its owner ends, and `executeAsync` and the queries run a command on one taken for it
+// alone. Every task may use it at once; a waiter holds no thread. It ends when its owner ends: its
+// idle connections are closed then, and those taken when they come back (choice 3961).
+public struct DbSource : IDisposable {
+    IDriver* driver
+    string address
+    DbSourceOptions options
+    shared locked DbPool pool
+
+    // A source of `address`, opened with the first of `drivers` whose scheme stands before its first
+    // `:`. Its first connection is opened at once, so that an address or a password that is wrong is
+    // an error here, not at the first command (choice 3956). Options out of their bounds are a panic.
+    public async Result<DbSource, DbError> openAsync(List<IDriver*> drivers, read string address, DbSourceOptions options, read CancellationToken token) {
+        dbAtLeast("max", options.max, 1)
+        dbAtLeast("min", options.min, 0)
+        if options.min > options.max {
+            panic($"DbSourceOptions.min is {options.min}: it is at most max, {options.max}")
+        }
+        dbAtLeast("wait", options.wait, 1)
+        dbAtLeast("idle", options.idle, 1)
+        dbAtLeast("life", options.life, 1)
+        dbAtLeast("commandTimeout", options.commandTimeout, 1)
+        nint? chosen = null
+        for at in 0..drivers.length() {
+            if dbTakes(drivers[at], address) {
+                chosen = at
+                break
+            }
+        }
+        if chosen is null {
+            return Error(DbError.NoDriver(address.clone()))
+        }
+        var pool = new shared locked DbPool {
+            options = options, idle = List<DbIdle>(), open = 1, waiting = 0, given = 0, waited = 0, timedOut = 0, closed = 0, ended = false
+        }
+        var source = DbSource { driver = drivers.removeAt(chosen), address = address.clone(), options = options, pool = pool }
+        var first = try await source.openOneAsync(token)
+        lock source.pool as p {
+            p.idle.add(DbIdle { connection = first, born = Instant.now(), since = Instant.now(), used = false })
+        }
+        return Ok(source)
+    }
+
+    // A connection of the pool, which goes back to it when its owner ends: the one given back last,
+    // so that the others stay idle and are closed, or a new one while fewer than `max` are open, or
+    // the first that comes back, waited for `wait` at most. A connection taken again puts its session
+    // back before its first command (choice 3957).
+    public async Result<DbConnection, DbError> connectAsync(read this, read CancellationToken token) {
+        var closing = List<IConnection*>()
+        var taken = DbTake.Full
+        lock this.pool as p {
+            taken = p.take(ref closing)
+            if taken is Full {
+                p.waiting += 1
+                p.waited += 1
+            }
+        }
+        if taken is Full {
+            var limit = CancellationSource.linked(token)
+            limit.cancelAfter(this.options.wait)
+            await lock (limit.token()) this.pool as p when p.room() {
+                p.waiting -= 1
+                taken = p.take(ref closing)
+            } cancelled {
+                bool cancelled = token.isCancelled()
+                lock this.pool as p {
+                    p.waiting -= 1
+                    if !cancelled {
+                        p.timedOut += 1
+                    }
+                }
+                return Error(cancelled ? DbError.Cancelled : DbError.PoolTimeout)
+            }
+        }
+        // What was too old is closed before another is opened.
+        closing.clear()
+        match taken {
+            Idle(one) => return Ok(DbConnection {
+                inner = one.connection, pool = share this.pool, born = one.born, commandTimeout = this.options.commandTimeout, reset = one.used,
+                timer = CancellationSource(), linkedTo = CancellationToken.None
+            })
+            _ => {}
+        }
+        match await this.openOneAsync(token) {
+            Ok(opened) => return Ok(DbConnection {
+                inner = opened, pool = share this.pool, born = Instant.now(), commandTimeout = this.options.commandTimeout,
+                timer = CancellationSource(), linkedTo = CancellationToken.None
+            })
+            Error(e) => {
+                lock this.pool as p {
+                    p.open -= 1
+                    p.given -= 1
+                }
+                return Error(e)
+            }
+        }
+    }
+
+    // Runs one command that gives no rows on a connection taken for it alone, and gives how many
+    // rows it changed (choice 3959).
+    public async Result<long, DbError> executeAsync(read this, read SqlText command, read CancellationToken token) {
+        var connection = try await this.connectAsync(token)
+        return await connection.executeAsync(command, token)
+    }
+
+    // The rows of `command`, each read into a `T`, on a connection taken for it alone.
+    public async Result<List<T>, DbError> queryAsync<T>(read this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable {
+        var connection = try await this.connectAsync(token)
+        return await connection.queryAsync<T>(command, token)
+    }
+
+    // The first row of `command` read into a `T`, or `null` when it gives none, on a connection taken
+    // for it alone.
+    public async Result<T?, DbError> queryFirstAsync<T>(read this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable {
+        var connection = try await this.connectAsync(token)
+        return await connection.queryFirstAsync<T>(command, token)
+    }
+
+    // The first column of the first row of `command`, read as a `T`, on a connection taken for it
+    // alone.
+    public async Result<T, DbError> queryValueAsync<T>(read this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable {
+        var connection = try await this.connectAsync(token)
+        return await connection.queryValueAsync<T>(command, token)
+    }
+
+    // What the pool holds now, and has done since the source was opened.
+    public DbSourceStats stats(read this) {
+        var stats = DbSourceStats { open = 0, idle = 0, busy = 0, waiting = 0, given = 0, waited = 0, timedOut = 0, closed = 0 }
+        lock this.pool as p {
+            stats = DbSourceStats {
+                open = p.open, idle = p.idle.length(), busy = p.open - p.idle.length(), waiting = p.waiting,
+                given = p.given, waited = p.waited, timedOut = p.timedOut, closed = p.closed
+            }
+        }
+        return stats
+    }
+
+    // A new connection of the driver, opened within `commandTimeout`.
+    async Result<IConnection*, DbError> openOneAsync(read this, read CancellationToken token) {
+        var limit = CancellationSource.linked(token)
+        limit.cancelAfter(this.options.commandTimeout)
+        return await this.driver.openAsync(this.address, limit.token())
+    }
+
+    // The idle connections are closed, and those taken are when they come back.
+    void dispose(ref this) {
+        var closing = List<IConnection*>()
+        lock this.pool as p {
+            p.ended = true
+            while true {
+                var one = p.idle.removeLast()
+                if one is null {
+                    break
+                }
+                closing.add(one.connection)
+                p.open -= 1
+                p.closed += 1
+            }
+        }
+    }
+}
+
+void dbAtLeast(read string name, int value, int least) {
+    if value < least {
+        panic($"DbSourceOptions.{name} is {value}: it is at least {least}")
+    }
+}
+
+// The connections of a source, under its lock.
+struct DbPool {
+    DbSourceOptions options
+    // The idle connections, the one given back last at the end.
+    List<DbIdle> idle
+    // Connections open or being opened, taken or idle, and tasks waiting for one.
+    nint open
+    nint waiting
+    long given
+    long waited
+    long timedOut
+    long closed
+    // Whether the source has ended: a connection that comes back is closed.
+    bool ended
+
+    // Whether a connection can be had now: an idle one, or room for a new one.
+    bool room(read this) {
+        return this.idle.length() > 0 || this.open < this.options.max
+    }
+
+    // The idle connection given back last, or room for a new one, or `Full`. Idle connections past
+    // their time, beyond `min`, or past their life, or broken, go to `closing`, to be closed out of
+    // the lock.
+    DbTake take(ref this, ref List<IConnection*> closing) {
+        this.sweep(ref closing)
+        var life = (long)this.options.life
+        while true {
+            var one = this.idle.removeLast()
+            if one is null {
+                break
+            }
+            if one.born.elapsed().milliseconds() >= life || !one.connection.isValid() {
+                closing.add(one.connection)
+                this.open -= 1
+                this.closed += 1
+                continue
+            }
+            this.given += 1
+            return DbTake.Idle(one)
+        }
+        if this.open < this.options.max {
+            this.open += 1
+            this.given += 1
+            return DbTake.Open
+        }
+        return DbTake.Full
+    }
+
+    // A connection come back: idle again when it is clean, younger than its life, and the source goes
+    // on; to be closed otherwise.
+    void back(ref this, IConnection* connection, Instant born, bool clean, ref List<IConnection*> closing) {
+        if !clean || this.ended || born.elapsed().milliseconds() >= this.options.life {
+            closing.add(connection)
+            this.open -= 1
+            this.closed += 1
+            return
+        }
+        this.idle.add(DbIdle { connection = connection, born = born, since = Instant.now(), used = true })
+        this.sweep(ref closing)
+    }
+
+    // The idle connections idle for `idle`, the oldest first, while more than `min` are idle.
+    void sweep(ref this, ref List<IConnection*> closing) {
+        var idle = (long)this.options.idle
+        while this.idle.length() > this.options.min && this.idle[0].since.elapsed().milliseconds() >= idle {
+            var one = this.idle.removeAt(0)
+            closing.add(one.connection)
+            this.open -= 1
+            this.closed += 1
+        }
+    }
+}
+
+// An idle connection of a pool, when it was opened, since when it is idle, and whether it was used,
+// which the first, opened with the source, was not: its session is put back only then.
+struct DbIdle {
+    IConnection* connection
+    Instant born
+    Instant since
+    bool used
+}
+
+// What `DbPool.take` found.
+union DbTake {
+    Idle(DbIdle one)
+    Open
+    Full
+}

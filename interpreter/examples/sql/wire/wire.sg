@@ -28,7 +28,7 @@ public struct WireDriver : IDriver {
         var server = address["wire:".length()..]
         match await TcpStream.connectAsync(server, token) {
             Ok(stream) => {
-                var wire = Wire { stream = stream, inbox = List<byte>(), at = 0 }
+                var wire = Wire { stream = stream, inbox = List<byte>(), at = 0, gone = false }
                 return Ok(new WireConnection {
                     wire = wire, owed = Owed.Nothing, names = List<string>(), next = List<string>(), row = List<DbValue>(), live = false
                 })
@@ -187,6 +187,11 @@ struct WireConnection : IConnection {
     }
 
     // Tells the server that no command comes: it closes the connection it runs the commands on.
+    // A connection whose server closed it is not given again by a pool.
+    public bool isValid(read this) {
+        return !this.wire.gone
+    }
+
     public async Result<void, DbError> closeAsync(this) {
         match this.wire.stream.closeSending() {
             Ok => return Ok()
@@ -216,7 +221,8 @@ struct WireConnection : IConnection {
             }
         }
         bool query = out.kind() == KindQuery
-        try await sendAsync(this.wire, out.finish(), token)
+        var sent = await sendAsync(this.wire, out.finish(), token)
+        try this.wire.noted(sent)
         this.owed = query ? Owed.Header : Owed.Changed
         return Ok()
     }
@@ -228,7 +234,8 @@ struct WireConnection : IConnection {
             Ok(frame) => return Ok(frame)
             Error(Cancelled) => {
                 var out = Writing.frame(KindCancel)
-                try await sendAsync(this.wire, out.finish(), CancellationToken.None)
+                var sent = await sendAsync(this.wire, out.finish(), CancellationToken.None)
+                try this.wire.noted(sent)
                 return Error(DbError.Cancelled)
             }
             Error(e) => return Error(e)
@@ -264,7 +271,7 @@ public struct WireServer {
             match await this.listener.acceptAsync(stop) {
                 Ok(stream) => {
                     var inner = try await this.driver.openAsync(this.opens, stop)
-                    var wire = Wire { stream = stream, inbox = List<byte>(), at = 0 }
+                    var wire = Wire { stream = stream, inbox = List<byte>(), at = 0, gone = false }
                     served.add(serve(wire, inner, this.wait, stop.clone()))
                 }
                 Error(Cancelled(_)) => break
@@ -452,6 +459,25 @@ struct Wire {
     List<byte> inbox
     // Where the next frame begins in `inbox`.
     nint at
+    // Whether the other end closed the connection, or it broke.
+    bool gone
+
+    // The error of `e`, the connection noted as gone unless a token cancelled the wait.
+    Result<Frame, DbError> failed(ref this, read IoError e) {
+        var error = fromIo(e)
+        if error is Lost(_) {
+            this.gone = true
+        }
+        return Error(error)
+    }
+
+    // `result`, the connection noted as gone when it broke.
+    Result<void, DbError> noted(ref this, Result<void, DbError> result) {
+        if result is Error(Lost(_)) {
+            this.gone = true
+        }
+        return result
+    }
 }
 
 DbError lost(read string message) {
@@ -489,16 +515,22 @@ async Result<bool, IoError> fillAsync(ref Wire wire, nint count, read Cancellati
 async Result<Frame, DbError> receiveAsync(ref Wire wire, read CancellationToken token) {
     match await fillAsync(ref wire, 5, token) {
         Ok(true) => {}
-        Ok(false) => return Error(lost("the other end closed the connection"))
-        Error(e) => return Error(fromIo(e))
+        Ok(false) => {
+            wire.gone = true
+            return Error(lost("the other end closed the connection"))
+        }
+        Error(e) => return wire.failed(e)
     }
     var head = Reading { bytes = List<byte>(), at = 0 }
     head.bytes.addAll(wire.inbox[wire.at + 1..wire.at + 5])
     nint length = try head.count()
     match await fillAsync(ref wire, 5 + length, token) {
         Ok(true) => {}
-        Ok(false) => return Error(lost("the other end closed the connection inside a frame"))
-        Error(e) => return Error(fromIo(e))
+        Ok(false) => {
+            wire.gone = true
+            return Error(lost("the other end closed the connection inside a frame"))
+        }
+        Error(e) => return wire.failed(e)
     }
     var payload = List<byte>.withCapacity(length)
     payload.addAll(wire.inbox[wire.at + 5..wire.at + 5 + length])

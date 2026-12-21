@@ -388,6 +388,8 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     // program named.
     HashMap<uint, string> named
     HashMap<string, uint> numbered
+    // What the driver set when it connected, set again after a reset.
+    string session = ""
 
     // Connects as libpq says, step by step, and makes the session one the driver reads (choice
     // 3944): its text UTF-8, its moments written in ISO, its zone UTC.
@@ -432,6 +434,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
                 Error(e) => return Error(cannotConnect($"{e}".toString()))
             }
         }
+        this.session = setting
         return Ok()
     }
 
@@ -529,6 +532,25 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         var finished = try await this.finishAsync(token)
         if finished.rolledBack {
             return Error(refused("the server rolled the transaction back for its commit: a command of it had failed"))
+        }
+        return Ok()
+    }
+
+    // Whether libpq still holds the connection open.
+    public bool isValid(read this) {
+        return this.conn != null && unsafe PQstatus(this.conn) != ConnectionBad
+    }
+
+    // Puts the session back as a new one has it, with `discard all` (choice 3958): what `set` changed,
+    // temporary tables, locks of the session. It sets back to the server's what the driver set when it
+    // connected, which is set again (choice 3944). `discard all` runs alone, outside a transaction,
+    // so the two go one after the other, once what is left of the command before is let go of.
+    public async Result<void, DbError> resetAsync(ref this, read CancellationToken token) {
+        try await this.leaveAsync(token)
+        _ = try await this.askAsync("discard all", List<DbValue>(), token)
+        if this.session.length() > 0 {
+            var session = this.session.clone()
+            _ = try await this.askAsync(session, List<DbValue>(), token)
         }
         return Ok()
     }

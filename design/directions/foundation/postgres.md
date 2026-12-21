@@ -71,8 +71,8 @@ of the fastest driver of the rivals.
 
 - No driver of PostgreSQL in SG; [the driver of the example](#the-driver-of-the-example) is over libpq. The
   contracts of [`sql.md`](sql.md) are written for one: async sides, `SqlText` whose values become parameters,
-  cancellation, transactions, `DbFailure` with SQLSTATE; a pool, prepared statements and batches are its later
-  slices.
+  cancellation, transactions, `DbFailure` with SQLSTATE and a pool; prepared statements and batches are its
+  later slices.
 - `std` has `DateTime`, `Date`, `TimeOfDay` and [`Uuid`](uuid.md), and the language has [`decimal`](decimal.md), for
   PostgreSQL's `timestamptz`, `date`, `time`, `uuid` and `numeric` ([choices
   3122](../../decisions/2026-12-08.md#uuid-decimal-and-reaching-postgresql) and
@@ -191,7 +191,13 @@ tokio-postgres's commands sent without waiting, and not their default of TLS.
     ([choices 3931 to 3937](../../decisions/2026-12-21.md#transactions-of-a-database)):* its `beginAsync` writes
     `begin isolation level ...`, `read only` and, when the options gain it, `deferrable`; a `commit` the server
     answers with the tag `ROLLBACK`, of a transaction a failed command left aborted, is an error of `commitAsync`,
-    as pgx gives `ErrTxCommitRollback`, never an `Ok` that kept nothing.
+    as pgx gives `ErrTxCommitRollback`, never an `Ok` that kept nothing. *Changed when the pool was built ([choice
+    3958](../../decisions/2026-12-21.md#a-pool-of-a-database-and-the-time-of-a-command)):* a setting changed with
+    `set` does not stay. `std` gives a connection back only with no transaction, and the driver's `resetAsync`, before
+    the first command of one taken again, sends `discard all`, which lets go of the settings, the temporary tables
+    and the prepared statements of the session, and then sends again what it set as it opened, UTF-8, ISO and UTC
+    where the server's differ (3944): `set role` of one request must not reach the next. `isValid()` is `false` once
+    libpq says the connection is bad.
 
 ## What only PostgreSQL has
 
