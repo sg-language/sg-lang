@@ -1,0 +1,22 @@
+// Writing over a value whose `dispose` is async ends it, in a function that is not async.
+struct Own : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end {this.name}")
+    }
+
+    public nint size(read this) {
+        return this.name.length()
+    }
+}
+
+void renew(ref Own own) {
+    own = Own { name = "y" }
+}
+
+async void main() {
+    var own = Own { name = "x" }
+    renew(ref own)
+}

@@ -1,0 +1,32 @@
+// A panic on a thread of `Task.run` unwinds a value whose `dispose` is async: it awaits nothing
+// there, and what the value holds ends without its `dispose`.
+struct Own : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end {this.name}")
+    }
+}
+
+Own makes(int n) {
+    var own = Own { name = "on a thread" }
+    if n > 0 {
+        panic("the thread gives up")
+    }
+    return own
+}
+
+async void runs(int n) {
+    var task = Task.run(makes, n)
+    var own = await task
+    print($"got {own.name}")
+}
+
+async void main() {
+    var group = TaskGroup()
+    group.add(runs(1))
+    await group.whenAll()
+    var own = await Task.run(makes, 0)
+    print($"after, with {own.name}")
+}

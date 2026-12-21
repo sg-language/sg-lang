@@ -17,6 +17,7 @@ library: ../docs/library/tasks.md#taskr
 | `async T name(read this, ...)` | an async method that lends `this`: it is awaited where it is called |
 | `async T name(this, ...)` | an async method that takes `this`: a call may start it as a task |
 | `interface IName { async T name(ref this) }` | an async method of an interface: awaited where it is called through the interface |
+| `async void disposeAsync(ref this)` | the end of an `IDisposable` struct that waits: awaited where the value ends, which only an async function does |
 | `var t = f(x)` | starts `f` as a task, which runs until it first waits |
 | `await f(x)` | runs `f` as part of this task, and gives what it returns |
 | `f(x).wait()` | waits for it from code that is not async |

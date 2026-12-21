@@ -1,0 +1,30 @@
+// A value whose `dispose` is async that borrows, ending in a function that is not async: its
+// `dispose` would be awaited after the line of the caller, where what it borrows is gone.
+struct Conn {
+    string name
+
+    public Tx begin(ref this) from this {
+        return Tx { conn = ref this }
+    }
+}
+
+struct Tx<from conn> : IDisposable {
+    ref Conn conn
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end through {this.conn.name}")
+    }
+
+    public int peek(read this) {
+        return 1
+    }
+}
+
+void owns(Conn conn) {
+    var tx = conn.begin()
+}
+
+async void main() {
+    owns(Conn { name = "c".clone() })
+}

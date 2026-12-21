@@ -1,0 +1,10 @@
+sync end before a panic
+after panic
+panic: stop
+  --> panic_task_group_dispose_async.sg:22:5
+ 22 |     panic("stop")
+    |     ^^^^^^^^^^^^^
+  in the task `panics` started here:
+  --> panic_task_group_dispose_async.sg:27:15
+ 27 |     group.add(panics())
+    |               ^^^^^^^^

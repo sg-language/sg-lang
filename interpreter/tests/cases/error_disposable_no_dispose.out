@@ -2,4 +2,4 @@ error: `Handle` is `IDisposable`, so it says what is done when it ends
   --> error_disposable_no_dispose.sg:1:17
  1 | struct Handle : IDisposable {
    |                 ^^^^^^^^^^^
-  hint: a method `void dispose(ref this) { ... }`
+  hint: a method `void dispose(ref this) { ... }`, or `async void disposeAsync(ref this) { ... }` when ending it waits

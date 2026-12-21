@@ -1,0 +1,24 @@
+// A `break` ends a value whose `dispose` is async, in a function that is not async.
+struct Own : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end {this.name}")
+    }
+
+    public nint size(read this) {
+        return this.name.length()
+    }
+}
+
+void rounds() {
+    while true {
+        var own = Own { name = "x" }
+        break
+    }
+}
+
+async void main() {
+    rounds()
+}

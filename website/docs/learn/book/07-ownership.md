@@ -675,3 +675,71 @@ error: `dispose` is not called by the program: it runs by itself, once, when the
 
 An `IDisposable` value is not `ICopyable` (each copy would be disposed of), and no field is moved out of one. A
 panic and `exit` end the program without running `dispose`.
+
+### An end that waits: `disposeAsync`
+
+When ending a value has to wait, as a transaction rolled back over the network does, the struct writes
+`async void disposeAsync(ref this)` in place of `dispose`. It is awaited where the value ends, in the same order,
+and the function goes on when it is done:
+
+```sg
+struct Transaction : IDisposable {
+    string name
+
+    async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"rolled back {this.name}")
+    }
+}
+
+async void work(string name) {
+    var tx = Transaction { name = name.clone() }
+    print($"work in {name}")
+}
+
+async void main() {
+    await work("first")
+    if true {
+        var tx = Transaction { name = "second" }
+    }
+    print("end of main")
+}
+```
+
+It prints:
+
+```text
+work in first
+rolled back first
+rolled back second
+end of main
+```
+
+Only an async function awaits, so such a value ends only in one. A function that is not async may make it, give
+it back and lend it; where the value would end in it, the checker says so:
+
+```sg error
+struct Transaction : IDisposable {
+    string name
+
+    async void disposeAsync(ref this) {
+        await Task.delay(1)
+    }
+}
+
+void work() {
+    var tx = Transaction { name = "first" }
+}
+
+async void main() {
+    work()
+}
+```
+
+```text
+error: `tx` ends with its block, in a function that is not async, and `Transaction` ends with `disposeAsync`
+```
+
+It ends only from a name, too: a value with no name would end inside its line, between two parts of it, so
+`print(conn.begin().count())` is an error whose hint names it first, `var value = conn.begin()`. A panic does not await
+it: what the value holds ends without it.

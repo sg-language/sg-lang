@@ -1,0 +1,25 @@
+// The early `return` of a function that is not async ends a value whose `dispose` is async.
+struct Own : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end {this.name}")
+    }
+
+    public nint size(read this) {
+        return this.name.length()
+    }
+}
+
+Own? make(bool early) {
+    var own = Own { name = "x" }
+    if early {
+        return null
+    }
+    return own
+}
+
+async void main() {
+    var own = make(true)
+}

@@ -1,0 +1,13 @@
+// The program does not call `disposeAsync`: it runs by itself where the value ends.
+struct Own : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+    }
+}
+
+async void main() {
+    var own = Own { name = "x" }
+    await own.disposeAsync()
+}

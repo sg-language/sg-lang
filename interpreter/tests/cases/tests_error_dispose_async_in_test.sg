@@ -1,0 +1,20 @@
+// A `test` block does not wait: a value whose `dispose` is async does not end in it.
+struct Own : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end {this.name}")
+    }
+}
+
+Own make(string name) {
+    return Own { name = name }
+}
+
+void main() {
+}
+
+test "makes one" {
+    var own = make("in test")
+}

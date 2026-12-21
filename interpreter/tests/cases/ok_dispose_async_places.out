@@ -1,0 +1,33 @@
+-- order of a block
+sync end c
+async end b
+sync end a
+-- nested
+async end outer
+async end inner
+-- list
+async end item 1
+async end item 2
+after clear
+-- shared
+one share left
+async end shared
+after last share
+-- lock
+after lock
+-- lent to a function that does not wait
+19
+-- dropped on purpose
+async end taken out of a lock
+after drop
+-- a channel
+got one
+async end received
+async end left in the channel
+after channel
+-- a task
+async end in a task
+after task
+async end shared 3
+async end shared 2
+end

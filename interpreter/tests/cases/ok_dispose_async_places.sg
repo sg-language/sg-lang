@@ -1,0 +1,97 @@
+struct Tx : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"async end {this.name}")
+    }
+}
+
+struct Plain : IDisposable {
+    string name
+
+    public void dispose(ref this) {
+        print($"sync end {this.name}")
+    }
+}
+
+struct Outer : IDisposable {
+    string name
+    Tx inner
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"async end {this.name}")
+    }
+}
+
+struct Count {
+    int n
+}
+
+// A function that does not wait lends one.
+nint length(read Tx tx) {
+    return tx.name.length()
+}
+
+async void inAsync() {
+    print("-- order of a block")
+    if true {
+        var a = Plain { name = "a" }
+        var b = Tx { name = "b" }
+        var c = Plain { name = "c" }
+    }
+    print("-- nested")
+    if true {
+        var o = Outer { name = "outer", inner = Tx { name = "inner" } }
+    }
+    print("-- list")
+    var list = List<Tx>()
+    list.add(Tx { name = "item 1" })
+    list.add(Tx { name = "item 2" })
+    list.clear()
+    print("after clear")
+    print("-- shared")
+    var s = new shared Tx { name = "shared" }
+    var t = share s
+    s = new shared Tx { name = "shared 2" }
+    print("one share left")
+    t = new shared Tx { name = "shared 3" }
+    print("after last share")
+    print("-- lock")
+    var counter = new shared locked Count { n = 0 }
+    var tx = Tx { name = "taken out of a lock" }
+    lock counter as c {
+        c.n += 1
+    }
+    print("after lock")
+    print("-- lent to a function that does not wait")
+    print(length(tx))
+    print("-- dropped on purpose")
+    _ = tx
+    print("after drop")
+    print("-- a channel")
+    if true {
+        var jobs = Channel<Tx>(4)
+        var sender = jobs.sender()
+        _ = await sender.sendAsync(Tx { name = "received" })
+        _ = await sender.sendAsync(Tx { name = "left in the channel" })
+        var got = await jobs.receiveAsync()
+        print("got one")
+    }
+    print("after channel")
+    print("-- a task")
+    var task = inTask("in a task")
+    await task
+    print("after task")
+}
+
+async void inTask(string name) {
+    var tx = Tx { name = name }
+    await Task.delay(1)
+}
+
+async void main() {
+    await inAsync()
+    print("end")
+}

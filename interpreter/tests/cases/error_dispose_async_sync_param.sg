@@ -1,0 +1,21 @@
+// A function that is not async takes a value whose `dispose` is async and ends it.
+struct Own : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end {this.name}")
+    }
+
+    public nint size(read this) {
+        return this.name.length()
+    }
+}
+
+void show(Own own) {
+    print(own.size())
+}
+
+async void main() {
+    show(Own { name = "x" })
+}

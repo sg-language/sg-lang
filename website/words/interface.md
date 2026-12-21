@@ -18,7 +18,7 @@ learn: ../docs/learn/book/05-structs-and-enums.md#built-in-interfaces
 | `IEquatable` | `==`, `!=`, `contains` and `indexOf`; your own `bool equals(read this, read T other)` |
 | `IHashable` | a key of a `HashMap`, an item of a `HashSet`; the type is `IEquatable` too |
 | `IComparable` | `<`, `>`, `sort`, `binarySearch`; always your own `int compare(read this, read T other)`; another order is a function given to `sortBy` |
-| `IDisposable` | your `void dispose(ref this)` runs where the last owner ends |
+| `IDisposable` | your `void dispose(ref this)` runs where the last owner ends; `async void disposeAsync(ref this)` in its place is awaited there, in an async function |
 | `IClosable` | your `Result<void, E> close(this)` must be called before the value ends; with no `close`, one of its methods that takes `this` and gives a `Result` |
 | `IEncodable` | a format writes it field by field; your own `public void encode<E>(read this, ref E to) where E : IEncoder` |
 | `IDecodable` | a format reads it back, `Order.decode(ref from)`; your own `public Result<Order, DecodeError> decode<D>(ref D from) where D : IDecoder`, and for a type that borrows from its input `... decode<D>(ref D from) from from.source where D : ILendingDecoder` |
@@ -102,7 +102,8 @@ an error. `TemplateText` gives `text()`, the template as written, `file()` and `
 reaches the struct as a piece ([Kept apart from its values](#kept-apart-from-its-values)).
 
 `IDisposable` and `IClosable` are about the end of a value. `dispose` is never called by the program; it runs
-once, where the last owner ends. `close` is called by the program, and a local or a parameter left unclosed
+once, where the last owner ends. A type whose end waits writes `disposeAsync` in its place, awaited where the value
+ends: such a value ends only in an async function, and only from a name. `close` is called by the program, and a local or a parameter left unclosed
 is a compile error, so the error that closing gives is never lost. A value ended in more than one way, a
 transaction committed or rolled back, has no `close`: each of its methods that takes `this` and gives a `Result`,
 an async one too, closes it. Both are for structs for now.

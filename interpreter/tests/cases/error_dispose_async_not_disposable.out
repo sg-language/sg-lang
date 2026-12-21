@@ -1,0 +1,5 @@
+error: `disposeAsync` runs by itself only on an `IDisposable` type, and it is called by nothing else
+  --> error_dispose_async_not_disposable.sg:5:23
+ 5 |     public async void disposeAsync(ref this) {
+   |                       ^^^^^^^^^^^^
+  hint: `struct Own : IDisposable`, or another name for the method

@@ -1,0 +1,23 @@
+// A lambda that does not wait ends a value whose `dispose` is async.
+struct Own : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end {this.name}")
+    }
+
+    public nint size(read this) {
+        return this.name.length()
+    }
+}
+
+void runs(read Func<void> body) {
+    body()
+}
+
+async void main() {
+    runs(() => {
+        var own = Own { name = "x" }
+    })
+}

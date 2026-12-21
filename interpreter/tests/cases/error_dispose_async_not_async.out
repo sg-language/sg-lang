@@ -1,0 +1,5 @@
+error: `disposeAsync` is async: it is awaited where the value ends
+  --> error_dispose_async_not_async.sg:5:17
+ 5 |     public void disposeAsync(ref this) {
+   |                 ^^^^^^^^^^^^
+  hint: `async void disposeAsync(ref this) { ... }`, or `void dispose(ref this) { ... }` when ending the value does not wait

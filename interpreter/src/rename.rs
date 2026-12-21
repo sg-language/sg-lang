@@ -21,7 +21,7 @@ use crate::source::Sources;
 /// type without its own
 /// `equals` or `clone` has one made from its fields, so a rename would change what the program
 /// does and still check; a `for` over the value holds no text of the name to rename with it.
-const CALLED_BY_THE_LANGUAGE: &[&str] = &["format", "equals", "hash", "compare", "clone", "dispose", "close", "create", "readItems", "refItems", "takeItems"];
+const CALLED_BY_THE_LANGUAGE: &[&str] = &["format", "equals", "hash", "compare", "clone", "dispose", "disposeAsync", "close", "create", "readItems", "refItems", "takeItems"];
 
 /// The members of a type that names `IFromTemplate` the compiler calls by their names, to make it
 /// from a `$"..."` (choice 3396): renamed, or another method named so, the type would be made

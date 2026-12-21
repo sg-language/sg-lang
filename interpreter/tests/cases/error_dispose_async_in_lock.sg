@@ -1,0 +1,22 @@
+// A `lock` block does not wait: a value whose `dispose` is async does not end in it.
+struct Own : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end {this.name}")
+    }
+}
+
+struct Box {
+    int n
+}
+
+async void main() {
+    var box = new shared locked Box { n = 1 }
+    lock box as inside {
+        var own = Own { name = "in lock" }
+        inside.n = 2
+    }
+    print("after")
+}

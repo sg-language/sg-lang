@@ -1,0 +1,6 @@
+error: `own` ends with its block, in a function that is not async, and `Own` ends with `disposeAsync`
+  `disposeAsync` is awaited where its value ends, and only an async function awaits; one that is not async may make such a value, give it back and lend it
+  --> tests_error_dispose_async_in_test.sg:19:9
+ 19 |     var own = make("in test")
+    |         ^^^
+  hint: a `test` block does not wait: give `own` to an async function, and wait for that with `.wait()`

@@ -1,0 +1,12 @@
+// `disposeAsync` runs by itself only on an `IDisposable` type.
+struct Own {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+    }
+}
+
+async void main() {
+    var own = Own { name = "x" }
+}

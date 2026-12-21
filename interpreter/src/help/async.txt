@@ -22,6 +22,10 @@ SYNOPSIS
             an async method of an interface: awaited where it is called
             through the interface
 
+     async void disposeAsync(ref this)
+            the end of an IDisposable struct that waits: awaited where the
+            value ends, which only an async function does
+
      var t = f(x)
             starts f as a task, which runs until it first waits
 

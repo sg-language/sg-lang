@@ -1,0 +1,6 @@
+error: this `Own?`, which holds an `Own`, has no name and ends inside its line, and `Own` ends with `disposeAsync`
+  `disposeAsync` is awaited where its value ends, which is where a variable ends
+  --> error_dispose_async_unnamed_optional.sg:20:11
+ 20 |     print(maybe()?.size() ?? 0)
+    |           ^^^^^^^
+  hint: give it a name first: `var value = maybe()`

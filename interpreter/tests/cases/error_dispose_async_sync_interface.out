@@ -1,0 +1,6 @@
+error: `handle`, which holds an `Own` (an `Own` may be behind an `IHandle`), ends with the function, in a function that is not async, and `Own` ends with `disposeAsync`
+  `disposeAsync` is awaited where its value ends, and only an async function awaits; one that is not async may make such a value, give it back and lend it
+  --> error_dispose_async_sync_interface.sg:20:20
+ 20 | void show(IHandle* handle) {
+    |                    ^^^^^^
+  hint: make the function async, or give `handle` on: return it, or pass it to an async function

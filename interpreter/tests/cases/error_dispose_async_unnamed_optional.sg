@@ -1,0 +1,21 @@
+// `?.` on a value with no name whose `dispose` is async: it ends inside its line.
+struct Own : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"end {this.name}")
+    }
+
+    public nint size(read this) {
+        return this.name.length()
+    }
+}
+
+Own? maybe() {
+    return Own { name = "x" }
+}
+
+async void main() {
+    print(maybe()?.size() ?? 0)
+}

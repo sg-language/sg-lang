@@ -1,0 +1,4 @@
+error: `disposeAsync` is written `async void disposeAsync(ref this)`: it takes the value it ends and nothing else, and gives nothing
+  --> error_dispose_async_shape.sg:5:23
+ 5 |     public async void disposeAsync(ref this, int code) {
+   |                       ^^^^^^^^^^^^

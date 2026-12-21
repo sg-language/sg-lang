@@ -1,0 +1,12 @@
+// `disposeAsync` is async: it is awaited where the value ends.
+struct Own : IDisposable {
+    string name
+
+    public void disposeAsync(ref this) {
+        print(this.name)
+    }
+}
+
+async void main() {
+    var own = Own { name = "x" }
+}

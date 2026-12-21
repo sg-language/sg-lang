@@ -3,4 +3,4 @@ error: `Window` is `IDisposable`, so it says what is done when it ends
   --> error_interface_over_language_method.sg:6:17
  6 | struct Window : IHandle {
    |                 ^^^^^^^
-  hint: a method `void dispose(ref this) { ... }`
+  hint: a method `void dispose(ref this) { ... }`, or `async void disposeAsync(ref this) { ... }` when ending it waits
