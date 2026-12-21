@@ -106,8 +106,8 @@ void chosenByTest() {
 
 // The hint for a value chosen with `??` writes the word in front of each value that can be
 // lent, which looks at them: `read (maybe ?? s)` would take what the two hold. A text written
-// out needs none; a value with no name on the right, a `Result` on the left and a number keep
-// the parentheses.
+// out needs none; a value with no name on the right and a `Result` on the left keep the
+// parentheses. A choice of numbers is lent whole (`ok_copied_choice_lent`).
 string? find() {
     return null
 }
@@ -146,11 +146,6 @@ void chosenWithAValueMade() {
 void chosenFromAResult() {
     string s = "one"
     show(load() ?? s)
-}
-
-void chosenNumber() {
-    int? few = null
-    weigh(few ?? 0)
 }
 
 void main() {

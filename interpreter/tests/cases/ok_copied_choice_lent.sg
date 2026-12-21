@@ -1,0 +1,109 @@
+// A value that chooses between values of a type that is copied (`?:`, `match`, `??`), given
+// where a `read T` is declared, is lent whole: the value chosen is copied into a place that
+// lasts as long as the statement, and that is lent, as a number written out is. Each of its
+// values written with `read` is lent where it is, as before.
+enum Color : ICopyable, IEquatable {
+    Red
+    Blue
+}
+
+struct Counter {
+    int seen = 0
+    int other = 1
+
+    void look(ref this, read int value) {
+        this.seen += value
+    }
+}
+
+const int ONE = 1
+const int TWO = 2
+
+void show(read int value) {
+    print(value)
+}
+
+void showLong(read long value) {
+    print(value)
+}
+
+void showPair(read (int, int) pair) {
+    print(pair.1)
+}
+
+void showFlag(read bool flag) {
+    print(flag)
+}
+
+void showColor(read Color color) {
+    print(color == Color.Blue)
+}
+
+// The copy is what is lent: `ref x` beside it changes `x`, and the copy keeps the value chosen.
+void showChanging(read int value, ref int other) {
+    other = 30
+    print(value)
+}
+
+void take<T>(read T value) where T : IFormattable {
+    print(value)
+}
+
+async void showAsync(read int value) {
+    print(value)
+}
+
+// Lent where they are, the borrow lasts as long as the places do.
+read int pick(read Counter counter, bool first) from counter {
+    return first ? read counter.seen : read counter.other
+}
+
+read int either(read int first, read int second, bool ok) from first, second {
+    return ok ? first : second
+}
+
+async void main() {
+    var ok = true
+    var no = false
+    var x = 7
+    var y = 8
+    int? missing = null
+    int? found = 9
+    show(ok ? 1 : 2)
+    show(no ? ONE : TWO)
+    show(ok ? x : y)
+    show(no ? x + 1 : y * 2)
+    show(no ? read x : 3)
+    show(ok ? read x : read y)
+    show(ok ? 1 : no ? 2 : 3)
+    show(missing ?? 4)
+    show(found ?? 4)
+    show(read missing ?? 5)
+    show(read missing ?? read y)
+    show(match ok {
+        true => 10
+        false => 11
+    })
+    showLong(no ? 12 : 13)
+    showPair(ok ? (1, 14) : (2, 15))
+    showFlag(no ? true : false)
+    showColor(ok ? Color.Blue : Color.Red)
+    showChanging(ok ? x : y, ref x)
+    print(x)
+    take(ok ? 16 : 17)
+    take(no ? x : 18)
+    await showAsync(ok ? 19 : 20)
+    var counter = Counter {}
+    counter.look(ok ? 21 : 22)
+    print(counter.seen)
+    print(pick(counter, false))
+    print(either(23, 24, no))
+    var names = HashMap<int, string>()
+    names.add(1, "one")
+    print(names[ok ? 1 : 2])
+    print(names.get(no ? 1 : 2) ?? "none")
+    var list = List<int> { 25, 26 }
+    print(list.contains(ok ? 26 : 27))
+    Func<read int, void> shown = show
+    shown(ok ? 28 : 29)
+}

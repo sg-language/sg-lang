@@ -1,0 +1,62 @@
+// A value that chooses between values of a type that is copied is lent whole where a `read T`
+// is declared, so a `read` written in front of it says it again: the fix takes the word away,
+// with the parentheses it needed. What is lent is a copy, which ends with the line: where the
+// borrow is kept, the hint lends each value where it is, or names the value first.
+struct Counter {
+    int seen = 0
+    int other = 1
+}
+
+struct View<from source> {
+    read int count
+}
+
+void show(read int value) {
+    print(value)
+}
+
+read int looked(read int value) from value {
+    return value
+}
+
+void wordInFront() {
+    var ok = true
+    var x = 1
+    var y = 2
+    show(read (ok ? x : y))
+}
+
+void wordInFrontInParentheses() {
+    int? maybe = null
+    show((read (maybe ?? 3)))
+}
+
+void wordInFrontOfAMatch() {
+    var ok = true
+    show(read (match ok {
+        true => 4
+        false => 5
+    }))
+}
+
+read int returned(read Counter counter, bool first) from counter {
+    return first ? counter.seen : counter.other
+}
+
+void keptByTheCall() {
+    var ok = true
+    var x = 1
+    var y = 2
+    var kept = looked(ok ? x : y)
+    show(kept)
+}
+
+void keptInAField() {
+    var ok = true
+    var view = View { count = ok ? 1 : 2 }
+    show(view.count)
+}
+
+void main() {
+    wordInFront()
+}

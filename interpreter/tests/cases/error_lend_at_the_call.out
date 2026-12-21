@@ -114,9 +114,3 @@ error: expected `read string`, found `string`
  148 |     show(load() ?? s)
      |          ^^^^^^^^^^^
   hint: lend it with `read`: `read (load() ?? s)`
-
-error: expected `read int`, found `int`
-  --> error_lend_at_the_call.sg:153:11
- 153 |     weigh(few ?? 0)
-     |           ^^^^^^^^
-  hint: lend it with `read`: `read (few ?? 0)`
