@@ -86,11 +86,13 @@ DESCRIPTION
      fraction a double. A lambda given to a read Func<T, U> parameter says U
      by what it returns, once the arguments before it have said T: its body is
      read for the first value it returns, and the values after it are held to
-     that, so mapAll(xs, x => x * 2) gives a List<int>. Nothing but the
-     arguments is looked at, not the type the value of the call goes to. Where
-     the arguments do not say a type parameter, or another type is meant, the
-     types are written between < and > after the name, all of them:
-     larger<long>(1, 2).
+     that, so mapAll(xs, x => x * 2) gives a List<int>. A value chosen by ?:,
+     a match or ?? says it by its arms, and is then given as where the
+     parameter names that type, each arm lent to a read T as it would be
+     alone: take(ok ? "sent" : "refused"). Nothing but the arguments is looked
+     at, not the type the value of the call goes to. Where the arguments do
+     not say a type parameter, or another type is meant, the types are written
+     between < and > after the name, all of them: larger<long>(1, 2).
 
      The compiler makes a copy of the function for each list of types it is
      called with in the whole program, and compiles each copy as a function

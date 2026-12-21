@@ -23919,6 +23919,7 @@ impl<'a> Checker<'a> {
         let mut waiting: Vec<(usize, Ty)> = Vec::new();
         let mut from_arg: Vec<Option<Span>> = vec![None; generics.len()];
         let mut lambdas: Vec<usize> = Vec::new();
+        let mut chosen: Vec<usize> = Vec::new();
         for (place, param) in sig.params.iter().enumerate().take(written_args) {
             let arg = &mut args[place];
             // A lambda says nothing of the types: it is read with them, once they are found.
@@ -23932,6 +23933,28 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let before: Vec<bool> = given.iter().map(Option::is_some).collect();
+            // A value chosen by `?:`, `match` or `??` says its type from a copy, and is read
+            // with the type found, as where the parameter names no type parameter: each arm
+            // is then lent to a `read T` as it would be alone, `take(ok ? "sent" : "refused")`.
+            let picks = matches!(arg.kind, ExprKind::Cond { .. } | ExprKind::Match { .. } | ExprKind::Coalesce { .. });
+            let copied = match picks {
+                true => self.found_of_copy(arg)?,
+                false => None,
+            };
+            if let Some(found) = copied {
+                infer(param, &found, generics, &mut given);
+                for (at, was) in before.iter().enumerate() {
+                    if !was && given[at].is_some() {
+                        from_arg[at] = Some(arg.span);
+                    }
+                }
+                self.found_refused(short, generics, &before, &given, arg.span, true)?;
+                match open_in(param, generics, &given) {
+                    true => chosen.push(place),
+                    false => self.arg(arg, &of(param, &given))?,
+                }
+                continue;
+            }
             let found = self.arg_found(arg, param, None)?;
             infer(param, &found, generics, &mut given);
             for (at, was) in before.iter().enumerate() {
@@ -23964,7 +23987,7 @@ impl<'a> Checker<'a> {
             let found = kept_as_async(&mut args[place], found, &expected);
             self.arg_fits(&mut args[place], found, &expected)?;
         }
-        for place in lambdas {
+        for place in lambdas.into_iter().chain(chosen) {
             self.arg(&mut args[place], &of(&sig.params[place], &given))?;
         }
         let params: Vec<Ty> = sig.params.iter().map(|param| of(param, &given)).collect();
