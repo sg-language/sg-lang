@@ -361,6 +361,7 @@ pub(crate) fn children<'a>(expr: &'a Expr, each: &mut dyn FnMut(&'a Expr)) {
             arms.iter().filter_map(|arm| arm.op.call()).for_each(&mut *each);
             arms.iter().filter_map(|arm| arm.value.as_ref()).for_each(&mut *each);
         }
-        ExprKind::Lambda(lambda) => lambda.value.iter().for_each(each),
+        ExprKind::Lambda(lambda) | ExprKind::LentTemplate { lambda, .. } => lambda.value.iter().for_each(each),
+        ExprKind::KeptPlace { .. } => {}
     }
 }

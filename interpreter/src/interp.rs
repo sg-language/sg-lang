@@ -617,6 +617,9 @@ pub enum Value {
     /// cells of the variables around it that it reaches, shared with the frame it was written
     /// in, so what it writes there is written there.
     Lambda(Rc<(usize, Vec<(String, Cell)>)>),
+    /// A template lent to a function (choice 3973): the lambda that makes its calls on the `R`
+    /// it is given, with what it reaches, and the number of its record.
+    Template(Rc<(usize, Vec<(String, Cell)>)>, usize),
     /// `HashSet<T>`: the items, each under itself as the key.
     Set(Rc<RefCell<Table<Value>>>),
     /// What `format` writes into.
@@ -7357,6 +7360,26 @@ impl<'a, 'e> Interp<'a, 'e> {
             ExprKind::Interp(..) => self.interp_value(expr, frame),
             ExprKind::Template { .. } => self.template_value(expr, frame),
             ExprKind::Record { template, place } => Ok(Value::Record(*template, *place)),
+            // A template lent reaches what its values name, as a lambda does (choice 3973).
+            ExprKind::LentTemplate { template, lambda } => {
+                self.lambdas.entry(lambda.id).or_insert(lambda);
+                let reached = lambda.reaches.iter().filter_map(|name| frame.scopes.iter().rev().find_map(|scope| scope.get(name)).map(|slot| (name.clone(), slot.clone()))).collect();
+                Ok(Value::Template(Rc::new((lambda.id, reached)), *template))
+            }
+            // A value of a kept line, as it was looked at where the line was kept (proposal 9 of
+            // the template); a line inside it is its text.
+            ExprKind::KeptPlace { var, index } => {
+                let Value::FmtKept(line) = fresh(&frame.slot(var).borrow()) else { unreachable!("the checker reads a place of a kept line") };
+                match line.iter().filter(|piece| !matches!(piece, FmtPiece::Text(_))).nth(*index) {
+                    Some(FmtPiece::Value(value, ..)) => Ok(value.clone()),
+                    Some(FmtPiece::Line(pieces, _)) => {
+                        let mut text = String::new();
+                        self.write_pieces(pieces, &mut text)?;
+                        Ok(Value::Fmt(text.into()))
+                    }
+                    _ => unreachable!("the checker reads a place the line has"),
+                }
+            }
             // `Channel<T>(n)`: the end that receives, of a channel with room for `n` items.
             ExprKind::Collection { ty, .. } if ty.name == "Channel" => self.collection_value2(expr, frame),
             ExprKind::Collection { .. } => self.collection_value(expr, frame),
@@ -8918,6 +8941,15 @@ impl<'a, 'e> Interp<'a, 'e> {
                 // What a template's record gives (choices 3398, 3404).
                 if let Value::Record(template, place) = recv {
                     return self.record_method(template, place, name, args, frame);
+                }
+                // A template lent (choice 3973): its record, or its calls made on the `R` that
+                // `into` is lent, which read its values now.
+                if let Value::Template(lambda, template) = &recv {
+                    if name == "template" {
+                        return Ok(Value::Record(*template, None));
+                    }
+                    let values = self.values(args, frame)?;
+                    return self.run_lambda(lambda, values, expr.span);
                 }
                 // `f.write(x)` inside a `format` method.
                 if let Value::Formatter(written) = &recv {

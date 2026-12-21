@@ -1,0 +1,6 @@
+error: a value of a `Template<Line>` holds no `try`
+  the template is lent to the call, and its values are read inside the function when it makes them into a `Line`, or not at all: there it cannot leave the function it is written in
+  --> error_template_lent_try.sg:26:18
+ 26 |     show($"half {try half(4)}")
+    |                  ^^^^^^^^^^^
+  hint: read it into a variable first, `var value = try half(4)`, and write `{value}` in the template

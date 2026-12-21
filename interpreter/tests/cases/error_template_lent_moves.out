@@ -1,0 +1,6 @@
+error: a value of a template lent cannot move `name`, which it reaches from around it
+  the values are read when the function the template is lent to asks for them, many times or none: what one moves would be gone for the next, or not moved at all
+  --> error_template_lent_moves.sg:26:21
+ 26 |     show($"{consume(name)}")
+    |                     ^^^^
+  hint: give it a copy (`name.clone()`), or read the value into a variable before the call

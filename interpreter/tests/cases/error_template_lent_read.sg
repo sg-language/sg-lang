@@ -1,0 +1,26 @@
+// A `Template<R>` is lent already: no `read` is written in front of it (choice 3988).
+struct Line : IFromTemplate {
+    string made
+
+    void text(ref this, read string piece) {
+        this.made = $"{this.made}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value) where T : IFormattable {
+        this.made = $"{this.made}{value}".toString()
+    }
+}
+
+void show(Template<Line> text) {
+    var line = Line { made = "" }
+    text.into(ref line)
+    print(line.made)
+}
+
+void take(read Template<Line> text) {
+    show(text)
+}
+
+void main() {
+    take($"a")
+}

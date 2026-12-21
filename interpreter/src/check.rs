@@ -40,7 +40,7 @@ pub const HOLE: &str = "sgCompletionHere_7f3a";
 /// 2250), as for a type written in SG in the language's own module (`Duration`, 2192). A folder
 /// still cannot be named as one of them (1591, 2253). The site reads this list: each of them is a
 /// name of the index of `sg help` (choice 2978).
-pub(crate) const BUILTIN_TYPES: &[&str] = &["Result", "List", "HashMap", "HashSet", "Func", "CFunc", "TextError", "NumberError", "IoError", "Cancelled", "File", "Stdin", "Stdout", "Stderr", "Task", "TaskGroup", "CancellationSource", "CancellationToken", "TcpListener", "TcpStream", "UnixListener", "UnixStream", "Memory", "C", "CString", "OperatingSystem", "Channel", "Sender", "Atomic"];
+pub(crate) const BUILTIN_TYPES: &[&str] = &["Result", "List", "HashMap", "HashSet", "Func", "CFunc", "TextError", "NumberError", "IoError", "Cancelled", "File", "Stdin", "Stdout", "Stderr", "Task", "TaskGroup", "CancellationSource", "CancellationToken", "TcpListener", "TcpStream", "UnixListener", "UnixStream", "Memory", "C", "CString", "OperatingSystem", "Channel", "Sender", "Atomic", "Template"];
 
 /// The types no program can name again (choice 2250): the words of the language, whose values
 /// the syntax itself writes (the types of numbers, `bool`, `char`, `string`, `void`), and the
@@ -1335,7 +1335,8 @@ fn closed_in(ty: &Ty, names: &Names) -> Option<String> {
         | Ty::Atomic(inner)
         | Ty::Raw(inner)
         | Ty::Read(inner)
-        | Ty::Ref(inner) => closed_in(inner, names),
+        | Ty::Ref(inner)
+        | Ty::Template(inner) => closed_in(inner, names),
         Ty::Result(a, b) | Ty::Map(a, b) | Ty::Entry(a, b) => closed_in(a, names).or_else(|| closed_in(b, names)),
         Ty::Func(params, ret, _) | Ty::CFunc(params, ret) => params.iter().find_map(|param| closed_in(param, names)).or_else(|| closed_in(ret, names)),
         Ty::Tuple(items, _) => items.iter().find_map(|item| closed_in(item, names)),
@@ -1410,6 +1411,9 @@ pub fn language_type(ty: &Ty) -> Option<String> {
         Ty::Shared(inner, _) => return language_type(inner),
         Ty::Weak(..) => "weak",
         Ty::Result(..) => "Result",
+        Ty::TemplateText => "TemplateText",
+        Ty::Place => "Place",
+        Ty::Template(_) => "Template",
         // `name` of an async function value (choice 3773); a `Func` that does not wait has none.
         Ty::Func(_, _, true) => "Func",
         // What a `where` gives a value of a type parameter by name (choices 2820, 2842).
@@ -4126,6 +4130,7 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
 
     // Every alias names a type, also one that nothing uses yet.
     for alias in &prog.aliases {
+        TEMPLATE_NAMED.with(|set| set.set(true));
         let ty = resolve_type(&alias.ty, names, false).map_err(|diag| if alias.distinct { distinct_of_nothing(diag) } else { alias_names_nothing(diag) })?;
         let ty = match alias.distinct {
             true => distinct_of(&alias.name, ty, &alias.ty)?,
@@ -4337,6 +4342,13 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
         .collect();
     let of_field = |decl: &ConstDecl, mut diag: Diag| {
         if let Some(what) = defaults.get(&decl.name) {
+            // A template lent has its values where the call writes it (choice 3973).
+            if diag.msg.ends_with("is a parameter of a function, and nothing else") {
+                let shown = diag.msg.trim_start_matches("a ").trim_end_matches(" is a parameter of a function, and nothing else").to_string();
+                return Diag::error(diag.span, format!("a {shown} parameter has no default value"))
+                    .note("a template is lent by the call that writes it, with the values it names there")
+                    .hint("take the default away: each call gives the `$\"...\"` it writes");
+            }
             diag.msg = diag.msg.replacen("a const cannot hold a", &format!("the default value of {what} cannot be a"), 1).replacen("a const cannot read it", &format!("the default value of {what} cannot read it"), 1);
             diag.notes = vec![default_note(what)];
         }
@@ -6456,6 +6468,8 @@ fn vector_of(item: Ty, count: usize, span: Span) -> Res<Ty> {
 
 fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
     let async_param = ASYNC_PARAM.with(|set| set.take());
+    // A `Template<R>` is the whole type of a parameter, or what an alias names (choice 3973).
+    let template_here = TEMPLATE_NAMED.with(|set| set.take()) || async_param.is_some();
     // `std.List<int>`, `std.StreamReader`: the language's type, also where the program has a
     // type of that name (choice 2251).
     let language;
@@ -6498,12 +6512,12 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
                 _ => "a vector holds numbers, and a type parameter may be any type",
             }));
     }
-    if param.is_none() && !matches!(ty.name.as_str(), "Result" | "List" | "HashMap" | "HashSet" | "Func" | "CFunc" | "Task" | "Channel" | "Sender" | PARENS) && !is_tuple(&ty.name) && !ty.args.is_empty() {
+    if param.is_none() && !matches!(ty.name.as_str(), "Result" | "List" | "HashMap" | "HashSet" | "Func" | "CFunc" | "Task" | "Channel" | "Sender" | "Template" | PARENS) && !is_tuple(&ty.name) && !ty.args.is_empty() {
         // A type of the program says below whether it takes types, and a name that is no type
         // is told as one.
         if !own && (Ty::from_name(&ty.name).is_some() || is_builtin_name(&ty.name)) {
             return Err(Diag::error(ty.span, format!("`{}` is not a type written with types between `<` and `>`", ty.name))
-                .note("those of the language are `Result<T, E>`, `List<T>`, `HashMap<K, V>`, `HashSet<T>`, `Func<A, R>`, `Task<R>`, `Channel<T>` and `Sender<T>`; a struct of the program is, when it has type parameters: `struct Stack<T>`"));
+                .note("those of the language are `Result<T, E>`, `List<T>`, `HashMap<K, V>`, `HashSet<T>`, `Func<A, R>`, `Task<R>`, `Channel<T>`, `Sender<T>` and `Template<R>`; a struct of the program is, when it has type parameters: `struct Stack<T>`"));
         }
     }
     // A borrow where a type of the language keeps values: a task and a channel by the thread
@@ -6673,8 +6687,42 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
                     None => diag.hint("an async function kept in a value is a `Func<..., async R>`, without `read`"),
                 });
             }
-            let resolved = params.iter().map(|param| resolve_type(param, names, false)).collect::<Res<Vec<_>>>()?;
+            // A parameter of the function may be a template lent, as one of a function is (choice
+            // 3988).
+            let resolved = params
+                .iter()
+                .map(|param| {
+                    TEMPLATE_NAMED.with(|set| set.set(true));
+                    resolve_type(param, names, false)
+                })
+                .collect::<Res<Vec<_>>>()?;
             Ty::Func(resolved.into(), Box::new(resolve_type(ret, names, true)?), ty.is_async)
+        }
+        // A template lent to a function (choice 3973): made into the `R` it names when the
+        // function asks for it.
+        _ if !own && ty.name == "Template" => {
+            let [made] = ty.args.as_slice() else {
+                return Err(Diag::error(ty.span, "`Template` is written with the type the template is made into: `Template<R>`")
+                    .note("`R` is a struct that names `IFromTemplate`"));
+            };
+            if made.mode.is_some() {
+                return Err(Diag::error(made.span, "a template is made into a value, not a borrow: `Template<R>`").hint("take `read` or `ref` away"));
+            }
+            let made_ty = resolve_type(made, names, false)?;
+            match &made_ty {
+                Ty::Struct(name) if names.from_template.contains(base_name(name)) => {}
+                Ty::Param(name, _) => {
+                    return Err(Diag::error(made.span, format!("a `Template<{name}>` of a type parameter is not in the language yet"))
+                        .note("a template is lent to a function that makes it into a type it names, a struct that names `IFromTemplate`")
+                        .hint("name the struct: `Template<Page>`"));
+                }
+                _ => {
+                    return Err(Diag::error(made.span, format!("`{made_ty}` is not made from a template: it does not name `IFromTemplate`"))
+                        .note("a template is made into a struct that names `IFromTemplate`, by its `text` and `value`")
+                        .hint("`struct Name : IFromTemplate { ... }`, and `Template<Name>`"));
+                }
+            }
+            Ty::Template(Box::new(made_ty))
         }
         // A pointer to a function as C calls it: what it takes, then what it returns, all of
         // them types of C (checked once the fields of every type are known).
@@ -6838,6 +6886,7 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
                             stack.0.push(full.clone());
                             stack.1.insert(full.clone());
                         });
+                        TEMPLATE_NAMED.with(|set| set.set(true));
                         let resolved = resolve_type(target, names, false).map_err(|diag| if names.distinct.contains(&full) { distinct_of_nothing(diag) } else { alias_names_nothing(diag) });
                         RESOLVING.with(|stack| {
                             let mut stack = stack.borrow_mut();
@@ -7106,11 +7155,36 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
     if let Some(layouts) = &names.layouts {
         too_big(&resolved, layouts, ty.span)?;
     }
+    template_placed(&resolved, ty, template_here)?;
     Ok(match ty.mode {
         Some(Mode::Read) => Ty::Read(Box::new(resolved)),
         Some(Mode::Ref) => Ty::Ref(Box::new(resolved)),
         None => resolved,
     })
+}
+
+/// A `Template<R>` is the whole type of a parameter, written without `read` or `ref` since it
+/// is lent already, or what an alias names (choice 3973): a function cannot keep it.
+fn template_placed(resolved: &Ty, ty: &TypeExpr, here: bool) -> Res<()> {
+    let mut inner = resolved;
+    let mut around = false;
+    while let Ty::Nullable(next) | Ty::Ptr(next) | Ty::Array(next, _) | Ty::Slice(next) | Ty::Raw(next) | Ty::Shared(next, _) | Ty::Weak(next, _) | Ty::Atomic(next) = inner {
+        inner = next;
+        around = true;
+    }
+    let Ty::Template(made) = inner else { return Ok(()) };
+    if !around && ty.mode.is_some() {
+        let word = if ty.mode == Some(Mode::Read) { "read" } else { "ref" };
+        return Err(Diag::error(ty.span, format!("a `Template<{made}>` is lent already, so `{word}` is not written in front of it"))
+            .note("the function reads its values when it asks for them, and does not keep it")
+            .hint(format!("`Template<{made}> name`")));
+    }
+    if around || !here {
+        return Err(Diag::error(ty.span, format!("a `Template<{made}>` is a parameter of a function, and nothing else"))
+            .note(format!("it is lent to the call: its values are read where the template is written, when the function makes it into a `{made}`, so the function cannot keep it"))
+            .hint(format!("a parameter, `Template<{made}> text`, or keep a `{made}` made from the template: `{made} made = $\"...\"`")));
+    }
+    Ok(())
 }
 
 /// An interface of the program's own written as a type (choices 2915, 2917, 2918): `read
@@ -7415,7 +7489,7 @@ impl Zeros<'_> {
             Ty::Param(..) => named("a type parameter"),
             Ty::Interface(_) | Ty::Func(..) | Ty::Ptr(_) | Ty::Shared(..) | Ty::Weak(..) | Ty::Locked(_) | Ty::Task(_) | Ty::Group | Ty::Channel(_) | Ty::Sender(_) | Ty::Source | Ty::Token => none(None),
             Ty::Listener(_) | Ty::Socket(_) | Ty::Reader(_) | Ty::Writer | Ty::CString | Ty::Char | Ty::Read(_) | Ty::Ref(_) | Ty::Slice(_) | Ty::TextIter(_) => none(None),
-            Ty::Fmt | Ty::Void | Ty::Never | Ty::Null | Ty::Entry(..) | Ty::Formatter | Ty::TemplateText | Ty::Place | Ty::Item => none(None),
+            Ty::Fmt | Ty::Void | Ty::Never | Ty::Null | Ty::Entry(..) | Ty::Formatter | Ty::TemplateText | Ty::Place | Ty::Template(_) | Ty::Item => none(None),
         }
     }
 }
@@ -7804,6 +7878,9 @@ thread_local! {
     /// parameter of an async function is the one place a `read Func<..., async R>` is written (choice
     /// 3039). Taken by the type itself, not by those in it.
     static ASYNC_PARAM: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    /// Set where a `Template<R>` may be the whole type though no parameter is resolved: the
+    /// type an alias names, which a parameter then names (choice 3973).
+    static TEMPLATE_NAMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The count each `[Name]` in a type stood for, by where the name is written, and the full
     /// name of the const.
     static SIZES: std::cell::RefCell<std::collections::BTreeMap<usize, (usize, String)>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
@@ -7908,7 +7985,7 @@ fn no_type_argument(ty: &Ty, names: &Names) -> Option<&'static str> {
         Ty::Read(_) | Ty::Ref(_) | Ty::Slice(_) => Some("a borrow"),
         Ty::Void | Ty::Null | Ty::Never => Some("no type of a value"),
         Ty::Fmt => Some("a formatted text, which borrows the values it writes"),
-        Ty::Formatter | Ty::Entry(..) => Some("a value that is only lent"),
+        Ty::Formatter | Ty::Entry(..) | Ty::Template(_) => Some("a value that is only lent"),
         Ty::Interface(_) => Some("an interface, and a value of one is lent or owned on the heap: it has no size of its own"),
         _ if lends(ty, names) => Some(CARRIES_A_BORROW),
         // A task is waited for, and a program that runs too, by the code that started it.
@@ -8458,7 +8535,7 @@ fn stays(ty: &Ty, structs: &Structs, enums: &Enums, names: &Names, seen: &mut Ve
 fn stays_in(ty: &Ty, structs: &Structs, enums: &Enums, names: &Names, seen: &mut Vec<(String, bool)>, promised: bool) -> Option<(Ty, String)> {
     let stays = |ty: &Ty, seen: &mut Vec<(String, bool)>| stays_in(ty, structs, enums, names, seen, promised);
     match ty {
-        Ty::Read(_) | Ty::Ref(_) | Ty::Slice(_) | Ty::TextIter(_) | Ty::Reader(true) | Ty::Entry(..) | Ty::Formatter | Ty::Task(_) | Ty::Group | Ty::Items => Some((ty.clone(), String::new())),
+        Ty::Read(_) | Ty::Ref(_) | Ty::Slice(_) | Ty::TextIter(_) | Ty::Reader(true) | Ty::Entry(..) | Ty::Formatter | Ty::Template(_) | Ty::Task(_) | Ty::Group | Ty::Items => Some((ty.clone(), String::new())),
         // What a type parameter is, each call says: it goes to another task where its `where`
         // asks for `ISendable` (choice 2816).
         Ty::Param(_, bounds) if bounds.has("ISendable") => None,
@@ -9954,6 +10031,43 @@ fn template_local(number: usize) -> String {
     format!("(template {number})")
 }
 
+/// The name of the parameter of a template lent (choice 3973), the `R` it is made into, lent
+/// to change: as hidden as `template_local`, whose calls it shares.
+fn template_into(number: usize) -> String {
+    format!("(template {number} into)")
+}
+
+/// The record of a template, written in the read-only data (choice 3398): its number.
+fn template_record(text: String, span: Span, places: Vec<PlaceRecord>) -> usize {
+    TEMPLATES.with(|list| {
+        let mut list = list.borrow_mut();
+        list.push(TemplateRecord { text, span, places });
+        list.len() - 1
+    })
+}
+
+/// A `$"..."` kept in a variable (choice 2343), as it was written: made into a type later, or
+/// lent as a `Template<R>`, from its places as they were looked at there (proposal 9 of the
+/// template).
+struct KeptLine {
+    /// Where the `$"..."` is written.
+    span: Span,
+    parts: Vec<KeptPart>,
+}
+
+enum KeptPart {
+    Text(String),
+    /// A value: its type, the text it was written by and what follows it.
+    Place { ty: Ty, written: String, spec: Option<Spec> },
+}
+
+/// A piece of a template, as the calls of its type are made from it: the text between two
+/// values, or a value with what follows it.
+enum Piece {
+    Text(String),
+    Value(Box<Expr>, Option<Spec>),
+}
+
 /// Whether a call of a member of a type is one the compiler makes of a template (choice 3396):
 /// `begin` is given the record of the template, and no program writes one.
 fn made_from_record(args: &[Expr]) -> bool {
@@ -10836,6 +10950,13 @@ struct Checker<'a> {
     /// The calls `Log.debug(text)` and the others already put inside `if Log.isOn(...)`, by
     /// where they start (choice 1447).
     log_guarded: HashSet<usize>,
+    /// What each variable that keeps a `$"..."` (choice 2343) keeps, by the `id` of the
+    /// variable: made into a type where one is asked for, or lent as a `Template<R>`
+    /// (proposal 9 of the template).
+    kept_lines: HashMap<usize, Rc<KeptLine>>,
+    /// The calls given a template lent and no lambda, by where they start: what they were lent
+    /// is told as held while the template's values are read (choice 3973).
+    lent_templates: HashSet<usize>,
     /// The names of the arms being checked that take a `T?` below an arm `null` with `when`:
     /// they stay `T?`, and the message that meets one says why.
     null_under_condition: Vec<String>,
@@ -11352,6 +11473,8 @@ impl<'a> Checker<'a> {
             arm: None,
             unsafe_at: None,
             log_guarded: HashSet::new(),
+            kept_lines: HashMap::new(),
+            lent_templates: HashSet::new(),
             null_under_condition: Vec::new(),
             equals_made: false,
             flags_made: None,
@@ -13145,7 +13268,10 @@ impl<'a> Checker<'a> {
             ExprKind::Template { .. } | ExprKind::Record { .. } => Vec::new(),
             // What a lambda reaches it borrows only while it runs, within the call it is given
             // to (`lambda_args`): it keeps nothing.
-            ExprKind::Lambda(_) => Vec::new(),
+            ExprKind::Lambda(_) | ExprKind::LentTemplate { .. } => Vec::new(),
+            // A value of a kept line is looked at through the variable, which holds what it
+            // borrows (choice 2110); it is only lent to a call of the template.
+            ExprKind::KeptPlace { .. } => Vec::new(),
             ExprKind::Unary(..) | ExprKind::Binary(..) | ExprKind::Cast { .. } | ExprKind::Atomic(_) | ExprKind::IsNull { .. } | ExprKind::IsVariant { .. } => Vec::new(),
             ExprKind::Allocate { .. } | ExprKind::SizeOf { .. } | ExprKind::RawCast { .. } | ExprKind::CVar(_) | ExprKind::Return(_) | ExprKind::Constant { .. } => Vec::new(),
             ExprKind::FuncRef(_) | ExprKind::Const(_) | ExprKind::Static(_) | ExprKind::Embed(..) => Vec::new(),
@@ -13421,6 +13547,17 @@ impl<'a> Checker<'a> {
             }
             // What a call given a lambda was lent, it holds while the lambda runs (choice 3016):
             // the holder is the variable no one can name, of `lambda_bodies`.
+            if holder.strip_prefix(LENT).and_then(|at| at.parse().ok()).is_some_and(|at: usize| self.lent_templates.contains(&at)) {
+                let diag = match clash.access {
+                    Access::Read => Diag::error(clash.span, format!("`{text}` cannot be used here: the call this template is lent to holds a `ref` borrow of it until it returns")),
+                    Access::Write => Diag::error(clash.span, format!("`{text}` cannot be changed here: the call this template is lent to borrows it until it returns")),
+                    Access::Move | Access::Gone => Diag::error(clash.span, format!("`{text}` cannot be moved here: the call this template is lent to borrows it until it returns")),
+                };
+                return Err(diag
+                    .related(clash.loan.span, "it is lent to the call here")
+                    .note("the values of the template are read inside the call, while the call holds what it was given")
+                    .hint("read the value into a variable before the call, and write the variable in the template"));
+            }
             if holder.starts_with(LENT) {
                 let diag = match clash.access {
                     Access::Read => Diag::error(clash.span, format!("`{text}` cannot be used here: the call this lambda is given to holds a `ref` borrow of it until it returns")),
@@ -14380,6 +14517,13 @@ impl<'a> Checker<'a> {
                             return Err(Diag::error(init.span, "`var` cannot find a type from `null` alone")
                                 .hint(format!("write the type, for example `int? {name} = null`")))
                         }
+                        // A template lent is not kept (choice 3973).
+                        Ty::Template(made) => {
+                            let text = &self.src[init.span.start..init.span.end];
+                            return Err(Diag::error(init.span, format!("`{text}` is a `Template<{made}>`, lent to the function, which does not keep it"))
+                                .note("its values are read where the template is written, when the function asks for them")
+                                .hint(format!("make it into a `{made}` with `{text}.into(ref made)`, or give it on to a function that takes a `Template<{made}>`")));
+                        }
                         ty => ty,
                     },
                 };
@@ -14406,8 +14550,12 @@ impl<'a> Checker<'a> {
                 let sender_of = self.sender_of(init);
                 let unsent = (matches!(ty, Ty::Channel(_)) && matches!(init.kind, ExprKind::Collection { .. })).then_some(*name_span);
                 let (borrow, window) = (ty.is_borrow(), ty.is_borrow() && window_step(init).is_some());
+                let kept = self.kept_line_of(&ty, init);
                 self.declare_local(name, ty, *name_span)?;
                 let id = self.find(name).expect("just declared").id;
+                if let Some(kept) = kept {
+                    self.kept_lines.insert(id, kept);
+                }
                 if borrow {
                     self.borrows.declared_borrows.insert(id);
                 }
@@ -15925,7 +16073,10 @@ impl<'a> Checker<'a> {
     /// it was lent for the body of the loop. What a body reads of the names around it, it
     /// borrows with `read`, and what it writes to, with `ref`, for as long as it runs.
     fn lambda_bodies(&mut self, call: &mut Expr) -> Res<()> {
-        let not_lambda = |arg: &&Expr| !matches!(arg.kind, ExprKind::Lambda(_));
+        let not_lambda = |arg: &&Expr| !matches!(arg.kind, ExprKind::Lambda(_) | ExprKind::LentTemplate { .. });
+        // A template lent is called through its record, not by a copy of the function (choice
+        // 3973): it goes through an interface or a function value too.
+        let is_lambda = |arg: &&Expr| matches!(arg.kind, ExprKind::Lambda(_));
         // The compiled call runs a copy of the function made for the lambda (choice 3019): the
         // function is one the call names (choice 3031).
         let (ExprKind::Call { args, callee, .. } | ExprKind::Method { args, callee, .. }) = &call.kind else { unreachable!("only a call is given lambdas") };
@@ -15934,14 +16085,14 @@ impl<'a> Checker<'a> {
             Callee::Interface { .. } => Some("an interface"),
             _ => None,
         };
-        if let (Some(through), Some(lambda)) = (through, args.iter().find(|arg| !not_lambda(arg))) {
+        if let (Some(through), Some(lambda)) = (through, args.iter().find(is_lambda)) {
             return Err(Diag::error(lambda.span, format!("a lambda is given only to a call that names the function it runs, and this call goes through {through}"))
                 .note("the call runs a copy of the function it calls made for the lambda, which calls the lambda's body where the function calls its parameter: the function has to be known where the call is written")
                 .hint("give it a function written at the top level, by its name, or call the method on a value of its own type"));
         }
         // Each lambda is a new one where the copy of the function around it is (choice 3020).
         if let Some(&to) = self.callees.borrow().get(&call.span.start) {
-            for lambda in args.iter().filter(|arg| !not_lambda(arg)) {
+            for lambda in args.iter().filter(is_lambda) {
                 LENT_CALLS.with(|found| found.borrow_mut().push((self.me, to, false, lambda.span)));
             }
         }
@@ -15981,16 +16132,19 @@ impl<'a> Checker<'a> {
         let held = Ty::Read(Box::new(Ty::Bool));
         self.scopes.last_mut().expect("an open scope").vars.push(Var { id: holder, decl_loops, loans: lent, param: false, name: format!("{LENT}{}", call.span.start), unopened: None, declared: held.clone(), current: held, moved: Moved::default(), assigned: 0, at: call.span, sender_of: None, unsent: None, opened: false });
         let (ExprKind::Call { args, .. } | ExprKind::Method { args, .. }) = &mut call.kind else { unreachable!("matched above") };
+        if !args.iter().any(|arg| is_lambda(&arg)) {
+            self.lent_templates.insert(call.span.start);
+        }
         for arg in args.iter_mut() {
             let span = arg.span;
-            if let ExprKind::Lambda(lambda) = &mut arg.kind {
+            if let ExprKind::Lambda(lambda) | ExprKind::LentTemplate { lambda, .. } = &mut arg.kind {
                 self.lambda_body(lambda, span)?;
             }
         }
         // What a lambda reads and nothing changes while the call runs, once every part of the
         // call is read: its compiled body may hold a copy.
         for arg in args.iter_mut() {
-            if let ExprKind::Lambda(lambda) = &mut arg.kind {
+            if let ExprKind::Lambda(lambda) | ExprKind::LentTemplate { lambda, .. } = &mut arg.kind {
                 lambda.copied = lambda.reaches.iter().filter(|name| self.unchanged_in(name, call.span)).cloned().collect();
             }
         }
@@ -16083,6 +16237,11 @@ impl<'a> Checker<'a> {
                     (_, _, Some((path, at))) => (format!("{}.{path}", var.name), *at),
                     _ => continue,
                 };
+                if lambda.params.first().is_some_and(|(name, _)| name.starts_with("(template ")) {
+                    return Err(Diag::error(at, format!("a value of a template lent cannot move `{what}`, which it reaches from around it"))
+                        .note("the values are read when the function the template is lent to asks for them, many times or none: what one moves would be gone for the next, or not moved at all")
+                        .hint(format!("give it a copy (`{what}.clone()`), or read the value into a variable before the call")));
+                }
                 return Err(Diag::error(at, format!("a lambda cannot move `{what}`, which it reaches from around it"))
                     .related(span, "the lambda is written here")
                     .note("the lambda may run many times, or none: what it moves would be gone for the next run, or not moved at all")
@@ -16116,6 +16275,8 @@ impl<'a> Checker<'a> {
         crate::waits::walk_block(&lambda.body, &mut |inner| {
             let name = match &inner.kind {
                 ExprKind::Var(name) | ExprKind::Call { name, callee: Callee::Value { .. } | Callee::CValue(_), .. } => name,
+                // A value of a kept line is read through the variable (proposal 9 of the template).
+                ExprKind::KeptPlace { var, .. } => var,
                 _ => return,
             };
             if !reaches.contains(name) && self.scopes[..base].iter().any(|scope| scope.vars.iter().any(|var| var.name == *name)) {
@@ -17051,13 +17212,36 @@ impl<'a> Checker<'a> {
         if found == *expected || found == Ty::Never {
             return Ok(());
         }
-        // A `$"..."` kept in a variable is made into a type later, in the second slice of
-        // templates (choice 3397); for now it is written where the type is asked for.
+        // A `$"..."` kept in a variable is made into a type where one is asked for, or lent as
+        // a `Template<R>`, from its values as they were looked at where it was kept (proposal 9
+        // of the template).
         if let (Ty::Fmt, Some(owner)) = (found.strip_borrow(), self.template_owner(expected)) {
-            let short = short_name(base_name(&owner)).to_string();
+            let (number, pieces) = self.kept_pieces(expr)?;
+            expr.ty = self.made_at_once(expr, &owner, number, pieces)?;
+            return Ok(());
+        }
+        if let (Ty::Fmt, Ty::Template(made)) = (found.strip_borrow(), expected) {
+            let Ty::Struct(owner) = &**made else { unreachable!("a `Template<R>` makes a struct") };
+            let (number, pieces) = self.kept_pieces(expr)?;
+            expr.ty = self.lent_from(expr, &owner.clone(), number, pieces)?;
+            return Ok(());
+        }
+        // A template lent is made into its type by `into`, on a value the function has.
+        if let Ty::Template(made) = found.strip_borrow() {
+            if expected.strip_borrow() == &**made {
+                let text = &self.src[expr.span.start..expr.span.end];
+                return Err(Diag::error(expr.span, format!("expected `{expected}`, found `{found}`"))
+                    .note(format!("a template lent is made into a `{made}` by `into`, on a `{made}` the function has: its calls are made then, without `begin`"))
+                    .hint(format!("make the `{made}` first, then `{text}.into(ref made)`")));
+            }
+        }
+        // A text where a template lent is asked for: the template keeps the text and its
+        // values apart, which a text has lost.
+        if let (Ty::Str, Ty::Template(made)) = (found.strip_borrow(), expected) {
             let text = &self.src[expr.span.start..expr.span.end];
-            return Err(Diag::error(expr.span, format!("`{text}` is a `$\"...\"` kept in a variable, and a `{short}` is made from one written where it is asked for"))
-                .hint(format!("write it as a `{short}`: `{short} {text} = $\"...\"`")));
+            return Err(Diag::error(expr.span, format!("expected `{expected}`, found `{found}`"))
+                .note(format!("a `Template<{made}>` is a `$\"...\"` written where it is given, which keeps its text and its values apart; a text has them together"))
+                .hint(format!("`$\"{{{text}}}\"`, a template whose one value is the text")));
         }
         // A text where a type made from a template is asked for: the template keeps the text and its
         // values apart, which a text has lost.
@@ -18807,7 +18991,7 @@ impl<'a> Checker<'a> {
             self.lent_to_the_end(expr, mark, stored)?;
         }
         if let ExprKind::Call { args, .. } | ExprKind::Method { args, .. } = &expr.kind {
-            if args.iter().any(|arg| matches!(&arg.kind, ExprKind::Lambda(lambda) if lambda.id == 0)) {
+            if args.iter().any(|arg| matches!(&arg.kind, ExprKind::Lambda(lambda) | ExprKind::LentTemplate { lambda, .. } if lambda.id == 0)) {
                 self.lambda_bodies(expr)?;
             }
         }
@@ -19355,12 +19539,32 @@ impl<'a> Checker<'a> {
         if let (ExprKind::Interp(_), Some(owner)) = (&expr.kind, expected.and_then(|ty| self.template_owner(ty))) {
             return self.made_from_template(expr, &owner);
         }
+        // One where a `Template<R>` is asked for is lent to the call (choice 3973).
+        if let (ExprKind::Interp(_), Some(Ty::Template(made))) = (&expr.kind, expected) {
+            let Ty::Struct(owner) = &**made else { unreachable!("a `Template<R>` makes a struct") };
+            return self.lent_template(expr, &owner.clone());
+        }
+        // A template lent is the argument itself, or a parameter given on as it is (choice
+        // 3973), as a lambda is: one chosen by `?:` or `match` would be lent where no call reads
+        // its values.
+        if let (ExprKind::Cond { .. } | ExprKind::Match { .. } | ExprKind::Coalesce { .. } | ExprKind::Select { .. }, Some(Ty::Template(made))) = (&expr.kind, expected) {
+            return Err(Diag::error(span, format!("a `Template<{made}>` is written as the argument itself, not chosen here"))
+                .note("the template is lent to the call, whose function reads its values when it asks for them")
+                .hint("make the call in each arm, each given its own `$\"...\"`"));
+        }
         match &mut expr.kind {
             // Put in after a function is checked; nothing is checked twice.
             ExprKind::Open { .. } | ExprKind::Within(_) => unreachable!("the opening of `shared checked` values comes after the check"),
             ExprKind::Template { .. } => unreachable!("a template is made into a type by the checker, which checks nothing twice"),
             ExprKind::Record { place: None, .. } => Ok(Ty::TemplateText),
             ExprKind::Record { .. } => Ok(Ty::Place),
+            ExprKind::LentTemplate { .. } => unreachable!("written by the checker with its type, which checks nothing twice"),
+            // A value of a kept line is read through the variable, which is used here.
+            ExprKind::KeptPlace { var, .. } => {
+                let mut used = Expr { kind: ExprKind::Var(var.clone()), span, ty: Ty::Void, moved: false };
+                self.expr(&mut used, None)?;
+                Ok(expr.ty.clone())
+            }
             // Put in by the checker with its type, where a literal leaves a field out.
             ExprKind::Zero(_) => unreachable!("a zero value is put in by the checker, which checks nothing twice"),
             // A lambda given where a `read Func` goes takes the type of the `Func`; its body is
@@ -24325,19 +24529,13 @@ impl<'a> Checker<'a> {
     /// is, so a value the `where` of `value` refuses is told at the value.
     fn made_from_template(&mut self, expr: &mut Expr, owner: &str) -> Res<Ty> {
         let span = expr.span;
-        let short = short_name(base_name(owner)).to_string();
-        let methods = self.methods_of(owner);
-        if !methods.contains_key("begin") {
-            return Err(Diag::error(span, format!("`{short}` has no `begin`, so a `$\"...\"` is not made into one"))
-                .note(format!("`{short}` is `IFromTemplate`, and is made from a template by a call of its `begin`, given the record of the template"))
-                .hint(format!("`{}`", template_asked(&short, "begin"))));
-        }
-        let takes_place = methods.get("value").is_some_and(|sig| sig.params.len() == 2);
-        let joins = methods.get("join").map(|sig| sig.params.len() == 2);
-        let ends = methods.contains_key("end");
         let ExprKind::Interp(parts) = std::mem::replace(&mut expr.kind, ExprKind::Null) else { unreachable!("tested by the caller") };
-        let this_ty = Ty::Struct(owner.to_string());
-        let number = TEMPLATES.with(|list| list.borrow().len());
+        let (number, pieces) = self.written_template(parts, span);
+        self.made_at_once(expr, owner, number, pieces)
+    }
+
+    /// The record of a `$"..."` written at `span`, and its pieces as written.
+    fn written_template(&mut self, parts: Vec<InterpPart>, span: Span) -> (usize, Vec<Piece>) {
         let places = parts
             .iter()
             .filter_map(|part| match part {
@@ -24345,37 +24543,226 @@ impl<'a> Checker<'a> {
                 InterpPart::Text(_) => None,
             })
             .collect();
-        TEMPLATES.with(|list| list.borrow_mut().push(TemplateRecord { text: template_written(self.src, span), span, places }));
+        let number = template_record(template_written(self.src, span), span, places);
+        let pieces = parts
+            .into_iter()
+            .map(|part| match part {
+                InterpPart::Text(piece) => Piece::Text(piece),
+                InterpPart::Expr(inner, spec) => Piece::Value(Box::new(inner), spec),
+            })
+            .collect();
+        (number, pieces)
+    }
+
+    /// The record of the `$"..."` the variable `var` keeps, and its pieces (proposal 9 of the
+    /// template): each value is the one looked at where the line was kept, read through the
+    /// variable at `at`, where the line is made.
+    fn kept_template(&mut self, var: &str, kept: &KeptLine, at: Span) -> (usize, Vec<Piece>) {
+        let places = kept
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                KeptPart::Place { written, spec, .. } => Some(PlaceRecord { written: written.clone(), spec: *spec }),
+                KeptPart::Text(_) => None,
+            })
+            .collect();
+        let number = template_record(template_written(self.src, kept.span), kept.span, places);
+        let mut index = 0;
+        let pieces = kept
+            .parts
+            .iter()
+            .map(|part| match part {
+                KeptPart::Text(piece) => Piece::Text(piece.clone()),
+                KeptPart::Place { ty, spec, .. } => {
+                    // A value that is not copied is lent from its place, as the line lends it.
+                    let ty = match ty.is_borrow() || ty.is_copyable(self.copyable) {
+                        true => ty.clone(),
+                        false => Ty::Read(Box::new(ty.clone())),
+                    };
+                    let value = Expr { kind: ExprKind::KeptPlace { var: var.to_string(), index }, span: at, ty, moved: false };
+                    index += 1;
+                    Piece::Value(Box::new(value), *spec)
+                }
+            })
+            .collect();
+        (number, pieces)
+    }
+
+    /// The record and the pieces of the `$"..."` a variable keeps, given where a type made from a
+    /// template or a `Template<R>` is asked for.
+    fn kept_pieces(&mut self, expr: &Expr) -> Res<(usize, Vec<Piece>)> {
+        let named = match &expr.kind {
+            ExprKind::Borrow { expr: inner, .. } => &inner.kind,
+            kind => kind,
+        };
+        let kept = match named {
+            ExprKind::Var(name) => self.var_named(name).and_then(|var| self.kept_lines.get(&var.id)).cloned().map(|kept| (name.clone(), kept)),
+            _ => None,
+        };
+        let Some((name, kept)) = kept else {
+            let text = &self.src[expr.span.start..expr.span.end];
+            return Err(Diag::error(expr.span, format!("`{text}` is a `$\"...\"` the compiler cannot follow here"))
+                .hint("write the `$\"...\"` where it is given, or keep it in a variable of its own: `var line = $\"...\"`"));
+        };
+        Ok(self.kept_template(&name, &kept, expr.span))
+    }
+
+    /// What a variable declared with `init` keeps, when it keeps a `$"..."` (choice 2343): the
+    /// one written there, or the one another such variable keeps.
+    fn kept_line_of(&self, ty: &Ty, init: &Expr) -> Option<Rc<KeptLine>> {
+        if *ty.strip_borrow() != Ty::Fmt {
+            return None;
+        }
+        match &init.kind {
+            ExprKind::Interp(parts) => {
+                let parts = parts
+                    .iter()
+                    .map(|part| match part {
+                        InterpPart::Text(text) => KeptPart::Text(text.clone()),
+                        InterpPart::Expr(inner, spec) => KeptPart::Place { ty: inner.ty.clone(), written: self.src[inner.span.start..inner.span.end].trim().to_string(), spec: *spec },
+                    })
+                    .collect();
+                Some(Rc::new(KeptLine { span: init.span, parts }))
+            }
+            ExprKind::Var(from) => self.var_named(from).and_then(|var| self.kept_lines.get(&var.id)).cloned(),
+            _ => None,
+        }
+    }
+
+    /// The template of record `number` made into `owner` at once (choice 3397), from its
+    /// pieces: `begin`, the calls on a hidden local, and the value moved out of it.
+    fn made_at_once(&mut self, expr: &mut Expr, owner: &str, number: usize, pieces: Vec<Piece>) -> Res<Ty> {
+        let span = expr.span;
+        let short = short_name(base_name(owner)).to_string();
+        if !self.methods_of(owner).contains_key("begin") {
+            return Err(Diag::error(span, format!("`{short}` has no `begin`, so a `$\"...\"` is not made into one here"))
+                .note(format!("`{short}` is `IFromTemplate`, and is made from a template at once by a call of its `begin`, given the record of the template; without one, a function makes it and takes the template as a `Template<{short}>`"))
+                .hint(format!("`{}`, or a parameter `Template<{short}> text` and `text.into(ref made)`", template_asked(&short, "begin"))));
+        }
+        let this_ty = Ty::Struct(owner.to_string());
         let local = template_local(number);
-        let at = |kind: ExprKind, span: Span| Expr { kind, span, ty: Ty::Void, moved: false };
-        let record = |place: Option<usize>| at(ExprKind::Record { template: number, place }, span);
-        let mut args = vec![record(None)];
+        let at = |kind: ExprKind| Expr { kind, span, ty: Ty::Void, moved: false };
+        let mut args = vec![at(ExprKind::Record { template: number, place: None })];
         let mut callee = Callee::Plain;
         self.static_call(owner, "begin", span, &mut args, &mut callee, span, false)?;
         let begin = Expr { kind: ExprKind::Call { name: "begin".to_string(), name_span: span, args, callee }, span, ty: this_ty.clone(), moved: false };
         self.scopes.push(Scope::default());
         self.declare(&local, this_ty.clone(), span)?;
+        let calls = self.template_calls(pieces, owner, &local, number, span, true)?;
+        // The value is moved out of the local, which is gone with the template.
+        let mut made = at(ExprKind::Var(local.clone()));
+        self.expr(&mut made, Some(&this_ty))?;
+        self.pop_scope(false)?;
+        expr.kind = ExprKind::Template { local, begin: Box::new(begin), calls };
+        Ok(this_ty)
+    }
+
+    /// `log.info($"order {order.id} placed")` where `info` takes a `Template<LogLine>`
+    /// (choice 3973): the `$"..."` is lent to the call, as a lambda that takes the `R` lent to
+    /// change and makes the calls of the template on it, without `begin`; its values are read
+    /// each time the function asks for them with `into`, and not at all when it does not. A
+    /// value is read inside the function, so it neither waits nor leaves the function it is
+    /// written in.
+    fn lent_template(&mut self, expr: &mut Expr, owner: &str) -> Res<Ty> {
+        let span = expr.span;
+        let ExprKind::Interp(parts) = std::mem::replace(&mut expr.kind, ExprKind::Null) else { unreachable!("tested by the caller") };
+        self.read_when_asked(&parts, owner)?;
+        let (number, pieces) = self.written_template(parts, span);
+        self.lent_from(expr, owner, number, pieces)
+    }
+
+    /// The lambda of a template lent (see `lent_template`), from the pieces of the template of
+    /// record `number`: its body is checked with the call it is given to (`lambda_bodies`).
+    fn lent_from(&mut self, expr: &mut Expr, owner: &str, number: usize, pieces: Vec<Piece>) -> Res<Ty> {
+        let span = expr.span;
+        let into = template_into(number);
+        let made = Ty::Struct(owner.to_string());
+        let calls = self.template_calls(pieces, owner, &into, number, span, false)?;
+        let body = calls.into_iter().map(|call| Stmt { span: call.span, kind: StmtKind::Expr(call) }).collect();
+        let func = Ty::Func(vec![Ty::Ref(Box::new(made.clone()))].into(), Box::new(Ty::Void), false);
+        let lambda = Lambda { params: vec![(into, span)], body, value: None, braced: true, id: 0, func, reaches: Vec::new(), copied: Vec::new() };
+        expr.kind = ExprKind::LentTemplate { template: number, lambda: Box::new(lambda) };
+        Ok(Ty::Template(Box::new(made)))
+    }
+
+    /// A value of a template given as a `Template<R>` holds no `await`, `try` or `?? return`
+    /// (choice 3973): it is read inside the function the template is lent to, which neither
+    /// waits for the function it is written in nor leaves it. One inside a lambda in the value
+    /// is the lambda's own.
+    fn read_when_asked(&self, parts: &[InterpPart], owner: &str) -> Res<()> {
+        let short = short_name(base_name(owner));
+        for part in parts {
+            let InterpPart::Expr(inner, _) = part else { continue };
+            let mut lambdas: Vec<Span> = Vec::new();
+            let mut found: Option<(Span, &str)> = None;
+            crate::waits::walk_expr(
+                inner,
+                &mut |expr| {
+                    let word = match &expr.kind {
+                        ExprKind::Lambda(_) => {
+                            lambdas.push(expr.span);
+                            return;
+                        }
+                        ExprKind::Await(_) => "await",
+                        ExprKind::Try { .. } => "try",
+                        ExprKind::Return(_) => "return",
+                        _ => return,
+                    };
+                    if found.is_none() && !lambdas.iter().any(|lambda| lambda.start <= expr.span.start && expr.span.end <= lambda.end) {
+                        found = Some((expr.span, word));
+                    }
+                },
+                &mut |_| {},
+            );
+            if let Some((at, word)) = found {
+                let text = self.src[inner.span.start..inner.span.end].trim();
+                let what = match word {
+                    "await" => "wait for the function it is written in",
+                    _ => "leave the function it is written in",
+                };
+                return Err(Diag::error(at, format!("a value of a `Template<{short}>` holds no `{word}`"))
+                    .note(format!("the template is lent to the call, and its values are read inside the function when it makes them into a `{short}`, or not at all: there it cannot {what}"))
+                    .hint(format!("read it into a variable first, `var value = {text}`, and write `{{value}}` in the template")));
+            }
+        }
+        Ok(())
+    }
+
+    /// The calls of a template on the variable `recv`, which holds the type or lends it to
+    /// change (choices 3396-3403): `text` for each piece that is not empty, `value` (or `join`)
+    /// for each value with the record of its place when it takes one, then `end` when the type
+    /// has it. `now`: checked here, for a template made at once; otherwise they are the body of
+    /// the lambda of a template lent, checked with the call it is given to.
+    fn template_calls(&mut self, pieces: Vec<Piece>, owner: &str, recv: &str, number: usize, span: Span, now: bool) -> Res<Vec<Expr>> {
+        let short = short_name(base_name(owner)).to_string();
+        let methods = self.methods_of(owner);
+        let takes_place = methods.get("value").is_some_and(|sig| sig.params.len() == 2);
+        let joins = methods.get("join").map(|sig| sig.params.len() == 2);
+        let ends = methods.contains_key("end");
+        let this_ty = Ty::Struct(owner.to_string());
+        let at = |kind: ExprKind, span: Span| Expr { kind, span, ty: Ty::Void, moved: false };
+        let record = |place: Option<usize>| at(ExprKind::Record { template: number, place }, span);
         let mut calls = Vec::new();
         let mut place = 0;
-        for part in parts {
+        for piece in pieces {
             let mut letter = None;
-            let (name, mut args, at_span) = match part {
-                InterpPart::Text(piece) if piece.is_empty() => continue,
-                InterpPart::Text(piece) => ("text", vec![at(ExprKind::Str(piece), span)], span),
-                InterpPart::Expr(inner, spec) => {
+            let (name, mut args, at_span) = match piece {
+                Piece::Text(piece) if piece.is_empty() => continue,
+                Piece::Text(piece) => ("text", vec![at(ExprKind::Str(piece), span)], span),
+                Piece::Value(inner, spec) => {
                     let joined = joins.filter(|_| self.type_of_copy(&inner).is_some_and(|ty| *ty.strip_borrow() == this_ty));
-                    let given_place = match joined {
-                        Some(takes) => takes,
-                        None => takes_place,
-                    };
+                    let given_place = joined.unwrap_or(takes_place);
                     if let (false, Some(spec)) = (given_place, spec) {
                         let member = if joined.is_some() { "join" } else { "value" };
                         return Err(Diag::error(spec.span, format!("`{short}` is given no width and no letter: its `{member}` takes no `Place`"))
                             .note(format!("what follows a value in a `$\"...\"` is given to the type in its `Place`, and `{short}` writes each value as it is")));
                     }
+                    // A letter of a kept line was checked where the line was kept.
+                    if !matches!(inner.kind, ExprKind::KeptPlace { .. }) {
+                        letter = spec.and_then(|spec| Some((spec.letter?.0, spec.span)));
+                    }
                     let inner_span = inner.span;
-                    letter = spec.and_then(|spec| Some((spec.letter?.0, spec.span)));
-                    let mut args = vec![inner];
+                    let mut args = vec![*inner];
                     if given_place {
                         args.push(record(Some(place)));
                     }
@@ -24383,30 +24770,35 @@ impl<'a> Checker<'a> {
                     (if joined.is_some() { "join" } else { "value" }, args, inner_span)
                 }
             };
-            let recv = Box::new(at(ExprKind::Var(local.clone()), span));
-            let mut call = at(ExprKind::Method { recv, name: name.to_string(), name_span: at_span, args: std::mem::take(&mut args), callee: Callee::Plain }, at_span);
-            self.expr(&mut call, None)?;
             // A letter is checked against the type of the value, as in any `$"..."` (choice
-            // 3400).
-            if let Some((letter, letter_span)) = letter {
-                if let Some(value) = given_at(&call, at_span) {
-                    self.format_letter(&value.ty.strip_borrow().clone(), letter, letter_span, value)?;
+            // 3400): of the value checked with the call, or, where the call is checked later, of
+            // a copy of it read here.
+            if let (false, Some((letter, letter_span))) = (now, letter) {
+                if let Some(ty) = self.type_of_copy(&args[0]) {
+                    self.format_letter(&ty.strip_borrow().clone(), letter, letter_span, &args[0])?;
+                }
+            }
+            let recv = Box::new(at(ExprKind::Var(recv.to_string()), span));
+            let mut call = at(ExprKind::Method { recv, name: name.to_string(), name_span: at_span, args: std::mem::take(&mut args), callee: Callee::Plain }, at_span);
+            if now {
+                self.expr(&mut call, None)?;
+                if let Some((letter, letter_span)) = letter {
+                    if let Some(value) = given_at(&call, at_span) {
+                        self.format_letter(&value.ty.strip_borrow().clone(), letter, letter_span, value)?;
+                    }
                 }
             }
             calls.push(call);
         }
         if ends {
-            let recv = Box::new(at(ExprKind::Var(local.clone()), span));
+            let recv = Box::new(at(ExprKind::Var(recv.to_string()), span));
             let mut call = at(ExprKind::Method { recv, name: "end".to_string(), name_span: span, args: Vec::new(), callee: Callee::Plain }, span);
-            self.expr(&mut call, None)?;
+            if now {
+                self.expr(&mut call, None)?;
+            }
             calls.push(call);
         }
-        // The value is moved out of the local, which is gone with the template.
-        let mut made = at(ExprKind::Var(local.clone()), span);
-        self.expr(&mut made, Some(&this_ty))?;
-        self.pop_scope(false)?;
-        expr.kind = ExprKind::Template { local, begin: Box::new(begin), calls };
-        Ok(this_ty)
+        Ok(calls)
     }
 
     /// The type of an expression, found by reading a copy of it, with the checker and what it
@@ -28580,6 +28972,28 @@ impl<'a> Checker<'a> {
             }
             (Ty::TextIter(_), _) => Err(Diag::error(name_span, format!("`{target}` has no method `{name}`"))
                 .note("it has `next()`, and `for` goes over it")),
+            // A template lent (choice 3973): its record, read without a value, and the calls of
+            // the template made on an `R` the function has, which read its values then.
+            (Ty::Template(_), "template") => {
+                arity(0)?;
+                Ok(Ty::TemplateText)
+            }
+            (Ty::Template(made), "into") => {
+                arity(1)?;
+                let made = (**made).clone();
+                if !matches!(args[0].kind, ExprKind::Borrow { mutable: true, .. }) {
+                    let text = &self.src[args[0].span.start..args[0].span.end];
+                    return Err(Diag::error(args[0].span, format!("`into` makes the calls of the template on a `{made}` it is lent to change")).hint_fix(args[0].span, format!("ref {text}")));
+                }
+                let lent = Ty::Ref(Box::new(made.clone()));
+                let ty = self.expr(&mut args[0], Some(&lent))?;
+                if *ty.strip_borrow() != made {
+                    return Err(Diag::error(args[0].span, format!("expected `{lent}`, found `{ty}`")).note(format!("the template is made into a `{made}`")));
+                }
+                Ok(Ty::Void)
+            }
+            (Ty::Template(made), _) => Err(Diag::error(name_span, format!("`Template<{made}>` has no method `{name}`"))
+                .note(format!("a template lent has `into(ref made)`, which makes it into the `{made}` it is given, and `template()`, its record"))),
             // What a template's record gives (choices 3398, 3404).
             (Ty::TemplateText, "text" | "file") | (Ty::Place, "written" | "letter") => {
                 arity(0)?;
@@ -29998,10 +30412,11 @@ fn parts(expr: &Expr) -> Vec<Part<'_>> {
                 list.extend(arm.value.iter().map(Part::Expr));
             }
         }
-        ExprKind::Lambda(lambda) => {
+        ExprKind::Lambda(lambda) | ExprKind::LentTemplate { lambda, .. } => {
             list.push(Part::Block(&lambda.body));
             list.extend(lambda.value.iter().map(Part::Expr));
         }
+        ExprKind::KeptPlace { .. } => {}
         ExprKind::Field { recv: inner, .. }
         | ExprKind::IsVariant { expr: inner, .. }
         | ExprKind::Unbox(inner)

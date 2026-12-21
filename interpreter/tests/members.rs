@@ -49,6 +49,8 @@ fn values(owner: &str) -> &'static [&'static str] {
         // The records of a template (choice 3398), given to `begin` and `value`.
         "TemplateText" => &["TemplateText"],
         "Place" => &["Place"],
+        // A template lent (choice 3988), a parameter.
+        "Template" => &["Template<ProbeLine>"],
         // An async function value, whose name its record keeps (choice 3773).
         "Func" => &["Func<int, async int>"],
         _ => &[],
@@ -56,8 +58,8 @@ fn values(owner: &str) -> &'static [&'static str] {
 }
 
 /// A struct, an enum and a `flags enum` of the program, for what the language makes for every
-/// one (choice 2543).
-const PROBE_TYPES: &str = "struct ProbeStruct : IClonable, IEquatable, IEncodable, IDecodable {\n    int x\n}\n\nenum ProbeEnum : int, IClonable, IEquatable, IComparable, IEncodable, IDecodable {\n    A = 1\n}\n\nflags enum ProbeFlags : uint {\n    A\n}\n";
+/// one (choice 2543), and a struct made from a template, for a template lent (choice 3988).
+const PROBE_TYPES: &str = "struct ProbeStruct : IClonable, IEquatable, IEncodable, IDecodable {\n    int x\n}\n\nenum ProbeEnum : int, IClonable, IEquatable, IComparable, IEncodable, IDecodable {\n    A = 1\n}\n\nflags enum ProbeFlags : uint {\n    A\n}\n\nstruct ProbeLine : IFromTemplate {\n    int pieces\n\n    void text(ref this, read string piece) {\n        this.pieces += piece.length()\n    }\n\n    void value<T>(ref this, read T value) where T : IFormattable {\n        this.pieces += 1\n    }\n}\n";
 
 /// How the type is written in front of the dot of a call on the type.
 fn written(owner: &str) -> &'static [&'static str] {

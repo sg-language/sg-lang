@@ -1,0 +1,5 @@
+error: `later` takes a `Template<Line>` here, and a call without `await` starts it as a task of its own, which this cannot go to: a `Template<Line>` is a borrow, and the task could outlive what it borrows from
+  what goes to another task, comes back from one or is held by a `locked` value owns all it holds: no borrow, no `shared checked` value, no `Task`
+  --> error_template_lent_to_task.sg:26:22
+ 26 |     var task = later($"a {id}")
+    |                      ^^^^^^^^^

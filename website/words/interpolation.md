@@ -22,6 +22,7 @@ library: ../docs/library/string.md#writing-values-into-text
 | `$"""..."""` | raw text with values: no escapes |
 | `$"...".toString()` | the text as a new `string` |
 | `Command c = $"... {name}"` | given where a struct that names `IFromTemplate` is asked for: made into it, the text and the values apart |
+| `log.info($"... {name}")` | given where a `Template<R>` is asked for: lent to the function, which makes it when it asks |
 
 ## What it means
 
@@ -41,12 +42,16 @@ A `$"..."` borrows its values until it is written. Kept in a variable, `var line
 like `read name`: until the last use of `line`, `name` is not moved or changed, and a value with no name, as
 `{n + 1}` or `{make()}`, cannot be kept, since it is gone when the line ends. A number or a text written in the
 braces is kept as it is. `.toString()` writes the text out at once, and keeps no borrow. `sg build` does not
-compile a `$"..."` kept in a variable yet.
+compile yet a kept `$"..."` that names a field that borrows, or a value of a `shared checked`.
 
 A `$"..."` given where a struct that names `IFromTemplate` is asked for is not a text either: the struct is
 made from it at once, given each piece of the text and each value apart, so a value that holds a quote or a `/`
 cannot change what the text says ([interface](interface.md#kept-apart-from-its-values)). The widths and the
-letters are checked against each value as here, and the struct reads them where each value stands.
+letters are checked against each value as here, and the struct reads them where each value stands. Where a
+parameter is a `Template<R>`, the `$"..."` is lent to the function instead, and its values are read when the
+function makes it into an `R`, or never ([interface](interface.md#lent-to-a-function)). A `$"..."` kept in a
+variable stays a template: given later where such a struct or a `Template<R>` is asked for, it is made or lent
+then, with the values the line keeps.
 
 A width follows a comma: `{x,8}` takes at least eight characters, with spaces in front; `{x,-8}` puts the spaces
 after. It counts characters, not bytes, and a longer value is not cut. The width is a number written in the

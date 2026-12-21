@@ -1,0 +1,6 @@
+error: a `Template<Line>` is lent already, so `read` is not written in front of it
+  the function reads its values when it asks for them, and does not keep it
+  --> error_template_lent_read.sg:20:11
+ 20 | void take(read Template<Line> text) {
+    |           ^^^^^^^^^^^^^^^^^^^
+  hint: `Template<Line> name`

@@ -1,0 +1,6 @@
+error: `string` is not made from a template: it does not name `IFromTemplate`
+  a template is made into a struct that names `IFromTemplate`, by its `text` and `value`
+  --> error_template_lent_not_from_template.sg:20:20
+ 20 | void take(Template<string> text) {
+    |                    ^^^^^^
+  hint: `struct Name : IFromTemplate { ... }`, and `Template<Name>`

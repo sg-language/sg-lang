@@ -1,0 +1,2 @@
+select * from ?; delete from ? where id = ?
+select 1 from ? where id = ?

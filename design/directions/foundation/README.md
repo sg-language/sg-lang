@@ -242,7 +242,8 @@ built of the framework, routing and the middleware leaves `std` for packages, ke
    3972](../../decisions/2026-12-21.md#statements-prepared-by-the-driver)). `log` was gone over on 21 December
    2026 ([3973 to 3985](../../decisions/2026-12-21.md#the-door-of-the-log), [3986 and
    3987](../../decisions/2026-12-21.md#the-order-of-the-console-and-the-end-of-an-output)): a template lent to a
-   function, `Template<R>`, first; a line given only as a `$"..."` whose values are fields; a `Logger` of a
+   function, `Template<R>`, first, and built ([3988 to 3993](../../decisions/2026-12-21.md#a-template-lent)); a line
+   given only as a `$"..."` whose values are fields; a `Logger` of a
    category and its fields; a ring of each thread that the caller writes without a lock, and the console fed by
    the rings in the order of what the program writes; and `ILogOutput`, an output given the lines in batches on a
    task of its own, ended by the `LogFeed` that `Log.sendTo` gives, at a `try` too; in three pull requests, proven
@@ -261,7 +262,7 @@ one that would serve `std` alone is done without (3306, as
 [3392](../../decisions/2026-12-12.md#a-template-made-at-once) reads it). Of [what the pages ask of the
 language](#what-the-pages-ask-of-the-language), that leaves the barrier of cryptography, which only `std` calls
 and which is built (3316), the template that `Url` takes, whose first slice is built (3392) and whose second, a template lent to a
-function, comes first with the log (3973), the async function
+function, is built first with the log (3973, [3988 to 3993](../../decisions/2026-12-21.md#a-template-lent)), the async function
 kept as a value (3582), and what the framework and routing ask (a record of a type, built under `Items` (3724),
 `IValidatable`, a description of a type, put off with the description of the API (3798), the name of a function
 in its record), as the inventory left them;

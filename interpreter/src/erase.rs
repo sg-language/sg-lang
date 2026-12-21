@@ -374,10 +374,11 @@ pub(crate) fn expr(expr: &mut Expr) {
                 block(&mut arm.body);
             }
         }
-        ExprKind::Lambda(lambda) => {
+        ExprKind::Lambda(lambda) | ExprKind::LentTemplate { lambda, .. } => {
             block(&mut lambda.body);
             lambda.value.iter_mut().for_each(self::expr);
         }
+        ExprKind::KeptPlace { .. } => {}
     }
     // An item read by its name (`r.quotient`) is the field at its place.
     if let ExprKind::Field { recv, name, index, .. } = &mut expr.kind {

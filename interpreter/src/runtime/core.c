@@ -2289,6 +2289,11 @@ typedef struct { uint8_t* ptr; int64_t len; int64_t cap; } sg_string;
    is written, and of each place the text of its value, its width and its letter. */
 typedef struct { sg_string text; sg_string file; int32_t line; } sg_template;
 typedef struct { const sg_template* of; int32_t index; int32_t width; sg_string written; sg_string letter; char code; int32_t digits; } sg_place;
+/* A template lent to a function (choice 3973): two words, where what its values name lies and
+   the record of its calls, the record of its text with the function that makes its calls on
+   the value `into` is lent, reading its values then. */
+typedef struct { const sg_template* of; void (*into)(void* reached, void* made); } sg_template_calls;
+typedef struct { void* reached; const sg_template_calls* calls; } sg_template_lent;
 /* `p + n` for the bytes of a text or a list, which have no address when they hold nothing: nothing may be
    added to a null pointer in C, not even zero (choice 2684). */
 #define SG_PAST(p, n) ((n) ? (p) + (n) : (p))

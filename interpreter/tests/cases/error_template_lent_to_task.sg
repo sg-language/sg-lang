@@ -1,0 +1,28 @@
+// A template lent borrows what its values name, and cannot go to another task (choice 3988).
+struct Line : IFromTemplate {
+    string made
+
+    void text(ref this, read string piece) {
+        this.made = $"{this.made}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value) where T : IFormattable {
+        this.made = $"{this.made}{value}".toString()
+    }
+}
+
+void show(Template<Line> text) {
+    var line = Line { made = "" }
+    text.into(ref line)
+    print(line.made)
+}
+
+async void later(Template<Line> text) {
+    show(text)
+}
+
+void main() {
+    int id = 2
+    var task = later($"a {id}")
+    task.wait()
+}

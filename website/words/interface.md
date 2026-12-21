@@ -101,6 +101,13 @@ an error. `TemplateText` gives `text()`, the template as written, `file()` and `
 `public`: outside the struct's module only the compiler calls them, so a text made while the program runs never
 reaches the struct as a piece ([Kept apart from its values](#kept-apart-from-its-values)).
 
+A struct with no `begin` is not made at once: its own functions make it, and take a `$"..."` as a
+[`Template<R>`](../docs/library/types.md#templater) parameter, a template lent to them. `text.into(ref made)` makes
+the calls on an `R` the function has, without `begin`, and reads the values then: each time it is called, or never,
+so a function that declines the text reads none of them ([Lent to a function](#lent-to-a-function)). A value of
+such a template is read inside the function it is lent to, so it holds no `await` and no `try`, and moves nothing.
+A `$"..."` kept in a variable stays a template, made or lent where it is given later.
+
 `IDisposable` and `IClosable` are about the end of a value. `dispose` is never called by the program; it runs
 once, where the last owner ends. A type whose end waits writes `disposeAsync` in its place, awaited where the value
 ends: such a value ends only in an async function, and only from a name. `close` is called by the program, and a local or a parameter left unclosed
@@ -990,7 +997,100 @@ select * from orders where name = $1 and total > $2
 The quote in `name` never reaches the text of the command: each value is a parameter, written as the template
 writes it at its place, `F2` included.
 
+### Lent to a function
+
+```sg
+struct Line : IFromTemplate {
+    string made
+
+    void text(ref this, read string piece) {
+        this.made = $"{this.made}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value, Place place) where T : IFormattable {
+        this.made = $"{this.made}[{place.format(value)}]".toString()
+    }
+}
+
+struct Log {
+    bool on
+    List<string> lines
+
+    void info(ref this, Template<Line> text) {
+        if !this.on {
+            return
+        }
+        var line = Line { made = $"{text.template().line()}: ".toString() }
+        text.into(ref line)
+        this.lines.add(line.made.clone())
+    }
+}
+
+int priced(int id) {
+    print($"pricing {id}")
+    return id * 10
+}
+
+void main() {
+    var log = Log { on = false, lines = List<string>() }
+    int id = 7
+    log.info($"order {id} costs {priced(id)}")
+    log.on = true
+    log.info($"order {id} costs {priced(id):D4}")
+    var kept = $"order {id} kept"
+    log.info(kept)
+    print(log.lines)
+}
+```
+
+```text
+pricing 7
+["37: order [7] costs [0070]", "38: order [7] kept"]
+```
+
+While the log is off, `info` returns before `into`, and `priced` is not called: the values of a template lent are
+read when the function makes it, and only then.
+
 ## What the compiler refuses
+
+### A value of a template lent that waits
+
+```sg error
+struct Line : IFromTemplate {
+    string made
+
+    void text(ref this, read string piece) {
+        this.made = $"{this.made}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value) where T : IFormattable {
+        this.made = $"{this.made}{value}".toString()
+    }
+}
+
+void info(Template<Line> text) {
+    var line = Line { made = "" }
+    text.into(ref line)
+    print(line.made)
+}
+
+async int count() {
+    return 3
+}
+
+async void main() {
+    info($"{await count()} orders")
+}
+```
+
+```text
+error: a value of a `Template<Line>` holds no `await`
+  the template is lent to the call, and its values are read inside the function when it makes them into a `Line`, or not at all: there it cannot wait for the function it is written in
+  --> example.sg:24:13
+ 24 |     info($"{await count()} orders")
+    |             ^^^^^^^^^^^^^
+  hint: read it into a variable first, `var value = await count()`, and write `{value}` in the template
+```
 
 ### A method the interface declares is missing
 

@@ -17,3 +17,12 @@ public struct Command : IFromTemplate {
         this.sql = $"{this.sql}?".toString()
     }
 }
+
+/// Two commands made one, `;` between them: each made from the template the call writes.
+public Command joined(Template<Command> first, Template<Command> second) {
+    var made = Command { sql = "" }
+    first.into(ref made)
+    made.text("; ")
+    second.into(ref made)
+    return made
+}

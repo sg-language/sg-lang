@@ -1,0 +1,6 @@
+error: a `Template<Line>` is a parameter of a function, and nothing else
+  it is lent to the call: its values are read where the template is written, when the function makes it into a `Line`, so the function cannot keep it
+  --> error_template_lent_returned.sg:20:1
+ 20 | Template<Line> given(Template<Line> text) {
+    | ^^^^^^^^^^^^^^
+  hint: a parameter, `Template<Line> text`, or keep a `Line` made from the template: `Line made = $"..."`
