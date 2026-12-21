@@ -59,7 +59,23 @@ async Result<void, IoError> answers(ref TcpStream client, List<byte> got) {
     return Ok()
 }
 
-// Sends each part, waiting `pause` milliseconds after each but the last, then reads what comes.
+// Adds what comes within `pause` milliseconds to `got`: `false` once the server sends no more.
+async bool heard(ref TcpStream client, ref List<byte> got, int pause) {
+    var over = CancellationSource.after(pause)
+    var buffer = byte[4096](0)
+    while true {
+        match await client.readBytesAsync(ref buffer[..], over.token()) {
+            Ok(0) => return false
+            Ok(n) => got.addAll(buffer[0..n])
+            Error(e) => return e is Cancelled(_)
+        }
+    }
+}
+
+// Sends each part, reading what comes for `pause` milliseconds after each but the last, then reads
+// the rest. A client that only wrote could lose an answer: the server closes a while after it has
+// refused a request, a part sent after that resets the connection, and Windows then drops what had
+// come and was not read yet.
 async Result<void, IoError> run(read TcpListener listener, read string name, read List<string> parts, int pause, HttpOptions options, bool readBody = true) {
     print($"{name}:")
     var address = $"127.0.0.1:{listener.port()}".toString()
@@ -69,18 +85,8 @@ async Result<void, IoError> run(read TcpListener listener, read string name, rea
     var got = List<byte>()
     for i in 0..parts.length() {
         _ = await client.writeBytesAsync(parts[i].asBytes())
-        // A server that does not read bodies answers as soon as the head has come, and may
-        // then close on bytes it has not read, which resets the connection: Windows drops
-        // what had come and was not yet read when it does, so that answer is read at once.
-        if i == 0 && !readBody {
-            var buffer = byte[4096](0)
-            match await client.readBytesAsync(ref buffer[..]) {
-                Ok(n) => got.addAll(buffer[0..n])
-                Error(_) => {}
-            }
-        }
-        if i + 1 < parts.length() {
-            await Task.delay(pause)
+        if i + 1 < parts.length() && !await heard(ref client, ref got, pause) {
+            break
         }
     }
     try await answers(ref client, got)
