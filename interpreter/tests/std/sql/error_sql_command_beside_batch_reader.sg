@@ -1,0 +1,11 @@
+// A command run on a connection while a reader of a batch still reads: it lends the connection as a
+// reader of one command does.
+async Result<void, DbError> archive(ref DbConnection db, read CancellationToken token) {
+    var rows = db.batchReader(List<SqlText> { $"select id from orders", $"select id from invoices" })
+    while try await rows.nextAsync(token) {
+        _ = try await db.executeBatchAsync(List<SqlText> { $"delete from orders where id = {rows.value(0)}" }, token)
+    }
+    return Ok()
+}
+
+void main() {}

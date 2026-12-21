@@ -699,3 +699,120 @@ async Result<void, DbError> pooled() {
 test "a connection of a source taken again has its session put back, and the zone of the driver with it" {
     try pooled().wait()
 }
+
+// ---- batches
+
+async Result<void, DbError> batchedTogether() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    _ = try await db.executeAsync($"create temporary table jobs (id int primary key, title text not null)", token)
+    var commands = List<SqlText>()
+    for id in 1..4 {
+        commands.add($"insert into jobs values ({id}, {$"job {id}".toString()})")
+    }
+    commands.add($"update jobs set title = title || {"!"} where id > {1}")
+    // Rows of a command of the batch come in parts too, let go of and counted, as `executeAsync` does.
+    commands.add($"select g from generate_series(1, {2500}) g")
+    commands.add($"delete from jobs where id = {3} returning id")
+    var changed = try await db.executeBatchAsync(commands, token)
+    assert(changed == List<long> { 1, 1, 1, 2, 2500, 1 })
+    assert(try await db.queryAsync<string>($"select title from jobs order by id", token) == List<string> { "job 1", "job 2!" })
+    // A reader of a batch: the rows of each command in parts, and a kind the driver has no variant
+    // for, whose name is asked once the rest of the batch is read.
+    var rows = db.batchReader(List<SqlText> {
+        $"select g from generate_series(1, {2500}) g", $"select {"10.0.0.0/24"}::inet", $"insert into jobs values ({5}, {"job 5"})", $"select count(*) from jobs"
+    })
+    long sum = 0
+    while try await rows.nextAsync(token) {
+        sum += try rows.get<long>(0)
+    }
+    assert(sum == 2500 * 2501 / 2)
+    assert(try await rows.nextResultAsync(token) && try await rows.nextAsync(token))
+    match rows.value(0) {
+        Other(other) => assert(other.type == "inet" && other.text == "10.0.0.0/24")
+        _ => panic("an inet read as another kind")
+    }
+    assert(try await rows.nextResultAsync(token) && !try await rows.nextAsync(token) && rows.columns() == 0)
+    assert(try await rows.nextResultAsync(token) && try await rows.nextAsync(token) && try rows.get<long>(0) == 3)
+    assert(!try await rows.nextResultAsync(token))
+    // The connection left pipeline mode: a text without values holds several statements again.
+    assert(try await db.executeAsync($"select 1; select 2", token) == 2)
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a batch goes in one trip, its rows in parts, and a kind of the server's own is named" {
+    try batchedTogether().wait()
+}
+
+async Result<void, DbError> batchAllOrNone() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    _ = try await db.executeAsync($"create temporary table jobs (id int primary key)", token)
+    _ = try await db.executeAsync($"insert into jobs values ({1})", token)
+    var commands = List<SqlText> {
+        $"insert into jobs values ({2})", $"delete from jobs where id = {1}", $"insert into jobs values ({2})", $"insert into jobs values ({4})"
+    }
+    match await db.executeBatchAsync(commands, token) {
+        Error(Constraint(failure)) => assert(failure.code == "23505" && (failure.command ?? -1) == 2)
+        _ => panic("a duplicate key in a batch")
+    }
+    // Out of a transaction the server ran the batch in one of its own: nothing of it is kept.
+    assert(try await db.queryAsync<long>($"select id from jobs order by id", token) == List<long> { 1 })
+    // A commit the server refuses at the end of the batch is an error of the batch, of no command.
+    _ = try await db.executeAsync($"create temporary table later (n int unique deferrable initially deferred)", token)
+    var twice = List<SqlText> { $"insert into later values ({7})", $"insert into later values ({7})" }
+    match await db.executeBatchAsync(twice, token) {
+        Error(Constraint(failure)) => assert(failure.code == "23505" && failure.command is null)
+        _ => panic("a key refused at the commit of a batch")
+    }
+    assert(try await db.queryValueAsync<long>($"select count(*) from later", token) == 0)
+    // In a transaction its commands are commands of it, and an error of one ends the transaction.
+    var tx = db.begin()
+    _ = try await tx.executeBatchAsync(List<SqlText> { $"insert into jobs values ({5})", $"insert into jobs values ({6})" }, token)
+    assert(await tx.executeBatchAsync(List<SqlText> { $"insert into jobs values ({7})", $"insert into jobs values ({1})" }, token) is Error(Constraint(_)))
+    assert(await tx.executeAsync($"insert into jobs values ({8})", token) is Error(Statement(_)))
+    try await tx.rollbackAsync(token)
+    assert(try await db.queryAsync<long>($"select id from jobs order by id", token) == List<long> { 1 })
+    // A command of a batch is one statement, and a COPY with the program is refused there too.
+    match await db.executeBatchAsync(List<SqlText> { $"select 1; select 2" }, token) {
+        Error(Statement(failure)) => assert(failure.code == "42601" && (failure.command ?? -1) == 0)
+        _ => panic("two statements in a command of a batch")
+    }
+    match await db.executeBatchAsync(List<SqlText> { $"insert into jobs values ({9})", $"copy jobs to stdout" }, token) {
+        Error(Statement(failure)) => assert((failure.command ?? -1) == 1)
+        _ => panic("a COPY in a batch")
+    }
+    assert(try await db.queryAsync<long>($"select id from jobs order by id", token) == List<long> { 1 })
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a batch is all or none out of a transaction, a command of it one statement, and its error names it" {
+    try batchAllOrNone().wait()
+}
+
+async Result<void, DbError> batchLeftAndCancelled() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    _ = try await db.executeAsync($"create temporary table jobs (id int)", token)
+    // A reader left before its last result: the server ran the batch whole, and the rest of its answer
+    // is read before the next command.
+    var left = db.batchReader(List<SqlText> { $"select g from generate_series(1, {5000}) g", $"insert into jobs values ({1})" })
+    assert(try await left.nextAsync(token))
+    assert(try await db.queryAsync<long>($"select id from jobs", token) == List<long> { 1 })
+    // A batch cancelled while a command of it runs: the server is asked to stop it, nothing of the
+    // batch is kept, and the connection goes on.
+    var soon = CancellationSource.after(200)
+    var started = Instant.now()
+    var slow = List<SqlText> { $"insert into jobs values ({2})", $"select pg_sleep(5)", $"insert into jobs values ({3})" }
+    assert(await db.executeBatchAsync(slow, soon.token()) is Error(Cancelled))
+    assert(started.elapsed() < Duration.fromMilliseconds(3000))
+    assert(try await db.queryAsync<long>($"select id from jobs", token) == List<long> { 1 })
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a reader of a batch left early has the rest read, and a batch cancelled keeps nothing" {
+    try batchLeftAndCancelled().wait()
+}

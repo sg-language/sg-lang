@@ -1,7 +1,8 @@
 // SQLite as a driver of `sql`. The functions of C stay inside this module: the program that takes the
 // driver writes no `unsafe`. `executeAsync` keeps the statement it ran, to run it again when the next
 // text is the same; `queryAsync` keeps its statement on the connection, stepped through as the rows are
-// read, and the statements after it in the text, each a result of its own. A transaction is begun
+// read, and the statements after it in the text, each a result of its own. A batch runs each command
+// when its result is reached, out of a transaction in one of its own. A transaction is begun
 // `deferred`, as SQLite begins one, and is `serializable` at every level asked; one that only reads
 // sets `query_only` until it ends. A call of SQLite holds its thread while it runs, as every call of C
 // does: its calls are async for the contract, and never wait.
@@ -94,7 +95,8 @@ public struct SqliteDriver : IDriver {
         }
         return Ok(new SqliteConnection {
             db = db, kept = null, keptText = "", reading = null, names = List<string>(), declared = List<Declared>(),
-            row = List<DbValue>(), live = false, restPieces = List<string>(), restValues = List<DbValue>(), readOnly = false
+            row = List<DbValue>(), live = false, restPieces = List<string>(), restValues = List<DbValue>(), batch = List<SqlText>(),
+            batching = false, own = false, changes = 0, readOnly = false
         })
     }
 }
@@ -458,6 +460,12 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
     // one: the pieces of their text and their values. Empty when none follows.
     List<string> restPieces
     List<DbValue> restValues
+    // The commands of a batch after the one read now, last first, whether the batch goes on, whether
+    // it began a transaction of its own, and how many rows the command read now changed.
+    List<SqlText> batch
+    bool batching
+    bool own
+    long changes
     // Whether the transaction open only reads, and `query_only` is set until it ends.
     bool readOnly
 
@@ -519,16 +527,22 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
         var code = unsafe sqlite3_step(this.reading)
         if code != 100 {
             // The last row, or an error: the statement is let go of, and with it what it holds of the
-            // database.
-            Result<bool, DbError> result = code == 101 ? Ok(false) : Error(failure(this.db, code))
+            // database. An error ends a batch.
+            if code == 101 {
+                this.finishReading()
+                return Ok(false)
+            }
+            var error = failure(this.db, code)
             this.finishReading()
-            return result
+            this.failBatch()
+            return Error(error)
         }
         for i in 0..this.names.length() {
             match this.column(i) {
                 Ok => {}
                 Error(error) => {
                     this.finishReading()
+                    this.failBatch()
                     return Error(error)
                 }
             }
@@ -543,6 +557,9 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
         this.finishReading()
         this.names.clear()
         this.declared.clear()
+        if this.batching {
+            return this.nextOfBatch(token)
+        }
         if this.restPieces.length() == 0 {
             return Ok(false)
         }
@@ -552,6 +569,38 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
         var pieces = this.restPieces.replace(List<string>())
         var values = this.restValues.replace(List<DbValue>())
         return this.start(pieces, values)
+    }
+
+    // Begins a transaction of its own when none is open, and runs the first command: each runs when
+    // its result is reached, a select stepped through as its rows are read, another to its end at
+    // once. The commands of a batch left before its last result run before the next command, as a
+    // database on the network runs them all.
+    public async Result<bool, DbError> batchAsync(ref this, read List<SqlText> commands, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        this.leaveRows()
+        if unsafe sqlite3_get_autocommit(this.db) != 0 {
+            try this.run("begin deferred")
+            this.own = true
+        }
+        nint at = commands.length()
+        while at > 0 {
+            at -= 1
+            this.batch.add(commands[at].clone())
+        }
+        this.batching = true
+        match this.nextCommand() {
+            Ok => return Ok(true)
+            Error(error) => {
+                this.failBatch()
+                return Error(error)
+            }
+        }
+    }
+
+    public long changed(read this) {
+        return this.changes
     }
 
     public nint columns(read this) {
@@ -650,6 +699,118 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
         _ = unsafe sqlite3_close_v2(this.db)
     }
 
+    // The next command of the batch, or its end, which keeps what the batch did.
+    Result<bool, DbError> nextOfBatch(ref this, read CancellationToken token) {
+        if this.batch.length() == 0 {
+            try this.endBatch(true)
+            return Ok(false)
+        }
+        if token.isCancelled() {
+            this.failBatch()
+            return Error(DbError.Cancelled)
+        }
+        match this.nextCommand() {
+            Ok => return Ok(true)
+            Error(error) => {
+                this.failBatch()
+                return Error(error)
+            }
+        }
+    }
+
+    // Runs the next command of the batch: a select is stepped through as its rows are read, another
+    // runs to its end at once.
+    Result<void, DbError> nextCommand(ref this) {
+        this.changes = 0
+        var command = this.batch.removeLast() ?? return Ok()
+        var statement = try prepareOne(this.db, textOf(command.pieces()))
+        match bindAll(this.db, statement, command.values(), command.values().length()) {
+            Ok => {}
+            Error(error) => {
+                _ = unsafe sqlite3_finalize(statement)
+                return Error(error)
+            }
+        }
+        nint count = unsafe sqlite3_column_count(statement)
+        if count > 0 {
+            this.readsFrom(statement, count)
+            return Ok()
+        }
+        var before = unsafe sqlite3_total_changes(this.db)
+        var code = unsafe sqlite3_step(statement)
+        Result<void, DbError> result = Ok()
+        if code != 101 {
+            result = Error(failure(this.db, code))
+        } else if unsafe sqlite3_total_changes(this.db) != before {
+            this.changes = unsafe sqlite3_changes(this.db)
+        }
+        _ = unsafe sqlite3_finalize(statement)
+        return result
+    }
+
+    // Ends the batch, and the transaction it began: kept, or rolled back.
+    Result<void, DbError> endBatch(ref this, bool keep) {
+        this.batching = false
+        this.batch.clear()
+        if !this.own {
+            return Ok()
+        }
+        this.own = false
+        if keep {
+            match this.run("commit") {
+                Ok => return Ok()
+                Error(error) => {
+                    if unsafe sqlite3_get_autocommit(this.db) == 0 {
+                        _ = this.run("rollback")
+                    }
+                    return Error(error)
+                }
+            }
+        }
+        if unsafe sqlite3_get_autocommit(this.db) == 0 {
+            _ = this.run("rollback")
+        }
+        return Ok()
+    }
+
+    // A command of the batch failed: the commands after it do not run.
+    void failBatch(ref this) {
+        if this.batching {
+            _ = this.endBatch(false)
+        }
+    }
+
+    // The commands of a batch left before its last result run, and what they did is kept; the first
+    // that fails ends it.
+    void finishBatch(ref this) {
+        while this.batch.length() > 0 {
+            match this.nextCommand() {
+                Ok => this.finishReading()
+                Error(_) => {
+                    this.failBatch()
+                    return
+                }
+            }
+        }
+        _ = this.endBatch(true)
+    }
+
+    // The columns of a statement that gives rows, which `nextAsync` steps through.
+    void readsFrom(ref this, raw sqlite3_stmt statement, nint count) {
+        for i in 0..count {
+            var name = unsafe string.fromCString(sqlite3_column_name(statement, (int)i)) ?? "?"
+            this.names.add(name.clone())
+            this.declared.add(declaredOf(statement, (int)i))
+        }
+        while this.row.length() > count {
+            _ = this.row.removeLast()
+        }
+        while this.row.length() < count {
+            this.row.add(DbValue.Null)
+        }
+        this.reading = statement
+    }
+
     // Prepares the first statement of a text of these pieces and binds its values, and keeps the
     // statements after it: `false` when the text holds only comments.
     Result<bool, DbError> start(ref this, read List<string> pieces, read List<DbValue> values) {
@@ -676,18 +837,7 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
                 return Error(error)
             }
         }
-        for i in 0..count {
-            var name = unsafe string.fromCString(sqlite3_column_name(statement, (int)i)) ?? "?"
-            this.names.add(name.clone())
-            this.declared.add(declaredOf(statement, (int)i))
-        }
-        while this.row.length() > count {
-            _ = this.row.removeLast()
-        }
-        while this.row.length() < count {
-            this.row.add(DbValue.Null)
-        }
-        this.reading = statement
+        this.readsFrom(statement, count)
         if !blank(prepared.rest) {
             this.restPieces.add(pieces[split.used][split.from..].clone())
             for at in split.used + 1..pieces.length() {
@@ -704,6 +854,9 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
     // followed it.
     void leaveRows(ref this) {
         this.finishReading()
+        if this.batching {
+            this.finishBatch()
+        }
         this.names.clear()
         this.declared.clear()
         this.restPieces.clear()

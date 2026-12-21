@@ -1,0 +1,48 @@
+// A driver that says it sent a batch, and gives fewer results than the batch has commands: `std`
+// does not take a count of rows for a command that gave none.
+struct Short : IConnection {
+    public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
+        return Ok(0)
+    }
+    public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
+        return Ok()
+    }
+    public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
+        return Ok(false)
+    }
+    public async Result<bool, DbError> batchAsync(ref this, read List<SqlText> commands, read CancellationToken token) {
+        return Ok(true)
+    }
+    public async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token) {
+        return Ok()
+    }
+    public nint columns(read this) {
+        return 0
+    }
+    public read string name(read this, nint column) {
+        return ""
+    }
+    public read DbValue value(read this, nint column) {
+        panic("no row")
+    }
+    public async Result<void, DbError> closeAsync(this) {
+        return Ok()
+    }
+}
+
+struct ShortDriver : IDriver {
+    public read string scheme(read this) {
+        return "short"
+    }
+    public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
+        return Ok(new Short {})
+    }
+}
+
+async Result<void, DbError> main() {
+    var drivers = List<IDriver*> { new ShortDriver {} }
+    var db = try await Sql.openAsync(drivers, "short:", CancellationToken.None)
+    var commands = List<SqlText> { $"insert into orders values ({1})", $"insert into orders values ({2})" }
+    print(try await db.executeBatchAsync(commands, CancellationToken.None))
+    return Ok()
+}

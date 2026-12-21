@@ -4,8 +4,9 @@
 // database is not wanted: in a test, or in a program run once. A table keeps the values it is given as
 // they are, whatever type its column was declared with, a kind of another database among them, as `Inet`
 // writes it; `not null` after a column is the one rule it holds a value to. A query may hold several
-// selects, each a result. Its calls never wait: each runs at once, and a cancelled token is an error at
-// the next.
+// selects, each a result. A batch runs whole when it is sent, out of a transaction in one of its own,
+// and its results are read after. Its calls never wait: each runs at once, and a cancelled token is an
+// error at the next.
 
 public struct MemoryDriver : IDriver {
     public MemoryDriver create() {
@@ -25,8 +26,8 @@ public struct MemoryDriver : IDriver {
             return Error(DbError.CannotConnect(DbFailure { message = $"{address}: a database in memory has no name".toString(), code = "08001" }))
         }
         return Ok(new MemoryConnection {
-            tables = List<Table>(), names = List<string>(), rows = List<List<DbValue>>(), at = -1, later = List<Answer>(),
-            saved = List<Saved>(), readOnly = false
+            tables = List<Table>(), names = List<string>(), rows = List<List<DbValue>>(), at = -1, changes = 0, later = List<Answer>(),
+            failure = null, saved = List<Saved>(), readOnly = false
         })
     }
 }
@@ -59,20 +60,25 @@ struct Saved {
     List<Table> tables
 }
 
-// The rows of a select, and the names of their columns.
+// The rows of a select, and the names of their columns, or how many rows a command of a batch changed.
 struct Answer {
     List<string> names
     List<List<DbValue>> rows
+    long changes = 0
 }
 
 struct MemoryConnection : IConnection {
     List<Table> tables
-    // The query read now: the names of its columns, its rows, and the one `nextAsync` stopped at.
+    // The query read now: the names of its columns, its rows, the one `nextAsync` stopped at, and
+    // how many rows it changed, a command of a batch.
     List<string> names
     List<List<DbValue>> rows
     nint at
-    // The results of the selects after it, last first, so that the next is taken from the end.
+    long changes
+    // The results of the selects after it, or of the commands of a batch, last first, so that the next
+    // is taken from the end, and the error of the command of a batch that failed, given after them.
     List<Answer> later
+    DbError? failure
     // The transaction: where it began and its savepoints, none outside one, and whether it only reads.
     List<Saved> saved
     bool readOnly
@@ -82,12 +88,61 @@ struct MemoryConnection : IConnection {
             return Error(DbError.Cancelled)
         }
         this.leaveRows()
-        var statements = try parse(command)
-        if statements.length() != 1 {
-            // PostgreSQL's words for a command of several statements given with its values.
-            return Error(wrong(statements.length() == 0 ? "an empty statement" : "cannot insert multiple commands into a prepared statement"))
+        var statement = try one(command)
+        if statement is Select(_, _, _) {
+            return Error(failed("42809", "a select gives rows: run it with a reader"))
         }
-        var statement = statements.removeLast() ?? return Error(wrong("an empty statement"))
+        return this.run(statement)
+    }
+
+    // Runs the commands one after the other, and keeps the result of each, the rows of a select or
+    // what a command changed, up to the first that fails, whose error comes after them. Out of a
+    // transaction they run in one of their own: one that fails leaves the tables as they were.
+    public async Result<bool, DbError> batchAsync(ref this, read List<SqlText> commands, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        this.leaveRows()
+        bool own = this.saved.length() == 0
+        if own {
+            this.saved.add(Saved { name = null, tables = this.tables.clone() })
+        }
+        var answers = List<Answer>()
+        for command in read commands {
+            match this.answer(command) {
+                Ok(answer) => answers.add(answer)
+                Error(error) => {
+                    this.failure = error
+                    break
+                }
+            }
+        }
+        if own {
+            if this.failure is not null {
+                this.tables = this.saved[0].tables.replace(List<Table>())
+            }
+            this.saved.clear()
+            this.readOnly = false
+        }
+        answers.reverse()
+        match answers.removeLast() {
+            null => return Error(this.failure.take() ?? wrong("an empty batch"))
+            var first => {
+                this.names = first.names
+                this.rows = first.rows
+                this.changes = first.changes
+                this.later = answers
+                return Ok(true)
+            }
+        }
+    }
+
+    public long changed(read this) {
+        return this.changes
+    }
+
+    // Runs one statement that gives no rows.
+    Result<long, DbError> run(ref this, Statement statement) {
         if this.readOnly && statement is Create(_, _) or Insert(_, _) or Delete(_, _) {
             return Error(failed("25006", "cannot change a table in a read-only transaction"))
         }
@@ -213,6 +268,7 @@ struct MemoryConnection : IConnection {
         return Ok()
     }
 
+    // The next result, or the error of the command of a batch that failed after the last.
     public async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token) {
         if token.isCancelled() {
             return Error(DbError.Cancelled)
@@ -222,11 +278,17 @@ struct MemoryConnection : IConnection {
                 this.names.clear()
                 this.rows.clear()
                 this.at = -1
+                this.changes = 0
+                var failure = this.failure.take()
+                if failure is not null {
+                    return Error(failure)
+                }
                 return Ok(false)
             }
             var next => {
                 this.names = next.names
                 this.rows = next.rows
+                this.changes = next.changes
                 this.at = -1
                 return Ok(true)
             }
@@ -270,7 +332,18 @@ struct MemoryConnection : IConnection {
         this.names.clear()
         this.rows.clear()
         this.at = -1
+        this.changes = 0
         this.later.clear()
+        this.failure = null
+    }
+
+    // The result of one command of a batch: the rows of a select, or what another changed.
+    Result<Answer, DbError> answer(ref this, read SqlText command) {
+        var statement = try one(command)
+        if statement is Select(_, _, _) {
+            return this.select(statement)
+        }
+        return Ok(Answer { names = List<string>(), rows = List<List<DbValue>>(), changes = try this.run(statement) })
     }
 
     // The rows of a select.
@@ -329,6 +402,16 @@ struct MemoryConnection : IConnection {
     Result<nint, DbError> table(read this, read string name) {
         return Ok(this.find(name) ?? return Error(failed("42P01", $"no such table: {name}".toString())))
     }
+}
+
+// The one statement of `command`.
+Result<Statement, DbError> one(read SqlText command) {
+    var statements = try parse(command)
+    if statements.length() != 1 {
+        // PostgreSQL's words for a command of several statements given with its values.
+        return Error(wrong(statements.length() == 0 ? "an empty statement" : "cannot insert multiple commands into a prepared statement"))
+    }
+    return Ok(statements.removeLast() ?? return Error(wrong("an empty statement")))
 }
 
 // The places of the rows of `table` that `filter` lets through, in their order.

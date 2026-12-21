@@ -1,0 +1,277 @@
+// The batches of `sql` with a driver that writes what it is given, so that what goes to the database
+// shows: `log:together` sends a batch in one trip, as PostgreSQL's pipeline does, and `log:` cannot,
+// so `std` runs its commands one at a time, out of a transaction in one of their own. What a driver
+// that holds a database does is tested with `examples/sql`.
+
+struct LogDriver : IDriver {
+    public read string scheme(read this) {
+        return "log"
+    }
+
+    public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
+        return Ok(new Log { together = address == "log:together", texts = List<string>(), at = 0, batching = false, given = true, seven = DbValue.Integer(7) })
+    }
+}
+
+// A command whose text begins with `insert dup` is refused for a unique key; one that begins with
+// `select` gives one row, 7; any other changes one row.
+struct Log : IConnection {
+    bool together
+    // The texts of the batch sent, the place of the one whose result is read now, and whether the batch
+    // goes on.
+    List<string> texts
+    nint at
+    bool batching
+    // Whether the one row of the result read now was given, and its value.
+    bool given
+    DbValue seven
+
+    public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        print($"  > {command}")
+        return refusedOrOne(command.pieces()[0])
+    }
+
+    public async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        print("  > begin")
+        return Ok()
+    }
+
+    public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        print($"  > {command}")
+        _ = try refusedOrOne(command.pieces()[0])
+        this.given = !command.pieces()[0].startsWith("select")
+        return Ok()
+    }
+
+    public async Result<bool, DbError> batchAsync(ref this, read List<SqlText> commands, read CancellationToken token) {
+        if !this.together {
+            return Ok(false)
+        }
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        print($"  > a batch of {commands.length()} in one trip")
+        this.texts.clear()
+        for command in read commands {
+            print($"  >   {command}")
+            this.texts.add(command.pieces()[0].clone())
+        }
+        this.at = 0
+        this.batching = true
+        try this.reach()
+        return Ok(true)
+    }
+
+    public async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token) {
+        if !this.batching {
+            return Ok(false)
+        }
+        this.at += 1
+        if this.at == this.texts.length() {
+            this.batching = false
+            print("  > the batch ends")
+            return Ok(false)
+        }
+        try this.reach()
+        return Ok(true)
+    }
+
+    public long changed(read this) {
+        return this.texts[this.at].startsWith("select") ? 0 : 1
+    }
+
+    public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
+        if this.batching && !this.texts[this.at].startsWith("select") {
+            return Ok(false)
+        }
+        if this.given {
+            return Ok(false)
+        }
+        this.given = true
+        return Ok(true)
+    }
+
+    public nint columns(read this) {
+        return 1
+    }
+
+    public read string name(read this, nint column) {
+        return "n"
+    }
+
+    public read DbValue value(read this, nint column) {
+        return this.seven
+    }
+
+    public async Result<void, DbError> closeAsync(this) {
+        return Ok()
+    }
+
+    // Comes to the result of the command at `at`: its error ends the batch.
+    Result<void, DbError> reach(ref this) {
+        this.given = false
+        if this.texts[this.at].startsWith("insert dup") {
+            this.batching = false
+            _ = try refusedOrOne(this.texts[this.at])
+        }
+        return Ok()
+    }
+}
+
+Result<long, DbError> refusedOrOne(read string text) {
+    if text.startsWith("insert dup") {
+        return Error(DbError.Constraint(DbFailure { message = "duplicate key value violates unique constraint", code = "23505" }))
+    }
+    return Ok(text.startsWith("select") ? 0 : 1)
+}
+
+async Result<DbConnection, DbError> open(read string address) {
+    var drivers = List<IDriver*> { new LogDriver {} }
+    return await Sql.openAsync(drivers, address, CancellationToken.None)
+}
+
+List<SqlText> jobs(read List<string> titles) {
+    var commands = List<SqlText>()
+    for title in read titles {
+        commands.add($"insert into jobs values ({title})")
+    }
+    return commands
+}
+
+// What an error of a batch says, and the place of its command.
+string told(read DbError error) {
+    match error {
+        Constraint(failure) => return $"{failure.code} at command {failure.command ?? -1}".toString()
+        _ => return $"{error}".toString()
+    }
+}
+
+async Result<void, DbError> counts(read string address) {
+    print($"{address}")
+    var db = try await open(address)
+    var titles = List<string> { "backend", "frontend", "designer" }
+    print($"  changed: {try await db.executeBatchAsync(jobs(titles), CancellationToken.None)}")
+    var mixed = List<SqlText> { $"update jobs set salary = {1}", $"select count(*) from jobs", $"delete from jobs where id = {2}" }
+    print($"  changed: {try await db.executeBatchAsync(mixed, CancellationToken.None)}")
+    print($"  changed by none: {try await db.executeBatchAsync(List<SqlText>(), CancellationToken.None)}")
+    return Ok()
+}
+
+async Result<void, DbError> failing(read string address) {
+    print($"{address}")
+    var db = try await open(address)
+    var titles = List<string> { "backend", "dup", "designer" }
+    var commands = jobs(titles)
+    commands[1] = $"insert dup into jobs values ({"backend"})"
+    match await db.executeBatchAsync(commands, CancellationToken.None) {
+        Ok(changed) => print($"  changed: {changed}")
+        Error(e) => print($"  refused: {told(e)}")
+    }
+    // The connection goes on.
+    print($"  changed: {try await db.executeAsync($"delete from jobs", CancellationToken.None)}")
+    return Ok()
+}
+
+async Result<void, DbError> inTransaction(read string address) {
+    print($"{address}")
+    var db = try await open(address)
+    var tx = db.begin()
+    var titles = List<string> { "backend", "frontend" }
+    print($"  changed: {try await tx.executeBatchAsync(jobs(titles), CancellationToken.None)}")
+    var rows = tx.batchReader(List<SqlText> { $"select count(*) from jobs" })
+    while try await rows.nextAsync(CancellationToken.None) {
+        print($"  count: {rows.value(0)}")
+    }
+    try await tx.commitAsync(CancellationToken.None)
+    return Ok()
+}
+
+async Result<void, DbError> reading(read string address) {
+    print($"{address}")
+    var db = try await open(address)
+    var rows = db.batchReader(List<SqlText> { $"select title from jobs", $"update jobs set salary = {1}", $"select salary from jobs" })
+    nint result = 0
+    while true {
+        while try await rows.nextAsync(CancellationToken.None) {
+            print($"  result {result}: {rows.value(0)}")
+        }
+        if !try await rows.nextResultAsync(CancellationToken.None) {
+            break
+        }
+        result += 1
+    }
+    print($"  after its end: {try await rows.nextResultAsync(CancellationToken.None)}, {try await rows.nextAsync(CancellationToken.None)}")
+    var none = db.batchReader(List<SqlText>())
+    print($"  a reader of no command: {try await none.nextAsync(CancellationToken.None)}, {try await none.nextResultAsync(CancellationToken.None)}")
+    return Ok()
+}
+
+async Result<void, DbError> readFailing(read string address) {
+    print($"{address}")
+    var db = try await open(address)
+    var rows = db.batchReader(List<SqlText> { $"select title from jobs", $"insert dup into jobs values ({"backend"})", $"select salary from jobs" })
+    while try await rows.nextAsync(CancellationToken.None) {
+        print($"  {rows.value(0)}")
+    }
+    match await rows.nextResultAsync(CancellationToken.None) {
+        Ok(more) => print($"  more: {more}")
+        Error(e) => print($"  refused: {told(e)}")
+    }
+    print($"  after the error: {try await rows.nextResultAsync(CancellationToken.None)}, {try await rows.nextAsync(CancellationToken.None)}")
+    return Ok()
+}
+
+async Result<void, DbError> fromSource() {
+    print("log:together, from a source")
+    var drivers = List<IDriver*> { new LogDriver {} }
+    var source = try await DbSource.openAsync(drivers, "log:together", DbSourceOptions {}, CancellationToken.None)
+    var titles = List<string> { "backend", "frontend" }
+    print($"  changed: {try await source.executeBatchAsync(jobs(titles), CancellationToken.None)}")
+    return Ok()
+}
+
+async Result<void, DbError> cancelled(read string address) {
+    print($"{address}")
+    var db = try await open(address)
+    var stop = CancellationSource()
+    stop.cancel()
+    var titles = List<string> { "backend" }
+    match await db.executeBatchAsync(jobs(titles), stop.token()) {
+        Ok(changed) => print($"  changed: {changed}")
+        Error(e) => print($"  {e}")
+    }
+    return Ok()
+}
+
+async Result<void, DbError> main() {
+    print("a batch gives how many rows each command changed, sent together or one at a time in a transaction of its own")
+    try await counts("log:")
+    try await counts("log:together")
+    print("the first command that fails ends the batch, and its error says which it was")
+    try await failing("log:")
+    try await failing("log:together")
+    print("in a transaction a batch is commands of it")
+    try await inTransaction("log:")
+    try await inTransaction("log:together")
+    print("a reader of a batch reads the rows of each command, a result after the other")
+    try await reading("log:")
+    try await reading("log:together")
+    print("an error read by a reader of a batch ends it")
+    try await readFailing("log:")
+    try await readFailing("log:together")
+    print("a source runs a batch on a connection taken for it alone")
+    try await fromSource()
+    print("a cancelled token runs no command of a batch")
+    try await cancelled("log:")
+    try await cancelled("log:together")
+    return Ok()
+}
