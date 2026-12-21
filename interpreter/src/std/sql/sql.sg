@@ -262,7 +262,8 @@ public interface IConnection : ISendable {
     // Puts the session back as a new connection has it, what `set` changed, temporary tables, locks
     // of the session, before a connection of a pool is used again (choice 3958). `std` calls it
     // before the first command of a connection taken again, and a driver may send it then or with
-    // that command. A driver whose connections keep no state of a session has this body.
+    // that command. A statement the driver prepared is no state of the session, and stays (choice
+    // 3968). A driver whose connections keep no state of a session has this body.
     async Result<void, DbError> resetAsync(ref this, read CancellationToken token) {
         return Ok()
     }

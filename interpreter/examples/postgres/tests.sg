@@ -816,3 +816,147 @@ async Result<void, DbError> batchLeftAndCancelled() {
 test "a reader of a batch left early has the rest read, and a batch cancelled keeps nothing" {
     try batchLeftAndCancelled().wait()
 }
+
+// How many times each statement prepared on the session of `db` ran, in the order they were prepared.
+async Result<List<long>, DbError> runsOf(ref DbConnection db) {
+    return await db.queryAsync<long>($"select generic_plans + custom_plans from pg_prepared_statements order by prepare_time, length(name), name", CancellationToken.None)
+}
+
+async Result<void, DbError> preparedOnce() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    _ = try await db.executeAsync($"create temporary table jobs (id bigint, title text)", token)
+    for id in 0..5 {
+        _ = try await db.executeAsync($"insert into jobs values ({(long)id}, {"a"})", token)
+    }
+    // Prepared the first time and run by its name after; a command without values is not prepared.
+    assert(try await runsOf(ref db) == List<long> { 5 })
+    // A value of another kind is another statement, so that each goes as its kind.
+    _ = try await db.executeAsync($"insert into jobs values ({(long)5}, {DbValue.Null})", token)
+    assert(try await runsOf(ref db) == List<long> { 5, 1 })
+    // The command of a reader, and each of a batch, run by the statements kept too.
+    assert(try await db.queryAsync<string>($"select title from jobs where id = {(long)0}", token) == List<string> { "a" })
+    _ = try await db.executeBatchAsync(List<SqlText> { $"insert into jobs values ({(long)6}, {"b"})", $"select title from jobs where id = {(long)1}" }, token)
+    assert(try await runsOf(ref db) == List<long> { 6, 1, 2 })
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a command with values is prepared once on a connection, by its text and the kinds of its values" {
+    try preparedOnce().wait()
+}
+
+async Result<void, DbError> preparedAtMost() {
+    var token = CancellationToken.None
+    var drivers = List<IDriver*> { new PostgresDriver { statements = 2 } }
+    var db = try await Sql.openAsync(drivers, server(), token)
+    _ = try await db.queryValueAsync<long>($"select {(long)1}", token)
+    _ = try await db.queryValueAsync<long>($"select {(long)2} + 0", token)
+    _ = try await db.queryValueAsync<long>($"select {(long)1}", token)
+    // A third closes the one used least long ago: the second, as the first ran again after it.
+    assert(try await db.queryValueAsync<long>($"select {(long)3} + 1", token) == 4)
+    var kept = try await db.queryAsync<string>($"select statement from pg_prepared_statements order by statement", token)
+    assert(kept == List<string> { "select $1", "select $1 + 1" })
+    try await db.closeAsync()
+    var none = List<IDriver*> { new PostgresDriver { statements = 0 } }
+    var plain = try await Sql.openAsync(none, server(), token)
+    assert(try await plain.queryValueAsync<long>($"select {(long)1}", token) == 1)
+    _ = try await plain.executeBatchAsync(List<SqlText> { $"select {(long)2}" }, token)
+    assert(try await plain.queryValueAsync<long>($"select count(*) from pg_prepared_statements", token) == 0)
+    try await plain.closeAsync()
+    return Ok()
+}
+
+test "a connection keeps the statements of its number, closes the one used least long ago, and keeps none at 0" {
+    try preparedAtMost().wait()
+}
+
+// How many columns the first row of `command` has.
+async Result<nint, DbError> columnsOf(ref DbConnection db, SqlText command) {
+    var rows = db.reader(command)
+    assert(try await rows.nextAsync(CancellationToken.None))
+    return Ok(rows.columns())
+}
+
+async Result<void, DbError> preparedAgain() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    _ = try await db.executeAsync($"create temporary table jobs (id bigint)", token)
+    _ = try await db.executeAsync($"insert into jobs values ({(long)1})", token)
+    assert(try await columnsOf(ref db, $"select * from jobs where id = {(long)1}") == 1)
+    // Its rows changed with its table: out of a transaction it is prepared again, and runs.
+    _ = try await db.executeAsync($"alter table jobs add column title text", token)
+    assert(try await columnsOf(ref db, $"select * from jobs where id = {(long)1}") == 2)
+    // In a transaction the server has ended it already: the error is the command's, and the
+    // statement is prepared again after.
+    _ = try await db.executeAsync($"alter table jobs add column done bool", token)
+    var tx = db.begin()
+    match await tx.executeAsync($"select * from jobs where id = {(long)1}", token) {
+        Error(Statement(failure)) => assert(failure.code == "0A000")
+        _ => panic("a statement whose rows changed, in a transaction")
+    }
+    try await tx.rollbackAsync(token)
+    assert(try await columnsOf(ref db, $"select * from jobs where id = {(long)1}") == 3)
+    // One the program let go of is prepared again too.
+    _ = try await db.executeAsync($"deallocate all", token)
+    assert(try await columnsOf(ref db, $"select * from jobs where id = {(long)1}") == 3)
+    assert(try await runsOf(ref db) == List<long> { 1 })
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a statement kept that changed with its table, or that the program let go of, is prepared again out of a transaction" {
+    try preparedAgain().wait()
+}
+
+async Result<void, DbError> preparedRefused() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    match await db.executeAsync($"insert into missing values ({(long)1})", token) {
+        Error(Statement(failure)) => assert(failure.code == "42P01")
+        _ => panic("a table that is not there")
+    }
+    assert(try await db.queryValueAsync<long>($"select count(*) from pg_prepared_statements", token) == 0)
+    // In a batch the error is its command's, and no statement after it is kept either.
+    _ = try await db.executeAsync($"create temporary table jobs (id bigint)", token)
+    var commands = List<SqlText> {
+        $"insert into jobs values ({(long)1})", $"insert into missing values ({(long)2})", $"insert into jobs (id) values ({(long)3})"
+    }
+    match await db.executeBatchAsync(commands, token) {
+        Error(Statement(failure)) => assert(failure.code == "42P01" && (failure.command ?? -1) == 1)
+        _ => panic("a table that is not there, in a batch")
+    }
+    var kept = try await db.queryAsync<string>($"select statement from pg_prepared_statements", token)
+    assert(kept == List<string> { "insert into jobs values ($1)" })
+    assert(try await db.queryValueAsync<long>($"select count(*) from jobs", token) == 0)
+    _ = try await db.executeBatchAsync(List<SqlText> { $"insert into jobs (id) values ({(long)3})" }, token)
+    assert(try await db.queryAsync<long>($"select id from jobs", token) == List<long> { 3 })
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a statement the server refuses to prepare gives its error as its command's, and is not kept" {
+    try preparedRefused().wait()
+}
+
+async Result<void, DbError> preparedInPool() {
+    var token = CancellationToken.None
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    var db = try await DbSource.openAsync(drivers, server(), DbSourceOptions { max = 1 }, token)
+    var conn = try await db.connectAsync(token)
+    assert(try await conn.queryValueAsync<long>($"select {(long)1}", token) == 1)
+    _ = try await conn.executeAsync($"prepare mine as select 2", token)
+    try await conn.closeAsync()
+    // The session is put back with the statements kept: the driver's, and one the program prepared.
+    var again = try await db.connectAsync(token)
+    var kept = try await again.queryAsync<string>($"select statement from pg_prepared_statements order by statement", token)
+    assert(kept == List<string> { "prepare mine as select 2", "select $1" })
+    assert(try await again.queryValueAsync<long>($"select {(long)7}", token) == 7)
+    assert(try await runsOf(ref again) == List<long> { 2, 0 })
+    try await again.closeAsync()
+    return Ok()
+}
+
+test "a connection of a source taken again keeps the statements prepared on it" {
+    try preparedInPool().wait()
+}

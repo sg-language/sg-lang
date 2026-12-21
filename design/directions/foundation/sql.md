@@ -270,8 +270,11 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 
 8. **Prepared by the driver, by itself.** A driver keeps the statements it has prepared on each connection, by
    their text, up to a number (256 by default), the least used let go of; a text run again skips the database's
-   parsing, as Npgsql's automatic preparation does. `prepareAsync` prepares one explicitly. Since a text holds no
-   value, the same command run with other values is the same text, and is prepared once.
+   parsing, as Npgsql's automatic preparation does. Since a text holds no value, the same command run with other
+   values is the same text, and is prepared once. *Built on 21 December 2026 ([choices 3968 to
+   3972](../../decisions/2026-12-21.md#statements-prepared-by-the-driver)), with no `prepareAsync`: a driver is
+   made with how many a connection keeps, `statements = 0` for none, PostgreSQL keeps one by its text and the
+   kinds of its values, and a statement prepared is no state of the session, which a pool's reset keeps.*
 
 9. **A time and a token for each command.** *Decided when the part started ([choice
    3865](../../decisions/2026-12-20.md#the-doors-of-a-database)).* Every async call takes a token, with no default,
@@ -526,8 +529,9 @@ the second and the third.*
 6. **Prepared statements and batches,** with a driver of PostgreSQL, where they pay: part 13 is the driver of the
    example over libpq (3938), and whether the slice is built on it is decided when the slice starts. *Batches are
    built on 21 December 2026 ([choices 3963 to 3967](../../decisions/2026-12-21.md#batches-of-a-database)), the
-   driver of PostgreSQL sending them in libpq's pipeline mode; statements prepared are the pull request after
-   them.*
+   driver of PostgreSQL sending them in libpq's pipeline mode, and so are statements prepared ([3968 to
+   3972](../../decisions/2026-12-21.md#statements-prepared-by-the-driver)), by the driver itself, in the trip of
+   their first run.*
 
 Each slice runs its tests on the drivers of the example, SQLite and the one in memory, and on a driver of the
 tests that serves the tables in memory over a socket from a task of its own ([choice
