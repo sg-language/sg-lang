@@ -11706,7 +11706,9 @@ impl<'a> Checker<'a> {
     /// that holds one, and ends where it is (`value`), is a mistake. The `dispose` is awaited
     /// where a variable ends, as its block ends, and not inside a line.
     fn unnamed_ends(&self, value: &Expr, ty: &Ty) -> Res<()> {
-        if value.is_place() || ty.is_borrow() {
+        // The text an editor completes is checked with `HOLE` where the cursor is (choice 2527):
+        // `make().HOLE` names no method yet, and what may follow the dot is asked of the value.
+        if value.is_place() || ty.is_borrow() || self.names.hole().is_some() {
             return Ok(());
         }
         let Some((part, at)) = ends_async(ty, self.structs, self.enums, self.names, &mut Vec::new()) else { return Ok(()) };
