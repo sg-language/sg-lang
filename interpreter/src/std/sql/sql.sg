@@ -99,6 +99,10 @@ public struct DbFailure : IFormattable, IClonable {
     // Whether the database says that the same command may work when it is tried again: a failure
     // of serialization, a deadlock, a database busy for a moment.
     public bool transient = false
+    // The place of the command of a batch the failure is of, counted from 0, which `std` writes, or the
+    // driver of a command it refused before the batch went (choice 3965): `null` for a command run
+    // alone, and for the end of a batch.
+    public nint? command = null
 
     // `transient`: whether trying again may work.
     public bool isTransient(read this) {
@@ -198,6 +202,24 @@ public interface IConnection : ISendable {
     // on: `false` when there is none. A driver whose commands give one result has this body.
     async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token) {
         return Ok(false)
+    }
+
+    // Sends `commands`, never none, together, in one trip where the database can, and stands at the
+    // result of the first (choice 3966): each command gives one, whose rows the calls above read and
+    // which `nextResultAsync` goes past, `false` after the last once the batch has ended. Out of a
+    // transaction they run in one of their own, all or none (choice 3964). An error of a command ends
+    // the batch: those after it do not run, and the call that reaches its result gives it; one the
+    // driver refuses before the batch goes has its place in `DbFailure.command`. A batch left before
+    // its last result runs whole all the same, as a database on the network runs it, before the next
+    // command. A driver that cannot send them together has this body, and `std` runs them one at a
+    // time.
+    async Result<bool, DbError> batchAsync(ref this, read List<SqlText> commands, read CancellationToken token) {
+        return Ok(false)
+    }
+    // How many rows the command of the result read now changed, as `executeAsync` gives it, known
+    // once its rows are read.
+    long changed(read this) {
+        return 0
     }
 
     // Begins a transaction with `options`, a level of isolation the database has not given as a
@@ -313,11 +335,36 @@ public struct DbConnection : IDisposable {
     // Runs one command that gives no rows, and gives how many rows it changed.
     public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
         var within = this.limit(token)
-        if !this.settled() {
-            try await this.settleAsync(within)
+        return await this.runAsync(command, within)
+    }
+
+    // Runs `commands` together, in one trip where the driver can (choices 3963 and 3966), and gives
+    // how many rows each changed. Out of a transaction they run in one of their own, all or none; in
+    // one, they are commands of it (choice 3964). The first that fails ends the batch, and its error
+    // says which it was, in `DbFailure.command` (choice 3965). The batch takes `commandTimeout` at
+    // most, as one command does (choice 3967). No command, no trip.
+    public async Result<List<long>, DbError> executeBatchAsync(ref this, read List<SqlText> commands, read CancellationToken token) {
+        var counts = List<long>()
+        if commands.length() == 0 {
+            return Ok(counts)
         }
-        var changed = await this.link().executeAsync(command, within)
-        return this.notedValue(changed)
+        var within = this.limit(token)
+        if !try placed(await this.togetherAsync(commands, within), 0) {
+            return await this.oneByOneAsync(commands, within)
+        }
+        for at in 0..commands.length() {
+            if at > 0 && !try placed(await this.nextResultAsync(within), at) {
+                panic($"a driver of a database gave no result for the command at {at} of a batch of {commands.length()}")
+            }
+            // The rows of a command that gives them are let go of: what it changed is known after them.
+            while try placed(await this.nextAsync(within), at) {}
+            counts.add(this.seen().changed())
+        }
+        // The end of the batch, its commit out of a transaction: an error of no command.
+        if try await this.nextResultAsync(within) {
+            panic($"a driver of a database gave a result after the last command of a batch of {commands.length()}")
+        }
+        return Ok(counts)
     }
 
     // The rows of `command`, each read into a `T`: a struct by the names of its columns, any other type
@@ -360,6 +407,15 @@ public struct DbConnection : IDisposable {
     // command. It lends the connection until it is last used.
     public DbReader reader(ref this, SqlText command) from this {
         return DbReader { connection = ref this, command = command, sent = false }
+    }
+
+    // A reader of the rows of `commands`, a result for each, which `nextResultAsync` goes to in turn
+    // (choice 3963), made without waiting: its first `nextAsync` sends them together where the driver
+    // can, out of a transaction in one of their own. A driver that cannot has each sent when its result
+    // is reached, alone: it is a reader of rows, and a batch that changes them runs with
+    // `executeBatchAsync`. It lends the connection until it is last used.
+    public DbReader batchReader(ref this, List<SqlText> commands) from this {
+        return DbReader { connection = ref this, command = null, batch = commands, sent = false }
     }
 
     // A transaction, made without waiting: its `BEGIN` goes with its first command, so one that runs
@@ -476,6 +532,62 @@ public struct DbConnection : IDisposable {
         return this.notedValue(next)
     }
 
+    async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token) {
+        var next = await this.link().nextResultAsync(token)
+        return this.notedValue(next)
+    }
+
+    // Runs one command, once what the database has begun is what the program holds open.
+    async Result<long, DbError> runAsync(ref this, read SqlText command, read CancellationToken token) {
+        if !this.settled() {
+            try await this.settleAsync(token)
+        }
+        var changed = await this.link().executeAsync(command, token)
+        return this.notedValue(changed)
+    }
+
+    // Gives the driver the commands of a batch, once what the database has begun is what the program
+    // holds open: `false` when it sends them one at a time.
+    async Result<bool, DbError> togetherAsync(ref this, read List<SqlText> commands, read CancellationToken token) {
+        if !this.settled() {
+            try await this.settleAsync(token)
+        }
+        var sent = await this.link().batchAsync(commands, token)
+        return this.notedValue(sent)
+    }
+
+    // Runs the commands of a batch one at a time, for a driver that cannot send them together: out of
+    // a transaction in one of their own, whose `BEGIN` goes with the first, rolled back at once when
+    // one fails.
+    async Result<List<long>, DbError> oneByOneAsync(ref this, read List<SqlText> commands, read CancellationToken token) {
+        bool own = this.open == 0
+        if own {
+            this.options = DbTransactionOptions {}
+            this.open = 1
+        }
+        var counts = List<long>()
+        for at in 0..commands.length() {
+            var ran = await this.runAsync(commands[at], token)
+            if own && ran is Error(_) {
+                this.ended(1)
+                await this.undoNowAsync(0)
+            }
+            counts.add(try placed(ran, at))
+        }
+        if own {
+            this.ended(1)
+            var answer = await this.link().commitAsync(token)
+            var committed = this.noted(answer)
+            if committed is Ok {
+                this.begun = 0
+            } else {
+                await this.undoNowAsync(0)
+            }
+            try committed
+        }
+        return Ok(counts)
+    }
+
     // Whether what the database has begun is what the program holds open, and the session of one
     // taken again is put back.
     bool settled(read this) {
@@ -576,6 +688,29 @@ string savepointName(nint level) {
     return $"sg_savepoint_{level}".toString()
 }
 
+// `result`, its error with the place of the command of a batch it is of.
+Result<T, DbError> placed<T>(Result<T, DbError> result, nint command) {
+    match result {
+        Ok(value) => return Ok(value)
+        Error(error) => return Error(placedAt(error, command))
+    }
+}
+
+// `error`, when it is one that carries a failure, with the place of the command of a batch it is of
+// (choice 3965), unless its driver wrote it, of a command it refused before the batch went.
+DbError placedAt(DbError error, nint command) {
+    var given = error
+    match ref given {
+        CannotConnect(failure) => failure.command = failure.command ?? command
+        Statement(failure) => failure.command = failure.command ?? command
+        Constraint(failure) => failure.command = failure.command ?? command
+        Conflict(failure) => failure.command = failure.command ?? command
+        Lost(failure) => failure.command = failure.command ?? command
+        _ => {}
+    }
+    return given
+}
+
 // A transaction on a connection, which it lends until it is ended (choice 3864). It runs commands as
 // the connection does, and `begin` makes an inner one, a savepoint, which lends it in turn. It is
 // ended by `commitAsync` or `rollbackAsync`, which the compiler asks for before it is left at a
@@ -588,6 +723,11 @@ public struct DbTransaction<from connection> : IClosable, IDisposable {
     // Runs one command that gives no rows, and gives how many rows it changed.
     public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
         return await this.connection.executeAsync(command, token)
+    }
+
+    // Runs `commands` together, commands of the transaction, and gives how many rows each changed.
+    public async Result<List<long>, DbError> executeBatchAsync(ref this, read List<SqlText> commands, read CancellationToken token) {
+        return await this.connection.executeBatchAsync(commands, token)
     }
 
     // The rows of `command`, each read into a `T`.
@@ -609,6 +749,12 @@ public struct DbTransaction<from connection> : IClosable, IDisposable {
     // last used.
     public DbReader reader(ref this, SqlText command) from this {
         return this.connection.reader(command)
+    }
+
+    // A reader of the rows of `commands`, a result for each, made without waiting. It lends the
+    // transaction until it is last used.
+    public DbReader batchReader(ref this, List<SqlText> commands) from this {
+        return this.connection.batchReader(commands)
     }
 
     // An inner transaction, a savepoint, made without waiting: it goes with its first command. Rolled
@@ -674,23 +820,44 @@ public struct DbTransaction<from connection> : IClosable, IDisposable {
     }
 }
 
-// The rows of a command, read one after the other on the connection that lends them. One left before
-// its last row leaves its rows to the driver, which lets them go before the next command.
+// The rows of a command, or of the commands of a batch, read one after the other on the connection
+// that lends them. One left before its last row leaves its rows to the driver, which lets them go
+// before the next command.
 public struct DbReader<from connection> {
     ref DbConnection connection
-    SqlText command
+    // The command it sends, or `null` for a batch, and the commands of the batch.
+    SqlText? command
+    List<SqlText> batch = List<SqlText>()
+    // Of a batch: the place of the command whose result is read now, whether the driver sends its
+    // commands one at a time, each when its result is reached, and whether the batch has ended, after
+    // its last result or at an error.
+    nint result = 0
+    bool alone = false
+    bool over = false
     bool sent
 
     // Goes to the next row: `false` after the last one, at every call. The first call sends the
-    // command.
+    // command, or the batch.
     // It takes the connection's `commandTimeout` at most, and the first the command with it.
     public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
         var within = this.connection.limit(token)
         if !this.sent {
             this.sent = true
-            try await this.connection.sendAsync(this.command, within)
+            var command = read this.command
+            if command is not null {
+                try await this.connection.sendAsync(command, within)
+            } else {
+                try await this.sendBatchAsync(within)
+            }
         }
-        return await this.connection.nextAsync(within)
+        if this.command is not null {
+            return await this.connection.nextAsync(within)
+        }
+        if this.over {
+            return Ok(false)
+        }
+        var next = await this.connection.nextAsync(within)
+        return this.ending(next)
     }
 
     // How many columns each row has, known once `nextAsync` has sent the command.
@@ -775,13 +942,81 @@ public struct DbReader<from connection> {
         return rowOf<T>(this.connection.seen(), ref fields)
     }
 
-    // Goes to the next result of a command that gives several: `false` when there is none. The rows
-    // of the result before, read or not, are let go of.
+    // Goes to the next result of a command that gives several, or to that of the next command of a
+    // batch: `false` when there is none. The rows of the result before, read or not, are let go of.
     public async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token) {
         this.mustBeSent()
         var within = this.connection.limit(token)
-        var next = await this.connection.link().nextResultAsync(within)
-        return this.connection.notedValue(next)
+        if this.command is not null {
+            return await this.connection.nextResultAsync(within)
+        }
+        if this.over {
+            return Ok(false)
+        }
+        this.result += 1
+        nint count = this.batch.length()
+        if this.alone {
+            if this.result == count {
+                this.over = true
+                return Ok(false)
+            }
+            var sent = await this.connection.sendAsync(this.batch[this.result], within)
+            try this.endingSent(sent)
+            return Ok(true)
+        }
+        var reached = await this.connection.nextResultAsync(within)
+        var next = this.ending(reached)
+        if next is Ok(more) {
+            if more && this.result == count {
+                panic($"a driver of a database gave a result after the last command of a batch of {count}")
+            }
+            if !more && this.result < count {
+                panic($"a driver of a database gave no result for the command at {this.result} of a batch of {count}")
+            }
+            this.over = !more
+        }
+        return next
+    }
+
+    // Sends the commands of the batch: together, or the first alone when the driver sends them one at
+    // a time.
+    async Result<void, DbError> sendBatchAsync(ref this, read CancellationToken token) {
+        if this.batch.length() == 0 {
+            this.over = true
+            return Ok()
+        }
+        var together = await this.connection.togetherAsync(this.batch, token)
+        if try this.ending(together) {
+            return Ok()
+        }
+        this.alone = true
+        var sent = await this.connection.sendAsync(this.batch[0], token)
+        return this.endingSent(sent)
+    }
+
+    // `result`, its error with the place of the command whose result was reached.
+    Result<T, DbError> ending<T>(ref this, Result<T, DbError> result) {
+        match result {
+            Ok(value) => return Ok(value)
+            Error(error) => return Error(this.endedBy(error))
+        }
+    }
+
+    Result<void, DbError> endingSent(ref this, Result<void, DbError> sent) {
+        match sent {
+            Ok => return Ok()
+            Error(error) => return Error(this.endedBy(error))
+        }
+    }
+
+    // An error, which ends the batch, with the place of the command whose result was reached; one
+    // after the last is of the end of the batch, of no command.
+    DbError endedBy(ref this, DbError error) {
+        this.over = true
+        if this.result >= this.batch.length() {
+            return error
+        }
+        return placedAt(error, this.result)
     }
 
     void mustBeSent(read this) {

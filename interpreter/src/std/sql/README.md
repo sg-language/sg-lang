@@ -7,7 +7,9 @@ its connections from a pool, a `DbSource`, and a driver writes `IDriver` and `IC
 the database is async, takes a token and ends within the connection's `commandTimeout`. A row
 is read as the types of the program, a column by `get<T>` and a whole row into a struct, through the model of the
 fields. A transaction cannot be left open, an inner one is a savepoint, one an error ended is rolled back where it
-ends, by its `disposeAsync`, and `transactionAsync` runs one again that a conflict ended. A source gives each task
+ends, by its `disposeAsync`, and `transactionAsync` runs one again that a conflict ended. A batch, a
+`List<SqlText>`, goes in one trip where the driver can, all or none out of a transaction, and `std` runs its
+commands one at a time for a driver that cannot. A source gives each task
 a connection of its pool and takes it back when its owner ends, clean, or closes it. Code written against it runs
 on every driver, and a test gives it a driver that keeps its tables in memory.
 
@@ -18,7 +20,7 @@ Every method, with a program that runs: [Databases](https://sg-lang.org/library/
 
 | File | What it holds |
 |---|---|
-| `sql.sg` | `DbValue`, `DbOther`, `DbFailure`, `DbError`, `DbReadFailure`, the two contracts, `DbConnection`, `DbTransaction` with its options and the levels of isolation, `DbReader` and `Sql.openAsync`; the connection counts the levels of a transaction open, begun and kept, and makes them the same before each command |
+| `sql.sg` | `DbValue`, `DbOther`, `DbFailure`, `DbError`, `DbReadFailure`, the two contracts, `DbConnection`, `DbTransaction` with its options and the levels of isolation, `DbReader` and `Sql.openAsync`; the connection counts the levels of a transaction open, begun and kept, and makes them the same before each command, and runs a batch through its driver or one command at a time, writing the place of the command that failed |
 | `pool.sg` | `DbSource`, its options and its stats, and the pool under its lock: the idle connections, the given back last at the end, what is open and who waits; `idle`, `life` and `min` are looked at when a connection is taken or given back |
 | `text.sg` | `SqlText`, a command made from a `$"..."`, and how a value of the program becomes a parameter |
 | `read.sg` | The decoder of a row: a column read as the type asked for, never turned into another kind, and a row into a struct by the names of its columns |

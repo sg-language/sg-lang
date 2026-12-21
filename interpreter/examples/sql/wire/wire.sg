@@ -6,14 +6,15 @@
 //
 // What goes over the wire is a frame: a byte for its kind, the length of what follows in four bytes,
 // least first, and that. The driver sends `X` (run a command that gives no rows) and `Q` (run one that
-// gives rows), each with the pieces of its text and its values, `B` (begin a transaction, with its
-// level of isolation and whether it only reads, a byte each), and `C` (cancel the command whose answer
-// is awaited). The end of a transaction and its savepoints are commands of standard SQL, `commit` and
+// gives rows), each with the pieces of its text and its values, `P` (run a batch: how many commands,
+// then each), `B` (begin a transaction, with its level of isolation and whether it only reads, a byte
+// each), and `C` (cancel the command whose answer is awaited). The end of a transaction and its savepoints are commands of standard SQL, `commit` and
 // `savepoint`, sent as `X`. The server answers `K` (how many rows changed), `H` (the names of the columns),
 // then an `R` for each row and `D` after the last, or `E` (an error) in the place of any of them. A
 // query that gives several results sends `M` after the rows of each but the last, with the names of
 // the columns of the next, whose rows follow it: the results come one after another, as PostgreSQL
-// sends them.
+// sends them. A batch is answered as a query of a result for each command, with a `K` after the rows of
+// each, how many rows its command changed.
 
 public struct WireDriver : IDriver {
     public WireDriver create() {
@@ -30,7 +31,8 @@ public struct WireDriver : IDriver {
             Ok(stream) => {
                 var wire = Wire { stream = stream, inbox = List<byte>(), at = 0, gone = false }
                 return Ok(new WireConnection {
-                    wire = wire, owed = Owed.Nothing, names = List<string>(), next = List<string>(), row = List<DbValue>(), live = false
+                    wire = wire, owed = Owed.Nothing, names = List<string>(), next = List<string>(), row = List<DbValue>(), live = false, changes = 0,
+                    failure = null
                 })
             }
             Error(Cancelled(_)) => return Error(DbError.Cancelled)
@@ -62,6 +64,10 @@ struct WireConnection : IConnection {
     List<string> next
     List<DbValue> row
     bool live
+    // How many rows the command of a batch whose result is read now changed, known after its rows, and
+    // the error of the next command, which came after it, given when its result is reached.
+    long changes
+    DbError? failure
 
     public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
         var out = Writing.frame(KindExecute)
@@ -97,6 +103,29 @@ struct WireConnection : IConnection {
         var out = Writing.frame(KindQuery)
         out.command(command)
         try await this.startAsync(out, token)
+        return await this.headerAsync(token)
+    }
+
+    // The server runs the batch on its connection, with what the driver of that one does, and answers
+    // it as a query of a result for each command.
+    public async Result<bool, DbError> batchAsync(ref this, read List<SqlText> commands, read CancellationToken token) {
+        var out = Writing.frame(KindBatch)
+        out.count(commands.length())
+        for command in read commands {
+            out.command(command)
+        }
+        try await this.startAsync(out, token)
+        this.changes = 0
+        try await this.headerAsync(token)
+        return Ok(true)
+    }
+
+    public long changed(read this) {
+        return this.changes
+    }
+
+    // The first frame of the answer of a query: the names of its columns, or its error.
+    async Result<void, DbError> headerAsync(ref this, read CancellationToken token) {
         var frame = try await this.answerAsync(token)
         var reading = Reading { bytes = frame.payload, at = 0 }
         match frame.kind {
@@ -127,6 +156,18 @@ struct WireConnection : IConnection {
         // The rows are on their way: a token cancelled here leaves them owed, and the next command
         // reads them first.
         var frame = try await receiveAsync(ref this.wire, token)
+        if frame.kind == KindChanged {
+            // How many rows the command of a batch changed, after its rows.
+            var counted = Reading { bytes = frame.payload, at = 0 }
+            this.changes = try counted.long()
+            frame = try await receiveAsync(ref this.wire, token)
+            if frame.kind == KindFailed {
+                this.owed = Owed.Nothing
+                var failing = Reading { bytes = frame.payload, at = 0 }
+                this.failure = try failing.error()
+                return Ok(false)
+            }
+        }
         var reading = Reading { bytes = frame.payload, at = 0 }
         match frame.kind {
             KindRow => {
@@ -162,12 +203,18 @@ struct WireConnection : IConnection {
     public async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token) {
         this.live = false
         while try await this.nextAsync(token) {}
+        var failure = this.failure.take()
+        if failure is not null {
+            this.names.clear()
+            return Error(failure)
+        }
         if this.owed != Owed.Result {
             this.names.clear()
             return Ok(false)
         }
         this.owed = Owed.Rows
         this.names = this.next.replace(List<string>())
+        this.changes = 0
         return Ok(true)
     }
 
@@ -206,6 +253,7 @@ struct WireConnection : IConnection {
         }
         this.live = false
         this.names.clear()
+        this.failure = null
         while this.owed != Owed.Nothing {
             if this.owed == Owed.Result {
                 this.owed = Owed.Rows
@@ -217,10 +265,10 @@ struct WireConnection : IConnection {
             } else if this.owed == Owed.Header {
                 this.owed = frame.kind == KindHeader ? Owed.Rows : Owed.Nothing
             } else {
-                this.owed = frame.kind == KindRow || frame.kind == KindMore ? Owed.Rows : Owed.Nothing
+                this.owed = frame.kind == KindRow || frame.kind == KindMore || frame.kind == KindChanged ? Owed.Rows : Owed.Nothing
             }
         }
-        bool query = out.kind() == KindQuery
+        bool query = out.kind() == KindQuery || out.kind() == KindBatch
         var sent = await sendAsync(this.wire, out.finish(), token)
         try this.wire.noted(sent)
         this.owed = query ? Owed.Header : Owed.Changed
@@ -320,6 +368,21 @@ async Result<void, DbError> answerAsync(ref Wire wire, ref IConnection connectio
             Error(e) => return await sendAsync(wire, failed(e), stop)
         }
     }
+    if frame.kind == KindBatch {
+        var commands = List<SqlText>()
+        nint count = try reading.count()
+        for _ in 0..count {
+            commands.add(try reading.command())
+        }
+        if wait > 0 && try await cancelledWhileWaiting(ref wire, wait, stop) {
+            return await sendAsync(wire, failed(DbError.Cancelled), stop)
+        }
+        match await connection.batchAsync(commands, stop) {
+            Ok(true) => return await rowsAsync(ref wire, ref connection, true, stop)
+            Ok(false) => return await sendAsync(wire, failed(DbError.Statement(DbFailure { message = "the driver behind the server sends no batch" })), stop)
+            Error(e) => return await sendAsync(wire, failed(e), stop)
+        }
+    }
     var command = try reading.command()
     if wait > 0 && try await cancelledWhileWaiting(ref wire, wait, stop) {
         return await sendAsync(wire, failed(DbError.Cancelled), stop)
@@ -338,6 +401,12 @@ async Result<void, DbError> answerAsync(ref Wire wire, ref IConnection connectio
         Ok => {}
         Error(e) => return await sendAsync(wire, failed(e), stop)
     }
+    return await rowsAsync(ref wire, ref connection, false, stop)
+}
+
+// Sends the results of a query, or of a batch, whose first `connection` stands at: the names of the
+// columns of each, its rows, and for a batch how many rows its command changed.
+async Result<void, DbError> rowsAsync(ref Wire wire, ref IConnection connection, bool batch, read CancellationToken stop) {
     var header = Writing.frame(KindHeader)
     header.count(connection.columns())
     for i in 0..connection.columns() {
@@ -359,6 +428,11 @@ async Result<void, DbError> answerAsync(ref Wire wire, ref IConnection connectio
                 }
             }
             Ok(false) => {
+                if batch {
+                    var changed = Writing.frame(KindChanged)
+                    changed.long(connection.changed())
+                    waiting.addAll(changed.finish())
+                }
                 match await connection.nextResultAsync(stop) {
                     Ok(true) => {
                         var more = Writing.frame(KindMore)
@@ -438,6 +512,7 @@ DbIsolation? isolationOf(byte value) {
 // The kinds of frame, each a letter.
 const byte KindExecute = 'X'
 const byte KindQuery = 'Q'
+const byte KindBatch = 'P'
 const byte KindCancel = 'C'
 const byte KindBegin = 'B'
 const byte KindChanged = 'K'

@@ -148,6 +148,13 @@ public struct DbSource : IDisposable {
         return await connection.executeAsync(command, token)
     }
 
+    // Runs `commands` together on a connection taken for them alone, in a transaction of their own, and
+    // gives how many rows each changed (choice 3963).
+    public async Result<List<long>, DbError> executeBatchAsync(read this, read List<SqlText> commands, read CancellationToken token) {
+        var connection = try await this.connectAsync(token)
+        return await connection.executeBatchAsync(commands, token)
+    }
+
     // The rows of `command`, each read into a `T`, on a connection taken for it alone.
     public async Result<List<T>, DbError> queryAsync<T>(read this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable {
         var connection = try await this.connectAsync(token)

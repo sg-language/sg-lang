@@ -1,0 +1,4 @@
+panic: a driver of a database gave no result for the command at 1 of a batch of 2
+  --> sql/panic_sql_batch_results.sg:46:21
+ 46 |     print(try await db.executeBatchAsync(commands, CancellationToken.None))
+    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

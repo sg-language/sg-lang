@@ -236,8 +236,9 @@ built of the framework, routing and the middleware leaves `std` for packages, ke
    3937](../../decisions/2026-12-21.md#transactions-of-a-database)), with an end of a value that waits,
    `disposeAsync` ([3947 to 3952](../../decisions/2026-12-21.md#an-end-that-waits-disposeasync)), and so is the
    pool, `DbSource`, with the time of a command ([3953 to
-   3962](../../decisions/2026-12-21.md#a-pool-of-a-database-and-the-time-of-a-command)); prepared statements and
-   batches, the sixth slice of [`sql.md`](sql.md#the-slices), are decided when that slice starts.
+   3962](../../decisions/2026-12-21.md#a-pool-of-a-database-and-the-time-of-a-command)); of the sixth slice of
+   [`sql.md`](sql.md#the-slices), batches are built ([3963 to 3967](../../decisions/2026-12-21.md#batches-of-a-database)),
+   and statements prepared are the pull request after them.
 
 Then each module of the library is measured ([choice
 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), the server's memory of a connection,

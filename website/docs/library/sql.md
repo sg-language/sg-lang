@@ -1,6 +1,6 @@
 ---
 title: Databases
-description: SqlText, DbConnection, DbSource, DbReader, DbTransaction, DbValue, DbOther, DbFailure, DbReadFailure and DbError, over the two contracts a driver writes, IDriver and IConnection; a command never holds a value in its text, rows are read as the types of the program, a transaction cannot be left open, every command ends within a time, a pool of connections serves every task, every call waits without holding a thread, and code written against them runs on every driver, chosen by an address.
+description: SqlText, DbConnection, DbSource, DbReader, DbTransaction, DbValue, DbOther, DbFailure, DbReadFailure and DbError, over the two contracts a driver writes, IDriver and IConnection; a command never holds a value in its text, rows are read as the types of the program, a transaction cannot be left open, a batch sends commands in one trip, every command ends within a time, a pool of connections serves every task, every call waits without holding a thread, and code written against them runs on every driver, chosen by an address.
 sidebar_position: 25
 ---
 
@@ -86,6 +86,7 @@ it at once, and one that waits for a connection holds no thread.
 | `async Result<DbSource, DbError> DbSource.openAsync(List<IDriver*> drivers, read string address, DbSourceOptions options, read CancellationToken token)` | A source of the address, with the first driver whose `scheme()` stands before its first `:`. Its first connection is opened at once, so a wrong address or password is an error here, not at the first command |
 | `async Result<DbConnection, DbError> connectAsync(read this, read CancellationToken token)` | A connection of the pool, which goes back to it when its owner ends |
 | `async Result<long, DbError> executeAsync(read this, read SqlText command, read CancellationToken token)` | Runs one command that gives no rows on a connection taken for it alone |
+| `async Result<List<long>, DbError> executeBatchAsync(read this, read List<SqlText> commands, read CancellationToken token)` | Runs the commands together ([a batch](#a-batch)) on a connection taken for them alone, all or none |
 | `queryAsync<T>(...)`, `queryFirstAsync<T>(...)`, `queryValueAsync<T>(...)` | Read rows as a connection's do, on a connection taken for the command alone |
 | `DbSourceStats stats(read this)` | What the pool holds now, and has done since the source was opened |
 
@@ -216,10 +217,12 @@ back to it then.
 | Signature | What it does |
 |---|---|
 | `async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token)` | Runs one command that gives no rows, and gives how many rows it changed |
+| `async Result<List<long>, DbError> executeBatchAsync(ref this, read List<SqlText> commands, read CancellationToken token)` | Runs the commands together, in one trip where the driver can ([below](#a-batch)), and gives how many rows each changed |
 | `async Result<List<T>, DbError> queryAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable` | The rows of the command, each read into a `T` ([below](#reading-a-value-as-a-type)): a struct by the names of its columns, any other type from the first column. Of a command that gives several results, the first |
 | `async Result<T?, DbError> queryFirstAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable` | The first row read into a `T`, or `null` when the command gives none; the rows after it are left |
 | `async Result<T, DbError> queryValueAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable` | The first column of the first row read as a `T`, a `count(*)`; a command that gives no row is a `Read` error |
 | `DbReader reader(ref this, SqlText command)` | A reader of the rows of the command, made without waiting: its first `nextAsync` sends the command. It lends the connection until it is last used |
+| `DbReader batchReader(ref this, List<SqlText> commands)` | A reader of the rows of the commands, a result for each, made without waiting: its first `nextAsync` sends them together ([below](#a-batch)) |
 | `DbTransaction begin(ref this, DbTransactionOptions options = DbTransactionOptions {})` | A transaction ([below](#dbtransaction)), made without waiting: its `BEGIN` goes with its first command. It lends the connection until it is ended |
 | `async Result<R, E> transactionAsync<R, E>(ref this, DbTransactionOptions options, read Func<DbTransaction, async Result<R, E>> work, read CancellationToken token) where R : ISendable where E : ISendable` | Runs `work` in a transaction, and runs it again when the database ended it for a conflict ([below](#a-transaction-tried-again)) |
 | `async Result<void, DbError> closeAsync(this)` | Ends the connection, and says whether it ended cleanly; the database rolls back a transaction left open. One of a source goes back to it, as when its owner ends |
@@ -251,8 +254,9 @@ error: `db` cannot be changed here: `rows` borrows from it and is used again lat
 
 ## `DbReader`
 
-The rows of a command, read one after the other on the connection that lends them. A reader left before its last
-row leaves its rows to the driver, which lets them go before the next command of the connection.
+The rows of a command, or of the commands of a [batch](#a-batch), read one after the other on the connection that
+lends them. A reader left before its last row leaves its rows to the driver, which lets them go before the next
+command of the connection.
 
 | Signature | What it does |
 |---|---|
@@ -266,7 +270,7 @@ row leaves its rows to the driver, which lets them go before the next command of
 | `bool isNull(read this, nint column)` | Whether the value of a column is null |
 | `nint? ordinal(read this, read string name)` | The place of the column named `name`, written as it is, or else in another case; `null` when no column has it |
 | `Result<T, DbError> row<T>(read this) where T : IDecodable` | The row read into a `T`, as `queryAsync<T>` reads each |
-| `async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token)` | Goes to the next result of a command that gives several, whose rows `nextAsync` reads from then on; `false` when there is none. The rows of the result before that were not read are let go of |
+| `async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token)` | Goes to the next result of a command that gives several, or to that of the next command of a batch, whose rows `nextAsync` reads from then on; `false` when there is none. The rows of the result before that were not read are let go of |
 
 `columns`, `name`, `value` and the calls that read a value are known once the first `nextAsync` has sent the
 command, and a call of one before it is a panic.
@@ -301,8 +305,9 @@ before it is left at a normal exit.
 | Signature | What it does |
 |---|---|
 | `async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token)` | Runs one command that gives no rows, as the connection does |
+| `async Result<List<long>, DbError> executeBatchAsync(ref this, read List<SqlText> commands, read CancellationToken token)` | Runs the commands together, commands of the transaction |
 | `async Result<List<T>, DbError> queryAsync<T>(...)`, `queryFirstAsync<T>(...)`, `queryValueAsync<T>(...)` | Read rows into the types of the program, as the connection's do |
-| `DbReader reader(ref this, SqlText command)` | A reader of the rows of the command, which lends the transaction until it is last used |
+| `DbReader reader(ref this, SqlText command)`, `batchReader(ref this, List<SqlText> commands)` | A reader of the rows of the command, or of the commands, which lends the transaction until it is last used |
 | `DbTransaction begin(ref this)` | An inner transaction, a savepoint, made without waiting; it lends the transaction until it is ended |
 | `async Result<void, DbError> commitAsync(this, read CancellationToken token)` | Ends it and keeps what it did; an inner one lets its savepoint go |
 | `async Result<void, DbError> rollbackAsync(this, read CancellationToken token)` | Ends it and undoes what it did; an inner one goes back to its savepoint, and the transaction goes on |
@@ -383,6 +388,49 @@ Order order = try await db.transactionAsync<Order, AppError>(DbTransactionOption
 The error of `work` is the program's own, `AppError` here, into which `try` turns a `DbError`; the conflict is
 seen by the connection, whatever error `work` turned it into. The types are written after the name of the call
 when the lambda begins with a `try`, which has to know them.
+
+## A batch
+
+Commands sent together, in one trip to the database where the driver can, as ADO.NET's `DbBatch` and
+PostgreSQL's pipeline send them: what a small command costs most is the time of its trip, and a batch pays it
+once. A batch is a `List<SqlText>`, each command with its values apart as one alone has them; the same text with
+other values is the same command, which a driver that prepares its statements prepares once.
+
+`executeBatchAsync` runs the commands in their order and gives how many rows each changed. Out of a transaction
+they run in one of their own, all or none, as a pipeline of PostgreSQL with one sync runs them; in a transaction
+they are commands of it, which it keeps or not. The first command that fails ends the batch, those after it do
+not run, and its error says which it was: `DbFailure.command` is its place in the list, counted from 0. An error
+of the end of the batch, a commit the database refused, is of no command, and `command` is `null`. The batch
+ends within one `commandTimeout`, as one command does, and a cancelled token stops it as it stops one; a list
+with no command sends nothing.
+
+```sg nocheck
+async Result<void, DbError> hire(ref DbConnection db, read List<Job> jobs, read CancellationToken token) {
+    var commands = List<SqlText>()
+    for job in read jobs {
+        commands.add($"insert into jobs (title, salary) values ({job.title}, {job.salary})")
+    }
+    commands.add($"update teams set size = size + {jobs.length()} where id = {7}")
+    match await db.executeBatchAsync(commands, token) {
+        Ok(changed) => print($"changed: {changed}")
+        Error(Constraint(failure)) => print($"command {failure.command ?? -1} refused: {failure}")
+        Error(e) => return Error(e)
+    }
+    return Ok()
+}
+```
+
+```text
+changed: [1, 1, 1]
+```
+
+`batchReader` reads the rows of the commands, a result for each, which `nextResultAsync` goes to in turn; a
+command that gives no rows has a result with none. A reader left before its last result has the rest of the
+batch run all the same, before the next command, as a database on the network runs it whole.
+
+A driver that cannot send commands together, whose `batchAsync` keeps its body, has them run one at a time by
+`std`: `executeBatchAsync` in a transaction of their own when none is open, and `batchReader` each when its
+result is reached, alone, so a batch that changes rows runs with `executeBatchAsync`.
 
 ## Reading a value as a type
 
@@ -570,6 +618,7 @@ a later version adds takes its default there.
 | `string? rule = null` | The name of the rule that refused a row: a unique key, a foreign key, a check |
 | `string? table = null`, `string? column = null` | The table and the column, when the database names them |
 | `bool transient = false` | Whether the same command may work when it is tried again |
+| `nint? command = null` | The place of the command of a [batch](#a-batch) the failure is of, counted from 0, which `std` writes; `null` for a command run alone, and for the end of a batch |
 
 `isTransient()` gives `transient`, and `print` writes the message.
 
@@ -617,7 +666,9 @@ What a value of a row could not be read as. `print` writes the message.
 | `async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token)` | Runs one command that gives no rows, and gives how many rows it changed |
 | `async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token)` | Runs a command that gives rows, read by the calls below until the next command |
 | `async Result<bool, DbError> nextAsync(ref this, read CancellationToken token)` | Goes to the next row of the query; `false` after the last one, at every call |
-| `async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token)` | Goes to the next result of a query that gives several; `false` when there is none. It has a body that gives `false`, so a driver whose commands give one result does not write it |
+| `async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token)` | Goes to the next result of a query that gives several, or of the next command of a batch; `false` when there is none. It has a body that gives `false`, so a driver whose commands give one result does not write it |
+| `async Result<bool, DbError> batchAsync(ref this, read List<SqlText> commands, read CancellationToken token)` | Sends the commands together, never none, and stands at the result of the first. Its body gives `false`, so a driver that cannot does not write it, and `std` runs them one at a time |
+| `long changed(read this)` | How many rows the command of the result read now changed, as `executeAsync` gives it, known once its rows are read. Its body gives 0 |
 | `nint columns(read this)`, `read string name(read this, nint column)` | The columns of the query |
 | `read DbValue value(read this, nint column)` | A value of the row `nextAsync` stopped at, lent until the next call; a panic when there is no such row |
 | `async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token)` | Begins a transaction, a level of isolation the database has not given as a stronger one; `std` calls it with the first command of a transaction, never while one is open |
@@ -748,6 +799,13 @@ What a driver keeps to:
   declared `boolean`, a `Time` for a moment written in one declared `datetime` or `timestamp`, as mattn's driver
   of Go does, a `Date` for a day written in one declared `date`, and a `TimeOfDay` for a time written in one
   declared `time`. Any other value is given as it is.
+- A batch gives a result for each command, and `false` after the last, once the batch has ended: out of a
+  transaction it ran in one of its own, all or none, and an error of that end is the last call's. An error of a
+  command is given by the call that reaches its result, and the commands after it do not run; a batch left
+  before its last result runs whole before the next command. The memory driver of the example runs a batch as
+  it is sent, the SQLite one each command when its result is reached, and the PostgreSQL one sends it in
+  libpq's pipeline mode, with one sync after the last command; it refuses a `COPY` there before any goes, and
+  writes its place in `DbFailure.command`, which `std` leaves as it is.
 - A connection whose database is gone says so with `isValid`, so that a source does not give it again; one whose
   database keeps a session puts it back with `resetAsync`: the PostgreSQL of the example sends `discard all`,
   then sends again what it set as it opened, its zone and its formats.

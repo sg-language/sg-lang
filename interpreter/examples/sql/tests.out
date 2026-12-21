@@ -35,6 +35,10 @@ ok    a transaction that only reads refuses to write, and each level of isolatio
 ok    transactionAsync gives what its work gives, and an error that is no conflict at once
 ok    a transaction whose first command is cancelled begins nothing
 ok    a source gives its connection back, and a transaction an error ended leaves it rolled back in the pool
+ok    a batch runs its commands in order, and gives how many rows each changed
+ok    out of a transaction a batch is all or none, and its error names the command that failed
+ok    a reader of a batch reads a result for each command, and the commands after it run when it is left
+ok    a cancelled token runs no command of a batch
 ok    memory: the words of a statement in any case, its names as they are written in lower case
 ok    memory: the text of a statement, read to its last byte
 ok    memory: a column keeps the value it is given, whatever its type says
@@ -71,4 +75,5 @@ ok    wire: a failure crosses the wire with what it holds
 ok    wire: a server that goes away leaves its connections lost
 ok    wire: a command longer than commandTimeout is cancelled on the wire, and the connection goes on
 ok    wire: a pool closes a connection its server dropped, and gives it no more
-73 test(s) passed
+ok    wire: a batch waits on the wire once, and one cancelled there runs none of its commands
+78 test(s) passed

@@ -1,0 +1,113 @@
+a batch gives how many rows each command changed, sent together or one at a time in a transaction of its own
+log:
+  > begin
+  > insert into jobs values ($1)
+  > insert into jobs values ($1)
+  > insert into jobs values ($1)
+  > commit
+  changed: [1, 1, 1]
+  > begin
+  > update jobs set salary = $1
+  > select count(*) from jobs
+  > delete from jobs where id = $1
+  > commit
+  changed: [1, 0, 1]
+  changed by none: []
+log:together
+  > a batch of 3 in one trip
+  >   insert into jobs values ($1)
+  >   insert into jobs values ($1)
+  >   insert into jobs values ($1)
+  > the batch ends
+  changed: [1, 1, 1]
+  > a batch of 3 in one trip
+  >   update jobs set salary = $1
+  >   select count(*) from jobs
+  >   delete from jobs where id = $1
+  > the batch ends
+  changed: [1, 0, 1]
+  changed by none: []
+the first command that fails ends the batch, and its error says which it was
+log:
+  > begin
+  > insert into jobs values ($1)
+  > insert dup into jobs values ($1)
+  > rollback
+  refused: 23505 at command 1
+  > delete from jobs
+  changed: 1
+log:together
+  > a batch of 3 in one trip
+  >   insert into jobs values ($1)
+  >   insert dup into jobs values ($1)
+  >   insert into jobs values ($1)
+  refused: 23505 at command 1
+  > delete from jobs
+  changed: 1
+in a transaction a batch is commands of it
+log:
+  > begin
+  > insert into jobs values ($1)
+  > insert into jobs values ($1)
+  changed: [1, 1]
+  > select count(*) from jobs
+  count: 7
+  > commit
+log:together
+  > begin
+  > a batch of 2 in one trip
+  >   insert into jobs values ($1)
+  >   insert into jobs values ($1)
+  > the batch ends
+  changed: [1, 1]
+  > a batch of 1 in one trip
+  >   select count(*) from jobs
+  count: 7
+  > commit
+a reader of a batch reads the rows of each command, a result after the other
+log:
+  > select title from jobs
+  result 0: 7
+  > update jobs set salary = $1
+  > select salary from jobs
+  result 2: 7
+  after its end: false, false
+  a reader of no command: false, false
+log:together
+  > a batch of 3 in one trip
+  >   select title from jobs
+  >   update jobs set salary = $1
+  >   select salary from jobs
+  result 0: 7
+  result 2: 7
+  > the batch ends
+  after its end: false, false
+  a reader of no command: false, false
+an error read by a reader of a batch ends it
+log:
+  > select title from jobs
+  7
+  > insert dup into jobs values ($1)
+  refused: 23505 at command 1
+  after the error: false, false
+log:together
+  > a batch of 3 in one trip
+  >   select title from jobs
+  >   insert dup into jobs values ($1)
+  >   select salary from jobs
+  7
+  refused: 23505 at command 1
+  after the error: false, false
+a source runs a batch on a connection taken for it alone
+log:together, from a source
+  > a batch of 2 in one trip
+  >   insert into jobs values ($1)
+  >   insert into jobs values ($1)
+  > the batch ends
+  changed: [1, 1]
+a cancelled token runs no command of a batch
+log:
+  > rollback
+  cancelled
+log:together
+  cancelled

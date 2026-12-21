@@ -226,3 +226,28 @@ async Result<void, DbError> poolOfAServerGone() {
 test "a pool closes a connection its server dropped, and gives it no more" {
     try poolOfAServerGone().wait()
 }
+
+async Result<void, DbError> batchOnTheWire(DbConnection given) {
+    var db = given
+    var token = CancellationToken.None
+    _ = try await db.executeAsync($"create table t (n)", token)
+    var commands = List<SqlText> { $"insert into t values ({1})", $"insert into t values ({2})" }
+    // The server holds the batch for a second; the token ends the wait long before, and none of its
+    // commands runs.
+    var soon = CancellationSource.after(30)
+    var started = Instant.now()
+    assert(await db.executeBatchAsync(commands, soon.token()) is Error(Cancelled))
+    assert(started.elapsed() < Duration.fromMilliseconds(900))
+    assert(try await count(ref db) == 0)
+    // The batch goes in one trip: it waits on the wire once, not once for each command.
+    started = Instant.now()
+    assert((try await db.executeBatchAsync(commands, token)).length() == 2)
+    assert(started.elapsed() < Duration.fromMilliseconds(1900))
+    assert(try await count(ref db) == 2)
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a batch waits on the wire once, and one cancelled there runs none of its commands" {
+    try served(1000, batchOnTheWire).wait()
+}

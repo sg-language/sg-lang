@@ -32,6 +32,11 @@ while the server works.
   without may hold several, a result each. The rows come in parts of 1,000. The server runs a command before it
   says whether it gives rows: `executeAsync` lets go of the rows of one that gives them and counts them, and a
   reader of one that gives none has none (3945), as pgx and Npgsql do.
+- **Batches.** A batch goes in libpq's pipeline mode (3966): each command one statement with its values apart, its
+  rows in parts, and one sync after the last, so that out of a transaction the server runs it in one of its own,
+  all or none, and an error of its commit is the batch's. A `COPY`, which libpq takes in no pipeline, is refused
+  before any command goes. A kind to be named is asked once the rest of the batch is read, and the connection
+  leaves pipeline mode at the sync.
 - **Values.** `int2`, `int4` and `int8` are an `Integer`, `float4` and `float8` a `Real`, `numeric` a `Decimal`,
   `bool`, the texts, `bytea` bytes, `timestamptz` a moment, `timestamp` a moment in UTC, `date`, `time` and `uuid`
   their own; an infinity, a moment BC or a `numeric` a `decimal` does not hold is `OutOfRange` (3940). Every other
@@ -51,8 +56,8 @@ while the server works.
 
 Its tests (3941) run against a server whose address is in `SG_TEST_POSTGRES`: every kind of value there and back and
 at its limits, `Other`, rows into a struct, rows in parts, the codes of the errors, transactions with inner ones and
-one an error ended, the levels of isolation, `transactionAsync` tried again on a real `40001` and `40P01`, and a
-cancel of a command that sleeps. The Linux workflow runs them against PostgreSQL 15 and 19 in containers, interpreted
+one an error ended, the levels of isolation, `transactionAsync` tried again on a real `40001` and `40P01`, a
+cancel of a command that sleeps, and batches in pipeline mode. The Linux workflow runs them against PostgreSQL 15 and 19 in containers, interpreted
 and compiled (3942); on macOS they are run by hand:
 `SG_TEST_POSTGRES=postgres:///postgres sg test -L <the folder of libpq> examples/postgres`.
 
@@ -178,7 +183,8 @@ tokio-postgres's commands sent without waiting, and not their default of TLS.
 
 8. **Commands sent without waiting:** a batch ([`sql.md`, proposal 10](sql.md#commands)) is written in one go and
    its answers read in order, and a command sent while the one before it is read waits for no trip. A connection's
-   commands come from the one task that holds it.
+   commands come from the one task that holds it. *The batch is built in the driver of the example ([choices 3963
+   to 3967](../../decisions/2026-12-21.md#batches-of-a-database)), in libpq's pipeline mode with one sync.*
 
 9. **Cancelling:** when a command's token or time ends, the driver opens a second connection and sends the key the
    server gave at the start, over TLS when the first was; the command then ends with `Cancelled` or `Timeout`

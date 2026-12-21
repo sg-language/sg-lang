@@ -17,8 +17,9 @@ command (3866), the errors (3867), bodies of standard SQL (3868), the order (386
 where it stands. Reading was decided as it was built ([choices 3876 to
 3890](../../decisions/2026-12-20.md#reading-the-rows-of-a-database)), transactions too ([choices 3931 to
 3937](../../decisions/2026-12-21.md#transactions-of-a-database)), and the pool and the time of a command ([choices
-3953 to 3962](../../decisions/2026-12-21.md#a-pool-of-a-database-and-the-time-of-a-command)). [Slices 1 to
-5](#the-slices) are built. The
+3953 to 3962](../../decisions/2026-12-21.md#a-pool-of-a-database-and-the-time-of-a-command)), and batches ([choices
+3963 to 3967](../../decisions/2026-12-21.md#batches-of-a-database)). [Slices 1 to 5](#the-slices) are built, and the
+batches of the sixth. The
 driver of PostgreSQL of the example, over libpq, tests these contracts against a server ([part 13](postgres.md)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
@@ -286,7 +287,14 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 
 10. **Several commands in one trip.** `conn.batch()` gathers commands and sends them together, their results read
     in order, ADO.NET's `DbBatch` and PostgreSQL's pipeline: what a program saves is the time of each trip to the
-    database, the largest cost of a small command.
+    database, the largest cost of a small command. *Decided and built on 21 December 2026 ([choices 3963 to
+    3967](../../decisions/2026-12-21.md#batches-of-a-database)):* a batch is a `List<SqlText>`, with no type of its
+    own; `executeBatchAsync` gives how many rows each command changed, and `batchReader` reads a result for each, on
+    a connection, a transaction, and for the first a source. Out of a transaction it is all or none, in one it is
+    commands of it, and the first that fails ends it with its place in `DbFailure.command`. A driver sends it
+    through `batchAsync` and `changed()`, whose bodies say it cannot, and `std` runs the commands one at a time
+    then; its time and its token are those of one command. A list of values for `= any(...)` (proposal 7) is not
+    taken with it: it waits until a program asks for it.
 
 ## Reading rows
 
@@ -516,7 +524,10 @@ the second and the third.*
    2026 ([choices 3953 to 3962](../../decisions/2026-12-21.md#a-pool-of-a-database-and-the-time-of-a-command)),
    with no task of its own: the page [Databases](../../../website/docs/library/sql.md#dbsource) shows it.*
 6. **Prepared statements and batches,** with a driver of PostgreSQL, where they pay: part 13 is the driver of the
-   example over libpq (3938), and whether the slice is built on it is decided when the slice starts.
+   example over libpq (3938), and whether the slice is built on it is decided when the slice starts. *Batches are
+   built on 21 December 2026 ([choices 3963 to 3967](../../decisions/2026-12-21.md#batches-of-a-database)), the
+   driver of PostgreSQL sending them in libpq's pipeline mode; statements prepared are the pull request after
+   them.*
 
 Each slice runs its tests on the drivers of the example, SQLite and the one in memory, and on a driver of the
 tests that serves the tables in memory over a socket from a task of its own ([choice
