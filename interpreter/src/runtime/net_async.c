@@ -39,9 +39,6 @@ typedef struct sg_afd_poll {
     int fd;
     uint32_t gen;
     uint8_t bits;
-    /* A question of `SystemSocket.waitAsync` (`SOCKET_WAIT_RUNTIME`), whose `fd` is -1: the wait
-       it ends, NULL once a cancel ended it. */
-    sg_wait* waiter;
 } sg_afd_poll;
 static sg_mtx sg_loop_lock = SG_MTX_INIT;
 static int sg_loop_open_now = 0;
@@ -100,6 +97,10 @@ typedef struct {
     sg_afd_poll* poll;
     HANDLE base;
     HANDLE* afds;
+    /* The waits of `SystemSocket.waitAsync` for either way (see `SOCKET_WAIT_RUNTIME`). */
+    sg_wait* either;
+    /* Put on a loop by such a wait, not by a type of `std`: let go of when no one waits. */
+    uint8_t foreign;
 #endif
 } sg_slot;
 #if defined(_WIN32)
@@ -166,6 +167,7 @@ static void sg_slot_forget(int fd) {
         s->poll = NULL;
     }
     s->base = NULL;
+    s->foreign = 0;
 #endif
     if (s->owner) {
         sg_pool_unplace(s->owner - 1);
@@ -216,13 +218,25 @@ static void sg_wait_ready(sg_wait* w) {
 static sg_wait* sg_slot_ready(sg_slot* s, int bits, sg_wait* woken) {
     s->ready |= (uint8_t)bits;
     __atomic_store_n(&s->tick, s->tick + 1, __ATOMIC_RELEASE);
-    for (int i = 0; i < 2; i++) {
-        if (!(bits & (1 << i))) continue;
-        sg_wait* w = s->waits[i];
-        s->waits[i] = NULL;
+#if defined(_WIN32)
+    int lists = 3;
+#else
+    int lists = 2;
+#endif
+    for (int i = 0; i < lists; i++) {
+        if (!(bits & (i == 2 ? 3 : 1 << i))) continue;
+#if defined(_WIN32)
+        sg_wait** at = i == 2 ? &s->either : &s->waits[i];
+#else
+        sg_wait** at = &s->waits[i];
+#endif
+        sg_wait* w = *at;
+        *at = NULL;
         while (w) {
             sg_wait* next = w->after;
             w->listed = false;
+            /* What is ready, for a wait of `SystemSocket.waitAsync`. */
+            w->got = (uint8_t)(bits & 3);
             w->after = woken;
             woken = w;
             w = next;
@@ -309,40 +323,7 @@ static int sg_slot_arm(int fd, sg_slot* s, int bit);
    tasks that wait for it are woken; it is asked again of what tasks still wait for. An answer of
    a socket closed since, or of a question called back, is only let go of. When the question cannot
    be asked again, the tasks that wait are woken, and meet the error as they try their calls. */
-/* The answer to a question of `SystemSocket.waitAsync`: under the clock's lock, which a cancel of
-   the wait holds, the wait still there gets what is ready and its task goes on; the block is let go
-   of either way, as a cancel leaves it to the answer. */
-static void sg_ready_answer(sg_afd_poll* p) {
-    LONG status = p->io.u.status;
-    ULONG events = p->info.count > 0 ? p->info.handles[0].events : 0;
-    int bits = 0;
-    if (status < 0 && status != SG_STATUS_CANCELLED) bits = 3;
-    if (events & (SG_AFD_RECEIVE | SG_AFD_ACCEPT | SG_AFD_DISCONNECT | SG_AFD_ABORT | SG_AFD_CONNECT_FAIL | SG_AFD_LOCAL_CLOSE)) bits |= 1;
-    if (events & (SG_AFD_SEND | SG_AFD_ABORT | SG_AFD_CONNECT_FAIL | SG_AFD_LOCAL_CLOSE)) bits |= 2;
-    sg_mtx_lock(&sg_clock_lock);
-    sg_wait* w = p->waiter;
-    p->waiter = NULL;
-    sg_task* job = NULL;
-    if (w) {
-        w->got = (uint8_t)(bits & p->bits);
-        sg_wait_unlink(w);
-        __atomic_store_n(&w->d.state, SG_OVER, __ATOMIC_RELEASE);
-        job = w->d.job;
-        __atomic_store_n(&w->settled, 2, __ATOMIC_RELEASE);
-    }
-    sg_mtx_unlock(&sg_clock_lock);
-    if (job) {
-        SG_WAKE_PAUSE();
-        sg_wake(job);
-        sg_wait_end(w);
-    }
-    (free)(p);
-}
 static void sg_afd_done(sg_afd_poll* p) {
-    if (p->fd < 0) {
-        sg_ready_answer(p);
-        return;
-    }
     int fd = p->fd;
     sg_slot* s = sg_slot_at(fd);
     sg_wait* woken = NULL;
@@ -363,7 +344,7 @@ static void sg_afd_done(sg_afd_poll* p) {
         if (events & (SG_AFD_DISCONNECT | SG_AFD_ABORT)) bits |= 4;
         if (bits) woken = sg_slot_ready(s, bits, NULL);
         hang = sg_slot_hung(s);
-        int still = (s->waits[0] ? 1 : 0) | (s->waits[1] ? 2 : 0) | (s->hang ? 4 : 0);
+        int still = (s->waits[0] ? 1 : 0) | (s->waits[1] ? 2 : 0) | (s->either ? 3 : 0) | (s->hang ? 4 : 0);
         /* A socket that cannot be asked again has failed: its waits meet the error as they try
            their calls, and its source is cancelled. */
         if (still && sg_slot_arm(fd, s, still)) {
@@ -672,7 +653,12 @@ static void sg_wait_cut(sg_delay* d) {
     sg_mtx_lock(m);
     bool mine = w->listed;
     if (mine) {
-        sg_wait** at = &sg_slot_at(w->on.fd)->waits[w->write ? 1 : 0];
+        sg_slot* s = sg_slot_at(w->on.fd);
+#if defined(_WIN32)
+        sg_wait** at = w->either ? &s->either : &s->waits[w->write ? 1 : 0];
+#else
+        sg_wait** at = &s->waits[w->write ? 1 : 0];
+#endif
         while (*at != w) at = &(*at)->after;
         *at = w->after;
         w->listed = false;
@@ -691,16 +677,22 @@ static void sg_wait_cut(sg_delay* d) {
    loop has seen the socket ready since, the call is tried again (SG_AGAIN); otherwise the task
    waits in the slot (SG_WAITING). Or SG_CANCELLED, or the code the system gave. Several tasks may
    wait for one socket (a `shared` listener or `UdpSocket`): all of them are woken. */
+static int sg_wait_list(sg_wait* w, int fd, int bit, bool foreign, uint32_t seen, sg_cancel* token, const char* loc);
 static int sg_wait_start(sg_wait* w, int fd, bool write, uint32_t seen, sg_cancel* token, const char* loc) {
+    return sg_wait_list(w, fd, write ? 2 : 1, false, seen, token, loc);
+}
+/* As `sg_wait_start`, for `bit`: 1 to be read, 2 written, and on Windows 3 either, for a wait of
+   `SystemSocket.waitAsync` (`foreign`), which marks a slot it is the first to put on a loop. */
+static int sg_wait_list(sg_wait* w, int fd, int bit, bool foreign, uint32_t seen, sg_cancel* token, const char* loc) {
     sg_wait_init(w, sg_wait_cut);
-    w->write = write;
+    w->write = bit == 2;
+    w->either = bit == 3;
     w->told = token != NULL;
     w->on.fd = fd;
     if (sg_cancelled(token) || sg_job_cut()) return SG_CANCELLED;
     sg_loop_open(loc);
     sg_slot* s = sg_slot_make(fd);
     if (!s) return SG_E_MFILE;
-    int bit = write ? 2 : 1;
     int code = 0;
     /* The token's lock, not the clock's (1874): a cancel holds both, so it either finds the wait
        on the token's list or comes before and is seen here. */
@@ -713,14 +705,24 @@ static int sg_wait_start(sg_wait* w, int fd, bool write, uint32_t seen, sg_cance
     }
     sg_mtx* m = sg_slot_lock(fd);
     sg_mtx_lock(m);
-    if (!(s->on & bit)) code = sg_slot_arm(fd, s, bit);
+#if defined(_WIN32)
+    if (foreign && !s->owner) s->foreign = 1;
+#else
+    (void)foreign;
+#endif
+    if ((s->on & bit) != bit) code = sg_slot_arm(fd, s, bit);
     if (!code) {
         if ((s->ready & bit) && __atomic_load_n(&s->tick, __ATOMIC_RELAXED) != seen) {
             code = SG_AGAIN;
         } else {
             s->ready &= (uint8_t)~bit;
-            w->after = s->waits[bit - 1];
-            s->waits[bit - 1] = w;
+#if defined(_WIN32)
+            sg_wait** at = bit == 3 ? &s->either : &s->waits[bit - 1];
+#else
+            sg_wait** at = &s->waits[bit - 1];
+#endif
+            w->after = *at;
+            *at = w;
             w->listed = true;
             sg_wait_hold(w);
             if (token) sg_wait_link_listed(w, token);
@@ -730,6 +732,34 @@ static int sg_wait_start(sg_wait* w, int fd, bool write, uint32_t seen, sg_cance
     if (token) sg_mtx_unlock(&token->lock);
     return code ? code : SG_WAITING;
 }
+#if defined(_WIN32)
+/* A wait of `SystemSocket.waitAsync` is over: a slot it put on a loop (`foreign`), in which no one
+   waits any more, is let go of as that of a closed socket is, its question called back, so nothing
+   of the socket is kept after the call: the library may close it, and another socket get its
+   number. A slot a type of `std` put on a loop is the type's, and stays. */
+static void sg_slot_let_go(int fd) {
+    sg_slot* s = sg_slot_at(fd);
+    if (!s) return;
+    sg_mtx* m = sg_slot_lock(fd);
+    sg_mtx_lock(m);
+    if (s->foreign && !s->waits[0] && !s->waits[1] && !s->either && !s->hang) {
+        if (s->poll) {
+            sg_iosb io;
+            sg_NtCancelIoFileEx(sg_afd_of(fd, s), &s->poll->io, &io);
+            s->poll = NULL;
+        }
+        s->on = 0;
+        s->ready = 0;
+        s->base = NULL;
+        s->foreign = 0;
+        if (s->owner) {
+            sg_pool_unplace(s->owner - 1);
+            s->owner = 0;
+        }
+    }
+    sg_mtx_unlock(m);
+}
+#endif
 /* `System.hangUpCancels(stream, source)` (choice 3433): the loop cancels source `c` when it sees
    the other side of socket `fd` close or break the connection off, in place of the source given
    before; NULL cancels none. The loop sees it on the registration the socket already has for its

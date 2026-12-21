@@ -1,0 +1,13 @@
+room to write: Write
+either, nothing to read: Write
+nothing to read: cancelled
+first wait: Read
+second wait: Read
+its own receives: hi, then again
+listening, nobody comes: cancelled
+listening, a connection comes: Read
+full: true
+room to write again: Write
+either, both: Either
+a cancelled token: cancelled
+a number that is not open: the error of the system

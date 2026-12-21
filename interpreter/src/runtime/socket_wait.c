@@ -3,98 +3,56 @@
    asked as it is now, never since an edge: the library reads and writes the socket past what the
    loop sees. A socket ready now is not put on the loop. Each wait stands alone and keeps nothing of
    the socket after it, so a socket a type of `std` owns, whose number may be the one given, is not
-   touched: on Linux and macOS a copy of the number (`dup`) goes on the first loop once, named by the
+   harmed: on Linux and macOS a copy of the number (`dup`) goes on the first loop once, named by the
    wait itself, as the end of a program is (`PROCESS_ASYNC_RUNTIME`), and comes off and is closed
-   when the wait ends; on Windows the driver under the sockets is asked once, through a handle of
-   the driver kept for these waits on the first loop. `state`: SG_WAITING, SG_OVER (with `code`, or
-   what is ready in `w.got`) or SG_CANCELLED. */
+   when the wait ends. On Windows the driver under the sockets answers only one question out for a
+   socket, and one asked while another is out waits for ever, so the wait goes into the slot of the
+   socket, as a wait of a type of `std` does (`NET_ASYNC_RUNTIME`), and all share its one question;
+   a slot the wait put on a loop is let go of when no one waits in it. `state`: SG_WAITING, SG_OVER
+   (with `code`, or what is ready in `w.got`) or SG_CANCELLED. */
 #if defined(_WIN32)
-typedef struct { sg_wait w; int state; int code; int wanted; } sg_io_ready;
-/* The handle of the driver for these waits, on the first loop; NULL until the first is asked. */
-static HANDLE sg_ready_afd = NULL;
-/* A cancel, under the clock's lock: the question is called back, and its answer, which still comes,
-   lets the block go (`sg_ready_answer`); the task goes on. */
-static void sg_ready_cut(sg_delay* d) {
-    sg_wait* w = (sg_wait*)d;
-    sg_afd_poll* p = (sg_afd_poll*)(void*)w->on.away;
-    p->waiter = NULL;
-    sg_iosb io;
-    sg_NtCancelIoFileEx(sg_ready_afd, &p->io, &io);
-    sg_task* job = d->job;
-    __atomic_store_n(&w->settled, 2, __ATOMIC_RELEASE);
-    SG_WAKE_PAUSE();
-    sg_wake(job);
-    sg_wait_end(w);
-}
+/* `fd`: the socket whose slot the wait is in, -1 when it is in none. */
+typedef struct { sg_wait w; int state; int code; int wanted; int fd; } sg_io_ready;
 static void sg_ready_wait_start(sg_io_ready* x, int64_t handle, int wanted, sg_cancel* token, const char* loc) {
     x->code = 0;
     x->wanted = wanted & 3;
-    sg_wait_init(&x->w, sg_ready_cut);
+    x->fd = -1;
+    sg_wait_init(&x->w, sg_wait_cut);
     x->state = SG_OVER;
     if (sg_cancelled(token) || sg_job_cut()) { x->state = SG_CANCELLED; return; }
     sg_wsa_start();
     SOCKET s = (SOCKET)(intptr_t)handle;
-    /* Ready now, or not a socket: given at once. */
-    WSAPOLLFD now = { s, (SHORT)(((wanted & 1) ? POLLRDNORM : 0) | ((wanted & 2) ? POLLWRNORM : 0)), 0 };
-    if (WSAPoll(&now, 1, 0) < 0) { x->code = sg_net_error(); return; }
-    if (now.revents & POLLNVAL) { x->code = WSAENOTSOCK; return; }
-    int bits = ((now.revents & (POLLRDNORM | POLLHUP | POLLERR)) ? 1 : 0) | ((now.revents & (POLLWRNORM | POLLHUP | POLLERR)) ? 2 : 0);
-    if (bits & x->wanted) { x->w.got = (uint8_t)(bits & x->wanted); return; }
-    SOCKET base = INVALID_SOCKET;
-    DWORD got = 0;
-    if (WSAIoctl(s, SIO_BASE_HANDLE, NULL, 0, &base, sizeof base, &got, NULL, NULL) != 0 || base == INVALID_SOCKET) base = s;
-    sg_loop_open(loc);
-    if (!__atomic_load_n(&sg_ready_afd, __ATOMIC_ACQUIRE)) {
-        int code = 0;
-        sg_mtx_lock(&sg_loop_lock);
-        if (!sg_ready_afd) {
-            HANDLE h = NULL;
-            code = sg_afd_open(&h, 0);
-            if (!code) __atomic_store_n(&sg_ready_afd, h, __ATOMIC_RELEASE);
+    /* A socket's slot is found by its number as an `int`, as the types of `std` keep it. */
+    int fd = handle >= 0 && handle <= INT_MAX ? (int)handle : -1;
+    for (;;) {
+        /* As a call of a type of `std` tries its socket: what the loop has seen, read first, and if
+           it sees the socket ready while the wait goes into the slot, the socket is asked again. */
+        uint32_t seen = sg_slot_tick(fd);
+        WSAPOLLFD now = { s, (SHORT)(((wanted & 1) ? POLLRDNORM : 0) | ((wanted & 2) ? POLLWRNORM : 0)), 0 };
+        if (WSAPoll(&now, 1, 0) < 0) { x->code = sg_net_error(); return; }
+        if (now.revents & POLLNVAL) { x->code = WSAENOTSOCK; return; }
+        int bits = ((now.revents & (POLLRDNORM | POLLHUP | POLLERR)) ? 1 : 0) | ((now.revents & (POLLWRNORM | POLLHUP | POLLERR)) ? 2 : 0);
+        if (bits & x->wanted) { x->w.got = (uint8_t)(bits & x->wanted); return; }
+        if (fd < 0) { x->code = SG_E_MFILE; return; }
+        int st = sg_wait_list(&x->w, fd, x->wanted, true, seen, token, loc);
+        if (st == SG_AGAIN) continue;
+        if (st == SG_WAITING) {
+            x->fd = fd;
+            x->state = SG_WAITING;
+            return;
         }
-        sg_mtx_unlock(&sg_loop_lock);
-        if (code) { x->code = code; return; }
-    }
-    sg_afd_poll* p = (calloc)(1, sizeof *p);
-    if (!p) abort();
-    p->fd = -1;
-    p->bits = (uint8_t)x->wanted;
-    p->waiter = &x->w;
-    p->info.timeout.QuadPart = INT64_MAX;
-    p->info.count = 1;
-    p->info.exclusive = FALSE;
-    p->info.handles[0].handle = (HANDLE)base;
-    p->info.handles[0].events = SG_AFD_ABORT | SG_AFD_LOCAL_CLOSE | SG_AFD_CONNECT_FAIL
-        | ((wanted & 1) ? SG_AFD_RECEIVE | SG_AFD_ACCEPT | SG_AFD_DISCONNECT : 0) | ((wanted & 2) ? SG_AFD_SEND : 0);
-    p->io.u.status = SG_STATUS_PENDING;
-    x->w.on.away = (struct sg_far*)(void*)p;
-    sg_mtx_lock(&sg_clock_lock);
-    if (token && token->cancelled) {
-        sg_mtx_unlock(&sg_clock_lock);
-        (free)(p);
-        x->state = SG_CANCELLED;
+        sg_slot_let_go(fd);
+        if (st == SG_CANCELLED) x->state = SG_CANCELLED;
+        else x->code = st;
         return;
     }
-    if (token) sg_wait_link(&x->w, token);
-    sg_wait_hold(&x->w);
-    /* Under the clock's lock, which the answer takes first: it sees the wait it ends. */
-    LONG status = sg_NtDeviceIoControlFile(sg_ready_afd, NULL, NULL, &p->io, &p->io, SG_IOCTL_AFD_POLL, &p->info, sizeof p->info, &p->info, sizeof p->info);
-    if (status < 0) {
-        p->waiter = NULL;
-        sg_wait_unlink(&x->w);
-        sg_wait_unhold(&x->w);
-        sg_mtx_unlock(&sg_clock_lock);
-        (free)(p);
-        x->code = (int)sg_RtlNtStatusToDosError(status);
-        return;
-    }
-    sg_mtx_unlock(&sg_clock_lock);
-    x->state = SG_WAITING;
 }
 static bool sg_ready_wait_ready(sg_io_ready* x) {
     if (x->state != SG_WAITING) return true;
     if (!sg_wait_settled(&x->w)) return false;
     x->state = sg_wait_state(&x->w);
+    sg_slot_let_go(x->fd);
+    x->fd = -1;
     return true;
 }
 #else

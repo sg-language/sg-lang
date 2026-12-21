@@ -98,6 +98,8 @@ typedef struct sg_wait {
     sg_delay d;
     union { int fd; struct sg_far* away; } on;
     bool write;
+    /* On Windows, a wait of `SystemSocket.waitAsync` for either way, in the slot's own list. */
+    bool either;
     /* The end of a program (`fd` its number on macOS, its pidfd on Linux), see `PROCESS_ASYNC_RUNTIME`. */
     bool proc;
     /* What the loop found ready for a wait of `SystemSocket.waitAsync` (`SOCKET_WAIT_RUNTIME`): 1 to
@@ -181,6 +183,7 @@ static void sg_wait_init(sg_wait* w, void (*over)(sg_delay*)) {
     w->settled = 0;
     w->cut = NULL;
     w->proc = false;
+    w->either = false;
     w->got = 0;
     w->listed = false;
     w->after = NULL;

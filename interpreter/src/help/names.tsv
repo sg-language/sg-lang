@@ -295,12 +295,14 @@ SignalListener	library type	Types of the library	a type of the library, in Progr
 Signals	library type	Types of the library	a type of the library, in Programs and the system		https://sg-lang.org/library/process#signals
 Signature	library type	Types of the library	a type of the library, in Signatures and key exchange		https://sg-lang.org/library/signatures#the-algorithms
 SocketAddress	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#socketaddress
+SocketReady	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#systemsocket
 SpecialKind	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#specialvalue-and-specialkind
 SpecialValue	library type	Types of the library	a type of the library, in Hex, Base64 and percent		https://sg-lang.org/library/encoding#specialvalue-and-specialkind
 Sql	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#sql
 SqlText	library type	Types of the library	a type of the library, in Databases		https://sg-lang.org/library/sql#sqltext
 StreamReader	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#streamreader
 StreamWriter	library type	Types of the library	a type of the library, in Files and folders		https://sg-lang.org/library/files#streamwriter
+SystemSocket	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#systemsocket
 Task	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#taskr
 TaskGroup	library type	Types of the library	a type of the library, in Tasks		https://sg-lang.org/library/tasks#taskgroup
 TcpListener	library type	Types of the library	a type of the library, in The network		https://sg-lang.org/library/network#tcplistener
@@ -366,7 +368,7 @@ Socket options	module	Modules of the library	UdpOptions and Multicast, broadcast
 Tasks	module	Modules of the library	Task, TaskGroup, Channel and Sender, shared locked values, atomics and cancellation, with their signatures		https://sg-lang.org/library/tasks
 Text	module	Modules of the library	string, read string and char, with every method they have		https://sg-lang.org/library/string
 The command line	module	Modules of the library	CommandLine and CommandLineArguments, the flags, options and words a program takes, read the GNU way		https://sg-lang.org/library/commandline
-The network	module	Modules of the library	TcpListener and TcpStream, UnixListener and UnixStream for sockets of the machine, UdpSocket for datagrams, SocketAddress and IpNetwork		https://sg-lang.org/library/network
+The network	module	Modules of the library	TcpListener and TcpStream, UnixListener and UnixStream for sockets of the machine, UdpSocket for datagrams, SocketAddress and IpNetwork, and the wait for a socket a library of C keeps		https://sg-lang.org/library/network
 Time	module	Modules of the library	Duration, Instant, DateTime, DateTimeOffset, Date and TimeOfDay, and the clocks under them		https://sg-lang.org/library/time
 TLS	module	Modules of the library	TlsStream, TlsClientOptions and TlsServerOptions, a client's connection of TLS 1.3 or 1.2 over any stream, the server checked by the system, by the roots a program trusts or by a key it pins, a server of TLS 1.3 or 1.2 with a certificate for each name, and TlsError and TlsAlert		https://sg-lang.org/library/tls
 UUIDs	module	Modules of the library	Uuid, an identifier of RFC 9562 made anywhere, as a version 7 that sorts by when it was made or a version 4 of random bits		https://sg-lang.org/library/uuid

@@ -12137,6 +12137,9 @@ impl<'a, 'e> Interp<'a, 'e> {
             }
             // A socket a function of C keeps (choice 3939): how it is ready now, asked with a `poll`
             // that does not wait, and otherwise the wait of the scheduler, which sees it as it is.
+            // Woken, the wait gives the way it waited for, as the loop of compiled code does, though
+            // another reader of the socket took what was there meanwhile; for either way it asks
+            // again which one, and waits again if neither is now.
             SystemCall::SocketWaitAsync if cancelled => failed(io_cancelled()),
             SystemCall::SocketWaitAsync => {
                 let wanted = (number(1) & 3) as u8;
@@ -12145,8 +12148,13 @@ impl<'a, 'e> Interp<'a, 'e> {
                     2 => crate::net::Want::Write,
                     _ => crate::net::Want::Either,
                 };
+                let mut woken = false;
                 loop {
                     match crate::net::ready_now(fd(), wanted) {
+                        Ok(0) if woken && wanted != 3 => {
+                            self.socket_done()?;
+                            break ok(Value::Int(IntTy::Int, i128::from(wanted)));
+                        }
                         Ok(0) => {}
                         Ok(bits) => {
                             self.socket_done()?;
@@ -12157,6 +12165,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                     if self.wait_for(Outside::Socket(fd(), want), source.as_ref(), at)? {
                         break failed(io_cancelled());
                     }
+                    woken = true;
                 }
             }
             SystemCall::UdpReceive | SystemCall::UdpReceiveAsync if cancelled => failed(io_cancelled()),
