@@ -6,8 +6,10 @@
 //
 // What goes over the wire is a frame: a byte for its kind, the length of what follows in four bytes,
 // least first, and that. The driver sends `X` (run a command that gives no rows) and `Q` (run one that
-// gives rows), each with the pieces of its text and its values, and `C` (cancel the command whose
-// answer is awaited). The server answers `K` (how many rows changed), `H` (the names of the columns),
+// gives rows), each with the pieces of its text and its values, `B` (begin a transaction, with its
+// level of isolation and whether it only reads, a byte each), and `C` (cancel the command whose answer
+// is awaited). The end of a transaction and its savepoints are commands of standard SQL, `commit` and
+// `savepoint`, sent as `X`. The server answers `K` (how many rows changed), `H` (the names of the columns),
 // then an `R` for each row and `D` after the last, or `E` (an error) in the place of any of them. A
 // query that gives several results sends `M` after the rows of each but the last, with the names of
 // the columns of the next, whose rows follow it: the results come one after another, as PostgreSQL
@@ -62,7 +64,9 @@ struct WireConnection : IConnection {
     bool live
 
     public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
-        try await this.beginAsync(KindExecute, command, token)
+        var out = Writing.frame(KindExecute)
+        out.command(command)
+        try await this.startAsync(out, token)
         var frame = try await this.answerAsync(token)
         this.owed = Owed.Nothing
         var reading = Reading { bytes = frame.payload, at = 0 }
@@ -73,8 +77,26 @@ struct WireConnection : IConnection {
         }
     }
 
+    // The server begins it on its own connection, with what the driver of that one sends.
+    public async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token) {
+        var out = Writing.frame(KindBegin)
+        out.byte(isolationByte(options.isolation))
+        out.byte(options.readOnly ? 1 : 0)
+        try await this.startAsync(out, token)
+        var frame = try await this.answerAsync(token)
+        this.owed = Owed.Nothing
+        var reading = Reading { bytes = frame.payload, at = 0 }
+        match frame.kind {
+            KindChanged => return Ok()
+            KindFailed => return Error(try reading.error())
+            _ => return Error(lost("an answer that is not one of a begin"))
+        }
+    }
+
     public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
-        try await this.beginAsync(KindQuery, command, token)
+        var out = Writing.frame(KindQuery)
+        out.command(command)
+        try await this.startAsync(out, token)
         var frame = try await this.answerAsync(token)
         var reading = Reading { bytes = frame.payload, at = 0 }
         match frame.kind {
@@ -172,8 +194,8 @@ struct WireConnection : IConnection {
         }
     }
 
-    // Reads what is owed of the command before, then sends `command`.
-    async Result<void, DbError> beginAsync(ref this, byte kind, read SqlText command, read CancellationToken token) {
+    // Reads what is owed of the command before, then sends the frame of the next.
+    async Result<void, DbError> startAsync(ref this, Writing out, read CancellationToken token) {
         if token.isCancelled() {
             return Error(DbError.Cancelled)
         }
@@ -193,10 +215,9 @@ struct WireConnection : IConnection {
                 this.owed = frame.kind == KindRow || frame.kind == KindMore ? Owed.Rows : Owed.Nothing
             }
         }
-        var out = Writing.frame(kind)
-        out.command(command)
+        bool query = out.kind() == KindQuery
         try await sendAsync(this.wire, out.finish(), token)
-        this.owed = kind == KindExecute ? Owed.Changed : Owed.Header
+        this.owed = query ? Owed.Header : Owed.Changed
         return Ok()
     }
 
@@ -278,6 +299,20 @@ async Result<void, DbError> answerAsync(ref Wire wire, ref IConnection connectio
         return Ok()
     }
     var reading = Reading { bytes = frame.payload.clone(), at = 0 }
+    if frame.kind == KindBegin {
+        var options = DbTransactionOptions { isolation = isolationOf(try reading.byte()), readOnly = try reading.byte() == 1 }
+        if wait > 0 && try await cancelledWhileWaiting(ref wire, wait, stop) {
+            return await sendAsync(wire, failed(DbError.Cancelled), stop)
+        }
+        match await connection.beginAsync(options, stop) {
+            Ok => {
+                var out = Writing.frame(KindChanged)
+                out.long(0)
+                return await sendAsync(wire, out.finish(), stop)
+            }
+            Error(e) => return await sendAsync(wire, failed(e), stop)
+        }
+    }
     var command = try reading.command()
     if wait > 0 && try await cancelledWhileWaiting(ref wire, wait, stop) {
         return await sendAsync(wire, failed(DbError.Cancelled), stop)
@@ -371,10 +406,33 @@ async Result<bool, DbError> cancelledWhileWaiting(ref Wire wire, int wait, read 
 
 // ---- frames
 
+// A level of isolation as a byte of `B`: 0 for none named, then the levels from the weakest.
+byte isolationByte(DbIsolation? level) {
+    match level {
+        null => return 0
+        ReadUncommitted => return 1
+        ReadCommitted => return 2
+        RepeatableRead => return 3
+        Serializable => return 4
+        _ => panic("a level of isolation this driver does not know")
+    }
+}
+
+DbIsolation? isolationOf(byte value) {
+    match value {
+        1 => return DbIsolation.ReadUncommitted
+        2 => return DbIsolation.ReadCommitted
+        3 => return DbIsolation.RepeatableRead
+        4 => return DbIsolation.Serializable
+        _ => return null
+    }
+}
+
 // The kinds of frame, each a letter.
 const byte KindExecute = 'X'
 const byte KindQuery = 'Q'
 const byte KindCancel = 'C'
+const byte KindBegin = 'B'
 const byte KindChanged = 'K'
 const byte KindHeader = 'H'
 const byte KindRow = 'R'
@@ -473,6 +531,11 @@ struct Writing {
     }
 
     // The frame, its length written in.
+    // The kind of the frame, its first byte.
+    byte kind(read this) {
+        return this.bytes[0]
+    }
+
     List<byte> finish(this) {
         var bytes = this.bytes
         nint length = bytes.length() - 5

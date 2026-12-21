@@ -1,0 +1,22 @@
+// A value ended in more than one way, left at a normal exit: the hint names each way.
+struct Upload : IClosable {
+    string name
+
+    Result<void, string> complete(this) {
+        return Ok()
+    }
+
+    async Result<void, string> abortAsync(this, string why) {
+        return Ok()
+    }
+}
+
+async Result<void, string> send() {
+    var upload = Upload { name = "photos" }
+    print(upload.name)
+    return Ok()
+}
+
+void main() {
+    _ = send().wait()
+}

@@ -1,0 +1,9 @@
+error: `tx` is not closed at this `return`, so the error its `commitAsync` or `rollbackAsync` gives would be lost
+  --> sql/error_sql_transaction_left_open.sg:5:5
+ 5 |     return Ok()
+   |     ^^^^^^^^^^^
+  it is made here:
+  --> sql/error_sql_transaction_left_open.sg:3:9
+ 3 |     var tx = db.begin()
+   |         ^^
+  hint: end it by one of them: `try await tx.commitAsync(...)` or `try await tx.rollbackAsync(...)`

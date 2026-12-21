@@ -147,7 +147,11 @@ tokio-postgres's commands sent without waiting, and not their default of TLS.
 10. **A connection given back** ([`sql.md`, proposal 4](sql.md#a-source-with-a-pool)) is rolled back if it is in a
     transaction, which the server says after every command; its prepared statements stay, since they are the
     driver's. A setting of the session a program changed with `set` stays with it too: `set local`, inside a
-    transaction, is what a program writes, and the page of the driver says so.
+    transaction, is what a program writes, and the page of the driver says so. *Added when transactions were built
+    ([choices 3931 to 3937](../../decisions/2026-12-21.md#transactions-of-a-database)):* its `beginAsync` writes
+    `begin isolation level ...`, `read only` and, when the options gain it, `deferrable`; a `commit` the server
+    answers with the tag `ROLLBACK`, of a transaction a failed command left aborted, is an error of `commitAsync`,
+    as pgx gives `ErrTxCommitRollback`, never an `Ok` that kept nothing.
 
 ## What only PostgreSQL has
 

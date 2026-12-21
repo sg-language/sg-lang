@@ -1,0 +1,136 @@
+a transaction: its BEGIN goes with its first command
+  > begin isolation level serializable
+  > update stock set count = count - $1
+  > insert into lines values ($1)
+  > commit
+one that runs no command sends nothing
+one that only reads, at the database's own level, and its rows
+  > begin read only
+  > select n from t
+  n = 7
+  > select count(*) from t
+  count = 7
+  > rollback
+an inner transaction rolled back, and the outer committed
+  > begin
+  > insert into t values (1)
+  > savepoint sg_savepoint_2
+  > insert into t values (2)
+  > savepoint sg_savepoint_3
+  > insert into t values (3)
+  > release savepoint sg_savepoint_3
+  > rollback to savepoint sg_savepoint_2
+  > release savepoint sg_savepoint_2
+  > savepoint sg_savepoint_2
+  > insert into t values (4)
+  > release savepoint sg_savepoint_2
+  > commit
+one an error ended is rolled back before the next command
+  > begin
+  > insert into t values (1)
+  > update contested
+  could not serialize access
+  > rollback
+  > insert into t values (5)
+and before the BEGIN of the next transaction, begun at once
+  > begin
+  > insert into t values (1)
+  > update contested
+  could not serialize access
+  > rollback
+  > begin
+  > insert into t values (11)
+  > commit
+an inner one an error ended is rolled back, and the outer goes on
+  > begin
+  > insert into t values (6)
+  > savepoint sg_savepoint_2
+  > insert into inner values (2)
+  > update contested
+  could not serialize access
+  > rollback to savepoint sg_savepoint_2
+  > release savepoint sg_savepoint_2
+  > insert into t values (7)
+  > savepoint sg_savepoint_2
+  > insert into inner values (2)
+  > update contested
+  could not serialize access
+  > rollback to savepoint sg_savepoint_2
+  > release savepoint sg_savepoint_2
+  > savepoint sg_savepoint_2
+  > insert into inner values (12)
+  > release savepoint sg_savepoint_2
+  > commit
+one whose commit fails is rolled back before the next command
+  > begin
+  > insert into t values (8)
+  > commit
+  could not serialize access
+  > rollback
+  > insert into t values (9)
+  > begin
+  > insert into t values (13)
+  > commit
+  could not serialize access
+  > rollback
+  > begin
+  > insert into t values (14)
+  > commit
+tried again after two conflicts
+  > begin isolation level serializable
+  > select count from stock
+  > update stock set count = count - $1
+  > commit
+  > rollback
+  > begin isolation level serializable
+  > select count from stock
+  > update stock set count = count - $1
+  > commit
+  > rollback
+  > begin isolation level serializable
+  > select count from stock
+  > update stock set count = count - $1
+  > commit
+  4 left after 3 tries
+five tries at most, and the error of the last
+  > begin isolation level serializable
+  > select count from stock
+  > update stock set count = count - $1
+  > commit
+  > rollback
+  > begin isolation level serializable
+  > select count from stock
+  > update stock set count = count - $1
+  > commit
+  > rollback
+  > begin isolation level serializable
+  > select count from stock
+  > update stock set count = count - $1
+  > commit
+  > rollback
+  > begin isolation level serializable
+  > select count from stock
+  > update stock set count = count - $1
+  > commit
+  > rollback
+  > begin isolation level serializable
+  > select count from stock
+  > update stock set count = count - $1
+  > commit
+  > rollback
+  could not serialize access, after 5 tries
+an error of the program's own is not tried again, and is rolled back at once
+  > begin isolation level serializable
+  > select count from stock
+  > rollback
+  only 7 left, after 1 try
+a conflict in a transaction that committed is no reason to run it again
+  > begin
+  > update contested
+  > commit
+  an error after 1 try
+a token cancelled ends the pause, with the error of the last try
+  > begin
+  > insert into t values (10)
+  > commit
+  could not serialize access, after 1 try

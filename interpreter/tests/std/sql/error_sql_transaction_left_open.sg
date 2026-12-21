@@ -1,0 +1,8 @@
+// A transaction left at a normal exit, neither committed nor rolled back: the hint names both.
+async Result<void, DbError> pay(ref DbConnection db, long id, read CancellationToken token) {
+    var tx = db.begin()
+    _ = try await tx.executeAsync($"update orders set paid = true where id = {id}", token)
+    return Ok()
+}
+
+void main() {}

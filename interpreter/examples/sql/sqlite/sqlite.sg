@@ -1,8 +1,10 @@
 // SQLite as a driver of `sql`. The functions of C stay inside this module: the program that takes the
 // driver writes no `unsafe`. `executeAsync` keeps the statement it ran, to run it again when the next
 // text is the same; `queryAsync` keeps its statement on the connection, stepped through as the rows are
-// read, and the statements after it in the text, each a result of its own. A call of SQLite holds its
-// thread while it runs, as every call of C does: its calls are async for the contract, and never wait.
+// read, and the statements after it in the text, each a result of its own. A transaction is begun
+// `deferred`, as SQLite begins one, and is `serializable` at every level asked; one that only reads
+// sets `query_only` until it ends. A call of SQLite holds its thread while it runs, as every call of C
+// does: its calls are async for the contract, and never wait.
 
 extern "sqlite3" {
     struct sqlite3
@@ -17,6 +19,7 @@ extern "sqlite3" {
     int sqlite3_db_config(raw sqlite3 db, int op, ...)
     int sqlite3_changes(raw sqlite3 db)
     int sqlite3_total_changes(raw sqlite3 db)
+    int sqlite3_get_autocommit(raw sqlite3 db)
     int sqlite3_prepare_v2(raw sqlite3 db, raw byte sql, int bytes, ref raw sqlite3_stmt statement, ref raw byte tail)
     int sqlite3_finalize(raw sqlite3_stmt statement)
     int sqlite3_step(raw sqlite3_stmt statement)
@@ -91,7 +94,7 @@ public struct SqliteDriver : IDriver {
         }
         return Ok(new SqliteConnection {
             db = db, kept = null, keptText = "", reading = null, names = List<string>(), declared = List<Declared>(),
-            row = List<DbValue>(), live = false, restPieces = List<string>(), restValues = List<DbValue>()
+            row = List<DbValue>(), live = false, restPieces = List<string>(), restValues = List<DbValue>(), readOnly = false
         })
     }
 }
@@ -455,6 +458,8 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
     // one: the pieces of their text and their values. Empty when none follows.
     List<string> restPieces
     List<DbValue> restValues
+    // Whether the transaction open only reads, and `query_only` is set until it ends.
+    bool readOnly
 
     public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
         if token.isCancelled() {
@@ -564,6 +569,44 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
         return this.row[column]
     }
 
+    public async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        try this.run("begin deferred")
+        if options.readOnly {
+            match this.run("pragma query_only = on") {
+                Ok => this.readOnly = true
+                Error(e) => {
+                    _ = this.run("rollback")
+                    return Error(e)
+                }
+            }
+        }
+        return Ok()
+    }
+
+    // A commit that fails with `SQLITE_BUSY` leaves the transaction open, for `std` to roll back.
+    public async Result<void, DbError> commitAsync(ref this, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        try this.run("commit")
+        return this.readWrite()
+    }
+
+    // SQLite refuses a `rollback` with no transaction open, which an error may have rolled back
+    // already: nothing is done then.
+    public async Result<void, DbError> rollbackAsync(ref this, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        if unsafe sqlite3_get_autocommit(this.db) == 0 {
+            try this.run("rollback")
+        }
+        return this.readWrite()
+    }
+
     // Closes the database and says whether SQLite could; the connection is let go of either way.
     public async Result<void, DbError> closeAsync(this) {
         this.finishReading()
@@ -574,6 +617,29 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
         var code = unsafe sqlite3_close_v2(db)
         if code != 0 {
             return Error(DbError.Statement(DbFailure { message = codeText(code), code = $"{code}".toString() }))
+        }
+        return Ok()
+    }
+
+    // Runs a statement of the driver's own, `begin` or `commit`, apart from the one `executeAsync`
+    // keeps.
+    Result<void, DbError> run(ref this, read string text) {
+        this.leaveRows()
+        var statement = try prepareOne(this.db, text)
+        var code = unsafe sqlite3_step(statement)
+        Result<void, DbError> result = Ok()
+        if code != 101 {
+            result = Error(failure(this.db, code))
+        }
+        _ = unsafe sqlite3_finalize(statement)
+        return result
+    }
+
+    // Ends `query_only` once a transaction that only reads has ended.
+    Result<void, DbError> readWrite(ref this) {
+        if this.readOnly {
+            try this.run("pragma query_only = off")
+            this.readOnly = false
         }
         return Ok()
     }

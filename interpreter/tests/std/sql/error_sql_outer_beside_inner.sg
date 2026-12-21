@@ -1,0 +1,12 @@
+// A command run on a transaction while an inner one lends it.
+async Result<void, DbError> pay(ref DbConnection db, long id, read CancellationToken token) {
+    var tx = db.begin()
+    var inner = tx.begin()
+    _ = try await inner.executeAsync($"update orders set paid = true where id = {id}", token)
+    _ = try await tx.executeAsync($"insert into log values ({id})", token)
+    try await inner.commitAsync(token)
+    try await tx.commitAsync(token)
+    return Ok()
+}
+
+void main() {}

@@ -1283,6 +1283,7 @@ fn std_makers(short: &str) -> &'static str {
         "SqlText" => "`SqlText command = $\"select * from orders where customer = {name}\"`, each value a parameter; or `SqlText.trusted(text)` for a text made while the program runs",
         "DbConnection" => "`await Sql.openAsync(drivers, address, token)`",
         "DbReader" => "`conn.reader(command)`, lent from the connection",
+        "DbTransaction" => "`conn.begin(options)`, lent from the connection, or `tx.begin()`, an inner one lent from a transaction",
         "HttpClient" => "`new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })`, made once and shared",
         "HttpAnswer" => "`client.sendAsync(request, token)`; or `HttpAnswer(status, headers, body)`, an answer in memory",
         "NextHandler" => "nothing: the client gives one to each handler",
@@ -5878,6 +5879,59 @@ fn closes_with(ty: &Ty, structs: &Structs, names: &Names, in_async: bool) -> &'s
     if !has_close || (in_async && has_waited) { "closeAsync" } else { "close" }
 }
 
+/// A method that closes a value: its name, whether it awaits, and whether it takes more than
+/// the value.
+struct Closing {
+    name: String,
+    waits: bool,
+    takes: bool,
+}
+
+/// The methods that close a value of a type that is closed before it ends: the one of
+/// `closes_with`, or, for a struct with neither `close` nor `closeAsync`, each of its methods
+/// that takes the value and says how it went, in the order of their names (choice 3931): a
+/// `DbTransaction`'s `commitAsync` and `rollbackAsync`.
+fn closings(ty: &Ty, structs: &Structs, names: &Names, in_async: bool) -> Vec<Closing> {
+    if let Ty::Struct(name) = ty {
+        if let Some(info) = structs.get(name).filter(|info| !info.methods.contains_key("close") && !info.methods.contains_key("closeAsync")) {
+            let mut found: Vec<Closing> = info.methods.iter().filter(|(_, sig)| ends_the_value(sig)).map(|(method, sig)| Closing { name: method.clone(), waits: sig.is_async, takes: !sig.params.is_empty() }).collect();
+            found.sort_by(|a, b| a.name.cmp(&b.name));
+            if !found.is_empty() {
+                return found;
+            }
+        }
+    }
+    let name = closes_with(ty, structs, names, in_async);
+    vec![Closing { name: name.to_string(), waits: name == "closeAsync", takes: false }]
+}
+
+/// A method that takes the value and says how ending it went: a closing of an `IClosable` struct.
+fn ends_the_value(sig: &FuncSig) -> bool {
+    sig.this == Some(This::Value) && sig.holder.is_none() && matches!(sig.ret, Ty::Result(..))
+}
+
+/// The names of the closings, for a message: `close`, or `commitAsync` or `rollbackAsync`.
+fn closing_names(closings: &[Closing]) -> String {
+    let named: Vec<String> = closings.iter().map(|closing| format!("`{}`", closing.name)).collect();
+    match named.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        _ => named.concat(),
+    }
+}
+
+/// The calls that close `name` by each of several closings, for a hint: `try await
+/// tx.commitAsync(...)` or `try await tx.rollbackAsync(...)`.
+fn closing_calls(name: &str, closings: &[Closing]) -> String {
+    let calls: Vec<String> = closings
+        .iter()
+        .map(|closing| format!("`try {}{name}.{}({})`", if closing.waits { "await " } else { "" }, closing.name, if closing.takes { "..." } else { "" }))
+        .collect();
+    match calls.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        _ => calls.concat(),
+    }
+}
+
 fn closable<'s>(ty: &'s Ty, structs: &Structs, names: &Names) -> Option<Option<&'s str>> {
     match ty {
         Ty::Writer => Some(None),
@@ -5932,13 +5986,22 @@ fn disposal_rules(prog: &Program, structs: &Structs, copyable: &Said, names: &Na
         // A type that is `IClosable` by an interface of its own that is over it (choice 2921)
         // writes the closing that interface declares, a `close` or a `closeAsync` (choice 2947),
         // which is held where the methods of the interface are.
+        // One with no `close` is closed by its methods that take the value and say how ending it
+        // went, an async one too: a transaction by `commitAsync` or `rollbackAsync` (choice 3931).
         let written = |span: &Span| !names.inherited.iter().any(|(at, language, _)| at == span && *language == "IClosable");
         if let Some(span) = said("IClosable").filter(written) {
             let close = info.methods.get("close");
-            let shaped = close.is_some_and(|sig| sig.this == Some(This::Value) && sig.holder.is_none() && matches!(sig.ret, Ty::Result(..)) && !sig.is_async);
+            let shaped = match close {
+                Some(sig) => ends_the_value(sig) && !sig.is_async,
+                None => info.methods.values().any(ends_the_value),
+            };
             if !shaped {
                 let diag = Diag::error(span, format!("`{short}` is `IClosable`, so it has a `close` that takes the value and says how closing went"));
-                return Err(diag.hint(format!("`Result<void, E> close(this) {{ ... }}`, with the error type `{short}` gives")));
+                let hint = format!("`Result<void, E> close(this) {{ ... }}`, with the error type `{short}` gives");
+                return Err(match close {
+                    Some(_) => diag.hint(hint),
+                    None => diag.hint(format!("{hint}; a value ended in more than one way has a method for each, which takes the value and gives a `Result`, as a transaction has `commitAsync(this)` and `rollbackAsync(this)`")),
+                });
             }
         }
     }
@@ -11482,15 +11545,16 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let name = &var.name;
-            let with = closes_with(&var.declared, self.structs, self.names, self.is_async);
-            let hint = match (self.is_async, own, with) {
+            let with = closings(&var.declared, self.structs, self.names, self.is_async);
+            let hint = match (self.is_async, own, with[0].name.as_str()) {
+                _ if with.len() > 1 => format!("end it by one of them: {}", closing_calls(name, &with)),
                 (true, None, _) | (_, _, "closeAsync") => format!("`try await {name}.closeAsync()`; to drop the error on purpose, `_ = await {name}.closeAsync()`"),
                 _ => format!("`try {name}.close()`; to drop the error on purpose, `_ = {name}.close()`"),
             };
             let ends = if var.param { "the function ends" } else { "its block ends" };
             let lost = match own {
                 None => "an error writing its buffer".to_string(),
-                Some(_) => format!("the error its `{with}` gives"),
+                Some(_) => format!("the error its {} gives", closing_names(&with)),
             };
             let diag = match (exit, var.moved.whole.is_some()) {
                 (_, true) => Diag::error(var.at, format!("`{name}` is closed on some paths but not on all of them, so {lost} could be lost"))
@@ -14566,14 +14630,15 @@ impl<'a> Checker<'a> {
                         let (structs, names) = (self.structs, self.names);
                         let var = self.var(name, target.span)?;
                         if let Some(own) = closable(&var.declared, structs, names).filter(|_| var.moved.whole.is_none() || var.moved.partly) {
-                            let with = closes_with(&var.declared, structs, names, is_async);
-                            let hint = match (is_async, own, with) {
+                            let with = closings(&var.declared, structs, names, is_async);
+                            let hint = match (is_async, own, with[0].name.as_str()) {
+                                _ if with.len() > 1 => format!("end it first, by one of them: {}", closing_calls(name, &with)),
                                 (true, None, _) | (_, _, "closeAsync") => format!("close it first: `try await {name}.closeAsync()`; to drop the error on purpose, `_ = await {name}.closeAsync()`"),
                                 _ => format!("close it first: `try {name}.close()`; to drop the error on purpose, `_ = {name}.close()`"),
                             };
                             let msg = match own {
                                 None => format!("`{name}` is given another writer while the one it holds is still open, so an error writing its buffer would be lost"),
-                                Some(short) => format!("`{name}` is given another `{short}` while the one it holds is not closed, so the error its `{with}` gives would be lost"),
+                                Some(short) => format!("`{name}` is given another `{short}` while the one it holds is not closed, so the error its {} gives would be lost", closing_names(&with)),
                             };
                             return Err(Diag::error(target.span, msg).related(var.at, "it is declared here").hint(hint));
                         }
@@ -27509,8 +27574,10 @@ impl<'a> Checker<'a> {
             if name == "dispose" && structs.get(owner).is_some_and(|info| info.disposable) {
                 let diag = Diag::error(name_span, "`dispose` is not called by the program: it runs by itself, once, when the last owner of the value ends");
                 let text = &self.src[recv.span.start..recv.span.end];
+                let with = closings(target, structs, self.names, self.is_async);
                 return Err(match structs[owner].closable {
-                    true => diag.hint(format!("to end it here and see how closing went, `try {text}.close()`")),
+                    true if with.len() > 1 => diag.hint(format!("to end it here and see how ending it went, {}", closing_calls(text, &with))),
+                    true => diag.hint(format!("to end it here and see how closing went, {}", closing_calls(text, &with))),
                     false => diag.hint("to end it sooner, hand it to a function or a method that takes it by value; it ends where that one does"),
                 });
             }

@@ -1,0 +1,10 @@
+// An `IClosable` struct with no `close` and no method that takes the value and gives a `Result`.
+struct Upload : IClosable {
+    string name
+
+    void complete(this) {
+    }
+}
+
+void main() {
+}

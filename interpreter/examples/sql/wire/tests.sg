@@ -60,6 +60,35 @@ test "a command cancelled while it waits on the wire does not run, and the conne
     try served(1000, cancelledOnTheWire).wait()
 }
 
+// A transaction whose `BEGIN` is cancelled while it waits on the wire.
+async Result<void, DbError> beginCancelled(ref DbConnection db) {
+    var soon = CancellationSource.after(30)
+    var tx = db.begin()
+    _ = try await tx.executeAsync($"insert into t values ({1})", soon.token())
+    try await tx.commitAsync(CancellationToken.None)
+    return Ok()
+}
+
+async Result<void, DbError> beginOnTheWire(DbConnection given) {
+    var db = given
+    var token = CancellationToken.None
+    _ = try await db.executeAsync($"create table t (n)", token)
+    var started = Instant.now()
+    assert(await beginCancelled(ref db) is Error(Cancelled))
+    assert(started.elapsed() < Duration.fromMilliseconds(900))
+    // The server began nothing: a transaction begins again, and what it rolls back is gone.
+    var tx = db.begin()
+    _ = try await tx.executeAsync($"insert into t values ({2})", token)
+    try await tx.rollbackAsync(token)
+    assert(try await count(ref db) == 0)
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a transaction whose begin is cancelled on the wire begins nothing there" {
+    try served(1000, beginOnTheWire).wait()
+}
+
 async Result<void, DbError> asTheyAre(DbConnection given) {
     var db = given
     var token = CancellationToken.None

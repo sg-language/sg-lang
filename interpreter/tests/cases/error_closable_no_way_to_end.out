@@ -1,0 +1,5 @@
+error: `Upload` is `IClosable`, so it has a `close` that takes the value and says how closing went
+  --> error_closable_no_way_to_end.sg:2:17
+ 2 | struct Upload : IClosable {
+   |                 ^^^^^^^^^
+  hint: `Result<void, E> close(this) { ... }`, with the error type `Upload` gives; a value ended in more than one way has a method for each, which takes the value and gives a `Result`, as a transaction has `commitAsync(this)` and `rollbackAsync(this)`

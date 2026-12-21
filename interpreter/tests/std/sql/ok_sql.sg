@@ -42,6 +42,12 @@ struct Notes : IConnection {
         return Ok((long)command.values().length())
     }
 
+    // A transaction is a note of its own, as its end is.
+    public async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token) {
+        this.lines.add(DbValue.Text("begin"))
+        return Ok()
+    }
+
     public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
         if token.isCancelled() {
             return Error(DbError.Cancelled)

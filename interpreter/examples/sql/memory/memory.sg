@@ -1,9 +1,11 @@
-// A driver that keeps its tables in memory and knows four statements: `create table`, `insert into`,
-// `select` and `delete`, the last two with `where column = value`. It stands where a database is not
-// wanted: in a test, or in a program run once. A table keeps the values it is given as they are, whatever
-// type its column was declared with, a kind of another database among them, as `Inet` writes it; `not
-// null` after a column is the one rule it holds a value to. A query may hold several selects, each a
-// result. Its calls never wait: each runs at once, and a cancelled token is an error at the next.
+// A driver that keeps its tables in memory and knows a few statements: `create table`, `insert into`,
+// `select` and `delete`, the last two with `where column = value`, and `begin`, `commit`, `rollback` and
+// the three of a savepoint, each of which copies the tables or puts a copy back. It stands where a
+// database is not wanted: in a test, or in a program run once. A table keeps the values it is given as
+// they are, whatever type its column was declared with, a kind of another database among them, as `Inet`
+// writes it; `not null` after a column is the one rule it holds a value to. A query may hold several
+// selects, each a result. Its calls never wait: each runs at once, and a cancelled token is an error at
+// the next.
 
 public struct MemoryDriver : IDriver {
     public MemoryDriver create() {
@@ -22,16 +24,19 @@ public struct MemoryDriver : IDriver {
         if address != "memory:" {
             return Error(DbError.CannotConnect(DbFailure { message = $"{address}: a database in memory has no name".toString(), code = "08001" }))
         }
-        return Ok(new MemoryConnection { tables = List<Table>(), names = List<string>(), rows = List<List<DbValue>>(), at = -1, later = List<Answer>() })
+        return Ok(new MemoryConnection {
+            tables = List<Table>(), names = List<string>(), rows = List<List<DbValue>>(), at = -1, later = List<Answer>(),
+            saved = List<Saved>(), readOnly = false
+        })
     }
 }
 
-struct Column {
+struct Column : IClonable {
     string name
     bool required
 }
 
-struct Table {
+struct Table : IClonable {
     string name
     List<Column> columns
     List<List<DbValue>> rows
@@ -44,6 +49,14 @@ struct Table {
         }
         return Error(failed("42703", $"no such column: {name}".toString()))
     }
+}
+
+// The tables as they were where a transaction began, `name` `null`, or where a savepoint was made: a
+// rollback puts them back. A connection has one database, so its transaction is never in a conflict,
+// and every level of isolation is given as `Serializable`.
+struct Saved {
+    string? name
+    List<Table> tables
 }
 
 // The rows of a select, and the names of their columns.
@@ -60,6 +73,9 @@ struct MemoryConnection : IConnection {
     nint at
     // The results of the selects after it, last first, so that the next is taken from the end.
     List<Answer> later
+    // The transaction: where it began and its savepoints, none outside one, and whether it only reads.
+    List<Saved> saved
+    bool readOnly
 
     public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
         if token.isCancelled() {
@@ -71,7 +87,11 @@ struct MemoryConnection : IConnection {
             // PostgreSQL's words for a command of several statements given with its values.
             return Error(wrong(statements.length() == 0 ? "an empty statement" : "cannot insert multiple commands into a prepared statement"))
         }
-        match statements.removeLast() ?? return Error(wrong("an empty statement")) {
+        var statement = statements.removeLast() ?? return Error(wrong("an empty statement"))
+        if this.readOnly && statement is Create(_, _) or Insert(_, _) or Delete(_, _) {
+            return Error(failed("25006", "cannot change a table in a read-only transaction"))
+        }
+        match statement {
             Create(name, columns) => {
                 if this.find(name) is not null {
                     return Error(failed("42P07", $"table {name} already exists".toString()))
@@ -117,7 +137,57 @@ struct MemoryConnection : IConnection {
                 return Ok(chosen.length())
             }
             Select(_, _, _) => return Error(failed("42809", "a select gives rows: run it with a reader"))
+            Begin(readOnly) => {
+                if this.saved.length() > 0 {
+                    return Error(failed("25001", "there is already a transaction in progress"))
+                }
+                this.saved.add(Saved { name = null, tables = this.tables.clone() })
+                this.readOnly = readOnly
+                return Ok(0)
+            }
+            // Outside a transaction they do nothing, as PostgreSQL's do.
+            Commit => {
+                this.saved.clear()
+                this.readOnly = false
+                return Ok(0)
+            }
+            Rollback => {
+                if this.saved.length() > 0 {
+                    this.tables = this.saved[0].tables.replace(List<Table>())
+                    this.saved.clear()
+                }
+                this.readOnly = false
+                return Ok(0)
+            }
+            Savepoint(name) => {
+                if this.saved.length() == 0 {
+                    return Error(failed("25P01", "savepoint can only be used in a transaction"))
+                }
+                this.saved.add(Saved { name = name, tables = this.tables.clone() })
+                return Ok(0)
+            }
+            RollbackTo(name) => {
+                nint at = try this.savepoint(name)
+                this.tables = this.saved[at].tables.clone()
+                while this.saved.length() > at + 1 {
+                    _ = this.saved.removeLast()
+                }
+                return Ok(0)
+            }
+            Release(name) => {
+                nint at = try this.savepoint(name)
+                while this.saved.length() > at {
+                    _ = this.saved.removeLast()
+                }
+                return Ok(0)
+            }
         }
+    }
+
+    // Every level is given as `Serializable`, the strongest.
+    public async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token) {
+        _ = try await this.executeAsync(SqlText.trusted(options.readOnly ? "begin read only" : "begin"), token)
+        return Ok()
     }
 
     // The rows are copied when the query runs: what the table becomes after it does not reach them.
@@ -233,6 +303,18 @@ struct MemoryConnection : IConnection {
             }
             _ => return Error(failed("42809", "only a select gives rows: run this with executeAsync"))
         }
+    }
+
+    // The place of the last savepoint named `name`.
+    Result<nint, DbError> savepoint(read this, read string name) {
+        nint at = this.saved.length()
+        while at > 1 {
+            at -= 1
+            if this.saved[at].name == name {
+                return Ok(at)
+            }
+        }
+        return Error(failed("3B001", $"no such savepoint: {name}".toString()))
     }
 
     nint? find(read this, read string name) {

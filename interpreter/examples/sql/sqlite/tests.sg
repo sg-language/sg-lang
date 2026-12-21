@@ -520,3 +520,111 @@ async Result<void, DbError> statementByStatement() {
 test "the statements of a reader run one by one, each a result" {
     try statementByStatement().wait()
 }
+
+// A work that reads, then writes what it read and one more; at each of its first `meet` tries, another
+// connection writes between the two, so that what it read is no longer so. In WAL, where a reader and
+// a writer go on at once, SQLite refuses the write of a transaction that read before the other's
+// commit: SQLITE_BUSY_SNAPSHOT, a conflict.
+async Result<long, DbError> raced(ref DbConnection first, ref DbConnection second, nint meet, ref nint tries) {
+    var token = CancellationToken.None
+    return await first.transactionAsync<long, DbError>(DbTransactionOptions {}, tx => {
+        tries += 1
+        long before = try await tx.queryValueAsync<long>($"select count(*) from t", token)
+        if tries <= meet {
+            _ = try await second.executeAsync($"insert into t values ({-1})", token)
+        }
+        _ = try await tx.executeAsync($"insert into t values ({before + 1})", token)
+        try await tx.commitAsync(token)
+        return Ok(before + 1)
+    }, token)
+}
+
+async Result<void, DbError> conflicts(string address) {
+    var token = CancellationToken.None
+    var first = try await open(address)
+    var second = try await open(address)
+    assert(try await first.queryValueAsync<string>($"pragma journal_mode = wal", token) == "wal")
+    _ = try await first.executeAsync($"create table t (n)", token)
+    // Met once: the second try reads the row of the other, and its write goes in.
+    nint tries = 0
+    assert(try await raced(ref first, ref second, 1, ref tries) == 2)
+    assert(tries == 2)
+    // Met at every try: five, and the conflict of the last.
+    tries = 0
+    match await raced(ref first, ref second, 9, ref tries) {
+        Error(Conflict(failure)) => assert(failure.code == "517" && failure.isTransient())
+        _ => panic("a write on what another connection changed")
+    }
+    assert(tries == 5)
+    // What the tries wrote was rolled back; what the other connection wrote was kept.
+    assert(try await first.queryValueAsync<long>($"select count(*) from t", token) == 7)
+    try await first.closeAsync()
+    try await second.closeAsync()
+    return Ok()
+}
+
+test "transactionAsync runs its work again when SQLite ends it for a conflict, five times at most" {
+    var folder = try Directory.createTemp()
+    try conflicts($"sqlite:{Path.join(folder, "raced.db")}".toString()).wait()
+    try Directory.deleteAll(folder)
+}
+
+async Result<void, DbError> commitRefused(string address) {
+    var token = CancellationToken.None
+    var first = try await open(address)
+    var second = try await open(address)
+    _ = try await first.executeAsync($"create table t (n)", token)
+    _ = try await first.executeAsync($"insert into t values ({1})", token)
+    var tx = first.begin()
+    _ = try await tx.executeAsync($"insert into t values ({2})", token)
+    // A reader of the other connection holds the file, which a commit has to write.
+    var rows = second.reader($"select n from t")
+    assert(try await rows.nextAsync(token))
+    match await tx.commitAsync(token) {
+        Error(Conflict(failure)) => assert(failure.code == "5")
+        _ => panic("a commit while another connection reads the file")
+    }
+    while try await rows.nextAsync(token) {}
+    // SQLite left the transaction open; it is rolled back before the next command.
+    _ = try await first.executeAsync($"insert into t values ({3})", token)
+    assert(try await second.queryValueAsync<long>($"select sum(n) from t", token) == 4)
+    try await first.closeAsync()
+    try await second.closeAsync()
+    return Ok()
+}
+
+test "a commit SQLite refuses leaves its transaction to be rolled back before the next command" {
+    var folder = try Directory.createTemp()
+    try commitRefused($"sqlite:{Path.join(folder, "refused.db")}".toString()).wait()
+    try Directory.deleteAll(folder)
+}
+
+async Result<void, DbError> queryOnly() {
+    var token = CancellationToken.None
+    var db = try await open("sqlite::memory:")
+    _ = try await db.executeAsync($"create table t (n)", token)
+    var reading = db.begin(DbTransactionOptions { readOnly = true, isolation = DbIsolation.ReadCommitted })
+    assert(try await reading.queryValueAsync<long>($"pragma query_only", token) == 1)
+    match await reading.executeAsync($"insert into t values ({1})", token) {
+        Error(Statement(failure)) => assert(failure.code == "8")
+        _ => panic("a write in a transaction that only reads")
+    }
+    try await reading.commitAsync(token)
+    assert(try await db.queryValueAsync<long>($"pragma query_only", token) == 0)
+    // Ended by an error, it is let go of the same way.
+    assert(await readOnlyLeft(ref db) is Error(Statement(_)))
+    assert(try await db.queryValueAsync<long>($"pragma query_only", token) == 0)
+    assert(try await db.executeAsync($"insert into t values ({2})", token) == 1)
+    return Ok()
+}
+
+async Result<void, DbError> readOnlyLeft(ref DbConnection db) {
+    var reading = db.begin(DbTransactionOptions { readOnly = true })
+    _ = try await reading.executeAsync($"insert into t values ({1})", CancellationToken.None)
+    try await reading.commitAsync(CancellationToken.None)
+    return Ok()
+}
+
+test "a transaction that only reads sets query_only until it ends, by an error too" {
+    try queryOnly().wait()
+}

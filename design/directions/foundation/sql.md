@@ -15,7 +15,8 @@ and the page was gone over then ([choices 3862 to 3870](../../decisions/2026-12-
 async alone (3862), two layers (3863), the rows read on the connection (3864), a token on every call (3865), the
 command (3866), the errors (3867), bodies of standard SQL (3868), the order (3869) and the proof (3870), each marked
 where it stands. Reading was decided as it was built ([choices 3876 to
-3890](../../decisions/2026-12-20.md#reading-the-rows-of-a-database)). [Slices 1 and 2](#the-slices) are built. A
+3890](../../decisions/2026-12-20.md#reading-the-rows-of-a-database)), and transactions too ([choices 3931 to
+3937](../../decisions/2026-12-21.md#transactions-of-a-database)). [Slices 1 to 4](#the-slices) are built. A
 driver of PostgreSQL on these contracts is [part 13](postgres.md).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
@@ -335,7 +336,10 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 ## Transactions
 
 14. **A transaction cannot be left open.** *How it is begun and ended was decided when the part started ([choice
-    3864](../../decisions/2026-12-20.md#the-doors-of-a-database)).*
+    3864](../../decisions/2026-12-20.md#the-doors-of-a-database)), and the rest as it was built ([choices 3931 to
+    3937](../../decisions/2026-12-21.md#transactions-of-a-database)): savepoints are inner transactions, made by
+    `tx.begin()`, with no name the program writes (3932); the rollback owed is kept by `std`, not by a
+    `rollbackLater` of the driver (3933); deferrable waits for part 13 (3934). Built on 21 December 2026.*
 
     ```sg
     var tx = conn.begin(DbTransactionOptions { isolation = DbIsolation.Serializable })   // nothing sent yet
@@ -354,7 +358,10 @@ as Dapper reads them; and a command that cannot be written with a value inside i
     `rollbackToAsync`, `releaseAsync`, with bodies of standard SQL, proposal 1), the isolation levels of SQL, read
     only and deferrable where the database has them.
 
-15. **A transaction tried again when the database says it may work.** `db.transactionAsync(work, token)` takes a lent
+15. **A transaction tried again when the database says it may work.** *Decided and built on 21 December 2026
+    ([choice 3935](../../decisions/2026-12-21.md#transactions-of-a-database)): `transactionAsync<R, E>(options,
+    work, token)`, five tries at most, random pauses of up to 10 to 80 ms, when `work` gave an error after a
+    conflict.* `db.transactionAsync(work, token)` takes a lent
     async function that does the work in a transaction, and runs it again, a few times with a pause that grows,
     when the database refuses it for a conflict that a second try may not meet (a failure of serialization, a
     deadlock), as EF Core's strategy of execution does. Only the work of the function is run again, so what it does
@@ -444,6 +451,9 @@ as Dapper reads them; and a command that cannot be written with a value inside i
   `SqlText` written into another's `$"..."` joins it with its values, as a value of a template's own type joins any
   template. Its first slice is built ([choice 3392](../../decisions/2026-12-12.md#a-template-made-at-once)), and
   `SqlText` asks nothing more of it.
+- **A value ended in more than one way** ([choice 3931](../../decisions/2026-12-21.md#transactions-of-a-database)):
+  an `IClosable` struct with no `close` is closed by each of its methods that takes `this` and gives a `Result`,
+  so a transaction is closed by `commitAsync` and by `rollbackAsync`, as 3864 asked of it.
 - Nothing else: the contracts, the pool and the transactions are code of `std`; rows into structs are a format of
   `fields.md`; a transaction tried again takes a lent async function, which the language has.
 
@@ -477,7 +487,9 @@ the second and the third.*
    3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)), `Uuid` ([`uuid.md`](uuid.md)), a day
    without its time, and a time of day ([`date-and-time-of-day.md`](date-and-time-of-day.md)). *All four are
    built.*
-4. **Transactions:** isolation, read only, savepoints, the rollback later, and their retry.
+4. **Transactions:** isolation, read only, savepoints, the rollback later, and their retry. *Built on 21 December
+   2026 ([choices 3931 to 3937](../../decisions/2026-12-21.md#transactions-of-a-database)): the page
+   [Databases](../../../website/docs/library/sql.md#dbtransaction) shows it.*
 5. **The pool:** `DbSource`, a connection reset in a task of its own, the time of a command.
 6. **Prepared statements and batches,** with the driver of part 13, where they pay.
 

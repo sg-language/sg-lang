@@ -1,14 +1,15 @@
 ---
 title: Databases
-description: SqlText, DbConnection, DbReader, DbValue, DbOther, DbFailure, DbReadFailure and DbError, over the two contracts a driver writes, IDriver and IConnection; a command never holds a value in its text, rows are read as the types of the program, every call waits without holding a thread, and code written against them runs on every driver, chosen by an address.
+description: SqlText, DbConnection, DbReader, DbTransaction, DbValue, DbOther, DbFailure, DbReadFailure and DbError, over the two contracts a driver writes, IDriver and IConnection; a command never holds a value in its text, rows are read as the types of the program, a transaction cannot be left open, every call waits without holding a thread, and code written against them runs on every driver, chosen by an address.
 sidebar_position: 25
 ---
 
 # Databases
 
 `std.sql` holds what a program uses to reach a database, and what a driver writes, in two layers as Go's
-`database/sql` over its `driver`: a program runs a `SqlText` on a `DbConnection` and reads rows with a `DbReader`,
-and a driver writes `IDriver` and `IConnection`, which a program reaches only through them. It holds no driver.
+`database/sql` over its `driver`: a program runs a `SqlText` on a `DbConnection`, reads rows with a `DbReader` and
+groups commands in a `DbTransaction`, and a driver writes `IDriver` and `IConnection`, which a program reaches only
+through them. It holds no driver.
 Code written against it runs on SQLite, on a server, or on tables kept in memory by a test, and nothing in it
 changes. Every call that reaches the database is async and takes a token. The types are in `std.sql`, inside the
 module `std`, and a program names them with no `use` line.
@@ -128,9 +129,9 @@ select * from orders_2026
 
 ## `DbConnection`
 
-A connection to a database, opened by `Sql.openAsync`. It runs one command at a time: a reader lends it, so the
-compiler refuses a command run on it while a reader still reads. It may be given to another task, and it ends
-when its owner ends.
+A connection to a database, opened by `Sql.openAsync`. It runs one command at a time: a reader and a transaction
+lend it, so the compiler refuses a command run on it while one of them is still used. It may be given to another
+task, and it ends when its owner ends.
 
 | Signature | What it does |
 |---|---|
@@ -139,7 +140,9 @@ when its owner ends.
 | `async Result<T?, DbError> queryFirstAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable` | The first row read into a `T`, or `null` when the command gives none; the rows after it are left |
 | `async Result<T, DbError> queryValueAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable` | The first column of the first row read as a `T`, a `count(*)`; a command that gives no row is a `Read` error |
 | `DbReader reader(ref this, SqlText command)` | A reader of the rows of the command, made without waiting: its first `nextAsync` sends the command. It lends the connection until it is last used |
-| `async Result<void, DbError> closeAsync(this)` | Ends the connection, and says whether it ended cleanly |
+| `DbTransaction begin(ref this, DbTransactionOptions options = DbTransactionOptions {})` | A transaction ([below](#dbtransaction)), made without waiting: its `BEGIN` goes with its first command. It lends the connection until it is ended |
+| `async Result<R, E> transactionAsync<R, E>(ref this, DbTransactionOptions options, read Func<DbTransaction, async Result<R, E>> work, read CancellationToken token) where R : ISendable where E : ISendable` | Runs `work` in a transaction, and runs it again when the database ended it for a conflict ([below](#a-transaction-tried-again)) |
+| `async Result<void, DbError> closeAsync(this)` | Ends the connection, and says whether it ended cleanly; the database rolls back a transaction left open |
 
 What an async function gives back goes out of its task, so the `T` of the three is `ISendable` too, as every type
 is that holds no raw pointer.
@@ -201,6 +204,96 @@ async Result<void, DbError> history(ref DbConnection db, long customer, read Can
     return Ok()
 }
 ```
+
+## `DbTransaction`
+
+Commands that are kept together or not at all. `conn.begin(options)` makes one without waiting, and its `BEGIN`
+goes with its first command, as Npgsql sends it, so a transaction that runs no command sends nothing. It lends
+the connection until it is ended by `commitAsync` or `rollbackAsync`, and the compiler asks for one of them
+before it is left at a normal exit.
+
+| Signature | What it does |
+|---|---|
+| `async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token)` | Runs one command that gives no rows, as the connection does |
+| `async Result<List<T>, DbError> queryAsync<T>(...)`, `queryFirstAsync<T>(...)`, `queryValueAsync<T>(...)` | Read rows into the types of the program, as the connection's do |
+| `DbReader reader(ref this, SqlText command)` | A reader of the rows of the command, which lends the transaction until it is last used |
+| `DbTransaction begin(ref this)` | An inner transaction, a savepoint, made without waiting; it lends the transaction until it is ended |
+| `async Result<void, DbError> commitAsync(this, read CancellationToken token)` | Ends it and keeps what it did; an inner one lets its savepoint go |
+| `async Result<void, DbError> rollbackAsync(this, read CancellationToken token)` | Ends it and undoes what it did; an inner one goes back to its savepoint, and the transaction goes on |
+
+```sg nocheck
+async Result<void, DbError> order(ref DbConnection db, long item, long n, read CancellationToken token) {
+    var tx = db.begin(DbTransactionOptions { isolation = DbIsolation.Serializable })   // nothing sent yet
+    _ = try await tx.executeAsync($"update stock set count = count - {n} where item = {item}", token)
+    _ = try await tx.executeAsync($"insert into lines (item, n) values ({item}, {n})", token)
+    var note = tx.begin()                                                               // a savepoint
+    match await note.executeAsync($"insert into notes values ({item})", token) {
+        Ok(_) => try await note.commitAsync(token)
+        Error(_) => try await note.rollbackAsync(token)                                 // the order goes on
+    }
+    try await tx.commitAsync(token)
+    return Ok()
+}
+```
+
+A transaction that an error ends, a `try` or a `return Error(...)`, is rolled back before the next command of its
+connection, an inner one back to its savepoint, since `dispose` does not await; one that ends with its
+connection is rolled back by the database. So is one whose commit fails while the database still holds it open,
+as SQLite does when another connection reads the file. The compiler refuses a transaction left open, and a
+command run on its connection, or on a transaction an inner one lends, while it is used:
+
+```sg error
+async Result<void, DbError> pay(ref DbConnection db, long id, read CancellationToken token) {
+    var tx = db.begin()
+    _ = try await tx.executeAsync($"update orders set paid = true where id = {id}", token)
+    return Ok()
+}
+
+void main() {}
+```
+
+```text
+error: `tx` is not closed at this `return`, so the error its `commitAsync` or `rollbackAsync` gives would be lost
+```
+
+## `DbTransactionOptions` and `DbIsolation`
+
+| Field | Default | What it is |
+|---|---|---|
+| `DbIsolation? isolation` | `null` | The level of isolation, or `null` for the database's own. A database that has not the level gives a stronger one, as SQL lets it: every level of SQLite is `Serializable` |
+| `bool readOnly` | `false` | Whether the transaction only reads: the database refuses a command that writes |
+
+`DbIsolation` is an open enum of the levels of SQL, from the weakest: `ReadUncommitted`, `ReadCommitted`,
+`RepeatableRead` and `Serializable`. A later version may add one, so a `match` on it outside `std` ends with `_`.
+It is written as SQL writes it, `repeatable read`.
+
+## A transaction tried again
+
+A transaction the database ends for a conflict with another, a failure of serialization or a deadlock, may work
+when it is run again. `transactionAsync` runs `work` in a transaction begun with the options, and runs it again
+when a command of it, or its commit, met a `Conflict` and `work` gave an error: five tries at most, with a pause
+before each that grows from up to 10 ms to up to 80 ms, a random time so that two programs that met do not meet
+again. `work` ends the transaction itself, as the compiler asks, and what it gives is what `transactionAsync`
+gives: its value, or the error of the last try, which a cancelled token gives at once. A transaction that
+committed is not run again, whatever it met before; one that an error ended is rolled back before
+`transactionAsync` returns. Only what `work` does is run again, so what it does besides the database must bear
+it.
+
+```sg nocheck
+Order order = try await db.transactionAsync<Order, AppError>(DbTransactionOptions { isolation = DbIsolation.Serializable }, tx => {
+    long left = try await tx.queryValueAsync<long>($"select count from stock where item = {item}", token)
+    if left < n {
+        return Error(AppError.TooLow(left))
+    }
+    _ = try await tx.executeAsync($"update stock set count = count - {n} where item = {item}", token)
+    try await tx.commitAsync(token)
+    return Ok(Order { item = item, n = n })
+}, token)
+```
+
+The error of `work` is the program's own, `AppError` here, into which `try` turns a `DbError`; the conflict is
+seen by the connection, whatever error `work` turned it into. The types are written after the name of the call
+when the lambda begins with a `try`, which has to know them.
 
 ## Reading a value as a type
 
@@ -438,6 +531,9 @@ What a value of a row could not be read as. `print` writes the message.
 | `async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token)` | Goes to the next result of a query that gives several; `false` when there is none. It has a body that gives `false`, so a driver whose commands give one result does not write it |
 | `nint columns(read this)`, `read string name(read this, nint column)` | The columns of the query |
 | `read DbValue value(read this, nint column)` | A value of the row `nextAsync` stopped at, lent until the next call; a panic when there is no such row |
+| `async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token)` | Begins a transaction, a level of isolation the database has not given as a stronger one; `std` calls it with the first command of a transaction, never while one is open |
+| `async Result<void, DbError> commitAsync(ref this, read CancellationToken token)`, `rollbackAsync(...)` | End the transaction. Their bodies send `commit` and `rollback`; a rollback with no transaction open does nothing, so a driver whose database refuses it there writes its own |
+| `async Result<void, DbError> savepointAsync(ref this, read string name, read CancellationToken token)`, `rollbackToAsync(...)`, `releaseAsync(...)` | The savepoint of an inner transaction, named by `std`; their bodies send `savepoint`, `rollback to savepoint` and `release savepoint` |
 | `async Result<void, DbError> closeAsync(this)` | Ends the connection, and says whether it ended cleanly |
 
 A driver is two types, one for each interface. This one keeps a list of notes: `executeAsync` adds the values of
@@ -468,6 +564,11 @@ struct Notes : IConnection {
         }
         this.lines.add(command.values()[0].clone())
         return Ok(1)
+    }
+
+    // A list of notes has no transaction: each note is kept as it is added.
+    public async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token) {
+        return Ok()
     }
 
     public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
@@ -542,7 +643,12 @@ What a driver keeps to:
 - The rows of a query left unread are let go of before the next command, and `value` lends a value until the
   next `nextAsync`, so a driver keeps the values of the row it stands at.
 - A failure of the database is a `DbFailure` with its code, and `Conflict` with `transient` where a second try
-  may work.
+  may work: `transactionAsync` runs a transaction again on it.
+- A transaction is begun by `beginAsync` alone, with what its database writes for the options: the SQLite of
+  the example sends `begin deferred`, as SQLite begins one, and sets `query_only` until a transaction that only
+  reads ends. Its end and its savepoints are standard SQL, so a driver writes them only where its database
+  writes them otherwise. A begin that fails may have begun all the same, its answer cancelled or lost, so a
+  rollback goes before the next command: a rollback with no transaction open does nothing.
 - A value of a kind its database has and `DbValue` has not is `Other`, named as the database names the kind;
   one given in a command that its database has not is written as its text.
 - A database that keeps no `bool`, moment, day or time of day of its own has them read by the type a column was

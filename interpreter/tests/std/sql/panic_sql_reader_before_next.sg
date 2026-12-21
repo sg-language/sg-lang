@@ -9,6 +9,9 @@ struct Empty : IConnection {
     public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
         return Ok(false)
     }
+    public async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token) {
+        return Ok()
+    }
     public nint columns(read this) {
         return 0
     }
