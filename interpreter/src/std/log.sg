@@ -557,7 +557,7 @@ LogField logFieldAt(read LogBatch batch, nint at) from batch {
     if kind == 1 {
         return LogField { name = name, value = LogValue.Whole(first) }
     } else if kind == 2 {
-        return LogField { name = name, value = LogValue.Fraction(double.fromBits((ulong)first)) }
+        return LogField { name = name, value = LogValue.Fraction(double.fromBits(first.wrappingToUlong())) }
     } else if kind == 3 {
         return LogField { name = name, value = LogValue.Truth(first != 0) }
     }

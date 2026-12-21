@@ -271,6 +271,52 @@ fn an_output_that_cannot_be_written() {
     }
 }
 
+/// An output that cannot be written, a file at the limit of its size, ends a program that logs too:
+/// the line of the log is written, then the error, and the program ends with 1 (1547). A thread of
+/// the runtime writes the log, which gives the output on first; or `print` meets the error on a
+/// thread while others log. Neither waits for the other: a program still there after 20 seconds
+/// hangs.
+#[cfg(unix)]
+#[test]
+fn a_program_that_logs_ends_when_its_output_cannot_be_written() {
+    let dir = work("a_program_that_logs_ends_when_its_output_cannot_be_written");
+    let programs = [
+        ("kept", "void main() {\n    for _ in 0..100 {\n        print(\"what the block of the output keeps, past the limit in all\")\n    }\n    Log.info($\"a line\")\n    print(\"end\")\n}\n"),
+        ("threads", "void lines() {\n    for i in 0..200000 {\n        Log.info($\"line {i}\")\n    }\n}\n\nasync void main() {\n    var logs = Task.run(lines)\n    for i in 0..200000 {\n        print($\"what is printed, {i}\")\n    }\n    await logs\n}\n"),
+    ];
+    for (command, way) in both_ways(&dir, &programs) {
+        let program = std::iter::once(command.get_program()).chain(command.get_args()).map(|word| format!("'{}'", word.to_string_lossy())).collect::<Vec<_>>().join(" ");
+        let line = format!("trap '' XFSZ; ulimit -f 1; exec {program} > out.txt");
+        for _ in 0..5 {
+            // The standard error is a pipe: the limit is on files.
+            let mut child = Command::new("sh").args(["-c", &line]).current_dir(&dir).stderr(Stdio::piped()).spawn().unwrap();
+            let mut pipe = child.stderr.take().unwrap();
+            let reader = std::thread::spawn(move || {
+                let mut told = Vec::new();
+                std::io::Read::read_to_end(&mut pipe, &mut told).unwrap();
+                String::from_utf8_lossy(&told).into_owned()
+            });
+            let start = std::time::Instant::now();
+            let status = loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    break status;
+                }
+                if start.elapsed().as_secs() >= 20 {
+                    child.kill().unwrap();
+                    child.wait().unwrap();
+                    panic!("{way}: hangs");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            };
+            let told = reader.join().unwrap();
+            let last: Vec<&str> = told.lines().rev().take(2).collect();
+            assert_eq!(status.code(), Some(1), "{way}: {last:?}");
+            assert!(told.contains("error: cannot write output: File too large"), "{way}: {last:?}");
+            assert!(way.starts_with("threads") || last.iter().any(|line| line.ends_with(" INFO  a line")), "{way}: {last:?}");
+        }
+    }
+}
+
 /// `isTerminal()` on a real terminal (choice 1901), interpreted and compiled: `script` runs the
 /// program on a terminal of its own (a pty), where the input, the output, the standard error and
 /// `/dev/tty` opened as a file are terminals; sent into files they are not, `/dev/tty` still is.

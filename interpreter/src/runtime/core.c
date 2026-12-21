@@ -66,8 +66,10 @@ static void sg_log_panic_ends(void);
 static void sg_log_thread_end(void);
 static void sg_log_wait_out(void);
 #define SG_LOG_BEFORE() sg_log_before()
+#define SG_LOG_ENDS() sg_log_panic_ends()
 #else
 #define SG_LOG_BEFORE() ((void)0)
+#define SG_LOG_ENDS() ((void)0)
 #endif
 
 #if !SG_FREESTANDING
@@ -654,6 +656,9 @@ static int sg_out_write(const void* bytes, int64_t n) {
    with its message and 1. At the end of the program (`at_exit`) C's `exit` is not called again. */
 __attribute__((cold, noinline)) static _Noreturn void sg_out_failed(int code, bool at_exit) {
     __atomic_store_n(&sg_out_ended, true, __ATOMIC_RELEASE);
+    /* The end of the program writes no line of the log: the writer may hold the log's lock and wait
+       for the output's, which this thread keeps. */
+    SG_LOG_ENDS();
     int status = 0;
     if (code == EPIPE) {
 #if !defined(_WIN32)
@@ -801,17 +806,23 @@ static int sg_out_flushed(void) {
     sg_out_unlock();
     return code ? code : pushed;
 }
-static void sg_out_flush(void) {
-    SG_LOG_BEFORE();
+/* What the block holds given on: 0, or the error, with the lock kept for `sg_out_failed`. */
+static int sg_out_try_flush(void) {
     if (__atomic_load_n(&sg_out_ended, __ATOMIC_ACQUIRE)) {
         (void)fflush(stdout);
-        return;
+        return 0;
     }
     sg_out_lock();
     int code = sg_out_drain();
     if (!code) code = sg_out_push();
-    if (__builtin_expect(code != 0, 0)) sg_out_failed(code, false);
+    if (__builtin_expect(code != 0, 0)) return code;
     sg_out_unlock();
+    return 0;
+}
+static void sg_out_flush(void) {
+    SG_LOG_BEFORE();
+    int code = sg_out_try_flush();
+    if (__builtin_expect(code != 0, 0)) sg_out_failed(code, false);
 }
 /* `main` ended with an error (choice 1603). What was printed goes out first, with `SIGPIPE` left
    out, so that the error is told whatever became of the output (`sg_main_failing`); an error of

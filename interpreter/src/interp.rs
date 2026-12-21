@@ -11372,18 +11372,19 @@ impl<'a, 'e> Interp<'a, 'e> {
         })
     }
 
-    /// A line of the log to the standard error, after what was printed; a standard error whose
-    /// reader is gone ends the program, as with `printError`.
+    /// A line of the log to the standard error, after what was printed. An output that takes nothing
+    /// ends the program once the line is written; a standard error whose reader is gone ends it, as
+    /// with `printError`.
     fn log_to_error(&mut self, line: &str) -> Res<()> {
         if self.in_test {
             self.io.test_err.borrow_mut().push_str(line);
             return Ok(());
         }
-        self.flush_out()?;
+        let flushed = self.flush_out();
         let written = self.io.world.borrow_mut().err.write_all(line.as_bytes());
         match written {
             Err(error) if cfg!(unix) && error.kind() == std::io::ErrorKind::BrokenPipe => Err(output_failed(error)),
-            _ => Ok(()),
+            _ => flushed,
         }
     }
 

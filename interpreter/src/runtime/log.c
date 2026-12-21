@@ -1056,11 +1056,14 @@ static void sg_log_left_out(sg_string* out, int64_t count, bool colour) {
     }
 }
 
-/* Writing a batch. Where it goes to the standard error, what was printed goes out first; a pipe
+/* Writing a batch. Where it goes to the standard error, what was printed goes out first, and an
+   output that takes nothing ends the program once the batch is written (choice 1547); a pipe
    whose reader is gone ends the program, as with `printError`. A batch the file does not take goes
    to the standard error, the first of a run after a line that tells why (choice 3010). */
+/* The program is ending: its `atexit` functions run. */
+static bool sg_log_exiting = false;
 static void sg_log_to_standard_error(const uint8_t* bytes, int64_t len) {
-    sg_out_flush();
+    int code = sg_out_try_flush();
     sg_err_hold(stderr);
 #if !defined(_WIN32)
     int kept = errno;
@@ -1075,6 +1078,7 @@ static void sg_log_to_standard_error(const uint8_t* bytes, int64_t len) {
     (void)fwrite(bytes, 1, (size_t)len, stderr);
 #endif
     sg_err_let_go(stderr);
+    if (__builtin_expect(code != 0, 0)) sg_out_failed(code, __atomic_load_n(&sg_log_exiting, __ATOMIC_ACQUIRE));
 }
 static void sg_log_write_batch(void) {
     if (sg_log_batch.len == 0) return;
@@ -1223,8 +1227,8 @@ static void sg_log_panic(void) {
     sg_log_dropped_made();
     if (!sg_log_inside && __atomic_load_n(&sg_log_rings, __ATOMIC_ACQUIRE)) sg_log_flush();
 }
-/* A panic that ends the program: nothing more is written, and its end does not wait for the
-   writer, which may wait for the streams the panic holds. */
+/* A panic that ends the program, or an output that takes nothing: nothing more is written, and the
+   end of the program does not wait for the writer, which may wait for the streams this thread holds. */
 static void sg_log_panic_ends(void) {
     __atomic_store_n(&sg_log_ended, true, __ATOMIC_RELEASE);
 }
@@ -1254,6 +1258,7 @@ static SG_THREAD_MAIN(sg_log_main, arg) {
 /* The end of the program: the lines are written out, and the block the thread that ends it made
    its lines in is let go, as the block of a thread the runtime started is at its end. */
 static void sg_log_at_exit(void) {
+    __atomic_store_n(&sg_log_exiting, true, __ATOMIC_RELEASE);
     sg_log_flush();
     sg_log_block* b = &sg_log_made;
     if (b->bytes && b->depth == 0) {
