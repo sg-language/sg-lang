@@ -1438,7 +1438,8 @@ static _Thread_local sg_task* sg_task_now = NULL;
    are unwound, each dropping what it holds (the C compiler's `cleanup`, with `-fexceptions`),
    and the task ends as panicked; whoever waits for it panics in turn where it waits, without a
    second message, and a group goes on. A panic that is not under a group, one in a `lock` block,
-   while a static is found or while the runtime holds a lock of its own (`sg_hold_now`, `SG_HELD`),
+   while a static is found, one in an `export` function that C called or while the runtime holds a
+   lock of its own (`sg_hold_now`, `SG_HELD`),
    one when every task waits, and one while a panic unwinds end the process as before. The program ends with 1 when a task of a group panicked (`sg_some_panicked`). */
 #if defined(_WIN32)
 /* The exception of a panic: a code of an application's own (bit 29), not one to go on after. */

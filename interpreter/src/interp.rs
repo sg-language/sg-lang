@@ -1760,6 +1760,18 @@ fn bounded_now() -> bool {
     FIBER_TASK.with(|task| task.borrow().as_ref().and_then(|(task, _, _)| task.upgrade()).is_some_and(|task| task.try_borrow().is_ok_and(|task| task.bounded)))
 }
 
+/// A panic of this fiber with the place its task was started, unless it shows a second place already:
+/// the line of a task started inside this one, or the borrow it met.
+fn in_its_task(diag: Diag) -> Diag {
+    if diag.related.is_some() {
+        return diag;
+    }
+    match FIBER_TASK.with(|task| task.borrow().as_ref().map(|(_, started, name)| (*started, name.clone()))) {
+        Some((started, name)) => diag.related(started, format!("in the task `{}` started here", short_name(&name))),
+        None => diag,
+    }
+}
+
 /// Whether this fiber unwinds a panic that ends its task alone, with no other stop of the run.
 fn unwinding_alone() -> bool {
     UNWINDING.with(Flag::get) && !ENDING.with(Flag::get)
@@ -5140,6 +5152,10 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// Ends the process from inside a function C called, where nothing can be unwound: what
     /// was printed goes out, then the panic or the error, shown as at the end of a run.
     fn die(&self, stop: Stop) -> ! {
+        let stop = match stop {
+            Stop::Diag(diag) if diag.kind == crate::diag::Kind::Panic => Stop::Diag(in_its_task(diag)),
+            other => other,
+        };
         ending();
         crate::sys::terminal_back();
         if let Ok(mut out) = self.io.out.try_borrow_mut() {
@@ -5173,12 +5189,8 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// as it unwinds, as compiled code tells it where it panics. A panic tells which task, as one
     /// that ends the run does (see `start_fiber`).
     fn tell_untold(&mut self) {
-        let Some(mut diag) = UNTOLD.with(|untold| untold.borrow_mut().take()) else { return };
-        if diag.related.is_none() {
-            if let Some((started, name)) = FIBER_TASK.with(|task| task.borrow().as_ref().map(|(_, started, name)| (*started, name.clone()))) {
-                diag = diag.related(started, format!("in the task `{}` started here", short_name(&name)));
-            }
-        }
+        let Some(diag) = UNTOLD.with(|untold| untold.borrow_mut().take()) else { return };
+        let diag = in_its_task(diag);
         let text = diag.render_in(self.io.sources);
         if self.in_test {
             self.io.test_err.borrow_mut().push_str(&text);

@@ -1,0 +1,9 @@
+before
+panic: compared
+  --> panic_task_group_callback.sg:9:5
+ 9 |     panic("compared")
+   |     ^^^^^^^^^^^^^^^^^
+  in the task `sorts` started here:
+  --> panic_task_group_callback.sg:20:15
+ 20 |     group.add(sorts())
+    |               ^^^^^^^

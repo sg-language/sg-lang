@@ -3840,8 +3840,11 @@ impl<'a> Emitter<'a> {
         };
         let head = format!("{gives} {c_name}({list})");
         let call = format!("f_{}({})", cname(&func.name), passed.join(", "));
-        // What SG printed comes before what C writes after the call (`sg_out_give`).
-        let body = if *ret == Ty::Void { format!("{checks}{call}; sg_out_give();") } else { format!("{checks}{gives} sg_r = {call}; sg_out_give(); return sg_r;") };
+        // What SG printed comes before what C writes after the call (`sg_out_give`). A panic here
+        // ends the process under a `TaskGroup` too: nothing unwinds through the frames of C, which
+        // hold what C took.
+        let (held, let_go) = ("SG_HELD(1); ", "SG_HELD(-1); ");
+        let body = if *ret == Ty::Void { format!("{held}{checks}{call}; {let_go}sg_out_give();") } else { format!("{held}{checks}{gives} sg_r = {call}; {let_go}sg_out_give(); return sg_r;") };
         let _ = writeln!(protos, "SG_EXPORT {head};");
         let _ = writeln!(bodies, "{head} {{ {body} }}\n");
         Ok(())
