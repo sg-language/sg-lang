@@ -1,0 +1,58 @@
+// A program on a server of PostgreSQL, through the driver of the example over libpq (choices 3938 to
+// 3946): `sg examples/postgres postgres:///shop`, the address libpq's own. libpq is linked as SQLite
+// is, by `-L` and the folder of `libpq` where it is not where the C compiler looks:
+// `sg -L /opt/homebrew/opt/libpq/lib examples/postgres postgres:///shop`. Its tests, which ask for a
+// server too, are run with the address in `SG_TEST_POSTGRES`:
+// `SG_TEST_POSTGRES=postgres:///shop sg test examples/postgres`.
+use postgres
+
+struct Job : IDecodable {
+    string title
+    decimal salary
+    DateTime posted
+}
+
+async Result<void, DbError> main(List<string> args) {
+    if args.length() == 0 {
+        print("the address of a server of PostgreSQL, as libpq reads it: postgres:///shop")
+        return Ok()
+    }
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    var token = CancellationToken.None
+    var db = try await Sql.openAsync(drivers, args[0], token)
+
+    // A table of this connection alone, gone when it closes.
+    _ = try await db.executeAsync($"create temporary table jobs (title text primary key, salary numeric(10, 2) not null, posted timestamptz not null)", token)
+    var titles = List<string> { "backend", "frontend", "intern" }
+    var salaries = List<decimal> { 90000.00, 85000.50, 1200 }
+    var posted = DateTime.fromUnixSeconds(1797845400)
+    for i in 0..titles.length() {
+        _ = try await db.executeAsync($"insert into jobs values ({titles[i]}, {salaries[i]}, {posted.plus(Duration.fromSeconds(i * 3600))})", token)
+    }
+    for job in try await db.queryAsync<Job>($"select title, salary, posted from jobs order by salary desc", token) {
+        print($"{job.title}: {job.salary}, posted {job.posted}")
+    }
+
+    match await db.executeAsync($"insert into jobs values ({"intern"}, {1}, now())", token) {
+        Ok(_) => print("two interns")
+        Error(Constraint(failure)) => print($"refused ({failure.code}, {failure.rule ?? "no rule"}): {failure.message}")
+        Error(e) => return Error(e)
+    }
+
+    // A raise for each, all or none.
+    var raise = db.begin(DbTransactionOptions { isolation = DbIsolation.Serializable })
+    var changed = try await raise.executeAsync($"update jobs set salary = salary * {1.05}", token)
+    try await raise.commitAsync(token)
+    print($"{changed} salaries raised: {try await db.queryValueAsync<decimal>($"select sum(salary) from jobs", token)}")
+
+    // A kind of PostgreSQL's own, which no variant of `DbValue` is: its name and its text.
+    var rows = db.reader($"select '10.0.0.0/24'::cidr")
+    while try await rows.nextAsync(token) {
+        match rows.value(0) {
+            Other(network) => print($"{network.type}: {network.text}")
+            _ => print("a kind with a variant of its own")
+        }
+    }
+    try await db.closeAsync()
+    return Ok()
+}

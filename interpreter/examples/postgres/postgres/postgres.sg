@@ -1,0 +1,1129 @@
+// PostgreSQL as a driver of `sql`, over libpq, PostgreSQL's own library (choices 3938 and 3940): a
+// driver of the example, as SQLite's is, there to run the contracts of `sql` against a server. It asks
+// for libpq 17 or later. Its address is libpq's own, read by libpq: `postgres://ada@db:5432/shop`, or
+// `postgres:///shop` for the server of this machine. libpq keeps its socket and says which way it
+// waits, and the driver waits on it with `SystemSocket.waitAsync` (choice 3939), so no call holds a
+// thread while the server works; libpq looks up the name of the host as it connects, which holds it.
+//
+// A command with values goes as one statement and its values apart, each with the kind of its
+// `DbValue`; one without values may hold several, a result each. The rows come in parts of
+// `ChunkRows`. The server runs a command before it says whether it gives rows: one run with
+// `executeAsync` that gives them has them let go of, and a reader of one that gives none has no rows
+// (choice 3945). A column is read by its kind; a kind no variant of `DbValue` is, `inet`, `jsonb`,
+// `integer[]` or an enum of the program, is `DbValue.Other` with the name the server gives it, asked
+// the first time a connection meets it, the rows of that command read to their end first (choice
+// 3946). The zone of a connection is UTC, in which a `timestamp` is read (choice 3944). A wait a token
+// cancels asks the server to stop the command, and its answer, which comes all the same, is read
+// before the next command.
+
+extern "pq" {
+    struct PGconn
+    struct PGresult
+    struct PGcancelConn
+    int PQlibVersion()
+    raw PGconn PQconnectStart(read CString conninfo)
+    int PQconnectPoll(raw PGconn conn)
+    int PQstatus(raw PGconn conn)
+    int PQsocket(raw PGconn conn)
+    int PQsetnonblocking(raw PGconn conn, int arg)
+    CFunc<raw void, raw byte, void> PQsetNoticeProcessor(raw PGconn conn, CFunc<raw void, raw byte, void> processor, raw void data)
+    raw byte PQerrorMessage(raw PGconn conn)
+    raw byte PQparameterStatus(raw PGconn conn, read CString name)
+    void PQfinish(raw PGconn conn)
+    int PQsendQuery(raw PGconn conn, read CString command)
+    int PQsendQueryParams(raw PGconn conn, read CString command, int count, raw uint kinds, raw raw byte values, raw int lengths, raw int formats, int resultFormat)
+    int PQsetChunkedRowsMode(raw PGconn conn, int rows)
+    int PQflush(raw PGconn conn)
+    int PQconsumeInput(raw PGconn conn)
+    int PQisBusy(raw PGconn conn)
+    raw PGresult PQgetResult(raw PGconn conn)
+    int PQresultStatus(raw PGresult result)
+    int PQntuples(raw PGresult result)
+    int PQnfields(raw PGresult result)
+    raw byte PQfname(raw PGresult result, int column)
+    uint PQftype(raw PGresult result, int column)
+    raw byte PQgetvalue(raw PGresult result, int row, int column)
+    int PQgetlength(raw PGresult result, int row, int column)
+    int PQgetisnull(raw PGresult result, int row, int column)
+    raw byte PQcmdStatus(raw PGresult result)
+    raw byte PQcmdTuples(raw PGresult result)
+    raw byte PQresultErrorField(raw PGresult result, int field)
+    raw byte PQresultErrorMessage(raw PGresult result)
+    void PQclear(raw PGresult result)
+    int PQputCopyEnd(raw PGconn conn, read CString error)
+    int PQgetCopyData(raw PGconn conn, ref raw byte buffer, int waiting)
+    void PQfreemem(raw void memory)
+    raw PGcancelConn PQcancelCreate(raw PGconn conn)
+    int PQcancelStart(raw PGcancelConn cancel)
+    int PQcancelPoll(raw PGcancelConn cancel)
+    int PQcancelSocket(raw PGcancelConn cancel)
+    void PQcancelFinish(raw PGcancelConn cancel)
+}
+
+// What libpq says of a connection, and of a step of one: `ConnStatusType` and
+// `PostgresPollingStatusType`.
+const int ConnectionBad = 1
+const int PollingFailed = 0
+const int PollingReading = 1
+const int PollingWriting = 2
+const int PollingOk = 3
+
+// What a result is: libpq's `ExecStatusType`.
+const int EmptyQuery = 0
+const int CommandOk = 1
+const int TuplesOk = 2
+const int CopyOut = 3
+const int CopyIn = 4
+const int FatalError = 7
+const int TuplesChunk = 12
+
+// The fields of an error, by the letters of PostgreSQL's protocol: its SQLSTATE, its words, and the
+// rule, the table and the column it names.
+const int FieldCode = 67
+const int FieldMessage = 77
+const int FieldRule = 110
+const int FieldTable = 116
+const int FieldColumn = 99
+
+// The kinds the driver reads as a variant of `DbValue`, by the numbers the server gives them, which
+// are those of every version.
+const uint BoolKind = 16
+const uint BytesKind = 17
+const uint CharKind = 18
+const uint NameKind = 19
+const uint Int8Kind = 20
+const uint Int2Kind = 21
+const uint Int4Kind = 23
+const uint TextKind = 25
+const uint Float4Kind = 700
+const uint Float8Kind = 701
+const uint BpcharKind = 1042
+const uint VarcharKind = 1043
+const uint DateKind = 1082
+const uint TimeKind = 1083
+const uint TimestampKind = 1114
+const uint TimestamptzKind = 1184
+const uint NumericKind = 1700
+const uint UuidKind = 2950
+
+// How many rows a part of the rows of a command holds.
+const int ChunkRows = 1000
+
+// How long a request to stop a command may take to reach the server, in milliseconds, before it is
+// given up and the command runs to its end.
+const int CancelWait = 5000
+
+public struct PostgresDriver : IDriver {
+    public PostgresDriver create() {
+        return PostgresDriver {}
+    }
+
+    public read string scheme(read this) {
+        return "postgres"
+    }
+
+    public async Result<IConnection*, DbError> openAsync(read this, read string address, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        int version = unsafe PQlibVersion()
+        if version < 170000 {
+            return Error(cannotConnect($"libpq {version / 10000}.{version % 10000}, where this driver asks for 17 or later".toString()))
+        }
+        var info = CString.from(address) ?? return Error(cannotConnect("a zero byte inside the address"))
+        var connection = new PostgresConnection {
+            conn = unsafe PQconnectStart(info), owed = false, part = null, at = 0, ended = true, ahead = List<raw PGresult>(),
+            names = List<string>(), kinds = List<uint>(), row = List<DbValue>(), live = false,
+            named = HashMap<uint, string>(), numbered = HashMap<string, uint>()
+        }
+        try await connection.connectAsync(token)
+        return Ok(connection)
+    }
+}
+
+DbError cannotConnect(read string message) {
+    return DbError.CannotConnect(DbFailure { message = message.clone() })
+}
+
+// A statement that cannot run, said by the driver and not by the server.
+DbError refused(read string message) {
+    return DbError.Statement(DbFailure { message = message.clone() })
+}
+
+// The text of C at `p`, or an empty one for none.
+string textAt(raw byte p) {
+    if p == null {
+        return ""
+    }
+    var text = unsafe string.fromCString(p) ?? "a text that is not UTF-8"
+    return text.clone()
+}
+
+// What libpq said last of a connection, without the end of its line.
+string lastText(raw PGconn conn) {
+    var text = textAt(unsafe PQerrorMessage(conn))
+    return text.trimEnd().clone()
+}
+
+// What the server said its parameter `name` is: `TimeZone`, `DateStyle`.
+string parameter(raw PGconn conn, read string name) {
+    var asked = CString.from(name) ?? return ""
+    return textAt(unsafe PQparameterStatus(conn, asked))
+}
+
+// A notice of the server, `NOTICE: table "t" does not exist, skipping`, which libpq would write to
+// the error output of the program.
+export void postgresNotice(raw void data, raw byte message) {}
+
+// Waits until a socket of libpq is ready the way libpq asks.
+async Result<SocketReady, DbError> waitOn(int socket, SocketReady wanted, read CancellationToken token) {
+    if socket < 0 {
+        return Error(DbError.Lost(DbFailure { message = "libpq has no socket open" }))
+    }
+    match await SystemSocket.waitAsync((long)socket, wanted, token) {
+        Ok(ready) => return Ok(ready)
+        Error(Cancelled(_)) => return Error(DbError.Cancelled)
+        Error(e) => return Error(DbError.Io(e))
+    }
+}
+
+// What a result says went wrong: the error of the server, its SQLSTATE the code, or a refusal of the
+// driver.
+DbError failureOf(raw PGconn conn, raw PGresult result) {
+    var status = unsafe PQresultStatus(result)
+    if status == EmptyQuery {
+        return refused("no statement in the text")
+    }
+    if status == CopyIn || status == CopyOut {
+        return refused("a COPY with the program, which this driver does not do")
+    }
+    var message = errorField(result, FieldMessage) ?? textAt(unsafe PQresultErrorMessage(result))
+    var failure = DbFailure { message = message.trimEnd().clone(), code = errorField(result, FieldCode) ?? "" }
+    failure.rule = errorField(result, FieldRule)
+    failure.table = errorField(result, FieldTable)
+    failure.column = errorField(result, FieldColumn)
+    var code = failure.code.clone()
+    if status != FatalError || unsafe PQstatus(conn) == ConnectionBad || code.startsWith("08") && code != "08P01" || code.startsWith("57P0") {
+        return DbError.Lost(failure)
+    }
+    if code.startsWith("23") {
+        return DbError.Constraint(failure)
+    }
+    // A failure of serialization and a deadlock, which a second try may not meet.
+    if code == "40001" || code == "40P01" {
+        failure.transient = true
+        return DbError.Conflict(failure)
+    }
+    return DbError.Statement(failure)
+}
+
+string? errorField(raw PGresult result, int field) {
+    var p = unsafe PQresultErrorField(result, field)
+    if p == null {
+        return null
+    }
+    return textAt(p)
+}
+
+// The text the server is given for a command of these pieces: the pieces, with `$1`, `$2` between
+// them for its values.
+string textOf(read List<string> pieces) {
+    if pieces.length() == 1 {
+        return pieces[0].clone()
+    }
+    var text = string.withCapacity(pieces[0].length() + 16 * pieces.length())
+    for at in 0..pieces.length() {
+        if at > 0 {
+            text.write('$')
+            text.write($"{at}")
+        }
+        text.write(pieces[at])
+    }
+    return text
+}
+
+// How many rows a result says its statement changed: those of `INSERT 0 2`, and of `SELECT 3`.
+long changedBy(raw PGresult result) {
+    var text = textAt(unsafe PQcmdTuples(result))
+    return long.parse(text) ?? 0
+}
+
+// Whether the driver reads values of `kind` as a variant of their own.
+bool mapped(uint kind) {
+    return kind == BoolKind || kind == BytesKind || kind == CharKind || kind == NameKind || kind == Int8Kind || kind == Int2Kind ||
+        kind == Int4Kind || kind == TextKind || kind == Float4Kind || kind == Float8Kind || kind == BpcharKind || kind == VarcharKind ||
+        kind == DateKind || kind == TimeKind || kind == TimestampKind || kind == TimestamptzKind || kind == NumericKind || kind == UuidKind
+}
+
+// The values of a command as libpq takes them: the kind of each, its bytes, how many, and whether they
+// are its text or its bytes, in memory of C's that lives until the command has gone to libpq, which
+// copies them.
+struct Params : IDisposable {
+    nint count
+    raw uint kinds
+    raw raw byte values
+    raw int lengths
+    raw int formats
+    List<raw byte> copies
+
+    // A text goes as itself, the server reading it as its kind does: an `Integer` as `int8`, a
+    // `Decimal` as `numeric`, a moment in RFC 3339 as `timestamptz`, a `Uuid`, a day and a time of
+    // day as their own kinds, a `bool` as `t` or `f`. A `Real` goes as the 8 bytes of a `float8`, an
+    // infinity and a NaN as themselves, and bytes as themselves; a null with no kind, the server
+    // choosing it, and a `DbValue.Other` with the kind its name is, found before. A text cannot
+    // hold a zero byte in PostgreSQL.
+    Result<Params, DbError> of(read List<DbValue> given, read HashMap<string, uint> numbered) {
+        nint count = given.length()
+        var params = Params {
+            count = count, kinds = Memory.allocate<uint>(count), values = Memory.allocate<raw byte>(count),
+            lengths = Memory.allocate<int>(count), formats = Memory.allocate<int>(count), copies = List<raw byte>()
+        }
+        for at in 0..count {
+            match given[at] {
+                Null => params.put(at, 0, null, 0, 0)
+                Integer(number) => params.text(at, Int8Kind, $"{number}".toString())
+                Real(number) => {
+                    var bits = number.toBits()
+                    var bytes = List<byte>()
+                    for shift in 0..8 {
+                        bytes.add((byte)((bits >> (56 - 8 * shift)) & 0xFF))
+                    }
+                    params.bytes(at, Float8Kind, bytes)
+                }
+                Decimal(number) => params.text(at, NumericKind, $"{number}".toString())
+                Uuid(id) => params.text(at, UuidKind, $"{id}".toString())
+                Date(day) => params.text(at, DateKind, $"{day}".toString())
+                TimeOfDay(time) => params.text(at, TimeKind, $"{time}".toString())
+                Text(text) => {
+                    if text.asBytes().indexOf(0) is not null {
+                        return Error(refused("a zero byte inside a text, which PostgreSQL does not hold"))
+                    }
+                    params.text(at, TextKind, text)
+                }
+                Bytes(data) => params.bytes(at, BytesKind, data)
+                Bool(yes) => params.text(at, BoolKind, yes ? "t" : "f")
+                Time(moment) => params.text(at, TimestamptzKind, $"{moment}".toString())
+                Other(other) => params.text(at, numbered.get(other.type) ?? 0, other.text)
+                _ => return Error(refused("a kind of value this driver does not know"))
+            }
+        }
+        return Ok(params)
+    }
+
+    void text(ref this, nint at, uint kind, read string text) {
+        this.copied(at, kind, text.asBytes(), 0)
+    }
+
+    void bytes(ref this, nint at, uint kind, read byte[] data) {
+        this.copied(at, kind, data, 1)
+    }
+
+    // A copy of `data` with a zero after it, which libpq reads a text up to.
+    void copied(ref this, nint at, uint kind, read byte[] data, int format) {
+        nint count = data.length()
+        var copy = Memory.allocate<byte>(count + 1)
+        var room = unsafe Memory.viewRef(copy, count + 1)
+        room[..count].copyFrom(data)
+        room[count] = 0
+        this.copies.add(copy)
+        this.put(at, kind, copy, (int)count, format)
+    }
+
+    void put(ref this, nint at, uint kind, raw byte value, int length, int format) {
+        var kinds = unsafe Memory.viewRef(this.kinds, this.count)
+        kinds[at] = kind
+        var values = unsafe Memory.viewRef(this.values, this.count)
+        values[at] = value
+        var lengths = unsafe Memory.viewRef(this.lengths, this.count)
+        lengths[at] = length
+        var formats = unsafe Memory.viewRef(this.formats, this.count)
+        formats[at] = format
+    }
+
+    void dispose(ref this) {
+        for copy in read this.copies {
+            unsafe Memory.free(copy)
+        }
+        unsafe Memory.free(this.kinds)
+        unsafe Memory.free(this.values)
+        unsafe Memory.free(this.lengths)
+        unsafe Memory.free(this.formats)
+    }
+}
+
+// A result of libpq, as an async call gives it: the result is the caller's, to let go of.
+struct Received : unsafe ISendable {
+    raw PGresult result
+}
+
+// What the results of a command said, each of its statements counted: how many rows they changed,
+// and whether a `COMMIT` was answered with `ROLLBACK`.
+struct Finished {
+    long changed
+    bool rolledBack
+}
+
+// A connection of libpq. One task uses it at a time, and it may go to another: libpq lets a
+// connection be used from any thread, one at a time.
+struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
+    raw PGconn conn
+    // A command was sent whose results libpq has not all given: the next command reads them first.
+    bool owed
+    // The part of the rows of the result read now, the row of it `nextAsync` reads next, and whether
+    // the rows of the result have ended.
+    raw PGresult part
+    nint at
+    bool ended
+    // The results of the command read before the program asks for them, while the names of its kinds
+    // were asked.
+    List<raw PGresult> ahead
+    // The names and the kinds of the columns of the result read now, and a value for each, those of
+    // the row `nextAsync` stopped at while `live` is true. A text is written over the text of the
+    // row before it.
+    List<string> names
+    List<uint> kinds
+    List<DbValue> row
+    bool live
+    // The names of kinds the server gave, by their numbers, and the numbers of kinds a value of the
+    // program named.
+    HashMap<uint, string> named
+    HashMap<string, uint> numbered
+
+    // Connects as libpq says, step by step, and makes the session one the driver reads (choice
+    // 3944): its text UTF-8, its moments written in ISO, its zone UTC.
+    async Result<void, DbError> connectAsync(ref this, read CancellationToken token) {
+        if this.conn == null {
+            return Error(cannotConnect("libpq could not make a connection"))
+        }
+        if unsafe PQstatus(this.conn) == ConnectionBad {
+            return Error(cannotConnect(lastText(this.conn)))
+        }
+        // The first step waits to write, as the connection to the server begins.
+        var state = PollingWriting
+        while state == PollingReading || state == PollingWriting {
+            var way = state == PollingReading ? SocketReady.Read : SocketReady.Write
+            match await waitOn(unsafe PQsocket(this.conn), way, token) {
+                Ok(_) => {}
+                Error(Cancelled) => return Error(DbError.Cancelled)
+                Error(e) => return Error(cannotConnect($"{e}".toString()))
+            }
+            state = unsafe PQconnectPoll(this.conn)
+        }
+        if state != PollingOk {
+            return Error(cannotConnect(lastText(this.conn)))
+        }
+        _ = unsafe PQsetnonblocking(this.conn, 1)
+        _ = unsafe PQsetNoticeProcessor(this.conn, postgresNotice, null)
+        var setting = string.withCapacity(96)
+        if parameter(this.conn, "client_encoding") != "UTF8" {
+            setting.write("set client_encoding to 'UTF8'; ")
+        }
+        if !parameter(this.conn, "DateStyle").startsWith("ISO") {
+            setting.write("set datestyle to 'ISO'; ")
+        }
+        var zone = parameter(this.conn, "TimeZone")
+        if zone != "UTC" && zone != "Etc/UTC" {
+            setting.write("set time zone 'UTC'")
+        }
+        if setting.length() > 0 {
+            match await this.askAsync(setting, List<DbValue>(), token) {
+                Ok(_) => {}
+                Error(Cancelled) => return Error(DbError.Cancelled)
+                Error(e) => return Error(cannotConnect($"{e}".toString()))
+            }
+        }
+        return Ok()
+    }
+
+    public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
+        try await this.sendAsync(command, token)
+        var finished = try await this.finishAsync(token)
+        return Ok(finished.changed)
+    }
+
+    // Sends the command and reads its first result: the names of its columns, or its error.
+    public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
+        try await this.sendAsync(command, token)
+        var first = (try await this.receiveAsync(token)).result
+        if first == null {
+            return Ok()
+        }
+        return await this.takeAsync(first, token)
+    }
+
+    public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
+        this.live = false
+        if this.ended {
+            return Ok(false)
+        }
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        while this.at >= unsafe PQntuples(this.part) {
+            if !try await this.nextPartAsync(token) {
+                return Ok(false)
+            }
+        }
+        match this.readRow() {
+            Ok => {}
+            Error(error) => {
+                this.ended = true
+                return Error(error)
+            }
+        }
+        this.at += 1
+        this.live = true
+        return Ok(true)
+    }
+
+    // The rows of the result read now that were not read are let go of, and the next result is read:
+    // `false` when the command gave no more.
+    public async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token) {
+        this.live = false
+        while !this.ended {
+            _ = try await this.nextPartAsync(token)
+        }
+        this.names.clear()
+        this.kinds.clear()
+        var first = (try await this.resultAsync(token)).result
+        if first == null {
+            return Ok(false)
+        }
+        try await this.takeAsync(first, token)
+        return Ok(true)
+    }
+
+    public nint columns(read this) {
+        return this.names.length()
+    }
+
+    public read string name(read this, nint column) {
+        return this.names[column]
+    }
+
+    public read DbValue value(read this, nint column) {
+        if !this.live {
+            panic("no row to read a value of: nextAsync gives true while there is one")
+        }
+        return this.row[column]
+    }
+
+    public async Result<void, DbError> beginAsync(ref this, read DbTransactionOptions options, read CancellationToken token) {
+        var text = string.withCapacity(48)
+        text.write("begin")
+        match options.isolation {
+            null => {}
+            var level => text.write($" isolation level {level}")
+        }
+        if options.readOnly {
+            text.write(" read only")
+        }
+        _ = try await this.executeAsync(SqlText.trusted(text), token)
+        return Ok()
+    }
+
+    // A commit the server answered with a rollback, as it answers that of a transaction an error
+    // ended, is an error: what the transaction did was not kept.
+    public async Result<void, DbError> commitAsync(ref this, read CancellationToken token) {
+        try await this.sendAsync(SqlText.trusted("commit"), token)
+        var finished = try await this.finishAsync(token)
+        if finished.rolledBack {
+            return Error(refused("the server rolled the transaction back for its commit: a command of it had failed"))
+        }
+        return Ok()
+    }
+
+    // Ends the connection; libpq says nothing of how.
+    public async Result<void, DbError> closeAsync(this) {
+        this.letGo()
+        var conn = this.conn
+        this.conn = null
+        unsafe PQfinish(conn)
+        return Ok()
+    }
+
+    void dispose(ref this) {
+        this.letGo()
+        unsafe PQfinish(this.conn)
+    }
+
+    // Lets go of the part of rows read now and of the results read ahead.
+    void letGo(ref this) {
+        unsafe PQclear(this.part)
+        this.part = null
+        while this.ahead.length() > 0 {
+            unsafe PQclear(this.ahead.removeLast())
+        }
+    }
+
+    // Sends the program's command, once what is owed of the one before is read. The number of each
+    // kind a value names that was not asked before is asked first.
+    async Result<void, DbError> sendAsync(ref this, read SqlText command, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        try await this.leaveAsync(token)
+        for value in read command.values() {
+            match value {
+                Other(other) => {
+                    if !this.numbered.contains(other.type) {
+                        var found = try await this.askAsync("select $1::regtype::oid::text", List<DbValue> { DbValue.Text(other.type.clone()) }, token)
+                        if found.length() == 1 {
+                            this.numbered.add(other.type.clone(), (uint)(long.parse(found[0]) ?? 0))
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        return await this.startAsync(textOf(command.pieces()), command.values(), token)
+    }
+
+    // Lets go of what is left of the command before: the rows of a reader left before its last, the
+    // results read ahead, and the answer of a command whose wait was cancelled.
+    async Result<void, DbError> leaveAsync(ref this, read CancellationToken token) {
+        this.live = false
+        this.ended = true
+        this.names.clear()
+        this.kinds.clear()
+        this.letGo()
+        while true {
+            var result = (try await this.receiveAsync(token)).result
+            if result == null {
+                return Ok()
+            }
+            unsafe PQclear(result)
+        }
+    }
+
+    // Gives libpq a command, with values or without, and sends it: its rows come in parts.
+    async Result<void, DbError> startAsync(ref this, read string text, read List<DbValue> values, read CancellationToken token) {
+        if token.isCancelled() {
+            return Error(DbError.Cancelled)
+        }
+        var command = CString.from(text) ?? return Error(refused("a zero byte inside the statement"))
+        int sent = 0
+        if values.length() == 0 {
+            sent = unsafe PQsendQuery(this.conn, command)
+        } else {
+            var params = try Params.of(values, this.numbered)
+            sent = unsafe PQsendQueryParams(this.conn, command, (int)values.length(), params.kinds, params.values, params.lengths, params.formats, 0)
+        }
+        if sent == 0 {
+            return Error(this.lost())
+        }
+        this.owed = true
+        _ = unsafe PQsetChunkedRowsMode(this.conn, ChunkRows)
+        return await this.flushAsync()
+    }
+
+    // Sends what libpq holds of the command. libpq may wait for the server to read it, which may be
+    // waiting for its own answer to be read: what it sends meanwhile is read too. A token does not
+    // stop it, so the command goes whole.
+    async Result<void, DbError> flushAsync(ref this) {
+        while true {
+            var flushed = unsafe PQflush(this.conn)
+            if flushed == 0 {
+                return Ok()
+            }
+            if flushed < 0 {
+                return Error(this.lost())
+            }
+            var ready = try await waitOn(unsafe PQsocket(this.conn), SocketReady.Either, CancellationToken.None)
+            if ready != SocketReady.Write && unsafe PQconsumeInput(this.conn) == 0 {
+                return Error(this.lost())
+            }
+        }
+    }
+
+    // The next result of the command sent, from libpq, `null` once they have ended. A token cancelled
+    // while it waits asks the server to stop the command, and what is left of the answer is read
+    // before the next command.
+    async Result<Received, DbError> receiveAsync(ref this, read CancellationToken token) {
+        if !this.owed {
+            return Ok(Received { result = null })
+        }
+        while unsafe PQisBusy(this.conn) == 1 {
+            try await this.readAsync(token)
+        }
+        var result = unsafe PQgetResult(this.conn)
+        if result == null {
+            this.owed = false
+            return Ok(Received { result = null })
+        }
+        var status = unsafe PQresultStatus(result)
+        if status == CopyIn || status == CopyOut {
+            match await this.endCopyAsync(status, token) {
+                Ok => {}
+                Error(error) => {
+                    unsafe PQclear(result)
+                    return Error(error)
+                }
+            }
+        }
+        return Ok(Received { result = result })
+    }
+
+    // Waits for what the server sends, and gives it to libpq.
+    async Result<void, DbError> readAsync(ref this, read CancellationToken token) {
+        match await waitOn(unsafe PQsocket(this.conn), SocketReady.Read, token) {
+            Ok(_) => {}
+            Error(Cancelled) => {
+                _ = await this.cancelAsync()
+                return Error(DbError.Cancelled)
+            }
+            Error(e) => return Error(e)
+        }
+        if unsafe PQconsumeInput(this.conn) == 0 {
+            return Error(this.lost())
+        }
+        return Ok()
+    }
+
+    // A result read ahead, or the next from libpq.
+    async Result<Received, DbError> resultAsync(ref this, read CancellationToken token) {
+        if this.ahead.length() > 0 {
+            return Ok(Received { result = this.ahead.removeAt(0) })
+        }
+        return await this.receiveAsync(token)
+    }
+
+    // Goes to the next part of the rows of the result read now: `false` when they have ended, and the
+    // error of the server when it ended them.
+    async Result<bool, DbError> nextPartAsync(ref this, read CancellationToken token) {
+        if unsafe PQresultStatus(this.part) != TuplesChunk {
+            this.ended = true
+            return Ok(false)
+        }
+        unsafe PQclear(this.part)
+        this.part = null
+        this.at = 0
+        raw PGresult next = null
+        match await this.resultAsync(token) {
+            Ok(received) => next = received.result
+            Error(error) => {
+                this.ended = true
+                return Error(error)
+            }
+        }
+        if next == null {
+            this.ended = true
+            return Ok(false)
+        }
+        var status = unsafe PQresultStatus(next)
+        if status == TuplesChunk || status == TuplesOk {
+            this.part = next
+            return Ok(true)
+        }
+        this.ended = true
+        var error = failureOf(this.conn, next)
+        unsafe PQclear(next)
+        return Error(error)
+    }
+
+    // Takes the first part of a result: the names and the kinds of its columns, and its rows. A
+    // statement that gives no rows is a result with none (choice 3945).
+    async Result<void, DbError> takeAsync(ref this, raw PGresult first, read CancellationToken token) {
+        this.names.clear()
+        this.kinds.clear()
+        this.ended = true
+        var status = unsafe PQresultStatus(first)
+        if status == CommandOk {
+            unsafe PQclear(first)
+            return Ok()
+        }
+        if status != TuplesChunk && status != TuplesOk {
+            var error = failureOf(this.conn, first)
+            unsafe PQclear(first)
+            return Error(error)
+        }
+        int count = unsafe PQnfields(first)
+        for column in 0..count {
+            this.names.add(textAt(unsafe PQfname(first, column)))
+            this.kinds.add(unsafe PQftype(first, column))
+        }
+        while this.row.length() > (nint)count {
+            _ = this.row.removeLast()
+        }
+        while this.row.length() < (nint)count {
+            this.row.add(DbValue.Null)
+        }
+        this.part = first
+        this.at = 0
+        this.ended = false
+        return await this.nameKindsAsync(token)
+    }
+
+    // Asks the server the names of the kinds of the columns of the result read now, and of the results
+    // after it, that the connection has not met (choice 3946). libpq gives only their numbers, and
+    // nothing can be asked while the command runs: the rest of its results is read first, and kept.
+    // In a transaction an error ended the server answers no question, and a kind keeps its number.
+    async Result<void, DbError> nameKindsAsync(ref this, read CancellationToken token) {
+        var wanted = List<uint>()
+        this.unnamed(ref wanted, this.part)
+        if wanted.length() == 0 {
+            return Ok()
+        }
+        while true {
+            var next = (try await this.receiveAsync(token)).result
+            if next == null {
+                break
+            }
+            this.ahead.add(next)
+            this.unnamed(ref wanted, next)
+        }
+        var list = string.withCapacity(8 * wanted.length() + 2)
+        list.write('{')
+        for at in 0..wanted.length() {
+            if at > 0 {
+                list.write(',')
+            }
+            list.write($"{wanted[at]}")
+        }
+        list.write('}')
+        var asked = "select kind::text, format_type(kind, null) from unnest($1::oid[]) kind"
+        match await this.askAsync(asked, List<DbValue> { DbValue.Text(list) }, token) {
+            Ok(texts) => {
+                for at in 0..texts.length() / 2 {
+                    var kind = (uint)(long.parse(texts[2 * at]) ?? 0)
+                    if !this.named.contains(kind) {
+                        this.named.add(kind, texts[2 * at + 1].clone())
+                    }
+                }
+            }
+            Error(Cancelled) => return Error(DbError.Cancelled)
+            Error(_) => {}
+        }
+        return Ok()
+    }
+
+    // Adds to `wanted` the kinds of the columns of `result` that have no name kept.
+    void unnamed(read this, ref List<uint> wanted, raw PGresult result) {
+        var status = unsafe PQresultStatus(result)
+        if status != TuplesChunk && status != TuplesOk {
+            return
+        }
+        int count = unsafe PQnfields(result)
+        for column in 0..count {
+            var kind = unsafe PQftype(result, column)
+            if !mapped(kind) && !this.named.contains(kind) && wanted.indexOf(kind) is null {
+                wanted.add(kind)
+            }
+        }
+    }
+
+    // Runs a command of the driver's own, once the program's has ended, and gives the texts of its
+    // rows, column after column, a null as an empty text.
+    async Result<List<string>, DbError> askAsync(ref this, read string text, read List<DbValue> values, read CancellationToken token) {
+        try await this.startAsync(text, values, token)
+        var texts = List<string>()
+        var failed = false
+        var failure = DbError.Cancelled
+        while true {
+            var result = (try await this.receiveAsync(token)).result
+            if result == null {
+                break
+            }
+            var status = unsafe PQresultStatus(result)
+            if status == TuplesChunk || status == TuplesOk {
+                int rows = unsafe PQntuples(result)
+                int columns = unsafe PQnfields(result)
+                for row in 0..rows {
+                    for column in 0..columns {
+                        texts.add(textAt(unsafe PQgetvalue(result, row, column)))
+                    }
+                }
+            } else if status != CommandOk && !failed {
+                failed = true
+                failure = failureOf(this.conn, result)
+            }
+            unsafe PQclear(result)
+        }
+        if failed {
+            return Error(failure)
+        }
+        return Ok(texts)
+    }
+
+    // Reads every result of the command sent: how many rows its statements changed, the rows of one
+    // that gives them let go of (choice 3945). The first error is the command's.
+    async Result<Finished, DbError> finishAsync(ref this, read CancellationToken token) {
+        var finished = Finished { changed = 0, rolledBack = false }
+        var failed = false
+        var failure = DbError.Cancelled
+        while true {
+            var result = (try await this.receiveAsync(token)).result
+            if result == null {
+                break
+            }
+            var status = unsafe PQresultStatus(result)
+            if status == CommandOk || status == TuplesOk || status == TuplesChunk {
+                finished.changed += changedBy(result)
+                if status == CommandOk && textAt(unsafe PQcmdStatus(result)) == "ROLLBACK" {
+                    finished.rolledBack = true
+                }
+            } else if !failed {
+                failed = true
+                failure = failureOf(this.conn, result)
+            }
+            unsafe PQclear(result)
+        }
+        if failed {
+            return Error(failure)
+        }
+        return Ok(finished)
+    }
+
+    // A `COPY` with the program, which this driver does not do: one from the program is ended at once,
+    // as failed, and the rows of one to it are read and let go of. Its result is the error of the
+    // command.
+    async Result<void, DbError> endCopyAsync(ref this, int status, read CancellationToken token) {
+        if status == CopyIn {
+            var said = CString.from("a COPY with the program, which this driver does not do") ?? return Ok()
+            if unsafe PQputCopyEnd(this.conn, said) < 0 {
+                return Error(this.lost())
+            }
+            return await this.flushAsync()
+        }
+        while true {
+            raw byte buffer = null
+            var got = unsafe PQgetCopyData(this.conn, ref buffer, 1)
+            if got > 0 {
+                unsafe PQfreemem((raw void)buffer)
+            } else if got == -1 {
+                return Ok()
+            } else if got < -1 {
+                return Error(this.lost())
+            } else {
+                try await this.readAsync(token)
+            }
+        }
+    }
+
+    // Asks the server to stop the command it runs, on a connection of its own as PostgreSQL's
+    // protocol has it, and waits only until the request has gone: the command's answer, which comes
+    // all the same, is read before the next command. A request that does not go within `CancelWait`
+    // is given up, and the command runs to its end. No task is left behind to send it, since every
+    // task is waited for.
+    async Result<void, DbError> cancelAsync(ref this) {
+        var cancel = unsafe PQcancelCreate(this.conn)
+        if cancel == null {
+            return Ok()
+        }
+        if unsafe PQcancelStart(cancel) == 1 {
+            var limit = CancellationSource.after(CancelWait)
+            var state = PollingWriting
+            while state == PollingReading || state == PollingWriting {
+                var way = state == PollingReading ? SocketReady.Read : SocketReady.Write
+                if await waitOn(unsafe PQcancelSocket(cancel), way, limit.token()) is Error(_) {
+                    break
+                }
+                state = unsafe PQcancelPoll(cancel)
+            }
+        }
+        unsafe PQcancelFinish(cancel)
+        return Ok()
+    }
+
+    // The connection broke: what libpq says of it.
+    DbError lost(read this) {
+        return DbError.Lost(DbFailure { message = lastText(this.conn) })
+    }
+
+    // Reads the row `at` of the part read now into `row`. What libpq lends is copied: its bytes are
+    // good only until the part is let go of.
+    Result<void, DbError> readRow(ref this) {
+        int row = (int)this.at
+        for place in 0..this.names.length() {
+            int column = (int)place
+            if unsafe PQgetisnull(this.part, row, column) == 1 {
+                this.row[place] = DbValue.Null
+                continue
+            }
+            var p = unsafe PQgetvalue(this.part, row, column)
+            nint count = unsafe PQgetlength(this.part, row, column)
+            var kind = this.kinds[place]
+            if count == 0 {
+                try this.keep(place, kind, "")
+                continue
+            }
+            var bytes = unsafe Memory.view(p, count)
+            if kind == BytesKind {
+                match byteaOf(bytes) {
+                    null => return Error(refused($"the column {this.names[place]} holds bytes the driver cannot read".toString()))
+                    var data => this.row[place] = DbValue.Bytes(data)
+                }
+                continue
+            }
+            match string.fromUtf8(bytes) {
+                Ok(text) => try this.keep(place, kind, text)
+                Error(_) => return Error(refused($"the column {this.names[place]} holds a text that is not UTF-8".toString()))
+            }
+        }
+        return Ok()
+    }
+
+    // Puts the value of `kind` that `text` writes at its place in `row`. A value its variant does not
+    // hold, an infinity, a moment BC or a `numeric` past 28 digits, is `OutOfRange` (choice 3940).
+    Result<void, DbError> keep(ref this, nint place, uint kind, read string text) {
+        if kind == TextKind || kind == VarcharKind || kind == BpcharKind || kind == NameKind || kind == CharKind {
+            match ref this.row[place] {
+                Text(kept) => {
+                    kept.clear()
+                    kept.write(text)
+                    return Ok()
+                }
+                _ => {}
+            }
+            this.row[place] = DbValue.Text(text.clone())
+            return Ok()
+        }
+        if kind == Int8Kind || kind == Int4Kind || kind == Int2Kind {
+            match long.parse(text) {
+                Ok(number) => this.row[place] = DbValue.Integer(number)
+                Error(_) => return Error(this.outOfRange(place, text, "a long"))
+            }
+        } else if kind == Float8Kind || kind == Float4Kind {
+            match double.parse(text) {
+                Ok(number) => this.row[place] = DbValue.Real(number)
+                Error(_) => return Error(this.outOfRange(place, text, "a double"))
+            }
+        } else if kind == NumericKind {
+            match decimal.parse(text) {
+                Ok(number) => this.row[place] = DbValue.Decimal(number)
+                Error(_) => return Error(this.outOfRange(place, text, "a decimal"))
+            }
+        } else if kind == BoolKind {
+            this.row[place] = DbValue.Bool(text == "t")
+        } else if kind == UuidKind {
+            match Uuid.parse(text) {
+                Ok(id) => this.row[place] = DbValue.Uuid(id)
+                Error(_) => return Error(this.outOfRange(place, text, "a Uuid"))
+            }
+        } else if kind == DateKind {
+            match Date.parse(text) {
+                Ok(day) => this.row[place] = DbValue.Date(day)
+                Error(_) => return Error(this.outOfRange(place, text, "a Date"))
+            }
+        } else if kind == TimeKind {
+            match TimeOfDay.parse(text) {
+                Ok(time) => this.row[place] = DbValue.TimeOfDay(time)
+                Error(_) => return Error(this.outOfRange(place, text, "a TimeOfDay"))
+            }
+        } else if kind == TimestamptzKind || kind == TimestampKind {
+            match momentOf(text, kind == TimestamptzKind) {
+                null => return Error(this.outOfRange(place, text, "a DateTime"))
+                var moment => this.row[place] = DbValue.Time(moment)
+            }
+        } else {
+            this.row[place] = DbValue.Other(DbOther { type = this.kindName(kind), text = text.clone() })
+        }
+        return Ok()
+    }
+
+    // The name the server gave a kind, or its number when it could not say.
+    string kindName(read this, uint kind) {
+        match this.named.get(kind) {
+            null => return $"{kind}".toString()
+            var name => return name.clone()
+        }
+    }
+
+    DbError outOfRange(read this, nint place, read string text, read string holder) {
+        var column = read this.names[place]
+        var message = $"the column {column} holds {text}, which {holder} does not hold".toString()
+        return DbError.Read(DbReadFailure { column = column.clone(), code = DecodeError.OutOfRange, message = message })
+    }
+}
+
+// A moment as the server writes one in ISO: a `timestamptz`, `2026-12-21 07:30:00.5+00`, with its
+// offset, `+05:30`, or `+01:55:52` in a zone of old, and a `timestamp`, `2026-12-21 07:30:00.5`, read
+// in UTC. `null` for one a `DateTime` does not hold: BC, past the year 9999, an infinity, and before
+// 1677 or after 2262.
+DateTime? momentOf(read string text, bool zoned) {
+    var bytes = text.asBytes()
+    if bytes.length() < 19 || bytes[10] != ' ' || text.endsWith(" BC") {
+        return null
+    }
+    nint end = text.length()
+    long ahead = 0
+    if zoned {
+        nint sign = end - 1
+        while sign > 18 && bytes[sign] != '+' && bytes[sign] != '-' {
+            sign -= 1
+        }
+        if sign <= 18 {
+            return null
+        }
+        long seconds = 0
+        long unit = 3600
+        for part in text[sign + 1..].split(':') {
+            seconds += unit * (long.parse(part) ?? 0)
+            unit /= 60
+        }
+        ahead = bytes[sign] == '+' ? seconds : -seconds
+        end = sign
+    }
+    var written = string.withCapacity(end + 1)
+    written.write(text[..10])
+    written.write('T')
+    written.write(text[11..end])
+    written.write('Z')
+    match DateTime.parse(written) {
+        Ok(moment) => return ahead == 0 ? moment : moment.minus(Duration.fromSeconds(ahead))
+        Error(_) => return null
+    }
+}
+
+// The bytes of a `bytea` as the server writes them: `\x` and two hex digits for each, or, when
+// `bytea_output` is `escape`, each byte as itself, `\\` for a backslash, and a backslash and three
+// octal digits for any other. `null` for a text that is neither.
+List<byte>? byteaOf(read byte[] text) {
+    var data = List<byte>()
+    if text.length() >= 2 && text[0] == '\\' && text[1] == 'x' {
+        if text.length() % 2 != 0 {
+            return null
+        }
+        nint at = 2
+        while at < text.length() {
+            var high = hexValue(text[at])
+            var low = hexValue(text[at + 1])
+            if high < 0 || low < 0 {
+                return null
+            }
+            data.add((byte)(high * 16 + low))
+            at += 2
+        }
+        return data
+    }
+    nint at = 0
+    while at < text.length() {
+        if text[at] != '\\' {
+            data.add(text[at])
+            at += 1
+        } else if at + 1 < text.length() && text[at + 1] == '\\' {
+            data.add('\\')
+            at += 2
+        } else if at + 3 < text.length() && octal(text[at + 1]) && octal(text[at + 2]) && octal(text[at + 3]) {
+            data.add((byte)((text[at + 1] - '0') * 64 + (text[at + 2] - '0') * 8 + (text[at + 3] - '0')))
+            at += 4
+        } else {
+            return null
+        }
+    }
+    return data
+}
+
+int hexValue(byte digit) {
+    if digit >= '0' && digit <= '9' {
+        return digit - '0'
+    }
+    if digit >= 'a' && digit <= 'f' {
+        return digit - 'a' + 10
+    }
+    return -1
+}
+
+bool octal(byte digit) {
+    return digit >= '0' && digit <= '7'
+}

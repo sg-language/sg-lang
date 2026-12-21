@@ -1,0 +1,664 @@
+// The tests of the driver of PostgreSQL, against a server (choice 3941): its address is in
+// `SG_TEST_POSTGRES`, and with none each test fails and says so. A table of one connection is a
+// temporary one, gone when the connection closes; a table two connections share has a name made for
+// its test, and is dropped at its end. A `test` block does not await, so each waits for an async
+// function with `wait()`.
+use postgres
+
+// The address of the server the tests run against.
+string server() {
+    match Environment.get("SG_TEST_POSTGRES") {
+        Ok(address) => {
+            if address.length() > 0 {
+                return address
+            }
+        }
+        Error(_) => {}
+    }
+    panic("SG_TEST_POSTGRES names no server of PostgreSQL to test against: postgres:///postgres, or postgres://user:password@host:5432/name")
+}
+
+async Result<DbConnection, DbError> connect() {
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    return await Sql.openAsync(drivers, server(), CancellationToken.None)
+}
+
+// A name for a table two connections share, which no other run of the tests takes.
+SqlText tableNamed(read string start) {
+    var random = Random.fromSystem()
+    return SqlText.trusted($"{start}_{random.nextLong(0, long.MaxValue)}".toString())
+}
+
+// Whether two values are the same value: the same kind, and what it carries written alike, a number
+// of `Real` bit for bit.
+bool identical(read DbValue a, read DbValue b) {
+    match a {
+        Null => return b is Null
+        Integer(x) => match b {
+            Integer(y) => return x == y
+            _ => return false
+        }
+        Real(x) => match b {
+            Real(y) => return x.toBits() == y.toBits()
+            _ => return false
+        }
+        Decimal(x) => match b {
+            Decimal(y) => return $"{x}".toString() == $"{y}".toString()
+            _ => return false
+        }
+        Uuid(x) => match b {
+            Uuid(y) => return x == y
+            _ => return false
+        }
+        Date(x) => match b {
+            Date(y) => return x == y
+            _ => return false
+        }
+        TimeOfDay(x) => match b {
+            TimeOfDay(y) => return x == y
+            _ => return false
+        }
+        Text(x) => match b {
+            Text(y) => return x == y
+            _ => return false
+        }
+        Bytes(x) => match b {
+            Bytes(y) => return x == y
+            _ => return false
+        }
+        Bool(x) => match b {
+            Bool(y) => return x == y
+            _ => return false
+        }
+        Time(x) => match b {
+            Time(y) => return x == y
+            _ => return false
+        }
+        Other(x) => match b {
+            Other(y) => return x.type == y.type && x.text == y.text
+            _ => return false
+        }
+        // A kind of value a later version adds, which these tests do not know.
+        _ => return false
+    }
+}
+
+// The value of the one column of the one row of `command`.
+async Result<DbValue, DbError> valueOf(ref DbConnection db, SqlText command) {
+    var token = CancellationToken.None
+    var rows = db.reader(command)
+    assert(try await rows.nextAsync(token))
+    var found = rows.value(0).clone()
+    assert(!try await rows.nextAsync(token))
+    return Ok(found)
+}
+
+// The error a reader of `command` meets at its first row.
+async Result<DbError, DbError> errorOf(ref DbConnection db, SqlText command) {
+    var rows = db.reader(command)
+    match await rows.nextAsync(CancellationToken.None) {
+        Ok(_) => panic("a command that should have failed")
+        Error(error) => return Ok(error)
+    }
+}
+
+// A value of each kind, at its limits, as the server holds it: a moment and a time to the
+// microsecond.
+List<DbValue> eachKind() {
+    var bytes = List<byte>()
+    for b in 0..256 {
+        bytes.add((byte)b)
+    }
+    var moment = DateTime.fromUnixSeconds(1797845400).plus(Duration.fromNanoseconds(123456000))
+    return List<DbValue> {
+        DbValue.Null,
+        DbValue.Integer(long.MinValue), DbValue.Integer(long.MaxValue), DbValue.Integer(0),
+        DbValue.Real(2.5), DbValue.Real(-0.0), DbValue.Real(1e300), DbValue.Real(5e-324),
+        DbValue.Real(double.parse("NaN") ?? 0), DbValue.Real(double.parse("-Infinity") ?? 0),
+        DbValue.Decimal(12.50), DbValue.Decimal(decimal.parse("79228162514264337593543950335") ?? 0), DbValue.Decimal(decimal.parse("-0.0000000000000000000000000001") ?? 0),
+        DbValue.Uuid(Uuid.parse("0192f0e4-8a5c-7b3e-9d2f-4c6a8e1b3d5f") ?? panic("a UUID")),
+        DbValue.Date(Date.of(1, 1, 1) ?? panic("a day")), DbValue.Date(Date.of(9999, 12, 31) ?? panic("a day")),
+        DbValue.TimeOfDay(TimeOfDay.midnight()), DbValue.TimeOfDay(TimeOfDay.parse("23:59:59.999999") ?? panic("a time")),
+        DbValue.Text(""), DbValue.Text("çay ☕ \u{1F600}"), DbValue.Text("x', 1); drop table t; --"),
+        DbValue.Bytes(List<byte>()), DbValue.Bytes(bytes),
+        DbValue.Bool(true), DbValue.Bool(false),
+        DbValue.Time(moment), DbValue.Time(DateTime.parse("1677-09-21T00:12:43.145225Z") ?? panic("a moment")),
+        DbValue.Time(DateTime.parse("2262-04-11T23:47:16.854775Z") ?? panic("a moment")),
+        DbValue.Other(DbOther { type = "inet", text = "10.0.0.1" })
+    }
+}
+
+async Result<void, DbError> valuesThereAndBack() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    var values = eachKind()
+    // Each as a parameter, given back as it went.
+    for value in read values {
+        var found = try await valueOf(ref db, $"select {value}")
+        if !identical(found, value) {
+            panic($"{value} came back as {found}")
+        }
+    }
+    // Each kept in a column of its kind and read back: a `timestamp` keeps a moment as its time in
+    // UTC, the zone of the connection, in which the driver reads it.
+    _ = try await db.executeAsync($"create temporary table kinds (i8 int8, i4 int4, i2 int2, r float8, f4 float4, d numeric, u uuid, day date, at time, t text, v varchar(12), c char(4), b bytea, yes boolean, zoned timestamptz, plain timestamp, net inet)", token)
+    var moment = DateTime.fromUnixSeconds(1797845400).plus(Duration.fromNanoseconds(500000000))
+    var zero = Uuid.fromBytes(byte[16])
+    var day = Date.of(2026, 12, 21) ?? panic("a day")
+    var time = TimeOfDay.of(9, 30, 5) ?? panic("a time")
+    _ = try await db.executeAsync($"insert into kinds values ({long.MaxValue}, {2147483647}, {-32768}, {0.1}, {0.5}, {DbValue.Decimal(12.50)}, {zero}, {day}, {time}, {"çay"}, {"twelve chars"}, {"ab"}, {List<byte> { 0, 255 }}, {true}, {moment}, {moment}, {DbValue.Other(DbOther { type = "inet", text = "10.0.0.0/24" })})", token)
+    var rows = db.reader($"select * from kinds")
+    assert(try await rows.nextAsync(token))
+    var expected = List<DbValue> {
+        DbValue.Integer(long.MaxValue), DbValue.Integer(2147483647), DbValue.Integer(-32768), DbValue.Real(0.1), DbValue.Real(0.5),
+        DbValue.Decimal(12.50), DbValue.Uuid(zero), DbValue.Date(day), DbValue.TimeOfDay(time), DbValue.Text("çay"), DbValue.Text("twelve chars"), DbValue.Text("ab  "),
+        DbValue.Bytes(List<byte> { 0, 255 }), DbValue.Bool(true), DbValue.Time(moment), DbValue.Time(moment),
+        DbValue.Other(DbOther { type = "inet", text = "10.0.0.0/24" })
+    }
+    assert(rows.columns() == expected.length())
+    for column in 0..expected.length() {
+        if !identical(rows.value(column), expected[column]) {
+            panic($"{rows.name(column)}: {rows.value(column)} where {expected[column]} went in")
+        }
+    }
+    assert(!try await rows.nextAsync(token))
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "every kind of value goes as a parameter of its kind and comes back the same" {
+    try valuesThereAndBack().wait()
+}
+
+async Result<void, DbError> limits() {
+    var db = try await connect()
+    assert(identical(try await valueOf(ref db, $"select (-32768)::int2"), DbValue.Integer(-32768)))
+    assert(identical(try await valueOf(ref db, $"select 3.4e38::float4"), DbValue.Real(3.4e38)))
+    assert(identical(try await valueOf(ref db, $"select 'Infinity'::float8"), DbValue.Real(double.parse("Infinity") ?? 0)))
+    assert(identical(try await valueOf(ref db, $"select '1677-09-21 00:12:43.145225'::timestamp"), DbValue.Time(DateTime.parse("1677-09-21T00:12:43.145225Z") ?? panic("a moment"))))
+    assert(identical(try await valueOf(ref db, $"select '2262-04-11 23:47:16.854775+00'::timestamptz"), DbValue.Time(DateTime.parse("2262-04-11T23:47:16.854775Z") ?? panic("a moment"))))
+    assert(identical(try await valueOf(ref db, $"select '0001-01-01'::date"), DbValue.Date(Date.of(1, 1, 1) ?? panic("a day"))))
+    // What a variant does not hold is `OutOfRange` at the row, with the column and the text.
+    var beyond = List<string> {
+        "select 'NaN'::numeric", "select 'Infinity'::numeric", "select 1e30::numeric", "select 'infinity'::timestamptz",
+        "select '-infinity'::timestamp", "select '1677-09-21 00:12:43.145224'::timestamp", "select '2262-04-11 23:47:16.854776+00'::timestamptz",
+        "select '0044-03-15 12:00:00 BC'::timestamp", "select '0044-03-15 BC'::date", "select '10000-01-01'::date", "select 'infinity'::date",
+        "select '24:00:00'::time"
+    }
+    for command in read beyond {
+        match try await errorOf(ref db, SqlText.trusted(command)) {
+            Read(failure) => assert(failure.code == DecodeError.OutOfRange && failure.message.contains("does not hold"))
+            var other => panic($"{command}: {other}")
+        }
+        // The connection goes on.
+        assert(identical(try await valueOf(ref db, $"select {1}"), DbValue.Integer(1)))
+    }
+    // A text that holds a zero byte, which PostgreSQL does not hold, never goes.
+    match await db.executeAsync($"select {"a\u{0}b"}", CancellationToken.None) {
+        Error(Statement(failure)) => assert(failure.message.contains("zero byte"))
+        _ => panic("a zero byte inside a text")
+    }
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a value at the limits of its kind comes back, and one past them is OutOfRange" {
+    try limits().wait()
+}
+
+async Result<void, DbError> others() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    var rows = db.reader($"select '10.0.0.0/24'::cidr, '1 day 02:00'::interval, '{{\"a\": 1}}'::jsonb, array[1, 2], '[1,5)'::int4range, '12:00+03'::timetz")
+    assert(try await rows.nextAsync(token))
+    var expected = List<DbOther> {
+        DbOther { type = "cidr", text = "10.0.0.0/24" }, DbOther { type = "interval", text = "1 day 02:00:00" },
+        DbOther { type = "jsonb", text = "{\"a\": 1}" }, DbOther { type = "integer[]", text = "{1,2}" },
+        DbOther { type = "int4range", text = "[1,5)" }, DbOther { type = "time with time zone", text = "12:00:00+03" }
+    }
+    for column in 0..expected.length() {
+        match rows.value(column) {
+            Other(found) => {
+                if found.type != expected[column].type || found.text != expected[column].text {
+                    panic($"{found.type} {found.text} where {expected[column].type} {expected[column].text} was asked")
+                }
+            }
+            var other => panic($"{other} is no kind of the server's own")
+        }
+    }
+    // An enum of the program is a kind of its own too, and goes back as one by its name.
+    _ = try await db.executeAsync($"create type pg_temp.mood as enum ('sad', 'happy')", token)
+    var mood = try await valueOf(ref db, $"select 'happy'::mood")
+    assert(mood is Other(found) && found.type.endsWith("mood") && found.text == "happy")
+    assert(try await db.queryValueAsync<bool>($"select {mood} = 'happy'::mood", token))
+    // A kind the server has not is its error.
+    match await db.executeAsync($"select {DbValue.Other(DbOther { type = "no_such_kind", text = "1" })}", token) {
+        Error(Statement(failure)) => assert(failure.code == "42704")
+        _ => panic("a kind the server has not")
+    }
+    // A command whose kinds a new connection has not met is read to its end first, and its rows
+    // come as they are.
+    var fresh = try await connect()
+    var nets = fresh.reader($"select ('10.0.' || g / 256 || '.' || g % 256)::inet, g from generate_series(1, 2500) g")
+    long count = 0
+    while try await nets.nextAsync(token) {
+        count += 1
+        assert(nets.value(0) is Other(found) && found.type == "inet")
+        assert(nets.value(1) is Integer(g) && g == count)
+    }
+    assert(count == 2500)
+    try await fresh.closeAsync()
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a kind the driver has no variant for is Other, with the name the server gives it" {
+    try others().wait()
+}
+
+struct Item : IDecodable {
+    long id
+    string? name
+    decimal price
+    DateTime added
+    Date due
+    bool active
+}
+
+async Result<void, DbError> intoStructs() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    _ = try await db.executeAsync($"create temporary table items (id bigint primary key, name text, price numeric(8, 2) not null, added timestamptz not null, due date not null, active boolean not null)", token)
+    var added = DateTime.fromUnixSeconds(1797845400)
+    for id in 1..4 {
+        string? name = id == 2 ? null : $"item {id}".toString()
+        var due = Date.of(2027, 1, id) ?? panic("a day")
+        _ = try await db.executeAsync($"insert into items values ({id}, {name}, {id * 2.5}, {added}, {due}, {id != 3})", token)
+    }
+    var items = try await db.queryAsync<Item>($"select * from items order by id", token)
+    assert(items.length() == 3)
+    assert(items[0].name is not null && items[0].price == 2.50 && items[0].added == added && items[0].active)
+    var third = Date.of(2027, 1, 3) ?? panic("a day")
+    assert(items[1].name is null && items[2].due == third && !items[2].active)
+    var first = try await db.queryFirstAsync<Item>($"select * from items where price > {5}", token) ?? panic("a row")
+    assert(first.id == 3)
+    assert(try await db.queryValueAsync<long>($"select count(*) from items", token) == 3)
+    assert(try await db.queryValueAsync<decimal>($"select sum(price) from items", token) == 15.00)
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "rows are read into a struct by the names of their columns" {
+    try intoStructs().wait()
+}
+
+async Result<void, DbError> inParts() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    // More rows than a part holds, in their order.
+    var rows = db.reader($"select g from generate_series(1, 2500) g")
+    long count = 0
+    while try await rows.nextAsync(token) {
+        count += 1
+        assert(rows.value(0) is Integer(g) && g == count)
+    }
+    assert(count == 2500 && !try await rows.nextAsync(token))
+    // A reader left inside its second part: its rows are let go of before the next command.
+    var left = db.reader($"select g from generate_series(1, 2500) g")
+    for _ in 0..1500 {
+        assert(try await left.nextAsync(token))
+    }
+    assert(try await db.queryValueAsync<long>($"select 42", token) == 42)
+    // An error after some parts ends the rows with it.
+    var failing = db.reader($"select g, 1 / (1500 - g) from generate_series(1, 2000) g")
+    count = 0
+    while true {
+        match await failing.nextAsync(token) {
+            Ok(true) => count += 1
+            Ok(false) => panic("rows past a division by zero")
+            Error(Statement(failure)) => {
+                assert(failure.code == "22012")
+                break
+            }
+            Error(e) => return Error(e)
+        }
+    }
+    assert(count >= 1000 && count < 1500)
+    // A text of several statements without values: a result each, one that gives no rows too.
+    var results = db.reader($"select 1; select 2, 3; create temporary table nothing (a int); select 'four'")
+    assert(try await results.nextAsync(token))
+    assert(results.value(0) is Integer(one) && one == 1)
+    assert(!try await results.nextAsync(token))
+    assert(try await results.nextResultAsync(token) && results.columns() == 2)
+    assert(try await results.nextAsync(token))
+    assert(results.value(1) is Integer(three) && three == 3)
+    assert(try await results.nextResultAsync(token) && results.columns() == 0 && !try await results.nextAsync(token))
+    assert(try await results.nextResultAsync(token) && try await results.nextAsync(token))
+    assert(results.value(0) is Text(four) && four == "four")
+    assert(!try await results.nextResultAsync(token))
+    // With values, a text is one statement.
+    match await db.executeAsync($"select {1}; select 2", token) {
+        Error(Statement(failure)) => assert(failure.code == "42601")
+        _ => panic("two statements with a value")
+    }
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "rows come in parts, a reader left early is let go of, and a text without values may hold several statements" {
+    try inParts().wait()
+}
+
+async Result<void, DbError> refusals() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    _ = try await db.executeAsync($"create temporary table people (id int primary key, name text not null, age int check (age >= 0) constraint adult check (age < 200))", token)
+    _ = try await db.executeAsync($"create temporary table pets (owner int references people (id))", token)
+    _ = try await db.executeAsync($"insert into people values ({1}, {"ada"}, {36})", token)
+    match await db.executeAsync($"insert into people values ({1}, {"grace"}, {85})", token) {
+        Error(Constraint(failure)) => assert(failure.code == "23505" && failure.rule == "people_pkey" && failure.table == "people" && !failure.isTransient())
+        _ => panic("a key twice")
+    }
+    string? none = null
+    match await db.executeAsync($"insert into people values ({2}, {none}, {1})", token) {
+        Error(Constraint(failure)) => assert(failure.code == "23502" && failure.column == "name" && failure.table == "people")
+        _ => panic("a null where none may be")
+    }
+    match await db.executeAsync($"insert into people values ({2}, {"bo"}, {300})", token) {
+        Error(Constraint(failure)) => assert(failure.code == "23514" && failure.rule == "adult")
+        _ => panic("a check")
+    }
+    match await db.executeAsync($"insert into pets values ({9})", token) {
+        Error(Constraint(failure)) => assert(failure.code == "23503")
+        _ => panic("a key of nobody")
+    }
+    var statements = List<string> { "selec 1", "select * from missing", "select 1 / 0", "" }
+    var codes = List<string> { "42601", "42P01", "22012", "" }
+    for at in 0..statements.length() {
+        match await db.executeAsync(SqlText.trusted(statements[at]), token) {
+            Error(Statement(failure)) => assert(failure.code == codes[at] && failure.message.length() > 0)
+            _ => panic($"{statements[at]} ran")
+        }
+    }
+    // A value written inside a quoted text of the command is no part of it: the text keeps the place
+    // the driver wrote, and the value goes apart, unused.
+    long n = 5
+    assert(try await db.queryValueAsync<string>($"select '{n}'", token) == "$1")
+    // A value is a parameter, never a part of the text.
+    string sly = "x'); delete from people; --"
+    assert(try await db.queryValueAsync<string>($"select {sly}", token) == sly)
+    assert(try await db.queryValueAsync<long>($"select count(*) from people", token) == 1)
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "an error of the server says its code, and a rule of a table refuses a row with its name" {
+    try refusals().wait()
+}
+
+async Result<void, DbError> transactions() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    _ = try await db.executeAsync($"create temporary table t (n int)", token)
+    var kept = db.begin()
+    _ = try await kept.executeAsync($"insert into t values ({1})", token)
+    try await kept.commitAsync(token)
+    var undone = db.begin()
+    _ = try await undone.executeAsync($"insert into t values ({2})", token)
+    try await undone.rollbackAsync(token)
+    assert(try await db.queryAsync<long>($"select n from t", token) == List<long> { 1 })
+
+    // A command the server refused ends the transaction there: the next is refused, and its commit
+    // is a rollback, which is an error.
+    var ended = db.begin()
+    _ = try await ended.executeAsync($"insert into t values ({3})", token)
+    assert(await ended.executeAsync($"insert into missing values (1)", token) is Error(Statement(_)))
+    match await ended.executeAsync($"insert into t values ({4})", token) {
+        Error(Statement(failure)) => assert(failure.code == "25P02")
+        _ => panic("a command after one that failed")
+    }
+    match await ended.commitAsync(token) {
+        Error(Statement(failure)) => assert(failure.message.contains("rolled the transaction back"))
+        _ => panic("the commit of a transaction an error ended")
+    }
+    assert(try await db.queryValueAsync<long>($"select count(*) from t", token) == 1)
+
+    // An inner transaction rolled back saves the outer one from its error.
+    var outer = db.begin()
+    _ = try await outer.executeAsync($"insert into t values ({5})", token)
+    var inner = outer.begin()
+    assert(await inner.executeAsync($"insert into missing values (1)", token) is Error(Statement(_)))
+    try await inner.rollbackAsync(token)
+    var again = outer.begin()
+    _ = try await again.executeAsync($"insert into t values ({6})", token)
+    try await again.commitAsync(token)
+    try await outer.commitAsync(token)
+    assert(try await db.queryAsync<long>($"select n from t order by n", token) == List<long> { 1, 5, 6 })
+
+    // Each level of isolation begins as asked, and one that only reads refuses a write.
+    var levels = List<DbIsolation> { DbIsolation.ReadUncommitted, DbIsolation.ReadCommitted, DbIsolation.RepeatableRead, DbIsolation.Serializable }
+    for level in read levels {
+        var tx = db.begin(DbTransactionOptions { isolation = level })
+        assert(try await tx.queryValueAsync<string>($"show transaction_isolation", token) == $"{level}".toString())
+        try await tx.commitAsync(token)
+    }
+    var reading = db.begin(DbTransactionOptions { readOnly = true })
+    assert(try await reading.queryValueAsync<string>($"show transaction_read_only", token) == "on")
+    match await reading.executeAsync($"create table sg_test_never (a int)", token) {
+        Error(Statement(failure)) => assert(failure.code == "25006")
+        _ => panic("a write in a transaction that only reads")
+    }
+    try await reading.rollbackAsync(token)
+    assert(try await db.queryValueAsync<string>($"show transaction_read_only", token) == "off")
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a transaction keeps what it did or nothing, an error of the server ends it, and an inner one saves it" {
+    try transactions().wait()
+}
+
+// A work that reads the table, then writes a row; at each of its first `meet` tries, a serializable
+// transaction of another connection reads the table and writes a row between the two, and commits.
+// Each read what the other writes, so the server ends the work with `40001` at its write or its
+// commit.
+async Result<long, DbError> skewed(ref DbConnection first, ref DbConnection second, read SqlText table, nint meet, ref nint tries) {
+    var token = CancellationToken.None
+    var serializable = DbTransactionOptions { isolation = DbIsolation.Serializable }
+    return await first.transactionAsync<long, DbError>(serializable, tx => {
+        tries += 1
+        long before = try await tx.queryValueAsync<long>($"select count(*) from {table}", token)
+        if tries <= meet {
+            var other = second.begin(serializable)
+            _ = try await other.queryValueAsync<long>($"select count(*) from {table}", token)
+            _ = try await other.executeAsync($"insert into {table} values ({-1})", token)
+            try await other.commitAsync(token)
+        }
+        _ = try await tx.executeAsync($"insert into {table} values ({before + 1})", token)
+        try await tx.commitAsync(token)
+        return Ok(before + 1)
+    }, token)
+}
+
+async Result<void, DbError> serializationFailures(SqlText table) {
+    var token = CancellationToken.None
+    var first = try await connect()
+    var second = try await connect()
+    nint tries = 0
+    assert(try await skewed(ref first, ref second, table, 1, ref tries) == 2)
+    assert(tries == 2)
+    tries = 0
+    match await skewed(ref first, ref second, table, 9, ref tries) {
+        Error(Conflict(failure)) => assert(failure.code == "40001" && failure.isTransient())
+        _ => panic("a write skewed at every try")
+    }
+    assert(tries == 5)
+    // What the tries wrote was rolled back; what the other connection wrote was kept.
+    assert(try await first.queryValueAsync<long>($"select count(*) from {table}", token) == 7)
+    try await first.closeAsync()
+    try await second.closeAsync()
+    return Ok()
+}
+
+// Makes a table the two connections share, runs `work` on it, and drops it, whatever `work` gave.
+async Result<void, DbError> onShared(SqlText table, SqlText columns, Func<SqlText, async Result<void, DbError>> work) {
+    var token = CancellationToken.None
+    var db = try await connect()
+    _ = try await db.executeAsync($"create table {table} {columns}", token)
+    var result = await work(table.clone())
+    _ = try await db.executeAsync($"drop table {table}", token)
+    try await db.closeAsync()
+    return result
+}
+
+test "transactionAsync runs its work again when the server ends it for a failure of serialization, five times at most" {
+    try onShared(tableNamed("sg_test_skew"), SqlText.trusted("(n bigint)"), serializationFailures).wait()
+}
+
+// Updates the row `mine`, then the row `theirs`, in a transaction run by `transactionAsync`. At the
+// first try, once it holds `mine`, it waits until the connection `other` holds the other row, which it
+// says by a lock of its own taken after it: the two then ask for each other's row, a deadlock, which the
+// server ends by ending one of the two transactions, whichever it finds first. The connection is the
+// task's own, and is closed at its end; what is given is how many tries it took.
+async Result<nint, DbError> crossing(DbConnection db, SqlText table, long mine, long theirs, long other) {
+    var token = CancellationToken.None
+    nint tries = 0
+    var done = await db.transactionAsync<nint, DbError>(DbTransactionOptions {}, tx => {
+        tries += 1
+        _ = try await tx.executeAsync($"update {table} set n = n + 1 where id = {mine}", token)
+        if tries == 1 {
+            _ = try await tx.executeAsync($"select pg_advisory_xact_lock({mine})", token)
+            while try await tx.queryValueAsync<long>($"select count(*) from pg_locks where locktype = 'advisory' and pid = {other}", token) == 0 {
+                _ = await Task.delay(10, token)
+            }
+        }
+        _ = try await tx.executeAsync($"update {table} set n = n + 1 where id = {theirs}", token)
+        try await tx.commitAsync(token)
+        return Ok(tries)
+    }, token)
+    try await db.closeAsync()
+    return done
+}
+
+async Result<void, DbError> deadlocks(SqlText table) {
+    var token = CancellationToken.None
+    var one = try await connect()
+    var two = try await connect()
+    _ = try await one.executeAsync($"insert into {table} values (1, 0), (2, 0)", token)
+    long oneId = try await one.queryValueAsync<long>($"select pg_backend_pid()", token)
+    long twoId = try await two.queryValueAsync<long>($"select pg_backend_pid()", token)
+    var first = crossing(one, table.clone(), 1, 2, twoId)
+    var second = crossing(two, table.clone(), 2, 1, oneId)
+    nint tries = try await first
+    tries += try await second
+    // One of the two met the deadlock and ran again.
+    assert(tries == 3)
+    var db = try await connect()
+    assert(try await db.queryAsync<long>($"select n from {table} order by id", token) == List<long> { 2, 2 })
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "transactionAsync runs its work again when the server ends it for a deadlock" {
+    try onShared(tableNamed("sg_test_deadlock"), SqlText.trusted("(id int primary key, n bigint)"), deadlocks).wait()
+}
+
+async Result<void, DbError> cancels() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    // A command that sleeps: its wait cancelled asks the server to stop it, and the next command
+    // runs once its answer is read.
+    var started = Instant.now()
+    var soon = CancellationSource.after(200)
+    match await db.executeAsync($"select pg_sleep(30)", soon.token()) {
+        Error(Cancelled) => {}
+        _ => panic("a sleep whose wait was cancelled")
+    }
+    assert(try await db.queryValueAsync<long>($"select 7", token) == 7)
+    assert(started.elapsed() < Duration.fromSeconds(10))
+    // A reader whose first part is slow.
+    started = Instant.now()
+    var later = CancellationSource.after(300)
+    var slow = db.reader($"select pg_sleep(0.1), g from generate_series(1, 300) g")
+    match await slow.nextAsync(later.token()) {
+        Error(Cancelled) => {}
+        _ => panic("a slow row whose wait was cancelled")
+    }
+    assert(try await db.queryValueAsync<long>($"select 8", token) == 8)
+    assert(started.elapsed() < Duration.fromSeconds(10))
+    // A token cancelled before the command sends nothing.
+    var cancelled = CancellationSource()
+    cancelled.cancel()
+    assert(await db.executeAsync($"create temporary table never (a int)", cancelled.token()) is Error(Cancelled))
+    assert(try await db.queryValueAsync<long>($"select count(*) from pg_tables where tablename = 'never'", token) == 0)
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a cancelled wait asks the server to stop the command, and the connection goes on" {
+    try cancels().wait()
+}
+
+async Result<void, DbError> whatEachGives() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    // A command that gives rows, run by executeAsync: its rows are let go of, and counted.
+    assert(try await db.executeAsync($"select g from generate_series(1, 3000) g", token) == 3000)
+    _ = try await db.executeAsync($"create temporary table t (n int)", token)
+    assert(try await db.executeAsync($"insert into t values (1), (2) returning n", token) == 2)
+    // A reader of a command that gives none has no rows.
+    var rows = db.reader($"insert into t values ({3})")
+    assert(!try await rows.nextAsync(token) && rows.columns() == 0)
+    assert(try await db.queryValueAsync<long>($"select count(*) from t", token) == 3)
+    assert(try await db.executeAsync($"update t set n = n + 1", token) == 3)
+    assert(try await db.executeAsync($"delete from t where n > {2}", token) == 2)
+    // A COPY with the program is refused, and the connection goes on.
+    match await db.executeAsync($"copy (select 1) to stdout", token) {
+        Error(Statement(failure)) => assert(failure.message.contains("COPY"))
+        _ => panic("a COPY to the program")
+    }
+    match await db.executeAsync($"copy t from stdin", token) {
+        Error(Statement(failure)) => assert(failure.message.contains("COPY"))
+        _ => panic("a COPY from the program")
+    }
+    assert(try await db.queryValueAsync<long>($"select count(*) from t", token) == 1)
+    // A notice of the server, of a table not there, is no error.
+    assert(try await db.executeAsync($"drop table if exists not_there", token) == 0)
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "executeAsync lets go of the rows of a command that gives them, and a reader of one that gives none has none" {
+    try whatEachGives().wait()
+}
+
+async Result<void, DbError> session() {
+    var token = CancellationToken.None
+    var db = try await connect()
+    assert(try await db.queryValueAsync<string>($"show timezone", token) == "UTC")
+    assert(try await db.queryValueAsync<string>($"show client_encoding", token) == "UTF8")
+    assert((try await db.queryValueAsync<string>($"show datestyle", token)).startsWith("ISO"))
+    // The server's casts between its two kinds of moment agree with the driver.
+    var moment = DateTime.fromUnixSeconds(1797845400)
+    assert(try await db.queryValueAsync<DateTime>($"select {moment}::timestamp", token) == moment)
+    assert(try await db.queryValueAsync<DateTime>($"select '2026-12-21 09:30:00'::timestamp::timestamptz", token) == moment)
+    // A zone the program sets is read with its offset.
+    _ = try await db.executeAsync($"set time zone 'Asia/Kolkata'", token)
+    assert(try await db.queryValueAsync<DateTime>($"select {moment}", token) == moment)
+    assert(try await db.queryValueAsync<string>($"select {moment}::text", token) == "2026-12-21 15:00:00+05:30")
+    try await db.closeAsync()
+    // An address no server answers, and a cancelled token.
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    match await Sql.openAsync(drivers, "postgres://127.0.0.1:1/none", token) {
+        Error(CannotConnect(failure)) => assert(failure.message.length() > 0)
+        _ => panic("a port no server listens on")
+    }
+    var cancelled = CancellationSource()
+    cancelled.cancel()
+    assert(await Sql.openAsync(drivers, server(), cancelled.token()) is Error(Cancelled))
+    return Ok()
+}
+
+test "a connection reads its text in UTF-8, its moments in ISO and its zone as UTC" {
+    try session().wait()
+}
