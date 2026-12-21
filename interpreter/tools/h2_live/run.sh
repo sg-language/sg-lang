@@ -21,6 +21,15 @@ within() {
   perl -e 'alarm shift @ARGV; exec @ARGV or die "cannot run $ARGV[0]: $!\n"' "$seconds" "$@"
 }
 trap 'kill "${pids[@]}" 2>/dev/null || true; rm -rf "$work"' EXIT
+# Waits for a server to write `ready` to its log, 10 s at most. One that does not, which could not
+# listen or has ended, ends the run with its log, so that what failed is seen.
+ready() {
+  local log=$1 name=$2
+  for _ in $(seq 100); do grep -q ready "$log" 2>/dev/null && return 0; sleep 0.1; done
+  echo "FAIL  $name did not say it was ready within 10 s:"
+  cat "$log"
+  exit 1
+}
 cd "$work"
 
 # A root of P-256 and a server for localhost and 127.0.0.1 under it.
@@ -83,7 +92,9 @@ check() {
 }
 
 for how in interpreted built; do
-  port=$((20000 + RANDOM % 20000))
+  # A port below 32768, where Linux begins the ports it gives this machine's own connections, so that
+  # none of them holds the one chosen.
+  port=$((20000 + RANDOM % 12000))
   if [ $how = interpreted ]; then
     "$sg" server.sg "$port" server.pem server.key > server.log 2>&1 &
   else
@@ -91,7 +102,7 @@ for how in interpreted built; do
   fi
   server_pid=$!
   pids+=($server_pid)
-  for _ in $(seq 100); do grep -q ready server.log 2>/dev/null && break; sleep 0.1; done
+  ready server.log "the server ($how)"
   plain=http://127.0.0.1:$port
   alone=http://127.0.0.1:$((port + 1))
   secure=https://localhost:$((port + 2))
@@ -155,14 +166,16 @@ file: nghttpd, prior knowledge:
 file: nghttpd, TLS with ALPN:
   who: nghttpd
   big: 300000 bytes'
-port=$((20000 + RANDOM % 20000))
+# A port below 32768, where Linux begins the ports it gives this machine's own connections, so that
+# none of them holds the one chosen.
+port=$((20000 + RANDOM % 12000))
 ./goserver-built "$port" server.pem server.key > goserver.log 2>&1 &
 pids+=($!)
 nghttpd --no-tls -d files $((port + 2)) > nghttpd.log 2>&1 &
 pids+=($!)
 nghttpd -d files $((port + 3)) server.key server.pem > nghttpd-tls.log 2>&1 &
 pids+=($!)
-for _ in $(seq 100); do grep -q ready goserver.log 2>/dev/null && break; sleep 0.1; done
+ready goserver.log "Go's server"
 sleep 0.5
 servers=("Go, prior knowledge" "http://127.0.0.1:$port" "Go, TLS with ALPN" "https://localhost:$((port + 1))"
   "file: nghttpd, prior knowledge" "http://127.0.0.1:$((port + 2))" "file: nghttpd, TLS with ALPN" "https://localhost:$((port + 3))")

@@ -94,7 +94,9 @@ cp "$here/client.sg" "$here/echo.go" "$here/go.mod" .
 if ! $only_system; then go build -o echo-server . 2>&1; fi
 
 failed=0
-port=$((20000 + RANDOM % 20000))
+# A port below 32768, where Linux begins the ports it gives this machine's own connections, so that
+# none of them holds the one chosen.
+port=$((20000 + RANDOM % 12000))
 # The variables of the environment the client of the next cases runs with.
 with=()
 # case <name> <expected> <server's arguments> -- <client's arguments>
