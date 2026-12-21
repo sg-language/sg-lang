@@ -57,7 +57,9 @@ async Result<void, IoError> main(List<string> args) {
     try server.listen($"127.0.0.1:{port + 1}".toString(), ListenOptions { protocols = HttpProtocols.Http2 })
     var tls = TlsServerOptions { certificates = List<TlsCertificate> { certificate } }
     try server.listen($"127.0.0.1:{port + 2}".toString(), ListenOptions { tls = tls })
+    // Written at once: `print` to a file keeps what it writes until the program ends.
     print("ready")
+    try Stdout.flush()
     var stop = CancellationSource()
     return await server.runAsync(stop.token())
 }

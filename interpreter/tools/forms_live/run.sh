@@ -26,7 +26,9 @@ go build -o go-server ./goserver 2>&1
 
 failed=0
 for how in interpreted built; do
-  port=$((20000 + RANDOM % 20000))
+  # A port below 32768, where Linux begins the ports it gives this machine's own connections, so that
+  # none of them holds the one chosen.
+  port=$((20000 + RANDOM % 12000))
   if [ $how = interpreted ]; then
     "$sg" server.sg "127.0.0.1:$port" > server.log 2>&1 &
   else
@@ -45,7 +47,9 @@ for how in interpreted built; do
   wait "$pid" 2>/dev/null || true
   pid=
 done
-port=$((20000 + RANDOM % 20000))
+# A port below 32768, where Linux begins the ports it gives this machine's own connections, so that
+# none of them holds the one chosen.
+port=$((20000 + RANDOM % 12000))
 ./go-server "127.0.0.1:$port" > server.log 2>&1 &
 pid=$!
 for _ in $(seq 100); do nc -z 127.0.0.1 "$port" 2>/dev/null && break; sleep 0.1; done

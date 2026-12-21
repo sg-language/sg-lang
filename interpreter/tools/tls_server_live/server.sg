@@ -53,6 +53,8 @@ async Result<void, IoError> main(List<string> args) {
     var server = HttpServer(Live {})
     try server.listen($"127.0.0.1:{port}".toString(), ListenOptions { tls = options })
     try server.listen($"127.0.0.1:{port + 1}".toString(), ListenOptions { tls = only13 })
+    // Written at once: `print` to a file keeps what it writes until the program ends.
     print("ready")
+    try Stdout.flush()
     return await server.runAsync(CancellationToken.None)
 }

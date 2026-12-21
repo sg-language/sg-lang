@@ -40,7 +40,9 @@ cp "$here/client.sg" "$here/server.go" "$here/go.mod" .
 "$sg" build --release client.sg -o client-built >/dev/null
 go build -o server . 2>&1
 
-port=$((20000 + RANDOM % 20000))
+# A port below 32768, where Linux begins the ports it gives this machine's own connections, so that
+# none of them holds the one chosen.
+port=$((20000 + RANDOM % 12000))
 ./server "127.0.0.1:$port" server.pem server.key > server.log 2>&1 &
 pids+=($!)
 for _ in $(seq 50); do grep -q ready server.log 2>/dev/null && break; sleep 0.1; done

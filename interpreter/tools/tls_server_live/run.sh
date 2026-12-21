@@ -91,7 +91,9 @@ ossl() {
 
 info='Tls13 * http/1.1 localhost'
 for how in interpreted built; do
-  port=$((20000 + RANDOM % 20000))
+  # A port below 32768, where Linux begins the ports it gives this machine's own connections, so that
+  # none of them holds the one chosen.
+  port=$((20000 + RANDOM % 12000))
   pairs=(localhost.pem:localhost.key rsa.pem:rsa.key ed.pem:ed.key)
   if [ $how = interpreted ]; then
     "$sg" server.sg "$port" "${pairs[@]}" > server.log 2>&1 &
