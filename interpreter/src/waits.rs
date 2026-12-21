@@ -1520,7 +1520,7 @@ fn explained(diag: Diag, name: &str, waits: &HashMap<String, Why>) -> Diag {
                 };
                 let path = match chain.len() {
                     1 => format!("{} {what} here", quoted(&chain[0])),
-                    _ => format!("{} {what} here", chain.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(" calls ")),
+                    _ => format!("{}, which {what} here", chain.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(" calls ")),
                 };
                 return diag.related(*span, path);
             }
