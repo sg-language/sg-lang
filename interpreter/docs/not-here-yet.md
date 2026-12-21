@@ -404,13 +404,10 @@
 - **Of JSON**: a reader of a stream (a value read while the text comes, `serde_json::StreamDeserializer`),
   turning a struct into JSON and back on its own (no reflection or macros: the program writes both by hand),
   JSON Pointer (`/a/0/b`) and JSON Lines (1411).
-- **Of the log**: structured fields (JSON lines, `key = value`), lines kept in memory for a test to read, the
-  logs of the system (syslog, the journal of systemd, the event log of Windows) (3011), a level for each
-  module (`RUST_LOG=my_crate=debug`), the file and line of the call, and a way to force colours on (1412,
-  1455). A writer of the log behind an interface is not coming: a static cannot hold one that owns a file
-  (3008); `Log.toFile` writes a file, and rotation is the file opened again (3009). `Log` takes no lambda: it
-  builds nothing at a level that is off (1447), and a lazy argument of the program's own is a `read Func<string>`
-  given a lambda (3064).
+- **Of the log**: outputs of the program's own, which take the lines in batches into a database or a collector
+  (3977), lines kept in memory by such an output for a test (3982), the logs of the system (syslog, the journal
+  of systemd, the event log of Windows) (3984), and a way to force colours on (1455). The file and the line of
+  a call are in the record of its template, and no line writes them yet.
 - Copying (`clone`), `==`, `compare`, `hash` and the writing of a value go by recursion in compiled code, one frame
   or two for each level of a value that holds itself; the stack of 1 GB holds some thirty million levels (1821).
   Dropping such a value goes on from a list on the heap past 256 calls (2692), as the interpreter lets go of one

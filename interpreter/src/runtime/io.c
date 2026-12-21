@@ -1422,6 +1422,111 @@ static int sg_log_write(sg_str line, int64_t at, int64_t end, sg_str colour, boo
     sg_err_let_go(stderr);
     return 0;
 }
+/* The categories of `Log.of`, each with the level the names given to `Log.setLevelOf` give it, or
+   -1 where none matches it and the program's level decides (choice 3996). A category is never let
+   go: its number is in every `Logger` made of it, which reads its level with no lock, one atomic
+   load, so the table grows by blocks that never move. A category is found by its name behind the
+   lock, as `Log.of` is called once for each static or each part of a program, not for each line. */
+#define SG_LOG_BLOCK 256
+#define SG_LOG_BLOCKS 8192
+typedef struct { uint8_t* name; int64_t len; int level; } sg_log_level;
+static sg_log_level* sg_log_blocks[SG_LOG_BLOCKS];
+static int32_t sg_log_categories = 0;
+static sg_log_level* sg_log_given = NULL;
+static int64_t sg_log_given_len = 0, sg_log_given_cap = 0;
+#if SG_THREADS
+static sg_mtx sg_log_levels_lock = SG_MTX_INIT;
+#define SG_LOG_LEVELS_HOLD() sg_mtx_lock(&sg_log_levels_lock)
+#define SG_LOG_LEVELS_LET_GO() sg_mtx_unlock(&sg_log_levels_lock)
+#else
+#define SG_LOG_LEVELS_HOLD() ((void)0)
+#define SG_LOG_LEVELS_LET_GO() ((void)0)
+#endif
+static inline bool sg_log_same(const uint8_t* a, const uint8_t* b, int64_t len) { return len == 0 || memcmp(a, b, (size_t)len) == 0; }
+/* The level the longest name given that is `name`, or that `name` is under (it and a dot start
+   `name`), gives it; -1 where none is. */
+static int sg_log_found(const uint8_t* name, int64_t len) {
+    int level = -1;
+    int64_t longest = -1;
+    for (int64_t i = 0; i < sg_log_given_len; i++) {
+        sg_log_level* given = &sg_log_given[i];
+        bool under = given->len == len ? sg_log_same(given->name, name, len) : given->len < len && name[given->len] == '.' && sg_log_same(given->name, name, given->len);
+        if (under && given->len > longest) {
+            longest = given->len;
+            level = given->level;
+        }
+    }
+    return level;
+}
+static uint8_t* sg_log_kept(sg_str name) {
+    uint8_t* kept = malloc(name.len > 0 ? (size_t)name.len : 1);
+    if (!kept) abort();
+    SG_KEPT(1);
+    if (name.len > 0) memcpy(kept, name.ptr, (size_t)name.len);
+    return kept;
+}
+static int32_t sg_log_category(sg_str name) {
+    SG_LOG_LEVELS_HOLD();
+    int32_t count = sg_log_categories;
+    for (int32_t i = 0; i < count; i++) {
+        sg_log_level* known = &sg_log_blocks[i / SG_LOG_BLOCK][i % SG_LOG_BLOCK];
+        if (known->len == name.len && sg_log_same(known->name, name.ptr, name.len)) {
+            SG_LOG_LEVELS_LET_GO();
+            return i;
+        }
+    }
+    if (count == SG_LOG_BLOCK * SG_LOG_BLOCKS) {
+        SG_LOG_LEVELS_LET_GO();
+        sg_panic("`Log.of` was given more than 2,097,152 categories", "");
+    }
+    sg_log_level* block = sg_log_blocks[count / SG_LOG_BLOCK];
+    if (!block) {
+        block = calloc(SG_LOG_BLOCK, sizeof *block);
+        if (!block) abort();
+        SG_KEPT(1);
+        __atomic_store_n(&sg_log_blocks[count / SG_LOG_BLOCK], block, __ATOMIC_RELEASE);
+    }
+    sg_log_level* made = &block[count % SG_LOG_BLOCK];
+    made->name = sg_log_kept(name);
+    made->len = name.len;
+    __atomic_store_n(&made->level, sg_log_found(name.ptr, name.len), __ATOMIC_RELAXED);
+    __atomic_store_n(&sg_log_categories, count + 1, __ATOMIC_RELEASE);
+    SG_LOG_LEVELS_LET_GO();
+    return count;
+}
+static int32_t sg_log_level_of(int32_t category) {
+    if (category < 0 || category >= __atomic_load_n(&sg_log_categories, __ATOMIC_ACQUIRE)) return -1;
+    sg_log_level* block = __atomic_load_n(&sg_log_blocks[category / SG_LOG_BLOCK], __ATOMIC_ACQUIRE);
+    return __atomic_load_n(&block[category % SG_LOG_BLOCK].level, __ATOMIC_RELAXED);
+}
+static void sg_log_set_level_of(sg_str name, int32_t level) {
+    SG_LOG_LEVELS_HOLD();
+    int64_t at = 0;
+    while (at < sg_log_given_len && !(sg_log_given[at].len == name.len && sg_log_same(sg_log_given[at].name, name.ptr, name.len))) at++;
+    if (at < sg_log_given_len && level < 0) {
+        SG_KEPT(-1);
+        free(sg_log_given[at].name);
+        sg_log_given[at] = sg_log_given[--sg_log_given_len];
+    } else if (at < sg_log_given_len) {
+        sg_log_given[at].level = level;
+    } else if (level >= 0) {
+        if (sg_log_given_len == sg_log_given_cap) {
+            int64_t cap = sg_log_given_cap ? sg_log_given_cap * 2 : 8;
+            sg_log_level* grown = realloc(sg_log_given, (size_t)cap * sizeof *grown);
+            if (!grown) abort();
+            if (!sg_log_given) SG_KEPT(1);
+            sg_log_given = grown;
+            sg_log_given_cap = cap;
+        }
+        sg_log_given[sg_log_given_len++] = (sg_log_level){ sg_log_kept(name), name.len, level };
+    }
+    int32_t count = sg_log_categories;
+    for (int32_t i = 0; i < count; i++) {
+        sg_log_level* known = &sg_log_blocks[i / SG_LOG_BLOCK][i % SG_LOG_BLOCK];
+        __atomic_store_n(&known->level, sg_log_found(known->name, known->len), __ATOMIC_RELAXED);
+    }
+    SG_LOG_LEVELS_LET_GO();
+}
 static inline int sg_writer_put(sg_writer* w, const uint8_t* bytes, int64_t len) {
     return w->pipe ? sg_write_pipe(w->fd, bytes, len) : sg_write_all(w->fd, bytes, len);
 }

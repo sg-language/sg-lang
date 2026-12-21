@@ -10,4 +10,4 @@ HTTP/1.1 413 Content Too Large, connection: close, content-type: text/plain, con
 HTTP/1.1 200 OK, content-type: text/plain, connection: close, content-length: 49, , connection 10 on `front`, remote true, local true
 HTTP/1.1 200 OK, content-type: text/plain, connection: close, content-length: 51, , connection 11 on `admin`, remote false, local false
 stopped
-<time> ERROR HttpServer: the application gave an error before it answered: invalid input
+<time> ERROR std.http: the application gave an error before it answered: invalid input

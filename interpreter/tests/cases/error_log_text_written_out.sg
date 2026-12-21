@@ -1,0 +1,6 @@
+// A text written out where a line of the log is asked for is the template it would be with `$`
+// (choice 3974).
+void main() {
+    var log = Log.of("shop")
+    log.warn("disk 91% full")
+}

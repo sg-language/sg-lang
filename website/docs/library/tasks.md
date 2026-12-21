@@ -272,7 +272,7 @@ async Result<void, IoError> serve(TcpStream conn, int idleLimit) {
 async void connection(TcpStream conn) {
     if await serve(conn, 30000) is Error(e) {
         var line = $"a connection ended: {e}".toString()
-        Log.warn(line)
+        Log.warn($"{line}")
     }
 }
 

@@ -13770,6 +13770,18 @@ impl<'a> Emitter<'a> {
                 self.made.insert("io".to_string());
                 ("sg_system_log_to_standard_error", Vec::new(), "sg_log_to(-1, NULL, 0);".to_string())
             }
+            SystemCall::LogCategory => {
+                self.made.insert("io".to_string());
+                ("sg_system_log_category", vec![text()], "return sg_log_category(a0);".to_string())
+            }
+            SystemCall::LogLevelOf => {
+                self.made.insert("io".to_string());
+                ("sg_system_log_level_of", vec![Ty::Int(IntTy::Int)], "return sg_log_level_of(a0);".to_string())
+            }
+            SystemCall::LogSetLevelOf => {
+                self.made.insert("io".to_string());
+                ("sg_system_log_set_level_of", vec![text(), Ty::Int(IntTy::Int)], "sg_log_set_level_of(a0, a1);".to_string())
+            }
             SystemCall::LogWrite => {
                 self.made.insert("io".to_string());
                 (

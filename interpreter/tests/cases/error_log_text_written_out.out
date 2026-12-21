@@ -1,0 +1,6 @@
+error: expected `Template<LogLine>`, found `string`
+  a `Template<LogLine>` is a `$"..."` written where it is given, which keeps its text and its values apart; a text has them together
+  --> error_log_text_written_out.sg:5:14
+ 5 |     log.warn("disk 91% full")
+   |              ^^^^^^^^^^^^^^^
+  hint: `$"disk 91% full"`, the text written as a template

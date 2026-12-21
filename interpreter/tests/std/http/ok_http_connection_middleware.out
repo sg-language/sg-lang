@@ -16,12 +16,12 @@ a link that fails:
   nothing was written
 the log of the bytes:
   HTTP/1.1 200 OK, connection on ``
-  DEBUG connection 5 read 46 bytes: GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n
-  DEBUG connection 5 wrote 137 bytes: HTTP/1.1 200 OK\r\ndate: <date>\r\ncontent-type: text/plain\r\nconnection: close\r\ncontent-length: 16\r\n\r\nconnection on ``
+  DEBUG std.http: connection 5 read 46 bytes: GET / HTTP/1.1\r\nhost: x\r\nconnection: close\r\n\r\n
+  DEBUG std.http: connection 5 wrote 137 bytes: HTTP/1.1 200 OK\r\ndate: <date>\r\ncontent-type: text/plain\r\nconnection: close\r\ncontent-length: 16\r\n\r\nconnection on ``
 a listener with a link: HTTP/1.1 200 OK, connection on `front`
 a listener with a link: HTTP/1.1 200 OK, connection on `front`
 a listener with a link: HTTP/1.1 200 OK, connection on `front`
 a listener without: HTTP/1.1 200 OK, connection on `127.0.0.1:0`
 the link counted 3 connections, 3 ended
 stopped
-<time> ERROR HttpServer: a link of connection 4 gave an error: permission denied
+<time> ERROR std.http: a link of connection 4 gave an error: permission denied

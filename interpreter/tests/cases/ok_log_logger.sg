@@ -1,0 +1,54 @@
+// The loggers of categories (choices 3976, 3995, 3996): `Log.of` names the category, `with` adds a
+// field written after the message as `name=value`, and `Log.setLevelOf` gives a category and those
+// under it a level, the longest name deciding, whatever the program's level.
+
+static Logger Orders = Log.of("shop.orders")
+
+int priced(ref int calls, int id) {
+    calls += 1
+    return id * 10
+}
+
+async void work(Logger log, int job) {
+    log.error($"job {job} done")
+}
+
+async void main() {
+    var calls = 0
+    int id = 7
+    Orders.info($"order {id} placed")
+    Orders.debug($"not written, {priced(ref calls, id)}")
+    print($"{Orders.category()} {Orders.isOn(LogLevel.Debug)} {Orders.isOn(LogLevel.Info)} calls {calls}")
+
+    // A field is read when the logger is made, and one of the same name given again replaces it.
+    var log = Orders.with("traceId", "4bf9").with("job", 12).with("job", 13)
+    log.info($"order {id} costs {priced(ref calls, id):D5}")
+    // A text is quoted where a reader would not find its end: empty, a space, a quote, an `=`.
+    Orders.with("empty", "").with("space", "a b").with("quote", "say \"hi\"").with("equals", "a=b").with("line", "a\nb").with("ok", true).with("fraction", 0.5).info($"quoted")
+
+    // The longest name given decides, at the dots of a name: `shop` takes `shop.orders`, not
+    // `shopping`; a category's level holds both ways, below and above the program's.
+    var shopping = Log.of("shopping")
+    var payments = Log.of("shop.orders.payments")
+    Log.setLevelOf("shop", LogLevel.Debug)
+    Orders.debug($"shop is at debug, {priced(ref calls, id)}")
+    shopping.debug($"not written: shopping is not under shop")
+    payments.debug($"payments are under shop")
+    Log.setLevelOf("shop.orders", LogLevel.Error)
+    Orders.warn($"not written: shop.orders is at error")
+    payments.warn($"not written: shop.orders.payments is under shop.orders")
+    Log.of("shop.stock").debug($"shop.stock is under shop")
+    Log.setLevel(LogLevel.Off)
+    Orders.error($"written: a category's level holds over the program's")
+    Log.error($"not written: the program is off")
+    Log.setLevel(LogLevel.Info)
+    print($"calls {calls}")
+
+    // A logger is given to a task, and a copy of the static to a task of a group.
+    var task = work(Orders.with("worker", 1), 5)
+    await task
+    var group = TaskGroup(1)
+    group.add(work(Orders.clone(), 6))
+    await group.whenAll()
+    Orders.with("worker", 2).error($"after the tasks")
+}

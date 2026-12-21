@@ -35,7 +35,7 @@ struct Site : IHttpApplication {
         if path == "/abort" {
             ctx.abort()
             var after = await ctx.response.respondAsync(200, "text/plain", "never".asBytes())
-            Log.error($"after abort: aborted {ctx.aborted.isCancelled()}, answer {(after is Ok ? "sent" : "refused")}".toString())
+            Log.error($"after abort: aborted {ctx.aborted.isCancelled()}, answer {(after is Ok ? "sent" : "refused")}")
             return Ok()
         }
         if path == "/abort-late" {

@@ -1477,6 +1477,17 @@ pub enum SystemCall {
     /// is coloured when `colour` is not empty. An error, naming the file, when the file did not
     /// take the line, which is then written nowhere (choice 3010).
     LogWrite,
+    /// `System.logCategory(name)`: the number of the category `name` of `Log.of`, given it the
+    /// first time it is asked for, with the level the longest name given to `logSetLevelOf` that
+    /// matches it decides (choice 3996).
+    LogCategory,
+    /// `System.logLevelOf(category)`: the level of the category of that number, as a `LogLevel`'s
+    /// number, or -1 where no name given to `logSetLevelOf` matches it and the program's decides.
+    LogLevelOf,
+    /// `System.logSetLevelOf(name, level)`: from now on the category `name` and those under it
+    /// (`name.` and more) have `level`, unless a longer name given matches them; -1 takes the
+    /// name's level away.
+    LogSetLevelOf,
     /// `System.stackLow()`: no more than an eighth of this thread's stack is left (choice 1833),
     /// where `std.json` goes on with a list of its own what it walked by calling itself (1832, 2970).
     StackLow,
@@ -1783,7 +1794,7 @@ impl SystemCall {
     /// How many of the arguments are paths.
     pub fn paths(self) -> usize {
         match self {
-            SystemCall::Current | SystemCall::TempFolder | SystemCall::Unmap | SystemCall::LogToStandardError | SystemCall::LogWrite | SystemCall::VariableNames => 0,
+            SystemCall::Current | SystemCall::TempFolder | SystemCall::Unmap | SystemCall::LogToStandardError | SystemCall::LogWrite | SystemCall::LogCategory | SystemCall::LogLevelOf | SystemCall::LogSetLevelOf | SystemCall::VariableNames => 0,
             SystemCall::Move | SystemCall::Replace | SystemCall::Copy | SystemCall::CreateLink | SystemCall::CreateHardLink => 2,
             _ => 1,
         }

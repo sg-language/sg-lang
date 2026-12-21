@@ -1432,6 +1432,8 @@ struct Shared<'e> {
     /// The file the lines of `Log` go to, once `Log.toFile` opened one (choice 3009); the
     /// standard error while there is none.
     log_file: RefCell<Option<LogFile>>,
+    /// The categories of `Log.of` and the levels given to them (choice 3996).
+    log_levels: RefCell<LogLevels>,
     sched: Sched,
     /// The functions of C the program calls (see `ffi`).
     ffi: crate::ffi::Library,
@@ -1455,6 +1457,59 @@ struct Shared<'e> {
 struct LogFile {
     file: std::fs::File,
     path: Rc<String>,
+}
+
+/// The categories of `Log.of`, each with the level the names given to `Log.setLevelOf` give it,
+/// or -1 where none matches it (choice 3996), as `sg_log_category` keeps them in C.
+#[derive(Default)]
+struct LogLevels {
+    categories: Vec<(Vec<u8>, i32)>,
+    given: Vec<(Vec<u8>, i32)>,
+}
+
+impl LogLevels {
+    /// The level the longest name given that is `name`, or that `name` is under (`name` starts
+    /// with it and a dot), gives it; -1 where none is.
+    fn found(&self, name: &[u8]) -> i32 {
+        let mut level = -1;
+        let mut longest = None;
+        for (given, at) in &self.given {
+            let under = name == given.as_slice() || (name.starts_with(given) && name.get(given.len()) == Some(&b'.'));
+            if under && longest.is_none_or(|length| given.len() > length) {
+                longest = Some(given.len());
+                level = *at;
+            }
+        }
+        level
+    }
+
+    fn category(&mut self, name: &[u8]) -> i32 {
+        let at = match self.categories.iter().position(|(known, _)| known == name) {
+            Some(at) => at,
+            None => {
+                let level = self.found(name);
+                self.categories.push((name.to_vec(), level));
+                self.categories.len() - 1
+            }
+        };
+        i32::try_from(at).expect("fewer categories than an `int` counts")
+    }
+
+    fn level_of(&self, category: usize) -> i32 {
+        self.categories.get(category).map_or(-1, |(_, level)| *level)
+    }
+
+    fn set_level_of(&mut self, name: &[u8], level: i32) {
+        match self.given.iter().position(|(given, _)| given == name) {
+            Some(at) if level < 0 => _ = self.given.remove(at),
+            Some(at) => self.given[at].1 = level,
+            None if level < 0 => {}
+            None => self.given.push((name.to_vec(), level)),
+        }
+        for at in 0..self.categories.len() {
+            self.categories[at].1 = self.found(&self.categories[at].0);
+        }
+    }
 }
 
 /// A value of SG that C holds: an `export` function gave it as a `T*`, and C gives it back,
@@ -4023,7 +4078,7 @@ impl Frame {
 fn shared<'a>(out: &'a mut dyn Write, mut world: World<'a>, ffi: crate::ffi::Library, sources: &'a crate::source::Sources) -> Shared<'a> {
     let source = std::mem::replace(&mut world.input, Box::new(std::io::empty()));
     let input = crate::input::Input::new(source, world.input_waits);
-    Shared { out: RefCell::new(out), world: RefCell::new(world), input: RefCell::new(input), test_err: RefCell::new(String::new()), log_file: RefCell::new(None), sched: Sched::new(), ffi, children: RefCell::new(HashMap::new()), sources, handles: RefCell::new(HashMap::new()), holders: RefCell::new(Vec::new()) }
+    Shared { out: RefCell::new(out), world: RefCell::new(world), input: RefCell::new(input), test_err: RefCell::new(String::new()), log_file: RefCell::new(None), log_levels: RefCell::new(LogLevels::default()), sched: Sched::new(), ffi, children: RefCell::new(HashMap::new()), sources, handles: RefCell::new(HashMap::new()), holders: RefCell::new(Vec::new()) }
 }
 
 pub fn run_program<'a>(prog: &'a Program, sources: &'a crate::source::Sources, out: &'a mut dyn Write, world: World<'a>) -> Result<(), Stop> {
@@ -11133,6 +11188,21 @@ impl<'a, 'e> Interp<'a, 'e> {
         if call == SystemCall::LogWrite {
             return self.log_write(&values);
         }
+        if let SystemCall::LogCategory | SystemCall::LogLevelOf | SystemCall::LogSetLevelOf = call {
+            let int = |at: usize| match values[at] {
+                Value::Int(_, number) => number,
+                _ => unreachable!("the checker makes it an `int`"),
+            };
+            let mut levels = self.io.log_levels.borrow_mut();
+            return Ok(match call {
+                SystemCall::LogCategory => Value::Int(IntTy::Int, i128::from(levels.category(text(0).as_bytes()))),
+                SystemCall::LogLevelOf => Value::Int(IntTy::Int, i128::from(levels.level_of(usize::try_from(int(0)).unwrap_or(usize::MAX)))),
+                _ => {
+                    levels.set_level_of(text(0).as_bytes(), i32::try_from(int(1)).unwrap_or(-1));
+                    Value::Void
+                }
+            });
+        }
         if call == SystemCall::CharCategory {
             let Value::Char(c) = values[0] else { unreachable!("the checker makes it a `char`") };
             return Ok(Value::Int(IntTy::Int, i128::from(crate::unicode::category(c))));
@@ -11542,6 +11612,9 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::VariableNames
             | SystemCall::LogToStandardError
             | SystemCall::LogWrite
+            | SystemCall::LogCategory
+            | SystemCall::LogLevelOf
+            | SystemCall::LogSetLevelOf
             | SystemCall::StackLow
             | SystemCall::CharCategory
             | SystemCall::NameBytes

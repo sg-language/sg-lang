@@ -1,0 +1,24 @@
+// The calls of a template lent run only where `into` is called (choice 3989): a function value of the
+// same shape that takes a lock, `work` given to `Task.run`, is not one of them, so the static the log
+// finds its level in, whose function makes a line, waits for nothing.
+static Logger Orders = Log.of("shop.orders")
+static locked List<string> Lines = List<string>()
+
+void note(string line) {
+    lock Lines as lines {
+        lines.add(line)
+    }
+}
+
+void work(int id) {
+    note($"task {id}".toString())
+    Orders.info($"task {id} done")
+}
+
+void main() {
+    var a = Task.run(work, 1)
+    a.wait()
+    lock Lines as lines {
+        Log.info($"inside a lock block, {lines.length()} lines")
+    }
+}

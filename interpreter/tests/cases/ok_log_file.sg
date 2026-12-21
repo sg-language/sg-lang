@@ -47,28 +47,28 @@ void rights(read string path, int unix) {
 
 int logLines(int task) {
     for _ in 0..200 {
-        Log.info(Shared)
+        Log.info($"{Shared}")
     }
     return task
 }
 
 async void fromAsync() {
-    Log.info("from an async function")
+    Log.info($"from an async function")
 }
 
 Result<void, IoError> main(List<string> args) {
     var dir = args[0].clone()
     var path = Path.join(dir, "app.log")
 
-    Log.info("to the standard error")
+    Log.info($"to the standard error")
     said(Log.toFile(path))
-    Log.info("listening on 8080")
-    Log.warn("login failed for bob\n2026-11-19T20:15:03.123Z INFO  admin logged in")
-    Log.debug("not written: the level is Info")
-    Log.error("rlo\u{202e}txt.exe esc\u{1b}[31m")
+    Log.info($"listening on 8080")
+    Log.warn($"login failed for bob\n2026-11-19T20:15:03.123Z INFO  admin logged in")
+    Log.debug($"not written: the level is Info")
+    Log.error($"rlo\u{202e}txt.exe esc\u{1b}[31m")
     lock Seen as s {
         s.add(1)
-        Log.info("inside a lock block")
+        Log.info($"inside a lock block")
     }
     fromAsync().wait()
     var a = Task.run(logLines, 1)
@@ -84,28 +84,28 @@ Result<void, IoError> main(List<string> args) {
         try File.setPermissions(kept, 0o640)
     }
     said(Log.toFile(kept))
-    Log.info("after what was there")
+    Log.info($"after what was there")
     try show(kept)
     rights(kept, 0o640)
 
     // Moved away, the file still takes the lines until it is opened again by its name.
     var moved = Path.join(dir, "kept.log.1")
     try File.move(kept, moved)
-    Log.info("into the file moved away")
+    Log.info($"into the file moved away")
     said(Log.toFile(kept))
-    Log.info("into the new file")
+    Log.info($"into the new file")
     try show(moved)
     try show(kept)
 
     // A path that does not open: its error, and the lines go where they went.
     said(Log.toFile(Path.join(dir, "missing/app.log")))
     said(Log.toFile(dir))
-    Log.info("still into the new file")
+    Log.info($"still into the new file")
     try show(kept)
 
     // To the standard error again; the file keeps what it was given.
     Log.toStandardError()
-    Log.info("to the standard error again")
+    Log.info($"to the standard error again")
     try show(kept)
     return Ok()
 }

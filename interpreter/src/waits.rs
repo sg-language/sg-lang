@@ -50,12 +50,16 @@ enum Why {
 
 /// How a function reached by a call through a value was given to it: to a `Func` that does
 /// not wait, lent to a `read Func<..., async R>` (choice 3039), or kept as an async function value of the
-/// program (choice 3604). A call through a value may run one given the way it is called.
+/// program (choice 3604), or the calls of a template lent, which `into` runs. A call through a
+/// value may run one given the way it is called.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Given {
     Plain,
     Lent,
     Kept,
+    /// The calls of a template lent, which only `into` runs: never a function value of the same
+    /// shape (choice 3989).
+    Template,
 }
 
 /// What one body does that matters here, in the order it is written.
@@ -125,7 +129,7 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
                 // The calls of a template lent run where the function it is lent to calls
                 // `into` (choice 3989), as a lambda's run where it is called.
                 if let ExprKind::LentTemplate { lambda, .. } = &expr.kind {
-                    lambdas.push((format!("{LAMBDA}{}{TEMPLATE}", lambda.id), &lambda.body, 1, Ty::Void, Given::Plain));
+                    lambdas.push((format!("{LAMBDA}{}{TEMPLATE}", lambda.id), &lambda.body, 1, Ty::Void, Given::Template));
                 }
             },
             &mut |_| {},
@@ -412,7 +416,7 @@ fn held_in(body: &Block, holds: &HashMap<String, Why>, taken: &[(String, usize, 
                     let diag = Diag::error(*name_span, format!("this function value could be {}, which holds the thread until it is done, and an async function does not hold its thread", could_be(&target)));
                     explained(diag, &target, holds).note(NO_HOLD).hint(RUN_APART)
                 }),
-                _ if template_into(expr).is_some() => value_target(taken, holds, 1, &Ty::Void, Given::Plain).map(|target| {
+                _ if template_into(expr).is_some() => value_target(taken, holds, 1, &Ty::Void, Given::Template).map(|target| {
                     let diag = Diag::error(template_into(expr).expect("tested"), format!("`into` could run {}, which holds the thread until it is done, and an async function does not hold its thread", could_be(&target)));
                     explained(diag, &target, holds).note(NO_HOLD).hint(RUN_APART)
                 }),
@@ -948,7 +952,7 @@ fn look(expr: &Expr, scan: &mut Body, taken: &mut Vec<(String, usize, Ty, Given)
         ExprKind::Call { args, name_span, callee: Callee::Value { .. } | Callee::FieldValue(..), .. }
         | ExprKind::Method { args, name_span, callee: Callee::FieldValue(..), .. } => scan.values.push((args.len(), expr.ty.clone(), *name_span, lent_async(expr))),
         // `text.into(ref made)` runs the calls of a template lent, as a function value.
-        _ if template_into(expr).is_some() => scan.values.push((1, Ty::Void, template_into(expr).expect("tested"), Given::Plain)),
+        _ if template_into(expr).is_some() => scan.values.push((1, Ty::Void, template_into(expr).expect("tested"), Given::Template)),
         // A method of the items calls the function it is given (choice 3023).
         _ if item_func(expr).is_some() => match item_func(expr).expect("tested") {
             ItemFunc::Named(name, span) => scan.calls.push((name.to_string(), span)),
@@ -1385,7 +1389,7 @@ fn inside(body: &Block, waits: &HashMap<String, Why>, taken: &[(String, usize, T
                     let diag = Diag::error(*name_span, format!("this function value could be {}, which waits, and a `lock` block does not wait", could_be(&target)));
                     explained(diag, &target, waits).note(NO_WAIT).hint("call it before the block or after it")
                 }),
-                _ if template_into(expr).is_some() => value_target(taken, waits, 1, &Ty::Void, Given::Plain).map(|target| {
+                _ if template_into(expr).is_some() => value_target(taken, waits, 1, &Ty::Void, Given::Template).map(|target| {
                     let diag = Diag::error(template_into(expr).expect("tested"), format!("`into` could run {}, which waits, and a `lock` block does not wait", could_be(&target)));
                     explained(diag, &target, waits).note(NO_WAIT).hint("make it before the block or after it")
                 }),

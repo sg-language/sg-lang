@@ -764,7 +764,7 @@ struct HttpCell : IDisposable {
         var empty = List<byte>()
         if done is Error(e) {
             if this.writing.answer == HttpAnswerState.NotBegun {
-                Log.error($"HttpServer: the application gave an error before it answered: {e}".toString())
+                HttpLog.error($"the application gave an error before it answered: {e}")
                 if !this.writing.open {
                     return false
                 }
@@ -2119,3 +2119,6 @@ long? httpConnectionsOfSystem() {
         return files - HttpFilesKept
     }
 }
+
+// The lines the server writes, of the category `std.http` (choice 3976).
+static Logger HttpLog = Log.of("std.http")

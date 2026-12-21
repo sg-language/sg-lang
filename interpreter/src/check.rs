@@ -1244,6 +1244,8 @@ fn std_makers(short: &str) -> &'static str {
         "Clock" => "`Clock.system()`, or `Clock.manual(start)` for a clock a test moves",
         "Checks" => "nothing: the `decode` the compiler writes gives one to `validate`",
         "Secret" => "`Secret(text)`, or read from a text, as a decoder of JSON reads one",
+        "Logger" => "`Log.of(\"shop.orders\")`, then `logger.with(\"traceId\", id)` for one with a field more",
+        "LogLine" => "nothing: a `$\"...\"` given as a `LogText` is made into one inside `std`",
         "Random" => "`Random.fromSeed(seed)` gives the same numbers for the same seed, `Random.fromSystem()` different ones on every run",
         "SecureRandom" => "nothing is made: the functions are called on the type, `SecureRandom.fill(ref bytes)`, `SecureRandom.hexString(32)`",
         "Directory" => "nothing is made: the functions are called on the type, `Directory.list(path)`, `Directory.create(path)`",
@@ -10947,9 +10949,6 @@ struct LoopCx {
 
 struct Checker<'a> {
     names: &'a Names,
-    /// The calls `Log.debug(text)` and the others already put inside `if Log.isOn(...)`, by
-    /// where they start (choice 1447).
-    log_guarded: HashSet<usize>,
     /// What each variable that keeps a `$"..."` (choice 2343) keeps, by the `id` of the
     /// variable: made into a type where one is asked for, or lent as a `Template<R>`
     /// (proposal 9 of the template).
@@ -11472,7 +11471,6 @@ impl<'a> Checker<'a> {
             carried: Vec::new(),
             arm: None,
             unsafe_at: None,
-            log_guarded: HashSet::new(),
             kept_lines: HashMap::new(),
             lent_templates: HashSet::new(),
             null_under_condition: Vec::new(),
@@ -14294,79 +14292,6 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// `Log.debug(text)` or `std.Log.debug(text)` as a statement: the level of the language's
-    /// `Log` it writes at, when the call is not guarded yet and `Log` is the language's, not a
-    /// variable, a const, a static or a type of the program (choice 1456).
-    fn log_level_of(&self, expr: &Expr) -> Option<&'static str> {
-        let ExprKind::Method { recv, name, .. } = &expr.kind else { return None };
-        if self.log_guarded.contains(&expr.span.start) {
-            return None;
-        }
-        let language = match &recv.kind {
-            ExprKind::Var(owner) if owner == "Log" => {
-                self.var_named("Log").is_none() && matches!(self.names.full("Log", recv.span), Ok(Some(full)) if full == crate::source::std_type("Log"))
-            }
-            ExprKind::Field { recv: module, name, .. } if name == "Log" => {
-                matches!(&module.kind, ExprKind::Var(written) if written == STD_MODULE) && self.var_named(STD_MODULE).is_none()
-            }
-            _ => false,
-        };
-        if !language {
-            return None;
-        }
-        Some(match name.as_str() {
-            "trace" => "Trace",
-            "debug" => "Debug",
-            "info" => "Info",
-            "warn" => "Warn",
-            "error" => "Error",
-            _ => return None,
-        })
-    }
-
-    /// `Log.debug(text)` becomes `if Log.isOn(std.LogLevel.Debug) { Log.debug(text) }`, so that the
-    /// text of a level that is off is never built (choice 1447); a `$"..."` given to it is made a
-    /// `string` there, inside the `if`.
-    fn guard_log(&mut self, stmt: &mut Stmt) {
-        let StmtKind::Expr(expr) = &mut stmt.kind else { return };
-        let Some(level) = self.log_level_of(expr) else { return };
-        self.log_guarded.insert(expr.span.start);
-        let span = expr.span;
-        let ExprKind::Method { recv, name_span, args, .. } = &mut expr.kind else { unreachable!("tested above") };
-        let name_span = *name_span;
-        for arg in args.iter_mut() {
-            if matches!(arg.kind, ExprKind::Interp(_)) {
-                let at = arg.span;
-                let text = std::mem::replace(arg, Expr { kind: ExprKind::Null, span: at, ty: Ty::Void, moved: false });
-                let made = Expr {
-                    kind: ExprKind::Method { recv: Box::new(text), name: "toString".to_string(), name_span: at, args: Vec::new(), callee: Callee::Plain },
-                    span: at,
-                    ty: Ty::Void,
-                    moved: false,
-                };
-                *arg = Expr { kind: ExprKind::Borrow { mutable: false, expr: Box::new(made) }, span: at, ty: Ty::Void, moved: false };
-            }
-        }
-        let at = |kind: ExprKind| Expr { kind, span: name_span, ty: Ty::Void, moved: false };
-        let owner = |name: &str| at(ExprKind::Var(name.to_string()));
-        let log = (**recv).clone();
-        // `std.LogLevel.Debug`: the language's, whatever the program names `LogLevel`; a variable
-        // named `std` hides the module, and then `LogLevel` is written alone.
-        let levels = match self.var_named(STD_MODULE) {
-            None => at(ExprKind::Field { recv: Box::new(owner(STD_MODULE)), name: "LogLevel".to_string(), name_span, index: 0 }),
-            Some(_) => owner("LogLevel"),
-        };
-        let level = at(ExprKind::Field { recv: Box::new(levels), name: level.to_string(), name_span, index: 0 });
-        let cond = Expr {
-            kind: ExprKind::Method { recv: Box::new(log), name: "isOn".to_string(), name_span, args: vec![level], callee: Callee::Plain },
-            span,
-            ty: Ty::Void,
-            moved: false,
-        };
-        let call = std::mem::replace(&mut stmt.kind, StmtKind::Break(None));
-        stmt.kind = StmtKind::If { cond, then: vec![Stmt { kind: call, span: stmt.span }], els: None, after: Vec::new() };
-    }
-
     /// `var (q, r) = e`: `e` is a tuple of as many items as the parentheses name, and a name
     /// that is the name of an item stands at its place (choices 2745, 2759).
     fn unpack_fits(&self, unpack: &Unpack, ty: &Ty, init: &Expr) -> Res<()> {
@@ -14480,7 +14405,6 @@ impl<'a> Checker<'a> {
     }
 
     fn stmt(&mut self, stmt: &mut Stmt) -> Res<()> {
-        self.guard_log(stmt);
         self.type_asked(stmt)?;
         let stmt_span = stmt.span;
         match &mut stmt.kind {
@@ -17239,9 +17163,14 @@ impl<'a> Checker<'a> {
         // values apart, which a text has lost.
         if let (Ty::Str, Ty::Template(made)) = (found.strip_borrow(), expected) {
             let text = &self.src[expr.span.start..expr.span.end];
+            // A text written out, with no brace in it, is the template it would be with `$`.
+            let hint = match matches!(expr.kind, ExprKind::Str(_)) && text.starts_with('"') && !text.contains(['{', '}']) {
+                true => format!("`${text}`, the text written as a template"),
+                false => format!("`$\"{{{text}}}\"`, a template whose one value is the text"),
+            };
             return Err(Diag::error(expr.span, format!("expected `{expected}`, found `{found}`"))
                 .note(format!("a `Template<{made}>` is a `$\"...\"` written where it is given, which keeps its text and its values apart; a text has them together"))
-                .hint(format!("`$\"{{{text}}}\"`, a template whose one value is the text")));
+                .hint(hint));
         }
         // A text where a type made from a template is asked for: the template keeps the text and its
         // values apart, which a text has lost.
@@ -22106,11 +22035,6 @@ impl<'a> Checker<'a> {
                     (None, None) => handled_all = true,
                 },
             }
-            // `Some(v) => Log.debug(...)`: the call goes into the body, where it is guarded.
-            if unused && arm.value.as_ref().is_some_and(|value| self.log_level_of(value).is_some()) {
-                let value = arm.value.take().expect("tested above");
-                arm.body.push(Stmt { span: value.span, kind: StmtKind::Expr(value) });
-            }
             for stmt in arm.body.iter_mut() {
                 self.stmt(stmt)?;
             }
@@ -26787,6 +26711,9 @@ impl<'a> Checker<'a> {
             "colourTerminal" => (SystemCall::ColourTerminal, Vec::new(), Ty::Bool),
             "logToStandardError" => (SystemCall::LogToStandardError, Vec::new(), Ty::Void),
             "logWrite" => (SystemCall::LogWrite, vec![text(), Ty::Int(IntTy::Nint), Ty::Int(IntTy::Nint), text(), Ty::Bool], io(Ty::Void)),
+            "logCategory" => (SystemCall::LogCategory, vec![text()], Ty::Int(IntTy::Int)),
+            "logLevelOf" => (SystemCall::LogLevelOf, vec![Ty::Int(IntTy::Int)], Ty::Int(IntTy::Int)),
+            "logSetLevelOf" => (SystemCall::LogSetLevelOf, vec![text(), Ty::Int(IntTy::Int)], Ty::Void),
             "stackLow" => (SystemCall::StackLow, Vec::new(), Ty::Bool),
             // Answered when the function is compiled, as the whole condition of an `if`, which
             // `type_asked` takes away before the condition is read.
