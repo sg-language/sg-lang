@@ -45,6 +45,7 @@ carries it, byte for byte, comments too. So a note about a whole file goes into 
 | `net_async.c` | `NET_ASYNC_RUNTIME` | A loop of epoll, kqueue or AFD for each thread of the pool | a program with the network the async way |
 | `process_async.c` | `PROCESS_ASYNC_RUNTIME` | `System.waitAsync` | a program that waits for another the async way |
 | `udp_async.c` | `UDP_ASYNC_RUNTIME` | `System.lookupAsync` | a program that looks up a name the async way |
+| `socket_wait.c` | `SOCKET_WAIT_RUNTIME` | `SystemSocket.waitAsync` | a program that waits for a socket a library of C keeps |
 | `signals.c` | `SIGNALS_RUNTIME` | `Signals.listen` and a `SignalListener` | a program that listens for signals |
 | `watch.c` | `WATCH_RUNTIME` | `Directory.watch` and a `DirectoryWatcher` | a program that watches a folder |
 | `test_support.c` | `TEST_SUPPORT` | What the `test` blocks call | a program of tests |

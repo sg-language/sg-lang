@@ -1258,6 +1258,7 @@ fn std_makers(short: &str) -> &'static str {
         "Command" => "`Command(\"ls\")`, then `cmd.arg(word)`",
         "Process" => "`cmd.start()`",
         "Received" => "`socket.receiveFrom(ref buffer)`",
+        "SystemSocket" => "nothing is made: the function is called on the type, `SystemSocket.waitAsync(handle, SocketReady.Read, token)`",
         "Crc32" => "`Crc32()`, then `c.update(bytes)` and `c.value()`; or `Crc32.of(bytes)` at once",
         "Sha256" => "`Sha256()`, then `h.update(bytes)` and `h.finish()`; or `Sha256.of(bytes)` at once",
         "Sha384" => "`Sha384()`, then `h.update(bytes)` and `h.finish()`; or `Sha384.of(bytes)` at once",
@@ -26282,7 +26283,7 @@ impl<'a> Checker<'a> {
                 ],
                 Ty::Task(Box::new(io(Ty::Int(IntTy::Int)))),
             ),
-            "udpBind" | "udpConnect" | "udpSend" | "udpSendAsync" | "udpReceive" | "udpReceiveAsync" | "socketAddress" | "streamAddress" | "streamOption" | "unixStreamOption" | "hangUpCancels" | "unixHangUpCancels" | "closeSocket" | "udpAdopt" | "interfaceIndex" | "lookup" | "lookupAsync" => {
+            "udpBind" | "udpConnect" | "udpSend" | "udpSendAsync" | "udpReceive" | "udpReceiveAsync" | "socketWaitAsync" | "socketAddress" | "streamAddress" | "streamOption" | "unixStreamOption" | "hangUpCancels" | "unixHangUpCancels" | "closeSocket" | "udpAdopt" | "interfaceIndex" | "lookup" | "lookupAsync" => {
                 let fd = || Ty::Int(IntTy::Long);
                 let address = || [Ty::Bool, Ty::Int(IntTy::Ulong), Ty::Int(IntTy::Ulong), Ty::Int(IntTy::Int), Ty::Int(IntTy::Uint)];
                 let bits = || Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Ulong)))));
@@ -26298,6 +26299,7 @@ impl<'a> Checker<'a> {
                     "udpSendAsync" => (SystemCall::UdpSendAsync, [send(), vec![token()]].concat(), task(Ty::Void)),
                     "udpReceive" => (SystemCall::UdpReceive, vec![fd(), buffer(Ty::Ref), bits(), Ty::Bool], io(Ty::Void)),
                     "udpReceiveAsync" => (SystemCall::UdpReceiveAsync, vec![fd(), buffer(Ty::Ref), bits(), Ty::Bool, token()], task(Ty::Void)),
+                    "socketWaitAsync" => (SystemCall::SocketWaitAsync, vec![fd(), Ty::Int(IntTy::Int), token()], task(Ty::Int(IntTy::Int))),
                     "socketAddress" => (SystemCall::SocketName, vec![fd(), Ty::Bool, bits()], Ty::Bool),
                     "streamAddress" => (SystemCall::StreamName, vec![Ty::Read(Box::new(Ty::Socket(Net::Tcp))), Ty::Bool, bits()], Ty::Bool),
                     "streamOption" => (SystemCall::StreamOption, vec![Ty::Read(Box::new(Ty::Socket(Net::Tcp))), Ty::Int(IntTy::Int), Ty::Int(IntTy::Long)], io(Ty::Void)),
@@ -26320,7 +26322,7 @@ impl<'a> Checker<'a> {
         self.args(name, args, &params, span)?;
         if matches!(
             call,
-            SystemCall::WaitAsync | SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::LookupAsync | SystemCall::TrustAsync | SystemCall::SignalNextAsync | SystemCall::WatchWaitAsync | SystemCall::YieldAsync
+            SystemCall::WaitAsync | SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::SocketWaitAsync | SystemCall::LookupAsync | SystemCall::TrustAsync | SystemCall::SignalNextAsync | SystemCall::WatchWaitAsync | SystemCall::YieldAsync
         ) {
             if !self.is_async {
                 return Err(Diag::error(span, format!("`System.{name}` is awaited in an async function")));

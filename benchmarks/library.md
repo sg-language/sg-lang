@@ -557,6 +557,10 @@ the server and its clients talk back and forth inside one program, their sockets
 threads and each message wakes another core: the echo of 64 bytes takes 1.30 times `tokio`'s time <!-- site: leave out -->(1.01 before, 1.208 s)<!-- site: end --> and 1,000 connections at once 1.25 times <!-- site: leave out -->(0.788 s before)<!-- site: end -->. `tokio` waits on one loop, which keeps both
 ends on one thread; [Slower than C](slower-than-c.md) keeps the case. <!-- site: leave out -->Before choices 1687 to 1690 the addresses took 2.262 s, a text made for every host, and 1,000 connections at once held 6.6 MB, each task carrying 600 bytes for each call of the network it waits in.<!-- site: end -->
 
+`SystemSocket.waitAsync`, the wait for a socket a library of C keeps (choice 3939), is not measured yet: each wait
+puts a copy of the number on the loop and takes it away again, two calls of the system and a copy where a
+socket of `std` stays on its loop. It is measured with the module before the preview.
+
 ### Several pieces at once
 
 `trials/server/pieces/pieces.sg` and `pieces.c` send a head of 100 bytes and a body of 4 KB 200,000 times, or of

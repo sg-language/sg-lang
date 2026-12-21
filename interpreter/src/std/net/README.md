@@ -4,9 +4,10 @@ The module `std.net`, inside the language's own module (see [`std`](../README.md
 connection: where a socket is (`SocketAddress`), a socket that sends and receives datagrams (`UdpSocket`) and
 what one receive gave (`Received`); and what a datagram socket does not set itself: sending to every host of a
 network (broadcast), the time to live of what it sends, the sizes of the system's buffers, a port that several
-programs share, and multicast (`UdpOptions`, `Multicast`).
+programs share, and multicast (`UdpOptions`, `Multicast`); and the wait of an async function for a socket a
+library of C keeps (`SystemSocket`, `SocketReady`).
 
-Types: `SocketAddress`, `UdpSocket`, `Received`, `UdpOptions`, `Multicast`. Every function, with programs that
+Types: `SocketAddress`, `UdpSocket`, `Received`, `UdpOptions`, `Multicast`, `SystemSocket`, `SocketReady`. Every function, with programs that
 run: [Network](https://sg-lang.org/library/network) and [Socket options](https://sg-lang.org/library/netoptions)
 on the site.
 
@@ -52,14 +53,16 @@ datagrams of the group, and `receiveFrom` takes the first.
 
 ## What is here
 
-- `net.sg`: addresses and datagram sockets; the calls of the system under them (`System.udpBind`,
-  `System.udpSend`, `System.lookup` and the others) are the compiler's own.
+- `net.sg`: addresses and datagram sockets, and the wait for a socket of C; the calls of the system under them
+  (`System.udpBind`, `System.udpSend`, `System.lookup`, `System.socketWaitAsync` and the others) are the
+  compiler's own.
 - `options.sg`: the options of a datagram socket (`netoptions.sg` of the package until choice 2972).
 - `interpreter/tests/std/net/`: programs of one file, each with the `.out` file of what it prints. `cargo test`
   in `interpreter/` runs each interpreted and compiled, under the
   sanitizers; `sg <name>.sg` there runs one, and `UPDATE_GOLDEN=1 cargo test --release --test golden` writes the
   `.out` files again. They hold what every machine answers alike. The tests of `UdpSocket` and `SocketAddress`
-  are in `interpreter/tests/cases` (`ok_udp_address`, `ok_udp_async`, `ok_udp_from_handle` and the others).
+  are in `interpreter/tests/cases` (`ok_udp_address`, `ok_udp_async`, `ok_udp_from_handle` and the others);
+  `ok_net_socket_wait` waits for a socket of `std` and for sockets that functions of C made.
 - `interpreter/tests/std/net/environment`: `check.sg`, what the network of the machine decides (broadcast, a
   group's datagrams reaching two sockets of one port, the loop, a link-local address answered), run by
   `datagrams_on_this_machine` in `interpreter/tests/cli.rs` with what the machine has; a check that cannot run

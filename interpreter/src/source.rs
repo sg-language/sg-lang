@@ -227,10 +227,10 @@ pub static STD_MODULES: &[StdModule] = &[
         name: "net",
         module: "std.net",
         files: &[
-            ("net/net.sg", include_str!("std/net/net.sg"), &["SocketAddress", "UdpSocket", "Received", "IpNetwork"]),
+            ("net/net.sg", include_str!("std/net/net.sg"), &["SocketAddress", "UdpSocket", "Received", "IpNetwork", "SocketReady", "SystemSocket"]),
             ("net/options.sg", include_str!("std/net/options.sg"), &["UdpOptions", "Multicast"]),
         ],
-        types: &["SocketAddress", "UdpSocket", "Received", "IpNetwork", "UdpOptions", "Multicast"],
+        types: &["SocketAddress", "UdpSocket", "Received", "IpNetwork", "SocketReady", "SystemSocket", "UdpOptions", "Multicast"],
     },
     StdModule { name: "sql", module: "std.sql", files: &[("sql/sql.sg", include_str!("std/sql/sql.sg"), SQL), ("sql/text.sg", include_str!("std/sql/text.sg"), SQL), ("sql/read.sg", include_str!("std/sql/read.sg"), SQL)], types: SQL },
     StdModule {

@@ -1,6 +1,6 @@
 ---
 title: The network
-description: TcpListener and TcpStream, UnixListener and UnixStream for sockets of the machine, UdpSocket for datagrams, SocketAddress and IpNetwork.
+description: TcpListener and TcpStream, UnixListener and UnixStream for sockets of the machine, UdpSocket for datagrams, SocketAddress and IpNetwork, and the wait for a socket a library of C keeps.
 sidebar_position: 12
 ---
 
@@ -9,8 +9,9 @@ sidebar_position: 12
 `TcpListener` takes connections at a port and `TcpStream` is one connection, a stream of bytes that is read and written.
 `UnixListener` and `UnixStream` are the same at a path of the machine, for a server that nothing reaches over
 the network. `UdpSocket` sends and receives datagrams, each a message of its own, `SocketAddress` is where a
-socket is, and `IpNetwork` a network of addresses. The four types of a connection are built into the language;
-`UdpSocket`, `Received`, `SocketAddress` and `IpNetwork` are written in SG in `std.net`, inside the module `std`.
+socket is, and `IpNetwork` a network of addresses. `SystemSocket` waits for a socket that a library of C keeps.
+The four types of a connection are built into the language; `UdpSocket`, `Received`, `SocketAddress`,
+`IpNetwork`, `SystemSocket` and `SocketReady` are written in SG in `std.net`, inside the module `std`.
 
 A socket has no `close`: it is closed where it ends, as a file is. Each call gives a `Result` with an `IoError`;
 those of the network are `ConnectionRefused`, `ConnectionReset`, `AddressInUse`, `AddressNotAvailable`,
@@ -241,6 +242,47 @@ as long as the longest message the program takes keeps `MessageTooLong` away; a 
 only a datagram of no bytes. Broadcast, the time to live, the sizes of the buffers, a shared port and multicast are
 in [`UdpOptions` and `Multicast`](./netoptions.md).
 
+## `SystemSocket`
+
+A library of C that keeps its own socket, libpq, libcurl's multi interface, c-ares, libssh2, reads and writes it
+itself and says which way it waits. An async function waits for that without holding its thread, as here for
+the number of a `UdpSocket` in the place of a library's:
+
+```sg
+async Result<void, IoError> main() {
+    var socket = try UdpSocket.bind("127.0.0.1:0")
+    var handle = socket.handle()
+    print(try await SystemSocket.waitAsync(handle, SocketReady.Either))
+    var sender = try UdpSocket.bind("127.0.0.1:0")
+    try await sender.sendToAsync("hi".asBytes(), socket.localAddress())
+    print(try await SystemSocket.waitAsync(handle, SocketReady.Read))
+    print(try await SystemSocket.waitAsync(handle, SocketReady.Either))
+    return Ok()
+}
+```
+
+```text
+Write
+Read
+Either
+```
+
+A driver over libpq waits so for the answer of a command, `PQsocket(conn)` its handle, and calls
+`PQconsumeInput` each time the socket is ready, until `PQisBusy` says the answer has come.
+
+| Signature | What it does |
+|---|---|
+| `SystemSocket.waitAsync(long handle, SocketReady wanted)` | In an async function, awaited, with a token that may come last: waits until the socket is ready the way `wanted` asks, and gives a `Result<SocketReady, IoError>`, the way it is ready |
+
+`SocketReady` is `Read`, `Write` or `Either`. Asked, `Either` waits for the first of the two ways; given back, it
+says both are ready. To be read is bytes to read, the other side's close or a failure, which the next call of the
+library meets; to be written is room to write, or a failure. The socket is asked as it is now, so one ready
+already gives at once, whatever came before: the library may have left bytes it did not read. The handle is a
+`long`, as `handle()` gives one: a descriptor on Linux and macOS, a `SOCKET` on Windows. Nothing is kept of it
+after the call, and a wait for the number of a socket that `std` owns does not harm it, so the call needs no
+`unsafe`. A number that is not open, or on Windows not a socket, is the error of the system; a cancel ends the
+wait at once.
+
 ## `SocketAddress`
 
 | Signature | What it does |
@@ -325,5 +367,7 @@ true
 In the interpreter a socket that is not ready gives the turn to another task, and when none can run the
 scheduler waits for the sockets with `poll`. Compiled, a call without `Async` waits in the system, and an async
 one on the loop of the network (epoll on Linux, kqueue on macOS, the driver under the sockets on an I/O
-completion port on Windows), which a thread of the pool with nothing to do waits on. A cancel ends a wait at once
-and loses nothing that came.
+completion port on Windows), which a thread of the pool with nothing to do waits on. `SystemSocket.waitAsync`
+puts a copy of the number on the loop once, for that wait alone; on Windows, where the driver answers one
+question for a socket at a time, it shares the question out for the socket with every other wait for it. A cancel
+ends a wait at once and loses nothing that came.

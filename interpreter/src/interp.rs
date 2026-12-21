@@ -796,11 +796,11 @@ struct ChanWait {
     told: bool,
 }
 
-/// What a fiber waits for outside the run: a socket to be ready to read (or, `true`, to
-/// write), or a piece of work on a thread of its own to end.
+/// What a fiber waits for outside the run: a socket to be ready to read, to write, or either, or a
+/// piece of work on a thread of its own to end.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Outside {
-    Socket(crate::sys::RawFd, bool),
+    Socket(crate::sys::RawFd, crate::net::Want),
     Work(u64),
 }
 
@@ -1197,8 +1197,8 @@ impl Sched {
         let mut sockets = Vec::new();
         let mut owners = Vec::new();
         for (&fiber, what) in &state.outside {
-            if let Outside::Socket(fd, write) = *what {
-                sockets.push((fd, if write { crate::net::Want::Write } else { crate::net::Want::Read }));
+            if let Outside::Socket(fd, want) = *what {
+                sockets.push((fd, want));
                 owners.push(fiber);
             }
         }
@@ -6191,7 +6191,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                             });
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            if self.wait_for(Outside::Socket(fd, false), source.as_ref(), at)? {
+                            if self.wait_for(Outside::Socket(fd, crate::net::Want::Read), source.as_ref(), at)? {
                                 return Ok(failed(io_cancelled()));
                             }
                         }
@@ -6221,7 +6221,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                             return Ok(ok(Value::Int(IntTy::Nint, got as i128)));
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            if self.wait_for(Outside::Socket(fd, false), source.as_ref(), at)? {
+                            if self.wait_for(Outside::Socket(fd, crate::net::Want::Read), source.as_ref(), at)? {
                                 return Ok(failed(io_cancelled()));
                             }
                         }
@@ -6251,7 +6251,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                     match (&*stream).write(&bytes[sent..]) {
                         Ok(n) => sent += n,
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            if self.wait_for(Outside::Socket(fd, true), source.as_ref(), at)? {
+                            if self.wait_for(Outside::Socket(fd, crate::net::Want::Write), source.as_ref(), at)? {
                                 return Ok(failed(io_cancelled()));
                             }
                         }
@@ -10960,6 +10960,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 | SystemCall::UdpSendAsync
                 | SystemCall::UdpReceive
                 | SystemCall::UdpReceiveAsync
+                | SystemCall::SocketWaitAsync
                 | SystemCall::SocketName
                 | SystemCall::StreamName
                 | SystemCall::StreamOption
@@ -11462,6 +11463,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::UdpSendAsync
             | SystemCall::UdpReceive
             | SystemCall::UdpReceiveAsync
+            | SystemCall::SocketWaitAsync
             | SystemCall::SocketName
             | SystemCall::StreamName
             | SystemCall::StreamOption
@@ -12066,7 +12068,7 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// ended, which the module awaits where it is written.
     fn datagrams(&mut self, call: SystemCall, args: &'a [Expr], frame: &mut Frame) -> Res<Value> {
         let at = args[0].span;
-        let is_async = matches!(call, SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::LookupAsync);
+        let is_async = matches!(call, SystemCall::UdpSendAsync | SystemCall::UdpReceiveAsync | SystemCall::SocketWaitAsync | SystemCall::LookupAsync);
         let given = if is_async { &args[..args.len() - 1] } else { args };
         let mut values = Vec::new();
         for arg in given {
@@ -12124,13 +12126,46 @@ impl<'a, 'e> Interp<'a, 'e> {
                             break ok(Value::Void);
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            if self.wait_for(Outside::Socket(fd(), true), source.as_ref(), at)? {
+                            if self.wait_for(Outside::Socket(fd(), crate::net::Want::Write), source.as_ref(), at)? {
                                 break failed(io_cancelled());
                             }
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
                         Err(error) => break io_failed(error),
                     }
+                }
+            }
+            // A socket a function of C keeps (choice 3939): how it is ready now, asked with a `poll`
+            // that does not wait, and otherwise the wait of the scheduler, which sees it as it is.
+            // Woken, the wait gives the way it waited for, as the loop of compiled code does, though
+            // another reader of the socket took what was there meanwhile; for either way it asks
+            // again which one, and waits again if neither is now.
+            SystemCall::SocketWaitAsync if cancelled => failed(io_cancelled()),
+            SystemCall::SocketWaitAsync => {
+                let wanted = (number(1) & 3) as u8;
+                let want = match wanted {
+                    1 => crate::net::Want::Read,
+                    2 => crate::net::Want::Write,
+                    _ => crate::net::Want::Either,
+                };
+                let mut woken = false;
+                loop {
+                    match crate::net::ready_now(fd(), wanted) {
+                        Ok(0) if woken && wanted != 3 => {
+                            self.socket_done()?;
+                            break ok(Value::Int(IntTy::Int, i128::from(wanted)));
+                        }
+                        Ok(0) => {}
+                        Ok(bits) => {
+                            self.socket_done()?;
+                            break ok(Value::Int(IntTy::Int, i128::from(bits)));
+                        }
+                        Err(error) => break failed(io_cause(Some(&error), error.raw_os_error())),
+                    }
+                    if self.wait_for(Outside::Socket(fd(), want), source.as_ref(), at)? {
+                        break failed(io_cancelled());
+                    }
+                    woken = true;
                 }
             }
             SystemCall::UdpReceive | SystemCall::UdpReceiveAsync if cancelled => failed(io_cancelled()),
@@ -12154,7 +12189,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                             break ok(Value::Void);
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            if self.wait_for(Outside::Socket(fd(), false), source.as_ref(), at)? {
+                            if self.wait_for(Outside::Socket(fd(), crate::net::Want::Read), source.as_ref(), at)? {
                                 break failed(io_cancelled());
                             }
                         }
@@ -13080,7 +13115,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                     return Ok(Ok(false));
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    if self.wait_for(Outside::Socket(fd, false), source, at)? {
+                    if self.wait_for(Outside::Socket(fd, crate::net::Want::Read), source, at)? {
                         return Ok(Ok(true));
                     }
                 }
