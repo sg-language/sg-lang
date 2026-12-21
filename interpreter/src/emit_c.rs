@@ -797,6 +797,8 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         exit_blocks: Vec::new(),
         frames: Vec::new(),
         closing: None,
+        ending_starts: String::new(),
+        ending_calls: HashSet::new(),
         tracked: HashSet::new(),
         show_places: HashMap::new(),
         at: false,
@@ -822,6 +824,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         kept_types: Vec::new(),
         kept_records: Vec::new(),
     };
+    emitter.find_ending_calls(prog);
     // Every struct and enum is named first, so that a type can point at itself or at a later
     // one. Then the types themselves, each after the types it holds by value.
     for decl in &prog.structs {
@@ -1387,6 +1390,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         let _ = writeln!(out, "static const sg_site sg_site_{number} = {site};");
     }
     out.push('\n');
+    out.push_str(&emitter.ending_starts);
     out.push_str(&bodies);
     if tests {
         out.push_str(TEST_RUNNER);
@@ -3555,6 +3559,13 @@ struct Emitter<'a> {
     /// While an async function that may drop a writer is written: where it is, for the thread
     /// that closes the writers it drops (see `closing_line`).
     closing: Option<String>,
+    /// What starts the async `dispose` of a type, written after the records of the tasks it
+    /// names (`sg_site_N`).
+    ending_starts: String,
+    /// The functions that do not wait and may end a value whose `dispose` is async, by full
+    /// name: their body names such a value, or calls one of them. A statement of an async
+    /// function that calls one awaits those ends after it (`stmt_mentions_writer`).
+    ending_calls: HashSet<String>,
     /// The functions of the language's own module that take where they were called from, as
     /// a last parameter `sg_caller`: a panic in them is shown at the call of the program that led
     /// there (see `tracks`).
@@ -5739,6 +5750,8 @@ impl<'a> Emitter<'a> {
                 self.owns_writer(inner, seen)
             }
             Ty::Map(key, value) | Ty::Entry(key, value) | Ty::Result(key, value) => self.owns_writer(key, seen) || self.owns_writer(value, seen),
+            // A value whose `dispose` is async goes on the list of its task as a writer does.
+            Ty::Struct(name) if self.disposes_async(name) => true,
             Ty::Struct(name) | Ty::Enum(name) => {
                 if seen.contains(name) {
                     return false;
@@ -5752,6 +5765,49 @@ impl<'a> Emitter<'a> {
             }
             _ => false,
         }
+    }
+
+    /// The functions that do not wait and may end a value whose `dispose` is async
+    /// (`ending_calls`), found by going over the calls until no more are found.
+    fn find_ending_calls(&mut self, prog: &'a Program) {
+        if !prog.structs.iter().any(|decl| self.disposes_async(&decl.name)) {
+            return;
+        }
+        let methods = prog.structs.iter().map(|decl| (&decl.name, &decl.methods)).chain(prog.enums.iter().map(|decl| (&decl.name, &decl.methods)));
+        let bodies: Vec<(String, &Block)> = prog
+            .funcs
+            .iter()
+            .filter(|func| !func.is_async)
+            .map(|func| (func.name.clone(), &func.body))
+            .chain(methods.flat_map(|(owner, methods)| methods.iter().filter(|method| !method.is_async).map(move |method| (format!("{owner}.{}", method.name), &method.body))))
+            .collect();
+        loop {
+            let mut grew = false;
+            for (name, body) in &bodies {
+                if !self.ending_calls.contains(name) && self.mentions_writer(body) {
+                    self.ending_calls.insert(name.clone());
+                    grew = true;
+                }
+            }
+            if !grew {
+                return;
+            }
+        }
+    }
+
+    /// The full name of the function a call names, when it names one of the program.
+    fn called_name(expr: &Expr) -> Option<String> {
+        match &expr.kind {
+            ExprKind::Call { name, callee: Callee::Plain, .. } => Some(name.clone()),
+            ExprKind::Call { callee: Callee::Static { owner, name }, .. } | ExprKind::Method { callee: Callee::Static { owner, name }, .. } => Some(format!("{owner}.{name}")),
+            ExprKind::Method { name, callee: Callee::Method { owner, .. }, .. } => Some(format!("{owner}.{name}")),
+            _ => None,
+        }
+    }
+
+    /// Whether the struct of this name has an async `dispose`, awaited where the value ends.
+    fn disposes_async(&self, name: &str) -> bool {
+        self.structs.get(name).is_some_and(|decl| decl.disposable() && decl.methods.iter().any(|method| method.name == "dispose" && method.is_async))
     }
 
     /// Whether a value that owns a writer, or a borrow of one, is anywhere in the body: a
@@ -5768,7 +5824,7 @@ impl<'a> Emitter<'a> {
         let mut found = false;
         let mut each = |expr: &Expr| {
             if !found {
-                found = self.owns_writer(&reached(&expr.ty), &mut Vec::new());
+                found = self.owns_writer(&reached(&expr.ty), &mut Vec::new()) || Self::called_name(expr).is_some_and(|name| self.ending_calls.contains(&name));
             }
         };
         match (&stmt.kind, whole) {
@@ -5796,10 +5852,7 @@ impl<'a> Emitter<'a> {
     /// (`sg_closing_run` on a thread of input and output), in the order they were dropped.
     fn closing_line(&self) -> Option<String> {
         let loc = self.closing.as_ref()?;
-        Some(format!(
-            "if (sg_job_now->closing) {{ sg_closing_io sg_cl = {{ .list = sg_job_now->closing }}; sg_job_now->closing = NULL; \
-             sg_io_start(&sg_cl.io, sg_closing_run, {loc}); SG_RESUME(0); if (!sg_io_done(&sg_cl.io)) return false; }}"
-        ))
+        Some(format!("if (sg_job_now->closing) {{ sg_ending sg_en; sg_ends_begin(&sg_en); SG_RESUME(0); if (!sg_ends_poll(&sg_en, {loc})) return false; }}"))
     }
 
     /// Whether the code being written is inside a `lock` block, which does not wait.
@@ -7982,7 +8035,21 @@ impl<'a> Emitter<'a> {
                 true => String::new(),
                 false => format!("    f_{name}_dispose(v);\n"),
             };
-            drops.insert_str(0, &format!("    if (v->sg_gone) return;\n    v->sg_gone = 1;\n{call}"));
+            if !call.is_empty() && self.disposes_async(&decl.name) {
+                // An async `dispose` is awaited where the value ends: the value is moved to a
+                // block of its own, which the task's list holds until its `dispose` has ended,
+                // and then what it holds ends (`sg_end_put`).
+                self.made.extend(["closing".to_string(), "io".to_string(), "async io".to_string(), "tasks".to_string()]);
+                let method = decl.methods.iter().find(|method| method.name == "dispose").expect("it is disposable");
+                let site = self.site(c_string("dispose"), method.name_span).value;
+                let start = cname(&format!("{}.dispose", decl.name));
+                let _ = writeln!(self.glue_protos, "static sg_task* sg_ends_S_{name}(void* p);\nstatic void sg_endr_S_{name}(void* p);");
+                let _ = writeln!(self.ending_starts, "static sg_task* sg_ends_S_{name}(void* p) {{ return &a_start_{start}({site}, (S_{name}*)p)->head; }}");
+                let _ = writeln!(self.glue, "static void sg_endr_S_{name}(void* p) {{\n    S_{name}* v = p;\n{drops}    free(p);\n}}");
+                drops = format!("    if (v->sg_gone) return;\n    v->sg_gone = 1;\n    S_{name}* held = malloc(sizeof *held);\n    if (!held) abort();\n    *held = *v;\n    sg_end_put(held, sg_ends_S_{name}, sg_endr_S_{name});\n");
+            } else {
+                drops.insert_str(0, &format!("    if (v->sg_gone) return;\n    v->sg_gone = 1;\n{call}"));
+            }
             deep_drops.insert_str(0, &format!("    if (v->sg_gone) return;\n    v->sg_gone = 1;\n{call}"));
             steps.insert(0, (false, format!("if (v->sg_gone) return SG_DEEP_DONE; v->sg_gone = 1; {} ", call.trim())));
             let _ = writeln!(forgets, "    v->sg_gone = 1;");

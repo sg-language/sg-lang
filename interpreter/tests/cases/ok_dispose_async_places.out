@@ -1,0 +1,30 @@
+-- sync main
+async end in sync main
+after sync main block
+-- order of a block
+sync end c
+async end b
+sync end a
+-- nested
+async end outer
+async end inner
+-- list
+async end item 1
+async end item 2
+after clear
+-- shared
+one share left
+async end shared
+after last share
+-- lock
+after lock
+-- sync callee
+async end made in a sync callee
+after sync callee
+-- thread
+async end on a thread
+after thread
+async end taken out of a lock
+async end shared 3
+async end shared 2
+end

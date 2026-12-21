@@ -5967,13 +5967,14 @@ fn disposal_rules(prog: &Program, structs: &Structs, copyable: &Said, names: &Na
             }
             (Some(_), Some(method)) => {
                 let sig = &info.methods["dispose"];
-                let shaped = sig.this == Some(This::Ref) && sig.holder.is_none() && sig.params.is_empty() && sig.ret == Ty::Void && !sig.is_async;
+                // An async `dispose` is awaited where the value ends in an async task, and waited
+                // for where it ends outside one.
+                let shaped = sig.this == Some(This::Ref) && sig.holder.is_none() && sig.params.is_empty() && sig.ret == Ty::Void;
                 if !shaped {
                     let diag = Diag::error(method.name_span, "`dispose` is written `void dispose(ref this)`: it takes the value it ends and nothing else, and gives nothing");
-                    return Err(match (sig.is_async, sig.ret == Ty::Void) {
-                        (true, _) => diag.note("it runs where the value ends, which may be in code that is not async, so it does not await"),
-                        (false, false) => diag.note("nobody calls it, so there is nobody to give a value or an error to; a `close(this)` that gives a `Result` can, with `: IClosable`"),
-                        _ => diag,
+                    return Err(match sig.ret == Ty::Void {
+                        false => diag.note("nobody calls it, so there is nobody to give a value or an error to; a `close(this)` that gives a `Result` can, with `: IClosable`"),
+                        true => diag,
                     });
                 }
                 if copyable.contains(&decl.name) {

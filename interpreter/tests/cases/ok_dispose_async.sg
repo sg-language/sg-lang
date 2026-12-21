@@ -1,0 +1,50 @@
+struct Tx : IDisposable {
+    string name
+
+    public async void dispose(ref this) {
+        await Task.delay(1)
+        print($"rolled back {this.name}")
+    }
+}
+
+struct Unit {
+    Tx tx
+    int n
+}
+
+async Result<void, string> fails(string name) {
+    print($"began {name}")
+    var tx = Tx { name = name }
+    _ = try failing()
+    print("not here")
+    return Ok()
+}
+
+Result<int, string> failing() {
+    return Error("boom")
+}
+
+void endsInSync(Tx tx) {
+    print($"sync end of {tx.name}")
+}
+
+async void main() {
+    if true {
+        var tx = Tx { name = "block" }
+        print("in block")
+    }
+    print("after block")
+    if await fails("try") is Error(e) {
+        print($"error {e}")
+    }
+    print("after try")
+    if true {
+        var unit = Unit { tx = Tx { name = "field" }, n = 1 }
+    }
+    print("after field")
+    endsInSync(Tx { name = "sync callee" })
+    print("after sync callee")
+    var tx = Tx { name = "first" }
+    tx = Tx { name = "second" }
+    print("after reassign")
+}

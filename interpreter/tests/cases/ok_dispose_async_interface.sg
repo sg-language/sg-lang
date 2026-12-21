@@ -1,0 +1,43 @@
+interface IHandle : IDisposable {
+    read string name(read this)
+}
+
+struct Conn : IHandle {
+    string label
+
+    public read string name(read this) {
+        return this.label
+    }
+
+    public async void dispose(ref this) {
+        await Task.delay(1)
+        print($"async end {this.label}")
+    }
+}
+
+struct Holder<T> : IDisposable {
+    T value
+    string label
+
+    public async void dispose(ref this) {
+        await Task.delay(1)
+        print($"async end of holder {this.label}")
+    }
+}
+
+async void viaInterface() {
+    IHandle* h = new Conn { label = "behind an interface" }
+    print($"holding {h.name()}")
+}
+
+async void generic() {
+    var holder = Holder<int> { value = 1, label = "of int" }
+    var nested = Holder<Conn> { value = Conn { label = "held" }, label = "of conn" }
+}
+
+async void main() {
+    await viaInterface()
+    print("after interface")
+    await generic()
+    print("after generic")
+}

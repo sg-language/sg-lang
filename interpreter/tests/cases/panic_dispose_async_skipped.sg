@@ -1,0 +1,30 @@
+struct Conn : IDisposable {
+    string label
+
+    public async void dispose(ref this) {
+        await Task.delay(1)
+        print($"async end {this.label}")
+    }
+}
+
+struct Plain : IDisposable {
+    string label
+
+    public void dispose(ref this) {
+        print($"sync end {this.label}")
+    }
+}
+
+// A panic that unwinds awaits no `dispose`: the sync one runs, and what the value holds ends.
+async void panics() {
+    var plain = Plain { label = "before a panic" }
+    var c = Conn { label = "before a panic" }
+    panic("stop")
+}
+
+async void main() {
+    var group = TaskGroup()
+    group.add(panics())
+    await group.whenAll()
+    print("after panic")
+}

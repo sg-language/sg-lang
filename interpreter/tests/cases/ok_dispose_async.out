@@ -1,0 +1,15 @@
+in block
+rolled back block
+after block
+began try
+rolled back try
+error boom
+after try
+rolled back field
+after field
+sync end of sync callee
+rolled back sync callee
+after sync callee
+rolled back first
+after reassign
+rolled back second

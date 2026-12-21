@@ -1,0 +1,88 @@
+struct Tx : IDisposable {
+    string name
+
+    public async void dispose(ref this) {
+        await Task.delay(1)
+        print($"async end {this.name}")
+    }
+}
+
+struct Plain : IDisposable {
+    string name
+
+    public void dispose(ref this) {
+        print($"sync end {this.name}")
+    }
+}
+
+struct Outer : IDisposable {
+    string name
+    Tx inner
+
+    public async void dispose(ref this) {
+        await Task.delay(1)
+        print($"async end {this.name}")
+    }
+}
+
+struct Count {
+    int n
+}
+
+void makesItself() {
+    var tx = Tx { name = "made in a sync callee" }
+}
+
+void onThread(string name) {
+    var tx = Tx { name = name }
+}
+
+async void inAsync() {
+    print("-- order of a block")
+    if true {
+        var a = Plain { name = "a" }
+        var b = Tx { name = "b" }
+        var c = Plain { name = "c" }
+    }
+    print("-- nested")
+    if true {
+        var o = Outer { name = "outer", inner = Tx { name = "inner" } }
+    }
+    print("-- list")
+    var list = List<Tx>()
+    list.add(Tx { name = "item 1" })
+    list.add(Tx { name = "item 2" })
+    list.clear()
+    print("after clear")
+    print("-- shared")
+    var s = new shared Tx { name = "shared" }
+    var t = share s
+    s = new shared Tx { name = "shared 2" }
+    print("one share left")
+    t = new shared Tx { name = "shared 3" }
+    print("after last share")
+    print("-- lock")
+    var counter = new shared locked Count { n = 0 }
+    var tx = Tx { name = "taken out of a lock" }
+    lock counter as c {
+        c.n += 1
+    }
+    print("after lock")
+    print("-- sync callee")
+    makesItself()
+    print("after sync callee")
+    print("-- thread")
+    var th = Task.run(onThread, "on a thread")
+    await th
+    print("after thread")
+}
+
+void main() {
+    print("-- sync main")
+    if true {
+        var tx = Tx { name = "in sync main" }
+    }
+    print("after sync main block")
+    inAsync().wait()
+    print("end")
+}

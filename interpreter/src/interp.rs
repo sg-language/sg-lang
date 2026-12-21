@@ -6580,7 +6580,11 @@ impl<'a, 'e> Interp<'a, 'e> {
             for (name, cells) in batch {
                 let func = self.methods[&*name]["dispose"];
                 let value = cell(Value::Struct(name, Fields::plain(cells)));
-                self.call(func, Some(Value::Borrow(value.clone())), Vec::new(), func.name_span)?;
+                // An async `dispose` is awaited where the value ends, and a panic that unwinds
+                // awaits nothing: what the value holds ends without it, as compiled code does.
+                if !(func.is_async && UNWINDING.with(Flag::get)) {
+                    self.call(func, Some(Value::Borrow(value.clone())), Vec::new(), func.name_span)?;
+                }
                 drop(value);
                 self.disposals()?;
             }

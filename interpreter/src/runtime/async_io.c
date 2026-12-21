@@ -539,6 +539,48 @@ static void sg_closing_run(sg_io* io) {
         c = next;
     }
 }
+/* Where an async function awaits what its task dropped, in the order it was dropped: the
+   writers at the head of the list are written and closed on a thread of input and output, and
+   a value whose `dispose` is async has its `dispose` awaited, then what it holds ends, which may
+   put more on the list. In the frame of the function, from `sg_ends_begin`; `sg_ends_poll` is
+   false while it waits. */
+typedef struct { sg_closing_io cl; struct sg_task* t; sg_closing* value; } sg_ending;
+static inline void sg_ends_begin(sg_ending* e) {
+    e->cl.list = NULL;
+    e->t = NULL;
+    e->value = NULL;
+}
+static bool sg_ends_poll(sg_ending* e, const char* loc) {
+    for (;;) {
+        if (e->cl.list) {
+            if (!sg_io_done(&e->cl.io)) return false;
+            e->cl.list = NULL;
+        }
+        if (e->t) {
+            if (!sg_ready(e->t, loc)) return false;
+            sg_task_free(e->t);
+            e->t = NULL;
+            sg_closing* c = e->value;
+            e->value = NULL;
+            c->rest(c->held);
+            free(c);
+        }
+        sg_closing* head = (sg_closing*)sg_job_now->closing;
+        if (!head) return true;
+        if (head->held) {
+            sg_job_now->closing = head->next;
+            e->value = head;
+            e->t = head->start(head->held);
+            continue;
+        }
+        sg_closing* last = head;
+        while (last->next && !last->next->held) last = last->next;
+        sg_job_now->closing = last->next;
+        last->next = NULL;
+        e->cl.list = head;
+        sg_io_start(&e->cl.io, sg_closing_run, loc);
+    }
+}
 #endif
 /* The async read done in place: the input is taken for it if no other task has it; a task
    that has it may be waiting for the system, so then the read goes to a thread. `SG_IN_GIVE`
