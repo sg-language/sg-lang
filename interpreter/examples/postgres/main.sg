@@ -1,9 +1,9 @@
 // A program on a server of PostgreSQL, through the driver of the example over libpq (choices 3938 to
-// 3946): `sg examples/postgres postgres:///shop`, the address libpq's own. libpq is linked as SQLite
-// is, by `-L` and the folder of `libpq` where it is not where the C compiler looks:
-// `sg -L /opt/homebrew/opt/libpq/lib examples/postgres postgres:///shop`. Its tests, which ask for a
-// server too, are run with the address in `SG_TEST_POSTGRES`:
-// `SG_TEST_POSTGRES=postgres:///shop sg test examples/postgres`.
+// 3946): `sg examples/postgres postgres:///shop`, the address libpq's own. libpq 17 or later is
+// linked as SQLite is, with `-L` and its folder where the C compiler does not look, the folder of
+// `libpq.dylib` of Homebrew's PostgreSQL on macOS: `sg -L <that folder> examples/postgres
+// postgres:///shop`. Its tests, which ask for a server too, are run with the address in
+// `SG_TEST_POSTGRES`: `SG_TEST_POSTGRES=postgres:///shop sg test examples/postgres`.
 use postgres
 
 struct Job : IDecodable {

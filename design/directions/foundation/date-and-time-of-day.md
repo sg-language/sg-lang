@@ -175,8 +175,10 @@ What SG takes from them, by what they had to take back ([choice
 - **A date and a time with no place** (Java's `LocalDateTime`, Temporal's `PlainDateTime`, PostgreSQL's
   `timestamp`): a picture of a calendar and a clock, which is a moment only with its place. The moment a program
   means is a `DateTime`, and PostgreSQL's own wiki asks programs not to keep moments in a `timestamp`; a meeting
-  fixed to the clocks of a city, kept as a day, a time and the city, waits for zones by name. How the driver of
-  [part 13](postgres.md#values) reads a `timestamp` is decided there.
+  fixed to the clocks of a city, kept as a day, a time and the city, waits for zones by name. The driver of
+  [part 13](postgres.md#the-driver-of-the-example) reads a `timestamp` as a moment in UTC, as one of SQLite with no
+  offset is read, in a connection whose zone is UTC ([choices 3940 and
+  3944](../../decisions/2026-12-21.md#postgresql-through-libpq-and-a-socket-of-c)).
 - **A time with an offset and no day:** PostgreSQL's `time with time zone`, which its manual does not recommend,
   and RFC 3339's `full-time`, JSON Schema's `time`.
 - **A year and a month, or a month and a day** (Temporal's `PlainYearMonth` and `PlainMonthDay`): the first day of

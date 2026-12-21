@@ -64,6 +64,10 @@ transaction and its savepoints among them. A third,
 `wire`, sends the commands of a connection over a socket to a server in a task of its own, which runs them on
 another driver, so that a command waits and a token cancels it on the wire. They are examples of a driver, not
 packages; the tests there run the same checks on the three.
+[`interpreter/examples/postgres`](../../../examples/postgres/postgres/postgres.sg) is a driver of PostgreSQL through
+libpq, an example too, which waits for libpq's socket with `SystemSocket.waitAsync`; its tests run against the
+server whose address is in `SG_TEST_POSTGRES`, in the job `postgres` of the Linux workflow against PostgreSQL 15
+and 19.
 
 ## Writing a driver
 

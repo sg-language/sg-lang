@@ -138,7 +138,8 @@ program in each rival, so that what a user of SG gets is measured, and not a par
 1. **The ground:** the machines, their provider and budget asked first, wrk2 and h2load, the harness that runs the
    rounds in turns and writes the tables.
 2. **TechEmpower's six,** as soon as the parts they need are built (the server, JSON, routing, the driver of
-   PostgreSQL); the cases of the parts with each part.
+   PostgreSQL, which is the driver of the example over libpq, [part 13](postgres.md): SG is measured over libpq
+   there, as the fastest entries in C are); the cases of the parts with each part.
 3. **The shop,** in SG and in each rival.
 4. **Under load, idle and long, under attack;** the page published.
 

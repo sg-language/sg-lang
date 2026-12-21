@@ -16,8 +16,8 @@ async alone (3862), two layers (3863), the rows read on the connection (3864), a
 command (3866), the errors (3867), bodies of standard SQL (3868), the order (3869) and the proof (3870), each marked
 where it stands. Reading was decided as it was built ([choices 3876 to
 3890](../../decisions/2026-12-20.md#reading-the-rows-of-a-database)), and transactions too ([choices 3931 to
-3937](../../decisions/2026-12-21.md#transactions-of-a-database)). [Slices 1 to 4](#the-slices) are built. A
-driver of PostgreSQL on these contracts is [part 13](postgres.md).*
+3937](../../decisions/2026-12-21.md#transactions-of-a-database)). [Slices 1 to 4](#the-slices) are built. The
+driver of PostgreSQL of the example, over libpq, tests these contracts against a server ([part 13](postgres.md)).*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The contracts](#the-contracts) ·
@@ -339,7 +339,7 @@ as Dapper reads them; and a command that cannot be written with a value inside i
     3864](../../decisions/2026-12-20.md#the-doors-of-a-database)), and the rest as it was built ([choices 3931 to
     3937](../../decisions/2026-12-21.md#transactions-of-a-database)): savepoints are inner transactions, made by
     `tx.begin()`, with no name the program writes (3932); the rollback owed is kept by `std`, not by a
-    `rollbackLater` of the driver (3933); deferrable waits for part 13 (3934). Built on 21 December 2026.*
+    `rollbackLater` of the driver (3933); deferrable waits for a driver of PostgreSQL that asks for it (3934). Built on 21 December 2026.*
 
     ```sg
     var tx = conn.begin(DbTransactionOptions { isolation = DbIsolation.Serializable })   // nothing sent yet
@@ -466,7 +466,8 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 - **A command run again:** prepared once, measured against the same text parsed each time.
 - **What async alone costs** (proposal 2, 6 and 7): a long statement of SQLite and the tasks of its thread, and a
   row read through an async call against one read through a call that does not wait.
-- **At the end,** with the driver of [part 13](postgres.md), in [`benchmarks.md`](benchmarks.md):
+- **At the end,** with the driver of PostgreSQL of the example ([part 13](postgres.md)), in
+  [`benchmarks.md`](benchmarks.md):
   the cases of TechEmpower (a query, twenty queries, updates, fortunes) against ASP.NET Core with Npgsql, Go with
   pgx, and Rust with sqlx and tokio-postgres.
 
@@ -491,7 +492,8 @@ the second and the third.*
    2026 ([choices 3931 to 3937](../../decisions/2026-12-21.md#transactions-of-a-database)): the page
    [Databases](../../../website/docs/library/sql.md#dbtransaction) shows it.*
 5. **The pool:** `DbSource`, a connection reset in a task of its own, the time of a command.
-6. **Prepared statements and batches,** with the driver of part 13, where they pay.
+6. **Prepared statements and batches,** with a driver of PostgreSQL, where they pay: part 13 is the driver of the
+   example over libpq (3938), and whether the slice is built on it is decided when the slice starts.
 
 Each slice runs its tests on the drivers of the example, SQLite and the one in memory, and on a driver of the
 tests that serves the tables in memory over a socket from a task of its own ([choice

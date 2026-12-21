@@ -635,7 +635,9 @@ test "executeAsync lets go of the rows of a command that gives them, and a reade
 async Result<void, DbError> session() {
     var token = CancellationToken.None
     var db = try await connect()
-    assert(try await db.queryValueAsync<string>($"show timezone", token) == "UTC")
+    // UTC, or the zone of the same name a server may have already, as the image of PostgreSQL has.
+    var zone = try await db.queryValueAsync<string>($"show timezone", token)
+    assert(zone == "UTC" || zone == "Etc/UTC")
     assert(try await db.queryValueAsync<string>($"show client_encoding", token) == "UTF8")
     assert((try await db.queryValueAsync<string>($"show datestyle", token)).startsWith("ISO"))
     // The server's casts between its two kinds of moment agree with the driver.
