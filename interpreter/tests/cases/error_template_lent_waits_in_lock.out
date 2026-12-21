@@ -1,0 +1,10 @@
+error: `into` could run a value of a template lent, which waits, and a `lock` block does not wait
+  a task that holds a lock waits for no other lock, task or channel, so locks, tasks and channels cannot deadlock one another
+  --> error_template_lent_waits_in_lock.sg:21:18
+ 21 |             text.into(ref line)
+    |                  ^^^^
+  a value of a template lent calls `slow` waits on a channel here:
+  --> error_template_lent_waits_in_lock.sg:28:20
+ 28 |     return channel.receive() ?? 0
+    |                    ^^^^^^^
+  hint: make it before the block or after it

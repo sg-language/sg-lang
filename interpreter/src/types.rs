@@ -726,6 +726,10 @@ pub enum Ty {
     TemplateText,
     /// The record of one place of a template (choice 3398), the same.
     Place,
+    /// `Template<R>`: a template lent to a function, made into the `R` when the function asks
+    /// for it (choice 3973). Only a parameter: two words, where its values are and the record
+    /// of its calls, as a lambda lent to a call is, owning nothing.
+    Template(Box<Ty>),
     /// `T[N]`: a fixed number of items, kept where the value is.
     Array(Box<Ty>, usize),
     /// `vector T[N]`: the items of a `T[N]` of numbers as one vector of C, 8, 16, 32 or 64
@@ -815,7 +819,7 @@ impl Ty {
         match self {
             Ty::Distinct(..) | Ty::Items => true,
             Ty::Tuple(items, labels) => !labels.is_empty() || items.iter().any(Ty::has_distinct),
-            Ty::Ptr(inner) | Ty::Nullable(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Array(inner, _) | Ty::Vector(inner, _) | Ty::Slice(inner) | Ty::Shared(inner, _) | Ty::Weak(inner, _) | Ty::Locked(inner) | Ty::Task(inner) | Ty::Channel(inner) | Ty::Sender(inner) | Ty::Atomic(inner) | Ty::Raw(inner) | Ty::Read(inner) | Ty::Ref(inner) => {
+            Ty::Ptr(inner) | Ty::Nullable(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Array(inner, _) | Ty::Vector(inner, _) | Ty::Slice(inner) | Ty::Shared(inner, _) | Ty::Weak(inner, _) | Ty::Locked(inner) | Ty::Task(inner) | Ty::Channel(inner) | Ty::Sender(inner) | Ty::Atomic(inner) | Ty::Raw(inner) | Ty::Read(inner) | Ty::Ref(inner) | Ty::Template(inner) => {
                 inner.has_distinct()
             }
             Ty::Result(a, b) | Ty::Map(a, b) | Ty::Entry(a, b) => a.has_distinct() || b.has_distinct(),
@@ -1016,7 +1020,7 @@ impl Ty {
     /// copyable until there is a borrow checker.
     pub(crate) fn is_copyable(&self, declared: &crate::check::Said) -> bool {
         match self {
-            Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Bool | Ty::Char | Ty::Fmt | Ty::Void | Ty::Never | Ty::Null | Ty::Read(_) | Ty::Ref(_) | Ty::Func(..) | Ty::CFunc(..) | Ty::Raw(_) | Ty::TemplateText | Ty::Place => true,
+            Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Bool | Ty::Char | Ty::Fmt | Ty::Void | Ty::Never | Ty::Null | Ty::Read(_) | Ty::Ref(_) | Ty::Func(..) | Ty::CFunc(..) | Ty::Raw(_) | Ty::TemplateText | Ty::Place | Ty::Template(_) => true,
             Ty::Nullable(inner) | Ty::Array(inner, _) => inner.is_copyable(declared),
             Ty::Vector(..) => true,
             Ty::Result(ok, error) => ok.is_copyable(declared) && error.is_copyable(declared),
@@ -1124,6 +1128,7 @@ impl fmt::Display for Ty {
             Ty::Formatter => f.write_str("Formatter"),
             Ty::TemplateText => f.write_str("TemplateText"),
             Ty::Place => f.write_str("Place"),
+            Ty::Template(made) => write!(f, "Template<{made}>"),
             Ty::Ptr(inner) => write!(f, "{inner}*"),
             Ty::Shared(inner, checked) => write!(f, "shared {}{inner}", if *checked { "checked " } else { "" }),
             Ty::Weak(inner, checked) => write!(f, "weak {}{inner}", if *checked { "checked " } else { "" }),

@@ -2137,6 +2137,27 @@ fn offers_what_a_where_gives_by_name() {
     assert_eq!(client.finish(), 0);
 }
 
+/// A template lent (choice 3989) offers `into` and `template`, as its row of the library lists them,
+/// and shows them over a call; its record offers its own.
+#[test]
+fn offers_what_a_template_lent_has() {
+    let dir = folder("offers_what_a_template_lent_has");
+    let text = "struct Line : IFromTemplate {\n    string made\n\n    void text(ref this, read string piece) {\n        this.made = $\"{this.made}{piece}\".toString()\n    }\n\n    void value<T>(ref this, read T value) where T : IFormattable {\n        this.made = $\"{this.made}{value}\".toString()\n    }\n}\n\nvoid show(Template<Line> text) {\n    var line = Line { made = \"\" }\n    text.into(ref line)\n    print(text.template().line())\n    print(line.made)\n}\n\nvoid main() {\n    int id = 3\n    show($\"a {id}\")\n}\n";
+    std::fs::write(dir.join("main.sg"), text).unwrap();
+    let uri = sg::lsp::path_to_uri(&dir.join("main.sg"));
+    let mut client = Client::start();
+    client.open(&uri, text);
+    assert!(client.diagnostics(&uri).is_empty());
+    let shown = client.asked_at("textDocument/hover", &uri, place(text, "into(ref", 0, 0));
+    let shown = shown.get("contents").get("value").as_str().expect("`into` is shown").to_string();
+    assert!(shown.starts_with("```sg\nvoid into(read this, ref R made)\n```"), "{shown}");
+    let offered = client.offered_names(&uri, &text.replacen("    text.into(ref line)", "    text.|", 1));
+    assert!(offered.contains(&"into".to_string()) && offered.contains(&"template".to_string()), "{offered:?}");
+    let offered = client.offered_names(&uri, &text.replacen("    print(text.template().line())", "    print(text.template().|", 1));
+    assert!(offered.contains(&"line".to_string()) && offered.contains(&"file".to_string()), "{offered:?}");
+    assert_eq!(client.finish(), 0);
+}
+
 /// The `decode` the compiler writes (choice 3212) is offered after the name of a type that names
 /// `IDecodable` and of a type parameter whose `where` asks for it, and nowhere else, and is shown
 /// with its row of the library.

@@ -1,6 +1,6 @@
 ---
 title: What every type has
-description: The methods the language gives a struct, a union, an enum, a T?, a bool, a shared T, an async function value and any value, the variants of Result, and the functions of the language.
+description: The methods the language gives a struct, a union, an enum, a T?, a bool, a shared T, a template lent, an async function value and any value, the variants of Result, and the functions of the language.
 sidebar_position: 15
 ---
 
@@ -177,6 +177,17 @@ Where a value of such a template stands, given to the struct's `value` and `join
 | `string letter(read this)` | The letter written after a colon, with its number: `F2`, `x`; empty when none is written |
 | `TemplateText template(read this)` | The template the place is in |
 | `string format<T>(read this, read T value)` | The text `$"..."` writes of `value` at this place, with its width and its letter; as `print` writes it when neither is written |
+
+## `Template<R>`
+
+A `$"..."` lent to a function: the parameter `Template<Line> text` takes one where the call writes it, and `R` is a
+struct that names `IFromTemplate`. It is a parameter and nothing else, given on as it is to another `Template<R>`;
+the function cannot keep it. Two words: where its values are, and a record the compiler writes for the `$"..."`.
+
+| Signature | What it does |
+|---|---|
+| `void into(read this, ref R made)` | Makes the calls of the template on `made`: `text` for each piece, `value` or `join` for each value, then `end`; no `begin`. The values are read now, in order, each time it is called |
+| `TemplateText template(read this)` | The record of the template, read without reading a value |
 
 ## `Func<A, async R>`
 

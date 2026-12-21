@@ -1,0 +1,10 @@
+error: `page.html` cannot be used here: the call this template is lent to holds a `ref` borrow of it until it returns
+  the values of the template are read inside the call, while the call holds what it was given
+  --> error_template_lent_held_by_the_call.sg:21:17
+ 21 |     page.add($"{page.html}")
+    |                 ^^^^^^^^^
+  it is lent to the call here:
+  --> error_template_lent_held_by_the_call.sg:21:5
+ 21 |     page.add($"{page.html}")
+    |     ^^^^
+  hint: read the value into a variable before the call, and write the variable in the template

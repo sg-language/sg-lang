@@ -1,0 +1,37 @@
+// The values of a template lent are read where the function it is lent to calls `into`: inside a
+// `lock` block, one that waits is an error, as a call of a lambda that waits is (choice 3989).
+struct Line : IFromTemplate {
+    string made
+
+    void text(ref this, read string piece) {
+        this.made = $"{this.made}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value) where T : IFormattable {
+        this.made = $"{this.made}{value}".toString()
+    }
+}
+
+struct Log {
+    shared locked List<string> lines
+
+    void info(read this, Template<Line> text) {
+        var line = Line { made = "" }
+        lock this.lines as lines {
+            text.into(ref line)
+            lines.add(line.made.clone())
+        }
+    }
+}
+
+int slow(read Channel<int> channel) {
+    return channel.receive() ?? 0
+}
+
+void main() {
+    var log = Log { lines = new shared locked List<string>() }
+    var channel = Channel<int>(1)
+    var tx = channel.sender()
+    _ = tx.send(5)
+    log.info($"got {slow(channel)}")
+}

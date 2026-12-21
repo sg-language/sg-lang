@@ -1,0 +1,6 @@
+error: a value of a `Template<Line>` holds no `await`
+  the template is lent to the call, and its values are read inside the function when it makes them into a `Line`, or not at all: there it cannot wait for the function it is written in
+  --> error_template_lent_await.sg:26:17
+ 26 |     show($"got {await later()}")
+    |                 ^^^^^^^^^^^^^
+  hint: read it into a variable first, `var value = await later()`, and write `{value}` in the template

@@ -1,0 +1,6 @@
+error: `text` is a `Template<Line>`, lent to the function, which does not keep it
+  its values are read where the template is written, when the function asks for them
+  --> error_template_lent_variable.sg:21:16
+ 21 |     var kept = text
+    |                ^^^^
+  hint: make it into a `Line` with `text.into(ref made)`, or give it on to a function that takes a `Template<Line>`

@@ -1,0 +1,68 @@
+// A `$"..."` kept in a variable stays a template (choice 3991): given later where a type made
+// from templates is asked for, it is made then; where a `Template<R>` is, it is lent. Its values
+// are those the line keeps (2343): each place looked at where it is kept, a number copied, any
+// other value lent from where it is.
+struct Command : IFromTemplate {
+    string sql
+    List<string> parameters
+
+    Command begin(TemplateText template) {
+        return Command { sql = "", parameters = List<string>() }
+    }
+
+    void text(ref this, read string piece) {
+        this.sql = $"{this.sql}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value, Place place) where T : IFormattable {
+        this.parameters.add(place.format(value))
+        this.sql = $"{this.sql}?".toString()
+    }
+}
+
+struct Order : IClonable {
+    int id
+    string name
+    double total
+}
+
+void show(Template<Command> text) {
+    var made = Command { sql = "", parameters = List<string>() }
+    text.into(ref made)
+    print($"{made.sql} {made.parameters}")
+}
+
+async int later(int n) {
+    return n + 1
+}
+
+// Kept across an `await`.
+async void waited(Order order) {
+    var line = $"{order.name} {order.total:F2}"
+    int n = await later(1)
+    show(line)
+    Command command = line
+    print($"{n} {command.parameters}")
+}
+
+void main() {
+    int id = 3
+    var kept = $"select * from orders where id = {id}"
+    Command command = kept
+    print(command.sql)
+    print(command.parameters)
+
+    var order = Order { id = 4, name = "ann", total = 12.5 }
+    List<int> xs = List<int> { 10, 20, 30 }
+    int i = 1
+    var line = $"{order.id,4} {order.name} {xs[i]} {order.total:F1}"
+    i = 2
+    show(line)
+    var again = line
+    show(again)
+    Command made = line
+    print(made.parameters)
+    print(line)
+    print(i)
+    waited(order.clone()).wait()
+}

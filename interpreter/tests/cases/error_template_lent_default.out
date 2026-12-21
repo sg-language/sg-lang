@@ -1,0 +1,6 @@
+error: a `Template<Line>` parameter has no default value
+  a template is lent by the call that writes it, with the values it names there
+  --> error_template_lent_default.sg:20:11
+ 20 | void take(Template<Line> text = $"none") {
+    |           ^^^^^^^^^^^^^^
+  hint: take the default away: each call gives the `$"..."` it writes

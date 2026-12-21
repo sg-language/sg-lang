@@ -1,0 +1,6 @@
+error: a `Template<T>` of a type parameter is not in the language yet
+  a template is lent to a function that makes it into a type it names, a struct that names `IFromTemplate`
+  --> error_template_lent_type_parameter.sg:20:23
+ 20 | void take<T>(Template<T> text) where T : IFormattable {
+    |                       ^
+  hint: name the struct: `Template<Page>`

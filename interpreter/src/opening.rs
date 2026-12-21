@@ -492,7 +492,7 @@ impl Opener<'_> {
                     self.expr(call, Use::Value)?;
                 }
             }
-            ExprKind::Record { .. } => {}
+            ExprKind::Record { .. } | ExprKind::KeptPlace { .. } => {}
             ExprKind::StructLit { fields, .. } => {
                 for field in fields {
                     self.expr(&mut field.value, Use::Value)?;
@@ -553,7 +553,7 @@ impl Opener<'_> {
             }
             // The body of a lambda runs while the call it is given to does, as many times as
             // that one calls it: what it reaches is reached as the body of a loop reaches it.
-            ExprKind::Lambda(lambda) => {
+            ExprKind::Lambda(lambda) | ExprKind::LentTemplate { lambda, .. } => {
                 let why = self.why;
                 self.block(&mut lambda.body)?;
                 self.why = why;

@@ -1,0 +1,24 @@
+// A template lent is the argument itself, not one chosen by `?:` (choice 3990).
+struct Line : IFromTemplate {
+    string made
+
+    void text(ref this, read string piece) {
+        this.made = $"{this.made}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value) where T : IFormattable {
+        this.made = $"{this.made}{value}".toString()
+    }
+}
+
+void show(Template<Line> text) {
+    var line = Line { made = "" }
+    text.into(ref line)
+    print(line.made)
+}
+
+void main() {
+    bool small = true
+    int id = 3
+    show(small ? $"small {id}" : $"large {id}")
+}

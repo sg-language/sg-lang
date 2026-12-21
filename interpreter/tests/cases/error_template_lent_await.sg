@@ -1,0 +1,27 @@
+// A value of a template lent is read inside the function it is lent to, which cannot wait for
+// the one it is written in (choice 3990).
+struct Line : IFromTemplate {
+    string made
+
+    void text(ref this, read string piece) {
+        this.made = $"{this.made}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value) where T : IFormattable {
+        this.made = $"{this.made}{value}".toString()
+    }
+}
+
+void show(Template<Line> text) {
+    var line = Line { made = "" }
+    text.into(ref line)
+    print(line.made)
+}
+
+async int later() {
+    return 1
+}
+
+async void main() {
+    show($"got {await later()}")
+}

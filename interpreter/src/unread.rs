@@ -432,12 +432,14 @@ impl<'p> Pass<'p> {
                     }
                 }
             }
-            ExprKind::Lambda(lambda) => {
+            ExprKind::Lambda(lambda) | ExprKind::LentTemplate { lambda, .. } => {
                 self.block(&lambda.body);
                 if let Some(value) = &lambda.value {
                     self.expr(value);
                 }
             }
+            // A value of a kept line is read through the variable (proposal 9 of the template).
+            ExprKind::KeptPlace { var, .. } => self.read(expr.span.start, var),
         }
     }
 }

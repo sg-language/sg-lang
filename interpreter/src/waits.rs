@@ -122,6 +122,11 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
                         lambdas.push((format!("{LAMBDA}{}", lambda.id), &lambda.body, params.len(), (**ret).clone(), given));
                     }
                 }
+                // The calls of a template lent run where the function it is lent to calls
+                // `into` (choice 3989), as a lambda's run where it is called.
+                if let ExprKind::LentTemplate { lambda, .. } = &expr.kind {
+                    lambdas.push((format!("{LAMBDA}{}{TEMPLATE}", lambda.id), &lambda.body, 1, Ty::Void, Given::Plain));
+                }
             },
             &mut |_| {},
         );
@@ -407,6 +412,10 @@ fn held_in(body: &Block, holds: &HashMap<String, Why>, taken: &[(String, usize, 
                     let diag = Diag::error(*name_span, format!("this function value could be {}, which holds the thread until it is done, and an async function does not hold its thread", could_be(&target)));
                     explained(diag, &target, holds).note(NO_HOLD).hint(RUN_APART)
                 }),
+                _ if template_into(expr).is_some() => value_target(taken, holds, 1, &Ty::Void, Given::Plain).map(|target| {
+                    let diag = Diag::error(template_into(expr).expect("tested"), format!("`into` could run {}, which holds the thread until it is done, and an async function does not hold its thread", could_be(&target)));
+                    explained(diag, &target, holds).note(NO_HOLD).hint(RUN_APART)
+                }),
                 _ if calls_c(expr).is_some() => exports.iter().find(|export| holds.contains_key(*export)).map(|target| {
                     let diag = Diag::error(calls_c(expr).expect("tested"), format!("this call of C may call `{}` back, which holds the thread until it is done, and an async function does not hold its thread", short_name(target)));
                     explained(diag, target, holds).note(NO_HOLD).hint(RUN_APART)
@@ -567,12 +576,18 @@ const DISK: [&str; 19] = [
 /// The name a lambda is looked at under, with its number after it (`Lambda::id`).
 const LAMBDA: &str = "#lambda";
 
+/// After the name of a lambda, one that makes the calls of a template lent (choice 3989).
+const TEMPLATE: &str = " template";
+
 /// A lambda, named in a message.
 const LAMBDA_SHOWN: &str = "the lambda";
 
+/// The calls of a template lent, named in a message.
+const TEMPLATE_SHOWN: &str = "a value of a template lent";
+
 /// A name as a message shows it: in quotes, but for a lambda.
 fn quoted(shown: &str) -> String {
-    match shown == LAMBDA_SHOWN {
+    match shown == LAMBDA_SHOWN || shown == TEMPLATE_SHOWN {
         true => shown.to_string(),
         false => format!("`{shown}`"),
     }
@@ -580,9 +595,10 @@ fn quoted(shown: &str) -> String {
 
 /// What a call through a function value could run, named in a message.
 fn could_be(target: &str) -> String {
-    match target.starts_with(LAMBDA) {
-        true => "a lambda given to the function".to_string(),
-        false => format!("`{}`", short_name(target)),
+    match (target.starts_with(LAMBDA), target.ends_with(TEMPLATE)) {
+        (true, true) => TEMPLATE_SHOWN.to_string(),
+        (true, false) => "a lambda given to the function".to_string(),
+        (false, _) => format!("`{}`", short_name(target)),
     }
 }
 
@@ -628,7 +644,10 @@ fn item_lambdas(block: &Block) -> Vec<Span> {
 
 fn shown(name: &str) -> String {
     if name.starts_with(LAMBDA) {
-        return LAMBDA_SHOWN.to_string();
+        return match name.ends_with(TEMPLATE) {
+            true => TEMPLATE_SHOWN.to_string(),
+            false => LAMBDA_SHOWN.to_string(),
+        };
     }
     match (crate::source::of_core(name), file_alias(name)) {
         (_, Some(alias)) => format!("File.{alias}"),
@@ -875,6 +894,14 @@ fn lent_async(call: &Expr) -> Given {
     }
 }
 
+/// Where `text.into(ref made)` is called on a template lent, which runs its calls.
+fn template_into(expr: &Expr) -> Option<Span> {
+    match &expr.kind {
+        ExprKind::Method { recv, name, name_span, callee: Callee::Plain, .. } if name == "into" && matches!(recv.ty.strip_borrow(), Ty::Template(_)) => Some(*name_span),
+        _ => None,
+    }
+}
+
 /// Records what one expression does: a `wait`, a call, a call through a value, a function
 /// whose address is taken.
 fn look(expr: &Expr, scan: &mut Body, taken: &mut Vec<(String, usize, Ty, Given)>, finder: &mut Finder) {
@@ -920,6 +947,8 @@ fn look(expr: &Expr, scan: &mut Body, taken: &mut Vec<(String, usize, Ty, Given)
         ExprKind::Call { name, name_span, callee: Callee::Plain, .. } => scan.calls.push((name.clone(), *name_span)),
         ExprKind::Call { args, name_span, callee: Callee::Value { .. } | Callee::FieldValue(..), .. }
         | ExprKind::Method { args, name_span, callee: Callee::FieldValue(..), .. } => scan.values.push((args.len(), expr.ty.clone(), *name_span, lent_async(expr))),
+        // `text.into(ref made)` runs the calls of a template lent, as a function value.
+        _ if template_into(expr).is_some() => scan.values.push((1, Ty::Void, template_into(expr).expect("tested"), Given::Plain)),
         // A method of the items calls the function it is given (choice 3023).
         _ if item_func(expr).is_some() => match item_func(expr).expect("tested") {
             ItemFunc::Named(name, span) => scan.calls.push((name.to_string(), span)),
@@ -1066,7 +1095,7 @@ pub(crate) fn each_stmt<'a>(block: &'a Block, f: &mut dyn FnMut(&'a Stmt)) {
         &mut |expr| match &expr.kind {
             ExprKind::Match { arms, .. } => blocks.extend(arms.iter().map(|arm| &arm.body)),
             ExprKind::Select { arms, .. } => blocks.extend(arms.iter().map(|arm| &arm.body)),
-            ExprKind::Lambda(lambda) => blocks.push(&lambda.body),
+            ExprKind::Lambda(lambda) | ExprKind::LentTemplate { lambda, .. } => blocks.push(&lambda.body),
             _ => {}
         },
         &mut |_| {},
@@ -1194,7 +1223,7 @@ pub(crate) fn walk_expr<'a>(expr: &'a Expr, each: &mut dyn FnMut(&'a Expr), lock
             walk_block(&arm.body, each, lock);
         }
     }
-    if let ExprKind::Lambda(lambda) = &expr.kind {
+    if let ExprKind::Lambda(lambda) | ExprKind::LentTemplate { lambda, .. } = &expr.kind {
         walk_block(&lambda.body, each, lock);
     }
     children(expr, &mut |child| walk_expr(child, each, lock));
@@ -1355,6 +1384,10 @@ fn inside(body: &Block, waits: &HashMap<String, Why>, taken: &[(String, usize, T
                 | ExprKind::Method { args, name_span, callee: Callee::FieldValue(..), .. } => value_target(taken, waits, args.len(), &expr.ty, lent_async(expr)).map(|target| {
                     let diag = Diag::error(*name_span, format!("this function value could be {}, which waits, and a `lock` block does not wait", could_be(&target)));
                     explained(diag, &target, waits).note(NO_WAIT).hint("call it before the block or after it")
+                }),
+                _ if template_into(expr).is_some() => value_target(taken, waits, 1, &Ty::Void, Given::Plain).map(|target| {
+                    let diag = Diag::error(template_into(expr).expect("tested"), format!("`into` could run {}, which waits, and a `lock` block does not wait", could_be(&target)));
+                    explained(diag, &target, waits).note(NO_WAIT).hint("make it before the block or after it")
                 }),
                 _ if calls_c(expr).is_some() => exports.iter().find(|export| waits.contains_key(*export)).map(|target| {
                     let diag = Diag::error(calls_c(expr).expect("tested"), format!("this call of C may call `{}` back, which waits, and a `lock` block does not wait", short_name(target)));

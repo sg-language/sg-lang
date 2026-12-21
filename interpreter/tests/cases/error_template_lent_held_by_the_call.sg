@@ -1,0 +1,23 @@
+// What a call is lent, it holds while it reads the values of the template it is given
+// (choice 3990).
+struct Page : IFromTemplate {
+    string html
+
+    void text(ref this, read string piece) {
+        this.html = $"{this.html}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value) where T : IFormattable {
+        this.html = $"{this.html}{value}".toString()
+    }
+
+    void add(ref this, Template<Page> more) {
+        more.into(ref this)
+    }
+}
+
+void main() {
+    var page = Page { html = "x" }
+    page.add($"{page.html}")
+    print(page.html)
+}

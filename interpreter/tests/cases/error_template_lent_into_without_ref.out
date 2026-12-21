@@ -1,0 +1,5 @@
+error: `into` makes the calls of the template on a `Line` it is lent to change
+  --> error_template_lent_into_without_ref.sg:22:15
+ 22 |     text.into(line)
+    |               ^^^^
+  hint: `ref line`

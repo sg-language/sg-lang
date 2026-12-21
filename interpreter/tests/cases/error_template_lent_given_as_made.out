@@ -1,0 +1,6 @@
+error: expected `Line`, found `Template<Line>`
+  a template lent is made into a `Line` by `into`, on a `Line` the function has: its calls are made then, without `begin`
+  --> error_template_lent_given_as_made.sg:22:17
+ 22 |     Line made = text
+    |                 ^^^^
+  hint: make the `Line` first, then `text.into(ref made)`

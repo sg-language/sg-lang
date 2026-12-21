@@ -787,6 +787,8 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         env_types: String::new(),
         side_protos: String::new(),
         side_bodies: String::new(),
+        template_lasting: false,
+        template_calls: String::new(),
         bodies_leave: HashSet::new(),
         body_names: HashMap::new(),
         machine_copies: HashSet::new(),
@@ -1385,6 +1387,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
             }
         }
     }
+    out.push_str(&emitter.template_calls);
     for (number, site) in emitter.sites.iter().enumerate() {
         let _ = writeln!(out, "static const sg_site sg_site_{number} = {site};");
     }
@@ -2825,7 +2828,7 @@ fn may_leave(expr: &Expr) -> bool {
         ExprKind::Zero(None) => false,
         ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Char(_) | ExprKind::Null | ExprKind::Var(_) | ExprKind::FuncRef(_) | ExprKind::CVar(_) | ExprKind::Constant { .. } | ExprKind::Const(_) | ExprKind::Static(_) | ExprKind::Embed(_) | ExprKind::SizeOf { .. } | ExprKind::End => false,
         // A `return` or a `try` in a lambda leaves the lambda.
-        ExprKind::Lambda(_) => false,
+        ExprKind::Lambda(_) | ExprKind::LentTemplate { .. } | ExprKind::KeptPlace { .. } => false,
         ExprKind::Array { args, items, .. } => any(&mut args.iter().chain(items.iter().flatten())),
         ExprKind::AsSlice(inner)
         | ExprKind::AsInterface { inner, .. }
@@ -3543,6 +3546,13 @@ struct Emitter<'a> {
     /// The bodies written as functions, and what is declared for them.
     side_protos: String,
     side_bodies: String,
+    /// Set while the arguments of an async function that is awaited are computed: a template
+    /// lent to it reaches what it names from a variable of the statement, which lasts in the
+    /// frame while the function waits (as `lambda_fn` does for a lambda).
+    template_lasting: bool,
+    /// The records of the calls of the templates lent (choice 3973), written after the records
+    /// of their texts.
+    template_calls: String,
     /// The bodies written so far that can leave their loop, by their numbers (`BodyFn::leaves`).
     bodies_leave: HashSet<usize>,
     /// The name in C of each body: that of the function it is written in, `_b` and its number
@@ -3995,6 +4005,8 @@ impl<'a> Emitter<'a> {
             // The address of a record in the read-only data (choice 3398).
             Ty::TemplateText => "const sg_template*".to_string(),
             Ty::Place => "const sg_place*".to_string(),
+            // A template lent (choice 3973): what its values name and the record of its calls.
+            Ty::Template(_) => "sg_template_lent".to_string(),
             Ty::Struct(name) => format!("S_{}", cname(name)),
             Ty::Enum(name) => format!("E_{}", cname(name)),
             // A value of an interface is one C type, lent or owned: where it lies and the
@@ -5145,6 +5157,7 @@ impl<'a> Emitter<'a> {
             (None, [ok, error]) if ty.name == "Result" => Ty::Result(Box::new(self.written(ok)?), Box::new(self.written(error)?)),
             (None, [item]) if ty.name == "List" => Ty::List(Box::new(self.written(item)?)),
             (None, [result]) if ty.name == "Task" => Ty::Task(Box::new(self.written(result)?)),
+            (None, [made]) if ty.name == "Template" => Ty::Template(Box::new(self.written(made)?)),
             (None, [item]) if ty.name == "HashSet" => Ty::Set(Box::new(self.written(item)?)),
             (None, [item]) if ty.name == "Channel" => Ty::Channel(Box::new(self.written(item)?)),
             (None, [item]) if ty.name == "Sender" => Ty::Sender(Box::new(self.written(item)?)),
@@ -8909,6 +8922,42 @@ impl<'a> Emitter<'a> {
         Ok(temp)
     }
 
+    /// A template lent to a function (choice 3973): its calls are the body of a lambda that
+    /// takes the `R` lent to change, written as a function of its own, reached through a
+    /// function of C that takes what it reaches and the `R` as two pointers; the record of the
+    /// calls holds that function and the record of the text, and the template is the address
+    /// of what it reaches with the address of the record. Nothing is copied for the function it
+    /// is given to: `into` is one call through the record.
+    fn template_lent(&mut self, expr: &'a Expr) -> Res<String> {
+        let ExprKind::LentTemplate { template, lambda } = &expr.kind else { unreachable!() };
+        let Ty::Func(params, _, _) = &lambda.func else { unreachable!("the checker gives a template lent its function") };
+        let made = self.ctype(&params[0], expr.span)?;
+        let (lent, reached) = self.lambda_fn(lambda, self.template_lasting, expr.span)?;
+        self.records.insert((*template, None));
+        let body = &lent.body;
+        let _ = writeln!(self.side_protos, "static void {body}_into(void* sg_e, void* sg_r);");
+        let _ = writeln!(self.side_bodies, "static void {body}_into(void* sg_e, void* sg_r) {{\n    {body}(({})sg_e, ({made})sg_r);\n}}", lent.env);
+        let _ = writeln!(self.template_calls, "static const sg_template_calls {body}_calls = {{ &sg_template_{template}, {body}_into }};");
+        Ok(format!("((sg_template_lent){{ (void*){reached}, &{body}_calls }})"))
+    }
+
+    /// The place a value of a kept line names (proposal 9 of the template): written again where
+    /// the line is made into a type, as it is where the line is written (`kept_line`), and read
+    /// as it was looked at where the line was kept (`keep_place`).
+    fn kept_value(&self, expr: &Expr) -> &'a Expr {
+        let ExprKind::KeptPlace { var, index } = &expr.kind else { unreachable!() };
+        let line = self.kept_lines[&self.local(var).cname];
+        let ExprKind::Interp(parts) = &line.kind else { unreachable!("a kept line is a `$\"...\"`") };
+        parts
+            .iter()
+            .filter_map(|part| match part {
+                InterpPart::Expr(inner, _) => Some(inner),
+                InterpPart::Text(_) => None,
+            })
+            .nth(*index)
+            .expect("the checker reads a place the line has")
+    }
+
     /// A method of `TemplateText` or `Place`, read from its record (choices 3398, 3404).
     fn record_method(&mut self, recv: &'a Expr, name: &str, args: &'a [Expr]) -> Res<String> {
         let record = self.value(recv)?;
@@ -12313,6 +12362,7 @@ impl<'a> Emitter<'a> {
         // An async function awaited holds what a lambda reaches while this one waits for it, and
         // so does the copy of an iterator function that is an async machine (choice 3043).
         let lasting = (self.awaits.is_some() && name.starts_with("a_init_")) || (over.is_some() && self.iter_machine);
+        let template_lasting = std::mem::replace(&mut self.template_lasting, lasting);
         for (position, arg) in args.iter().enumerate() {
             if let Some((given, value)) = self.lent_arg(arg, lasting)? {
                 parts.push(Part { ctype: given.env.clone(), value, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: arg.span, owns: None });
@@ -12326,6 +12376,7 @@ impl<'a> Emitter<'a> {
             };
             parts.push(self.taken(arg, value, &ty, before, args[position + 1..].iter().any(may_leave), &mut taking)?);
         }
+        self.template_lasting = template_lasting;
         let (mut values, mut names) = self.in_order(parts)?;
         // The receiver, then every argument, is computed before the receiver is lent to change.
         if let Some(guard) = reserved {
@@ -12436,7 +12487,9 @@ impl<'a> Emitter<'a> {
             ExprKind::Int(..) | ExprKind::Float(..) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Char(_) | ExprKind::Null | ExprKind::Var(_) | ExprKind::FuncRef(_) | ExprKind::CVar(_) | ExprKind::Constant { .. } | ExprKind::Const(_) | ExprKind::Embed(_) | ExprKind::SizeOf { .. } | ExprKind::End => Effect::Reads,
             // A lambda does what its body does where the call it is given to runs it: the call
             // is what acts.
-            ExprKind::Lambda(_) => Effect::Reads,
+            ExprKind::Lambda(_) | ExprKind::LentTemplate { .. } => Effect::Reads,
+            // What a kept line looked at where it was kept, read again.
+            ExprKind::KeptPlace { .. } => Effect::Reads,
             // The first read of a static whose value is found then calls what finds it.
             ExprKind::Static(name) => match self.statics[name.as_str()].value {
                 Some(_) => Effect::Reads,
@@ -12996,19 +13049,22 @@ impl<'a> Emitter<'a> {
             return Err(not_yet(expr.span, "a field that borrows, in a `$\"...\"` kept in a variable").hint("write the `$\"...\"` where it is used"));
         }
         let (ctype, temp) = (self.ctype(&expr.ty, expr.span)?, self.temp());
-        let stands = match expr.ty {
+        let (stands, held) = match expr.ty {
             Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char => {
                 let value = self.value(expr)?;
                 self.pre.push(format!("{ctype} {temp} = {value};"));
-                temp
+                (temp.clone(), expr.ty.clone())
             }
             _ => {
                 let place = self.lvalue(expr)?;
                 self.pre.push(format!("{ctype}* {temp} = &{place};"));
-                format!("(*{temp})")
+                (format!("(*{temp})"), Ty::Raw(Box::new(expr.ty.clone())))
             }
         };
         self.kept_places.insert(expr as *const Expr, stands);
+        // A local of its own, which owns nothing: the body of a template lent from the line
+        // reaches it as it reaches a variable (proposal 9 of the template).
+        self.scopes.last_mut().expect("an open scope").push(Local { name: format!("(kept {temp})"), cname: temp, ty: held, gone: true, drop: None });
         Ok(())
     }
 
@@ -16274,6 +16330,21 @@ impl<'a> Emitter<'a> {
             // A constant is a `string` with no capacity: nothing is allocated and nothing freed.
             ExprKind::Str(text) => Ok(format!("SG_LIT({}, {})", c_string(text), text.len())),
             ExprKind::Template { .. } => self.template_made(expr),
+            ExprKind::LentTemplate { .. } => self.template_lent(expr),
+            // A value of a kept line (proposal 9 of the template): the place it names, lent as
+            // `read` lends a place where the value is not copied.
+            ExprKind::KeptPlace { .. } => {
+                let place = self.kept_value(expr);
+                match &expr.ty {
+                    lent if is_text_view(lent) => self.view(place),
+                    Ty::Read(_) if place.ty.is_borrow() => self.value(place),
+                    lent if is_window(lent) => self.window(place),
+                    lent if is_dyn(lent) => self.value(place),
+                    Ty::Read(_) if place.is_place() => self.address(place),
+                    Ty::Read(_) => Ok(format!("(&{})", self.look(place)?)),
+                    _ => self.value(place),
+                }
+            }
             ExprKind::Record { template, place } => {
                 self.records.insert((*template, None));
                 self.records.insert((*template, *place));
@@ -18690,6 +18761,18 @@ impl<'a> Emitter<'a> {
                 }
                 // What a template's record gives (choices 3398, 3404).
                 Callee::Plain if matches!(recv.ty.strip_borrow(), Ty::TemplateText | Ty::Place) => self.record_method(recv, name, args),
+                // A template lent (choice 3973): the record of its text, or its calls made
+                // through the record of its calls on what `into` is lent.
+                Callee::Plain if matches!(recv.ty.strip_borrow(), Ty::Template(_)) => {
+                    let lent = self.value(recv)?;
+                    match name.as_str() {
+                        "template" => Ok(format!("({lent}).calls->of")),
+                        _ => {
+                            let made = self.value(&args[0])?;
+                            Ok(format!("({lent}).calls->into(({lent}).reached, {made})"))
+                        }
+                    }
+                }
                 // `f.write(...)` adds to the text a `format` method is writing.
                 Callee::Plain if *recv.ty.strip_borrow() == Ty::Formatter => {
                     let out = self.value(recv)?;

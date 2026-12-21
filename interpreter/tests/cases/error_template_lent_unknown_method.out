@@ -1,0 +1,5 @@
+error: `Template<Line>` has no method `length`
+  a template lent has `into(ref made)`, which makes it into the `Line` it is given, and `template()`, its record
+  --> error_template_lent_unknown_method.sg:21:16
+ 21 |     print(text.length())
+    |                ^^^^^^

@@ -1,0 +1,212 @@
+// A `$"..."` given where a `Template<R>` is asked for is lent to the function (choices 3988 to
+// 3990): the function makes it into an `R` with `into(ref r)` when it asks, and its values are
+// read then, each time, or never. `template()` gives its record without reading a value.
+
+// A line of a log, made from a template lent to a function that may decline it.
+struct Line : IFromTemplate {
+    string made
+    int values
+
+    void text(ref this, read string piece) {
+        this.made = $"{this.made}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value, Place place) where T : IFormattable {
+        this.values += 1
+        this.made = $"{this.made}[{place.written()}={place.format(value)}]".toString()
+    }
+
+    void end(ref this) {
+        this.made = $"{this.made}.".toString()
+    }
+}
+
+struct Logger {
+    bool on
+    List<string> lines
+
+    void info(ref this, Template<Line> text) {
+        if !this.on {
+            return
+        }
+        var line = Line { made = $"{text.template().line()}: ".toString(), values = 0 }
+        text.into(ref line)
+        this.lines.add(line.made.clone())
+    }
+}
+
+struct Counter {
+    int calls
+
+    int counted(ref this, int n) {
+        this.calls += 1
+        return n * 10
+    }
+}
+
+// Made twice: the values are read twice.
+void twice(Template<Line> text) {
+    var first = Line { made = "", values = 0 }
+    text.into(ref first)
+    var second = Line { made = "", values = 0 }
+    text.into(ref second)
+    print(first.made)
+    print(second.made)
+}
+
+// A page that grows by templates: no `begin`, made by its own function.
+struct Page : IFromTemplate {
+    string html
+    int ended
+
+    void text(ref this, read string piece) {
+        this.html = $"{this.html}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value) where T : IFormattable {
+        this.html = $"{this.html}<{value}>".toString()
+    }
+
+    void join(ref this, read Page other) {
+        this.html = $"{this.html}{other.html}".toString()
+    }
+
+    void end(ref this) {
+        this.ended += 1
+    }
+
+    void add(ref this, Template<Page> more) {
+        more.into(ref this)
+    }
+}
+
+Page empty() {
+    return Page { html = "", ended = 0 }
+}
+
+struct Command : IFromTemplate {
+    string sql
+    List<string> parameters
+
+    Command begin(TemplateText template) {
+        return Command { sql = $"/* {template.line()} */ ".toString(), parameters = List<string>() }
+    }
+
+    void text(ref this, read string piece) {
+        this.sql = $"{this.sql}{piece}".toString()
+    }
+
+    void value<T>(ref this, read T value) where T : IFormattable {
+        this.parameters.add($"{value}".toString())
+        this.sql = $"{this.sql}?".toString()
+    }
+}
+
+alias CommandText = Template<Command>
+
+// Through an interface: no copy, a call through a pointer.
+interface IAudit {
+    void note(ref this, Template<Command> line)
+}
+
+struct Audit : IAudit {
+    List<string> notes
+
+    void note(ref this, Template<Command> line) {
+        var made = Command { sql = $"[{line.template().text()}] ".toString(), parameters = List<string>() }
+        line.into(ref made)
+        this.notes.add($"{made.sql} {made.parameters}".toString())
+    }
+}
+
+void note(ref IAudit audit, int id) {
+    audit.note($"noted {id}")
+}
+
+// Given on, as it is.
+void run(CommandText text) {
+    show(text)
+}
+
+void show(Template<Command> text) {
+    var made = Command { sql = "", parameters = List<string>() }
+    text.into(ref made)
+    print($"{made.sql} {made.parameters}")
+}
+
+void each(read List<int> xs, read Func<int, void> keep) {
+    for x in read xs {
+        keep(x)
+    }
+}
+
+// Made inside a lambda of the function it is lent to.
+void rows(read List<int> xs, Template<Page> row) {
+    var page = empty()
+    each(xs, x => row.into(ref page))
+    print(page.html)
+    print(page.ended)
+}
+
+void generic<T>(read T value, Template<Command> text) where T : IFormattable {
+    var made = Command { sql = $"{value}: ".toString(), parameters = List<string>() }
+    text.into(ref made)
+    print(made.sql)
+}
+
+async int later(int n) {
+    return n + 1
+}
+
+// Lent to an async function that is awaited, made after it waits.
+async void written(Template<Command> text, int wait) {
+    int got = await later(wait)
+    var made = Command { sql = $"after {got}: ".toString(), parameters = List<string>() }
+    text.into(ref made)
+    print($"{made.sql} {made.parameters}")
+}
+
+async void caller() {
+    string name = "ann"
+    int age = 30
+    await written($"select {name}, {age}", 1)
+    int n = await later(5)
+    show($"in async {n}")
+}
+
+void main() {
+    var log = Logger { on = false, lines = List<string>() }
+    var counter = Counter { calls = 0 }
+    int id = 7
+    log.info($"order {id} costs {counter.counted(id)}")
+    print(counter.calls)
+    log.on = true
+    log.info($"order {id} costs {counter.counted(id):D5}")
+    print(counter.calls)
+    print(log.lines)
+    twice($"twice {counter.counted(1)}")
+    print(counter.calls)
+
+    var page = empty()
+    string who = "bob"
+    page.add($"<tr><td>{id}</td><td>{who}</td></tr>")
+    Page inner = empty()
+    inner.add($"<b>{id}</b>")
+    page.add($"<p>{inner}</p>")
+    print(page.html)
+    print(page.ended)
+
+    // Made at once where a `Command` is asked for, lent where a template is.
+    Command command = $"select * from orders where id = {id}"
+    print(command.sql)
+    show($"show {id} {who}")
+    run($"run {id}")
+
+    var audit = Audit { notes = List<string>() }
+    note(ref audit, id)
+    print(audit.notes)
+
+    rows(List<int> { 1, 2, 3 }, $"<i>{id}</i>")
+    generic(2.5, $"generic {who}")
+    caller().wait()
+}

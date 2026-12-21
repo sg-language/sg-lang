@@ -7,9 +7,10 @@ was decided with the last measurement ([choice
 3143](../../decisions/2026-12-08.md#the-last-measurement-and-html-from-a-template)). Written on 8 December 2026.
 Its first slice, made at once, was gone over together when the client of HTTP started, and is built ([choices 3392
 and 3396 to 3404](../../decisions/2026-12-12.md#a-template-made-at-once)); proposals 1 to 6, 10 and 12 are decided,
-each marked where it stands. Its second slice, a template lent (proposals 7 to 9), is built next, before the
-log, whose `LogText` takes it ([choices 3973 and 3974](../../decisions/2026-12-21.md#the-door-of-the-log)); the
-types of the other parts are gone over with the slice that takes them.*
+each marked where it stands. Its second slice, a template lent (proposals 7 to 9), was gone over as it was built,
+before the log, whose `LogText` takes it ([choices 3973 and 3974](../../decisions/2026-12-21.md#the-door-of-the-log)),
+and is built ([choices 3988 to 3993](../../decisions/2026-12-21.md#a-template-lent)); the types of the other parts
+are gone over with the slice that takes them.*
 
 **On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
 [How others do it](#how-others-do-it) · [The calls](#the-calls) · [The values](#the-values) ·
@@ -56,8 +57,9 @@ written, and gives a text made while the program runs no way in.
   given a lambda (3064).
 - **A struct that names `IFromTemplate` takes a `$"..."` apart** ([the rules of
   types](../../rules/types.md#a-type-made-from-a-template)): given where the struct is asked for, the template is
-  made into it at once, by calls of the struct (slice 1). `Message`, `SqlText`, `Url`, `LogText` and `HtmlText` are
-  decided, and none is built; a template lent to a function (slice 2) is not built.
+  made into it at once, by calls of the struct (slice 1); given where a `Template<R>` is asked for, it is lent to
+  the function, which makes it when it asks (slice 2, [a template lent](../../rules/types.md#a-template-lent)).
+  `Message`, `SqlText`, `Url`, `LogText` and `HtmlText` are decided, and none is built.
 - **No code of a program runs in the compiler.** A const calls no function ([no call in a
   const](../../rules/types.md#no-call-in-a-const), choice 1606): a const given the value of a call was built in the
   hundred-and-fourth slice and taken out in the hundred-and-forty-fifth ([deferred](../../deferred.md)). There are
@@ -146,8 +148,9 @@ What SG takes from them, by what they had to take back ([choice
    nothing; what the type keeps, it keeps in its own fields, by its own allocations (a `SqlText` its values, an
    `HtmlText` its text). A piece that is empty, between two values, is not given. A value may hold `try` and
    `await`, which leave or wait as anywhere in the function. A type without `begin` is not made this way: it is made
-   by its own functions, and takes a template through `Template<R>` (proposal 7); until slice 2, a `$"..."` given to
-   it is an error, as is a `$"..."` kept in a variable and given later (proposal 9).
+   by its own functions, and takes a template through `Template<R>` (proposal 7); a `$"..."` given where it is asked
+   for is an error, whose hint names `Template<R>` (choice 3992). A `$"..."` kept in a variable is made where it is
+   given later (proposal 9).
 
 3. **The compiler writes two records for each template,** in the read-only data of the program. *Decided with slice
    1 (choices 3398 and 3404).*
@@ -198,8 +201,8 @@ What SG takes from them, by what they had to take back ([choice
 
 7. **`Template<R>` is a template lent to a function, made into an `R` when the function asks for it.** *Built
    before the log ([choice 3973](../../decisions/2026-12-21.md#the-door-of-the-log)), with proposals 8 and 9, and
-   gone over as it is built.* `R` is a type that names `IFromTemplate`. A sketch of the log; the names are [part
-   17](observability.md#the-log)'s:
+   decided as it was built ([choices 3988 to 3993](../../decisions/2026-12-21.md#a-template-lent)).* `R` is a struct
+   that names `IFromTemplate`. A sketch of the log; the names are [part 17](observability.md#the-log)'s:
 
    ```sg
    public alias LogText = Template<LogLine>
@@ -208,29 +211,31 @@ What SG takes from them, by what they had to take back ([choice
        if !this.isOn(LogLevel.Info) {
            return                                  // no value is read, nothing is formatted
        }
-       var line = LogLine.at(LogLevel.Info, read this, text.template)
+       var line = LogLine.at(LogLevel.Info, read this, text.template())
        text.into(ref line)                         // the calls; the values are read now, in order
        this.write(line)
    }
    ```
 
-   It is written as a parameter, and given on to another `Template<R>`, as a [lent
-   function](../../rules/types.md#lent-function) is; only a `$"..."` gives one, and a function cannot keep it.
-   `template` gives its record without reading a value, so a function may decline by the template too (a line
-   written too often, [part 17, proposal 5](observability.md#the-log)). `into(ref r)` makes the calls of proposal 2
-   on an `R` that exists, without `begin`, and reads the values then. A function that never calls `into` reads no
-   value of the template, so a call inside it does not run, as in a line of `Log` that is off today: this is how a
-   type declines a text before any of it is made (3137).
+   It is written as a parameter, of a method of an interface too, and of an async function that is awaited; it is
+   given on to another `Template<R>`, as a [lent function](../../rules/types.md#lent-function) is; only a `$"..."`
+   gives one, a function cannot keep it, and no task is given one (choice 3988). `template()` gives its record
+   without reading a value, so a function may decline by the template too (a line written too often, [part 17,
+   proposal 5](observability.md#the-log)). `into(ref r)` makes the calls of proposal 2 on an `R` that exists,
+   without `begin`, and reads the values then, each time it is called (choice 3989). A function that never calls
+   `into` reads no value of the template, so a call inside it does not run, as in a line of `Log` that is off
+   today: this is how a type declines a text before any of it is made (3137).
 
    A `$"..."` is a `Template<R>` where the parameter says so, and an `R` made at once where it asks for an `R`: the
-   function says which, where `Log` says it today by a rule of the compiler, which goes with this (3973). A place
-   of a template given as a
-   `Template<R>` holds no `await` and no `try`, since its value is read inside another function; the hint reads the
-   value into a variable before the call. A `Template<R>` is two words, as a lent function is: where its values are,
-   and a record the compiler writes for each such `$"..."` with its `TemplateText` and the code of its calls, so
-   `into` is one call through it.
+   function says which, where `Log` says it today by a rule of the compiler, which goes when `Log` takes `LogText`
+   (choices 3973 and 3993). A place of a template given as a `Template<R>` is read as a lambda's body: it holds no
+   `await`, no `try` and no `return`, since its value is read inside another function, and moves nothing; the hint
+   reads the value into a variable before the call (choice 3990). A `Template<R>` given where an `R` is asked for is
+   an error whose hint calls `into` (choice 3992). A `Template<R>` is two words, as a lent function is: where its
+   values are, and a record the compiler writes for each such `$"..."` with its `TemplateText` and the code of its
+   calls, so `into` is one call through it.
 
-8. **A type that grows by templates takes `Template<Self>`:**
+8. **A type that grows by templates takes `Template<Self>`:** *Built with proposal 7.*
 
    ```sg
    public void add(ref this, Template<HtmlText> more) {
@@ -242,9 +247,10 @@ What SG takes from them, by what they had to take back ([choice
    `page = $"{page}<tr>..."` would copy the whole page for each row. `+=` stays an error on a text ([`+=` on
    text](../../rules/text.md#plus-equals-on-text)) and is one on these types too: one way to add, a method.
 
-9. **A `$"..."` kept in a variable stays a template** (choice 2110). Given later where an `R` or a `Template<R>` is
-   asked for, it is made then, from its places as they are then. It never becomes a `string` on the way, which is
-   where the commands of EF Core lost their parameters.
+9. **A `$"..."` kept in a variable stays a template** (choice 2110). *Built with proposal 7 (choice 3991).* Given
+   later where an `R` or a `Template<R>` is asked for, it is made or lent then, with the values the line keeps
+   (2343): each place looked at where it is kept, a number copied, any other value lent from where it is. It never
+   becomes a `string` on the way, which is where the commands of EF Core lost their parameters.
 
 ## A mistake in a template
 
@@ -391,9 +397,10 @@ What SG takes from them, by what they had to take back ([choice
    `$"..."` made at once, `join`, a format given or refused, and the errors of a value the `where` refuses and of a
    member called outside the module of its type; interpreted and compiled. The rules of text and of types, the
    pages of the site and the page from Rust to SG gain it.
-2. **Lent.** *Next, before the log ([choice 3973](../../decisions/2026-12-21.md#the-door-of-the-log)).*
-   `Template<R>`: given on, `template`, `into`, the values read then, `await` and `try` refused in its places, and
-   a kept `$"..."` made later; the rule of the compiler of 1447 goes, as `Log` takes it.
+2. **Lent.** *Built ([choices 3988 to 3993](../../decisions/2026-12-21.md#a-template-lent)), before the log
+   ([choice 3973](../../decisions/2026-12-21.md#the-door-of-the-log)).* `Template<R>`: given on, `template()`,
+   `into`, the values read then, `await` and `try` refused in its places, and a kept `$"..."` made later;
+   interpreted and compiled. The rule of the compiler of 1447 goes with the log, as `Log` takes `LogText` (3993).
 
 Each type of `std` comes with its part: `Message` with part 9, `SqlText` with part 10, `Url` with part 14, `LogText`
 and `Log` with the door of the log (3985), and `HtmlText` with the first part that writes a page, at the latest

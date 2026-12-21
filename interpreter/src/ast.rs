@@ -2176,6 +2176,15 @@ pub enum ExprKind {
     /// `Place` (choice 3398): the index of the template in `Program::templates`, and of the
     /// place in it.
     Record { template: usize, place: Option<usize> },
+    /// A `$"..."` given where a `Template<R>` is asked for (choice 3973), written by the
+    /// checker: a lambda that takes the `R` lent to change, whose body makes the calls of the
+    /// template on it (`text`, `value`, `join`, `end`; no `begin`), reading each value when
+    /// `into` runs it. The index of the template in `Program::templates`.
+    LentTemplate { template: usize, lambda: Box<Lambda> },
+    /// A value of a `$"..."` kept in the variable `var` (choice 2343), the `index`-th of its
+    /// places, as it was looked at where the line was kept: written by the checker where the
+    /// kept line is made into a type, or lent as a `Template<R>` (proposal 9 of the template).
+    KeptPlace { var: String, index: usize },
     Null,
     Var(String),
     /// `a.b`; `index` is the field's position, set by the checker.

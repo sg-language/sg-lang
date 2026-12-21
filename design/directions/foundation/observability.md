@@ -261,7 +261,8 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
 ## What the language gains
 
 `Template<R>`, the second slice of [the template](template.md#the-slices), a template lent to a function, built
-first as a feature any program can use ([choice 3973](../../decisions/2026-12-21.md#the-door-of-the-log)):
+first as a feature any program can use ([choice 3973](../../decisions/2026-12-21.md#the-door-of-the-log); built,
+[3988 to 3993](../../decisions/2026-12-21.md#a-template-lent)):
 `LogText` takes it, as `Message` will, and the rule of the compiler of 1447 that kept a line that is off from
 building anything goes. Nothing else: the rings are the runtime's, as its scheduler is.
 
@@ -279,7 +280,7 @@ building anything goes. Nothing else: the rings are the runtime's, as its schedu
 ## The slices
 
 1. **The log, before the preview** ([choice 3985](../../decisions/2026-12-21.md#the-door-of-the-log)), in three
-   pull requests: `Template<R>`; then `LogText`, the records, `Logger`, the categories, the levels and JSON; then
+   pull requests: `Template<R>` (built); then `LogText`, the records, `Logger`, the categories, the levels and JSON; then
    the rings, the console fed by them in the order of what the program writes, the door, `sendTo` and its
    `LogFeed`, the output of a test, and the proof outside `std`, an output into a table of SQLite and one over
    TCP.

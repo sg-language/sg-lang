@@ -1,0 +1,6 @@
+error: a `Template<Line>` is written as the argument itself, not chosen here
+  the template is lent to the call, whose function reads its values when it asks for them
+  --> error_template_lent_chosen.sg:23:10
+ 23 |     show(small ? $"small {id}" : $"large {id}")
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: make the call in each arm, each given its own `$"..."`
