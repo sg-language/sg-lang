@@ -57,7 +57,7 @@ struct Plan : IClonable {
     bool badFinished = false
     bool oneByteRecords = false
     // After the handshake.
-    bool renegotiate = false
+    int renegotiate = 0
     bool oldRecord = false
     bool keyUpdate = false
     int warnings = 0
@@ -661,10 +661,13 @@ async Result<string, IoError> play(ref Client client, read Plan plan) {
     }
     said = $"{said}, finished".toString()
     // After the handshake.
-    if plan.renegotiate {
+    for _ in 0..plan.renegotiate {
         var again = helloOf(plan, random)
         try await client.send(22, again)
         said = $"{said}, {try await after(ref client)}".toString()
+    }
+    if plan.renegotiate > 4 {
+        return Ok(said)
     }
     for _ in 0..plan.warnings {
         try await client.send(21, List<byte> { 1, 90 })
@@ -866,7 +869,7 @@ async Result<void, IoError> main() {
     try await run(Plan { name = "a byte to each record", oneByteRecords = true }, pems)
     try await run(Plan { name = "40,000 bytes each way, AES-256-GCM", echo = true, suites = List<ushort> { 0xc02c } }, pems)
     try await run(Plan { name = "40,000 bytes each way, ChaCha20-Poly1305", echo = true, suites = List<ushort> { 0xcca9 } }, pems)
-    try await run(Plan { name = "a request to renegotiate", renegotiate = true }, pems)
+    try await run(Plan { name = "a request to renegotiate", renegotiate = 1 }, pems)
     try await run(Plan { name = "four warnings", warnings = 4 }, pems)
     // The client breaks the protocol.
     try await run(Plan { name = "no extended master secret", noMaster = true }, pems)
@@ -895,6 +898,7 @@ async Result<void, IoError> main() {
     try await run(Plan { name = "a record of TLS 1.0 after the handshake", oldRecord = true }, pems)
     try await run(Plan { name = "a key update after the handshake", keyUpdate = true }, pems)
     try await run(Plan { name = "five warnings in a row", warnings = 5 }, pems)
+    try await run(Plan { name = "five requests to renegotiate in a row", renegotiate = 5 }, pems)
     try await run(Plan { name = "the end without CloseNotify", closeNotify = false }, pems)
     try await run(Plan { name = "a server of TLS 1.3 alone", only13 = true }, pems)
     return Ok()

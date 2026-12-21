@@ -1802,7 +1802,8 @@ async Result<void, HttpClientError> page(Url url, CancellationToken token) {
 
 The answer to a request, an `IAsyncReader` and an `IReader` of its body, and an `IClosable`: what holds one reads
 its body whole or closes it. Its connection goes back to the pool when the body is read whole, or when it is closed
-with what is left of its body read within 2 s and 64 KB; otherwise the connection is closed.
+with what is left of its body read within 2 s and 64 KB; otherwise the connection is closed, as it is when a task
+that holds the answer panics under a `TaskGroup`.
 
 | Signature | What it does |
 |---|---|

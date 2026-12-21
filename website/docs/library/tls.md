@@ -164,7 +164,7 @@ The options are made once and lent to each connection.
 - **What TLS 1.2 needs to be safe.** The extended master secret (RFC 7627) is required, and a server without
   it refused; the secure renegotiation of RFC 5746 is offered, and renegotiation itself never done: a server
   that asks for it once the connection is open is answered with the warning `NoRenegotiation`, and the
-  connection goes on.
+  connection goes on, four times at most with no text between.
 - **SNI and ALPN.** The name reached goes in the hello, unless it is an address. A protocol the server chooses
   that was not offered ends the handshake.
 - **No early data and no resuming.** A ticket the server sends is passed over; each connection makes its own
@@ -186,14 +186,17 @@ Nothing the server sends is read without a bound:
 | A record | 16 KB of text, as TLS says |
 | Records with nothing in them, in a row | 16 |
 | Warnings of TLS 1.2, in a row | 4 |
+| Requests of TLS 1.2 to renegotiate, with no text between | 4 |
 | Key updates from the server | 32 for each gigabyte read |
 
 A server past one is sent its alert, and the connection ends.
 
 ## The end of a connection
 
-`closeAsync` sends this side's `CloseNotify` and closes the stream under it. After the other side's
-`CloseNotify` a read gives 0 and a write still goes out, until this side sends its own. A stream that ends without it gives `IoError.InvalidData`, with
+`closeAsync` sends this side's `CloseNotify`, for 5 seconds at most when the other side has stopped reading, and
+closes the stream under it. A write the stream took only a part of ends what this side sends: a write after it is
+`ConnectionReset`, and no `CloseNotify` follows it. After the other side's `CloseNotify` a read gives 0 and a write
+still goes out, until this side sends its own. A stream that ends without it gives `IoError.InvalidData`, with
 `TlsError.Io(IoError.InvalidData)` from `error()`: what came may have been cut short by someone between, and a
 client cannot tell. Some servers close that way after an answer (Google's front ends, as OpenSSL reports
 too). A client of HTTP reads an answer by its length or its chunks, so it stops at the answer's end and never
@@ -314,6 +317,7 @@ The options are made once and lent to each connection.
   names. A client of TLS 1.2 that names no schemes would take SHA-1, and is sent `HandshakeFailure`.
 - **No early data, no resuming, no certificate asked of the client, no renegotiation.** A client that offers early
   data is sent the alert `UnsupportedExtension`, as Go's server does; a client of TLS 1.2 that asks to renegotiate
-  is sent the warning `NoRenegotiation`, and the connection goes on.
+  is sent the warning `NoRenegotiation`, and the connection goes on; one that asks a fifth time with no text
+  between is sent `UnexpectedMessage`.
 
 The limits are the client's, the hello of the client whole within 64 KB.

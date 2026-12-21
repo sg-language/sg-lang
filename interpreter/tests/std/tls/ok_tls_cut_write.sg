@@ -1,0 +1,210 @@
+// A write the stream under TLS took only a part of leaves a record cut short on its way, and nothing
+// follows it: neither the same record again, nor the `CloseNotify` as the stream closes, nor text
+// written after, which is `ConnectionReset`. And a close waits 5 seconds at most for a stream that
+// takes no more bytes. Written both ways, waiting on the thread and not.
+
+// What the stream does with the writes that come, and what it saw.
+struct Writes {
+    // Takes 100 bytes of the next write, then fails.
+    bool cut
+    // Takes nothing, for as long as the token lets it wait.
+    bool stalled
+    bool failed
+    nint after
+}
+
+struct Narrow : IStream {
+    TcpStream inner
+    shared locked Writes writes
+
+    // How many of `count` bytes the stream takes; `null` to wait.
+    nint? takes(ref this, nint count) {
+        nint? taken = count
+        lock this.writes as w {
+            if w.failed {
+                w.after += count
+            } else if w.cut {
+                w.failed = true
+                taken = 100
+            } else if w.stalled {
+                taken = null
+            }
+        }
+        return taken
+    }
+
+    public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
+        return this.inner.readBytes(ref buffer)
+    }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return await this.inner.readBytesAsync(ref buffer, token)
+    }
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        var taken = this.takes(bytes.length()) ?? 0
+        try this.inner.writeBytes(bytes[..taken])
+        return taken == bytes.length() ? Ok() : Error(IoError.ConnectionRefused)
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        var taken = this.takes(bytes.length())
+        if taken is null {
+            while !token.isCancelled() {
+                await Task.delay(20)
+            }
+            return Error(IoError.Cancelled(Cancelled {}))
+        }
+        try await this.inner.writeBytesAsync(bytes[..taken], token)
+        return taken == bytes.length() ? Ok() : Error(IoError.ConnectionRefused)
+    }
+
+    public Result<void, IoError> writePieces(ref this, read List<read byte[]> pieces) {
+        for piece in pieces {
+            try this.writeBytes(piece)
+        }
+        return Ok()
+    }
+
+    public async Result<void, IoError> writePiecesAsync(ref this, read List<read byte[]> pieces, read CancellationToken token = CancellationToken.None) {
+        for piece in pieces {
+            try await this.writeBytesAsync(piece, token)
+        }
+        return Ok()
+    }
+
+    public Result<void, IoError> closeSending(ref this) {
+        return this.inner.closeSending()
+    }
+
+    public async Result<void, IoError> closeSendingAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return this.inner.closeSending()
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
+        return Ok()
+    }
+}
+
+// Reads until the end, and says how it ended.
+async Result<string, IoError> serve(TcpListener listener, TlsServerOptions options) {
+    var stream = try await listener.acceptAsync()
+    var tls = match await TlsStream.acceptAsync(stream, options) {
+        Ok(made) => made
+        Error(e) => return Ok($"no handshake: {e}".toString())
+    }
+    var buffer = byte[1000]
+    nint total = 0
+    while true {
+        match await tls.readBytesAsync(ref buffer) {
+            Ok(0) => {
+                _ = await tls.closeAsync()
+                return Ok($"{total} bytes, then the end".toString())
+            }
+            Ok(count) => total += count
+            Error(e) => {
+                var why = $"{total} bytes, then {e}".toString()
+                _ = await tls.closeAsync()
+                return Ok(why)
+            }
+        }
+    }
+}
+
+void say(string what, Result<void, IoError> result) {
+    match result {
+        Ok => print($"  {what}: done")
+        Error(e) => print($"  {what}: {e}")
+    }
+}
+
+void cutWaiting(TlsStream<Narrow> tls, List<byte> text) {
+    say("a write cut short", tls.writeBytes(text))
+    say("a write after it", tls.writeBytes(text))
+    say("closed", tls.close())
+}
+
+async void cutAsync(TlsStream<Narrow> tls, List<byte> text) {
+    say("a write cut short", await tls.writeBytesAsync(text))
+    say("a write after it", await tls.writeBytesAsync(text))
+    say("closed", await tls.closeAsync())
+}
+
+async void stalls(TlsStream<Narrow> tls) {
+    var started = Instant.now()
+    say("closed", await tls.closeAsync())
+    var took = started.elapsed().milliseconds()
+    print(took >= 4900 && took < 30000 ? "  after its 5 seconds" : $"  after {took} ms".toString())
+}
+
+enum Way {
+    Async
+    Waiting
+    Stalled
+}
+
+async Result<void, IoError> run(string name, Way way, read HashMap<string, string> pems) {
+    print(name)
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var address = $"127.0.0.1:{listener.port()}".toString()
+    var chain = Certificate.fromPem(pems["p256"]) ?? panic("the chain")
+    var key = PrivateKey.fromPem(pems["p256 key"].replaceAll("TESTING KEY", "PRIVATE KEY")) ?? panic("the key")
+    var certificate = TlsCertificate.create(chain, key) ?? panic("the certificate")
+    var serving = serve(listener, TlsServerOptions { certificates = List<TlsCertificate> { certificate } })
+    var writes = new shared locked Writes { cut = false, stalled = false, failed = false, after = 0 }
+    var options = TlsClientOptions { roots = Roots.fromPem(pems["root"]) ?? panic("the root") }
+    var tcp = try await TcpStream.connectAsync(address)
+    var tls = await TlsStream.connectAsync(Narrow { inner = tcp, writes = share writes }, "server.example.com", options) ?? panic("the handshake")
+    try await tls.writeBytesAsync("hello".asBytes())
+    lock writes as w {
+        w.cut = !(way is Stalled)
+        w.stalled = way is Stalled
+    }
+    var text = List<byte>.repeat('a', 5000)
+    match way {
+        Async => await cutAsync(tls, text)
+        Waiting => await Task.run(cutWaiting, tls, text)
+        Stalled => await stalls(tls)
+    }
+    lock writes as w {
+        print($"  bytes sent after the cut: {w.after}")
+    }
+    print($"  the other side: {try await serving}")
+    return Ok()
+}
+
+async Result<void, IoError> main() {
+    var pems = HashMap<string, string>()
+    string line = ""
+    string name = ""
+    var pem = ""
+    while try await Stdin.readLineAsync(ref line) {
+        if line.startsWith("== ") {
+            if name.length() > 0 {
+                pems.add(name, pem)
+            }
+            name = line[3..].clone()
+            pem = ""
+            continue
+        }
+        pem.write(line)
+        pem.write("\n")
+    }
+    pems.add(name, pem)
+    try await run("a write cut short", Way.Async, pems)
+    try await run("a write cut short, waiting on the thread", Way.Waiting, pems)
+    try await run("a stream that takes no more", Way.Stalled, pems)
+    return Ok()
+}

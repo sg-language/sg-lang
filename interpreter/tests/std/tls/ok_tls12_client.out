@@ -97,6 +97,9 @@ a protocol never offered
 five warnings in a row
   client: refused: this side sent the alert UnexpectedMessage
   server: broke the handshake, then the alert UnexpectedMessage
+six hundred requests to renegotiate
+  client: connected (Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, a chain of 1), protocol none, read 0 bytes, then invalid data (this side sent the alert UnexpectedMessage)
+  server: the client's Finished is right, refused to renegotiate with a warning, refused to renegotiate with a warning, refused to renegotiate with a warning, refused to renegotiate with a warning, then the alert UnexpectedMessage
 an empty record of text before the Finished
   client: refused: this side sent the alert UnexpectedMessage
   server: the client's Finished is right, sent an empty record of text early, then the alert UnexpectedMessage

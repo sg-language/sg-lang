@@ -1,0 +1,17 @@
+a write cut short
+  a write cut short: connection refused
+  a write after it: connection reset
+  closed: done
+  bytes sent after the cut: 0
+  the other side: 5 bytes, then invalid data
+a write cut short, waiting on the thread
+  a write cut short: connection refused
+  a write after it: connection reset
+  closed: done
+  bytes sent after the cut: 0
+  the other side: 5 bytes, then invalid data
+a stream that takes no more
+  closed: cancelled
+  after its 5 seconds
+  bytes sent after the cut: 0
+  the other side: 5 bytes, then invalid data

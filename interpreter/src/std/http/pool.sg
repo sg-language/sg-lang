@@ -344,35 +344,37 @@ public struct NextHandler {
         if options.hosts.length() > 0 && !options.hosts.contains(url.host()) {
             return Error(HttpClientError.Refused)
         }
-        var origin = url.origin().clone()
+        var place = HttpPlace { core = null, origin = url.origin().clone(), id = 0, line = null, key = 0, probe = false }
         var scheme = url.scheme().clone()
         var h2 = scheme == "https" ? options.protocols.has(HttpProtocols.Http2) : !options.protocols.has(HttpProtocols.Http1)
         var again = httpRepeatable(request)
         var tries = 0
         while true {
-            var taken = try await this.core.takeAsync(origin, h2, scheme, token)
+            var taken = try await this.core.takeAsync(place.origin, h2, scheme, token)
             match taken {
                 Idle(idle) => {
+                    place.hold(share this.core, false)
                     var held = idle
                     var sent = false
                     match await httpExchangeAsync(ref held.conn, ref request, ref sent, token) {
-                        Ok(true) => return Ok(this.answer(held, origin, request.url, asked))
+                        Ok(true) => return Ok(this.answer(held, place.given(), request.url, asked))
                         Ok(false) => {}
                         Error(e) => {
                             var before = e is Io(_) && held.conn.filled == 0 && held.conn.interim == 0
                             if !before || !again || sent {
                                 _ = await held.conn.closeAsync()
-                                await this.core.releaseAsync(origin, 0)
+                                await place.releaseAsync()
                                 return Error(e)
                             }
                         }
                     }
                     _ = await held.conn.closeAsync()
-                    var fresh = try await this.freshAsync(ref request, origin, false, false, asked, false, token)
+                    var fresh = try await this.freshAsync(ref request, ref place, false, asked, false, token)
                     return Ok(fresh ?? panic("a connection of HTTP/1.1 gives an answer or an error"))
                 }
                 Stream(line, id, key) => {
-                    var answer = try await this.streamAsync(ref request, line, id, key, origin, asked, again, tries < HttpRefusedTries, token)
+                    place.holdStream(share this.core, share line, id, key)
+                    var answer = try await this.streamAsync(ref request, line, ref place, asked, again, tries < HttpRefusedTries, token)
                     if answer is not null {
                         return Ok(answer)
                     }
@@ -380,7 +382,8 @@ public struct NextHandler {
                     tries += 1
                 }
                 Dial(probe) => {
-                    var fresh = try await this.freshAsync(ref request, origin, probe, h2, asked, tries < HttpRefusedTries, token)
+                    place.hold(share this.core, probe)
+                    var fresh = try await this.freshAsync(ref request, ref place, h2, asked, tries < HttpRefusedTries, token)
                     if fresh is not null {
                         return Ok(fresh)
                     }
@@ -393,9 +396,9 @@ public struct NextHandler {
 
     // A new connection carries the request, its place in the pool held: a connection of HTTP/2
     // when `h2` and the server agrees, or the address is `http`, which the pool keeps for the
-    // requests that follow. `probe` is the origin's one try of HTTP/2 the others wait for. `null`
-    // when the server refused the stream of HTTP/2 and `refusals` lets the request go on another.
-    async Result<HttpAnswer?, HttpClientError> freshAsync(read this, ref HttpRequestMessage request, read string origin, bool probe, bool h2, bool asked, bool refusals, read CancellationToken token) {
+    // requests that follow. `null` when the server refused the stream of HTTP/2 and `refusals` lets
+    // the request go on another.
+    async Result<HttpAnswer?, HttpClientError> freshAsync(read this, ref HttpRequestMessage request, ref HttpPlace place, bool h2, bool asked, bool refusals, read CancellationToken token) {
         var options = read this.core.options
         CancellationSource? gone = null
         var agreed = false
@@ -407,72 +410,71 @@ public struct NextHandler {
                 if agreed {
                     var line = http2Line(stream, options.connection)
                     var key = http2Open(line, request.url.scheme()) ?? panic("a new connection takes a stream")
-                    var id = this.core.added(origin, share line, gone)
-                    return await this.streamAsync(ref request, line, id, key, origin, asked, false, refusals, token)
+                    var id = this.core.added(place.origin, share line, gone)
+                    place.holdStream(share this.core, share line, id, key)
+                    return await this.streamAsync(ref request, line, ref place, asked, false, refusals, token)
                 }
-                if probe {
-                    this.core.dialed(origin, options.protocols.has(HttpProtocols.Http1))
+                if place.probe {
+                    this.core.dialed(place.origin, options.protocols.has(HttpProtocols.Http1))
+                    place.probe = false
                 }
                 if h2 && !options.protocols.has(HttpProtocols.Http1) {
                     // The server did not agree to HTTP/2, the one protocol the client speaks.
                     _ = await stream.closeAsync()
-                    await this.core.releaseAsync(origin, 0)
+                    await place.releaseAsync()
                     return Error(HttpClientError.Protocol)
                 }
                 var now = Instant.now()
                 var fresh = HttpIdle { conn = HttpClientConnection(stream, options.connection), since = now, born = now, gone = gone, line = 0 }
                 var taken = false
                 match await httpExchangeAsync(ref fresh.conn, ref request, ref taken, token) {
-                    Ok(true) => return Ok(this.answer(fresh, origin.clone(), request.url, asked))
+                    Ok(true) => return Ok(this.answer(fresh, place.given(), request.url, asked))
                     Ok(false) => {
                         _ = await fresh.conn.closeAsync()
-                        await this.core.releaseAsync(origin, 0)
+                        await place.releaseAsync()
                         return Error(HttpClientError.Protocol)
                     }
                     Error(e) => {
                         _ = await fresh.conn.closeAsync()
-                        await this.core.releaseAsync(origin, 0)
+                        await place.releaseAsync()
                         return Error(e)
                     }
                 }
             }
             Error(e) => {
-                if probe {
-                    this.core.dialed(origin, false)
-                }
-                await this.core.releaseAsync(origin, 0)
+                await place.releaseAsync()
                 return Error(e)
             }
         }
     }
 
-    // Carries the request on the stream `key` of a connection of HTTP/2: `null` when the stream
+    // Carries the request on the stream of a connection of HTTP/2 that `place` holds: `null` when the stream
     // failed before its answer began, nothing read of a body that is a stream, and either `again`
     // or the server refused the stream and `refusals` lets it go once more.
-    async Result<HttpAnswer?, HttpClientError> streamAsync(read this, ref HttpRequestMessage request, shared locked Http2Line line, nint id, uint key, read string origin, bool asked, bool again, bool refusals, read CancellationToken token) {
+    async Result<HttpAnswer?, HttpClientError> streamAsync(read this, ref HttpRequestMessage request, shared locked Http2Line line, ref HttpPlace place, bool asked, bool again, bool refusals, read CancellationToken token) {
         var now = Instant.now()
         var held = HttpIdle {
-            conn = HttpClientConnection(HttpStream { inner = new Http2ClientPipe { line = share line, key = key } }, this.core.options.connection), since = now, born = now,
-            gone = null, line = id
+            conn = HttpClientConnection(HttpStream { inner = new Http2ClientPipe { line = share line, key = place.key } }, this.core.options.connection), since = now, born = now,
+            gone = null, line = place.id
         }
         var taken = false
         match await httpExchangeAsync(ref held.conn, ref request, ref taken, token) {
             Ok(true) => {
                 // The server's settings came before its answer: the pool learns how many streams
                 // it takes.
-                this.core.learned(origin, id, http2Most(line))
-                return Ok(this.answer(held, origin.clone(), request.url, asked))
+                this.core.learned(place.origin, place.id, http2Most(line))
+                return Ok(this.answer(held, place.given(), request.url, asked))
             }
             Ok(false) => {
                 _ = await held.conn.closeAsync()
-                await this.core.releaseAsync(origin, id)
+                await place.releaseAsync()
                 return Error(HttpClientError.Protocol)
             }
             Error(e) => {
                 var before = e is Io(_) && held.conn.filled == 0 && held.conn.interim == 0
-                var refused = refusals && http2Refused(line, key)
+                var refused = refusals && http2Refused(line, place.key)
                 _ = await held.conn.closeAsync()
-                await this.core.releaseAsync(origin, id)
+                await place.releaseAsync()
                 if before && (again || refused) && !taken {
                     return Ok(null)
                 }
@@ -483,7 +485,7 @@ public struct NextHandler {
 
     // The answer whose head `conn` holds, its headers copied; its body opened as it is read when
     // the client asked for it compressed and it came so.
-    HttpAnswer answer(read this, HttpIdle held, string origin, read Url url, bool asked) {
+    HttpAnswer answer(read this, HttpIdle held, HttpPlace place, read Url url, bool asked) {
         var head = held.conn.answer()
         var headers = HttpHeaders()
         for i in 0..head.headerCount() {
@@ -495,7 +497,7 @@ public struct NextHandler {
             coding = httpCodingOf(ref headers, head.status())
         }
         var answer = HttpAnswer {
-            code = head.status(), fields = headers, address = url.clone(), held = held, core = share this.core, origin = origin, memory = List<byte>(), at = 0,
+            code = head.status(), fields = headers, address = url.clone(), held = held, place = place, memory = List<byte>(), at = 0,
             started = this.started, timeout = this.core.options.timeout, opening = null, sniffing = false, early = List<byte>(), packed = List<byte>(), packedSeen = 0,
             broken = false
         }
@@ -1078,6 +1080,95 @@ struct HttpCore {
     }
 }
 
+// A place of the pool while a request uses it: one among the connections of its origin, or a
+// stream of a connection of HTTP/2. `giveBack`, `release` and `releaseAsync` let go of it. One whose
+// task panics, in a handler, in a body that is a stream or with an answer in its hands, is let go of
+// as the value ends, so that the origin does not have a place fewer from then on.
+struct HttpPlace : IDisposable {
+    // `null` when no place is held: it was let go of, or the answer was made in memory.
+    shared HttpCore? core
+    string origin
+    // The number of the connection of HTTP/2, 0 for one of HTTP/1.1, with the connection and the
+    // key of the stream.
+    nint id
+    shared locked Http2Line? line
+    uint key
+    // The origin's one try of HTTP/2 is made in this place, and the others wait for it.
+    bool probe
+
+    // Holds a place `takeAsync` gave for a connection of HTTP/1.1, or for one to be made.
+    void hold(ref this, shared HttpCore core, bool probe) {
+        this.core = core
+        this.id = 0
+        this.line = null
+        this.probe = probe
+    }
+
+    void holdStream(ref this, shared HttpCore core, shared locked Http2Line line, nint id, uint key) {
+        this.core = core
+        this.id = id
+        this.line = line
+        this.key = key
+        this.probe = false
+    }
+
+    // The place as a value of its own, for the answer; nothing is held here after.
+    HttpPlace given(ref this) {
+        return HttpPlace { core = this.core.take(), origin = this.origin.replace(""), id = this.id, line = this.line.take(), key = this.key, probe = this.probe }
+    }
+
+    // The connection back to the pool, which carries the next request.
+    void giveBack(ref this, HttpIdle held) {
+        var core = this.core.take()
+        if core is not null {
+            core.giveBack(this.origin, held)
+        }
+    }
+
+    // The place let go of, its connection closed or its stream over.
+    async void releaseAsync(ref this) {
+        var core = this.core.take()
+        this.line = null
+        if core is not null {
+            if this.probe {
+                core.dialed(this.origin, false)
+            }
+            await core.releaseAsync(this.origin, this.id)
+        }
+    }
+
+    void release(ref this) {
+        var core = this.core.take()
+        this.line = null
+        if core is not null {
+            if this.probe {
+                core.dialed(this.origin, false)
+            }
+            core.release(this.origin, this.id)
+        }
+    }
+
+    void dispose(ref this) {
+        var core = this.core.take()
+        if core is null {
+            return
+        }
+        if this.probe {
+            core.dialed(this.origin, false)
+        }
+        var line = this.line.take()
+        if line is not null {
+            lock line as l {
+                http2LetGo(ref l.s, this.key)
+            }
+        }
+        var ending = core.let(this.origin, this.id)
+        if ending is not null {
+            http2Drop(ending)
+        }
+    }
+}
+
 struct HttpPool {
     HashMap<string, HttpOrigin> origins
     // The connections of HTTP/2 made, which numbers each.
@@ -1295,8 +1386,7 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
     Url? address
     // The connection, while the body is read from it; `null` for an answer made in memory.
     HttpIdle? held
-    shared HttpCore? core
-    string origin
+    HttpPlace place
     // The body of an answer made in memory, and where the next read starts.
     List<byte> memory
     nint at
@@ -1320,7 +1410,7 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
             panic($"a status of HTTP has three digits, not {status}")
         }
         return HttpAnswer {
-            code = status, fields = headers, address = null, held = null, core = null, origin = "", memory = body, at = 0, started = Instant.now(), timeout = 0,
+            code = status, fields = headers, address = null, held = null, place = HttpPlace { core = null, origin = "", id = 0, line = null, key = 0, probe = false }, memory = body, at = 0, started = Instant.now(), timeout = 0,
             opening = null, sniffing = false, early = List<byte>(), packed = List<byte>(), packedSeen = 0, broken = false
         }
     }
@@ -1469,11 +1559,11 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
             Ok => {
                 var body = List<byte>()
                 body.addAll(held.conn.body())
-                await httpGiveBackAsync(this.core, this.origin, held)
+                await httpGiveBackAsync(ref this.place, held)
                 return Ok(body)
             }
             Error(e) => {
-                await httpLetGoAsync(this.core, this.origin, held)
+                await httpLetGoAsync(ref this.place, held)
                 if e is Cancelled && !token.isCancelled() {
                     return Error(HttpClientError.Timeout)
                 }
@@ -1494,11 +1584,11 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
             Ok => {
                 var body = List<byte>()
                 body.addAll(held.conn.body())
-                httpGiveBack(this.core, this.origin, held)
+                httpGiveBack(ref this.place, held)
                 return Ok(body)
             }
             Error(e) => {
-                httpLetGo(this.core, this.origin, held)
+                httpLetGo(ref this.place, held)
                 return Error(e)
             }
         }
@@ -1515,19 +1605,19 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
                 Ok(0) => {
                     var held = this.held
                     if held is not null {
-                        await httpGiveBackAsync(this.core, this.origin, held)
+                        await httpGiveBackAsync(ref this.place, held)
                     }
                     return Ok(body)
                 }
                 Ok(n) => {
                     body.addAll(buffer[..n])
                     if body.length() > most || this.packedSeen > most {
-                        await httpLetGoAsync(this.core, this.origin, this.held)
+                        await httpLetGoAsync(ref this.place, this.held)
                         return Error(HttpClientError.TooLarge)
                     }
                 }
                 Error(e) => {
-                    await httpLetGoAsync(this.core, this.origin, this.held)
+                    await httpLetGoAsync(ref this.place, this.held)
                     if e is Cancelled(_) {
                         return Error(token.isCancelled() ? HttpClientError.Cancelled : HttpClientError.Timeout)
                     }
@@ -1546,19 +1636,19 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
                 Ok(0) => {
                     var held = this.held
                     if held is not null {
-                        httpGiveBack(this.core, this.origin, held)
+                        httpGiveBack(ref this.place, held)
                     }
                     return Ok(body)
                 }
                 Ok(n) => {
                     body.addAll(buffer[..n])
                     if body.length() > most || this.packedSeen > most {
-                        httpLetGo(this.core, this.origin, this.held)
+                        httpLetGo(ref this.place, this.held)
                         return Error(HttpClientError.TooLarge)
                     }
                 }
                 Error(e) => {
-                    httpLetGo(this.core, this.origin, this.held)
+                    httpLetGo(ref this.place, this.held)
                     return Error(HttpClientError.Io(e))
                 }
             }
@@ -1613,7 +1703,7 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
     // read, up to 64 KB in 2 s, and is closed otherwise; a stream of HTTP/2 is reset at once.
     public async Result<void, IoError> closeAsync(this) {
         if this.broken || this.overHttp2() {
-            await httpLetGoAsync(this.core, this.origin, this.held)
+            await httpLetGoAsync(ref this.place, this.held)
             return Ok()
         }
         var held = this.held
@@ -1626,20 +1716,20 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
         while seen <= HttpClientLetGo {
             match await held.conn.readBytesAsync(ref buffer[..], limit.token()) {
                 Ok(0) => {
-                    await httpGiveBackAsync(this.core, this.origin, held)
+                    await httpGiveBackAsync(ref this.place, held)
                     return Ok()
                 }
                 Ok(n) => seen += n
                 Error(_) => break
             }
         }
-        await httpLetGoAsync(this.core, this.origin, held)
+        await httpLetGoAsync(ref this.place, held)
         return Ok()
     }
 
     public Result<void, IoError> close(this) {
         if this.broken || this.overHttp2() {
-            httpLetGo(this.core, this.origin, this.held)
+            httpLetGo(ref this.place, this.held)
             return Ok()
         }
         var held = this.held
@@ -1651,14 +1741,14 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
         while seen <= HttpClientLetGo {
             match held.conn.readBytes(ref buffer[..]) {
                 Ok(0) => {
-                    httpGiveBack(this.core, this.origin, held)
+                    httpGiveBack(ref this.place, held)
                     return Ok()
                 }
                 Ok(n) => seen += n
                 Error(_) => break
             }
         }
-        httpLetGo(this.core, this.origin, held)
+        httpLetGo(ref this.place, held)
         return Ok()
     }
 }
@@ -1716,19 +1806,17 @@ IoError httpOpenError(CompressError cause) {
 
 // The connection of an answer closed, its place given back: its body cannot be read to its end.
 // A stream of HTTP/2 is reset, its connection kept.
-async void httpLetGoAsync(read shared HttpCore? core, read string origin, HttpIdle? held) {
+async void httpLetGoAsync(ref HttpPlace place, HttpIdle? held) {
     if held is not null {
-        var line = held.line
         _ = await held.conn.closeAsync()
-        await httpReleaseAsync(core, origin, line)
+        await place.releaseAsync()
     }
 }
 
-void httpLetGo(read shared HttpCore? core, read string origin, HttpIdle? held) {
+void httpLetGo(ref HttpPlace place, HttpIdle? held) {
     if held is not null {
-        var line = held.line
         _ = held.conn.close()
-        httpRelease(core, origin, line)
+        place.release()
     }
 }
 
@@ -1763,40 +1851,27 @@ CancellationSource httpLimit(Instant started, int timeout, read CancellationToke
 
 // The connection back to the pool when it may carry another request, closed otherwise; the
 // stream of HTTP/2 of an answer read whole ends.
-void httpGiveBack(read shared HttpCore? core, read string origin, HttpIdle held) {
-    var conn = read held.conn
-    if held.line == 0 && conn.open && conn.keep && conn.failedAs == 0 && conn.step == HttpClientStep.Ready {
-        if core is not null {
-            core.giveBack(origin, held)
-            return
-        }
+void httpGiveBack(ref HttpPlace place, HttpIdle held) {
+    if httpMayCarry(held) {
+        place.giveBack(held)
+        return
     }
-    httpLetGo(core, origin, held)
+    httpLetGo(ref place, held)
 }
 
 // As `httpGiveBack`, in a task: closing a connection of TLS sends `close_notify`, which does not
 // hold the thread here.
-async void httpGiveBackAsync(read shared HttpCore? core, read string origin, HttpIdle held) {
+async void httpGiveBackAsync(ref HttpPlace place, HttpIdle held) {
+    if httpMayCarry(held) {
+        place.giveBack(held)
+        return
+    }
+    await httpLetGoAsync(ref place, held)
+}
+
+bool httpMayCarry(read HttpIdle held) {
     var conn = read held.conn
-    if held.line == 0 && conn.open && conn.keep && conn.failedAs == 0 && conn.step == HttpClientStep.Ready {
-        if core is not null {
-            core.giveBack(origin, held)
-            return
-        }
-    }
-    await httpLetGoAsync(core, origin, held)
-}
-
-void httpRelease(read shared HttpCore? core, read string origin, nint line) {
-    if core is not null {
-        core.release(origin, line)
-    }
-}
-
-async void httpReleaseAsync(read shared HttpCore? core, read string origin, nint line) {
-    if core is not null {
-        await core.releaseAsync(origin, line)
-    }
+    return held.line == 0 && conn.open && conn.keep && conn.failedAs == 0 && conn.step == HttpClientStep.Ready
 }
 
 // Milliseconds a body nobody read is read for, before its connection is given back.

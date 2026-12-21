@@ -1,0 +1,76 @@
+an honest call: 200, 100000 bytes
+an honest call: 200, 100000 bytes
+an honest call: 200, 100000 bytes
+an honest call: 200, 100000 bytes
+an honest call: 200, 100000 bytes
+an honest call: 200, 100000 bytes
+an honest call: 200, 100000 bytes
+an honest call: 200, 100000 bytes
+panic: the source of the body broke
+  --> http/panic_task_group_http_pool.sg:23:13
+ 23 |             panic("the source of the body broke")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `sends` started here:
+  --> http/panic_task_group_http_pool.sg:85:27
+ 85 |                 tasks.add(sends(share api, port, step))
+    |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+panic: the source of the body broke
+  --> http/panic_task_group_http_pool.sg:23:13
+ 23 |             panic("the source of the body broke")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `sends` started here:
+  --> http/panic_task_group_http_pool.sg:85:27
+ 85 |                 tasks.add(sends(share api, port, step))
+    |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+panic: division by zero: 100 / 0
+  --> http/panic_task_group_http_pool.sg:55:25
+ 55 |                 bytes = 100 / bytes
+    |                         ^^^^^^^^^^^
+  in the task `reads` started here:
+  --> http/panic_task_group_http_pool.sg:87:27
+ 87 |                 tasks.add(reads(share api, port))
+    |                           ^^^^^^^^^^^^^^^^^^^^^^
+  hint: `tryDivide` gives `null` instead
+panic: division by zero: 100 / 0
+  --> http/panic_task_group_http_pool.sg:55:25
+ 55 |                 bytes = 100 / bytes
+    |                         ^^^^^^^^^^^
+  in the task `reads` started here:
+  --> http/panic_task_group_http_pool.sg:87:27
+ 87 |                 tasks.add(reads(share api, port))
+    |                           ^^^^^^^^^^^^^^^^^^^^^^
+  hint: `tryDivide` gives `null` instead
+panic: the source of the body broke
+  --> http/panic_task_group_http_pool.sg:23:13
+ 23 |             panic("the source of the body broke")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `sends` started here:
+  --> http/panic_task_group_http_pool.sg:85:27
+ 85 |                 tasks.add(sends(share api, port, step))
+    |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+panic: the source of the body broke
+  --> http/panic_task_group_http_pool.sg:23:13
+ 23 |             panic("the source of the body broke")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `sends` started here:
+  --> http/panic_task_group_http_pool.sg:85:27
+ 85 |                 tasks.add(sends(share api, port, step))
+    |                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+panic: division by zero: 100 / 0
+  --> http/panic_task_group_http_pool.sg:55:25
+ 55 |                 bytes = 100 / bytes
+    |                         ^^^^^^^^^^^
+  in the task `reads` started here:
+  --> http/panic_task_group_http_pool.sg:87:27
+ 87 |                 tasks.add(reads(share api, port))
+    |                           ^^^^^^^^^^^^^^^^^^^^^^
+  hint: `tryDivide` gives `null` instead
+panic: division by zero: 100 / 0
+  --> http/panic_task_group_http_pool.sg:55:25
+ 55 |                 bytes = 100 / bytes
+    |                         ^^^^^^^^^^^
+  in the task `reads` started here:
+  --> http/panic_task_group_http_pool.sg:87:27
+ 87 |                 tasks.add(reads(share api, port))
+    |                           ^^^^^^^^^^^^^^^^^^^^^^
+  hint: `tryDivide` gives `null` instead

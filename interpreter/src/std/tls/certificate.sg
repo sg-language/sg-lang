@@ -847,7 +847,7 @@ Result<void, CertificateError> readSubtrees(read byte[] der, DerReader list, ref
             }
         } else if subtree.peek(der, TagDirectory) && subtree.skip(der) {
             constraints.directories = true
-        } else if subtree.skip(der) {
+        } else if otherName(der, subtree) && subtree.skip(der) {
             constraints.others = true
         } else {
             return Error(CertificateError.Unreadable("a constraint of names holds no name"))
@@ -859,14 +859,32 @@ Result<void, CertificateError> readSubtrees(read byte[] der, DerReader list, ref
     return Ok()
 }
 
+// Whether a constraint is of a kind of name SG does not check (RFC 5280 section 4.2.1.6): one of
+// another form, of mail, of X.400, of EDI, of a URI or a registered id. Any other tag is no name,
+// and what it was to refuse is not known.
+bool otherName(read byte[] der, DerReader subtree) {
+    var tags = byte[6] { 0xa0, 0x81, 0xa3, 0xa5, 0x86, 0x88 }
+    for tag in tags {
+        if subtree.peek(der, tag) {
+            return true
+        }
+    }
+    return false
+}
+
 // The name of DNS of a constraint, in small letters: empty for every name, `example.com` for it and
-// the names below it, `.example.com` for the names below it alone.
+// the names below it, `.example.com` for the names below it alone. One with an empty part, as
+// `example.com.` has, would match no name, and an exclusion would then refuse nothing.
 Result<string, CertificateError> constraintName(read byte[] der, DerReader name) {
     var text = string.withCapacity(name.length())
     for i in name.start()..name.start() + name.length() {
         byte b = der[i]
         if b < 0x21 || b > 0x7e {
             return Error(CertificateError.Unreadable("a constraint of names of DNS is not printable ASCII"))
+        }
+        bool last = i == name.start() + name.length() - 1
+        if b == '.' && (last || (i > name.start() && der[i - 1] == '.')) {
+            return Error(CertificateError.Unreadable("a constraint of names of DNS has an empty part"))
         }
         text.write(((char)b.toAsciiLower()))
     }

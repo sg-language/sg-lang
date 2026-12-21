@@ -40,7 +40,7 @@ struct Plan : IClonable {
     bool warningFirst = false
     bool emptyEarly = false
     bool helloRequestEarly = false
-    bool helloRequest = false
+    int helloRequests = 0
     bool oldRecord = false
     bool textEarly = false
     bool changeEarly = false
@@ -655,14 +655,25 @@ async Result<string, IoError> play(ref Server server, read Plan plan, read HashM
         try await server.send(22, messageOf(24, byte[1] { 0 }))
         return await refused(ref server, said)
     }
-    if plan.helloRequest {
-        try await server.send(22, messageOf(0, List<byte>()))
-        var answer = try await server.next()
-        var warning = byte[2] { 1, 100 }
-        if answer.kind != 21 || answer.text[..] != warning[..] {
-            return Ok($"{said}, then no warning of NoRenegotiation".toString())
+    if plan.helloRequests > 0 {
+        // All in one record, so that they are answered at once.
+        var requests = List<byte>()
+        for _ in 0..plan.helloRequests {
+            requests.addAll(messageOf(0, List<byte>()))
         }
-        said = $"{said}, refused to renegotiate with a warning".toString()
+        try await server.send(22, requests)
+        var warnings = plan.helloRequests < 5 ? plan.helloRequests : 4
+        for _ in 0..warnings {
+            var answer = try await server.next()
+            var warning = byte[2] { 1, 100 }
+            if answer.kind != 21 || answer.text[..] != warning[..] {
+                return Ok($"{said}, then no warning of NoRenegotiation".toString())
+            }
+            said = $"{said}, refused to renegotiate with a warning".toString()
+        }
+        if plan.helloRequests > 4 {
+            return await refused(ref server, said)
+        }
     }
     if plan.echo {
         nint echoed = 0
@@ -815,7 +826,7 @@ async Result<void, IoError> main() {
     try await run(Plan { name = "a byte to each record", oneByteRecords = true }, pems)
     try await run(Plan { name = "four warnings passed over", warnings = 4 }, pems)
     try await run(Plan { name = "a warning before the hello", warningFirst = true }, pems)
-    try await run(Plan { name = "a request to renegotiate", helloRequest = true }, pems)
+    try await run(Plan { name = "a request to renegotiate", helloRequests = 1 }, pems)
     try await run(Plan { name = "40,000 bytes each way", echo = true, suite = 0xc02c }, pems)
     try await run(Plan { name = "40,000 bytes each way, ChaCha20-Poly1305", echo = true, suite = 0xcca9 }, pems)
     try await run(Plan { name = "a key pinned, no roots", roots = false, pin = "p256", host = "anything.example" }, pems)
@@ -834,6 +845,7 @@ async Result<void, IoError> main() {
     try await run(Plan { name = "a ticket not asked for", ticketExtension = true }, pems)
     try await run(Plan { name = "a protocol never offered", alpn = "h2" }, pems)
     try await run(Plan { name = "five warnings in a row", warnings = 5 }, pems)
+    try await run(Plan { name = "six hundred requests to renegotiate", helloRequests = 600 }, pems)
     try await run(Plan { name = "an empty record of text before the Finished", emptyEarly = true }, pems)
     try await run(Plan { name = "a request to renegotiate during the handshake", helloRequestEarly = true }, pems)
     try await run(Plan { name = "a change of cipher spec before the hellos end", changeEarly = true }, pems)
