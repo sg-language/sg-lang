@@ -17,6 +17,7 @@ learn: ../docs/learn/book/07-ownership.md#borrowing-read-and-ref
 | `var b = read value` | a borrow kept in a variable |
 | `read T f(read U from)` | a borrow given back |
 | `f(read a ?? read b)` | where a value is chosen, which of them are only looked at |
+| `f(ok ? 1 : 2)` | a choice of values that are copied: a copy of the one chosen is lent |
 
 ## What it means
 
@@ -36,7 +37,8 @@ method is called on, and the key of a `HashMap` (`ages[name]`).
 The word stays in front of a value where nothing declares the borrow. A variable that holds a borrow is made
 with it, `var b = read value`, and a loop or a `match` that only looks says so, `for x in read xs`, `match read
 x`. Where a value is chosen from several (`a ?? b`, `c ? a : b`, `match`), the word says which of them are only
-looked at: `greet(read nick ?? read name)`.
+looked at: `greet(read nick ?? read name)`. A choice of values that are copied, numbers among them, takes no
+word: the value chosen is copied, and the copy is lent, `show(ok ? 1 : 2)`, `show(count ?? 0)`.
 
 A borrow given to a call lasts for the call. A borrow kept in a variable lasts until the last use of that
 variable. While it lasts, what it borrows from cannot be changed or moved: the compiler refuses a program that

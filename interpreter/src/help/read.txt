@@ -23,6 +23,10 @@ SYNOPSIS
      f(read a ?? read b)
             where a value is chosen, which of them are only looked at
 
+     f(ok ? 1 : 2)
+            a choice of values that are copied: a copy of the one chosen is
+            lent
+
 DESCRIPTION
      Every value in SG has one owner, and giving a value to a function moves
      it there. A function that only needs to look takes a read borrow instead:
@@ -45,7 +49,10 @@ DESCRIPTION
      variable that holds a borrow is made with it, var b = read value, and a
      loop or a match that only looks says so, for x in read xs, match read x.
      Where a value is chosen from several (a ?? b, c ? a : b, match), the word
-     says which of them are only looked at: greet(read nick ?? read name).
+     says which of them are only looked at: greet(read nick ?? read name). A
+     choice of values that are copied, numbers among them, takes no word: the
+     value chosen is copied, and the copy is lent, show(ok ? 1 : 2),
+     show(count ?? 0).
 
      A borrow given to a call lasts for the call. A borrow kept in a variable
      lasts until the last use of that variable. While it lasts, what it

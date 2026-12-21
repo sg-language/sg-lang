@@ -1118,6 +1118,12 @@ fn lent_whole(expr: &Expr) -> bool {
     !matches!(peel_widen(expr).kind, ExprKind::Coalesce { .. } | ExprKind::Cond { .. } | ExprKind::Match { .. } | ExprKind::Select { .. } | ExprKind::Lambda(_) | ExprKind::Return(_))
 }
 
+/// Whether the value chooses between values, `c ? a : b`, `match` or `a ?? b`: given where a
+/// `read T` is declared, it is lent whole only when `T` is copied (choice 3998).
+fn chooses(expr: &Expr) -> bool {
+    matches!(peel_widen(expr).kind, ExprKind::Coalesce { .. } | ExprKind::Cond { .. } | ExprKind::Match { .. })
+}
+
 /// Why `read` is not written in front of the value `is` tests, of an end of the range of a
 /// `for` and of a condition (choice 3361).
 const IS_LOOKS: &str = "`is` only looks at the value it tests";
@@ -11055,6 +11061,10 @@ struct Checker<'a> {
     /// lent, not moved. The declaration says it, so nothing is written in front of the value
     /// (choice 3354).
     lent_arg: Option<Span>,
+    /// The choices of copied values lent whole (choice 3998), each with itself written with
+    /// each of its values lent where it is, for the hint when the borrow of the copy is kept:
+    /// `ok ? read this.first : read this.second`.
+    lent_each: Vec<(Span, String)>,
     /// The value about to be checked is taken where it is given (a variable, a parameter that
     /// is not lent, a field, an item, what is returned), not left to end inside its line: a value
     /// that ends with `disposeAsync` may be one with no name there.
@@ -11467,6 +11477,7 @@ impl<'a> Checker<'a> {
             is_async: false,
             awaiting: false,
             lent_arg: None,
+            lent_each: Vec::new(),
             taking: false,
             carried: Vec::new(),
             arm: None,
@@ -13028,7 +13039,35 @@ impl<'a> Checker<'a> {
         let Some(loan) = loans.iter().find(|loan| loan.root == UNNAMED) else { return Ok(()) };
         let text = &self.src[loan.span.start..loan.span.end];
         let diag = Diag::error(value.span, format!("this borrows from `{text}`, a value with no name: it is gone when the line ends, and {keeper} would still look at it"));
+        // A choice lent whole is a copy of the value it chose (choice 3998); lent each where
+        // it is, the borrow lasts as long as the places do.
+        if let Some((_, each)) = self.lent_each.iter().rev().find(|(span, _)| *span == loan.span) {
+            return Err(diag.note("a choice of values that are copied is lent as a copy of the one it chose").hint(format!("lend each value where it is: `{each}`")));
+        }
         Err(diag.hint(format!("give the value a name first: `var value = {text}`")))
+    }
+
+    /// A choice of copied values lent whole (choice 3998) written with each of its values lent
+    /// where it is: `ok ? read this.first : read this.second`. None when one of them is not a
+    /// place, `ok ? 1 : 2`, and for a `match` and a `??`, whose value of a copied type is a
+    /// copy of what the `T?` holds, `read maybe ?? read other` too.
+    fn each_lent(&self, expr: &Expr) -> Option<String> {
+        let ExprKind::Cond { cond, then, els } = &peel_widen(expr).kind else { return None };
+        let (then, els) = (self.each_value(then)?, self.each_value(els)?);
+        Some(format!("{} ? {then} : {els}", &self.src[cond.span.start..cond.span.end]))
+    }
+
+    /// One value of a choice for `each_lent`.
+    fn each_value(&self, value: &Expr) -> Option<String> {
+        let value = peel_widen(value);
+        let text = &self.src[value.span.start..value.span.end];
+        match &value.kind {
+            ExprKind::Cond { .. } => self.each_lent(value),
+            ExprKind::Borrow { .. } => Some(text.to_string()),
+            _ if value.ty == Ty::Never => Some(text.to_string()),
+            _ if value.is_place() && !unnamed_owner(base_of(value)) && !matches!(base_of(value).kind, ExprKind::Const(_)) => Some(format!("read {text}")),
+            _ => None,
+        }
     }
 
     /// What the value of an expression has borrowed. `mutable`: the value is a `ref`.
@@ -16861,16 +16900,78 @@ impl<'a> Checker<'a> {
     /// one way to write it.
     fn given(&mut self, value: &mut Expr, declared: &Ty, how: Given) -> Res<()> {
         let lends = matches!(declared, Ty::Read(_));
-        let written = if lends { read_written(value) } else { None };
+        let written = match lends {
+            true => read_written(value).map(|written| (written, false)).or_else(|| self.read_written_choice(value, declared).map(|written| (written, true))),
+            false => None,
+        };
         let outer = std::mem::replace(&mut self.lent_arg, lends.then_some(value.span));
         self.taking = !declared.is_borrow();
-        let checked = self.typed(value, declared);
+        let checked = match self.copied_choice(value, declared) {
+            Some(copied) => self.given_choice(value, declared, &copied),
+            None => self.typed(value, declared),
+        };
         self.lent_arg = outer;
         checked?;
         match written {
-            Some(written) => Err(self.read_not_written(written, &how.lent(declared))),
+            Some((written, false)) => Err(self.read_not_written(written, &how.lent(declared))),
+            Some((written, true)) => Err(self.read_not_written_choice(written, &how.lent(declared))),
             None => Ok(()),
         }
+    }
+
+    /// `read_not_written` for a choice lent whole (choice 3998): the parentheses the word
+    /// needed around it go with the word, `show(ok ? x : y)` for `show(read (ok ? x : y))`.
+    fn read_not_written_choice(&self, (span, value): (Span, usize), why: &str) -> Diag {
+        let diag = self.read_not_written((span, value), why);
+        let front = &self.src[span.start..value];
+        let kept = &front[..front.len() - front.trim_start_matches(|c: char| c == '(' || c.is_whitespace()).len()];
+        let rest = &self.src[value..span.end];
+        // The value with the parentheses written around it, and what closes those in front
+        // of the word.
+        let closed = rest.len() - rest.trim_end_matches(|c: char| c == ')' || c.is_whitespace()).len();
+        let inner = &rest[..rest.len() - closed];
+        let around = &rest[rest.len() - closed..];
+        let fixed = match (inner.strip_prefix('('), around.strip_prefix(')')) {
+            (Some(bare), Some(after)) => format!("{kept}{bare}{after}"),
+            _ => return diag,
+        };
+        Diag::error(span, format!("{why}, so `read` is not written in front of it")).hint_fix(span, fixed)
+    }
+
+    /// The type of the values of a value that chooses between them (`c ? a : b`, `match`,
+    /// `a ?? b`) given where `declared`, a `read T` of a type that is copied, is declared
+    /// (choice 3998): there a copy of the value chosen is what the place looks at, as for a
+    /// number written out, so the choice can be lent whole.
+    fn copied_choice(&self, value: &Expr, declared: &Ty) -> Option<Ty> {
+        let Ty::Read(copied) = declared else { return None };
+        (chooses(value) && copied.is_copyable(self.copyable)).then(|| (**copied).clone())
+    }
+
+    /// A value that chooses between values of a type that is copied, given where a `read T`
+    /// is declared (choice 3998). Each of its values is lent as it is when each can be (`read
+    /// x`, a value that is a borrow already, `c ? read x : read y`), as before; else the choice
+    /// is lent whole, as `read (c ? a : b)` lends it: the value chosen is copied into a place
+    /// that lasts as long as the statement, and that is lent (`show(ok ? 1 : 2)`, `show(count
+    /// ?? 0)`). When it cannot be lent whole either, the error is the one of each value.
+    fn given_choice(&mut self, value: &mut Expr, declared: &Ty, copied: &Ty) -> Res<()> {
+        let mut copy = value.clone();
+        let notes = self.names.mark_all();
+        let saved = self.save();
+        let each = self.typed(&mut copy, declared);
+        self.restore(saved);
+        self.names.back_to(notes);
+        let Err(refused) = each else { return self.typed(value, declared) };
+        let whole = self.typed(value, copied).and_then(|()| self.coerce(value, value.ty.clone(), declared));
+        whole.map_err(|_| refused)
+    }
+
+    /// A `read` written in front of a value that chooses between values of a type that is
+    /// copied, where a `read T` is declared: the choice is lent whole there (choice 3998), so
+    /// the word says it again (choice 3355).
+    fn read_written_choice(&self, value: &Expr, declared: &Ty) -> Option<(Span, usize)> {
+        let ExprKind::Borrow { mutable: false, expr: inner } = &value.kind else { return None };
+        let written = value.span.start != inner.span.start && self.copied_choice(inner, declared).is_some();
+        written.then_some((value.span, inner.span.start))
     }
 
     /// `expr` for an argument that says what a type parameter of its parameter is: read with
@@ -17715,8 +17816,16 @@ impl<'a> Checker<'a> {
         };
         // An argument given to a `read T` parameter that does not go there as it is: it is
         // lent, as `read` in front of it lends it, and goes there if the borrow does.
+        // A value that chooses between values of a type that is copied is lent whole too, a
+        // copy of the value chosen (choice 3998).
         let lends = fits.is_err() && self.lent_arg == Some(expr.span) && !expr.moved && !found.is_borrow() && !matches!(found, Ty::Void | Ty::Never | Ty::Null | Ty::Fmt);
-        if lends && matches!(expected, Ty::Read(_)) && lent_whole(expr) && !matches!(expr.kind, ExprKind::FuncRef(_)) {
+        let whole = lent_whole(expr) || (chooses(expr) && found.is_copyable(self.copyable));
+        if lends && matches!(expected, Ty::Read(_)) && whole && !matches!(expr.kind, ExprKind::FuncRef(_)) {
+            if chooses(expr) {
+                if let Some(each) = self.each_lent(expr) {
+                    self.lent_each.push((expr.span, each));
+                }
+            }
             let mut lent = expr.clone();
             let borrow = Ty::Read(Box::new(found));
             wrap(&mut lent, |inner| ExprKind::Borrow { mutable: false, expr: inner });
