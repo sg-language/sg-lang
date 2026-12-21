@@ -1,0 +1,9 @@
+<time> INFO  in the group
+panic: stops here
+  --> panic_task_group_log_output.sg:14:5
+ 14 |     panic("stops here")
+    |     ^^^^^^^^^^^^^^^^^^^
+  in the task `work` started here:
+  --> panic_task_group_log_output.sg:19:15
+ 19 |     group.add(work())
+    |               ^^^^^^
