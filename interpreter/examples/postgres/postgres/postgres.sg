@@ -16,6 +16,11 @@
 // libpq's pipeline mode, each command a statement with its values apart and one sync after the last
 // (choice 3966). A wait a token cancels asks the server to stop the command, and its answer, which
 // comes all the same, is read before the next command.
+//
+// A statement with values, and each of a batch, is prepared the first time a connection runs it, under
+// a name of the driver's, in the same trip as its run, and run by that name after (choice 3968): the
+// server parses and plans it once. A connection keeps `statements` of them, 256 unless the driver is
+// made with another number, `0` for none, and closes the one used least long ago past that.
 
 extern "pq" {
     struct PGconn
@@ -33,6 +38,10 @@ extern "pq" {
     void PQfinish(raw PGconn conn)
     int PQsendQuery(raw PGconn conn, read CString command)
     int PQsendQueryParams(raw PGconn conn, read CString command, int count, raw uint kinds, raw raw byte values, raw int lengths, raw int formats, int resultFormat)
+    int PQsendPrepare(raw PGconn conn, read CString name, read CString command, int count, raw uint kinds)
+    int PQsendQueryPrepared(raw PGconn conn, read CString name, int count, raw raw byte values, raw int lengths, raw int formats, int resultFormat)
+    int PQsendClosePrepared(raw PGconn conn, read CString name)
+    int PQtransactionStatus(raw PGconn conn)
     int PQsetChunkedRowsMode(raw PGconn conn, int rows)
     int PQenterPipelineMode(raw PGconn conn)
     int PQexitPipelineMode(raw PGconn conn)
@@ -80,7 +89,11 @@ const int CopyOut = 3
 const int CopyIn = 4
 const int FatalError = 7
 const int PipelineSync = 10
+const int PipelineAborted = 11
 const int TuplesChunk = 12
+
+// No transaction is open: libpq's `PQTRANS_IDLE`.
+const int TransactionIdle = 0
 
 // The fields of an error, by the letters of PostgreSQL's protocol: its SQLSTATE, its words, and the
 // rule, the table and the column it names.
@@ -119,6 +132,10 @@ const int ChunkRows = 1000
 const int CancelWait = 5000
 
 public struct PostgresDriver : IDriver {
+    // How many statements a connection keeps prepared: `0` prepares none, for a proxy in front of the
+    // server that keeps none of a session's (choice 3970).
+    public int statements = 256
+
     public PostgresDriver create() {
         return PostgresDriver {}
     }
@@ -139,7 +156,8 @@ public struct PostgresDriver : IDriver {
         var connection = new PostgresConnection {
             conn = unsafe PQconnectStart(info), owed = false, part = null, at = 0, ended = true, ahead = List<raw PGresult>(),
             names = List<string>(), kinds = List<uint>(), row = List<DbValue>(), live = false,
-            named = HashMap<uint, string>(), numbered = HashMap<string, uint>()
+            named = HashMap<uint, string>(), numbered = HashMap<string, uint>(), statements = HashMap<string, Kept>(),
+            limit = this.statements < 0 ? 0 : (nint)this.statements, closing = List<string>(), steps = List<Step>(), refusal = null
         }
         try await connection.connectAsync(token)
         return Ok(connection)
@@ -220,6 +238,15 @@ DbError failureOf(raw PGconn conn, raw PGresult result) {
         return DbError.Conflict(failure)
     }
     return DbError.Statement(failure)
+}
+
+// Whether the server says that a statement kept ran nothing, as it is not the one prepared: the kinds
+// of its rows changed with its table (`0A000`, `cached plan must not change result type`), or the
+// program let go of it, with `deallocate` or `discard all` (`26000`). It is prepared again (choice
+// 3972).
+bool isStale(raw PGresult result) {
+    var code = errorField(result, FieldCode) ?? ""
+    return code == "0A000" || code == "26000"
 }
 
 string? errorField(raw PGresult result, int field) {
@@ -397,6 +424,47 @@ struct Finished {
     bool rolledBack
 }
 
+// A statement the driver prepared on a connection: the name it gave it, and when a command last ran
+// by it, counted in commands of the connection.
+struct Kept {
+    string name
+    long used
+}
+
+// What a command of a pipeline runs by: a statement kept before, `kept`, one prepared with it,
+// `prepare`, or none, its name empty.
+struct Plan {
+    string name
+    bool prepare
+    bool kept
+}
+
+// A step of a pipeline, whose results come in their order: a command of the program's, with the key
+// of the statement kept before that it ran by, or an empty one; a statement the driver prepares; one
+// it closes.
+union Step {
+    Command(string key)
+    Prepare(string key)
+    Close
+}
+
+// The key a connection keeps a statement by: the kind of each of its values, which the server fixes
+// as it prepares it, and its text. A value of another kind is another statement, so that each value
+// goes as its kind, as one not prepared does.
+string keyOf(read string text, read Params params) {
+    var key = string.withCapacity(text.length() + 6 * params.count + 1)
+    var kinds = unsafe Memory.view(params.kinds, params.count)
+    for at in 0..params.count {
+        if at > 0 {
+            key.write(',')
+        }
+        key.write($"{kinds[at]}")
+    }
+    key.write(':')
+    key.write(text)
+    return key
+}
+
 // A connection of libpq. One task uses it at a time, and it may go to another: libpq lets a
 // connection be used from any thread, one at a time.
 struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
@@ -429,6 +497,22 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     bool piped = false
     nint left = 0
     long changes = 0
+    // The statements prepared on the connection, by their keys, `limit` at most; how many it has
+    // named, and how many commands ran by one, which says which was used least long ago.
+    HashMap<string, Kept> statements
+    nint limit
+    long prepared = 0
+    long runs = 0
+    // The names of statements to close at the start of the next pipeline.
+    List<string> closing
+    // The steps of the pipeline whose results are not all read, in their order, and the error of a
+    // statement the server refused to prepare, given in place of the result of its command.
+    List<Step> steps
+    raw PGresult refusal
+    // Whether the command sent runs by a statement kept before, out of a transaction, and whether the
+    // server said that statement changed or is gone: it is prepared and sent again, once (choice 3972).
+    bool again = false
+    bool stale = false
 
     // Connects as libpq says, step by step, and makes the session one the driver reads (choice
     // 3944): its text UTF-8, its moments written in ISO, its zone UTC.
@@ -486,7 +570,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     // Sends the command and reads its first result: the names of its columns, or its error.
     public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
         try await this.sendAsync(command, token)
-        var first = (try await this.receiveAsync(token)).result
+        var first = (try await this.resultAsync(token)).result
         if first == null {
             return Ok()
         }
@@ -541,9 +625,10 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     }
 
     // Sends the commands in one trip, in libpq's pipeline mode: each a statement with its values apart,
-    // whose rows come in parts, and one sync after the last, so that out of a transaction the server
-    // runs them in one of its own, all or none (choice 3966). What goes is made before any of it goes,
-    // so that a value the driver refuses sends nothing.
+    // run by one the connection keeps, prepared in the same trip the first time, whose rows come in
+    // parts, and one sync after the last, so that out of a transaction the server runs them in one of
+    // its own, all or none (choice 3966). What goes is made before any of it goes, so that a value the
+    // driver refuses sends nothing.
     public async Result<bool, DbError> batchAsync(ref this, read List<SqlText> commands, read CancellationToken token) {
         if token.isCancelled() {
             return Error(DbError.Cancelled)
@@ -554,6 +639,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         }
         var texts = List<CString>()
         var values = List<Params>()
+        var keys = List<string>()
         for at in 0..commands.length() {
             var command = read commands[at]
             // libpq takes no COPY in pipeline mode, and one the server ran would end the batch only
@@ -563,25 +649,17 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
                 refusal.command = at
                 return Error(DbError.Statement(refusal))
             }
-            texts.add(CString.from(textOf(command.pieces())) ?? return Error(refused("a zero byte inside the statement")))
-            values.add(try Params.of(command.values(), this.numbered))
+            var text = textOf(command.pieces())
+            texts.add(CString.from(text) ?? return Error(refused("a zero byte inside the statement")))
+            var params = try Params.of(command.values(), this.numbered)
+            keys.add(keyOf(text, params))
+            values.add(params)
         }
-        if unsafe PQenterPipelineMode(this.conn) == 0 {
-            return Error(this.lost())
-        }
-        for at in 0..commands.length() {
-            var params = read values[at]
-            if unsafe PQsendQueryParams(this.conn, texts[at], (int)params.count, params.kinds, params.values, params.lengths, params.formats, 0) == 0 {
-                return Error(this.broken())
-            }
-        }
-        if unsafe PQpipelineSync(this.conn) == 0 {
-            return Error(this.broken())
-        }
-        this.piped = true
-        this.owed = true
+        this.again = false
+        this.stale = false
+        var plans = this.plan(keys)
+        try this.pipe(texts, values, keys, plans)
         this.left = commands.length() - 1
-        _ = unsafe PQsetChunkedRowsMode(this.conn, ChunkRows)
         try await this.flushAsync()
         var first = (try await this.receiveAsync(token)).result
         if first == null {
@@ -648,17 +726,17 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         return this.conn != null && unsafe PQstatus(this.conn) != ConnectionBad
     }
 
-    // Puts the session back as a new one has it, with `discard all` (choice 3958): what `set` changed,
-    // temporary tables, locks of the session. It sets back to the server's what the driver set when it
-    // connected, which is set again (choice 3944). `discard all` runs alone, outside a transaction,
-    // so the two go one after the other, once what is left of the command before is let go of.
+    // Puts the session back as a new one has it (choices 3958 and 3971): its cursors, its role, what
+    // `set` changed, what it listens to, its locks, its temporary tables and sequences, as `discard
+    // all` does, but for the statements prepared, which are the driver's and stay. It sets back to the
+    // server's what the driver set when it connected, which is set again in the same text (choice
+    // 3944), so the whole goes in one trip, once what is left of the command before is let go of.
     public async Result<void, DbError> resetAsync(ref this, read CancellationToken token) {
         try await this.leaveAsync(token)
-        _ = try await this.askAsync("discard all", List<DbValue>(), token)
-        if this.session.length() > 0 {
-            var session = this.session.clone()
-            _ = try await this.askAsync(session, List<DbValue>(), token)
-        }
+        var text = string.withCapacity(200 + this.session.length())
+        text.write("close all; set session authorization default; reset all; unlisten *; select pg_advisory_unlock_all(); discard temp; discard sequences; ")
+        text.write(this.session)
+        _ = try await this.askAsync(text, List<DbValue>(), token)
         return Ok()
     }
 
@@ -708,27 +786,45 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         this.owed = false
         this.piped = false
         this.left = 0
+        this.steps.clear()
         return error
     }
 
-    // Lets go of the part of rows read now and of the results read ahead.
+    // Lets go of the part of rows read now, of the results read ahead, and of the error of a statement
+    // not prepared, which a command of the program has not read.
     void letGo(ref this) {
         unsafe PQclear(this.part)
         this.part = null
+        unsafe PQclear(this.refusal)
+        this.refusal = null
         while this.ahead.length() > 0 {
             unsafe PQclear(this.ahead.removeLast())
         }
     }
 
     // Sends the program's command, once what is owed of the one before is read. The number of each
-    // kind a value names that was not asked before is asked first.
+    // kind a value names that was not asked before is asked first. One that ran out of a transaction
+    // by a statement kept, which the server said changed or is gone, ran nothing: it is sent again,
+    // the statement prepared anew (choice 3972). Its first result is read for that, and kept ahead.
     async Result<void, DbError> sendAsync(ref this, read SqlText command, read CancellationToken token) {
         if token.isCancelled() {
             return Error(DbError.Cancelled)
         }
         try await this.leaveAsync(token)
         try await this.numberAsync(command.values(), token)
-        return await this.startAsync(textOf(command.pieces()), command.values(), token)
+        var text = textOf(command.pieces())
+        try await this.startAsync(text, command.values(), true, token)
+        if !this.again {
+            return Ok()
+        }
+        var first = (try await this.receiveAsync(token)).result
+        if this.stale {
+            unsafe PQclear(first)
+            try await this.leaveAsync(token)
+            return await this.startAsync(text, command.values(), true, token)
+        }
+        this.ahead.add(first)
+        return Ok()
     }
 
     // Asks the number of each kind a value names that was not asked before.
@@ -768,12 +864,27 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         return Ok()
     }
 
-    // Gives libpq a command, with values or without, and sends it: its rows come in parts.
-    async Result<void, DbError> startAsync(ref this, read string text, read List<DbValue> values, read CancellationToken token) {
+    // Gives libpq a command, with values or without, and sends it: its rows come in parts. One with
+    // values the program runs, `keep`, goes in pipeline mode by a statement the connection keeps.
+    async Result<void, DbError> startAsync(ref this, read string text, read List<DbValue> values, bool keep, read CancellationToken token) {
         if token.isCancelled() {
             return Error(DbError.Cancelled)
         }
+        this.again = false
+        this.stale = false
         var command = CString.from(text) ?? return Error(refused("a zero byte inside the statement"))
+        if keep && this.limit > 0 && values.length() > 0 {
+            var params = try Params.of(values, this.numbered)
+            var keys = List<string> { keyOf(text, params) }
+            var plans = this.plan(keys)
+            this.again = plans[0].kept && unsafe PQtransactionStatus(this.conn) == TransactionIdle
+            var commands = List<CString>()
+            commands.add(command)
+            var all = List<Params>()
+            all.add(params)
+            try this.pipe(commands, all, keys, plans)
+            return await this.flushAsync()
+        }
         int sent = 0
         if values.length() == 0 {
             sent = unsafe PQsendQuery(this.conn, command)
@@ -787,6 +898,99 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         this.owed = true
         _ = unsafe PQsetChunkedRowsMode(this.conn, ChunkRows)
         return await this.flushAsync()
+    }
+
+    // The statement each command runs by, a key each: one kept; else one prepared now under a name
+    // of the driver's, kept from now on, while there is room or a statement no command of these ran
+    // by to close; else none, the command going as it is.
+    List<Plan> plan(ref this, read List<string> keys) {
+        var plans = List<Plan>()
+        var start = this.runs
+        for key in read keys {
+            this.runs += 1
+            if this.limit == 0 {
+                plans.add(Plan { name = "", prepare = false, kept = false })
+            } else if this.statements.contains(key) {
+                this.statements[key].used = this.runs
+                plans.add(Plan { name = this.statements[key].name.clone(), prepare = false, kept = true })
+            } else if this.statements.length() < this.limit || this.evict(start) {
+                this.prepared += 1
+                var name = $"sg_statement_{this.prepared}".toString()
+                this.statements.add(key.clone(), Kept { name = name.clone(), used = this.runs })
+                plans.add(Plan { name = name, prepare = true, kept = false })
+            } else {
+                plans.add(Plan { name = "", prepare = false, kept = false })
+            }
+        }
+        return plans
+    }
+
+    // Lets go of the statement used least long ago of those no command ran by since `start`, closed
+    // at the start of the pipeline: `false` when there is none.
+    bool evict(ref this, long start) {
+        string? oldest = null
+        long least = start + 1
+        for entry in read this.statements {
+            if entry.value.used < least {
+                least = entry.value.used
+                oldest = entry.key.clone()
+            }
+        }
+        match oldest {
+            null => return false
+            var key => {
+                var gone = this.statements.remove(key) ?? return false
+                this.closing.add(gone.name)
+                return true
+            }
+        }
+    }
+
+    // Sends commands in pipeline mode, each by the statement of its plan, prepared before it when it
+    // is new, the statements let go of closed first, so that no error before them stops it, and one
+    // sync after the last: out of a transaction, the server runs the commands in one of its own. A
+    // command libpq does not take breaks the connection, its pipeline without the sync.
+    Result<void, DbError> pipe(ref this, read List<CString> commands, read List<Params> values, read List<string> keys, read List<Plan> plans) {
+        if unsafe PQenterPipelineMode(this.conn) == 0 {
+            return Error(this.lost())
+        }
+        this.piped = true
+        this.owed = true
+        var closing = this.closing.replace(List<string>())
+        for name in read closing {
+            var closed = CString.from(name) ?? return Error(this.broken())
+            if unsafe PQsendClosePrepared(this.conn, closed) == 0 {
+                return Error(this.broken())
+            }
+            this.steps.add(Step.Close)
+        }
+        for at in 0..commands.length() {
+            var plan = read plans[at]
+            var params = read values[at]
+            int sent = 0
+            if plan.name.length() == 0 {
+                sent = unsafe PQsendQueryParams(this.conn, commands[at], (int)params.count, params.kinds, params.values, params.lengths, params.formats, 0)
+                this.steps.add(Step.Command(""))
+            } else {
+                var name = CString.from(plan.name) ?? return Error(this.broken())
+                if plan.prepare {
+                    if unsafe PQsendPrepare(this.conn, name, commands[at], (int)params.count, params.kinds) == 0 {
+                        return Error(this.broken())
+                    }
+                    this.steps.add(Step.Prepare(keys[at].clone()))
+                }
+                sent = unsafe PQsendQueryPrepared(this.conn, name, (int)params.count, params.values, params.lengths, params.formats, 0)
+                this.steps.add(Step.Command(plan.kept ? keys[at].clone() : ""))
+            }
+            if sent == 0 {
+                return Error(this.broken())
+            }
+        }
+        if unsafe PQpipelineSync(this.conn) == 0 {
+            return Error(this.broken())
+        }
+        _ = unsafe PQsetChunkedRowsMode(this.conn, ChunkRows)
+        return Ok()
     }
 
     // Sends what libpq holds of the command. libpq may wait for the server to read it, which may be
@@ -809,47 +1013,94 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     }
 
     // The next result of the command sent, from libpq, `null` once they have ended, and in a batch
-    // at the end of each command; `owed` ends with the sync after its last. A token cancelled while it
-    // waits asks the server to stop the command, and what is left of the answer is read before the
-    // next command.
+    // at the end of each command; `owed` ends with the sync after its last, read with the end of that
+    // command. The results of the driver's own steps of a pipeline are read here and never given: a
+    // statement prepared, the error of one the server refused given for its command, and one closed.
+    // A token cancelled while it waits asks the server to stop the command, and what is left of the
+    // answer is read before the next command.
     async Result<Received, DbError> receiveAsync(ref this, read CancellationToken token) {
-        if !this.owed {
-            return Ok(Received { result = null })
-        }
-        while unsafe PQisBusy(this.conn) == 1 {
-            try await this.readAsync(token)
-        }
-        var result = unsafe PQgetResult(this.conn)
-        if result == null {
-            if this.piped {
-                // The rows of the next command of the batch come in parts too, as libpq lets it be
+        while this.owed {
+            while unsafe PQisBusy(this.conn) == 1 {
+                try await this.readAsync(token)
+            }
+            var result = unsafe PQgetResult(this.conn)
+            if result == null {
+                if !this.piped {
+                    this.owed = false
+                    return Ok(Received { result = null })
+                }
+                // The rows of the next command of the pipeline come in parts too, as libpq lets it be
                 // asked only here.
                 _ = unsafe PQsetChunkedRowsMode(this.conn, ChunkRows)
-            } else {
+                if this.steps.length() == 0 {
+                    return Ok(Received { result = null })
+                }
+                var step = this.steps.removeAt(0)
+                if step is Command(_) && this.steps.length() > 0 {
+                    return Ok(Received { result = null })
+                }
+                continue
+            }
+            var status = unsafe PQresultStatus(result)
+            if status == PipelineSync {
+                unsafe PQclear(result)
+                unsafe PQclear(this.refusal)
+                this.refusal = null
+                this.steps.clear()
+                this.piped = false
                 this.owed = false
+                if unsafe PQexitPipelineMode(this.conn) == 0 {
+                    return Error(this.broken())
+                }
+                return Ok(Received { result = null })
             }
-            return Ok(Received { result = null })
-        }
-        var status = unsafe PQresultStatus(result)
-        if status == PipelineSync {
-            unsafe PQclear(result)
-            this.piped = false
-            this.owed = false
-            if unsafe PQexitPipelineMode(this.conn) == 0 {
-                return Error(this.broken())
-            }
-            return Ok(Received { result = null })
-        }
-        if status == CopyIn || status == CopyOut {
-            match await this.endCopyAsync(status, token) {
-                Ok => {}
-                Error(error) => {
-                    unsafe PQclear(result)
-                    return Error(error)
+            if this.steps.length() > 0 {
+                match this.steps[0] {
+                    Prepare(key) => {
+                        // A statement not prepared is not kept; the error of one the server refused
+                        // is its command's, whose own result says only that the pipeline stopped.
+                        if status != CommandOk {
+                            _ = this.statements.remove(key)
+                            if status == FatalError && this.refusal == null {
+                                this.refusal = result
+                                continue
+                            }
+                        }
+                        unsafe PQclear(result)
+                        continue
+                    }
+                    Close => {
+                        unsafe PQclear(result)
+                        continue
+                    }
+                    Command(key) => {
+                        if status == PipelineAborted && this.refusal != null {
+                            unsafe PQclear(result)
+                            result = this.refusal
+                            this.refusal = null
+                            status = FatalError
+                        } else if status == FatalError && key.length() > 0 && isStale(result) {
+                            var gone = this.statements.remove(key)
+                            if gone is not null {
+                                this.closing.add(gone.name)
+                            }
+                            this.stale = true
+                        }
+                    }
                 }
             }
+            if status == CopyIn || status == CopyOut {
+                match await this.endCopyAsync(status, token) {
+                    Ok => {}
+                    Error(error) => {
+                        unsafe PQclear(result)
+                        return Error(error)
+                    }
+                }
+            }
+            return Ok(Received { result = result })
         }
-        return Ok(Received { result = result })
+        return Ok(Received { result = null })
     }
 
     // Waits for what the server sends, and gives it to libpq.
@@ -1009,7 +1260,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     // Runs a command of the driver's own, once the program's has ended, and gives the texts of its
     // rows, column after column, a null as an empty text.
     async Result<List<string>, DbError> askAsync(ref this, read string text, read List<DbValue> values, read CancellationToken token) {
-        try await this.startAsync(text, values, token)
+        try await this.startAsync(text, values, false, token)
         var texts = List<string>()
         var failed = false
         var failure = DbError.Cancelled
@@ -1046,7 +1297,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         var failed = false
         var failure = DbError.Cancelled
         while true {
-            var result = (try await this.receiveAsync(token)).result
+            var result = (try await this.resultAsync(token)).result
             if result == null {
                 break
             }

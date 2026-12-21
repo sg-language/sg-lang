@@ -67,6 +67,8 @@ ok    sqlite: the statements of a reader run one by one, each a result
 ok    sqlite: transactionAsync runs its work again when SQLite ends it for a conflict, five times at most
 ok    sqlite: a commit SQLite refuses has its transaction rolled back at once
 ok    sqlite: a transaction that only reads sets query_only until it ends, by an error too
+ok    sqlite: a statement kept reads the columns its table has after the table changed
+ok    sqlite: a connection keeps the statements of its number and none at 0, and runs the same
 ok    wire: a command cancelled while it waits on the wire does not run, and the connection goes on
 ok    wire: a transaction whose begin is cancelled on the wire begins nothing there, and its rollback is awaited as it ends
 ok    wire: a bool, a moment, a fraction and a kind of the database's own cross the wire as they are
@@ -76,4 +78,4 @@ ok    wire: a server that goes away leaves its connections lost
 ok    wire: a command longer than commandTimeout is cancelled on the wire, and the connection goes on
 ok    wire: a pool closes a connection its server dropped, and gives it no more
 ok    wire: a batch waits on the wire once, and one cancelled there runs none of its commands
-78 test(s) passed
+80 test(s) passed

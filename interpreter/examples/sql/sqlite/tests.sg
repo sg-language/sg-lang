@@ -628,3 +628,58 @@ async Result<void, DbError> readOnlyLeft(ref DbConnection db) {
 test "a transaction that only reads sets query_only until it ends, by an error too" {
     try queryOnly().wait()
 }
+
+// The names of the columns of the first row of `command`.
+async Result<List<string>, DbError> namesOf(ref DbConnection db, SqlText command) {
+    var rows = db.reader(command)
+    assert(try await rows.nextAsync(CancellationToken.None))
+    var names = List<string>()
+    for at in 0..rows.columns() {
+        names.add(rows.name(at).clone())
+    }
+    return Ok(names)
+}
+
+async Result<void, DbError> keptAfterChange() {
+    var token = CancellationToken.None
+    var db = try await open("sqlite::memory:")
+    _ = try await db.executeAsync($"create table jobs (id integer)", token)
+    _ = try await db.executeAsync($"insert into jobs values ({1})", token)
+    assert(try await namesOf(ref db, $"select * from jobs where id = {1}") == List<string> { "id" })
+    _ = try await db.executeAsync($"alter table jobs add column title text", token)
+    assert(try await namesOf(ref db, $"select * from jobs where id = {1}") == List<string> { "id", "title" })
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a statement kept reads the columns its table has after the table changed" {
+    try keptAfterChange().wait()
+}
+
+async Result<void, DbError> keptAtMost(int statements) {
+    var token = CancellationToken.None
+    var drivers = List<IDriver*> { new SqliteDriver { statements = statements } }
+    var db = try await Sql.openAsync(drivers, "sqlite::memory:", token)
+    _ = try await db.executeAsync($"create table jobs (id integer, title text)", token)
+    for id in 0..3 {
+        _ = try await db.executeAsync($"insert into jobs values ({(long)id}, {"a"})", token)
+        _ = try await db.executeAsync($"update jobs set title = {"b"} where id = {(long)id}", token)
+    }
+    for _ in 0..2 {
+        assert(try await db.queryAsync<long>($"select id from jobs where title = {"b"} order by id", token) == List<long> { 0, 1, 2 })
+    }
+    var commands = List<SqlText> { $"insert into jobs values ({3}, {"c"})", $"delete from jobs where id = {0}", $"insert into jobs values ({4}, {"c"})" }
+    assert(try await db.executeBatchAsync(commands, token) == List<long> { 1, 1, 1 })
+    assert(try await db.queryAsync<long>($"select id from jobs where title = {"c"} order by id", token) == List<long> { 3, 4 })
+    // A reader of a text of several statements, not kept, reads each.
+    var rows = db.reader($"select {1}; select {2}")
+    assert(try await rows.nextAsync(token) && try await rows.nextResultAsync(token) && try await rows.nextAsync(token))
+    try await db.closeAsync()
+    return Ok()
+}
+
+test "a connection keeps the statements of its number and none at 0, and runs the same" {
+    try keptAtMost(0).wait()
+    try keptAtMost(1).wait()
+    try keptAtMost(256).wait()
+}

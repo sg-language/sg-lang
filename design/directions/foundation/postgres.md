@@ -37,6 +37,13 @@ while the server works.
   all or none, and an error of its commit is the batch's. A `COPY`, which libpq takes in no pipeline, is refused
   before any command goes. A kind to be named is asked once the rest of the batch is read, and the connection
   leaves pipeline mode at the sync.
+- **Statements prepared.** A command with values, and each of a batch, goes in pipeline mode by a statement the
+  connection keeps (3968): prepared before it in the same trip the first time, under a name of the driver's, by
+  its text and the kinds of its values, and run by its name after. A connection keeps `statements` of them, 256
+  unless the driver is made with another number, `0` for none (3970), and closes the one used least long ago at
+  the start of the next pipeline. The error of a statement the server refuses is its command's; one the server
+  says changed or is gone is prepared again, and out of a transaction its command sent again, once (3972). A
+  command without values goes as it did, a text that may hold several statements.
 - **Values.** `int2`, `int4` and `int8` are an `Integer`, `float4` and `float8` a `Real`, `numeric` a `Decimal`,
   `bool`, the texts, `bytea` bytes, `timestamptz` a moment, `timestamp` a moment in UTC, `date`, `time` and `uuid`
   their own; an infinity, a moment BC or a `numeric` a `decimal` does not hold is `OutOfRange` (3940). Every other
@@ -76,8 +83,8 @@ of the fastest driver of the rivals.
 
 - No driver of PostgreSQL in SG; [the driver of the example](#the-driver-of-the-example) is over libpq. The
   contracts of [`sql.md`](sql.md) are written for one: async sides, `SqlText` whose values become parameters,
-  cancellation, transactions, `DbFailure` with SQLSTATE and a pool; prepared statements and batches are its
-  later slices.
+  cancellation, transactions, `DbFailure` with SQLSTATE, a pool, batches, and statements a driver prepares by
+  itself.
 - `std` has `DateTime`, `Date`, `TimeOfDay` and [`Uuid`](uuid.md), and the language has [`decimal`](decimal.md), for
   PostgreSQL's `timestamptz`, `date`, `time`, `uuid` and `numeric` ([choices
   3122](../../decisions/2026-12-08.md#uuid-decimal-and-reaching-postgresql) and
@@ -179,7 +186,12 @@ tokio-postgres's commands sent without waiting, and not their default of TLS.
 7. **Prepared by itself:** a text run on a connection is prepared under a name of the driver's, kept up to 256 for
    each connection and the least used closed past that ([`sql.md`, proposal 8](sql.md#commands)). With PgBouncer
    in front, which keeps prepared statements since its version 1.21, it works; `prepare = false` turns it off for
-   a proxy that does not.
+   a proxy that does not. *Built in the driver of the example ([choices 3968 to
+   3972](../../decisions/2026-12-21.md#statements-prepared-by-the-driver)): a command with values, and each of a
+   batch, is prepared in the trip of its first run, in libpq's pipeline mode, by its text and the kinds of its
+   values; the driver is made with `statements = 0` in place of `prepare = false`, which libpq would refuse in
+   the address. One the server says changed with its table (`0A000`) or is gone (`26000`) is prepared again, and
+   out of a transaction its command sent again, once.*
 
 8. **Commands sent without waiting:** a batch ([`sql.md`, proposal 10](sql.md#commands)) is written in one go and
    its answers read in order, and a command sent while the one before it is read waits for no trip. A connection's
@@ -200,10 +212,11 @@ tokio-postgres's commands sent without waiting, and not their default of TLS.
     as pgx gives `ErrTxCommitRollback`, never an `Ok` that kept nothing. *Changed when the pool was built ([choice
     3958](../../decisions/2026-12-21.md#a-pool-of-a-database-and-the-time-of-a-command)):* a setting changed with
     `set` does not stay. `std` gives a connection back only with no transaction, and the driver's `resetAsync`, before
-    the first command of one taken again, sends `discard all`, which lets go of the settings, the temporary tables
-    and the prepared statements of the session, and then sends again what it set as it opened, UTF-8, ISO and UTC
-    where the server's differ (3944): `set role` of one request must not reach the next. `isValid()` is `false` once
-    libpq says the connection is bad.
+    the first command of one taken again, lets go of the cursors, the role, the settings, what it listens to, the
+    locks, the temporary tables and the sequences of the session, as `discard all` does but for its statements
+    prepared, which stay ([choice 3971](../../decisions/2026-12-21.md#statements-prepared-by-the-driver)), and sends
+    again what it set as it opened, UTF-8, ISO and UTC where the server's differ (3944), all in one text: `set
+    role` of one request must not reach the next. `isValid()` is `false` once libpq says the connection is bad.
 
 ## What only PostgreSQL has
 

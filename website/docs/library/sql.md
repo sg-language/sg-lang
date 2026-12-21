@@ -806,6 +806,14 @@ What a driver keeps to:
   it is sent, the SQLite one each command when its result is reached, and the PostgreSQL one sends it in
   libpq's pipeline mode, with one sync after the last command; it refuses a `COPY` there before any goes, and
   writes its place in `DbFailure.command`, which `std` leaves as it is.
+- A driver prepares a statement itself the first time a connection runs it, and runs it by its name after,
+  so that its database parses it once; the contract has no method for it. A connection keeps 256, the one used
+  least long ago let go of past that, and a driver made with `statements = 0` keeps none, for a proxy in front of
+  the database that keeps no statement of a session: `new PostgresDriver { statements = 0 }`. The PostgreSQL of
+  the example prepares each command with values, and each of a batch, in the same trip as its first run, by its
+  text and the kinds of its values; one the server says changed with its table, or is gone, is prepared again,
+  and out of a transaction its command sent again, once. The SQLite one keeps each text of one statement.
 - A connection whose database is gone says so with `isValid`, so that a source does not give it again; one whose
-  database keeps a session puts it back with `resetAsync`: the PostgreSQL of the example sends `discard all`,
-  then sends again what it set as it opened, its zone and its formats.
+  database keeps a session puts it back with `resetAsync`. A statement prepared is no state of the session, and
+  stays: the PostgreSQL of the example lets go of what `discard all` does but for its statements, then sends
+  again what it set as it opened, its zone and its formats, all in one trip.
