@@ -1,0 +1,24 @@
+// Lambdas written in the functions of a module, whose names in C begin with the length of the
+// module's name: one that awaits, a machine with the struct of what it reaches, and one that does not.
+
+async int twice(read Func<int, async int> step, int value) {
+    return await step(await step(value))
+}
+
+async int add(int value, int by) {
+    return value + by
+}
+
+public async int run(int start) {
+    int by = 10
+    return await twice(value => await add(value, by), start)
+}
+
+int apply(read Func<int, int> step, int value) {
+    return step(step(value))
+}
+
+public int plain(int start) {
+    int by = 5
+    return apply(value => value + by, start)
+}

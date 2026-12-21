@@ -10673,7 +10673,9 @@ impl<'a> Emitter<'a> {
             reached.push(Reached::at("sg_caller", "const char*"));
         }
         let (text, env_fields, addresses) = through_env(text, &reached);
-        let env = format!("struct {name}_e");
+        // `E_` in front, as `F_` is: the name of a function of a module begins with the length of the
+        // module's name, a digit, which no name of C may begin with.
+        let env = format!("struct E_{name}");
         let _ = writeln!(self.env_types, "{env} {{{env_fields} char sg_none; }};");
         self.sigs.insert(format!("a_init_{name}"), params.to_vec());
         // The machine, written beside the bodies of the other lambdas, with what it drops as a
