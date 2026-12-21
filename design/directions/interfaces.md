@@ -33,8 +33,10 @@ HTTP serves any `IStream`, generic in its type, since a call through a table sho
 [2997, 3005 and 3006](../decisions/2026-12-06.md#http-over-any-stream)). The log takes no writer behind an
 interface, which the rules of statics and locks leave nothing to do; it writes to a file of its own instead
 (choices [3008 to 3012](../decisions/2026-12-06.md#the-log-into-a-file)). Its door came later, as an output that
-a task of the program owns and that takes the lines in batches from rings of the runtime, neither a static nor a
-lock (choices [3977 to 3981](../decisions/2026-12-21.md#the-door-of-the-log)).
+takes the lines in batches from rings of the runtime, neither a static nor a lock, on a task held by a `LogFeed`
+of the program, which ends the output where it ends (choices [3977 to
+3981](../decisions/2026-12-21.md#the-door-of-the-log) and
+[3987](../decisions/2026-12-21.md#the-order-of-the-console-and-the-end-of-an-output)).
 
 Decided on 5 December 2026:
 
@@ -476,7 +478,7 @@ library reads or writes a stream of bytes, it takes the contract, not a type of 
 | Zip | `ZipReader.of(ISeekableReader*)`, `copyTo(ref IWriter)`, `ZipWriter.create(IWriter*)`, `addFrom(ref IReader)`. `ISeekableReader : IReader { seek }` is new, on a `StreamReader` of a file and on a `MemoryReader`, so an archive in memory is read (2996) | 6 December 2026 |
 | HTTP | `IStream : IReader, IWriter, IAsyncReader, IAsyncWriter`, with `writePieces` and `writePiecesAsync` (2997), `closeSending` and `closeSendingAsync` (3463), and `ISendable`, so a connection and what holds it go to another task (3005). `HttpConnection` owns its stream, so it is `IClosable` and closed with `closeAsync`. Measured A/B against the server as it was, a connection over an `IStream*` cost 1.5% of the processor's time for each answer, so it is generic, `HttpConnection<S> where S : IStream`, and costs nothing that shows; a stream chosen at run time goes through a struct of the program's own (3006) | 6 December 2026 |
 | A handler of HTTP | `IHttpHandler` waits for TLS and a client of HTTP, and comes with a program that routes (2998) | later |
-| Log | No `ILogWriter` (2999, 3008): a writer behind an interface lives in a static, so it could own no file, could take no lock of its own, and would have made every line a `lock` that a `lock` block may not take. `Log.toFile(path)` and `Log.toFileAsync` send the lines to the end of a file the runtime holds, one write a line, and `Log.toStandardError()` back (3009, 3012); a line the file does not take goes to the standard error, the first of them told there (3010). JSON lines, lines kept for a test and the logs of the system wait (3011). *Changed on 21 December 2026:* an output of the program's, `ILogOutput`, owned by a task and given the lines in batches (3977, 3980), and the lines written a batch at a time (3981) | 6 December 2026 |
+| Log | No `ILogWriter` (2999, 3008): a writer behind an interface lives in a static, so it could own no file, could take no lock of its own, and would have made every line a `lock` that a `lock` block may not take. `Log.toFile(path)` and `Log.toFileAsync` send the lines to the end of a file the runtime holds, one write a line, and `Log.toStandardError()` back (3009, 3012); a line the file does not take goes to the standard error, the first of them told there (3010). JSON lines, lines kept for a test and the logs of the system wait (3011). *Changed on 21 December 2026:* an output of the program's, `ILogOutput`, given the lines in batches on a task that a `LogFeed` holds and ends (3977, 3980, 3987), and the lines written a batch at a time, in their order among what the program writes (3981, 3986) | 6 December 2026 |
 | The rest | `hash`, `random`, `time`, `files` (no `IFileSystem`), `json`, `encoding`, `os`, `net`, `regex`, `unicode` and `commandline` stay as they are (3000) | |
 
 ## How it was measured

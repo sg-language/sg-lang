@@ -8,9 +8,11 @@ where it stands: the template of a line (proposal 1, choice 3137), what is never
 metrics as fields of the state, counted without a lock (proposals 8 and 9, choice 3138), OTLP in Protocol Buffers
 (proposal 11, choice 3140), and baggage not passed on (proposal 12, choice 3139). The log was gone over on 21
 December 2026, as the door of the module `log` comes before the preview ([choices 3973 to
-3985](../../decisions/2026-12-21.md#the-door-of-the-log)): a line given only as a `$"..."` whose values are
-fields (3974), a logger of a category and its fields (3976), a ring of each thread that the caller writes without
-a lock (3978), the console fed by the rings (3979), and the door of an output (3977), which change what choices
+3985](../../decisions/2026-12-21.md#the-door-of-the-log) and [3986 to
+3987](../../decisions/2026-12-21.md#the-order-of-the-console-and-the-end-of-an-output)): a line given only as a
+`$"..."` whose values are fields (3974), a logger of a category and its fields (3976), a ring of each thread that
+the caller writes without a lock (3978), the console fed by the rings, in the order of what the program writes
+(3979, 3986), and the door of an output, fed by a value that ends it (3977, 3987), which change what choices
 [3008, 3009 and 3012](../../decisions/2026-12-06.md#the-log-into-a-file) decided (3980, 3981); 3010, a full disk
 that does not stop a server, stands. Proposals 1 to 7 are marked where they stand. The rest of the part comes
 after the preview (3984).*
@@ -117,9 +119,11 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
    second are always written.
 
 6. **Where lines go.** *Decided when the log was gone over ([choices 3975 and 3977 to
-   3981](../../decisions/2026-12-21.md#the-door-of-the-log)).* The console, the standard error unless
-   `Log.toFile` names a file ([3009](../../decisions/2026-12-06.md#the-log-into-a-file)), takes every line, as
-   text or as JSON. Any other place is an output of the program's or of a package, through one door:
+   3981](../../decisions/2026-12-21.md#the-door-of-the-log), [3986 and
+   3987](../../decisions/2026-12-21.md#the-order-of-the-console-and-the-end-of-an-output)).* The console, the
+   standard error unless `Log.toFile` names a file ([3009](../../decisions/2026-12-06.md#the-log-into-a-file)),
+   takes every line, as text or as JSON. Any other place is an output of the program's or of a package, through
+   one door:
 
    ```sg
    public interface ILogOutput : ISendable {
@@ -127,13 +131,10 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
    }
 
    async Result<void, string> main() {
-       var stop = CancellationSource()
        var options = LogOutputOptions { level = LogLevel.Warn }
-       var toTable = Log.sendToAsync(TableOutput { db = db }, options, stop.token())
-       var done = await serveAsync(stop.token())    // the program's work
-       stop.cancel()                                // what is left is written, then the output is ended
-       _ = await toTable
-       return done
+       var toTable = Log.sendTo(TableOutput { db = db }, options)   // ends where `main` does, at a `try` too
+       try await serveAsync()                                         // the program's work
+       return Ok()                                                    // what is left is written, then it ends
    }
    ```
 
@@ -150,26 +151,32 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
    they are into a ring of its thread, about 64 KiB, made at its first line: no lock, no allocation, no format and
    no call of the system, so `Log.info` waits for nothing, in a `lock` block and in an async function as anywhere.
    A thread of the runtime puts the lines of the threads in order by a monotonic stamp, formats each batch once,
-   writes it to the console with one `write`, and gives it to each output. `Log.sendToAsync` gives an output a
-   task of its own, at any time and one call for each output; each reads from a place of its own, so one that
-   falls behind drops its own lines alone, counted, and its next batch says how many (`412 lines were left out`).
-   A full ring drops the line and counts it. The task is waited for, as every task is, so a program cannot forget
-   to empty it: when its token is cancelled, what is left is written within `closeTime`, then the output is ended.
-   An error that leaves the function that started it cancels it first, as it cancels every task, and what is left
-   goes to the console alone; a program starts its outputs around the function that does its work, as above. A
-   line an output writes while it writes goes to the console alone, and an output that fails is told on the
-   console once, as a file that fails is ([3010](../../decisions/2026-12-06.md#the-log-into-a-file)). On a panic,
-   at a normal end and on a signal that ends the program, the rings are written out first: only `SIGKILL` or a
-   loss of power loses a line. `print` and `printError` are one `write` each, so a line of the log may come out
-   after a `printError` written after it. `Log.toFile` and `Log.toFileAsync` change the file at the place of the
-   call among the lines. Interpreted, the rings are one queue behind a lock, with the same behaviour.
+   writes it to the console with one `write`, and gives it to each output. `Log.sendTo` gives an output a task of
+   the runtime, at any time and one call for each output; each reads from a place of its own, so one that falls
+   behind drops its own lines alone, counted, and its next batch says how many (`412 lines were left out`). A
+   full ring drops the line and counts it. `Log.sendTo` gives back a `LogFeed`, which ends with `disposeAsync`:
+   where it ends, at the end of its block, at a `return` or at a `try` that leaves it, what is left is written
+   within `closeTime`, then the output is ended, and only then does the function go on. So no way out of a
+   program forgets to empty an output, and the lines that tell why it failed reach it; the tasks the function
+   lets go that were made after the feed have gone out before it ends, and their last lines with them. A feed
+   with no name does not compile, and one ends only in an async function. A line an output writes while it
+   writes goes to the console alone, and an output that fails is told on the console once, as a file that fails
+   is ([3010](../../decisions/2026-12-06.md#the-log-into-a-file)). On a panic, at a normal end and on a signal
+   that ends the program, the rings are written out to the console first: only `SIGKILL` or a loss of power loses
+   a line; a panic ends no feed, so an output is given nothing more after it. A `print`, a `printError` and a
+   write to `Stdout` or `Stderr` first have the lines of the log before them written out, so what a program
+   writes to its two streams comes out in the order it was written, on a terminal, in a pipe or in one file; a
+   write that finds no line waiting reads one flag. `Log.toFile` and `Log.toFileAsync` change the file at the
+   place of the call among the lines. Interpreted, the rings are one queue behind a lock, with the same
+   behaviour.
 
    The journal of systemd, syslog and the event log of Windows are outputs of packages through this door, after
    the preview ([3984](../../decisions/2026-12-21.md#the-door-of-the-log)).
 
-7. **Lines kept for a test.** *Not taken ([choice 3982](../../decisions/2026-12-21.md#the-door-of-the-log)).* A
-   test gives the lines to an output of its own that keeps them in memory, and reads them after waiting for its
-   task with `.wait()`; a function only a test calls would be an addition for tests (3711).
+7. **Lines kept for a test.** *Not taken ([choices 3982](../../decisions/2026-12-21.md#the-door-of-the-log) and
+   [3987](../../decisions/2026-12-21.md#the-order-of-the-console-and-the-end-of-an-output)).* A test gives the
+   lines to an output of its own that keeps them in memory, and reads them after its feed has ended, in an async
+   function it waits for with `.wait()`; a function only a test calls would be an addition for tests (3711).
 
 ## Metrics
 
@@ -273,8 +280,9 @@ building anything goes. Nothing else: the rings are the runtime's, as its schedu
 
 1. **The log, before the preview** ([choice 3985](../../decisions/2026-12-21.md#the-door-of-the-log)), in three
    pull requests: `Template<R>`; then `LogText`, the records, `Logger`, the categories, the levels and JSON; then
-   the rings, the console fed by them, the door, `sendToAsync`, the output of a test, and the proof outside
-   `std`, an output into a table of SQLite and one over TCP.
+   the rings, the console fed by them in the order of what the program writes, the door, `sendTo` and its
+   `LogFeed`, the output of a test, and the proof outside `std`, an output into a table of SQLite and one over
+   TCP.
 2. **Metrics:** counters, gauges and histograms by worker, `/metrics`, the names of `std`'s parts.
 3. **Traces:** spans of `std`, sampling, the queue, OTLP's messages in Protocol Buffers over HTTP for traces and
    metrics.
