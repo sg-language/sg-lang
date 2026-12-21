@@ -1,0 +1,131 @@
+// A `dispose` that panics while a value is replaced or a collection is emptied, under a `TaskGroup`:
+// each value is let go once. The place holds the new value before the old one is dropped, and a
+// list, a map or a set is empty before its items are; the frames that unwind drop what is there.
+struct Session : IDisposable {
+    int id
+
+    void dispose(ref this) {
+        print($"end of {this.id}")
+        if this.id == 3 {
+            panic($"session {this.id} does not end")
+        }
+    }
+}
+
+struct Held {
+    string name
+    Session session
+}
+
+union Kind {
+    None
+    One(string name, Session session)
+}
+
+struct Room {
+    string name
+    Held held
+    Held? next
+}
+
+Held held(int id) {
+    return Held { name = $"held {id}".toString(), session = Session { id = id } }
+}
+
+async void variable() {
+    var a = held(3)
+    a = held(4)
+    print(a.name)
+}
+
+async void field() {
+    var room = Room { name = "room".clone(), held = held(3), next = null }
+    room.held = held(5)
+    print(room.name)
+}
+
+async void option() {
+    var room = Room { name = "room".clone(), held = held(6), next = held(3) }
+    room.next = held(7)
+    print(room.name)
+}
+
+async void tagged() {
+    var kind = Kind.One("one".clone(), Session { id = 3 })
+    kind = Kind.None
+    print(kind is None)
+}
+
+async void item() {
+    var items = List<Held> { held(1), held(3) }
+    items[1] = held(8)
+    print(items.length())
+}
+
+async void entry() {
+    var items = HashMap<int, Held>()
+    items.add(1, held(3))
+    items[1] = held(9)
+    print(items.length())
+}
+
+async void cleared() {
+    var items = List<Held> { held(1), held(2), held(3) }
+    items.clear()
+    print(items.length())
+}
+
+async void clearedMap() {
+    var items = HashMap<int, Held>()
+    for id in 1..4 {
+        items.add(id, held(id))
+    }
+    items.clear()
+    print(items.length())
+}
+
+async void removed() {
+    var items = List<Held> { held(1), held(2), held(3) }
+    items.removeAll(x => x.session.id > 1)
+    print(items.length())
+}
+
+// In a function that waits nowhere, and in one that is held across an `await`.
+void plain() {
+    var a = held(3)
+    a = held(10)
+    print(a.name)
+}
+
+async void calls() {
+    plain()
+}
+
+async void waits() {
+    var a = held(3)
+    await Task.delay(1)
+    a = held(11)
+    await Task.delay(1)
+    print(a.name)
+}
+
+async void main() {
+    for n in 0..11 {
+        var group = TaskGroup()
+        match n {
+            0 => group.add(variable())
+            1 => group.add(field())
+            2 => group.add(option())
+            3 => group.add(tagged())
+            4 => group.add(item())
+            5 => group.add(entry())
+            6 => group.add(cleared())
+            7 => group.add(clearedMap())
+            8 => group.add(removed())
+            9 => group.add(calls())
+            _ => group.add(waits())
+        }
+        await group.whenAll()
+    }
+    print("the program goes on")
+}

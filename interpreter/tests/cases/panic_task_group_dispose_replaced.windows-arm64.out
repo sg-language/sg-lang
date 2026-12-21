@@ -1,0 +1,9 @@
+end of 3
+panic: session 3 does not end
+  --> panic_task_group_dispose_replaced.sg:10:13
+ 10 |             panic($"session {this.id} does not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `variable` started here:
+  --> panic_task_group_dispose_replaced.sg:116:28
+ 116 |             0 => group.add(variable())
+     |                            ^^^^^^^^^^

@@ -4841,7 +4841,13 @@ impl<'a> Emitter<'a> {
                     self.glue,
                     "static inline void sg_reverse_{name}({list}* v) {{ for (int64_t i = 0, j = v->len - 1; i < j; i++, j--) {{ {held} item = v->ptr[i]; v->ptr[i] = v->ptr[j]; v->ptr[j] = item; }} }}"
                 );
-                let _ = writeln!(self.glue, "static inline void sg_clear_{name}({list}* v) {{ {}v->len = 0; }}", drop_items("0"));
+                // The list is empty before its items are dropped: a `dispose` that panics leaves
+                // none of them in it.
+                let clear = match drop_item.is_empty() {
+                    true => "v->len = 0;".to_string(),
+                    false => format!("int64_t held = v->len; v->len = 0; for (int64_t i = 0; i < held; i++) {{ {drop_item} }}"),
+                };
+                let _ = writeln!(self.glue, "static inline void sg_clear_{name}({list}* v) {{ {clear} }}");
                 self.sigs.insert(format!("sg_add_{name}"), vec![(**item).clone()]);
             }
             // A vector of C, aligned to its size, with no operations (2415): made from the
@@ -5933,6 +5939,21 @@ impl<'a> Emitter<'a> {
             return format!("SG_DROP_OUT({name}, {place});");
         }
         format!("sg_drop_{name}(&{place});")
+    }
+
+    /// `new` put into `place`, and the value that was there dropped. In a program that unwinds the
+    /// drop comes last: the `dispose` of the old value may panic, and the variable the place is in,
+    /// which the unwinding drops, then holds the new value and not the old one again.
+    fn replaced(&mut self, ty: &Ty, ctype: &str, new: &str, place: &str) -> String {
+        let temp = self.temp();
+        if !self.unwinds {
+            return format!("{{ {ctype} {temp} = {new}; {} {place} = {temp}; }}", self.drop_of(ty, place));
+        }
+        if self.awaits.is_some() {
+            self.frame_dropped(place, ty);
+        }
+        let was = self.temp();
+        format!("{{ {ctype} {temp} = {new}; {ctype} {was} = {place}; {place} = {temp}; sg_drop_{}(&{was}); }}", mangle(ty).expect("what is dropped has a C type"))
     }
 
     /// A place of the frame of the async function being written that holds what it drops: one
@@ -7780,13 +7801,14 @@ impl<'a> Emitter<'a> {
                     false => "l->ptr[w] = l->ptr[i];".to_string(),
                 };
                 let dropped = match owns {
-                    true => format!("for (int64_t i = w; i < l->len; i++) sg_drop_{}(&l->ptr[i]); ", mangle(item).ok_or_else(missing)?),
-                    false => String::new(),
+                    // The list is as long as what stays before the others are dropped, as `clear` has it.
+                    true => format!("int64_t held = l->len; l->len = w; for (int64_t i = w; i < held; i++) sg_drop_{}(&l->ptr[i]);", mangle(item).ok_or_else(missing)?),
+                    false => "l->len = w;".to_string(),
                 };
                 format!(
                     "static void {helper}({list_c}* l{extra}) {{ int64_t w = 0; \
                      for (int64_t i = 0; i < l->len; i++) {{ if ({test}) continue; if (w != i) {{ {moved} }} w++; }} \
-                     {dropped}l->len = w; }}"
+                     {dropped} }}"
                 )
             }
             // A new list as long as the items, of what the function makes of each: dropped
@@ -9830,8 +9852,9 @@ impl<'a> Emitter<'a> {
                 match op {
                     // The new value is ready before the old one is dropped: it may be made from it.
                     None if self.droppable(&held) && !rebinds => {
-                        let (ctype, temp) = (self.ctype(&held, target.span)?, self.temp());
-                        let _ = writeln!(out, "{pad}{{ {ctype} {temp} = {new}; {} {place} = {temp}; }}", self.drop_of(&held, &place));
+                        let ctype = self.ctype(&held, target.span)?;
+                        let replaced = self.replaced(&held, &ctype, &new, &place);
+                        let _ = writeln!(out, "{pad}{replaced}");
                     }
                     None => {
                         let _ = writeln!(out, "{pad}{place} = {new};");

@@ -113,12 +113,14 @@ static void sg_drop_from_@N(sg_@N* m, int64_t from) {
 static inline void sg_drop_@N(sg_@N* m) { sg_drop_from_@N(m, 0); }
 static inline sg_@N sg_move_@N(sg_@N* m) { sg_@N out = *m; *m = (sg_@N){ 0 }; return out; }
 static void sg_clear_@N(sg_@N* m) {
-    for (int64_t i = 0; i < m->len; i++) { @DROPE(m->entries[i]) }
+    /* Empty before its entries are dropped: a `dispose` that panics leaves none of them in it. */
+    int64_t held = m->len;
     m->len = 0;
     if (m->ctrl) {
         memset(m->ctrl, SG_EMPTY, (size_t)m->mask + 1 + 8);
         m->room = (m->mask + 1) / 8 * 7;
     }
+    for (int64_t i = 0; i < held; i++) { @DROPE(m->entries[i]) }
 }@V{
 static inline void sg_add_@N(sg_@N* m, @K key, @W value, const char* loc) {
     if (__builtin_expect(sg_find_@N(m, sg_kof_@N(&key)) >= 0, 0)) sg_fail_@N(sg_kof_@N(&key), false, loc);

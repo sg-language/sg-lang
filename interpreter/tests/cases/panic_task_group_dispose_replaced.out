@@ -1,0 +1,115 @@
+end of 3
+end of 4
+end of 3
+end of 5
+end of 3
+end of 6
+end of 7
+end of 3
+end of 3
+end of 1
+end of 8
+end of 3
+end of 9
+end of 1
+end of 2
+end of 3
+end of 1
+end of 2
+end of 3
+end of 2
+end of 3
+end of 1
+end of 3
+end of 10
+end of 3
+end of 11
+the program goes on
+panic: session 3 does not end
+  --> panic_task_group_dispose_replaced.sg:10:13
+ 10 |             panic($"session {this.id} does not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `variable` started here:
+  --> panic_task_group_dispose_replaced.sg:116:28
+ 116 |             0 => group.add(variable())
+     |                            ^^^^^^^^^^
+panic: session 3 does not end
+  --> panic_task_group_dispose_replaced.sg:10:13
+ 10 |             panic($"session {this.id} does not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `field` started here:
+  --> panic_task_group_dispose_replaced.sg:117:28
+ 117 |             1 => group.add(field())
+     |                            ^^^^^^^
+panic: session 3 does not end
+  --> panic_task_group_dispose_replaced.sg:10:13
+ 10 |             panic($"session {this.id} does not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `option` started here:
+  --> panic_task_group_dispose_replaced.sg:118:28
+ 118 |             2 => group.add(option())
+     |                            ^^^^^^^^
+panic: session 3 does not end
+  --> panic_task_group_dispose_replaced.sg:10:13
+ 10 |             panic($"session {this.id} does not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `tagged` started here:
+  --> panic_task_group_dispose_replaced.sg:119:28
+ 119 |             3 => group.add(tagged())
+     |                            ^^^^^^^^
+panic: session 3 does not end
+  --> panic_task_group_dispose_replaced.sg:10:13
+ 10 |             panic($"session {this.id} does not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `item` started here:
+  --> panic_task_group_dispose_replaced.sg:120:28
+ 120 |             4 => group.add(item())
+     |                            ^^^^^^
+panic: session 3 does not end
+  --> panic_task_group_dispose_replaced.sg:10:13
+ 10 |             panic($"session {this.id} does not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `entry` started here:
+  --> panic_task_group_dispose_replaced.sg:121:28
+ 121 |             5 => group.add(entry())
+     |                            ^^^^^^^
+panic: session 3 does not end
+  --> panic_task_group_dispose_replaced.sg:10:13
+ 10 |             panic($"session {this.id} does not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `cleared` started here:
+  --> panic_task_group_dispose_replaced.sg:122:28
+ 122 |             6 => group.add(cleared())
+     |                            ^^^^^^^^^
+panic: session 3 does not end
+  --> panic_task_group_dispose_replaced.sg:10:13
+ 10 |             panic($"session {this.id} does not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `clearedMap` started here:
+  --> panic_task_group_dispose_replaced.sg:123:28
+ 123 |             7 => group.add(clearedMap())
+     |                            ^^^^^^^^^^^^
+panic: session 3 does not end
+  --> panic_task_group_dispose_replaced.sg:10:13
+ 10 |             panic($"session {this.id} does not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `removed` started here:
+  --> panic_task_group_dispose_replaced.sg:124:28
+ 124 |             8 => group.add(removed())
+     |                            ^^^^^^^^^
+panic: session 3 does not end
+  --> panic_task_group_dispose_replaced.sg:10:13
+ 10 |             panic($"session {this.id} does not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `calls` started here:
+  --> panic_task_group_dispose_replaced.sg:125:28
+ 125 |             9 => group.add(calls())
+     |                            ^^^^^^^
+panic: session 3 does not end
+  --> panic_task_group_dispose_replaced.sg:10:13
+ 10 |             panic($"session {this.id} does not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `waits` started here:
+  --> panic_task_group_dispose_replaced.sg:126:28
+ 126 |             _ => group.add(waits())
+     |                            ^^^^^^^
