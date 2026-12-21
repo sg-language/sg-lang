@@ -31,7 +31,8 @@ numbers with the slice that builds them.*
 
 Every later part needs it: TLS ([part 12](tls.md)) its ciphers, key exchange and
 signatures; the cookies and tokens of [part 8](http-middleware.md#who-asks-and-may-they) a key ring, HMAC and the
-signatures of JWT; PostgreSQL's sign-in ([part 13](postgres.md#signing-in)) SCRAM, which is PBKDF2 and HMAC;
+signatures of JWT; a driver of PostgreSQL in SG would need SCRAM, which is PBKDF2 and HMAC, for its sign-in ([part
+13](postgres.md#signing-in) is over libpq, which signs in itself);
 WebSocket ([part 15](websockets.md)) SHA-1 for its handshake; a program the hash of its users'
 passwords.
 
@@ -153,7 +154,7 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
    | RSA: PKCS #1 v1.5 and PSS signatures | Most chains of certificates, TLS, JWT (`RS256`, `PS256`) | Before the preview |
    | X25519MLKEM768 | The key exchange of TLS, X25519 joined to ML-KEM-768 against a future quantum computer, the default of Chrome and of Go 1.24 | After the preview: no server asks for it, and a group TLS offers is added without a program changing |
    | SHA-1 | The handshake of WebSocket alone; its page says it is not for security. *Decided before the part started ([choice 3118](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* | With [part 15](websockets.md) |
-   | PBKDF2-HMAC-SHA-256 | SCRAM of PostgreSQL, and hashes of passwords made by other programs | With [part 13](postgres.md) |
+   | PBKDF2-HMAC-SHA-256 | Hashes of passwords made by other programs, and SCRAM of a driver of PostgreSQL in SG, which [part 13](postgres.md) is not (choice [3938](../../decisions/2026-12-21.md#postgresql-through-libpq-and-a-socket-of-c)) | When a program asks for it |
    | Argon2id | The hash of a password | With the fifth slice, after the preview |
 
    What is built before the preview is what TLS and a client of HTTP need ([choice

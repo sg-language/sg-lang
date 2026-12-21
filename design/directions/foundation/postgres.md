@@ -1,22 +1,60 @@
 # A driver of PostgreSQL
 
-*Part 13 of [the foundation](README.md). Written on 8 December 2026, before any of it is built. Nothing here is
-decided until the part starts and this page is gone over together (choice
-[3069](../../decisions/2026-12-07.md#the-tagline-and-the-foundation)); the proposals are numbered on this page, and
-get the numbers of choices then. It is a driver behind the contracts of [`sql.md`](sql.md), over the stream of
-[`tls.md`](tls.md), signing in with the hashes of [`crypto.md`](crypto.md). Some were decided before the part
-started, on 8 December 2026, each marked where it stands: a password in an address (proposal 3, choice 3123), TLS
-checked by default (proposal 4, choice 3124), a UUID and a decimal for `uuid` and `numeric` (proposal 6, choice
-3122), and one connection not shared among tasks ([not taken](#not-taken), choice 3125). On 9 December 2026 the
-decimal was decided to be a number type of the language, `decimal` (choice 3186), and the two got their pages,
-[`uuid.md`](uuid.md) and [`decimal.md`](decimal.md).*
+*Part 13 of [the foundation](README.md). Written on 8 December 2026 as a driver of PostgreSQL in SG. On 21 December
+2026 it was decided otherwise ([choices 3938 to
+3946](../../decisions/2026-12-21.md#postgresql-through-libpq-and-a-socket-of-c)): no driver of PostgreSQL is written
+in SG for the foundation, and the part is `interpreter/examples/postgres`, a driver of the example over libpq, there
+to test the contracts of [`sql.md`](sql.md) against servers of PostgreSQL. [What it is](#the-driver-of-the-example)
+comes first; the rest of the page, never gone over, is kept as notes for whoever writes a driver behind the
+contracts. Decided before, on 8 December 2026: a password in an address (proposal 3, choice 3123), TLS checked by
+default (proposal 4, choice 3124), a UUID and a decimal for `uuid` and `numeric` (proposal 6, choice 3122), and one
+connection not shared among tasks ([not taken](#not-taken), choice 3125). The decimal is a number type of the
+language, `decimal` (choice 3186), and the two have their pages, [`uuid.md`](uuid.md) and
+[`decimal.md`](decimal.md); both are built.*
 
-**On this page:** [What it is for](#what-it-is-for) · [Where SG stands](#where-sg-stands) ·
-[How others do it](#how-others-do-it) · [The protocol](#the-protocol) · [Reaching the server](#reaching-the-server)
-· [Signing in](#signing-in) · [Values](#values) · [Commands](#commands) ·
-[What only PostgreSQL has](#what-only-postgresql-has) · [Errors](#errors) · [Not taken](#not-taken) ·
-[What the language gains](#what-the-language-gains) · [What it costs](#what-it-costs-and-how-it-is-measured) ·
-[The slices](#the-slices)
+**On this page:** [The driver of the example](#the-driver-of-the-example) · [What it is for](#what-it-is-for) ·
+[Where SG stands](#where-sg-stands) · [How others do it](#how-others-do-it) · [The protocol](#the-protocol) ·
+[Reaching the server](#reaching-the-server) · [Signing in](#signing-in) · [Values](#values) ·
+[Commands](#commands) · [What only PostgreSQL has](#what-only-postgresql-has) · [Errors](#errors) ·
+[Not taken](#not-taken) · [What the language gains](#what-the-language-gains) ·
+[What it costs](#what-it-costs-and-how-it-is-measured) · [The slices](#the-slices)
+
+## The driver of the example
+
+`interpreter/examples/postgres` is a module, `postgres`, with `PostgresDriver`, a program that uses it, and its
+tests; no package. It asks for libpq 17 or later, whose cancel does not block and whose rows come in parts, and
+takes libpq's own address, `postgres://ada@db:5432/shop`, which libpq reads (3940). libpq keeps its socket and says
+which way it waits; the driver waits on it with
+[`SystemSocket.waitAsync`](../../../website/docs/library/network.md#systemsocket) (3939), so no call holds a thread
+while the server works.
+
+- **Commands.** One with values goes as one statement and its values apart, each with the kind of its `DbValue`; one
+  without may hold several, a result each. The rows come in parts of 1,000. The server runs a command before it
+  says whether it gives rows: `executeAsync` lets go of the rows of one that gives them and counts them, and a
+  reader of one that gives none has none (3945), as pgx and Npgsql do.
+- **Values.** `int2`, `int4` and `int8` are an `Integer`, `float4` and `float8` a `Real`, `numeric` a `Decimal`,
+  `bool`, the texts, `bytea` bytes, `timestamptz` a moment, `timestamp` a moment in UTC, `date`, `time` and `uuid`
+  their own; an infinity, a moment BC or a `numeric` a `decimal` does not hold is `OutOfRange` (3940). Every other
+  kind is `DbValue.Other` with the name the server gives it, `inet`, `jsonb`, `integer[]` or an enum of the
+  program, asked once for each connection; the first command a connection meets a kind in is read to its end first,
+  since nothing can be asked while it runs (3946). A value of `Other` goes as the kind its name is.
+- **The session.** The connection's text is UTF-8, its moments are written in ISO, and its zone is UTC, set as it
+  opens when the server says otherwise (3944): so a moment written into a `timestamp` keeps its time in UTC, and the
+  server's casts between its two kinds of moment agree with how the driver reads them.
+- **Errors.** The SQLSTATE is the code of the `DbFailure`, with the rule, the table and the column the server names;
+  `23...` is `Constraint`, `40001` and `40P01` are `Conflict`, a broken connection is `Lost`. A `COMMIT` the
+  server answers with `ROLLBACK` is an error (3940). A `COPY` with the program is refused, and the connection goes
+  on; a notice of the server is let go of.
+- **Cancelling.** A wait a token cancels asks the server to stop the command, on a connection of its own as the
+  protocol has it, and waits only until the request has gone, five seconds at most; the command's answer is read
+  before the next command (3940).
+
+Its tests (3941) run against a server whose address is in `SG_TEST_POSTGRES`: every kind of value there and back and
+at its limits, `Other`, rows into a struct, rows in parts, the codes of the errors, transactions with inner ones and
+one an error ended, the levels of isolation, `transactionAsync` tried again on a real `40001` and `40P01`, and a
+cancel of a command that sleeps. The Linux workflow runs them against PostgreSQL 15 and 19 in containers, interpreted
+and compiled (3942); on macOS they are run by hand:
+`SG_TEST_POSTGRES=postgres:///postgres sg test -L <the folder of libpq> examples/postgres`.
 
 ## What it is for
 
@@ -31,12 +69,14 @@ of the fastest driver of the rivals.
 
 ## Where SG stands
 
-- No driver of PostgreSQL. The contracts of [`sql.md`](sql.md) are written for one: async sides, a pool, `SqlText`
-  whose values become parameters, prepared statements, batches, cancellation, `DbFailure` with SQLSTATE.
-- `std` has `DateTime`. SG has no UUID and no decimal number, which PostgreSQL's `uuid` and `numeric` are; both come
-  before the slice of values ([choice 3122](../../decisions/2026-12-08.md#uuid-decimal-and-reaching-postgresql)),
-  [`Uuid`](uuid.md) as a type of `std` and [`decimal`](decimal.md) as a number type of the language ([choice
-  3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)).
+- No driver of PostgreSQL in SG; [the driver of the example](#the-driver-of-the-example) is over libpq. The
+  contracts of [`sql.md`](sql.md) are written for one: async sides, `SqlText` whose values become parameters,
+  cancellation, transactions, `DbFailure` with SQLSTATE; a pool, prepared statements and batches are its later
+  slices.
+- `std` has `DateTime`, `Date`, `TimeOfDay` and [`Uuid`](uuid.md), and the language has [`decimal`](decimal.md), for
+  PostgreSQL's `timestamptz`, `date`, `time`, `uuid` and `numeric` ([choices
+  3122](../../decisions/2026-12-08.md#uuid-decimal-and-reaching-postgresql) and
+  [3186](../../decisions/2026-12-09.md#a-decimal-number-of-the-language)).
 
 ## How others do it
 
@@ -196,10 +236,13 @@ slice of values ([choice 3122](../../decisions/2026-12-08.md#uuid-decimal-and-re
 - **Twenty queries,** waited for one by one and sent without waiting; **a million rows** in by `COPY` and by a
   batch of inserts.
 - **At the end,** in [`benchmarks.md`](benchmarks.md): the cases of TechEmpower with a database
-  (one query, twenty, updates, fortunes), the server of part 5 and this driver against ASP.NET Core with Npgsql,
-  Go with pgx, and Rust with tokio-postgres.
+  (one query, twenty, updates, fortunes), the server of part 5 and a driver against ASP.NET Core with Npgsql, Go
+  with pgx, and Rust with tokio-postgres; with the driver of the example, SG is measured over libpq, as the
+  fastest entries in C are (3938).
 
 ## The slices
+
+*Not taken (3938): the slices of a driver in SG, kept as notes.*
 
 1. **Connecting:** the protocol, TLS, SCRAM with channel binding, the extended protocol, the bounds of messages.
 2. **Values:** binary for the types of proposal 6, arrays, enums, JSON, after `Uuid` and `decimal` are built.

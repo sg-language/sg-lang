@@ -7,10 +7,11 @@
 # release and under the sanitizers; and, on a machine narrowed to 100 local ports, a client that
 # runs out of them. Beside them, the pages of `sg help` are held to the build of the site that writes
 # them, and the counts of rows of `design/rules/README.md` to the pages they count (`help`, choices
-# 3184 and 3185), and every program on the pages of the site is run (`site`, choice 3730). The only
-# actions are GitHub's own checkout and those that hand the built tests from one job to the others,
-# pinned to their commits, and nextest is the program of its release held to its SHA-256; the token
-# only reads.
+# 3184 and 3185), every program on the pages of the site is run (`site`, choice 3730), and the
+# driver of PostgreSQL of the example is tested against servers of PostgreSQL (`postgres`, choice
+# 3942). The only actions are GitHub's own checkout and those that hand the built tests from one job to
+# the others, pinned to their commits, the images of PostgreSQL are held to their digests, and nextest
+# is the program of its release held to its SHA-256; the token only reads.
 name: linux
 
 on:
@@ -273,6 +274,61 @@ jobs:
         run: |
           sudo sysctl -w net.ipv4.ip_local_port_range="40000 40099"
           cargo nextest run --archive-file "$RUNNER_TEMP/tests.tar.zst" --workspace-remap . --extract-to . --extract-overwrite --no-capture -E 'binary(cli) & test(=a_client_out_of_local_ports)'
+  # The driver of PostgreSQL of the example (`examples/postgres`, choices 3938 to 3946) against
+  # servers of PostgreSQL (choice 3942): the oldest and the newest versions supported on 21 December
+  # 2026, 15 and 19, each a container of the image held to its digest, reached on this machine alone,
+  # with libpq from PostgreSQL's own repository. Its tests, interpreted and compiled, with the address of
+  # each server in `SG_TEST_POSTGRES`; the golden tests do not run them, so no one needs libpq or a
+  # server to run those. `sg` alone is built, in about two minutes; each run of the tests is held to
+  # ten minutes, where it takes under one.
+  postgres:
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    services:
+      postgres15:
+        image: postgres:15@sha256:dc4093953f104054d485ef4829eb20b7e72d7aec8851de75408333d4002f9dcd
+        env:
+          POSTGRES_PASSWORD: sg
+        ports:
+          - 127.0.0.1:5415:5432
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+      postgres19:
+        image: postgres:19@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a409de20a80c6
+        env:
+          POSTGRES_PASSWORD: sg
+        ports:
+          - 127.0.0.1:5419:5432
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 30
+    defaults:
+      run:
+        working-directory: interpreter
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # libpq of PostgreSQL's repository, which Ubuntu's `postgresql-common` adds with its key: the
+      # driver asks for 17 or later.
+      - name: libpq
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends libpq-dev
+          dpkg -s libpq5 | grep '^Version'
+      - name: Build sg
+        run: cargo build --release --bin sg
+      - name: Tests
+        run: |
+          for port in 5415 5419; do
+            export SG_TEST_POSTGRES="postgres://postgres:sg@127.0.0.1:$port/postgres"
+            echo "PostgreSQL on $port"
+            timeout 600 ./target/release/sg test examples/postgres
+            timeout 600 ./target/release/sg test examples/postgres --compiled
+          done
   # The pages of `sg help` and the counts of rows of the rules, each held to what it is made from or
   # counts (choices 3184 and 3185). On every push, whatever `changes` says: a change of only the
   # build of the site or of `design/` runs no test. Five minutes, where all of it takes under one.

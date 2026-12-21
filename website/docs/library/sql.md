@@ -56,7 +56,10 @@ The values of a command are never put into its text: each `{...}` of the `$"..."
 so a text from outside cannot become SQL. `sqlite` and `memory` here are two drivers of
 [`examples/sql`](https://github.com/sg-language/sg-lang/tree/main/interpreter/examples/sql) in the repository,
 SQLite through its library of C and tables kept in memory; they are examples of a driver, not packages. Its tests
-run on a third, `wire`, whose commands go over a socket to a server in a task of its own.
+run on a third, `wire`, whose commands go over a socket to a server in a task of its own. A driver of PostgreSQL
+through libpq is
+[`examples/postgres`](https://github.com/sg-language/sg-lang/tree/main/interpreter/examples/postgres), an example
+too, whose tests run against a server.
 
 Code that is not async does not call an async method through an interface, so a tool or a script that uses a
 database writes an async `main`. A `test` block does not await: it gives its connection, owned, to an async
