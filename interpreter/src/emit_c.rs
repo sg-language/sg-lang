@@ -715,7 +715,12 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     // A tuple is a struct of C (see `tuples`).
     crate::tuples::lower(prog);
     // A function nothing calls is not written (see `reach`).
-    prog.left_out = crate::reach::left_out(prog, tests);
+    let (left_out, nowhere) = crate::reach::nowhere(prog, tests);
+    prog.left_out = left_out;
+    // Nor are the fields of a type of `std` that has no value here, and what they need.
+    for decl in prog.structs.iter_mut().filter(|decl| nowhere.contains(&decl.name)) {
+        decl.fields.clear();
+    }
     let prog: &Program = prog;
     let structs = prog.structs.iter().map(|decl| (decl.name.as_str(), decl)).collect();
     let enums = prog.enums.iter().map(|decl| (decl.name.as_str(), decl)).collect();
