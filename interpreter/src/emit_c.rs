@@ -11783,7 +11783,9 @@ impl<'a> Emitter<'a> {
                 let names = self.arm_names(&arm.pattern, &held, &subject.ty, mode, null_taken, subject.span);
                 self.looks = false;
                 for (mut local, line) in names?.0 {
-                    let _ = writeln!(out, "{body_pad}{line}");
+                    // The condition may use one name and the arm another: both are declared for
+                    // each, and the C compiler is not to say that one is not used.
+                    let _ = writeln!(out, "{body_pad}{line} (void){};", local.cname);
                     if mode.is_none() && !looked_as_copy(&local.ty) {
                         local.cname = format!("(*{})", local.cname);
                     }
@@ -11811,6 +11813,9 @@ impl<'a> Emitter<'a> {
                 for (local, line) in names {
                     let line = self.owned_name(&local, line);
                     let _ = writeln!(out, "{body_pad}{line}");
+                    if arm.guard.is_some() {
+                        let _ = writeln!(out, "{body_pad}(void){};", local.cname);
+                    }
                     if in_frame && self.droppable(&local.ty) {
                         self.frame_dropped(&local.cname, &local.ty);
                     }

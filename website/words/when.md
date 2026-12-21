@@ -404,6 +404,33 @@ error: `body` cannot be moved in a `when` condition
   hint: a condition only looks: give the value to what takes it as `read`, or test it inside the arm
 ```
 
+### Changing a value in the condition
+
+```sg error
+union Message {
+    Numbers(List<int> items)
+    Quit
+}
+
+void main() {
+    var m = Message.Numbers(List<int> { 1, 2 })
+    match m {
+        Numbers(items) when items.removeLast() == 7 => print("a seven")
+        Numbers(items) => print($"{items.length()}")
+        Quit => print("quit")
+    }
+}
+```
+
+```text
+error: `items` cannot be changed in a `when` condition
+  if the condition does not hold, the arms below still need the value
+  --> example.sg:9:29
+ 9 |         Numbers(items) when items.removeLast() == 7 => print("a seven")
+   |                             ^^^^^
+  hint: a condition only looks: change the value inside the arm, once it is chosen
+```
+
 ### A name below `null when`
 
 ```sg error
