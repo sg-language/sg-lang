@@ -1,0 +1,66 @@
+// The room of a line of `Log` (choices 4005, 4006): a value's text is cut at 16 KiB, at the start of
+// a character, and says how many bytes it had; a line past about 60 KiB in all, and one made inside
+// more than eight lines that are being made, has a line of `std.log` in its place, in its order,
+// that says it was left out. A thread of the runtime writes the lines, so the file of the log is
+// read after `Log.toFile` writes out the lines made before it (choice 4009).
+
+// A value that logs as it writes itself: a line inside the line that writes it, `depth` deep.
+struct Nested : IFormattable {
+    int depth
+
+    void format(read this, ref Formatter f) {
+        if this.depth > 0 {
+            Log.info($"inside {Nested { depth = this.depth - 1 }}")
+        }
+        f.write($"nested {this.depth}")
+    }
+}
+
+// Each line of the file, a long one as its start, its length in bytes, and what follows the last
+// `é` of each value.
+Result<void, IoError> show(read string path) {
+    var text = try File.readText(path)
+    for line in text.lines() {
+        if line.length() <= 200 {
+            print(line)
+        } else {
+            var ends = List<string>()
+            bool first = true
+            for part in line.split("é") {
+                if !first && part.length() > 0 {
+                    ends.add(part.clone())
+                }
+                first = false
+            }
+            print($"{line[0..48]}... {line.length()} bytes, {ends}")
+        }
+    }
+    return Ok()
+}
+
+Result<void, IoError> main(List<string> args) {
+    // A line made inside nine others: the two deepest are left out, each in its place.
+    Log.info($"outer {Nested { depth = 9 }}")
+
+    var path = Path.join(args[0], "room.log")
+    try Log.toFile(path)
+    // 1 + 10000 * 2 bytes: the cut at 16384 falls inside an `é`, and is made before it.
+    var accents = "é".repeat(10000)
+    var big = $"a{accents}".toString()
+    Log.info($"big {big}")
+    Log.info($"two {big} {big}")
+    // Each field of the logger takes room: once there is none, the line is left out.
+    var wide = Log.of("wide")
+    for at in 0..60 {
+        wide = wide.with($"field{at}".toString(), big)
+    }
+    wide.info($"with sixty fields")
+    Log.info($"after it")
+    Log.setFormat(LogFormat.Json)
+    Log.info($"big {big}")
+    wide.info($"with sixty fields")
+    Log.setFormat(LogFormat.Text)
+    try Log.toFile(path)
+    try show(path)
+    return Ok()
+}

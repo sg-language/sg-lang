@@ -1,0 +1,12 @@
+// A panic writes the lines of `Log` made before it first, those of every thread (choice 3978).
+int work(int task) {
+    Log.info($"task {task} logs")
+    return task
+}
+
+void main() {
+    Log.info($"made before the panic")
+    print(Task.run(work, 1).wait())
+    var list = List<int>()
+    print(list[3])
+}

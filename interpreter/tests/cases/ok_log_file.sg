@@ -3,7 +3,9 @@
 // so a log moved away starts anew; a path that does not open leaves the lines where they went; and
 // `Log.toStandardError()` brings them back. A file it makes is its owner's alone; one that is there
 // keeps what it holds and its rights. The lines of tasks, of a `lock` block and of an async function
-// go in whole too.
+// go in whole too. A thread of the runtime writes the lines (choice 3978): `Log.toFile` and
+// `Log.toStandardError` write the lines made before them where they went first (4009), so the file
+// is read after one of them.
 static locked List<int> Seen = List<int>()
 
 const string Shared = "a line that two tasks write into the file at the same time, whole each time"
@@ -45,6 +47,15 @@ void rights(read string path, int unix) {
     }
 }
 
+// The lines made so far, written into the file of the log: `Log.toFile` writes them before it opens
+// the file again (choice 4009).
+void writtenOut(read string path) {
+    match Log.toFile(path) {
+        Ok => {}
+        Error(cause) => print(cause)
+    }
+}
+
 int logLines(int task) {
     for _ in 0..200 {
         Log.info($"{Shared}")
@@ -74,6 +85,7 @@ Result<void, IoError> main(List<string> args) {
     var a = Task.run(logLines, 1)
     var b = Task.run(logLines, 2)
     print(a.wait() + b.wait())
+    writtenOut(path)
     try show(path)
     rights(path, 0o600)
 
@@ -85,6 +97,7 @@ Result<void, IoError> main(List<string> args) {
     }
     said(Log.toFile(kept))
     Log.info($"after what was there")
+    writtenOut(kept)
     try show(kept)
     rights(kept, 0o640)
 
@@ -94,6 +107,7 @@ Result<void, IoError> main(List<string> args) {
     Log.info($"into the file moved away")
     said(Log.toFile(kept))
     Log.info($"into the new file")
+    writtenOut(kept)
     try show(moved)
     try show(kept)
 
@@ -101,6 +115,7 @@ Result<void, IoError> main(List<string> args) {
     said(Log.toFile(Path.join(dir, "missing/app.log")))
     said(Log.toFile(dir))
     Log.info($"still into the new file")
+    writtenOut(kept)
     try show(kept)
 
     // To the standard error again; the file keeps what it was given.

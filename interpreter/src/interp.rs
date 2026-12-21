@@ -1434,6 +1434,9 @@ struct Shared<'e> {
     log_file: RefCell<Option<LogFile>>,
     /// The categories of `Log.of` and the levels given to them (choice 3996).
     log_levels: RefCell<LogLevels>,
+    /// A line did not go into the file of the log, and none has since: the first was told, and the
+    /// lines go to the standard error until the file takes one (choice 3010).
+    log_failing: Flag<bool>,
     sched: Sched,
     /// The functions of C the program calls (see `ffi`).
     ffi: crate::ffi::Library,
@@ -4078,7 +4081,7 @@ impl Frame {
 fn shared<'a>(out: &'a mut dyn Write, mut world: World<'a>, ffi: crate::ffi::Library, sources: &'a crate::source::Sources) -> Shared<'a> {
     let source = std::mem::replace(&mut world.input, Box::new(std::io::empty()));
     let input = crate::input::Input::new(source, world.input_waits);
-    Shared { out: RefCell::new(out), world: RefCell::new(world), input: RefCell::new(input), test_err: RefCell::new(String::new()), log_file: RefCell::new(None), log_levels: RefCell::new(LogLevels::default()), sched: Sched::new(), ffi, children: RefCell::new(HashMap::new()), sources, handles: RefCell::new(HashMap::new()), holders: RefCell::new(Vec::new()) }
+    Shared { out: RefCell::new(out), world: RefCell::new(world), input: RefCell::new(input), test_err: RefCell::new(String::new()), log_file: RefCell::new(None), log_levels: RefCell::new(LogLevels::default()), log_failing: Flag::new(false), sched: Sched::new(), ffi, children: RefCell::new(HashMap::new()), sources, handles: RefCell::new(HashMap::new()), holders: RefCell::new(Vec::new()) }
 }
 
 pub fn run_program<'a>(prog: &'a Program, sources: &'a crate::source::Sources, out: &'a mut dyn Write, world: World<'a>) -> Result<(), Stop> {
@@ -4100,7 +4103,7 @@ pub fn run_program<'a>(prog: &'a Program, sources: &'a crate::source::Sources, o
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new() };
         // A fault of the interpreter itself still ends the tasks that wait, so that the scope
         // does not wait for their threads forever; then it goes on as the fault it is.
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_main(&mut interp)));
@@ -4170,7 +4173,7 @@ pub fn run_tests<'a>(prog: &'a Program, sources: &'a crate::source::Sources, out
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: true, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: true, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new() };
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_each_test(&mut interp, prog, sources)));
         interp.end_fibers();
         result.unwrap_or_else(|crash| std::panic::resume_unwind(crash))
@@ -4186,6 +4189,9 @@ fn run_each_test<'a>(interp: &mut Interp<'a, '_>, prog: &'a Program, sources: &c
         interp.io.test_err.borrow_mut().clear();
         // The lines of `Log` go to the standard error again, as in a process of its own.
         *interp.io.log_file.borrow_mut() = None;
+        interp.io.log_failing.set(false);
+        // A line a test was making when it panicked is left, as compiled code leaves it.
+        interp.log_lines.clear();
         interp.io.sched.lock().panicked = false;
         open_streams();
         let first = LIVE.with(|live| live.borrow().next);
@@ -4341,6 +4347,9 @@ struct Interp<'a, 'e> {
     me: usize,
     /// Running the test command: `exit` fails the test instead of ending the program.
     in_test: bool,
+    /// The lines of `Log` this fiber is making (`System.logBegin` to `System.logEnd`), one inside
+    /// another where a value logs as it writes itself.
+    log_lines: Vec<crate::log_line::Made>,
     /// The borrows of `shared checked` values in progress, the latest last. Each part of the
     /// program that lends one drops what it added when it ends.
     guards: Vec<Guard>,
@@ -4591,7 +4600,7 @@ fn run_consts(prog: &Program, src: &str, given: &BTreeMap<String, (Ty, ConstVal)
     let windows = Windows::of(prog);
     let libraries = libraries(prog);
     std::thread::scope(|scope| {
-        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new() };
+        let mut interp = Interp { funcs, methods, structs, enums, src, io: &io, scope, me: 0, in_test: false, guards: Vec::new(), let_go_from: None, aliases, started: Vec::new(), plain: &prog.plain, hints: &prog.hints, templates: &prog.templates, foreign: &prog.foreign, libraries: &libraries, errno: [0; 2], locking: 0, atomics: 0, rounds_left: ROUNDS_PER_LOOK, consts: &consts, windows: &windows, capture: std::ptr::null(), captured: None, grouping: None, yields: Vec::new(), iter_call: None, iter_run: false, lambdas: HashMap::new(), log_lines: Vec::new() };
         let mut found = BTreeMap::new();
         for decl in decls {
             let name = decl.local.clone().unwrap_or_else(|| short_name(&decl.name).to_string());
@@ -6368,6 +6377,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             iter_call: None,
             iter_run: false,
             lambdas: HashMap::new(),
+            log_lines: Vec::new(),
         };
         let weak = Rc::downgrade(task);
         let name: Rc<str> = func.name.as_str().into();
@@ -11107,40 +11117,148 @@ impl<'a, 'e> Interp<'a, 'e> {
         Ok(failed_at(result, &paths))
     }
 
-    /// `System.logWrite(line, at, end, colour, standardError)`: a line of `Log`, its end of line
-    /// in it, into the file of the log when there is one (choice 3009), as one write; else, or
-    /// with `standardError`, to the standard error as `printError` writes, the level
-    /// `line[at..end]` coloured when `colour` is not empty. A line the file does not take is
-    /// written nowhere, and the error names the file (3010): `Log` tells it and writes the line
-    /// to the standard error.
-    fn log_write(&mut self, values: &[Value]) -> Res<Value> {
-        let (Value::Str(line), Value::Int(_, at), Value::Int(_, end), Value::Str(colour), Value::Bool(standard_error)) = (&values[0], &values[1], &values[2], &values[3], &values[4]) else {
-            unreachable!("the checker makes the arguments a text, two numbers, a text and a `bool`")
+    /// The calls a line of `Log` is made with (choice 3978), `System.logBegin` to
+    /// `System.logEnd`: the line is made as `runtime/log.c` makes it (`log_line.rs`), and written
+    /// at its end where the lines go. Compiled code puts it into a ring that a thread of the
+    /// runtime writes out; here it is written at once, in the order of the calls.
+    fn log_line(&mut self, call: SystemCall, values: &[Value]) -> Res<Value> {
+        use crate::log_line::{Field, Made, DEPTH};
+        let int = |at: usize| match values[at] {
+            Value::Int(_, number) => number,
+            _ => unreachable!("the checker makes it a whole number"),
         };
-        if !standard_error {
-            if let Some(log) = self.io.log_file.borrow_mut().as_mut() {
-                return Ok(match log.file.write_all(line.as_bytes()) {
-                    Ok(()) => ok(Value::Void),
-                    Err(error) => failed(io_named(io_cause(Some(&error), error.raw_os_error()), std::slice::from_ref(&log.path))),
-                });
+        let text = |at: usize| match &values[at] {
+            Value::Str(text) => text.clone(),
+            _ => unreachable!("the checker makes it text"),
+        };
+        let place = |at: usize| match values[at] {
+            Value::Record(template, Some(index)) => (template, index),
+            _ => unreachable!("the checker makes it a `Place`"),
+        };
+        if call == SystemCall::LogBegin {
+            let (Value::Bool(json), Value::Bool(colour), Value::Record(template, None)) = (&values[2], &values[3], &values[4]) else {
+                unreachable!("the checker makes them two `bool`s and a `TemplateText`")
+            };
+            let category = usize::try_from(int(1)).ok().and_then(|at| self.io.log_levels.borrow().categories.get(at).map(|(name, _)| String::from_utf8_lossy(name).into_owned()));
+            let deep = self.log_lines.len() >= DEPTH;
+            self.log_lines.push(Made::new(u8::try_from(int(0)).unwrap_or(4), category, *json, *colour, self.templates[*template].text.clone(), deep));
+            return Ok(Value::Void);
+        }
+        if call == SystemCall::LogEnd {
+            let Some(made) = self.log_lines.pop() else { return Ok(Value::Void) };
+            match made.dropped() {
+                true => self.log_put(&crate::log_line::left_out(&made))?,
+                false => self.log_put(&made)?,
             }
+            return Ok(Value::Void);
         }
-        let (at, end) = (usize::try_from(*at).unwrap_or(0), usize::try_from(*end).unwrap_or(0));
-        let shown = match (colour.is_empty(), line.get(..at), line.get(at..end), line.get(end..)) {
-            (false, Some(head), Some(level), Some(rest)) => format!("{head}{colour}{level}\u{1b}[0m{rest}"),
-            _ => line.to_string(),
+        // A value of the template, as its place writes it.
+        let shown = match call {
+            SystemCall::LogSigned | SystemCall::LogUnsigned | SystemCall::LogFraction | SystemCall::LogTruth => {
+                let value = match call {
+                    SystemCall::LogSigned => Value::Int([IntTy::Sbyte, IntTy::Short, IntTy::Int, IntTy::Long][usize::from(int(2).trailing_zeros().min(3) as u8)], int(0)),
+                    SystemCall::LogUnsigned => Value::Int([IntTy::Byte, IntTy::Ushort, IntTy::Uint, IntTy::Ulong][usize::from(int(2).trailing_zeros().min(3) as u8)], int(0)),
+                    SystemCall::LogFraction => match (&values[0], &values[2]) {
+                        (Value::Float(_, value), Value::Bool(single)) => Value::Float(if *single { FloatTy::Float } else { FloatTy::Double }, *value),
+                        _ => unreachable!("the checker makes them a `double` and a `bool`"),
+                    },
+                    _ => values[0].clone(),
+                };
+                let (template, index) = place(1);
+                let record = &self.templates[template];
+                let (spec, span) = (record.places[index].spec, record.span);
+                let mut written = String::new();
+                self.write_pieces(&[FmtPiece::Value(value, spec, span)], &mut written)?;
+                Some((record.places[index].written.clone(), written))
+            }
+            _ => None,
         };
-        if self.in_test {
-            self.io.test_err.borrow_mut().push_str(&shown);
-            return Ok(ok(Value::Void));
+        let Some(made) = self.log_lines.last_mut() else { return Ok(Value::Void) };
+        match call {
+            SystemCall::LogPiece => made.piece(&text(0)),
+            SystemCall::LogSigned | SystemCall::LogUnsigned | SystemCall::LogFraction | SystemCall::LogTruth => {
+                let (name, shown) = shown.expect("worked out above");
+                let field = match (&values[0], call) {
+                    (Value::Int(_, number), SystemCall::LogSigned) => Field::Whole(i64::try_from(*number).unwrap_or(0)),
+                    (Value::Int(_, number), _) => Field::Unsigned(u64::try_from(*number).unwrap_or(0)),
+                    (Value::Float(_, value), _) => Field::Fraction(*value),
+                    (Value::Bool(value), _) => Field::Truth(*value),
+                    _ => unreachable!("the checker makes it a number or a `bool`"),
+                };
+                made.number(&name, shown, field);
+            }
+            SystemCall::LogText => {
+                let (template, index) = place(1);
+                let at = &self.templates[template].places[index];
+                made.text_value(&at.written, &text(0), at.width());
+            }
+            SystemCall::LogShown => {
+                let (template, index) = place(2);
+                made.shown(&self.templates[template].places[index].written, &text(0), &text(1));
+            }
+            SystemCall::LogFieldText => made.field(&text(0), Field::Text(text(1).to_string())),
+            SystemCall::LogFieldWhole => made.field(&text(0), Field::Whole(i64::try_from(int(1)).unwrap_or(0))),
+            SystemCall::LogFieldFraction => match values[1] {
+                Value::Float(_, value) => made.field(&text(0), Field::Fraction(value)),
+                _ => unreachable!("the checker makes it a `double`"),
+            },
+            SystemCall::LogFieldTruth => match values[1] {
+                Value::Bool(value) => made.field(&text(0), Field::Truth(value)),
+                _ => unreachable!("the checker makes it a `bool`"),
+            },
+            _ => unreachable!("the calls that make a line are above"),
         }
-        // What was printed comes first, and a standard error whose reader is gone ends the
-        // program, as with `printError`.
+        Ok(Value::Void)
+    }
+
+    /// A line made, written where the lines go: into the file of the log while there is one, else
+    /// to the standard error as `printError` writes, its level coloured on a terminal (1455). A
+    /// line the file does not take goes to the standard error, the first of a run after a line
+    /// that tells why (3010).
+    fn log_put(&mut self, made: &crate::log_line::Made) -> Res<()> {
+        let ns = match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+            Ok(since) => since.as_nanos() as i128,
+            Err(before) => -(before.duration().as_nanos() as i128),
+        };
+        let mut line = String::new();
+        let failed = match self.io.log_file.borrow_mut().as_mut() {
+            Some(log) => {
+                made.write(ns, false, &mut line);
+                match log.file.write_all(line.as_bytes()) {
+                    Ok(()) => {
+                        self.io.log_failing.set(false);
+                        return Ok(());
+                    }
+                    Err(error) => Some(io_named(io_cause(Some(&error), error.raw_os_error()), std::slice::from_ref(&log.path))),
+                }
+            }
+            None => None,
+        };
+        if let Some(error) = failed {
+            if !self.io.log_failing.replace(true) {
+                let shown = self.show(&error, false, Span::new(0, 0))?;
+                let mut told = String::new();
+                crate::log_line::told(&shown, made.json()).write(ns, false, &mut told);
+                self.log_to_error(&told)?;
+            }
+            return self.log_to_error(&line);
+        }
+        made.write(ns, true, &mut line);
+        self.log_to_error(&line)
+    }
+
+    /// A line of the log to the standard error, after what was printed; a standard error whose
+    /// reader is gone ends the program, as with `printError`.
+    fn log_to_error(&mut self, line: &str) -> Res<()> {
+        if self.in_test {
+            self.io.test_err.borrow_mut().push_str(line);
+            return Ok(());
+        }
         self.flush_out()?;
-        let written = self.io.world.borrow_mut().err.write_all(shown.as_bytes());
+        let written = self.io.world.borrow_mut().err.write_all(line.as_bytes());
         match written {
             Err(error) if cfg!(unix) && error.kind() == std::io::ErrorKind::BrokenPipe => Err(output_failed(error)),
-            _ => Ok(ok(Value::Void)),
+            _ => Ok(()),
         }
     }
 
@@ -11185,10 +11303,11 @@ impl<'a, 'e> Interp<'a, 'e> {
         }
         if call == SystemCall::LogToStandardError {
             *self.io.log_file.borrow_mut() = None;
+            self.io.log_failing.set(false);
             return Ok(Value::Void);
         }
-        if call == SystemCall::LogWrite {
-            return self.log_write(&values);
+        if call.makes_a_line() {
+            return self.log_line(call, &values);
         }
         if let SystemCall::LogCategory | SystemCall::LogLevelOf | SystemCall::LogSetLevelOf = call {
             let int = |at: usize| match values[at] {
@@ -11502,6 +11621,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             // leaves the lines where they went (choice 3009).
             SystemCall::LogToFile => done(crate::sys::open_log(&text(0)).map(|file| {
                 *self.io.log_file.borrow_mut() = Some(LogFile { file, path: Rc::new(text(0)) });
+                self.io.log_failing.set(false);
                 Value::Void
             })),
             SystemCall::List => {
@@ -11613,7 +11733,19 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::ColourTerminal
             | SystemCall::VariableNames
             | SystemCall::LogToStandardError
-            | SystemCall::LogWrite
+            | SystemCall::LogBegin
+            | SystemCall::LogPiece
+            | SystemCall::LogSigned
+            | SystemCall::LogUnsigned
+            | SystemCall::LogFraction
+            | SystemCall::LogTruth
+            | SystemCall::LogText
+            | SystemCall::LogShown
+            | SystemCall::LogFieldText
+            | SystemCall::LogFieldWhole
+            | SystemCall::LogFieldFraction
+            | SystemCall::LogFieldTruth
+            | SystemCall::LogEnd
             | SystemCall::LogCategory
             | SystemCall::LogLevelOf
             | SystemCall::LogSetLevelOf

@@ -238,7 +238,7 @@ const C_LIBRARY: &[&str] = &[
 const RUNTIME_PARTS: &[&str] = &[
     FREESTANDING_PRELUDE, FREESTANDING_RUNTIME, FREESTANDING_DIVISION, RUNTIME, RAW_RUNTIME, CLOCK_RUNTIME, FFI_RUNTIME, TABLE,
     STATIC_RUNTIME, TEST_SUPPORT, SHARED_RUNTIME, TASK_RUNTIME, WHEN_TOLD_RUNTIME, CHAN_RUNTIME, SELECT_RUNTIME, NET_RUNTIME, UDP_RUNTIME, SIGNALS_RUNTIME,
-    UDP_ASYNC_RUNTIME, SOCKET_WAIT_RUNTIME, NET_ASYNC_RUNTIME, PROCESS_PIPES_RUNTIME, PROCESS_ASYNC_RUNTIME, PROCESS_RUNTIME, FILES_RUNTIME, ROOT_RUNTIME, IO_RUNTIME,
+    UDP_ASYNC_RUNTIME, SOCKET_WAIT_RUNTIME, NET_ASYNC_RUNTIME, PROCESS_PIPES_RUNTIME, PROCESS_ASYNC_RUNTIME, PROCESS_RUNTIME, FILES_RUNTIME, ROOT_RUNTIME, IO_RUNTIME, LOG_RUNTIME,
     ASYNC_IO_RUNTIME, TRUST_RUNTIME, TEST_RUNNER, LEAKS,
 ];
 
@@ -616,6 +616,29 @@ const ROOT_RUNTIME: &str = concat!("\n", include_str!("runtime/root.c"));
 /// system (`open`, `read`, `write`) and the input in blocks of its own. Added only to such a
 /// program.
 const IO_RUNTIME: &str = concat!("\n", include_str!("runtime/io.c"));
+
+/// `Log` (choices 3009, 3010, 3976, 3978, 3979, 3981, 3986): where its lines go, its categories
+/// and their levels, and the rings its lines go through. A thread that logs makes each line in a
+/// block of its own and copies it into a ring of its own; a thread of the runtime puts the lines
+/// of all rings in the order of their stamps, formats each batch and writes it with one `write`.
+/// What a program writes to its output or its standard error has the lines made before it
+/// written out first, and its end, a panic, a fault and a signal that ends it have them written
+/// before they speak. Added only to a program that logs, after `IO_RUNTIME`; the interpreter
+/// makes the same lines in `log_line.rs`.
+const LOG_RUNTIME: &str = concat!("\n", include_str!("runtime/log.c"));
+
+/// `sg_log_cause`: the sentence an `IoError` is written with, for a code of the system, from the
+/// table `print` writes one by (`check::IO_ERROR_TEXTS`), for a file of the log that does not take
+/// its lines (choice 3010).
+fn log_cause() -> String {
+    let mut body = String::from("static void sg_log_cause(sg_string* out, int code) { switch (sg_io_kind(code)) {");
+    for (index, text) in crate::check::IO_ERROR_TEXTS.iter().enumerate() {
+        let number = if index == 5 { " sg_put_int(out, (long long)code);" } else { "" };
+        let _ = write!(body, " case {index}: sg_put(out, {}, {});{number} break;", c_string(text), text.len());
+    }
+    body.push_str(" default: break; } }\n");
+    body
+}
 
 /// What a program with async input and output needs besides `IO_RUNTIME`: the threads that do
 /// work which may block for an async task. The task puts the work, its arguments and the room for
@@ -1135,7 +1158,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         // language uses knows, Clang on Windows too. A DLL holds itself loaded until the
         // process ends (`GET_MODULE_HANDLE_EX_FLAG_PIN`): the threads of its tasks would run on
         // in code that is gone; in a program the call does nothing.
-        None if prog.library => "#if defined(SG_LEAKS) || SG_COUNT\nstatic void sg_library_end(void) {\n#ifdef SG_STATICS\n    sg_statics_end();\n#endif\n#ifdef SG_LEAKS\n    if (sg_leaks(\"the library\")) return;\n#endif\n#if SG_COUNT\n    (void)sg_blocks_left(\"the library\", 0);\n#endif\n}\n#endif\n\
+        None if prog.library => "#if defined(SG_LEAKS) || SG_COUNT\nstatic void sg_library_end(void) {\n#ifdef SG_STATICS\n    sg_statics_end();\n#endif\n#ifdef SG_LEAKS\n    if (sg_leaks(\"the library\")) return;\n#endif\n#if SG_COUNT\n    (void)SG_BLOCKS_LEFT(\"the library\", 0);\n#endif\n}\n#endif\n\
              __attribute__((constructor)) static void sg_library_start(void) {\n#if defined(_WIN32)\n    HMODULE self;\n    (void)GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN, (LPCWSTR)(void*)&sg_library_start, &self);\n#endif\n#if defined(SG_LEAKS) || SG_COUNT\n    atexit(sg_library_end);\n#endif\n}\n"
             .to_string(),
         // Without an operating system, the code that starts the machine calls the `export`
@@ -1161,6 +1184,11 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         let _ = writeln!(emitter.glue_protos, "static const char* sg_func_name(void (*f)(void));");
         let _ = writeln!(emitter.glue, "static const char* sg_func_name(void (*f)(void)) {{ (void)f;{tests} return \"?\"; }}");
     }
+    // A program that logs has a thread of the runtime write its lines (`LOG_RUNTIME`): it runs
+    // on several threads, writes to a file or the standard error, and times its lines.
+    if emitter.made.contains("log") {
+        emitter.made.extend(["io".to_string(), "threads".to_string(), "clock".to_string()]);
+    }
     // A program with tasks or `locked` values runs on several threads. The clock of delays
     // reads the monotonic clock (`sg_clock`).
     let threads = emitter.made.contains("tasks") || emitter.made.contains("threads");
@@ -1182,6 +1210,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         out.push_str("#define SG_UNWIND 1\n");
     }
     let _ = writeln!(out, "#define SG_SYNC {}", u8::from(sync));
+    let _ = writeln!(out, "#define SG_LOG {}", u8::from(emitter.made.contains("log")));
     // A debug build counts the blocks of its values; without an operating system nothing ends
     // to report them.
     let _ = writeln!(out, "#define SG_COUNT {}", u8::from(checked && !prog.freestanding));
@@ -1207,9 +1236,9 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     let _ = writeln!(out, "#define SG_NET {}", u8::from(emitter.made.contains("net")));
     // The tables of powers of ten are only in a program that writes a fractional number: one
     // whose code calls a helper that does.
-    let floats = [&emitter.types, &emitter.late_types, &emitter.glue, &bodies, &start]
-        .iter()
-        .any(|text| FLOAT_WRITERS.iter().any(|name| text.contains(name)));
+    // The writer of the log writes fractions too (`LOG_RUNTIME`).
+    let floats = emitter.made.contains("log")
+        || [&emitter.types, &emitter.late_types, &emitter.glue, &bodies, &start].iter().any(|text| FLOAT_WRITERS.iter().any(|name| text.contains(name)));
     let _ = writeln!(out, "#define SG_FLOATS {}", u8::from(floats));
     // The table of powers of five is only in a program that reads a `double`.
     let fractions = emitter.made.contains("fractions") && !prog.freestanding;
@@ -1271,6 +1300,9 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     }
     if emitter.made.contains("io") {
         out.push_str(IO_RUNTIME);
+    }
+    if emitter.made.contains("log") {
+        out.push_str(LOG_RUNTIME);
     }
     if emitter.made.contains("files") {
         out.push_str(FILES_RUNTIME);
@@ -1353,6 +1385,9 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     out.push('\n');
     out.push_str(&static_defs);
     out.push_str(&emitter.glue);
+    if emitter.made.contains("log") {
+        out.push_str(&log_cause());
+    }
     // The byte after the terminating zero says whether the place is a call of the module (see `sg_called`).
     let loc_hints = emitter.loc_hints.borrow();
     for (number, (text, called)) in emitter.locs.borrow().iter().enumerate() {
@@ -3026,7 +3061,7 @@ const MOVED_TAG: usize = 255;
 /// What `main` does after it has returned and its values are gone: a `shared` value still
 /// alive holds itself up, and is reported (only a debug build keeps the list, see `sg_leaks`);
 /// and a program in which a task of a `TaskGroup` panicked ends with 1 (choice 2634).
-const LEAKS: &str = "#if defined(SG_STATICS) && (defined(SG_LEAKS) || SG_COUNT)\n    sg_statics_end();\n#endif\n#ifdef SG_LEAKS\n    if (sg_leaks(\"the program\")) return 1;\n#endif\n#if SG_COUNT\n    if (sg_blocks_left(\"the program\", 0)) return 1;\n#endif\n#if SG_UNWIND\n    if (__atomic_load_n(&sg_some_panicked, __ATOMIC_RELAXED)) return 1;\n#endif\n";
+const LEAKS: &str = "#if defined(SG_STATICS) && (defined(SG_LEAKS) || SG_COUNT)\n    sg_statics_end();\n#endif\n#ifdef SG_LEAKS\n    if (sg_leaks(\"the program\")) return 1;\n#endif\n#if SG_COUNT\n    if (SG_BLOCKS_LEFT(\"the program\", 0)) return 1;\n#endif\n#if SG_UNWIND\n    if (__atomic_load_n(&sg_some_panicked, __ATOMIC_RELAXED)) return 1;\n#endif\n";
 
 /// What computing an expression can do besides giving its value. It decides whether the
 /// order in which two expressions are computed can be seen.
@@ -13763,36 +13798,57 @@ impl<'a> Emitter<'a> {
             }
             // Where the lines of `Log` go (choices 3009 and 3010).
             SystemCall::LogToFile => {
-                self.made.insert("io".to_string());
+                self.made.insert("log".to_string());
                 ("sg_system_log_to_file", vec![text()], plain("sg_log_open(a0)"))
             }
             SystemCall::LogToStandardError => {
-                self.made.insert("io".to_string());
+                self.made.insert("log".to_string());
                 ("sg_system_log_to_standard_error", Vec::new(), "sg_log_to(-1, NULL, 0);".to_string())
             }
             SystemCall::LogCategory => {
-                self.made.insert("io".to_string());
+                self.made.insert("log".to_string());
                 ("sg_system_log_category", vec![text()], "return sg_log_category(a0);".to_string())
             }
             SystemCall::LogLevelOf => {
-                self.made.insert("io".to_string());
+                self.made.insert("log".to_string());
                 ("sg_system_log_level_of", vec![Ty::Int(IntTy::Int)], "return sg_log_level_of(a0);".to_string())
             }
             SystemCall::LogSetLevelOf => {
-                self.made.insert("io".to_string());
+                self.made.insert("log".to_string());
                 ("sg_system_log_set_level_of", vec![text(), Ty::Int(IntTy::Int)], "sg_log_set_level_of(a0, a1);".to_string())
             }
-            SystemCall::LogWrite => {
-                self.made.insert("io".to_string());
-                (
-                    "sg_system_log_write",
-                    vec![text(), Ty::Int(IntTy::Nint), Ty::Int(IntTy::Nint), text(), Ty::Bool],
-                    format!(
-                        "uint8_t* path = NULL; int64_t n = 0; int code = sg_log_write(a0, a1, a2, a3, a4, &path, &n); \
-                         if (code) {{ {gives} failed = ({gives}){{ .tag = 1, .u.v1 = {{ sg_io_at(sg_io_error(code), (sg_str){{ path, n }}) }} }}; \
-                         free(path); return failed; }} return ({gives}){{ .tag = 0 }};"
-                    ),
-                )
+            // A line of `Log`, made on its thread and put into its ring (choice 3978, `log.c`).
+            SystemCall::LogBegin
+            | SystemCall::LogPiece
+            | SystemCall::LogSigned
+            | SystemCall::LogUnsigned
+            | SystemCall::LogFraction
+            | SystemCall::LogTruth
+            | SystemCall::LogText
+            | SystemCall::LogShown
+            | SystemCall::LogFieldText
+            | SystemCall::LogFieldWhole
+            | SystemCall::LogFieldFraction
+            | SystemCall::LogFieldTruth
+            | SystemCall::LogEnd => {
+                self.made.insert("log".to_string());
+                let int = || Ty::Int(IntTy::Int);
+                let double = || Ty::Float(FloatTy::Double);
+                match call {
+                    SystemCall::LogBegin => ("sg_system_log_begin", vec![int(), int(), Ty::Bool, Ty::Bool, Ty::TemplateText], "sg_log_begin(a0, a1, a2, a3, a4);".to_string()),
+                    SystemCall::LogPiece => ("sg_system_log_piece", vec![text()], "sg_log_piece(a0);".to_string()),
+                    SystemCall::LogSigned => ("sg_system_log_signed", vec![Ty::Int(IntTy::Long), Ty::Place, int()], "sg_log_signed(a0, a1, a2);".to_string()),
+                    SystemCall::LogUnsigned => ("sg_system_log_unsigned", vec![Ty::Int(IntTy::Ulong), Ty::Place, int()], "sg_log_unsigned(a0, a1, a2);".to_string()),
+                    SystemCall::LogFraction => ("sg_system_log_fraction", vec![double(), Ty::Place, Ty::Bool], "sg_log_fraction(a0, a1, a2);".to_string()),
+                    SystemCall::LogTruth => ("sg_system_log_truth", vec![Ty::Bool, Ty::Place], "sg_log_truth(a0, a1);".to_string()),
+                    SystemCall::LogText => ("sg_system_log_text", vec![text(), Ty::Place], "sg_log_text(a0, a1);".to_string()),
+                    SystemCall::LogShown => ("sg_system_log_shown", vec![text(), text(), Ty::Place], "sg_log_shown(a0, a1, a2);".to_string()),
+                    SystemCall::LogFieldText => ("sg_system_log_field_text", vec![text(), text()], "sg_log_field_text(a0, a1);".to_string()),
+                    SystemCall::LogFieldWhole => ("sg_system_log_field_whole", vec![text(), Ty::Int(IntTy::Long)], "sg_log_field_whole(a0, a1);".to_string()),
+                    SystemCall::LogFieldFraction => ("sg_system_log_field_fraction", vec![text(), double()], "sg_log_field_fraction(a0, a1);".to_string()),
+                    SystemCall::LogFieldTruth => ("sg_system_log_field_truth", vec![text(), Ty::Bool], "sg_log_field_truth(a0, a1);".to_string()),
+                    _ => ("sg_system_log_end", Vec::new(), "sg_log_end();".to_string()),
+                }
             }
             SystemCall::CharCategory => {
                 self.made.insert("unicode".to_string());

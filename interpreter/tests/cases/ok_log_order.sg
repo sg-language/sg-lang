@@ -1,0 +1,19 @@
+// The lines of `Log` and what the program writes to the standard error itself come in the order
+// they were made (choice 3986): a thread of the runtime writes the lines (3978), and what is
+// written has the lines made before it written out first, those of every thread, and `exit` too.
+int work(int task) {
+    Log.info($"task {task} logs")
+    return task
+}
+
+void main() {
+    Log.info($"one")
+    printError("two")
+    Log.warn($"three")
+    printError("four")
+    print(Task.run(work, 1).wait())
+    print(Task.run(work, 2).wait())
+    printError("after the tasks")
+    Log.info($"last, written as the program ends")
+    exit(3)
+}

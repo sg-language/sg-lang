@@ -1,6 +1,7 @@
 // `Log.toFileAsync(path)` (choice 3012): the file of the log opened from an async function, as a
 // server that listens for its signal opens it again after the log was moved away. A token cancelled
-// first ends it with `Cancelled`, and the lines go where they went.
+// first ends it with `Cancelled`, and the lines go where they went. It writes the lines made before
+// it where they went first (choice 4009), so opened again, the file holds them when it is read.
 void said(Result<void, IoError> result) {
     match result {
         Ok => print("ok")
@@ -26,6 +27,7 @@ async Result<void, IoError> main(List<string> args) {
     said(await Log.toFileAsync(Path.join(dir, "missing/server.log")))
     Log.info($"still into the new file")
     print(await File.existsAsync(Path.join(dir, "other.log")))
+    said(await Log.toFileAsync(path))
 
     print(try await File.readTextAsync(moved))
     print(try await File.readTextAsync(path))
