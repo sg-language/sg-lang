@@ -26,6 +26,28 @@ Result<bool, ProcessError> gone(int id) {
     return Ok(false)
 }
 
+// How many of the programs of those numbers have not been taken away, looked at for up to ten
+// seconds. All are asked in each round, and the wait between two rounds starts no program: Windows
+// gives the number of a program that has ended to the next one started, so a number asked late
+// could be another program's.
+async int remaining(List<int> given) {
+    var ids = given
+    for _ in 0..500 {
+        var still = List<int>()
+        for id in read ids {
+            if Process.signalId(id, Signal.WindowChange) is not Error(NotFound) {
+                still.add(id)
+            }
+        }
+        if still.length() == 0 {
+            return 0
+        }
+        ids = still
+        await Task.delay(20)
+    }
+    return (int)ids.length()
+}
+
 Result<void, ProcessError> main(List<string> args) {
     var dir = args[0].clone()
     var late = Path.join(dir, "late.txt")
@@ -60,14 +82,7 @@ Result<void, ProcessError> main(List<string> args) {
         ids.add(quick.id())
         quick.detach()
     }
-    var left = 0
-    for each in read ids {
-        var taken = try gone(each)
-        if !taken {
-            left += 1
-        }
-    }
-    print($"of 100, left behind: {left}")
+    print($"of 100, left behind: {remaining(ids).wait()}")
 
     // One whose pipes were asked for: those not taken are closed, a reader taken stays open.
     var talker = tool(List<string> { "out=still here" })
