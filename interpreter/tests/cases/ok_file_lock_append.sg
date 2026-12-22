@@ -1,0 +1,46 @@
+// The lock of a writer that appends (choice 4050), as `File.openAppend` and `openAppend` of a
+// `DirectoryRoot` give one: on Windows a lock asks for the right to read the file or to write it, and
+// such a writer has the first. What it writes still goes after the end, wherever that is by then.
+Result<void, IoError> main(List<string> args) {
+    var path = Path.join(args[0], "log.txt")
+    var first = try File.openAppend(path)
+    var second = try File.openAppend(path)
+    try first.lock()
+    print($"while the first has it: {try second.tryLock()}, {try second.tryLockShared()}")
+    try first.write("one ")
+    try first.unlock()
+    print($"once it let go: {try second.tryLock()}")
+    try second.write("two ")
+    try second.unlock()
+    try first.lock()
+    try first.write("three ")
+    try first.unlock()
+    print($"shared: {try first.tryLockShared()}, {try second.tryLockShared()}")
+    try first.unlock()
+    try second.unlock()
+
+    var root = try Directory.openRoot(args[0])
+    var third = try root.openAppend("log.txt")
+    try third.lock()
+    print($"while the one of the root has it: {try first.tryLock()}")
+    try third.write("four ")
+    try third.unlock()
+    try first.lockShared()
+    try first.unlock()
+    try first.write("five")
+    try first.close()
+    try second.close()
+    try third.close()
+    print(try File.readText(path))
+
+    // A file made by the opening, and one cut to nothing by a writer that appends.
+    var made = try root.openAppend("made.txt")
+    print(try made.tryLock())
+    try made.write("gone")
+    try made.unlock()
+    try made.setLength(0)
+    try made.write("kept")
+    try made.close()
+    print(try File.readText(Path.join(args[0], "made.txt")))
+    return Ok()
+}

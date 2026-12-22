@@ -47,6 +47,7 @@ const READ_ATTRIBUTES: u32 = 0x80;
 const SYNCHRONIZE: u32 = 0x0010_0000;
 const DELETE: u32 = 0x0001_0000;
 const LIST_DIRECTORY: u32 = 0x1;
+const READ_DATA: u32 = 0x1;
 const APPEND_DATA: u32 = 0x4;
 /// `FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | SYNCHRONIZE`.
 const FOLDER: u32 = LIST_DIRECTORY | 0x20 | READ_ATTRIBUTES | SYNCHRONIZE;
@@ -313,11 +314,15 @@ pub(crate) fn reader(root: i64, path: &str, regular: bool) -> io::Result<std::fs
 }
 
 /// `System.rootWriter`: `how` 1 makes or empties the file, 2 writes after what it holds, 3 from
-/// its start over what it holds; a missing file is made.
+/// its start over what it holds; a missing file is made. One to append is opened as
+/// `File.openAppend` opens it, with the right to read too where it may have it (choice 4050).
 pub(crate) fn writer(root: i64, path: &str, how: i64) -> io::Result<std::fs::File> {
-    let access = if how == 2 { APPEND_DATA | SYNCHRONIZE } else { GENERIC_WRITE };
     let disposition = if how == 1 { OVERWRITE_IF } else { OPEN_IF };
-    let handle = open_final(root, path, true, access, disposition, NON_DIRECTORY_FILE | 0x20, false)?;
+    let open = |access| open_final(root, path, true, access, disposition, NON_DIRECTORY_FILE | 0x20, false);
+    let handle = match how {
+        2 => open(APPEND_DATA | READ_DATA | SYNCHRONIZE).or_else(|error| if super::append_again(&error) { open(APPEND_DATA | SYNCHRONIZE) } else { Err(error) })?,
+        _ => open(GENERIC_WRITE)?,
+    };
     // SAFETY: the handle was just opened and is nobody else's.
     Ok(unsafe { std::fs::File::from_raw_handle(handle) })
 }

@@ -11135,7 +11135,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                     // The file must be there, and is read as well as written (2073).
                     IoCall::OpenUpdate => std::fs::OpenOptions::new().read(true).write(true).open(&name),
                     IoCall::OpenWrite => std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(&name),
-                    _ => std::fs::OpenOptions::new().append(true).create(true).open(&name),
+                    _ => crate::sys::open_append(&name),
                 };
                 let seekable = call != IoCall::OpenAppend;
                 done(opened.map(|file| Value::Writer(Rc::new(RefCell::new(Writer { sink: Sink::File(Some(file)), buffer: Vec::new(), failed: None, seekable, pipe: false, both: call == IoCall::OpenUpdate })))))
