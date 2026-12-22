@@ -11,6 +11,7 @@ wins ([the rules](method.md#fairness)).
 
 | Page | What it holds |
 |---|---|
+| [The core against Go and Rust](core.md) | Lists, maps, sets, texts, sorting and `shared` values, two programs that use them together, and nine programs of a public benchmark: time, time of the processor and memory, with two inputs each |
 | [SG against C](against-c.md) | 61 small programs, each written in SG and in C by hand, on macOS |
 | [SG against C on Windows](against-c-windows.md) | The same programs on Windows 11 on Arm |
 | [Programs against Rust and Zig](programs.md) | `wc`, `grep`, `jq`, `kv`, `hashsum` and `giftool`, written in SG, Rust and Zig; `lox` against clox; gifsicle in SG against gifsicle |
@@ -20,6 +21,24 @@ wins ([the rules](method.md#fairness)).
 | [What the servers stand](robustness.md) | The same servers against clients that reset, close half, send a byte at a time, do not read, send what is not the protocol, outnumber the descriptors, and SIGTERM |
 | [Slower than C, and could be better](slower-than-c.md) | Every place where SG was found slower, and what would fix it |
 | [How it is measured](method.md) | The rules of fairness, the machines, the compilers, how to find the bounds checks left, and how to run it all again |
+
+## At a glance: the core against Go and Rust
+
+SG's time divided by that of the best build of Go or Rust, on macOS with a million items; below 1 SG is faster. Of 47
+cases SG is within 5% or faster in 34, and in 37 in time of the processor and 24 in memory
+([all of them, and why the others are not](core.md)).
+
+| Operation | Time | Processor | Memory |
+|---|---:|---:|---:|
+| A number added to a list | 0.41 | 0.41 | 0.94 |
+| Numbers sorted | 0.75 | 0.75 | 1.01 |
+| A key added to a map | 0.54 | 0.54 | 0.75 |
+| A map gone over | 0.08 | 0.08 | 0.89 |
+| How often each key is met, counted in a map | 1.46 | 1.46 | 0.89 |
+| A word searched for in a text | 0.21 | 0.21 | 1.69 |
+| A list of texts copied (Go shares the texts) | 3.17 | 1.67 | 1.10 |
+| A log of 1 GB summed up | 1.18 | 1.18 | 1.03 |
+| 6,000,000 rows of CSV written as HTML | 0.86 | 0.86 | 0.99 |
 
 ## At a glance: against C
 

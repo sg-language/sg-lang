@@ -1,37 +1,49 @@
 // CSV written as a table of HTML: `id,name,city,cents,note`, a field in quotes when it holds a comma, a
 // quote (written twice) or a line's end, the text escaped as HTML asks and the cents as an amount.
 
-// Takes `record` apart into `fields`, whose texts keep their memory from one record to the next; whether
-// the record ends in the middle of quotes, so that the next line belongs to it.
-bool cut(read string record, ref List<string> fields, ref nint count) {
-    count = 0
+// Takes `line` apart into `fields`, whose texts keep their memory from one record to the next. `open` says that
+// the line goes on with the last field, whose quotes the line before it left open; the answer, whether this one
+// leaves them open too.
+bool cut(read string line, bool open, ref List<string> fields, ref nint count) {
     nint at = 0
-    nint length = record.length()
+    nint length = line.length()
+    bool quoted = open
+    if open {
+        fields[count - 1].write('\n')
+    } else {
+        count = 0
+    }
     while true {
-        if count == fields.length() {
-            fields.add("")
-        }
-        var field = ref fields[count]
-        field.clear()
-        count += 1
-        if at < length && record[at] == '"' {
-            at += 1
-            while true {
-                nint quote = record[at..].indexOf('"') ?? return true
-                field.write(record[at..at + quote])
-                at += quote + 1
-                if at < length && record[at] == '"' {
-                    field.write('"')
-                    at += 1
-                } else {
-                    break
-                }
+        if !quoted {
+            if count == fields.length() {
+                fields.add("")
             }
-        } else {
-            nint comma = record[at..].indexOf(',') ?? length - at
-            field.write(record[at..at + comma])
-            at += comma
+            fields[count].clear()
+            count += 1
+            if at < length && line[at] == '"' {
+                at += 1
+                quoted = true
+            }
         }
+        var field = ref fields[count - 1]
+        while quoted {
+            nint? quote = line[at..].indexOf('"')
+            if quote is null {
+                field.write(line[at..])
+                return true
+            }
+            field.write(line[at..at + quote])
+            at += quote + 1
+            if at < length && line[at] == '"' {
+                field.write('"')
+                at += 1
+            } else {
+                quoted = false
+            }
+        }
+        nint comma = line[at..].indexOf(',') ?? length - at
+        field.write(line[at..at + comma])
+        at += comma
         if at >= length {
             return false
         }
@@ -71,7 +83,6 @@ long? parseCents(read string text) {
 Result<void, IoError> page(read string file) {
     var reader = try File.open(file)
     string line = ""
-    string record = ""
     var fields = List<string>()
     nint count = 0
     long rows = 0
@@ -83,13 +94,9 @@ Result<void, IoError> page(read string file) {
         if line.isEmpty() {
             continue
         }
-        record.clear()
-        record.write(line)
-        while cut(record, ref fields, ref count) {
-            if !(try reader.readLine(ref line)) {
-                break
-            }
-            record.write($"\n{line}")
+        bool open = cut(line, false, ref fields, ref count)
+        while open && try reader.readLine(ref line) {
+            open = cut(line, true, ref fields, ref count)
         }
         long? cents = count == 5 ? parseCents(fields[3]) : null
         if cents is not null {

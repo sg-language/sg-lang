@@ -63,7 +63,7 @@ taking the work away.
 | Program | What it does | Why |
 |---|---|---|
 | `summary` | A log of 1 GB: how often each path was asked for, its time in all and its 50th and 99th percentile, and the lines of each user | Reading lines, cutting them, maps with texts as keys, lists in a map, sorting: everything above in its true proportion. The second input has two million long paths in place of a few thousand short ones |
-| `page` | 6,000,000 rows of CSV written as a table of HTML, 1 GB | Small pieces of text, looked at and written, as every server does. Go has CSV in its library and Rust takes the crate `csv`; SG has none, so its program cuts the fields itself, in 40 lines. The second input has long notes, nearly all in quotes |
+| `page` | 6,000,000 rows of CSV written as a table of HTML, 1 GB | Small pieces of text, looked at and written, as every server does. Go has CSV in its library and Rust takes the crate `csv`; SG has none, so its program cuts the fields itself, in 50 lines. The second input has long notes, nearly all in quotes |
 
 `summary` reads a line in SG and Rust as text, checked to be UTF-8, and in Go as bytes, which **favours Go** a little.
 
@@ -90,7 +90,8 @@ python3 trials/measure.py core --check    # only that every build prints the sam
 
 ## Changed since
 
-All on 22 December 2026, after the first numbers had been seen and SG had been mended (choice 4069):
+All on 22 December 2026, the first three after the first numbers had been seen and SG had been mended (choice 4069), the
+last after the second inputs had been run (choice 4075):
 
 - **`text-find`** searched for one word in every round. At `-O3` the C compiler saw that the answer is the same each time
   and searched once, so SG took 0.012 s for no work. It now searches for eight words in turn, in all three languages, a
@@ -101,3 +102,5 @@ All on 22 December 2026, after the first numbers had been seen and SG had been m
   list is so quick in Go, which shares the texts, that half of its time still goes into making them.
 - Each of the others was run at three numbers of rounds in SG, Go and Rust: the time grows with the rounds in all of them, so
   no compiler took the work of a round away.
+- **`page` in SG** took a record apart from its beginning again at every line its quotes held, nine for each record of the
+  second input. It now goes on where the line before ended. The [numbers](../../benchmarks/core.md) show both.
