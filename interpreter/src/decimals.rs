@@ -271,6 +271,7 @@ impl Checker<'_> {
             "MinValue" => true,
             _ => return Err(Diag::error(*name_span, format!("`decimal` has no constant `{name}`")).note("its constants are `MaxValue` and `MinValue`")),
         };
+        self.names.note(*name_span, || Meant::Member { owner: "decimal".to_string(), name: name.clone() });
         *expr = made_of((1 << 96) - 1, 0, negative, expr.span);
         Ok(Some(decimal_type()))
     }

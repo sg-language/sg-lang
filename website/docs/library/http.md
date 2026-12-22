@@ -2119,6 +2119,7 @@ an address has no user's part
 |---|---|
 | `Url url = $"..."` | Each value encoded as `Percent.encode` does, in the path, a name or a value of the query, and the fragment; a letter is taken (`{price:F2}`). A `Url` at the start gives its origin and path (`$"{api}orders/{id}"`), one elsewhere is a value (`?next={url}`). A panic, at the template: a value in the scheme, the host or the port; a width; a template whose own text is not an address; a value that is a whole segment of the path and is `""`, `.` or `..` |
 | `Result<Url, UrlError> Url.parse(read string text)` | The address a text writes, checked and never encoded: see below |
+| `read string asString(read this)` | The whole address as it is sent, what `print` writes, lent and not copied |
 | `bool isAbsolute(read this)` | Whether it has a scheme and a host |
 | `read string scheme(read this)`, `read string host(read this)` | `https`, `shop.example.com`, in lower case; a v6 host without its brackets; empty for a relative address |
 | `int port(read this)` | The port written, or the scheme's own, 443 or 80; 0 for a relative address |

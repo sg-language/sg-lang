@@ -111,6 +111,7 @@ fn language(full: &str) -> Option<(Kind, u32)> {
         match owner {
             "" => (Kind::Function, 0),
             _ if rows.iter().any(|row| row.is_variant) => (Kind::EnumMember, 0),
+            _ if rows.iter().all(|row| row.is_constant) => (Kind::Variable, READONLY),
             _ if rows.iter().all(|row| row.is_static) => (Kind::Method, STATIC),
             _ => (Kind::Method, 0),
         }

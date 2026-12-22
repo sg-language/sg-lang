@@ -46,13 +46,9 @@ struct Made {
     long count
     long bytes
     long sum
-    // The text of the last one, kept for the next.
-    string text
 
     void add(ref this, read Url url) {
-        this.text.clear()
-        this.text.write($"{url}")
-        var text = read this.text
+        var text = url.asString()
         this.sum += text.asBytes()[(nint)(this.count % text.length())]
         this.bytes += text.length()
         this.count += 1
@@ -62,7 +58,7 @@ struct Made {
 void resolve(long count) {
     var links = List<string> { "install.html", "../api/list.html#items", "/search?q=x", "?lang=tr", "#top", "./../../a/b/../c", "images/logo.png", "https://cdn.example.com/x.js" }
     var page = Url.parse(Page) ?? panic("the page has an address")
-    var made = Made { count = 0, bytes = 0, sum = 0, text = "" }
+    var made = Made { count = 0, bytes = 0, sum = 0 }
     for i in 0..count {
         match Url.parse(links[(nint)(i % 8)]) {
             Ok(link) => made.add(page.resolve(link))
@@ -78,7 +74,7 @@ void resolve(long count) {
 void build(long count) {
     var people = List<string> { "ada", "grace hopper", "a/b", "ayşe", "50%", "linus", "日本", "x?y#z" }
     var states = List<string> { "open", "open&paid", "a=b", "café", "x+y", "sent", "100%", "a/b" }
-    var made = Made { count = 0, bytes = 0, sum = 0, text = "" }
+    var made = Made { count = 0, bytes = 0, sum = 0 }
     for i in 0..count {
         var person = people[(nint)(i % 8)]
         var state = states[(nint)(i / 8 % 8)]

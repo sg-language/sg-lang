@@ -42,6 +42,9 @@ pub struct Member {
     pub is_static: bool,
     /// A variant of an enum of the language's own: `Ok`, `IoError.NotFound`.
     pub is_variant: bool,
+    /// A constant of a type, read from it by its name alone: `int.MaxValue`,
+    /// `CancellationToken.None` (choice 4051).
+    pub is_constant: bool,
     /// As the row writes it: `void push(ref this, T item)`; a row of several names lists them.
     pub signature: &'static str,
     /// What it does, in a line.
@@ -56,7 +59,7 @@ pub fn members() -> impl Iterator<Item = Member> {
         let mut fields = line.split('\t');
         let mut next = || fields.next().unwrap_or("");
         let (owner, name, kind) = (next(), next(), next());
-        Member { owner, name, is_static: kind == "static" || kind == "variant", is_variant: kind == "variant", signature: next(), summary: next(), address: next() }
+        Member { owner, name, is_static: kind != "method", is_variant: kind == "variant", is_constant: kind == "constant", signature: next(), summary: next(), address: next() }
     })
 }
 

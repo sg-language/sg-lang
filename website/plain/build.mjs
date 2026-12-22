@@ -1091,8 +1091,8 @@ nothing installs the manual pages. What it prints for <code>read</code>: <a href
         inTable = false;
         continue;
       }
-      // A table of signatures, or of the variants of an enum (`Ok(T value)`, `NotFound`).
-      if (/^\| (Signature|Variant) \|/.test(line)) {
+      // A table of signatures, of constants, or of the variants of an enum (`Ok(T value)`, `NotFound`).
+      if (/^\| (Signature|Constant|Variant) \|/.test(line)) {
         inTable = line.startsWith('| Variant') ? 'variant' : 'member';
         continue;
       }
@@ -1123,6 +1123,14 @@ nothing installs the manual pages. What it prints for <code>read</code>: <a href
         continue;
       }
       for (const [, code] of cells[0].matchAll(/`([^`]+)`/g)) {
+        // `T.MaxValue`, `CancellationToken.None`: a constant of a type (choice 4051), which no source declares.
+        const constant = code.match(/^([A-Z][A-Za-z0-9]*|decimal)\.([A-Z][A-Za-z0-9]*)$/);
+        if (constant) {
+          const fields = [owner(constant[1]), constant[2], 'constant', signature, summary, address(page.url) + (id ? `#${id}` : '')];
+          if (fields.some((f) => /[\t\n]/.test(f))) problems.push(`${pageName}: a tab or a line break in the row of \`${constant[2]}\` for the language server`);
+          rows.push(fields.join('\t'));
+          continue;
+        }
         // `Owner.name(`, `Owner.name<T>(`, `name(`, or a name alone after the first (`fetchOr`); a receiver written in small
         // letters (`watcher.next()`) is an example, not a type.
         const call = code.match(/(?:^|[\s>])((?:[A-Z][A-Za-z0-9]*|string|char|T|byte|sbyte|short|ushort|int|uint|long|ulong|nint|nuint|float|double)(?:<[^>]*>)?\.)?([a-z][A-Za-z0-9]*)(?:<[^>]*>)?\(/) ?? code.match(/^()([a-z][A-Za-z0-9]*)$/);
@@ -1150,7 +1158,7 @@ nothing installs the manual pages. What it prints for <code>read</code>: <a href
       }
     }
   }
-  writeFileSync(join(dir, 'members.tsv'), `# Made by website/plain/build.mjs for the language server; change website/docs/library/ and build the site.\n# type, name, method or static, signature, what it does, address\n${rows.join('\n')}\n`);
+  writeFileSync(join(dir, 'members.tsv'), `# Made by website/plain/build.mjs for the language server; change website/docs/library/ and build the site.\n# type, name, method, static, variant or constant, signature, what it does, address\n${rows.join('\n')}\n`);
 }
 
 // The front page.

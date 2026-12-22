@@ -123,6 +123,7 @@ void main() {
     all.add(p)
     _ = File.exists(\"a\")
     print(level is High)
+    print(int.MaxValue)
 }
 ";
 
@@ -173,6 +174,7 @@ fn each_kind_of_name_has_its_colour() {
         ("seen", 1, Kind::Variable, STATIC),
         ("exists", 0, Kind::Method, STATIC | DEFAULT_LIBRARY),
         ("High", 1, Kind::EnumMember, 0),
+        ("MaxValue", 0, Kind::Variable, READONLY | DEFAULT_LIBRARY),
     ] {
         assert_eq!(colour(word, nth), Some((kind, modifiers)), "`{word}` ({nth})");
     }

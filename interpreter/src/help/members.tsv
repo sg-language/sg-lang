@@ -1,5 +1,5 @@
 # Made by website/plain/build.mjs for the language server; change website/docs/library/ and build the site.
-# type, name, method or static, signature, what it does, address
+# type, name, method, static, variant or constant, signature, what it does, address
 string	toString	method	string toString() on $"..." and on a number	The text as a new string	https://sg-lang.org/library/string#making-text
 string	clone	method	string clone(read this)	A copy that owns its bytes	https://sg-lang.org/library/string#making-text
 string	withCapacity	static	string string.withCapacity(nint n)	An empty text with room for n bytes	https://sg-lang.org/library/string#making-text
@@ -62,6 +62,12 @@ char	equals	method	int compare(read this, char other), bool equals(read this, ch
 char	toString	method	string toString(read this)	The character as a new string	https://sg-lang.org/library/string#char
 char	utf8Length	method	nint utf8Length(read this)	How many bytes the character takes in UTF-8	https://sg-lang.org/library/string#char
 char	category	method	UnicodeCategory category(read this)	Its general category in Unicode 17.0: UppercaseLetter, DecimalNumber, CurrencySymbol, ... Unassigned; abbreviation() gives the short name, Lu	https://sg-lang.org/library/string#char
+number	MinValue	constant	T.MinValue, T.MaxValue	the lowest and the highest number of the type, on every number type	https://sg-lang.org/library/numbers#constants
+number	MaxValue	constant	T.MinValue, T.MaxValue	the lowest and the highest number of the type, on every number type	https://sg-lang.org/library/numbers#constants
+number	NaN	constant	T.NaN, T.Infinity	what is no number, and what is past the highest, on float and double	https://sg-lang.org/library/numbers#constants
+number	Infinity	constant	T.NaN, T.Infinity	what is no number, and what is past the highest, on float and double	https://sg-lang.org/library/numbers#constants
+number	Pi	constant	T.Pi, T.E	π, and the base of the natural logarithm, on float and double	https://sg-lang.org/library/numbers#constants
+number	E	constant	T.Pi, T.E	π, and the base of the natural logarithm, on float and double	https://sg-lang.org/library/numbers#constants
 number	tryToByte	method	U? tryToU()	tryToInt(), tryToByte() and the others, tryToCLong() and tryToCULong() too: null where the cast would panic	https://sg-lang.org/library/numbers#conversions
 number	tryToSbyte	method	U? tryToU()	tryToInt(), tryToByte() and the others, tryToCLong() and tryToCULong() too: null where the cast would panic	https://sg-lang.org/library/numbers#conversions
 number	tryToShort	method	U? tryToU()	tryToInt(), tryToByte() and the others, tryToCLong() and tryToCULong() too: null where the cast would panic	https://sg-lang.org/library/numbers#conversions
@@ -210,6 +216,8 @@ number	fromLittleEndian	static	T T.fromLittleEndian(read byte[] bytes)	the numbe
 number	fromBigEndian	static	T T.fromBigEndian(read byte[] bytes)	the same, the highest first	https://sg-lang.org/library/numbers#numbers-as-bytes
 number	toLittleEndian	method	byte[N] toLittleEndian(), byte[N] toBigEndian()	the bytes of the number	https://sg-lang.org/library/numbers#numbers-as-bytes
 number	toBigEndian	method	byte[N] toLittleEndian(), byte[N] toBigEndian()	the bytes of the number	https://sg-lang.org/library/numbers#numbers-as-bytes
+decimal	MinValue	constant	decimal.MinValue, decimal.MaxValue	the lowest and the highest decimal: 79228162514264337593543950335 with its sign	https://sg-lang.org/library/numbers#decimal
+decimal	MaxValue	constant	decimal.MinValue, decimal.MaxValue	the lowest and the highest decimal: 79228162514264337593543950335 with its sign	https://sg-lang.org/library/numbers#decimal
 List	repeat	static	List<T> List<T>.repeat(T item, nint count)	count copies of an ICopyable item, in one block: List<byte>.repeat(0, 65536) is a buffer of a size known when the program runs. Zeros come from fresh zeroed memory, nothing written; fewer than 0 items is a panic	https://sg-lang.org/library/collections#listt
 List	withCapacity	static	List<T> List<T>.withCapacity(nint count)	An empty list with room for count items, taken at once, so that adding that many never moves it; fewer than 0 is a panic	https://sg-lang.org/library/collections#listt
 List	add	method	void add(ref this, T item)	Adds the item at the end	https://sg-lang.org/library/collections#listt
@@ -531,6 +539,7 @@ CancellationSource	check	method	Result<void, Cancelled> check(read this) on a to
 CancellationToken	check	method	Result<void, Cancelled> check(read this) on a token	Error(Cancelled { }) once it is cancelled	https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 CancellationSource	clone	method	CancellationToken clone(read this)	One more token	https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 CancellationToken	clone	method	CancellationToken clone(read this)	One more token	https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
+CancellationToken	None	constant	CancellationToken.None	A token never cancelled	https://sg-lang.org/library/tasks#cancellationsource-and-cancellationtoken
 OperatingSystem	isWindows	static	bool OperatingSystem.isWindows(), bool OperatingSystem.isLinux(), bool OperatingSystem.isMacOS()	Whether the program is built for that system	https://sg-lang.org/library/process#operatingsystem
 OperatingSystem	isLinux	static	bool OperatingSystem.isWindows(), bool OperatingSystem.isLinux(), bool OperatingSystem.isMacOS()	Whether the program is built for that system	https://sg-lang.org/library/process#operatingsystem
 OperatingSystem	isMacOS	static	bool OperatingSystem.isWindows(), bool OperatingSystem.isLinux(), bool OperatingSystem.isMacOS()	Whether the program is built for that system	https://sg-lang.org/library/process#operatingsystem

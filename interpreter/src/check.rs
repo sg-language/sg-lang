@@ -1462,12 +1462,22 @@ pub fn language_type(ty: &Ty) -> Option<String> {
     Some(name.to_string())
 }
 
-/// The constants of a number type: `int.MaxValue`, `double.NaN`.
-fn constant(ty: &Ty, name: &str, span: Span) -> Res<()> {
-    let names: &[&str] = match ty {
+/// The constants a type has, read from it by their names: `int.MaxValue`, `double.NaN`,
+/// `CancellationToken.None`. What the language server offers behind the name of the type too
+/// (choice 4051), each with its row in the pages of the library.
+pub(crate) fn constants(ty: &Ty) -> &'static [&'static str] {
+    match ty {
         Ty::Int(_) => &["MinValue", "MaxValue"],
-        _ => &["MinValue", "MaxValue", "NaN", "Infinity", "Pi", "E"],
-    };
+        Ty::Float(_) => &["MinValue", "MaxValue", "NaN", "Infinity", "Pi", "E"],
+        Ty::Token => &["None"],
+        _ if is_decimal(ty) => &["MinValue", "MaxValue"],
+        _ => &[],
+    }
+}
+
+/// Refuses a name that is no constant of the number type.
+fn constant(ty: &Ty, name: &str, span: Span) -> Res<()> {
+    let names = constants(ty);
     if names.contains(&name) {
         return Ok(());
     }
@@ -19919,12 +19929,14 @@ impl<'a> Checker<'a> {
                         _ => diag.hint("`CancellationSource()` makes a source; `CancellationSource.after(ms)` one that cancels itself"),
                     });
                 }
+                self.names.note(*name_span, || Meant::Member { owner: "CancellationToken".to_string(), name: name.clone() });
                 expr.kind = ExprKind::Constant { ty: ty.clone(), name: std::mem::take(name) };
                 return Ok(ty);
             }
             ExprKind::Field { recv, name, name_span, .. } if self.number_type_named(recv).is_some() => {
                 let ty = self.number_type_named(recv).expect("tested above");
                 constant(&ty, name, *name_span)?;
+                self.names.note(*name_span, || Meant::Member { owner: "number".to_string(), name: name.clone() });
                 expr.kind = ExprKind::Constant { ty: ty.clone(), name: std::mem::take(name) };
                 return Ok(ty);
             }
