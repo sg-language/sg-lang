@@ -6,10 +6,10 @@ Every number in these pages is taken by a script in this repository, so anyone c
 
 No measurement is made, chosen or reported so that it favours SG. In particular:
 
-- **The other languages are written as their own people write them.** Rust and Zig get the idiomatic
-  program and the library people use for the job, in their fastest ordinary build (`--release`,
-  `ReleaseFast`); nothing is slowed down, left unbuffered or written the long way. When a faster ordinary way
-  is shown for Rust or Zig, it is taken and everything is measured again, also when SG loses by it.
+- **The other languages are written as their own people write them.** Go and Rust get the idiomatic
+  program and the library people use for the job, in their fastest ordinary build; nothing is slowed down, left
+  unbuffered or written the long way. When a faster ordinary way is shown for one of them, it is taken and
+  everything is measured again, also when SG loses by it.
 - **Taken from their people where they wrote it** (choice 3634): a rival's program comes from a source its own
   people wrote, so that no result can be put down to a rival written badly. For TechEmpower's cases it is the entry
   of TechEmpower's repository, at a fixed commit and with its licence; for a program of a framework it is built from
@@ -34,23 +34,33 @@ checks; every program measured is shown, also where SG loses; and SG keeps every
 
 ## The rival and the yardstick
 
-What SG is measured against is **Zig doing the same work, built with `-O ReleaseFast`** (choice 2389, 29
-November 2026). Zig is a small language that works as near the machine as C and as SG do, so a program of Zig is
-the nearest thing to what SG's own program could be. Built ReleaseFast, it runs with Zig's checks of safety off:
-it pays for nothing while it runs, as C written by hand does.
+SG is held to **Go and Rust doing the same work** (choice 4056): Go is the language servers are most often written
+in, and Rust the safe language with no collector that is fast. The line, in each case of a module or a program:
 
-So the distance to it shows what SG's safety costs, and where it costs nothing SG is to be as fast. A place where
-SG is slower than Zig, or than C, is one of two things:
+- SG's time, its time of the processor and its memory are each within 5% of the best build of Go or Rust, whichever
+  of them that is, or better (choice 4055). The 5% is what two runs of one program can differ by; it is not a
+  handicap, and the ratio is shown to two places whether the line is held or not.
+- **Every build of theirs counts**, also the one with a feature or a tuning people turn on for speed. SG has one
+  build that counts, the one `sg build --release` gives.
+- A case past the line is in bold in its table, and stands in [Slower than C](slower-than-c.md) with its cause: a
+  check safety needs, which the other program does not run, is the price of the guarantee, named and not turned
+  off; anything else is ours to mend, in the code SG writes or in its library.
 
-- a check safety needs, which the other program does not run (the bounds of a list, the count of a `shared`
-  value): the price of the guarantee, named in the entry and not turned off;
-- anything else: ours to mend, in the code SG writes or in its library.
+SG compiles through C, so C written by hand is the ceiling of what SG can reach. Where the program that exists is C (a
+port of a tool of C, as gifsicle), SG is measured against that, and the cause of a difference is written beside it.
+Tables with Zig in them are of the dates written beside them, and are not run again.
 
-[Slower than C](slower-than-c.md) says of each place which it is<!-- site: leave out -->, as the places are looked at again; nothing was measured again for it<!-- site: end -->.
-Measurements taken from now on put a program of Zig beside SG's; the tables taken before against C or against Rust
-stay as they were<!-- site: leave out --> and are not run again<!-- site: end -->. SG compiles through C, so C written by hand is still the ceiling of
-what SG can reach. Where the program that exists is C (a port of a tool of C, as gifsicle), SG is measured against
-that, and the cause of a difference is written beside it.
+## Before a module is measured, and after
+
+What keeps "mended until it holds the line" from becoming "fitted to the test" (choice 4057):
+
+1. The cases, their inputs and the line are in this repository before the first number of a module is taken. A case
+   added, changed or taken out after that is said beside the table, with why.
+2. A change made to win counts only where it serves every program, never the case alone.
+3. Each case has a second input, of another seed and another shape, that is not run while SG is being mended. The
+   module is closed on both, and both are published.
+4. **A faster program of Go or Rust is welcome.** Whoever knows a faster ordinary way to write or build one of them
+   can open an issue or a pull request: it is taken, and everything is measured again, also when SG loses by it.
 
 ## Against C
 
@@ -63,20 +73,27 @@ The tables were taken on an Apple M3 Max with macOS and Apple clang 21 on arm64,
 Arm in a virtual machine on the same Mac ([SG against C on Windows](against-c-windows.md) says how that one
 was run).
 
-## Against Rust and Zig
+## Against Go and Rust
 
-`trials/measure.py` checks that SG, Rust and Zig give the same output, byte for byte, then measures them.
-The modules of `std` measured from 22 December 2026 on have a version in Go, built with `go build`, in place of the
-one in Zig<!-- site: leave out --> (choice 4042)<!-- site: end -->: Go is the language a program of theirs is most
-often written in.
-The time is the best of five runs after one to warm up, taken in rounds that run every build once, so that
-what else the machine does falls on all of them alike<!-- site: leave out --> (choice 4045; before 22 December 2026 the runs of one build came one after another)<!-- site: end -->, the memory the most the program held (its peak
-resident set), the size that of the program stripped, and the lines those that are neither blank nor only
-a comment. SG is built with `sg build --release` and once more with its arithmetic checked (the C of
-`sg emit-c` at `-O2`); Rust with `cargo build --release`; Zig twice (1542), `ReleaseFast` and
-`ReleaseSafe`, which keeps its checks of bounds and overflow. `std/compression` builds Rust once more with
-`flate2`'s feature `zlib-rs`, which people turn on for speed (1632). No LTO and no profile. The size of Zig's
-`grep` leaves out PCRE2, which it loads as a shared library (about 650 KB).
+`trials/measure.py` checks that every build of a case gives the same output, byte for byte, then measures it.
+
+- **Rounds.** One round to warm up, then ten that count. A round runs every build once, in an order drawn anew for each
+  round from a seed, so that what else the machine does falls on all of them alike and none always runs after the
+  same other one (choices 4045, 4053).
+- **What is taken**, of each run: the time on the clock; the time of the processor, in the program and in the system
+  for it, on every core together, so that a collector or a pool working beside the program is counted; and the most
+  memory it held (its peak resident set). The tables show the median, and the lowest and the highest time.
+- **What is kept.** Every run's numbers, the seed, the machine, the versions of the tools and the command that built
+  each program go into one file, and the tables are made from that file alone: `--tables FILE` makes them again.
+- **How each is built.** SG with `sg build --release`, and once more with its arithmetic checked (the C of `sg emit-c`
+  at `-O2`), which is shown and not held to the line; Go with `go build`; Rust with `cargo build --release`, and once
+  more tuned, with fat LTO and one codegen unit (choice 4054). Where people turn on a feature for speed (`flate2`
+  with `zlib-rs`, `json/v2` in Go), that is a build of its own. No build is made for the one processor it runs on.
+- **The size** is that of the program stripped, and the lines those that are neither blank nor only a comment.
+
+The tables taken before 22 December 2026 show the best of five runs, with no time of the processor and no tuned build;
+those with Zig in them have it built twice, `ReleaseFast` and `ReleaseSafe`, which keeps its checks of bounds and
+overflow (1542). The size of Zig's `grep` leaves out PCRE2, which it loads as a shared library (about 650 KB).
 
 Apple M3 Max, macOS, 20 November 2026; 100 MB of text from `trials/inputs/text.sg` (seed 1). SG is compiled by
 the system's `cc` (Apple clang 21), Rust by its own LLVM (23.1), Zig 0.17.1 (LLVM too) with PCRE2 10.49.
@@ -127,4 +144,5 @@ python3 trials/measure.py               # every trial: checked, then measured
 python3 trials/measure.py grep          # one trial
 python3 trials/measure.py std/json      # one module of std
 python3 trials/measure.py --check       # only that the outputs are the same
+python3 trials/measure.py --tables FILE # the tables again, from the numbers of a run
 ```

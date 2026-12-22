@@ -1,10 +1,10 @@
 # Benchmarks
 
 SG's promise is software that is safe and fast. These pages are where that is measured: the
-numbers, how they were taken, and where SG is still slower. What SG is measured against is Zig doing the same
-work, built ReleaseFast, which runs with no check of safety, as C written by hand does: the distance to it is what
-SG's safety costs, and where safety costs nothing SG is to be as fast
-([the rule](method.md#the-rival-and-the-yardstick)). A case SG loses is shown as plainly as one it
+numbers, how they were taken, and where SG is still slower. SG is held to Go and Rust doing the same work: in time,
+in time of the processor and in memory, within 5% of the better of the two or better than both
+([the line](method.md#the-rival-and-the-yardstick)). The modules are measured again by that line one after another,
+from 22 December 2026 on; a table with Zig in it was taken before. A case SG loses is shown as plainly as one it
 wins ([the rules](method.md#fairness)).
 
 ## The pages

@@ -31,7 +31,8 @@ program in each rival, so that what a user of SG gets is measured, and not a par
   speaks Redis's protocol, an HTTP server and a server of files beside nginx
   ([servers](../../../benchmarks/server.md)), and what they stand of clients that misbehave
   ([robustness](../../../benchmarks/robustness.md)).
-- The yardstick so far has been Zig built `ReleaseFast` (choice 2389). 3067 asks for faster than every rival on its
+- What SG is measured against is the best build of Go or Rust, within 5% in time, processor and memory (choices 4055 and
+  4056); until 22 December 2026 it was Zig built `ReleaseFast` (choice 2389). 3067 asks for faster than every rival on its
   work, and 3071 names them, ASP.NET Core among them, whose behaviour the foundation takes.
 
 ## The rivals

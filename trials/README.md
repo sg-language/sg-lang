@@ -126,11 +126,12 @@ python3 trials/measure.py               # every trial: checked, then measured
 python3 trials/measure.py grep          # one trial
 python3 trials/measure.py std/json      # one module of std
 python3 trials/measure.py --check       # only that the outputs are the same
+python3 trials/measure.py --tables FILE # the tables again, from the numbers a run kept in trials/target/results
 SG_COMPILER=path python3 trials/measure.py --only sg grep   # another build of sg, only the builds of SG
 ```
 
 How the time, the memory, the size and the lines are taken, and how each language is built, is in
-[How it is measured](../benchmarks/method.md#against-rust-and-zig).
+[How it is measured](../benchmarks/method.md#against-go-and-rust).
 
 ## Results
 

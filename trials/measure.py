@@ -17,7 +17,9 @@ output, and measures them (choices 1418, 1525-1532, 1540-1542, 4042). The module
     python3 trials/measure.py std/crypto std/tls
     python3 trials/measure.py std/json_typed std/date std/process
     python3 trials/measure.py --check       only checked, nothing measured (what Linux runs)
-    python3 trials/measure.py --runs 1      one run of each instead of the best of five
+    python3 trials/measure.py --runs 1      one round instead of ten
+    python3 trials/measure.py --tables FILE the tables again from the numbers of a run, nothing measured
+    python3 trials/measure.py --self-test   the arithmetic of the tables held to numbers worked out by hand
     SG_COMPILER=path python3 trials/measure.py grep   the same with another build of sg, for a before and after
     python3 trials/measure.py --only sg     only the builds of SG, checked against each other, for a before and after
 
@@ -46,16 +48,22 @@ alone, as every trial is from slice 180 on, has no `rust/` and no `zig/`: it is 
 it mirrors, its reference, held to its output as the builds are (`lox` against clox, and both with the place in
 the code in a local variable: `SG --ip-local` is SG run with a flag of its own, choice 1894).
 Measured:
-the time (one run of each build to warm up, then five rounds that run each build once, the best kept,
-so that what else the machine does falls on all of them alike, choice 4045), the most memory held (the peak resident set,
-from `wait4`), the size of the program once stripped, and its lines that are neither blank nor
-only a comment; for the command line and the environment the time is not shown (1553, 1801). SG is built with `sg build --release`, and once more with its arithmetic checked:
+the time on the clock, the time of the processor (in the program and in the system for it, on every core
+together) and the most memory held (the peak resident set, all three from `wait4`), the size of the program
+once stripped, and its lines that are neither blank nor only a comment; for the command line and the
+environment neither time is shown (1553, 1801). A round runs each build once, in an order drawn anew for each
+round from a seed the run prints; one round warms up, ten count, and the median is shown with the lowest and
+the highest beside it (choices 4045, 4053). Every run's numbers, the machine, the tools and how each program
+was built go into `trials/target/results/`, and the tables are made from that file alone. The last table
+holds SG to the best build of Go or Rust in each case, in time, processor and memory: more than 5% behind is
+behind (choice 4055). SG is built with `sg build --release`, and once more with its arithmetic checked:
 the C of `sg emit-c` compiled with `-O2` as `--release` compiles it (`sg build` alone compiles with
 `-O0`, for a debugger); Rust with `cargo build --release`; Zig twice, `ReleaseFast` and `ReleaseSafe`
 (which keeps its checks of bounds and overflow), with `zig build` where the trial has a `build.zig` (a
 library of C to link) and `zig build-exe` where it has not; Go with `go build`. A trial is written in
 the languages it has a folder for: `rust/` and `zig/`, or `go/` and `rust/` from choice 4042 on. A trial may build Rust once more with a
-feature people turn on (`flate2` with `zlib-rs`, 1632). Everything built and every input goes to
+feature people turn on (`flate2` with `zlib-rs`, 1632). When measured, each build of Rust is built once more tuned,
+with fat LTO and one codegen unit, which people turn on for speed (choice 4054); SG has no such build. Everything built and every input goes to
 `trials/target`. The measurements follow the rules of fairness in `benchmarks/method.md` (1554): every case
 is reported, also those SG loses. A run that has not ended after `HUNG_SECONDS` stops the measuring:
 what its threads were doing (`sample` on macOS) and the files it held open (`lsof`) are written to
@@ -64,11 +72,16 @@ than 0 stops it too, so that a program that gave up early is never counted fast 
 """
 
 import argparse
+import datetime
 import functools
 import hashlib
+import json
 import math
 import os
+import platform
+import random
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -85,6 +98,9 @@ SG = Path(os.environ["SG_COMPILER"]) if os.environ.get("SG_COMPILER") else ROOT 
 MACOS = sys.platform == "darwin"
 # Far longer than any case takes; a run still going then waits for something that never comes.
 HUNG_SECONDS = 300
+# How far behind the best build of Go or Rust SG may be, in time, processor or memory, and still hold the
+# line (choice 4055): what two runs of one program differ by on a quiet machine, and a little more.
+LINE = 1.05
 
 # The text of `inputs/text.sg`: megabytes and seed.
 TEXT_MB = 100
@@ -1276,7 +1292,9 @@ def run(command, **kw):
 
 
 def build_sg():
-    if not SG.exists():
+    """The compiler of the tree as it is, so that an old one left there is never what is measured; one that
+    `SG_COMPILER` names is taken as it is."""
+    if not os.environ.get("SG_COMPILER"):
         run(["cargo", "build", "--release"], cwd=ROOT / "interpreter")
 
 
@@ -1291,9 +1309,17 @@ def make_inputs():
     (OUT / "empty.txt").write_bytes(b"")
 
 
-def build(trial, only_sg=False):
+# How each program of the trial at hand was built, name of the build -> the command, for the numbers kept.
+HOW = {}
+# What people who want the last of the speed write into the profile of their crate (choice 4054).
+TUNED = ["--config", 'profile.release.lto="fat"', "--config", "profile.release.codegen-units=1"]
+
+
+def build(trial, only_sg=False, tuned=False):
     """The programs of a trial: name of the build -> path of its executable; with `only_sg`, the
-    builds of SG alone, without Rust, Zig and the references (choice 2298)."""
+    builds of SG alone, without Rust, Zig and the references (choice 2298); with `tuned`, each build
+    of Rust once more with `TUNED`."""
+    HOW.clear()
     folder = TRIALS / trial
     out = OUT / trial
     out.mkdir(parents=True, exist_ok=True)
@@ -1307,15 +1333,18 @@ def build(trial, only_sg=False):
     built = {}
     built["SG"] = out / f"{trial}-sg"
     run([SG, "build", sg_source, "--release", "-o", built["SG"]])
+    HOW["SG"] = "sg build --release"
     built["SG checked"] = out / f"{trial}-sg-checked"
     c_file = out / f"{trial}-checked.c"
     c_file.write_text(run([SG, "emit-c", sg_source]).stdout)
     hardening = ["-fstack-clash-protection"] if sys.platform.startswith("linux") else []
     run([os.environ.get("CC") or "cc", "-std=c11", "-O2", "-ffp-contract=off", *hardening, c_file,
          "-o", built["SG checked"], "-lm", "-pthread"])
+    HOW["SG checked"] = " ".join(["sg emit-c, then cc -std=c11 -O2 -ffp-contract=off", *hardening])
     for name, flags in BUILD_FLAGS.get(full, {}).items():
         built[name] = built["SG"]
         BUILD_ARGS[name] = flags
+        HOW[name] = " ".join(["sg build --release, run with", *flags])
     if only_sg:
         return built
     # From slice 180 on a trial is written in SG alone, without `rust/` and `zig/`.
@@ -1327,20 +1356,21 @@ def build(trial, only_sg=False):
         for name, flags in [("Go", []), *GO_FLAGS.get(full, [])]:
             built[name] = out / f"{trial}-{name.lower().replace(' ', '-').replace('/', '-')}"
             run(["go", "build", *flags, "-o", built[name], "."], cwd=folder / "go")
+            HOW[name] = " ".join(["go build", *flags])
     # A script that builds a crate may read every variable of the environment as text, as `aws-lc-sys`'s
     # does, and stop at `SG_TRIAL_BYTES`.
-    run(["cargo", "build", "--release", "--quiet", "--target-dir", out / "cargo"], cwd=folder / "rust", env=UTF8_ENVIRONMENT())
-    built["Rust"] = out / f"{trial}-rust"
-    fresh_copy(out / "cargo" / "release" / trial, built["Rust"])
-    for name, features in RUST_FEATURES.get(full, []):
-        tag = name.lower().replace(" ", "-")
-        target = out / f"cargo-{tag}"
-        run(["cargo", "build", "--release", "--quiet", *features, "--target-dir", target], cwd=folder / "rust", env=UTF8_ENVIRONMENT())
-        built[name] = out / f"{trial}-{tag}"
-        fresh_copy(target / "release" / trial, built[name])
+    for name, features in [("Rust", []), *RUST_FEATURES.get(full, [])]:
+        for name, features in [(name, features), (f"{name} tuned", [*features, *TUNED])][:2 if tuned else 1]:
+            tag = "" if name == "Rust" else "-" + name.removeprefix("Rust ").lower().replace(" ", "-")
+            target = out / f"cargo{tag}"
+            run(["cargo", "build", "--release", "--quiet", *features, "--target-dir", target], cwd=folder / "rust", env=UTF8_ENVIRONMENT())
+            built[name] = out / f"{trial}-rust{tag}"
+            fresh_copy(target / "release" / trial, built[name])
+            HOW[name] = " ".join(["cargo build --release", *features])
     zig = folder / "zig"
     for mode, name in (("ReleaseFast", "Zig"), ("ReleaseSafe", "Zig safe")) if zig.exists() else ():
         built[name] = out / f"{trial}-zig-{mode}"
+        HOW[name] = f"zig, {mode}"
         cache = ["--cache-dir", out / "zig-cache"]
         if (zig / "build.zig").exists():
             prefix = out / f"zig-{mode}"
@@ -1487,7 +1517,8 @@ def kv_log():
 
 
 def run_once(program, args, stdin_path, capture, errors=None, cwd=None):
-    """Runs a program once: (exit code, standard output or None, seconds, peak memory in bytes).
+    """Runs a program once: (exit code, standard output or None, and its seconds on the clock, the seconds of the
+    processor in the program and in the system for it, on every core together, and its peak memory in bytes).
     With `errors`, a list, the standard error is added to it; with `cwd`, it runs in that folder."""
     stdin = open(stdin_path, "rb") if stdin_path else subprocess.DEVNULL
     stdout = subprocess.PIPE if capture else subprocess.DEVNULL
@@ -1515,7 +1546,7 @@ def run_once(program, args, stdin_path, capture, errors=None, cwd=None):
         stderr.close()
     # macOS gives bytes, Linux kilobytes.
     peak = usage.ru_maxrss if MACOS else usage.ru_maxrss * 1024
-    return process.returncode, output, seconds, peak
+    return process.returncode, output, {"seconds": seconds, "user": usage.ru_utime, "system": usage.ru_stime, "peak": peak}
 
 
 def report_hung(process, command, hung):
@@ -1674,41 +1705,68 @@ def check(trial, built, cases, notes):
     return ok
 
 
-def measure(trial, built, cases, runs):
-    rows = []
+def measure(trial, built, cases, runs, seed):
+    """The numbers of every run of every case: [{"name", "load", "left_out", "fails", "runs": [...]}]."""
+    order = random.Random(seed)
+    measured = []
     for name, words, stdin, *kind in cases:
         args = expand(words, trial)
         stdin_path = expand([stdin], trial)[0] if stdin else None
         # A log writes into a file, as it would, not into `/dev/null`.
         errors = [] if kind == ["log"] else None
-        row = {b: "left out" for b in built if "pool" in kind and b in REFERENCE_NAMES}
-        best = {b: None for b in built if b not in row}
-        # One round to warm up, then `runs`, each build once in each (choice 4045); a run that fails
-        # stops the measuring, so that a program that gave up early is never counted fast (1685).
+        case = {"name": name, "load": round(os.getloadavg()[0], 2) if hasattr(os, "getloadavg") else None,
+                "left_out": [b for b in built if "pool" in kind and b in REFERENCE_NAMES], "fails": [], "runs": []}
+        builds = [b for b in built if b not in case["left_out"]]
+        # One round to warm up, then `runs`, each build once in each (choice 4045), in an order drawn anew, so
+        # that no build always runs after the same other one (choice 4053); a run that fails stops the
+        # measuring, so that a program that gave up early is never counted fast (1685).
         for turn in range((1 if "once" in kind else runs) + 1):
-            for build in best:
-                if best[build] == "fails":
-                    continue
+            order.shuffle(builds)
+            for build in list(builds):
                 if kind and kind[0] == "kv":
                     kv_prepare(kind)
-                code, _, seconds, peak = run_once(built[build], BUILD_ARGS.get(build, []) + args, stdin_path, False, errors, TRIAL_CWD.get(trial))
+                code, _, used = run_once(built[build], BUILD_ARGS.get(build, []) + args, stdin_path, False, errors, TRIAL_CWD.get(trial))
                 if code != 0 and build in LOOSE | REFERENCE_NAMES:
                     # A reference that fails a case is shown so, not counted.
-                    best[build] = "fails"
+                    case["fails"].append(build)
+                    builds.remove(build)
                     continue
                 if code != 0:
                     sys.exit(f"  FAILED {trial} / {name}: {build} gave exit {code}")
                 if errors:
                     errors.clear()
                 if turn > 0:
-                    was = best[build] or (seconds, peak)
-                    best[build] = (min(was[0], seconds), min(was[1], peak))
-        for build, was in best.items():
-            row[build] = (None, None) if was == "fails" else was
-            done = "fails" if was == "fails" else f"{was[0]:.3f} s, {was[1] / 1048576:.1f} MB"
-            print(f"  {trial} / {name}: {build} {done}", file=sys.stderr, flush=True)
-        rows.append((name, row))
-    return rows
+                    case["runs"].append({"round": turn, "build": build, **used})
+        case["runs"] = [r for r in case["runs"] if r["build"] not in case["fails"]]
+        for build in built:
+            taken = middle(case, build)
+            print(f"  {trial} / {name}: {build} " + (f"{taken['seconds']:.3f} s, {taken['processor']:.3f} s of the processor, "
+                  f"{taken['peak'] / 1048576:.1f} MB" if taken else "fails" if build in case["fails"] else "left out"),
+                  file=sys.stderr, flush=True)
+        measured.append(case)
+    return measured
+
+
+def middle(case, build):
+    """The medians of a build's runs of a case, with the lowest and the highest time; None when it has none."""
+    runs = [r for r in case["runs"] if r["build"] == build]
+    if not runs:
+        return None
+    seconds = [r["seconds"] for r in runs]
+    return {"seconds": statistics.median(seconds), "lowest": min(seconds), "highest": max(seconds),
+            "processor": statistics.median(r["user"] + r["system"] for r in runs),
+            "peak": statistics.median(r["peak"] for r in runs)}
+
+
+def behind(case, builds, what):
+    """SG against the best build of Go or Rust in one case: (its `what` over the best one's, the name of
+    that build), or None where there is none. Every build of theirs counts, the tuned ones too."""
+    ours = middle(case, "SG")
+    theirs = [(taken[what], b) for b in builds if b.split()[0] in ("Go", "Rust") and (taken := middle(case, b))]
+    if not ours or not theirs or min(theirs)[0] <= 0:
+        return None
+    best, name = min(theirs)
+    return ours[what] / best, name
 
 
 def stripped_size(path):
@@ -1731,21 +1789,37 @@ def lines(folder, suffix, left_out=frozenset()):
     return count
 
 
-def report(trial, built, rows, notes):
+def said(*command):
+    """The first line a tool says of itself, or None when it is not there."""
+    try:
+        out = subprocess.run(command, capture_output=True, text=True, cwd=ROOT)
+    except OSError:
+        return None
+    return (out.stdout.strip() or out.stderr.strip()).split("\n")[0] if out.returncode == 0 else None
+
+
+def machine():
+    """What the numbers were taken on and with. No name of the machine or of its user, since it is published."""
+    if MACOS:
+        processor, power = said("sysctl", "-n", "machdep.cpu.brand_string"), said("pmset", "-g", "batt")
+    else:
+        info = Path("/proc/cpuinfo").read_text() if Path("/proc/cpuinfo").exists() else ""
+        processor = next((l.split(":", 1)[1].strip() for l in info.splitlines() if l.startswith("model name")), platform.processor())
+        power = None
+    changed = said("git", "status", "--porcelain", "--untracked-files=no")
+    commit = (said("git", "rev-parse", "HEAD") or "unknown") + (", with changes" if changed else "")
+    return {
+        "machine": {"processor": processor, "architecture": platform.machine(), "cores": os.cpu_count(),
+                    "memory": os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"),
+                    "system": f"macOS {platform.mac_ver()[0]}" if MACOS else platform.platform(), "power": power},
+        "tools": {"sg": "another build, named by SG_COMPILER" if os.environ.get("SG_COMPILER") else commit,
+                  "cc": said(os.environ.get("CC") or "cc", "--version"), "go": said("go", "version"),
+                  "rust": said("rustc", "--version"), "zig": said("zig", "version")},
+    }
+
+
+def source_lines(trial, builds):
     folder = TRIALS / trial
-    builds = list(built)
-    print(f"\n### {trial}\n")
-    print("| Case | " + " | ".join(builds) + " |")
-    print("|---|" + "---|" * len(builds))
-    for name, row in rows:
-        if trial in NO_TIME:
-            cells = [f"{row[b][1] / 1048576:.2f} MB" if row[b][1] is not None else "fails" for b in builds]
-        else:
-            cells = ["—" if row[b] == "left out" else f"{row[b][0]:.3f} s, {row[b][1] / 1048576:.1f} MB"
-                     if row[b][0] is not None else "fails" for b in builds]
-        print(f"| {name} | " + " | ".join(cells) + " |")
-    sizes = {b: stripped_size(p) for b, p in built.items() if b not in REFERENCE_NAMES}
-    print("| Size, stripped | " + " | ".join(f"{sizes[b] / 1024:.0f} KB" if b in sizes else "—" for b in builds) + " |")
     left_out = LEFT_OUT.get(trial, {})
     counts = {"SG": lines(folder / "sg", ".sg"), "Zig": lines(folder / "zig", ".zig")}
     if trial == "lox":
@@ -1755,27 +1829,109 @@ def report(trial, built, rows, notes):
         # The loop of choice 1894 (`local.sg`) has no counterpart in clox as the book leaves it.
         counts["SG"] = lines(folder / "sg", ".sg", {"local.sg"})
     for b in builds:
+        # A tuned build is the same program: what it leaves out is what the build it tunes leaves out.
+        plain = b.removesuffix(" tuned")
         if b.startswith("Rust"):
-            counts[b] = lines(folder / "rust", ".rs", left_out.get(b, frozenset()))
+            counts[b] = lines(folder / "rust", ".rs", left_out.get(plain, frozenset()))
         elif b.startswith("Go"):
-            counts[b] = lines(folder / "go", ".go", left_out.get(b, frozenset()))
-    print("| Lines | " + " | ".join("—" if b in REFERENCE_NAMES else str(counts.get(b, counts[b.split()[0]])) for b in builds) + " |")
-    for build, cases in notes.get("loose", {}).items():
-        print(f"\n{build} writes another output or exit code in: " + ", ".join(cases))
-    measured = [name for name, _ in rows]
-    for name in measured:
-        if name in notes:
-            print(f"\n{name}, the size written: " +
-                  ", ".join(f"{b} {notes[name][b]}" for b in builds))
+            counts[b] = lines(folder / "go", ".go", left_out.get(plain, frozenset()))
+    return {b: counts.get(b, counts[b.split()[0]]) for b in builds if b not in REFERENCE_NAMES}
+
+
+def report(result):
+    """The tables of one trial, made from the numbers kept and from nothing else."""
+    trial, builds, cases = result["trial"], list(result["builds"]), result["cases"]
+    timed = trial not in NO_TIME
+
+    def table(title, columns, rows):
+        print(f"\n{title}\n\n| Case | " + " | ".join(columns) + " |")
+        print("|---|" + "---|" * len(columns))
+        for name, cells in rows:
+            print(f"| {name} | " + " | ".join(cells) + " |")
+
+    def cell(case, build, show):
+        taken = middle(case, build)
+        return show(taken) if taken else "fails" if build in case["fails"] else "—"
+
+    print(f"\n### {trial}")
+    rounds = max((r["round"] for c in cases for r in c["runs"]), default=0)
+    shown = (lambda t: f"{t['seconds']:.3f} s, {t['processor']:.3f} s, {t['peak'] / 1048576:.1f} MB") if timed else \
+        (lambda t: f"{t['peak'] / 1048576:.2f} MB")
+    sizes = [("Size, stripped", [f"{b['size'] / 1024:.0f} KB" if b["size"] else "—" for b in result["builds"].values()]),
+             ("Lines", [str(b["lines"] or "—") for b in result["builds"].values()])]
+    table(f"The time, the time of the processor, and the most memory held: medians of {rounds}." if timed else
+          f"The most memory held: medians of {rounds}.", builds,
+          [(c["name"], [cell(c, b, shown) for b in builds]) for c in cases] + sizes)
+    if timed:
+        table("The lowest and the highest time.", builds,
+              [(c["name"], [cell(c, b, lambda t: f"{t['lowest']:.3f} to {t['highest']:.3f} s") for b in builds]) for c in cases])
+    held = {"seconds": "Time", "processor": "Processor", "peak": "Memory"} if timed else {"peak": "Memory"}
+    rows, lost = [], 0
+    for c in cases:
+        cells = []
+        for what in held:
+            found = behind(c, builds, what)
+            late = found is not None and found[0] > LINE
+            lost += late
+            cells.append("—" if found is None else f"**{found[0]:.2f}** ({found[1]})" if late else f"{found[0]:.2f} ({found[1]})")
+        rows.append((c["name"], cells))
+    if any(cells != ["—"] * len(held) for _, cells in rows):
+        table(f"SG over the best build of Go or Rust, which is named; past {LINE:.2f}, in bold, it is behind: {lost} of "
+              f"{len(cases) * len(held)}.", list(held.values()), rows)
+    notes = result["notes"]
+    for build, names in notes.get("loose", {}).items():
+        print(f"\n{build} writes another output or exit code in: " + ", ".join(names))
+    for c in cases:
+        if c["name"] in notes:
+            print(f"\n{c['name']}, the size written: " + ", ".join(f"{b} {notes[c['name']][b]}" for b in builds))
+
+
+def keep(result):
+    """The numbers of a run in a file of their own, never over those of another."""
+    folder = OUT / "results"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{result['trial'].replace('/', '-')}-{result['taken'].replace(':', '').replace('-', '')}.json"
+    path.write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"  every run is in {path.relative_to(ROOT)}", file=sys.stderr, flush=True)
+
+
+def self_test():
+    """The medians and the line on numbers worked out by hand."""
+    def runs(build, seconds, user, peak):
+        return [{"round": i + 1, "build": build, "seconds": s, "user": user, "system": 0.5, "peak": peak} for i, s in enumerate(seconds)]
+    case = {"name": "a", "fails": ["jq"], "left_out": [], "runs":
+            runs("SG", [1.0, 9.0, 1.1, 1.2], 0.5, 100) + runs("Go", [2.0, 2.0, 2.0, 2.0], 3.5, 400)
+            + runs("Rust", [1.5, 1.0, 1.0, 1.0], 0.5, 90) + runs("Rust tuned", [1.0, 1.1, 1.2, 1.3], 0.3, 95) + runs("Zig", [0.1] * 4, 0.0, 1)}
+    builds = ["SG", "Go", "Rust", "Rust tuned", "Zig", "jq"]
+    taken = middle(case, "SG")
+    # One slow run of four moves the median little, and is still shown as the highest.
+    assert math.isclose(taken["seconds"], 1.15) and (taken["lowest"], taken["highest"]) == (1.0, 9.0), taken
+    assert taken["processor"] == 1.0 and middle(case, "jq") is None
+    # The best of Go and Rust, whichever build has it; Zig is shown and does not count.
+    for what, ratio, name in (("seconds", 1.15, "Rust"), ("processor", 1.25, "Rust tuned"), ("peak", 100 / 90, "Rust")):
+        found = behind(case, builds, what)
+        assert math.isclose(found[0], ratio) and found[1] == name, (what, found)
+    assert behind(case, ["SG", "Zig"], "seconds") is None
+    print("the arithmetic of the tables holds")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("trials", nargs="*", help="the trials to run (all when none)")
     parser.add_argument("--check", action="store_true", help="only check that the outputs are the same")
-    parser.add_argument("--runs", type=int, default=5, help="runs of each case, the best kept")
+    parser.add_argument("--runs", type=int, default=10, help="rounds of each case, after one to warm up")
+    parser.add_argument("--seed", type=int, default=None, help="the seed the order of the builds is drawn from")
+    parser.add_argument("--tables", nargs="+", metavar="FILE", help="the tables of runs kept, nothing measured")
+    parser.add_argument("--self-test", action="store_true", help="only the arithmetic of the tables")
     parser.add_argument("--only", choices=["sg"], help="only the builds of SG, to hold one compiler to another")
     a = parser.parse_args()
+    if a.self_test:
+        return self_test()
+    if a.tables:
+        for path in a.tables:
+            report(json.loads(Path(path).read_text(encoding="utf-8")))
+        return
+    seed = a.seed if a.seed is not None else random.SystemRandom().randrange(1 << 32)
     trials = a.trials or list(TRIALS_CASES)
     os.environ["TZ"] = "Europe/Istanbul"
     for name in ("SG_LOG", "RUST_LOG", "SG_TRIAL_MISSING"):
@@ -1787,11 +1943,18 @@ def main():
     all_ok = True
     for trial in trials:
         cases = TRIALS_CASES[trial]
-        built = build(trial, a.only == "sg")
+        built = build(trial, a.only == "sg", tuned=not a.check)
         notes = {}
         all_ok &= check(trial, built, cases["check"] + cases["measure"], notes)
         if all_ok and not a.check:
-            report(trial, built, measure(trial, built, cases["measure"], a.runs), notes)
+            taken = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            measured = measure(trial, built, cases["measure"], a.runs, seed)
+            counts = source_lines(trial, built)
+            result = {"trial": trial, "taken": taken, "seed": seed, **machine(), "builds": {
+                b: {"built": HOW.get(b), "size": None if b in REFERENCE_NAMES else stripped_size(path), "lines": counts.get(b)}
+                for b, path in built.items()}, "notes": notes, "cases": measured}
+            keep(result)
+            report(result)
     sys.exit(0 if all_ok else 1)
 
 

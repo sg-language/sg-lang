@@ -4,16 +4,17 @@ Places where a measurement found SG slower than the same program in C and a fix 
 here to be talked over when their time comes; none of them breaks a program, and none is fixed by turning a
 check off.
 
-Since the trials (choice 1418) the list also holds the cases where SG is slower than Rust or Zig. Each entry
+Since the trials (choice 1418) the list also holds the cases where SG is slower than Go, Rust or Zig. Each entry
 says what is slower, by how much and against what, the choice that measured it, and what would fix it.
 
-What SG is measured against is Zig doing the same work, built ReleaseFast, and C written by hand is the ceiling
-([the rule](method.md#the-rival-and-the-yardstick), choice 2389; before it, choice 2078 held SG to safe Rust). So
-an entry also says **why** SG is slower, one of:
+SG is held to Go and Rust doing the same work, within 5% of the best build of either in time, processor and memory, and
+C written by hand is the ceiling ([the line](method.md#the-rival-and-the-yardstick), choices 4055 and 4056; entries
+older than 22 December 2026 are against Zig built ReleaseFast, choice 2389, or safe Rust, choice 2078). So an entry
+also says **why** SG is slower, one of:
 
-- **a check safety needs**: the bounds of a list, the count of a `shared` value, a check that text is UTF-8. Zig
-  built ReleaseFast and C do not run it; it is not turned off, and the entry stays as what the guarantee costs
-  there;
+- **a check safety needs**: the bounds of a list, the count of a `shared` value, a check that text is UTF-8. A
+  program of C, or of Zig built ReleaseFast, does not run it; it is not turned off, and the entry stays as what
+  the guarantee costs there;
 - **our code**: what SG writes for the C compiler is worse than what a programmer of C writes. Ours to mend;
 - **our library**: the way `std` or the runtime does the work costs more than it has to. Ours to mend;
 - **the system or the tools**: another C compiler, another kernel, a call the system does not have.
