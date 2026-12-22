@@ -1,0 +1,403 @@
+-- two
+x.2
+session x.1
+close x.2
+session x.3
+-- holder
+x
+holder x
+close x.a
+session x.b
+close x.c
+-- owner
+x
+owner x
+session x.a
+close x.b
+-- nested
+last
+holder h
+close h.a
+session h.b
+close h.c
+session t.1
+close t.2
+session t.3
+owner o
+session o.a
+close o.b
+close last
+-- wide
+t
+session maybe
+session p.1
+close p.2
+session p.3
+session q.1
+close q.2
+session q.3
+close 3a
+session 3b
+close 3c
+close s1
+close s2
+-- wide, nothing first
+t
+session p.1
+close p.2
+session p.3
+session q.1
+close q.2
+session q.3
+close 3a
+session 3b
+close 3c
+-- tuple
+a
+close a
+session b
+close c
+-- union
+false
+session a
+close b
+-- union taken apart
+atb
+close b
+session a
+-- option
+false
+session x.1
+close x.2
+session x.3
+-- list
+3
+session a.1
+close a.2
+session a.3
+session b.1
+close b.2
+session b.3
+session c.1
+close c.2
+session c.3
+-- list clear
+session a.1
+close a.2
+session a.3
+session b.1
+close b.2
+session b.3
+session c.1
+close c.2
+session c.3
+cleared
+-- list removeAll
+session a.1
+close a.2
+session a.3
+session c.1
+close c.2
+session c.3
+removed
+session b.1
+close b.2
+session b.3
+-- list assigned
+session a.1
+close a.2
+session a.3
+session b.1
+close b.2
+session b.3
+session c.1
+close c.2
+session c.3
+1
+session n.1
+close n.2
+session n.3
+-- list item assigned
+session b.1
+close b.2
+session b.3
+3
+session a.1
+close a.2
+session a.3
+session n.1
+close n.2
+session n.3
+session c.1
+close c.2
+session c.3
+-- for takes list
+round a.2
+session a.1
+close a.2
+session a.3
+round b.2
+session b.1
+close b.2
+session b.3
+round c.2
+session c.1
+close c.2
+session c.3
+-- for takes list, breaks
+round a.2
+session a.1
+close a.2
+session a.3
+session b.1
+close b.2
+session b.3
+session c.1
+close c.2
+session c.3
+after
+-- list of holders
+2
+holder h
+close h.a
+session h.b
+close h.c
+holder i
+close i.a
+session i.b
+close i.c
+-- list of owners
+2
+owner h
+session h.a
+close h.b
+owner i
+session i.a
+close i.b
+-- list of lists
+2
+session a.1
+close a.2
+session a.3
+session b.1
+close b.2
+session b.3
+session c.1
+close c.2
+session c.3
+session z.1
+close z.2
+session z.3
+-- array
+a.2
+session a.1
+close a.2
+session a.3
+session b.1
+close b.2
+session b.3
+-- map
+2
+session a.1
+close a.2
+session a.3
+session b.1
+close b.2
+session b.3
+-- map clear
+session a.1
+close a.2
+session a.3
+session b.1
+close b.2
+session b.3
+cleared
+-- map removeAll
+session a.1
+close a.2
+session a.3
+session b.1
+close b.2
+session b.3
+removed
+session c.1
+close c.2
+session c.3
+-- map assigned
+session a.1
+close a.2
+session a.3
+2
+session n.1
+close n.2
+session n.3
+session b.1
+close b.2
+session b.3
+-- for takes map
+round 1
+session a.1
+close a.2
+session a.3
+round 2
+session b.1
+close b.2
+session b.3
+-- shared
+x.2
+session x.1
+close x.2
+session x.3
+-- shared list
+2
+session a.1
+close a.2
+session a.3
+session b.1
+close b.2
+session b.3
+-- pointer
+x.2
+session x.1
+close x.2
+session x.3
+-- list of pointers
+2
+session a.1
+close a.2
+session a.3
+session b.1
+close b.2
+session b.3
+-- tree
+top
+node top
+session top.s
+close top.t
+node x
+session x.s
+close x.t
+node x.x
+session x.x.s
+close x.x.t
+close x.x.z
+close x.z
+node y
+session y.s
+close y.t
+close y.z
+close top.z
+-- tree without dispose
+leaf 2
+close leaf 2
+session leaf 2
+close leaf 1
+session leaf 1
+close leaf 0
+session leaf 0
+close leaf 0 last
+close leaf 1 side
+session leaf 1 side
+close leaf 1 side last
+close leaf 1 last
+close leaf 2 side
+session leaf 2 side
+close leaf 2 side last
+close leaf 2 last
+-- chain
+link 3
+session link 3
+close link 3
+session link 2
+close link 2
+session link 1
+close link 1
+session link end
+close link end
+-- interface
+4
+square
+session a
+close b
+-- list of interfaces
+3
+square
+session a
+close b
+circle
+close c
+square
+session d
+close e
+-- channel
+sent
+session a.1
+close a.2
+session a.3
+session b.1
+close b.2
+session b.3
+-- channel in a struct
+s
+session s
+close sent
+close t
+-- locals
+5
+holder c
+close c.a
+session c.b
+close c.c
+close b
+session a.1
+close a.2
+session a.3
+-- assigned
+session x.1
+close x.2
+session x.3
+n.2
+session n.1
+close n.2
+session n.3
+-- field assigned
+session t.1
+close t.2
+session t.3
+last
+holder h
+close h.a
+session h.b
+close h.c
+session n.1
+close n.2
+session n.3
+owner o
+session o.a
+close o.b
+close last
+-- let go
+session x.1
+close x.2
+session x.3
+let go
+-- strings between
+long enough to lie in a block of its own
+session a
+close b
+close d
+-- tree, 300 deep
+deep 300
+1803 ended, in their order: true
+-- chain, 600 long
+deep 600
+1202 ended, in their order: true
+-- what borrows
+2
+session 1
+read a text in a block of its own, 42
+session 2
+session 3
+read a text in a block of its own, 42
+session 4
+the end

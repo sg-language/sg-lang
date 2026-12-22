@@ -1,0 +1,251 @@
+// The same order as in `ok_dispose_async_parts_order` when a part panics as it ends, in a task of a
+// `TaskGroup` (choices 4082 and 4084): what is left ends too, and what would have waited does not.
+struct Slot : IDisposable {
+    string name
+
+    public void dispose(ref this) {
+        print($"close {this.name}")
+        if this.name.startsWith("bad") {
+            panic("the end of a slot")
+        }
+    }
+}
+
+struct Session : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"session {this.name}")
+        if this.name.startsWith("bad") {
+            panic("the end of a session")
+        }
+    }
+}
+
+struct Holder : IDisposable {
+    string name
+    Slot a
+    Session b
+    Slot c
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"holder {this.name}")
+    }
+}
+
+struct Owner : IDisposable {
+    string name
+    Session a
+    Slot b
+
+    public void dispose(ref this) {
+        print($"owner {this.name}")
+    }
+}
+
+struct Two {
+    Session first
+    Slot slot
+    Session second
+}
+
+struct Nested {
+    Holder first
+    Two two
+    Owner owner
+    Slot last
+}
+
+struct Node : IDisposable {
+    string name
+    Session session
+    Slot slot
+    List<Node> children
+    Slot last
+
+    public void dispose(ref this) {
+        print($"node {this.name}")
+    }
+}
+
+Slot slot(string name) {
+    return Slot { name = name }
+}
+
+Session session(string name) {
+    return Session { name = name }
+}
+
+Two two(string name) {
+    return Two { first = session($"{name}.1".toString()), slot = slot($"{name}.2".toString()), second = session($"{name}.3".toString()) }
+}
+
+Holder holder(string name) {
+    return Holder { name = name.clone(), a = slot($"{name}.a".toString()), b = session($"{name}.b".toString()), c = slot($"{name}.c".toString()) }
+}
+
+Owner owner(string name) {
+    return Owner { name = name.clone(), a = session($"{name}.a".toString()), b = slot($"{name}.b".toString()) }
+}
+
+Node node(string name, List<Node> children) {
+    return Node { name = name.clone(), session = session($"{name}.s".toString()), slot = slot($"{name}.t".toString()), children = children, last = slot($"{name}.z".toString()) }
+}
+
+List<Two> twos() {
+    return List<Two> { two("a"), two("b"), two("c") }
+}
+
+async void ofTwo() {
+    print("-- two")
+    var x = two("x")
+    print(x.slot.name)
+}
+
+async void ofNested() {
+    print("-- nested")
+    var x = Nested { first = holder("h"), two = two("t"), owner = owner("o"), last = slot("last") }
+    print(x.last.name)
+}
+
+async void ofForTakesList() {
+    print("-- for takes list")
+    var xs = twos()
+    for x in xs {
+        print($"round {x.slot.name}")
+    }
+}
+
+async void ofListOfHolders() {
+    print("-- list of holders")
+    var xs = List<Holder> { holder("h"), holder("i") }
+    print(xs.length())
+}
+
+async void ofMap() {
+    print("-- map")
+    var m = HashMap<int, Two>()
+    m.add(1, two("a"))
+    m.add(2, two("b"))
+    print(m.length())
+}
+
+async void ofTree() {
+    print("-- tree")
+    var n = node("top", List<Node> { node("x", List<Node> { node("x.x", List<Node>()) }), node("y", List<Node>()) })
+    print(n.name)
+}
+
+async void ofChannel() {
+    print("-- channel")
+    var notes = Channel<Two>(4)
+    var tx = notes.sender()
+    _ = await tx.sendAsync(two("a"))
+    _ = await tx.sendAsync(two("b"))
+    print("sent")
+}
+
+async void ofBadSlotInTwo() {
+    print("-- bad slot in two")
+    var x = Two { first = session("1"), slot = slot("bad"), second = session("3") }
+    print(x.slot.name)
+}
+
+async void ofBadFirstSession() {
+    print("-- bad first session")
+    var x = Two { first = session("bad"), slot = slot("2"), second = session("3") }
+    print(x.slot.name)
+}
+
+async void ofBadSecondSession() {
+    print("-- bad second session")
+    var x = Two { first = session("1"), slot = slot("2"), second = session("bad") }
+    print(x.slot.name)
+}
+
+async void ofBadInAList() {
+    print("-- bad in a list")
+    var xs = List<Two> { two("a"), Two { first = session("1"), slot = slot("bad"), second = session("3") }, two("c") }
+    print(xs.length())
+}
+
+async void ofBadInAHolder() {
+    print("-- bad in a holder")
+    var a = session("0")
+    var h = Holder { name = "h".clone(), a = slot("a"), b = session("b"), c = slot("bad") }
+    var l = session("last")
+    var x = (a, h, slot("after"), l)
+    print(x.0.name)
+}
+
+async void ofBadInsideMoreLeft() {
+    print("-- bad inside, more left")
+    var h = Holder { name = "h".clone(), a = slot("bad"), b = session("b"), c = slot("c") }
+    var t = two("t")
+    var x = (h, slot("after"), t)
+    print(x.1.name)
+}
+
+async void ofBadInAMap() {
+    print("-- bad in a map")
+    var m = HashMap<int, Two>()
+    m.add(1, two("a"))
+    m.add(2, Two { first = session("1"), slot = slot("bad"), second = session("3") })
+    m.add(3, two("c"))
+    print(m.length())
+}
+
+async void ofBadInATree() {
+    print("-- bad in a tree")
+    var n = node("top", List<Node> { Node { name = "x".clone(), session = session("bad"), slot = slot("x.t"), children = List<Node>(), last = slot("x.z") }, node("y", List<Node>()) })
+    print(n.name)
+}
+
+async void ofBadInAChannel() {
+    print("-- bad in a channel")
+    var notes = Channel<Two>(4)
+    var tx = notes.sender()
+    _ = await tx.sendAsync(Two { first = session("1"), slot = slot("bad"), second = session("3") })
+    _ = await tx.sendAsync(two("b"))
+    print("sent")
+}
+
+async void main() {
+    var group = TaskGroup(1)
+    await group.whenRoom()
+    group.add(ofTwo())
+    await group.whenRoom()
+    group.add(ofNested())
+    await group.whenRoom()
+    group.add(ofForTakesList())
+    await group.whenRoom()
+    group.add(ofListOfHolders())
+    await group.whenRoom()
+    group.add(ofMap())
+    await group.whenRoom()
+    group.add(ofTree())
+    await group.whenRoom()
+    group.add(ofChannel())
+    await group.whenRoom()
+    group.add(ofBadSlotInTwo())
+    await group.whenRoom()
+    group.add(ofBadFirstSession())
+    await group.whenRoom()
+    group.add(ofBadSecondSession())
+    await group.whenRoom()
+    group.add(ofBadInAList())
+    await group.whenRoom()
+    group.add(ofBadInAHolder())
+    await group.whenRoom()
+    group.add(ofBadInsideMoreLeft())
+    await group.whenRoom()
+    group.add(ofBadInAMap())
+    await group.whenRoom()
+    group.add(ofBadInATree())
+    await group.whenRoom()
+    group.add(ofBadInAChannel())
+    await group.whenAll()
+    print("the end")
+}

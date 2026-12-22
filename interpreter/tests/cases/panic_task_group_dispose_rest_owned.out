@@ -79,140 +79,140 @@ close x
 b of bad
 close bad
 close b of bad
-after the groups
+after the group
 panic: the end of a slot
   --> panic_task_group_dispose_rest_owned.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_owned.sg:206:21
- 206 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_owned.sg:202:19
+ 202 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_owned.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_owned.sg:206:21
- 206 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_owned.sg:202:19
+ 202 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_owned.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_owned.sg:206:21
- 206 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_owned.sg:202:19
+ 202 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_owned.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_owned.sg:206:21
- 206 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_owned.sg:202:19
+ 202 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_owned.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_owned.sg:206:21
- 206 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_owned.sg:202:19
+ 202 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_owned.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_owned.sg:206:21
- 206 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_owned.sg:202:19
+ 202 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_owned.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_owned.sg:206:21
- 206 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_owned.sg:202:19
+ 202 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_owned.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_owned.sg:206:21
- 206 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_owned.sg:202:19
+ 202 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_owned.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_owned.sg:206:21
- 206 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_owned.sg:202:19
+ 202 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_owned.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_owned.sg:206:21
- 206 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_owned.sg:202:19
+ 202 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_owned.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_owned.sg:206:21
- 206 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_owned.sg:202:19
+ 202 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_owned.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_owned.sg:206:21
- 206 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_owned.sg:202:19
+ 202 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_owned.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_owned.sg:206:21
- 206 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_owned.sg:202:19
+ 202 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_owned.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_owned.sg:206:21
- 206 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_owned.sg:202:19
+ 202 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_owned.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_owned.sg:206:21
- 206 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_owned.sg:202:19
+ 202 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_owned.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_owned.sg:206:21
- 206 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_owned.sg:202:19
+ 202 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_owned.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_owned.sg:206:21
- 206 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_owned.sg:202:19
+ 202 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^

@@ -1,0 +1,598 @@
+// The parts of one value end in the order they are written, a `dispose` beside a `disposeAsync`
+// too (choices 3948 and 4084): what ends after a part that waits, waits for it. Every kind of value
+// that holds others, trees, chains, and a part that borrows from a variable, which ends after it.
+struct Slot : IDisposable {
+    string name
+
+    public void dispose(ref this) {
+        tell("close", this.name.clone())
+    }
+}
+
+struct Session : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        tell("session", this.name.clone())
+    }
+}
+
+struct Holder : IDisposable {
+    string name
+    Slot a
+    Session b
+    Slot c
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"holder {this.name}")
+    }
+}
+
+struct Owner : IDisposable {
+    string name
+    Session a
+    Slot b
+
+    public void dispose(ref this) {
+        print($"owner {this.name}")
+    }
+}
+
+struct Two {
+    Session first
+    Slot slot
+    Session second
+}
+
+struct Nested {
+    Holder first
+    Two two
+    Owner owner
+    Slot last
+}
+
+struct Wide {
+    string text
+    Session? maybe
+    Two[2] pair
+    (Slot, Session, Slot) three
+    List<Slot> slots
+    string end
+}
+
+union Kind {
+    None
+    Some(Session a, string text, Slot b)
+}
+
+struct Node : IDisposable {
+    string name
+    Session session
+    Slot slot
+    List<Node> children
+    Slot last
+
+    public void dispose(ref this) {
+        print($"node {this.name}")
+    }
+}
+
+struct Plain {
+    Session session
+    Slot slot
+    Plain*? next
+}
+
+struct Leafy {
+    Slot slot
+    Session session
+    List<Leafy> children
+    Slot last
+}
+
+interface IShape : IDisposable {
+    int sides(read this)
+}
+
+struct Square : IShape {
+    Session a
+    Slot b
+
+    public int sides(read this) {
+        return 4
+    }
+
+    public void dispose(ref this) {
+        print("square")
+    }
+}
+
+struct Circle : IShape {
+    Slot a
+
+    public int sides(read this) {
+        return 0
+    }
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print("circle")
+    }
+}
+
+Slot slot(string name) {
+    return Slot { name = name }
+}
+
+Session session(string name) {
+    return Session { name = name }
+}
+
+Two two(string name) {
+    return Two { first = session($"{name}.1".toString()), slot = slot($"{name}.2".toString()), second = session($"{name}.3".toString()) }
+}
+
+Holder holder(string name) {
+    return Holder { name = name.clone(), a = slot($"{name}.a".toString()), b = session($"{name}.b".toString()), c = slot($"{name}.c".toString()) }
+}
+
+Owner owner(string name) {
+    return Owner { name = name.clone(), a = session($"{name}.a".toString()), b = slot($"{name}.b".toString()) }
+}
+
+Node node(string name, List<Node> children) {
+    return Node { name = name.clone(), session = session($"{name}.s".toString()), slot = slot($"{name}.t".toString()), children = children, last = slot($"{name}.z".toString()) }
+}
+
+Leafy leafy(read string word, int deep) {
+    var children = List<Leafy>()
+    if deep > 0 {
+        children.add(leafy(word, deep - 1))
+        children.add(Leafy { slot = slot($"{word} {deep} side".toString()), session = session($"{word} {deep} side".toString()), children = List<Leafy>(), last = slot($"{word} {deep} side last".toString()) })
+    }
+    return Leafy { slot = slot($"{word} {deep}".toString()), session = session($"{word} {deep}".toString()), children = children, last = slot($"{word} {deep} last".toString()) }
+}
+
+Plain chain(read string word, int count) {
+    if count == 0 {
+        return Plain { session = session($"{word} end".toString()), slot = slot($"{word} end".toString()), next = null }
+    }
+    return Plain { session = session($"{word} {count}".toString()), slot = slot($"{word} {count}".toString()), next = new chain(word, count - 1) }
+}
+
+List<Two> twos() {
+    return List<Two> { two("a"), two("b"), two("c") }
+}
+
+// The names ended in the deep values, which are not printed one by one.
+static locked List<string> Told = List<string>()
+
+void tell(string word, string name) {
+    if name.startsWith("deep") {
+        lock Told as told {
+            told.add($"{word} {name}".toString())
+        }
+        return
+    }
+    print($"{word} {name}")
+}
+
+void told(int deep, ref List<string> names) {
+    names.add($"close deep {deep}".toString())
+    names.add($"session deep {deep}".toString())
+    if deep > 0 {
+        told(deep - 1, ref names)
+        names.add($"close deep {deep} side".toString())
+        names.add($"session deep {deep} side".toString())
+        names.add($"close deep {deep} side last".toString())
+    }
+    names.add($"close deep {deep} last".toString())
+}
+
+// What was told since the last time is what was to end, in its order.
+void compare(read List<string> wanted) {
+    lock Told as told {
+        print($"{told.length()} ended, in their order: {told == wanted}")
+        told.clear()
+    }
+}
+
+struct Reader<from source> : IDisposable {
+    read string text
+
+    public void dispose(ref this) {
+        print($"read {this.text}")
+    }
+}
+
+struct Beside<from source> {
+    Session session
+    Reader reader
+    Session last
+}
+
+async void ofTwo() {
+    print("-- two")
+    var x = two("x")
+    print(x.slot.name)
+}
+
+async void ofHolder() {
+    print("-- holder")
+    var x = holder("x")
+    print(x.name)
+}
+
+async void ofOwner() {
+    print("-- owner")
+    var x = owner("x")
+    print(x.name)
+}
+
+async void ofNested() {
+    print("-- nested")
+    var x = Nested { first = holder("h"), two = two("t"), owner = owner("o"), last = slot("last") }
+    print(x.last.name)
+}
+
+async void ofWide() {
+    print("-- wide")
+    var b3 = session("3b")
+    var x = Wide { text = "t".clone(), maybe = session("maybe"), pair = Two[2] { two("p"), two("q") }, three = (slot("3a"), b3, slot("3c")), slots = List<Slot> { slot("s1"), slot("s2") }, end = "e".clone() }
+    print(x.text)
+}
+
+async void ofWideNothingFirst() {
+    print("-- wide, nothing first")
+    var b3 = session("3b")
+    var x = Wide { text = "t".clone(), maybe = null, pair = Two[2] { two("p"), two("q") }, three = (slot("3a"), b3, slot("3c")), slots = List<Slot>(), end = "e".clone() }
+    print(x.text)
+}
+
+async void ofTuple() {
+    print("-- tuple")
+    var b = session("b")
+    var x = (slot("a"), b, slot("c"))
+    print(x.0.name)
+}
+
+async void ofUnion() {
+    print("-- union")
+    var x = Kind.Some(session("a"), "t".clone(), slot("b"))
+    print(x is None)
+}
+
+async void ofUnionTakenApart() {
+    print("-- union taken apart")
+    var x = Kind.Some(session("a"), "t".clone(), slot("b"))
+    match x {
+        None => print("none")
+        Some(a, text, b) => print($"{a.name}{text}{b.name}")
+    }
+}
+
+async void ofOption() {
+    print("-- option")
+    Two? x = two("x")
+    print(x is null)
+}
+
+async void ofList() {
+    print("-- list")
+    var xs = twos()
+    print(xs.length())
+}
+
+async void ofListClear() {
+    print("-- list clear")
+    var xs = twos()
+    xs.clear()
+    print("cleared")
+}
+
+async void ofListRemoveall() {
+    print("-- list removeAll")
+    var xs = twos()
+    xs.removeAll(x => x.slot.name != "b.2")
+    print("removed")
+}
+
+async void ofListAssigned() {
+    print("-- list assigned")
+    var xs = twos()
+    xs = List<Two> { two("n") }
+    print(xs.length())
+}
+
+async void ofListItemAssigned() {
+    print("-- list item assigned")
+    var xs = twos()
+    xs[1] = two("n")
+    print(xs.length())
+}
+
+async void ofForTakesList() {
+    print("-- for takes list")
+    var xs = twos()
+    for x in xs {
+        print($"round {x.slot.name}")
+    }
+}
+
+async void ofForTakesListBreaks() {
+    print("-- for takes list, breaks")
+    var xs = twos()
+    for x in xs {
+        print($"round {x.slot.name}")
+        break
+    }
+    print("after")
+}
+
+async void ofListOfHolders() {
+    print("-- list of holders")
+    var xs = List<Holder> { holder("h"), holder("i") }
+    print(xs.length())
+}
+
+async void ofListOfOwners() {
+    print("-- list of owners")
+    var xs = List<Owner> { owner("h"), owner("i") }
+    print(xs.length())
+}
+
+async void ofListOfLists() {
+    print("-- list of lists")
+    var xs = List<List<Two>> { twos(), List<Two> { two("z") } }
+    print(xs.length())
+}
+
+async void ofArray() {
+    print("-- array")
+    var xs = Two[2] { two("a"), two("b") }
+    print(xs[0].slot.name)
+}
+
+async void ofMap() {
+    print("-- map")
+    var m = HashMap<int, Two>()
+    m.add(1, two("a"))
+    m.add(2, two("b"))
+    print(m.length())
+}
+
+async void ofMapClear() {
+    print("-- map clear")
+    var m = HashMap<int, Two>()
+    m.add(1, two("a"))
+    m.add(2, two("b"))
+    m.clear()
+    print("cleared")
+}
+
+async void ofMapRemoveall() {
+    print("-- map removeAll")
+    var m = HashMap<int, Two>()
+    m.add(1, two("a"))
+    m.add(2, two("b"))
+    m.add(3, two("c"))
+    m.removeAll(e => e.key < 3)
+    print("removed")
+}
+
+async void ofMapAssigned() {
+    print("-- map assigned")
+    var m = HashMap<int, Two>()
+    m.add(1, two("a"))
+    m.add(2, two("b"))
+    m[1] = two("n")
+    print(m.length())
+}
+
+async void ofForTakesMap() {
+    print("-- for takes map")
+    var m = HashMap<int, Two>()
+    m.add(1, two("a"))
+    m.add(2, two("b"))
+    for e in m {
+        print($"round {e.key}")
+    }
+}
+
+async void ofShared() {
+    print("-- shared")
+    var p = new shared two("x")
+    print(p.slot.name)
+}
+
+async void ofSharedList() {
+    print("-- shared list")
+    var p = new shared List<Two> { two("a"), two("b") }
+    print(p.length())
+}
+
+async void ofPointer() {
+    print("-- pointer")
+    var p = new two("x")
+    print(p.slot.name)
+}
+
+async void ofListOfPointers() {
+    print("-- list of pointers")
+    var xs = List<Two*> { new two("a"), new two("b") }
+    print(xs.length())
+}
+
+async void ofTree() {
+    print("-- tree")
+    var n = node("top", List<Node> { node("x", List<Node> { node("x.x", List<Node>()) }), node("y", List<Node>()) })
+    print(n.name)
+}
+
+async void ofTreeWithoutDispose() {
+    print("-- tree without dispose")
+    var n = leafy("leaf", 2)
+    print(n.slot.name)
+}
+
+async void ofChain() {
+    print("-- chain")
+    var n = chain("link", 3)
+    print(n.slot.name)
+}
+
+async void ofInterface() {
+    print("-- interface")
+    IShape* s = new Square { a = session("a"), b = slot("b") }
+    print(s.sides())
+}
+
+async void ofListOfInterfaces() {
+    print("-- list of interfaces")
+    var xs = List<IShape*>()
+    xs.add(new Square { a = session("a"), b = slot("b") })
+    xs.add(new Circle { a = slot("c") })
+    xs.add(new Square { a = session("d"), b = slot("e") })
+    print(xs.length())
+}
+
+async void ofChannel() {
+    print("-- channel")
+    var notes = Channel<Two>(4)
+    var tx = notes.sender()
+    _ = await tx.sendAsync(two("a"))
+    _ = await tx.sendAsync(two("b"))
+    print("sent")
+}
+
+async void ofChannelInAStruct() {
+    print("-- channel in a struct")
+    var notes = Channel<Slot>(4)
+    var tx = notes.sender()
+    _ = await tx.sendAsync(slot("sent"))
+    var s = session("s")
+    var x = (s, notes, slot("t"))
+    _ = tx
+    print(x.0.name)
+}
+
+async void ofLocals() {
+    print("-- locals")
+    var a = two("a")
+    var b = slot("b")
+    var c = holder("c")
+    print(a.slot.name.length() + b.name.length() + c.name.length())
+}
+
+async void ofAssigned() {
+    print("-- assigned")
+    var x = two("x")
+    x = two("n")
+    print(x.slot.name)
+}
+
+async void ofFieldAssigned() {
+    print("-- field assigned")
+    var x = Nested { first = holder("h"), two = two("t"), owner = owner("o"), last = slot("last") }
+    x.two = two("n")
+    print(x.last.name)
+}
+
+async void ofLetGo() {
+    print("-- let go")
+    var x = two("x")
+    _ = x
+    print("let go")
+}
+
+async void ofStringsBetween() {
+    print("-- strings between")
+    var a = session("a")
+    var x = (a, "long enough to lie in a block of its own".clone(), slot("b"), List<string> { "c".clone() }, slot("d"))
+    print(x.1)
+}
+
+async void ofTree300Deep() {
+    print("-- tree, 300 deep")
+    if true {
+        var n = leafy("deep", 300)
+        print(n.slot.name)
+    }
+    var wanted = List<string>()
+    told(300, ref wanted)
+    compare(wanted)
+}
+
+async void ofChain600Long() {
+    print("-- chain, 600 long")
+    if true {
+        var n = chain("deep", 600)
+        print(n.slot.name)
+    }
+    var wanted = List<string>()
+    for at in 0..600 {
+        wanted.add($"session deep {600 - at}".toString())
+        wanted.add($"close deep {600 - at}".toString())
+    }
+    wanted.add("session deep end".clone())
+    wanted.add("close deep end".clone())
+    compare(wanted)
+}
+
+async void ofWhatBorrows() {
+    print("-- what borrows")
+    var text = $"a text in a block of its own, {41 + 1}".toString()
+    var xs = List<Beside> { Beside { session = session("1"), reader = Reader { text = text }, last = session("2") }, Beside { session = session("3"), reader = Reader { text = text }, last = session("4") } }
+    print(xs.length())
+}
+
+async void main() {
+    await ofTwo()
+    await ofHolder()
+    await ofOwner()
+    await ofNested()
+    await ofWide()
+    await ofWideNothingFirst()
+    await ofTuple()
+    await ofUnion()
+    await ofUnionTakenApart()
+    await ofOption()
+    await ofList()
+    await ofListClear()
+    await ofListRemoveall()
+    await ofListAssigned()
+    await ofListItemAssigned()
+    await ofForTakesList()
+    await ofForTakesListBreaks()
+    await ofListOfHolders()
+    await ofListOfOwners()
+    await ofListOfLists()
+    await ofArray()
+    await ofMap()
+    await ofMapClear()
+    await ofMapRemoveall()
+    await ofMapAssigned()
+    await ofForTakesMap()
+    await ofShared()
+    await ofSharedList()
+    await ofPointer()
+    await ofListOfPointers()
+    await ofTree()
+    await ofTreeWithoutDispose()
+    await ofChain()
+    await ofInterface()
+    await ofListOfInterfaces()
+    await ofChannel()
+    await ofChannelInAStruct()
+    await ofLocals()
+    await ofAssigned()
+    await ofFieldAssigned()
+    await ofLetGo()
+    await ofStringsBetween()
+    await ofTree300Deep()
+    await ofChain600Long()
+    await ofWhatBorrows()
+    print("the end")
+}

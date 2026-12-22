@@ -680,7 +680,7 @@ panic and `exit` end the program without running `dispose`.
 
 When ending a value has to wait, as a transaction rolled back over the network does, the struct writes
 `async void disposeAsync(ref this)` in place of `dispose`. It is awaited where the value ends, in the same order,
-and the function goes on when it is done:
+and the function goes on when it is done. A field written after such a value ends after it, once it was awaited:
 
 ```sg
 struct Transaction : IDisposable {

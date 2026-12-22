@@ -106,156 +106,156 @@ close bad
 close b of bad
 close two
 close b of two
-after the groups
+after the group
 panic: the end of a slot
   --> panic_task_group_dispose_rest_waits.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofListWaits` started here:
-  --> panic_task_group_dispose_rest_waits.sg:264:17
- 264 |     await alone(ofListWaits())
-     |                 ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_waits.sg:278:15
+ 278 |     group.add(ofListWaits())
+     |               ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_waits.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofListClearWaits` started here:
-  --> panic_task_group_dispose_rest_waits.sg:266:17
- 266 |     await alone(ofListClearWaits())
-     |                 ^^^^^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_waits.sg:280:15
+ 280 |     group.add(ofListClearWaits())
+     |               ^^^^^^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_waits.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofListRemoveallWaits` started here:
-  --> panic_task_group_dispose_rest_waits.sg:268:17
- 268 |     await alone(ofListRemoveallWaits())
-     |                 ^^^^^^^^^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_waits.sg:282:15
+ 282 |     group.add(ofListRemoveallWaits())
+     |               ^^^^^^^^^^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_waits.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofMapWaits` started here:
-  --> panic_task_group_dispose_rest_waits.sg:270:17
- 270 |     await alone(ofMapWaits())
-     |                 ^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_waits.sg:284:15
+ 284 |     group.add(ofMapWaits())
+     |               ^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_waits.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofMapAssignedKeyWaits` started here:
-  --> panic_task_group_dispose_rest_waits.sg:272:17
- 272 |     await alone(ofMapAssignedKeyWaits())
-     |                 ^^^^^^^^^^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_waits.sg:286:15
+ 286 |     group.add(ofMapAssignedKeyWaits())
+     |               ^^^^^^^^^^^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_waits.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofMixedStructWaits` started here:
-  --> panic_task_group_dispose_rest_waits.sg:274:17
- 274 |     await alone(ofMixedStructWaits())
-     |                 ^^^^^^^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_waits.sg:288:15
+ 288 |     group.add(ofMixedStructWaits())
+     |               ^^^^^^^^^^^^^^^^^^^^
 panic: the end of an owner
   --> panic_task_group_dispose_rest_waits.sg:36:13
  36 |             panic("the end of an owner")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofOwnDisposeWaits` started here:
-  --> panic_task_group_dispose_rest_waits.sg:276:17
- 276 |     await alone(ofOwnDisposeWaits())
-     |                 ^^^^^^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_waits.sg:290:15
+ 290 |     group.add(ofOwnDisposeWaits())
+     |               ^^^^^^^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_waits.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofTupleWaits` started here:
-  --> panic_task_group_dispose_rest_waits.sg:278:17
- 278 |     await alone(ofTupleWaits())
-     |                 ^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_waits.sg:292:15
+ 292 |     group.add(ofTupleWaits())
+     |               ^^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_waits.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofListOfOwnersFieldPanicsWaits` started here:
-  --> panic_task_group_dispose_rest_waits.sg:280:17
- 280 |     await alone(ofListOfOwnersFieldPanicsWaits())
-     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_waits.sg:294:15
+ 294 |     group.add(ofListOfOwnersFieldPanicsWaits())
+     |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_waits.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofForTakesListWaits` started here:
-  --> panic_task_group_dispose_rest_waits.sg:282:17
- 282 |     await alone(ofForTakesListWaits())
-     |                 ^^^^^^^^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_waits.sg:296:15
+ 296 |     group.add(ofForTakesListWaits())
+     |               ^^^^^^^^^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_waits.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofForTakesMapWaits` started here:
-  --> panic_task_group_dispose_rest_waits.sg:284:17
- 284 |     await alone(ofForTakesMapWaits())
-     |                 ^^^^^^^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_waits.sg:298:15
+ 298 |     group.add(ofForTakesMapWaits())
+     |               ^^^^^^^^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_waits.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofSharedStructWaits` started here:
-  --> panic_task_group_dispose_rest_waits.sg:286:17
- 286 |     await alone(ofSharedStructWaits())
-     |                 ^^^^^^^^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_waits.sg:300:15
+ 300 |     group.add(ofSharedStructWaits())
+     |               ^^^^^^^^^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_waits.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofUnionWaits` started here:
-  --> panic_task_group_dispose_rest_waits.sg:288:17
- 288 |     await alone(ofUnionWaits())
-     |                 ^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_waits.sg:302:15
+ 302 |     group.add(ofUnionWaits())
+     |               ^^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_waits.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofChannelWaits` started here:
-  --> panic_task_group_dispose_rest_waits.sg:290:17
- 290 |     await alone(ofChannelWaits())
-     |                 ^^^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_waits.sg:304:15
+ 304 |     group.add(ofChannelWaits())
+     |               ^^^^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_waits.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofItemsWaits` started here:
-  --> panic_task_group_dispose_rest_waits.sg:292:17
- 292 |     await alone(ofItemsWaits())
-     |                 ^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_waits.sg:306:15
+ 306 |     group.add(ofItemsWaits())
+     |               ^^^^^^^^^^^^^^
 panic: the end of a session
   --> panic_task_group_dispose_rest_waits.sg:55:13
  55 |             panic("the end of a session")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofListOfSessionsWaits` started here:
-  --> panic_task_group_dispose_rest_waits.sg:294:17
- 294 |     await alone(ofListOfSessionsWaits())
-     |                 ^^^^^^^^^^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_waits.sg:308:15
+ 308 |     group.add(ofListOfSessionsWaits())
+     |               ^^^^^^^^^^^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_waits.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofAFieldOfASessionPanicsWaits` started here:
-  --> panic_task_group_dispose_rest_waits.sg:296:17
- 296 |     await alone(ofAFieldOfASessionPanicsWaits())
-     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_waits.sg:310:15
+ 310 |     group.add(ofAFieldOfASessionPanicsWaits())
+     |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_waits.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofTwoTasksWaits` started here:
-  --> panic_task_group_dispose_rest_waits.sg:298:17
- 298 |     await alone(ofTwoTasksWaits())
-     |                 ^^^^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_waits.sg:312:15
+ 312 |     group.add(ofTwoTasksWaits())
+     |               ^^^^^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_waits.sg:10:13
  10 |             panic("the end of a slot")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofAListOfTasksWaits` started here:
-  --> panic_task_group_dispose_rest_waits.sg:300:17
- 300 |     await alone(ofAListOfTasksWaits())
-     |                 ^^^^^^^^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_waits.sg:314:15
+ 314 |     group.add(ofAListOfTasksWaits())
+     |               ^^^^^^^^^^^^^^^^^^^^^

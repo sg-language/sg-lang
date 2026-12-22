@@ -85,132 +85,132 @@ close bad
 close given
 close b of given
 close x
-after the groups
+after the group
 panic: the end of a slot
   --> panic_task_group_dispose_rest_returned.sg:9:13
  9 |             panic("the end of a slot")
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_returned.sg:296:21
- 296 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_returned.sg:296:19
+ 296 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_returned.sg:9:13
  9 |             panic("the end of a slot")
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_returned.sg:296:21
- 296 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_returned.sg:296:19
+ 296 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_returned.sg:9:13
  9 |             panic("the end of a slot")
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_returned.sg:296:21
- 296 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_returned.sg:296:19
+ 296 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_returned.sg:9:13
  9 |             panic("the end of a slot")
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_returned.sg:296:21
- 296 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_returned.sg:296:19
+ 296 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_returned.sg:9:13
  9 |             panic("the end of a slot")
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_returned.sg:296:21
- 296 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_returned.sg:296:19
+ 296 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_returned.sg:9:13
  9 |             panic("the end of a slot")
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_returned.sg:296:21
- 296 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_returned.sg:296:19
+ 296 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_returned.sg:9:13
  9 |             panic("the end of a slot")
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_returned.sg:296:21
- 296 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_returned.sg:296:19
+ 296 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_returned.sg:9:13
  9 |             panic("the end of a slot")
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_returned.sg:296:21
- 296 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_returned.sg:296:19
+ 296 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_returned.sg:9:13
  9 |             panic("the end of a slot")
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_returned.sg:296:21
- 296 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_returned.sg:296:19
+ 296 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_returned.sg:9:13
  9 |             panic("the end of a slot")
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_returned.sg:296:21
- 296 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_returned.sg:296:19
+ 296 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_returned.sg:9:13
  9 |             panic("the end of a slot")
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_returned.sg:296:21
- 296 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_returned.sg:296:19
+ 296 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_returned.sg:9:13
  9 |             panic("the end of a slot")
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_returned.sg:296:21
- 296 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_returned.sg:296:19
+ 296 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_returned.sg:9:13
  9 |             panic("the end of a slot")
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofReturnedWaits` started here:
-  --> panic_task_group_dispose_rest_returned.sg:299:17
- 299 |     await alone(ofReturnedWaits())
-     |                 ^^^^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_returned.sg:299:15
+ 299 |     group.add(ofReturnedWaits())
+     |               ^^^^^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_returned.sg:9:13
  9 |             panic("the end of a slot")
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofReturnedByNameWaits` started here:
-  --> panic_task_group_dispose_rest_returned.sg:301:17
- 301 |     await alone(ofReturnedByNameWaits())
-     |                 ^^^^^^^^^^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_returned.sg:301:15
+ 301 |     group.add(ofReturnedByNameWaits())
+     |               ^^^^^^^^^^^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_returned.sg:9:13
  9 |             panic("the end of a slot")
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofLeftByTryWaits` started here:
-  --> panic_task_group_dispose_rest_returned.sg:303:17
- 303 |     await alone(ofLeftByTryWaits())
-     |                 ^^^^^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_returned.sg:303:15
+ 303 |     group.add(ofLeftByTryWaits())
+     |               ^^^^^^^^^^^^^^^^^^
 panic: the end of a slot
   --> panic_task_group_dispose_rest_returned.sg:9:13
  9 |             panic("the end of a slot")
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ofReturnedWithOthersWaits` started here:
-  --> panic_task_group_dispose_rest_returned.sg:305:17
- 305 |     await alone(ofReturnedWithOthersWaits())
-     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_returned.sg:305:15
+ 305 |     group.add(ofReturnedWithOthersWaits())
+     |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^

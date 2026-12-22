@@ -6,6 +6,6 @@ panic: the end of a node
  23 |             panic("the end of a node")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_deep.sg:175:21
- 175 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_deep.sg:173:19
+ 173 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^

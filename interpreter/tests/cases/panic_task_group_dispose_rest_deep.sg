@@ -151,6 +151,7 @@ async void ending(int which) {
 }
 
 async void ofTreeInsideWaits() {
+    print("-- tree, inside, in a function that waits")
     await Task.delay(1)
     var n = Node { name = "top".clone(), slot = open("s"), children = List<Node> { leaf("bad"), leaf("y") } }
     print(n.children.length())
@@ -158,25 +159,23 @@ async void ofTreeInsideWaits() {
 }
 
 async void ofDeepChainFarWaits() {
+    print("-- deep chain, far, in a function that waits")
     await Task.delay(1)
     var n = chain(700, 500)
     print(n.at)
     await Task.delay(1)
 }
 
-async void alone(Task<void> task) {
-    var group = TaskGroup()
-    group.add(task)
-    await group.whenAll()
-}
-
 async void main() {
+    var group = TaskGroup(1)
     for which in 0..9 {
-        await alone(ending(which))
+        await group.whenRoom()
+        group.add(ending(which))
     }
-    print("-- tree, inside, in a function that waits")
-    await alone(ofTreeInsideWaits())
-    print("-- deep chain, far, in a function that waits")
-    await alone(ofDeepChainFarWaits())
-    print("after the groups")
+    await group.whenRoom()
+    group.add(ofTreeInsideWaits())
+    await group.whenRoom()
+    group.add(ofDeepChainFarWaits())
+    await group.whenAll()
+    print("after the group")
 }

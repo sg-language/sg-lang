@@ -2968,6 +2968,16 @@ fn unpointed(ty: &Ty) -> &Ty {
     }
 }
 
+/// A part of a value that owns something, where the drop of the value ends it.
+struct Ending {
+    ty: Ty,
+    place: String,
+    /// It runs a `dispose`, and a part before it, or a value dropped before in the same drop, may
+    /// wait for its `disposeAsync` on the list of the task: then this one waits behind it
+    /// (choice 4084).
+    later: bool,
+}
+
 /// The body of a step of the list that drops a deep value (`runtime/deep.c`), which goes on
 /// from its part `i`: a part `(false, statement)` runs where it is; a part `(true, statement)`
 /// goes into a value whose type holds itself and gives back what is to be dropped next (see
@@ -4174,7 +4184,7 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.glue, "static inline void sg_ended_{name}({list}** held) {{ {list}* v = *held; {FREED} }}");
                 format!("__attribute__((cleanup(sg_ended_{name}), unused)) {list}* sg_held = v; sg_run_{}(v->ptr, from, v->len, 0);", self.run_glue(item, &held))
             }
-            false => format!("for (int64_t i = from; i < v->len; i++) sg_drop_{task}(&v->ptr[i]); {FREED}"),
+            false => format!("for (int64_t i = from; i < v->len; i++) {} {FREED}", self.item_drop(item, "v->ptr[i]")),
         };
         let _ = writeln!(
             self.glue,
@@ -4287,7 +4297,8 @@ impl<'a> Emitter<'a> {
         // A link that ends with `disposeAsync` goes on the list of its task, which ends the next one
         // after it (see `deep`). One whose `dispose` may panic, where that is unwound, is dropped as
         // any value that holds itself: the links after it end as the panic goes through.
-        if self.disposes_async(of) || self.end_may_panic(inner) {
+        // So is one a part of which waits for its end: the links after it wait with it.
+        if self.disposes_async(of) || self.end_may_panic(inner) || self.mixes(inner) {
             return Ok(None);
         }
         let decl: &'a StructDecl = self.structs[of.as_str()];
@@ -4668,9 +4679,11 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(code, "static inline bool sg_keq_{name}({key_c} const* held, {given} key) {{ return {equal}; }}");
                 let _ = writeln!(code, "static inline {given} sg_kof_{name}({key_c} const* held) {{ return {of}; }}");
                 let _ = writeln!(code, "static void sg_kshow_{name}(sg_string* out, {given} key, const char* at) {{ (void)at; {show} }}");
-                let drop_key = if self.droppable(key) { self.drop_of(key, "$") } else { String::new() };
+                // Entries, and what each holds, that end one after the other (`Ending::later`).
+                let later = [Some(&**key), value.as_ref()].into_iter().flatten().any(|part| self.waits(part)) && [Some(&**key), value.as_ref()].into_iter().flatten().any(|part| self.ends_at_once(part));
+                let drop_key = if self.droppable(key) { self.part_drop(key, "$", false, later) } else { String::new() };
                 let drop_value = match &value {
-                    Some(value) if self.droppable(value) => self.drop_of(value, "$.m_value"),
+                    Some(value) if self.droppable(value) => self.part_drop(value, "$.m_value", false, later),
                     _ => String::new(),
                 };
                 let mut lines = table_lines(value.is_some());
@@ -4689,9 +4702,9 @@ impl<'a> Emitter<'a> {
                         &format!("static void sg_drop_from_@N(sg_@N* m, int64_t from) {{ sg_dropd_from_@N(m, from, 0); }}\nSG_DEEP_PART void sg_dropd_@N(sg_@N* m, int d) {{ sg_dropd_from_@N(m, 0, d); }}\n{WHOLE}"),
                         1,
                     );
-                    let key_d = if self.droppable(key) { self.drop_deeper(key, "$.m_key") } else { String::new() };
+                    let key_d = if self.droppable(key) { self.part_drop(key, "$.m_key", true, later) } else { String::new() };
                     let value_d = match &value {
-                        Some(value) if self.droppable(value) => self.drop_deeper(value, "$.m_value"),
+                        Some(value) if self.droppable(value) => self.part_drop(value, "$.m_value", true, later),
                         _ => String::new(),
                     };
                     marks.push(("@DROPD(", format!("{key_d} {value_d}")));
@@ -4699,16 +4712,16 @@ impl<'a> Emitter<'a> {
                 // What an entry holds, in the order it ends.
                 let mut entry_parts = Vec::new();
                 if self.droppable(key) {
-                    entry_parts.push(((**key).clone(), "v->m_key".to_string()));
+                    entry_parts.push(Ending { ty: (**key).clone(), place: "v->m_key".to_string(), later });
                 }
                 if let Some(value) = value.as_ref().filter(|value| self.droppable(value)) {
-                    entry_parts.push((value.clone(), "v->m_value".to_string()));
+                    entry_parts.push(Ending { ty: value.clone(), place: "v->m_value".to_string(), later });
                 }
                 // Entries whose end may panic end by `sg_run_E_...`, and the blocks after them.
                 if may_panic {
                     let each = match self.parts_ended("", &entry_parts, deep) {
                         Some(each) => each,
-                        None => entry_parts.iter().map(|(ty, place)| if deep { self.drop_deeper(ty, place) } else { self.drop_of(ty, place) } + " ").collect(),
+                        None => entry_parts.iter().map(|part| self.part_drop(&part.ty, &part.place, deep, part.later) + " ").collect(),
                     };
                     self.run_of(&format!("E_{name}"), &format!("sg_E_{name}"), each.trim_end());
                     let looped = if deep { "for (int64_t i = from; i < m->len; i++) { @DROPD(m->entries[i]) }" } else { "for (int64_t i = from; i < m->len; i++) { @DROPE(m->entries[i]) }" };
@@ -4758,10 +4771,10 @@ impl<'a> Emitter<'a> {
                     self.deep_protos(&name, &format!("sg_{name}"), true, "static");
                     let mut parts = Vec::new();
                     if self.droppable(key) {
-                        parts.push(self.step_part(key, "v->m_key"));
+                        parts.push(self.step_part(key, "v->m_key", later));
                     }
                     if let Some(value) = value.as_ref().filter(|value| self.droppable(value)) {
-                        parts.push(self.step_part(value, "v->m_value"));
+                        parts.push(self.step_part(value, "v->m_value", later));
                     }
                     let _ = writeln!(
                         code,
@@ -4877,7 +4890,7 @@ impl<'a> Emitter<'a> {
                 let held = self.ctype(item, span)?;
                 let list = format!("sg_{name}");
                 let _ = writeln!(self.types, "typedef struct {{ {held}* ptr; int64_t len; int64_t cap; }} {list};");
-                let drop_item = if self.droppable(item) { self.drop_of(item, "v->ptr[i]") } else { String::new() };
+                let drop_item = if self.droppable(item) { self.item_drop(item, "v->ptr[i]") } else { String::new() };
                 // Items whose end may panic end by `sg_run_...`, and the block after them.
                 let run = self.end_may_panic(item).then(|| self.run_glue(item, &held));
                 let block = format!("SG_BLOCK sg_held = {{ v->ptr, _Alignof({held}) }};");
@@ -4889,7 +4902,8 @@ impl<'a> Emitter<'a> {
                     // Items that hold the list: each one call deeper, and past `SG_DEEP` by the list
                     // on the heap, which goes on with the list at its next item (choice 2692).
                     self.deep_protos(&name, &list, true, "static");
-                    let (drop, step) = (self.drop_deeper(item, "v->ptr[i]"), self.deep_step_of(item, "v->ptr[i]"));
+                    let later = self.mixes(item);
+                    let (drop, step) = (self.part_drop(item, "v->ptr[i]", true, later), self.deep_step_of(item, "v->ptr[i]"));
                     let ended = match &run {
                         Some(of) => format!("{block}\n    sg_run_{of}(v->ptr, from, v->len, d + 1);"),
                         None => format!("for (int64_t i = from; i < v->len; i++) {drop}\n    sg_free_as(v->ptr, __typeof__(*v->ptr));"),
@@ -4980,7 +4994,7 @@ impl<'a> Emitter<'a> {
                     "static inline {held}* sg_ats_{name}({array}* v, int64_t at, const sg_sum* sum, const char* loc) {{ if (__builtin_expect((uint64_t)at >= (uint64_t){length}, 0)) sg_item_sum_fail(at, {length}, sum, loc); return &v->items[at]; }}"
                 );
                 if self.droppable(item) {
-                    let (drop, forget) = (self.drop_of(item, "v->items[i]"), self.move_of(item, "v->items[i]"));
+                    let (drop, forget) = (self.item_drop(item, "v->items[i]"), self.move_of(item, "v->items[i]"));
                     let run = self.end_may_panic(item).then(|| self.run_glue(item, &held));
                     let _ = writeln!(
                         self.glue_protos,
@@ -4988,7 +5002,8 @@ impl<'a> Emitter<'a> {
                     );
                     if self.deep(ty) {
                         self.deep_protos(&name, &array, true, "SG_DEEP_PART");
-                        let (drop, step) = (self.drop_deeper(item, "v->items[i]"), self.deep_step_of(item, "v->items[i]"));
+                        let later = self.mixes(item);
+                        let (drop, step) = (self.part_drop(item, "v->items[i]", true, later), self.deep_step_of(item, "v->items[i]"));
                         let ended = match &run {
                             Some(of) => format!("sg_run_{of}(v->items, from, {length}, d + 1);"),
                             None => format!("for (int64_t i = from; i < {length}; i++) {drop}"),
@@ -5869,8 +5884,16 @@ impl<'a> Emitter<'a> {
     }
 
     /// A part of a step of the list that drops a deep value (see `staged`): the value at `place`,
-    /// put on the list when its type holds itself, dropped at once when it does not.
-    fn step_part(&self, ty: &Ty, place: &str) -> (bool, String) {
+    /// put on the list when its type holds itself, dropped at once when it does not. `later`: as in
+    /// `Ending`.
+    fn step_part(&mut self, ty: &Ty, place: &str, later: bool) -> (bool, String) {
+        if later {
+            let of = self.later_glue(ty);
+            return match self.step_part(ty, place, false) {
+                (true, step) => (true, format!("if (sg_later_{of}(&{place})) return SG_DEEP_DONE; {step}")),
+                (false, drop) => (true, format!("if (!sg_later_{of}(&{place})) {{ {drop}}} return SG_DEEP_DONE;")),
+            };
+        }
         if !self.deep(ty) {
             // One that may panic is the last its step does: the list goes on after it.
             return match self.end_may_panic(ty) {
@@ -5891,11 +5914,12 @@ impl<'a> Emitter<'a> {
     /// The C that drops the value at `place` inside a step of the list (see `staged`): given back
     /// to be dropped next when its type holds itself, at once when it does not, nothing when it
     /// owns nothing.
-    fn deep_step_of(&self, ty: &Ty, place: &str) -> String {
+    fn deep_step_of(&mut self, ty: &Ty, place: &str) -> String {
         if !self.droppable(ty) {
             return String::new();
         }
-        match self.step_part(ty, place) {
+        let later = self.mixes(ty);
+        match self.step_part(ty, place, later) {
             (true, step) => step,
             (false, drop) => drop,
         }
@@ -6021,34 +6045,106 @@ impl<'a> Emitter<'a> {
     /// it is declared before it, the last first, with a cleanup that ends it (`SG_PART`), whether
     /// the drop returns or a panic goes through it. `deep`: the parts are one call deeper (`deep`).
     /// `None` when nothing that ends there may panic with a part after it.
-    fn parts_ended(&mut self, first: &str, parts: &[(Ty, String)], deep: bool) -> Option<String> {
+    fn parts_ended(&mut self, first: &str, parts: &[Ending], deep: bool) -> Option<String> {
         let kept = match first.is_empty() {
             false if self.unwinds => 0,
-            _ => parts.iter().position(|(ty, _)| self.end_may_panic(ty))? + 1,
+            _ => parts.iter().position(|part| self.end_may_panic(&part.ty))? + 1,
         };
         if kept >= parts.len() {
             return None;
         }
         let mut out = String::new();
-        for (at, (ty, place)) in parts.iter().enumerate().skip(kept).rev() {
-            let of = self.part_glue(ty);
+        for (at, Ending { ty, place, later }) in parts.iter().enumerate().skip(kept).rev() {
+            let of = self.part_glue(ty, *later);
             let _ = write!(out, "SG_PART({of}) sg_part_{at} = {{ &{place}, {} }}; ", if deep { "d + 1" } else { "0" });
         }
         out.push_str(first);
-        for (ty, place) in &parts[..kept] {
-            let _ = write!(out, "{} ", if deep { self.drop_deeper(ty, place) } else { self.drop_of(ty, place) });
+        for Ending { ty, place, later } in &parts[..kept] {
+            let _ = write!(out, "{} ", self.part_drop(ty, place, deep, *later));
         }
         Some(out)
     }
 
     /// Writes, once for a type, the cleanup that ends a part of a value (`SG_PART`), and gives the
-    /// name of the type in it.
-    fn part_glue(&mut self, ty: &Ty) -> String {
-        let of = mangle(ty).expect("what is dropped has a C type");
+    /// name of the type in it. `later`: as in `Ending`.
+    fn part_glue(&mut self, ty: &Ty, later: bool) -> String {
+        let held = mangle(ty).expect("what is dropped has a C type");
+        let of = if later { format!("later_{held}") } else { held.clone() };
         if self.made.insert(format!("sg_part_{of}")) {
-            let drop = if self.deep(ty) { format!("sg_dropd_{of}(e->p, e->d);") } else { format!("sg_drop_{of}(e->p);") };
+            let mut drop = if self.deep(ty) { format!("sg_dropd_{held}(e->p, e->d);") } else { format!("sg_drop_{held}(e->p);") };
+            if later {
+                drop = format!("if (!sg_later_{}(e->p)) {drop}", self.later_glue(ty));
+            }
             let _ = writeln!(self.glue_protos, "static inline void sg_part_{of}(sg_part* e);");
             let _ = writeln!(self.glue, "static inline void sg_part_{of}(sg_part* e) {{ {drop} }}");
+        }
+        of
+    }
+
+    /// Whether a value of this type holds, at some depth, one that ends with `disposeAsync`, whose
+    /// end waits on the list of its task (`sg_end_put`).
+    fn waits(&self, ty: &Ty) -> bool {
+        self.owns_closing(ty, &mut Vec::new(), false)
+    }
+
+    /// Whether the drop of a value of this type may run a `dispose` that does not wait, before
+    /// what waits in it: what a value with a `disposeAsync` holds ends after that.
+    fn ends_at_once(&self, ty: &Ty) -> bool {
+        let Some(name) = mangle(unpointed(ty)) else { return false };
+        self.once("at once", &name, || {
+            let (mut seen, mut left) = (HashSet::new(), vec![ty.clone()]);
+            while let Some(ty) = left.pop() {
+                match unpointed(&ty) {
+                    Ty::Item => return true,
+                    Ty::Struct(name) if self.disposes_async(name) => {}
+                    Ty::Struct(name) if self.structs.get(name.as_str()).is_some_and(|decl| decl.disposable()) => return true,
+                    Ty::Task(inner) | Ty::Channel(inner) | Ty::Sender(inner) => left.push((**inner).clone()),
+                    Ty::Entry(key, value) => left.extend([(**key).clone(), (**value).clone()]),
+                    ty => {
+                        if mangle(ty).is_some_and(|name| seen.insert(name)) {
+                            left.extend(self.owned_parts(ty));
+                        }
+                    }
+                }
+            }
+            false
+        })
+    }
+
+    /// Whether, of values of this type that end one after the other, one may run a `dispose` that
+    /// does not wait while another before it still waits for its end (`Ending::later`).
+    fn mixes(&self, ty: &Ty) -> bool {
+        self.waits(ty) && self.ends_at_once(ty)
+    }
+
+    /// The C statement that ends a part of a value, at `place`, in the drop of the value: one
+    /// call deeper (`deep`), and after what waits for its end (`later`, see `Ending`).
+    fn part_drop(&mut self, ty: &Ty, place: &str, deep: bool, later: bool) -> String {
+        let drop = if deep { self.drop_deeper(ty, place) } else { self.drop_of(ty, place) };
+        match later {
+            true => format!("if (!sg_later_{}(&{place})) {{ {drop} }}", self.later_glue(ty)),
+            false => drop,
+        }
+    }
+
+    /// The same for one of a run of values that end one after the other.
+    fn item_drop(&mut self, ty: &Ty, place: &str) -> String {
+        let later = self.mixes(ty);
+        self.part_drop(ty, place, false, later)
+    }
+
+    /// Writes, once for a type, `sg_later_<of>(v)`, and gives `of`: when a value dropped before
+    /// waits for its end, `v` goes behind it on the list of the task and the answer is true
+    /// (`sg_end_later`, choice 4084); otherwise nothing is done, and it is to be dropped.
+    fn later_glue(&mut self, ty: &Ty) -> String {
+        let of = mangle(ty).expect("what is dropped has a C type");
+        if self.made.insert(format!("sg_later_{of}")) {
+            let ctype = self.ctype(ty, Span::new(0, 0)).expect("the type of a part is known");
+            let _ = writeln!(self.glue_protos, "static bool sg_later_{of}({ctype}* v);");
+            let _ = writeln!(
+                self.glue,
+                "#if SG_CLOSING\nstatic void sg_later_end_{of}(void* p) {{ sg_drop_{of}(p); }}\n#endif\nstatic bool sg_later_{of}({ctype}* v) {{\n#if SG_CLOSING\n    if (sg_ends_wait()) {{ sg_end_later(v, sizeof *v, _Alignof({ctype}), sg_later_end_{of}); return true; }}\n#endif\n    (void)v;\n    return false;\n}}"
+            );
         }
         of
     }
@@ -6058,7 +6154,10 @@ impl<'a> Emitter<'a> {
     /// panics keeps no other from its end (`SG_REST`).
     fn run_glue(&mut self, ty: &Ty, ctype: &str) -> String {
         let of = mangle(ty).expect("what is dropped has a C type");
-        let drop = if self.deep(ty) { format!("sg_dropd_{of}(v, d);") } else { format!("sg_drop_{of}(v);") };
+        let mut drop = if self.deep(ty) { format!("sg_dropd_{of}(v, d);") } else { format!("sg_drop_{of}(v);") };
+        if self.mixes(ty) {
+            drop = format!("if (!sg_later_{}(v)) {drop}", self.later_glue(ty));
+        }
         self.run_of(&of, ctype, &drop);
         of
     }
@@ -7491,7 +7590,7 @@ impl<'a> Emitter<'a> {
                 )
             }
             "intersectWith" => {
-                let drop = if self.droppable(key) { self.drop_of(key, "gone") } else { String::new() };
+                let drop = if self.droppable(key) { self.item_drop(key, "gone") } else { String::new() };
                 format!(
                     "if (b->len == 0) {{ sg_clear_{name}(a); return; }} for (int64_t i = a->len - 1; i >= 0; i--) if (sg_find_{name}(b, sg_kof_{name}(&a->entries[i].m_key)) < 0) \
                      {{ {key_c} gone = a->entries[i].m_key; sg_take_{name}(a, i); {drop} (void)gone; }}"
@@ -8071,7 +8170,12 @@ impl<'a> Emitter<'a> {
         if self.made.insert(helper.clone()) {
             let extra = called.given.as_ref().map_or(String::new(), |given| format!(", {} f", given.ctype));
             let test = called.on(&[self.item_given(&item, &params[0], &format!("&{at}"), span)?]);
-            let drop = if self.droppable(&item) { format!("sg_drop_{}(&{at});", mangle(&item).ok_or_else(|| not_yet(span, &format!("the type `{table}`")))?) } else { String::new() };
+            let drop = match (self.droppable(&item), &item) {
+                (false, _) => String::new(),
+                // The parts of an entry look at what waits themselves (`sg_drop_E_...`).
+                (true, Ty::Entry(..)) => format!("sg_drop_{}(&{at});", mangle(&item).ok_or_else(|| not_yet(span, &format!("the type `{table}`")))?),
+                (true, _) => self.item_drop(&item, at),
+            };
             let ended = match self.end_may_panic(&item) {
                 true => format!("sg_run_E_{name}(m->entries, stay, held, 0);"),
                 false => format!("for (int64_t i = stay; i < held; i++) {{ {drop} }}"),
@@ -8203,7 +8307,7 @@ impl<'a> Emitter<'a> {
                 if self.ends_seen(item, &mut Vec::new()) {
                     let ended = match self.end_may_panic(item) {
                         true => format!("sg_run_{}(l->ptr, w, held, 0);", self.run_glue(item, &held)),
-                        false => format!("for (int64_t i = w; i < held; i++) sg_drop_{}(&l->ptr[i]);", mangle(item).ok_or_else(missing)?),
+                        false => format!("for (int64_t i = w; i < held; i++) {}", self.item_drop(item, "l->ptr[i]")),
                     };
                     let _ = writeln!(
                         self.glue,
@@ -8359,7 +8463,8 @@ impl<'a> Emitter<'a> {
         if self.made.insert(name.clone()) {
             let held = self.ctype(item, Span::new(0, 0)).expect("the type of the item is known");
             let _ = writeln!(self.glue_protos, "static void {name}(void* p);");
-            let _ = writeln!(self.glue, "static void {name}(void* p) {{ {} }}", self.drop_of(item, &format!("(*({held}*)p)")));
+            let drop = self.item_drop(item, &format!("(*({held}*)p)"));
+            let _ = writeln!(self.glue, "static void {name}(void* p) {{ {drop} }}");
         }
         name
     }
@@ -8505,11 +8610,12 @@ impl<'a> Emitter<'a> {
             }
             if self.droppable(&ty) {
                 let place = format!("v->m_{}", field.name);
-                let _ = writeln!(drops, "    {}", self.drop_of(&ty, &place));
-                let _ = writeln!(deep_drops, "    {}", self.drop_deeper(&ty, &place));
-                steps.push(self.step_part(&ty, &place));
+                let later = parts.iter().any(|part: &Ending| self.waits(&part.ty)) && self.ends_at_once(&ty);
+                let _ = writeln!(drops, "    {}", self.part_drop(&ty, &place, false, later));
+                let _ = writeln!(deep_drops, "    {}", self.part_drop(&ty, &place, true, later));
+                steps.push(self.step_part(&ty, &place, later));
                 let _ = writeln!(forgets, "    (void){};", self.move_of(&ty, &place));
-                parts.push((ty, place));
+                parts.push(Ending { ty, place, later });
             }
         }
         // Its own `dispose` comes first. One left out of the C (one that needs what this system does
@@ -8545,8 +8651,8 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.glue_protos, "static sg_task* sg_ends_S_{name}(void* p);\nstatic void sg_endr_S_{name}(void* p);");
                 let _ = writeln!(self.ending_starts, "static sg_task* sg_ends_S_{name}(void* p) {{ sg_site site = *{site}; site.name = sg_job_now->name; site.at = sg_job_now->at; return &a_start_{start}(&site, (S_{name}*)p)->head; }}");
                 // What ends after it: nothing when no field of the value holds anything to end.
-                let _ = writeln!(self.glue, "static void sg_endr_S_{name}(void* p) {{\n    S_{name} held = *(S_{name}*)p;\n    S_{name}* v = &held;\n    (void)v;\n    free(p);\n{drops}}}");
-                drops = format!("    if (v->sg_gone) return;\n    v->sg_gone = 1;\n    S_{name}* held = malloc(sizeof *held);\n    if (!held) abort();\n    *held = *v;\n    sg_end_put(held, sg_ends_S_{name}, sg_endr_S_{name});\n");
+                let _ = writeln!(self.glue, "static void sg_endr_S_{name}(void* p) {{\n    S_{name} held = *(S_{name}*)p;\n    S_{name}* v = &held;\n    (void)v;\n    sg_free_as(p, S_{name});\n{drops}}}");
+                drops = format!("    if (v->sg_gone) return;\n    v->sg_gone = 1;\n    S_{name}* held = sg_alloc(sizeof *held, _Alignof(S_{name}));\n    if (!held) abort();\n    *held = *v;\n    sg_end_put(held, sg_ends_S_{name}, sg_endr_S_{name});\n");
             } else {
                 drops.insert_str(0, "    if (v->sg_gone) return;\n    v->sg_gone = 1;\n");
             }
@@ -8674,10 +8780,11 @@ impl<'a> Emitter<'a> {
                 let _ = write!(fields, "{} m_{}; ", self.ctype(&ty, field.ty.span)?, field.name);
                 if self.droppable(&ty) {
                     let place = format!("v->u.v{index}.m_{}", field.name);
-                    let _ = write!(drops, "{} ", self.drop_of(&ty, &place));
-                    let _ = write!(deep_drops, "{} ", self.drop_deeper(&ty, &place));
-                    steps.push(self.step_part(&ty, &place));
-                    parts.push((ty, place));
+                    let later = parts.iter().any(|part: &Ending| self.waits(&part.ty)) && self.ends_at_once(&ty);
+                    let _ = write!(drops, "{} ", self.part_drop(&ty, &place, false, later));
+                    let _ = write!(deep_drops, "{} ", self.part_drop(&ty, &place, true, later));
+                    steps.push(self.step_part(&ty, &place, later));
+                    parts.push(Ending { ty, place, later });
                 }
             }
             if !fields.is_empty() {

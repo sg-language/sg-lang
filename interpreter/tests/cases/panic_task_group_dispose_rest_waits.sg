@@ -104,6 +104,7 @@ Pair pair(string name) {
 }
 
 async void ofListWaits() {
+    print("-- list, in a function that waits")
     await Task.delay(1)
     var xs = three()
     print(xs.length())
@@ -111,6 +112,7 @@ async void ofListWaits() {
 }
 
 async void ofListClearWaits() {
+    print("-- list clear, in a function that waits")
     await Task.delay(1)
     var xs = three()
     xs.clear()
@@ -119,6 +121,7 @@ async void ofListClearWaits() {
 }
 
 async void ofListRemoveallWaits() {
+    print("-- list removeAll, in a function that waits")
     await Task.delay(1)
     var xs = three()
     xs.removeAll(x => x.name != "c")
@@ -127,6 +130,7 @@ async void ofListRemoveallWaits() {
 }
 
 async void ofMapWaits() {
+    print("-- map, in a function that waits")
     await Task.delay(1)
     var m = HashMap<int, Slot> { {1, open("bad")}, {2, open("b")}, {3, open("c")} }
     print(m.length())
@@ -134,6 +138,7 @@ async void ofMapWaits() {
 }
 
 async void ofMapAssignedKeyWaits() {
+    print("-- map assigned key, in a function that waits")
     await Task.delay(1)
     var m = HashMap<string, Pair> { {"k", pair("bad")}, {"l", pair("l")} }
     m["k"] = pair("n")
@@ -142,6 +147,7 @@ async void ofMapAssignedKeyWaits() {
 }
 
 async void ofMixedStructWaits() {
+    print("-- mixed struct, in a function that waits")
     await Task.delay(1)
     var p = Mixed { first = "first".clone(), a = open("bad"), second = "second".clone(), b = open("b"), third = List<string> { "x".clone() } }
     print(p.a.name)
@@ -149,6 +155,7 @@ async void ofMixedStructWaits() {
 }
 
 async void ofOwnDisposeWaits() {
+    print("-- own dispose, in a function that waits")
     await Task.delay(1)
     var o = owner("bad")
     print(o.a.name)
@@ -156,6 +163,7 @@ async void ofOwnDisposeWaits() {
 }
 
 async void ofTupleWaits() {
+    print("-- tuple, in a function that waits")
     await Task.delay(1)
     var t = (open("bad"), open("b"), open("c"))
     print(t.0.name)
@@ -163,6 +171,7 @@ async void ofTupleWaits() {
 }
 
 async void ofListOfOwnersFieldPanicsWaits() {
+    print("-- list of owners, field panics, in a function that waits")
     await Task.delay(1)
     var xs = List<Owner> { Owner { name = "n".clone(), a = open("bad"), b = open("n.b") }, owner("o"), owner("p") }
     print(xs.length())
@@ -170,6 +179,7 @@ async void ofListOfOwnersFieldPanicsWaits() {
 }
 
 async void ofForTakesListWaits() {
+    print("-- for takes list, in a function that waits")
     await Task.delay(1)
     var xs = three()
     for x in xs {
@@ -179,6 +189,7 @@ async void ofForTakesListWaits() {
 }
 
 async void ofForTakesMapWaits() {
+    print("-- for takes map, in a function that waits")
     await Task.delay(1)
     var m = HashMap<int, Slot> { {1, open("bad")}, {2, open("b")}, {3, open("c")} }
     for e in m {
@@ -188,6 +199,7 @@ async void ofForTakesMapWaits() {
 }
 
 async void ofSharedStructWaits() {
+    print("-- shared struct, in a function that waits")
     await Task.delay(1)
     var p = new shared Pair { a = open("bad"), b = open("b") }
     print(p.a.name)
@@ -195,6 +207,7 @@ async void ofSharedStructWaits() {
 }
 
 async void ofUnionWaits() {
+    print("-- union, in a function that waits")
     await Task.delay(1)
     var k = Kind.Two(open("bad"), "text".clone(), open("b"))
     print(k is None)
@@ -202,6 +215,7 @@ async void ofUnionWaits() {
 }
 
 async void ofChannelWaits() {
+    print("-- channel, in a function that waits")
     await Task.delay(1)
     var notes = Channel<Slot>(4)
     var tx = notes.sender()
@@ -213,6 +227,7 @@ async void ofChannelWaits() {
 }
 
 async void ofItemsWaits() {
+    print("-- items, in a function that waits")
     await Task.delay(1)
     var items = Items()
     items.set("a", pair("bad"))
@@ -222,6 +237,7 @@ async void ofItemsWaits() {
 }
 
 async void ofListOfSessionsWaits() {
+    print("-- list of sessions, in a function that waits")
     await Task.delay(1)
     var xs = List<Session> { session("s", "a of s"), session("bad", "a of bad"), session("t", "a of t") }
     print(xs.length())
@@ -229,6 +245,7 @@ async void ofListOfSessionsWaits() {
 }
 
 async void ofAFieldOfASessionPanicsWaits() {
+    print("-- a field of a session panics, in a function that waits")
     await Task.delay(1)
     var xs = List<Session> { session("s", "bad"), session("t", "a of t") }
     print(xs.length())
@@ -236,6 +253,7 @@ async void ofAFieldOfASessionPanicsWaits() {
 }
 
 async void ofTwoTasksWaits() {
+    print("-- two tasks, in a function that waits")
     await Task.delay(1)
     match await twoTasks() {
         Ok(n) => print(n)
@@ -245,6 +263,7 @@ async void ofTwoTasksWaits() {
 }
 
 async void ofAListOfTasksWaits() {
+    print("-- a list of tasks, in a function that waits")
     await Task.delay(1)
     match await taskList() {
         Ok(n) => print(n)
@@ -253,50 +272,46 @@ async void ofAListOfTasksWaits() {
     await Task.delay(1)
 }
 
-async void alone(Task<void> task) {
-    var group = TaskGroup()
-    group.add(task)
-    await group.whenAll()
-}
-
 async void main() {
-    print("-- list, in a function that waits")
-    await alone(ofListWaits())
-    print("-- list clear, in a function that waits")
-    await alone(ofListClearWaits())
-    print("-- list removeAll, in a function that waits")
-    await alone(ofListRemoveallWaits())
-    print("-- map, in a function that waits")
-    await alone(ofMapWaits())
-    print("-- map assigned key, in a function that waits")
-    await alone(ofMapAssignedKeyWaits())
-    print("-- mixed struct, in a function that waits")
-    await alone(ofMixedStructWaits())
-    print("-- own dispose, in a function that waits")
-    await alone(ofOwnDisposeWaits())
-    print("-- tuple, in a function that waits")
-    await alone(ofTupleWaits())
-    print("-- list of owners, field panics, in a function that waits")
-    await alone(ofListOfOwnersFieldPanicsWaits())
-    print("-- for takes list, in a function that waits")
-    await alone(ofForTakesListWaits())
-    print("-- for takes map, in a function that waits")
-    await alone(ofForTakesMapWaits())
-    print("-- shared struct, in a function that waits")
-    await alone(ofSharedStructWaits())
-    print("-- union, in a function that waits")
-    await alone(ofUnionWaits())
-    print("-- channel, in a function that waits")
-    await alone(ofChannelWaits())
-    print("-- items, in a function that waits")
-    await alone(ofItemsWaits())
-    print("-- list of sessions, in a function that waits")
-    await alone(ofListOfSessionsWaits())
-    print("-- a field of a session panics, in a function that waits")
-    await alone(ofAFieldOfASessionPanicsWaits())
-    print("-- two tasks, in a function that waits")
-    await alone(ofTwoTasksWaits())
-    print("-- a list of tasks, in a function that waits")
-    await alone(ofAListOfTasksWaits())
-    print("after the groups")
+    var group = TaskGroup(1)
+    await group.whenRoom()
+    group.add(ofListWaits())
+    await group.whenRoom()
+    group.add(ofListClearWaits())
+    await group.whenRoom()
+    group.add(ofListRemoveallWaits())
+    await group.whenRoom()
+    group.add(ofMapWaits())
+    await group.whenRoom()
+    group.add(ofMapAssignedKeyWaits())
+    await group.whenRoom()
+    group.add(ofMixedStructWaits())
+    await group.whenRoom()
+    group.add(ofOwnDisposeWaits())
+    await group.whenRoom()
+    group.add(ofTupleWaits())
+    await group.whenRoom()
+    group.add(ofListOfOwnersFieldPanicsWaits())
+    await group.whenRoom()
+    group.add(ofForTakesListWaits())
+    await group.whenRoom()
+    group.add(ofForTakesMapWaits())
+    await group.whenRoom()
+    group.add(ofSharedStructWaits())
+    await group.whenRoom()
+    group.add(ofUnionWaits())
+    await group.whenRoom()
+    group.add(ofChannelWaits())
+    await group.whenRoom()
+    group.add(ofItemsWaits())
+    await group.whenRoom()
+    group.add(ofListOfSessionsWaits())
+    await group.whenRoom()
+    group.add(ofAFieldOfASessionPanicsWaits())
+    await group.whenRoom()
+    group.add(ofTwoTasksWaits())
+    await group.whenRoom()
+    group.add(ofAListOfTasksWaits())
+    await group.whenAll()
+    print("after the group")
 }
