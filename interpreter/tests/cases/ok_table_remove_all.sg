@@ -1,0 +1,104 @@
+// `removeAll` of a map and of a set (choice 4080): the entries a function says yes to are taken
+// out, those that stay keep their order and are found, and the function is asked about each once.
+struct Session {
+    int user
+    int seen
+    string token
+}
+
+struct Point : IEquatable, IHashable, ICopyable {
+    int x
+    int y
+}
+
+struct Cache {
+    HashMap<string, int> kept
+    HashSet<string>* names
+
+    public void trim(ref this, int limit) {
+        this.kept.removeAll(entry => entry.value < limit)
+        this.names.removeAll(name => !this.kept.contains(name))
+    }
+}
+
+void dropValues<K, V>(ref HashMap<K, V> map, read Func<read V, bool> f) where K : IEquatable, IHashable {
+    map.removeAll(entry => f(entry.value))
+}
+
+void dropItems(ref HashSet<string> set, read Func<read string, bool> f) {
+    set.removeAll(f)
+}
+
+bool isShort(read string word) {
+    return word.length() < 4
+}
+
+void main() {
+    var sessions = HashMap<string, Session>()
+    for i in 0..1000 {
+        sessions.add($"session-{i}".toString(), Session { user = i, seen = i % 100, token = $"token {i}".toString() })
+    }
+    var asked = 0
+    sessions.removeAll(entry => {
+        asked += 1
+        return entry.value.seen < 90
+    })
+    print($"{asked} asked, {sessions.length()} left")
+    var found = 0
+    for i in 0..1000 {
+        if sessions.get($"session-{i}".toString()) is not null {
+            found += 1
+        }
+    }
+    print($"{found} found")
+    sessions.removeAll(entry => entry.key.length() == 10)
+    print(sessions.length())
+    sessions.removeAll(entry => false)
+    print(sessions.length())
+    sessions.removeAll(entry => true)
+    print(sessions.length())
+    sessions.removeAll(entry => true)
+    sessions.add("again", Session { user = 1, seen = 2, token = "t" })
+    print(sessions["again"].token)
+
+    // Those that stay are in the order they were.
+    var plain = HashMap<int, int>()
+    for i in 0..10 {
+        plain.add(i, i * 2)
+    }
+    var limit = 8
+    plain.removeAll(entry => entry.key < limit && entry.value > 3)
+    print(plain)
+
+    // The items of a set: numbers as they are, a struct that is copied, texts and lists lent.
+    var numbers = HashSet<int> { 0, 1, 4, 9, 16, 25, 36, 49, 64, 81 }
+    numbers.removeAll(n => n % 2 == 0)
+    print(numbers)
+    var points = HashSet<Point> { Point { x = 1, y = 2 }, Point { x = 3, y = 1 } }
+    points.removeAll(p => p.x > p.y)
+    print(points.contains(Point { x = 1, y = 2 }))
+    print(points.length())
+    var words = HashSet<string> { "one", "three", "two", "four" }
+    dropItems(ref words, isShort)
+    print(words)
+    dropItems(ref words, word => word.startsWith("f"))
+    print(words)
+    words.removeAll(isShort)
+    print(words)
+    var paths = HashMap<List<string>, int> { { List<string> { "a", "b" }, 1 }, { List<string> { "c" }, 2 } }
+    paths.removeAll(entry => entry.key.length() == 1)
+    print(paths)
+
+    // Reached through a struct, a pointer and a generic function.
+    var cache = Cache { kept = HashMap<string, int> { {"a", 1}, {"b", 5}, {"c", 9} }, names = new HashSet<string> { "a", "b", "c", "d" } }
+    cache.trim(4)
+    print(cache.kept)
+    print(cache.names.length())
+    dropValues(ref cache.kept, value => value == 5)
+    print(cache.kept)
+
+    // In a value that is checked, changed for as long as the call lasts.
+    var shown = new shared checked HashMap<string, int> { {"x", 1}, {"y", 2} }
+    shown.removeAll(entry => entry.key == "x")
+    print(shown.length())
+}

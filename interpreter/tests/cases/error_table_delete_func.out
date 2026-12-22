@@ -1,0 +1,5 @@
+error: `HashSet<int>` has no method `removeIf`
+  --> error_table_delete_func.sg:4:9
+ 4 |     set.removeIf(n => n > 1)
+   |         ^^^^^^^^
+  hint: `removeAll`

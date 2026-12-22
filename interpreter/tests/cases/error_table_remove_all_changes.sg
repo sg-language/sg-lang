@@ -1,0 +1,9 @@
+// The function given to `removeAll` of a map does not change the map (choice 4080): the method
+// has it for the call.
+void main() {
+    var map = HashMap<int, int> { {1, 2} }
+    map.removeAll(entry => {
+        map.clear()
+        return true
+    })
+}

@@ -1,0 +1,5 @@
+// Rust's `retain` keeps what the function says yes to; `removeAll` takes it out (choice 4080).
+void main() {
+    var map = HashMap<int, int> { {1, 2} }
+    map.retain(entry => entry.value > 2)
+}

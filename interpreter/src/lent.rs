@@ -36,7 +36,7 @@ fn lent(ty: &Ty) -> bool {
 }
 
 /// The methods of the items of a list, an array or a window given a function (choices 3023,
-/// 3035, 3037, 3038).
+/// 3035, 3037, 3038), one of which a map and a set have too (4080).
 pub const ITEM_FUNC_METHODS: &[&str] = &["any", "all", "count", "find", "findIndex", "filter", "removeAll", "sortBy", "map", "sortByKey", "binarySearchBy", "lowerBoundBy", "upperBoundBy", "minByKey", "maxByKey"];
 
 /// The searches by a function, given the key before it.
@@ -54,13 +54,14 @@ pub fn item_func(expr: &Expr) -> Option<&Expr> {
     }
 }
 
-/// Whether a value of this type is, or reaches, the items of a list, an array or a window.
+/// Whether a value of this type is, or reaches, the items of a list, an array or a window, or a
+/// map or a set, whose one method given a function is `removeAll` (choice 4080).
 fn items_of(ty: &Ty) -> bool {
     let mut ty = ty.strip_borrow();
     loop {
         match ty {
             Ty::Ptr(inner) | Ty::Shared(inner, _) | Ty::Locked(inner) => ty = inner.strip_borrow(),
-            Ty::List(_) | Ty::Array(..) | Ty::Slice(_) => return true,
+            Ty::List(_) | Ty::Array(..) | Ty::Slice(_) | Ty::Map(..) | Ty::Set(_) => return true,
             _ => return false,
         }
     }

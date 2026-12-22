@@ -1,0 +1,18 @@
+// `removeAll` of a map may end values (choice 4080), and one that ends with `disposeAsync` ends in
+// an async function only.
+struct Link : IDisposable {
+    int id
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+    }
+}
+
+void trim(ref HashMap<int, Link> links) {
+    links.removeAll(entry => entry.value.id > 1)
+}
+
+async void main() {
+    var links = HashMap<int, Link>()
+    trim(ref links)
+}

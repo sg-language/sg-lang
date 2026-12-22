@@ -303,7 +303,8 @@ the: 3
 way to change one. `map[key]` reads and writes the value under a key that is there, and panics for one that is
 not; `get(key)` gives `null` for it. `getOrAdd(key, initial)` finds the value in one lookup, putting `initial`
 there first when the key was missing, and lends it for writing: counting words takes one line. `remove(key)`
-takes a key out.
+takes a key out, and `removeAll` every entry a lambda says yes to: `counts.removeAll(entry => entry.value < 2)`
+lets go of the words that came once.
 
 A key is a number, a `bool`, a `char`, a `string`, or a type of your own that is `IEquatable, IHashable`. The hash
 has a secret key drawn when the program starts, so input chosen by someone else cannot make all the keys

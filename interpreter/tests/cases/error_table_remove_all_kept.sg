@@ -1,0 +1,7 @@
+// What `get` lent is not read after `removeAll`, which may have taken it out (choice 4080).
+void main() {
+    var map = HashMap<int, string> { {1, "a"} }
+    var first = map.get(1)
+    map.removeAll(entry => entry.key == 1)
+    print(first ?? "none")
+}

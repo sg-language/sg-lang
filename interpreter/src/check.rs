@@ -18702,6 +18702,18 @@ impl<'a> Checker<'a> {
         if *found.strip_borrow() == func {
             return self.coerce(arg, found, &lent);
         }
+        // The type of an entry has no name a program can write, so no function of the program
+        // takes one.
+        if let Ty::Entry(key, value) = params[0].strip_borrow() {
+            let asks = match found.strip_borrow() {
+                Ty::Func(asked, ..) if asked.len() == 1 && asked[0].strip_borrow() == &**value => Some("value"),
+                Ty::Func(asked, ..) if asked.len() == 1 && asked[0].strip_borrow() == &**key => Some("key"),
+                _ => None,
+            };
+            let call = asks.map_or("...".to_string(), |part| format!("{}(entry.{part})", &self.src[arg.span.start..arg.span.end]));
+            return Err(Diag::error(arg.span, format!("`{name}` of a `{shown}` lends each entry, which only a lambda can take, and this is a `{found}`"))
+                .hint(format!("a lambda reads the key and the value of the entry: `entry => {call}`")));
+        }
         let (what, lambda, written) = match params.len() {
             1 => (format!("asks a `{lent}` about each item"), "x => ...", format!("{ret} name({} item)", params[0])),
             _ => (format!("puts the items in order with a `{lent}`"), "(a, b) => a.compare(b)", format!("{ret} name({} a, {} b)", params[0], params[1])),
@@ -29890,8 +29902,8 @@ impl<'a> Checker<'a> {
         // given that it holds already, or that it has under the key.
         let ends = match target {
             Ty::List(_) | Ty::Array(..) => matches!(name, "clear" | "removeAll" | "copyFrom"),
-            Ty::Map(..) => matches!(name, "remove" | "clear" | "add"),
-            Ty::Set(_) => matches!(name, "remove" | "clear" | "add" | "unionWith" | "intersectWith" | "exceptWith"),
+            Ty::Map(..) => matches!(name, "remove" | "removeAll" | "clear" | "add"),
+            Ty::Set(_) => matches!(name, "remove" | "removeAll" | "clear" | "add" | "unionWith" | "intersectWith" | "exceptWith"),
             _ => false,
         };
         if ends && !self.is_async {
@@ -30335,6 +30347,19 @@ impl<'a> Checker<'a> {
                 self.arg(&mut args[0], &self.table_key_param(key))?;
                 Ok(nullable(value))
             }
+            // The entries, or the items of a set, a function says yes to are taken out (choice
+            // 4080). An entry is lent as `for entry in map` lends it.
+            (Ty::Map(..) | Ty::Set(_), "removeAll") => {
+                arity(1)?;
+                changes()?;
+                let param = match target {
+                    Ty::Map(key, value) => Ty::Read(Box::new(Ty::Entry(key.clone(), value.clone()))),
+                    Ty::Set(item) => self.key_param(item),
+                    _ => unreachable!("just matched"),
+                };
+                self.item_func(&mut args[0], vec![param], Ty::Bool, name, shown)?;
+                Ok(Ty::Void)
+            }
             (Ty::Map(key, value), "getOrAdd") => {
                 arity(2)?;
                 changes()?;
@@ -30356,8 +30381,8 @@ impl<'a> Checker<'a> {
                         "any", "all", "count", "find", "findIndex", "filter", "removeAll", "map", "isEmpty", "first", "last", "insert", "removeAt",
                         "min", "max", "minByKey", "maxByKey", "sum", "clone",
                     ],
-                    Ty::Map(..) => &["add", "get", "getOrAdd", "contains", "remove", "length", "clear", "isEmpty", "clone"],
-                    _ => &["add", "contains", "remove", "length", "clear", "isEmpty", "clone", "unionWith", "intersectWith", "exceptWith"],
+                    Ty::Map(..) => &["add", "get", "getOrAdd", "contains", "remove", "removeAll", "length", "clear", "isEmpty", "clone"],
+                    _ => &["add", "contains", "remove", "removeAll", "length", "clear", "isEmpty", "clone", "unionWith", "intersectWith", "exceptWith"],
                 };
                 // Names the same thing has in other languages.
                 let other_name = match (target, name) {
@@ -30367,7 +30392,7 @@ impl<'a> Checker<'a> {
                     (Ty::List(_), "remove" | "RemoveAt" | "delete" | "swap_remove") => Some("removeAt"),
                     (Ty::Set(_), "union" | "UnionWith" | "formUnion" | "addAll" | "extend" | "update") => Some("unionWith"),
                     (Ty::Set(_), "intersect" | "intersection" | "IntersectWith" | "formIntersection" | "retainAll" | "intersection_update") => Some("intersectWith"),
-                    (Ty::Set(_), "except" | "difference" | "ExceptWith" | "subtract" | "removeAll" | "difference_update") => Some("exceptWith"),
+                    (Ty::Set(_), "except" | "difference" | "ExceptWith" | "subtract" | "difference_update") => Some("exceptWith"),
                     (_, "push" | "append" | "insert" | "put" | "set") => Some("add"),
                     (_, "count" | "size" | "len" | "Count") => Some("length"),
                     (_, "is_empty" | "IsEmpty" | "empty") => Some("isEmpty"),
@@ -30380,6 +30405,7 @@ impl<'a> Checker<'a> {
                     (_, "containsKey" | "has" | "includes") => Some("contains"),
                     (Ty::List(_), _) if search_name(name).is_some() => search_name(name),
                     (Ty::List(_), _) if item_func_name(name).is_some() => item_func_name(name),
+                    (_, _) if item_func_name(name) == Some("removeAll") => Some("removeAll"),
                     (Ty::List(_), "at") => Some("get"),
                     _ => None,
                 };
@@ -30395,8 +30421,9 @@ impl<'a> Checker<'a> {
                     return Err(diag.hint(reversed_hint(&self.src[recv.span.start..recv.span.end])));
                 }
                 // Rust's `retain` keeps what the function says yes to; `removeAll` takes it out.
-                if let (Ty::List(_), "retain" | "retainWhere" | "keepIf" | "keepWhere") = (target, name) {
-                    return Err(diag.hint(format!("`removeAll` takes out the items a function says yes to: `{}.removeAll(x => !(...))`", &self.src[recv.span.start..recv.span.end])));
+                if let "retain" | "retainWhere" | "keepIf" | "keepWhere" = name {
+                    let (items, item) = if matches!(target, Ty::Map(..)) { ("entries", "entry") } else { ("items", "x") };
+                    return Err(diag.hint(format!("`removeAll` takes out the {items} a function says yes to: `{}.removeAll({item} => !(...))`", &self.src[recv.span.start..recv.span.end])));
                 }
                 if let (Ty::List(_), Some(hint)) = (target, by_key_hint(name)) {
                     return Err(diag.hint(hint));

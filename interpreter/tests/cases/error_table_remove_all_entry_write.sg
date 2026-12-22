@@ -1,0 +1,8 @@
+// An entry is lent to the function of `removeAll` to be read (choice 4080).
+void main() {
+    var map = HashMap<int, int> { {1, 2} }
+    map.removeAll(entry => {
+        entry.value += 1
+        return entry.value > 2
+    })
+}

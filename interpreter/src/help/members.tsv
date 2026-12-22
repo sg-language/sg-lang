@@ -324,12 +324,14 @@ HashMap	get	method	read V? get(read this, read K key)	What is under the key, or 
 HashMap	getOrAdd	method	ref V getOrAdd(ref this, read K key, V initial)	What is under the key, put in with initial first when it is missing	https://sg-lang.org/library/collections#hashmapk-v
 HashMap	contains	method	bool contains(read this, read K key)	Whether the key is there	https://sg-lang.org/library/collections#hashmapk-v
 HashMap	remove	method	V? remove(ref this, read K key)	Takes the entry out and gives its value, or null	https://sg-lang.org/library/collections#hashmapk-v
+HashMap	removeAll	method	void removeAll(ref this, read Func<read entry, bool> f)	Takes out the entries f says yes to: a lambda, which reads the key and the value of the entry it is lent, ages.removeAll(entry => entry.value < 18). It is asked about every entry before the first is taken out. The map keeps its memory	https://sg-lang.org/library/collections#hashmapk-v
 HashMap	length	method	nint length(read this), bool isEmpty(read this), void clear(ref this)	The number of entries; whether there are none; removes them all	https://sg-lang.org/library/collections#hashmapk-v
 HashMap	isEmpty	method	nint length(read this), bool isEmpty(read this), void clear(ref this)	The number of entries; whether there are none; removes them all	https://sg-lang.org/library/collections#hashmapk-v
 HashMap	clear	method	nint length(read this), bool isEmpty(read this), void clear(ref this)	The number of entries; whether there are none; removes them all	https://sg-lang.org/library/collections#hashmapk-v
 HashMap	clone	method	HashMap<K, V> clone(read this)	A copy that owns its entries: each key and value cloned	https://sg-lang.org/library/collections#hashmapk-v
 HashSet	add	method	bool add(ref this, T item)	Puts the item in: true if it was not there	https://sg-lang.org/library/collections#hashsett
 HashSet	remove	method	bool remove(ref this, read T item)	Takes it out: true if it was there	https://sg-lang.org/library/collections#hashsett
+HashSet	removeAll	method	void removeAll(ref this, read Func<read T, bool> f)	Takes out the items f says yes to: a lambda or a function of the program, given each item as sortBy of a list gives one. The set keeps its memory	https://sg-lang.org/library/collections#hashsett
 HashSet	contains	method	bool contains(read this, read T item)	Whether it is there	https://sg-lang.org/library/collections#hashsett
 HashSet	length	method	nint length(read this), bool isEmpty(read this), void clear(ref this)	The number of items; whether there are none; removes them all	https://sg-lang.org/library/collections#hashsett
 HashSet	isEmpty	method	nint length(read this), bool isEmpty(read this), void clear(ref this)	The number of items; whether there are none; removes them all	https://sg-lang.org/library/collections#hashsett

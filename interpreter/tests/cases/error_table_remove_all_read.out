@@ -1,0 +1,5 @@
+error: `removeAll` changes the map, but it is reached through a `read` borrow
+  --> error_table_remove_all_read.sg:3:5
+ 3 |     map.removeAll(entry => entry.value > 1)
+   |     ^^^
+  hint: take the value as `ref` instead of `read`

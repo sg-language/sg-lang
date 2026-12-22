@@ -535,12 +535,14 @@ own.
 | `ref V getOrAdd(ref this, read K key, V initial)` | What is under the key, put in with `initial` first when it is missing |
 | `bool contains(read this, read K key)` | Whether the key is there |
 | `V? remove(ref this, read K key)` | Takes the entry out and gives its value, or `null` |
+| `void removeAll(ref this, read Func<read entry, bool> f)` | Takes out the entries `f` says yes to: a lambda, which reads the `key` and the `value` of the entry it is lent, `ages.removeAll(entry => entry.value < 18)`. It is asked about every entry before the first is taken out. The map keeps its memory |
 | `nint length(read this)`, `bool isEmpty(read this)`, `void clear(ref this)` | The number of entries; whether there are none; removes them all |
 | `HashMap<K, V> clone(read this)` | A copy that owns its entries: each key and value cloned |
 
 Neither a silent overwrite nor a key that appears by itself: `add` refuses a key that is there, and `map[key] =
 v` one that is not. "Put or overwrite" is `getOrAdd`. Over a map, the variable of a `for` has a `key` and a
-`value`.
+`value`, as the entry a lambda of `removeAll` is lent does; a map is not changed while a `for` goes over it, so the
+entries that are old, or done, are let go of with `removeAll`.
 
 ```sg
 void main() {
@@ -563,6 +565,8 @@ void main() {
     }
     words.sort()
     print(words)
+    counts.removeAll(entry => entry.value > 1)
+    print(counts.length())
 }
 ```
 
@@ -574,6 +578,7 @@ It prints:
 true 85 1
 {"ada": 37}
 ["be=2", "not=1", "or=1", "to=2"]
+2
 ```
 
 ## `HashSet<T>`
@@ -585,6 +590,7 @@ An item is what a key of a `HashMap` can be.
 | `HashSet<T>()`, `HashSet<T> { a, b }` | An empty set, or one with these items |
 | `bool add(ref this, T item)` | Puts the item in: `true` if it was not there |
 | `bool remove(ref this, read T item)` | Takes it out: `true` if it was there |
+| `void removeAll(ref this, read Func<read T, bool> f)` | Takes out the items `f` says yes to: a lambda or a function of the program, given each item as `sortBy` of a list gives one. The set keeps its memory |
 | `bool contains(read this, read T item)` | Whether it is there |
 | `nint length(read this)`, `bool isEmpty(read this)`, `void clear(ref this)` | The number of items; whether there are none; removes them all |
 | `HashSet<T> clone(read this)` | A copy that owns its items, each one cloned |

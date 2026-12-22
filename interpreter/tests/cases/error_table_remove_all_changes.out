@@ -1,0 +1,10 @@
+error: `map` cannot be used here: the call this lambda is given to holds a `ref` borrow of it until it returns
+  the lambda runs inside the call, while the call holds what it was given
+  --> error_table_remove_all_changes.sg:6:9
+ 6 |         map.clear()
+   |         ^^^
+  it is lent to the call here:
+  --> error_table_remove_all_changes.sg:5:5
+ 5 |     map.removeAll(entry => {
+   |     ^^^
+  hint: keep what the lambda finds in a variable of its own, and use or change this after the call

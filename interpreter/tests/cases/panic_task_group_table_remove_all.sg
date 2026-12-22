@@ -1,0 +1,70 @@
+// A panic in the function given to `removeAll` of a map or a set (choice 4080), or in the
+// `dispose` of an entry it takes out, in a task of a `TaskGroup`: the task unwinds, and every
+// entry ends once. The leak check of the compiled program holds it.
+struct Slot : IDisposable {
+    string name
+
+    public void dispose(ref this) {
+        print($"close {this.name}")
+        if this.name == "bad" {
+            panic("the end of a slot")
+        }
+    }
+}
+
+async void asking(int stop) {
+    var ages = HashMap<string, string>()
+    for name in "one two three four five six".split(" ") {
+        ages.add(name.clone(), $"age of {name}".toString())
+    }
+    var names = HashSet<string> { "one", "two", "three" }
+    await Task.delay(1)
+    var asked = 0
+    ages.removeAll(entry => {
+        asked += 1
+        if asked == stop {
+            panic($"the map stops at {entry.key}")
+        }
+        return entry.key.length() == 3
+    })
+    print(ages.length())
+    names.removeAll(name => {
+        asked += 1
+        if asked == stop {
+            panic($"the set stops at {name}")
+        }
+        return name.length() == 3
+    })
+    print(names)
+}
+
+async void ending(string second) {
+    var slots = HashMap<int, Slot> { { 1, Slot { name = "one" } }, { 2, Slot { name = second } }, { 3, Slot { name = "three" } } }
+    await Task.delay(1)
+    slots.removeAll(entry => entry.key < 3)
+    print($"{slots.length()} left")
+}
+
+async void listing(string second) {
+    var slots = List<Slot> { Slot { name = "four" }, Slot { name = second }, Slot { name = "six" } }
+    await Task.delay(1)
+    slots.removeAll(slot => slot.name != "six")
+    print($"{slots.length()} left")
+}
+
+async void alone(Task<void> task) {
+    var group = TaskGroup()
+    group.add(task)
+    await group.whenAll()
+}
+
+async void main() {
+    await alone(asking(4))
+    await alone(asking(8))
+    await alone(asking(100))
+    await alone(ending("two"))
+    await alone(ending("bad"))
+    await alone(listing("five"))
+    await alone(listing("bad"))
+    print("after the groups")
+}

@@ -1,0 +1,5 @@
+error: `HashMap<int, int>` has no method `retain`
+  --> error_table_retain.sg:4:9
+ 4 |     map.retain(entry => entry.value > 2)
+   |         ^^^^^^
+  hint: `removeAll` takes out the entries a function says yes to: `map.removeAll(entry => !(...))`

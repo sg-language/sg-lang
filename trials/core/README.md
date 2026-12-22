@@ -89,8 +89,8 @@ Then nothing is asked for ten seconds: the program waits for the next word, as a
   like. In the second, with twice as many sessions, those that stay began side by side, as when sessions end by their age.
 - **Each the plain way.** A map with no capacity asked for, and nobody is asked to give memory back: no
   `runtime/debug.FreeOSMemory` and no `GOMEMLIMIT` in Go, no `shrink_to_fit` in Rust, no call of the allocator in any.
-- **The sessions let go of** are taken out by `maps.DeleteFunc` in Go and `retain` in Rust. SG has no such call for a map, so
-  its program copies the tokens to go into a list and takes each out, which costs it time and memory that count.
+- **The sessions let go of** are taken out by one call in each: `maps.DeleteFunc` in Go, `retain` in Rust and `removeAll` in
+  SG ([which had none at first](#changed-since)).
 - **Whom it favours.** Go's session is behind a pointer, as its people write a record that is changed in place. Its
   collector may work on other cores while the program answers, which the time of the processor shows, and its runtime may
   give memory back by itself while the program waits. An allocator can only do so when it is called, and a program that is
@@ -126,7 +126,7 @@ python3 trials/memory.py                  # the service that lives long; --linux
 ## Changed since
 
 All on 22 December 2026, the first three after the first numbers had been seen and SG had been mended (choice 4069), the
-last after the second inputs had been run (choice 4075):
+next after the second inputs had been run (choice 4075), the last after the first numbers of `sessions` (choice 4080):
 
 - **`text-find`** searched for one word in every round. At `-O3` the C compiler saw that the answer is the same each time
   and searched once, so SG took 0.012 s for no work. It now searches for eight words in turn, in all three languages, a
@@ -139,3 +139,6 @@ last after the second inputs had been run (choice 4075):
   no compiler took the work of a round away.
 - **`page` in SG** took a record apart from its beginning again at every line its quotes held, nine for each record of the
   second input. It now goes on where the line before ended. The [numbers](../../benchmarks/core.md) show both.
+- **`sessions` in SG** copied the tokens of the sessions to go into a list and took them out of the map one by one, since a map
+  had no call for it. `HashMap.removeAll` was built then, and the program calls it: `expire` went from 75 ms to 13 ms on the
+  Mac, and what the program holds from 198 MB to 150 MB.

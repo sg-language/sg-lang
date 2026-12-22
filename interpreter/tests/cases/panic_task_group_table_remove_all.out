@@ -1,0 +1,50 @@
+3
+3
+{"three"}
+close one
+close two
+1 left
+close three
+close one
+close bad
+close three
+close four
+close five
+1 left
+close six
+close four
+close bad
+close six
+after the groups
+panic: the map stops at four
+  --> panic_task_group_table_remove_all.sg:26:13
+ 26 |             panic($"the map stops at {entry.key}")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `asking` started here:
+  --> panic_task_group_table_remove_all.sg:62:17
+ 62 |     await alone(asking(4))
+    |                 ^^^^^^^^^
+panic: the set stops at two
+  --> panic_task_group_table_remove_all.sg:34:13
+ 34 |             panic($"the set stops at {name}")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `asking` started here:
+  --> panic_task_group_table_remove_all.sg:63:17
+ 63 |     await alone(asking(8))
+    |                 ^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_table_remove_all.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_table_remove_all.sg:66:17
+ 66 |     await alone(ending("bad"))
+    |                 ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_table_remove_all.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `listing` started here:
+  --> panic_task_group_table_remove_all.sg:68:17
+ 68 |     await alone(listing("bad"))
+    |                 ^^^^^^^^^^^^^^

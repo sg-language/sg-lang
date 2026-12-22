@@ -1,0 +1,5 @@
+error: `removeAll` of a `HashMap<int, string>` lends each entry, which only a lambda can take, and this is a `Func<read string, bool>`
+  --> error_table_remove_all_named.sg:9:21
+ 9 |     names.removeAll(isOld)
+   |                     ^^^^^
+  hint: a lambda reads the key and the value of the entry: `entry => isOld(entry.value)`
