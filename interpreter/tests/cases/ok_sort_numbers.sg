@@ -1,0 +1,60 @@
+// Integers of every width, with a sign and without, and characters are in order after `sort`, in a
+// list too short and in one long enough for compiled code to spread them out byte by byte; so are
+// numbers that differ in some of their bytes only.
+ulong next(ref ulong state) {
+    state = state.wrappingMultiply(6364136223846793005).wrappingAdd(1442695040888963407)
+    return state ^ (state >> 32)
+}
+
+void told<T>(string what, List<T> items) where T : IComparable, ICopyable, IFormattable {
+    items.sort()
+    for i in 1..items.length() {
+        assert(items[i - 1] <= items[i])
+    }
+    print($"{what} {items.length()}: {items[0]} {items[items.length() / 3]} {items[items.length() / 2]} {items[^1]}")
+}
+
+void main() {
+    ulong state = 7
+    for count in (List<int> { 30, 511, 512, 3000 }) {
+        var sbytes = List<sbyte>()
+        var bytes = List<byte>()
+        var shorts = List<short>()
+        var ushorts = List<ushort>()
+        var ints = List<int>()
+        var uints = List<uint>()
+        var longs = List<long>()
+        var ulongs = List<ulong>()
+        var nints = List<nint>()
+        var chars = List<char>()
+        var near = List<int>()
+        var far = List<long>()
+        for _ in 0..count {
+            ulong drawn = next(ref state)
+            sbytes.add(drawn.wrappingToSbyte())
+            bytes.add(drawn.wrappingToByte())
+            shorts.add(drawn.wrappingToShort())
+            ushorts.add(drawn.wrappingToUshort())
+            ints.add(drawn.wrappingToInt())
+            uints.add(drawn.wrappingToUint())
+            longs.add(drawn.wrappingToLong())
+            ulongs.add(drawn)
+            nints.add(drawn.wrappingToNint())
+            chars.add((char)(uint)(drawn % 50000))
+            near.add((int)(drawn % 300) - 150)
+            far.add((long)(drawn % 3) << 40)
+        }
+        told("sbyte", sbytes)
+        told("byte", bytes)
+        told("short", shorts)
+        told("ushort", ushorts)
+        told("int", ints)
+        told("uint", uints)
+        told("long", longs)
+        told("ulong", ulongs)
+        told("nint", nints)
+        told("char", chars)
+        told("near", near)
+        told("far", far)
+    }
+}

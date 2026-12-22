@@ -10758,94 +10758,21 @@ impl<'a, 'e> Interp<'a, 'e> {
 
     /// The cells of the items in order; equal items keep the order they had. The items are
     /// taken out while they are compared, so that a `compare` that fails leaves through here.
-    ///
-    /// The sort of compiled code (`sg_sort`), step for step, each `compare` in the same order
-    /// (choice 1337): the runs the items already make, a run strictly in the reverse order turned
-    /// round, a short one made 32 long by putting each next item in its place, then the runs
-    /// merged two by two, two already in order only copied. A `compare` that does not put the
-    /// items in one order gives the same items in the same places in both, and nothing panics.
+    /// The sort is that of compiled code, each `compare` in the same order (`crate::sorting`).
     fn sorted(&mut self, cells: Vec<Cell>, span: Span) -> Res<Vec<Cell>> {
         self.sorted_by(cells, None, span)
     }
 
     /// The same, in the order of a named function (`sortBy`) where one is given.
     fn sorted_by(&mut self, cells: Vec<Cell>, by: Option<&By>, span: Span) -> Res<Vec<Cell>> {
-        const RUN: usize = 32;
-        let count = cells.len();
-        let mut from = cells;
-        if count < 2 {
-            return Ok(from);
-        }
-        let less = |this: &mut Self, from: &[Cell], x: usize, y: usize| -> Res<bool> {
-            let (a, b) = (from[x].borrow().clone(), from[y].borrow().clone());
+        crate::sorting::sorted(cells, &mut |a: &Cell, b: &Cell| {
+            let (a, b) = (a.borrow().clone(), b.borrow().clone());
             let order = match by {
-                Some(by) => this.by_order(by, &a, &b, span)?,
-                None => this.compare(&a, &b, span)?,
+                Some(by) => self.by_order(by, &a, &b, span)?,
+                None => self.compare(&a, &b, span)?,
             };
             Ok(order == std::cmp::Ordering::Less)
-        };
-        let mut bounds = Vec::new();
-        let mut start = 0;
-        while start < count {
-            let mut end = start + 1;
-            if end < count && less(self, &from, end, start)? {
-                while end < count && less(self, &from, end, end - 1)? {
-                    end += 1;
-                }
-                from[start..end].reverse();
-            } else {
-                while end < count && !less(self, &from, end, end - 1)? {
-                    end += 1;
-                }
-            }
-            let want = (start + RUN).min(count);
-            while end < want {
-                let mut place = end;
-                while place > start && less(self, &from, end, place - 1)? {
-                    place -= 1;
-                }
-                // Only the run moves, as `memmove` in `sg_sort`: a `remove` and an `insert`
-                // moved every item after it, which made sorting a long list quadratic.
-                from[place..=end].rotate_right(1);
-                end += 1;
-            }
-            bounds.push(start);
-            start = end;
-        }
-        bounds.push(count);
-        let mut runs = bounds.len() - 1;
-        while runs > 1 {
-            let mut to = Vec::with_capacity(count);
-            let mut merged = 0;
-            let mut r = 0;
-            while r < runs {
-                let (low, middle, high) = (bounds[r], bounds[(r + 1).min(runs)], bounds[(r + 2).min(runs)]);
-                bounds[merged] = low;
-                merged += 1;
-                if middle == high || !less(self, &from, middle, middle - 1)? {
-                    to.extend_from_slice(&from[low..high]);
-                    r += 2;
-                    continue;
-                }
-                let (mut i, mut j) = (low, middle);
-                while i < middle && j < high {
-                    if less(self, &from, j, i)? {
-                        to.push(from[j].clone());
-                        j += 1;
-                    } else {
-                        to.push(from[i].clone());
-                        i += 1;
-                    }
-                }
-                to.extend_from_slice(&from[i..middle]);
-                to.extend_from_slice(&from[j..high]);
-                r += 2;
-            }
-            bounds[merged] = count;
-            runs = merged;
-            from = to;
-        }
-        Ok(from)
+        })
     }
 
     /// The methods of `List<T>`, `HashMap<K, V>` and `HashSet<T>`.

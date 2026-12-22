@@ -1,0 +1,77 @@
+// A sort calls `compare` for the same items one after another in the interpreter and in compiled
+// code, whatever the items are and whatever `compare` gives: each line tells how many calls a sort
+// made, a sum over the items of every call, and one over the items as they are left.
+struct Item {
+    int key
+    int place
+    string name
+}
+
+// Numbers that look drawn, the same on every machine.
+long next(ref long seed) {
+    seed = seed * 48271 % 2147483647
+    return seed
+}
+
+List<Item> made(read string shape, int count) {
+    long seed = count + 1
+    var items = List<Item>()
+    for i in 0..count {
+        var drawn = (int)(next(ref seed) % 1000000)
+        int key = match shape {
+            "drawn" => drawn
+            "few" => drawn % 5
+            "equal" => 1
+            "up" => i
+            "down" => count - i
+            "nearly" => i % 50 == 25 ? drawn % count : i
+            "runs" => i % 700
+            _ => i < count / 10 * 9 ? i : drawn % count
+        }
+        items.add(Item { key = key, place = i, name = $"item {i}".toString() })
+    }
+    return items
+}
+
+// `order` is the order of the keys (`keys`), none (`none`), or one that says of any two items but
+// neighbours that the first goes before (`before`), with which no quicksort comes to an end.
+void told(read string shape, int count, read string order) {
+    var items = made(shape, count)
+    long calls = 0
+    long sum = 0
+    items.sortBy((a, b) => {
+        calls += 1
+        sum = sum.wrappingMultiply(31).wrappingAdd(a.place * (long)100003 + b.place)
+        if order == "keys" {
+            return a.key.compare(b.key)
+        }
+        if order == "before" && a.place != b.place + 1 {
+            return -1
+        }
+        return (int)((sum.wrappingMultiply(2654435761) >> 40) % 3)
+    })
+    long left = 0
+    var wrong = 0
+    for i in 0..count {
+        left = left.wrappingMultiply(31).wrappingAdd(items[i].place)
+        assert(items[i].name == $"item {items[i].place}".toString())
+        if i > 0 && (items[i - 1].key > items[i].key || items[i - 1].key == items[i].key && items[i - 1].place > items[i].place) {
+            wrong += 1
+        }
+    }
+    print($"{shape} {count}, {order}: {calls} calls, {sum}, {left}")
+    assert(order != "keys" || wrong == 0)
+}
+
+void main() {
+    var shapes = List<string> { "drawn", "few", "equal", "up", "down", "nearly", "runs", "tail" }
+    for shape in read shapes {
+        for count in (List<int> { 2, 7, 20, 21, 33, 100, 129, 1000, 5000 }) {
+            told(shape, count, "keys")
+        }
+    }
+    for count in (List<int> { 2, 5, 20, 21, 32, 40, 200, 3000 }) {
+        told("drawn", count, "none")
+        told("drawn", count, "before")
+    }
+}
