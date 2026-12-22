@@ -327,7 +327,7 @@ Result<shared TlsServerOptions?, IoError> httpTlsOf(TlsServerOptions? given, Htt
     match given {
         null => return Ok(null)
         var options => {
-            if options.certificates.length() == 0 || protocols.isEmpty() {
+            if (options.certificates.length() == 0 && options.source is null) || protocols.isEmpty() {
                 return Error(IoError.InvalidInput)
             }
             if options.protocols.length() == 0 {
@@ -528,6 +528,8 @@ async void httpSecure<A, S>(shared HttpServerCore<A> core, S stream, shared TlsS
                 await httpServe(share core, secured, info, aborted, null, Random.fromSystem())
             }
         }
+        // The server's own fault, which no client can tell it of (choice 4033).
+        Error(Other(cause)) => HttpLog.error($"connection {info.number}: the handshake of TLS failed: {cause}")
         Error(_) => {}
     }
 }

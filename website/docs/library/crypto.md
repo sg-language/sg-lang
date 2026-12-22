@@ -30,6 +30,8 @@ the secret, and a program changes from one to another by the name of the type.
 else: not which byte, and not whether it was the key, the nonce or the message. It is also what a signature
 that does not hold gives, on [the page of signatures and key exchange](signatures.md). `Key(string message)` is
 a key in a file that is not read, and says why, on [the same page](signatures.md#keys-in-files).
+`Other(string cause)` is what a [signer of the program's own](signatures.md#a-key-that-is-not-in-the-program) failed
+with.
 
 ## Sealing and opening
 

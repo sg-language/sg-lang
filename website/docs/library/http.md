@@ -252,7 +252,8 @@ after any task of a group panicked.
 
 A listener whose options name `tls` speaks TLS 1.3, or 1.2 as its `lowest` allows, before HTTP: each connection's handshake runs in its own task,
 within 10 seconds and cancelled when the server stops, and the time of its head is counted after it. Options with
-no certificate are `InvalidInput` from `listen`. The protocols of ALPN are those `protocols` allows when the options name none, `h2` before
+no certificate and no [source of them](./tls.md#a-certificate-as-its-name-is-asked-for) are `InvalidInput` from `listen`; what
+a source fails with is written in the log. The protocols of ALPN are those `protocols` allows when the options name none, `h2` before
 `http/1.1`, so that a client that offers both speaks [HTTP/2](#http2); a client that offers protocols and none of
 them is refused, and options that name a protocol of HTTP `protocols` leaves out are `InvalidInput` from `listen`. A
 client that speaks HTTP to the port is sent an alert. The

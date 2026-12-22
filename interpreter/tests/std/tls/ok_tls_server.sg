@@ -14,7 +14,9 @@
 // HTTP, a change of cipher spec first, a hello past 64 KB, a record past 2^14, the second hello
 // with no share, another suite or TLS 1.2 alone, a Finished changed or followed by a message, text
 // before it, seventeen empty records, thirty-three key updates, silence, the end without
-// `CloseNotify`. Then the client of `std`, a certificate made from files, and the keys a
+// `CloseNotify`; and a source of certificates (choice 4030): asked once in a handshake of two hellos,
+// the second refused when it asks for another name, what it gives held to the client's schemes, and
+// what happens when it has none or fails. Then the client of `std`, a certificate made from files, and the keys a
 // certificate refuses.
 
 const byte[32] RetryRandom = { 0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91, 0xc2, 0xa2, 0x11, 0x16, 0x7a, 0xbb, 0x8c, 0x5e, 0x07, 0x9e, 0x09, 0xe2, 0xc8, 0xa8, 0x33, 0x9c }
@@ -34,6 +36,10 @@ struct Plan : IClonable {
     int limit = 0
     // The server speaks TLS 1.3 alone.
     bool only13 = false
+    // The certificate the server's source gives for every name; `none` when it has none, `fails` when
+    // it gives an error, empty for a server with no source. `noList`: no certificate beside it.
+    string source = ""
+    bool noList = false
     // The client's hello.
     // Each empty for what a client sends most: AES-128-GCM; X25519, P-256 and P-384; a share of
     // X25519 (`noShare` for none); ECDSA, Ed25519 and PSS.
@@ -63,6 +69,7 @@ struct Plan : IClonable {
     bool retryWithoutShare = false
     bool retryOtherSuite = false
     bool retryAs12 = false
+    string retryName = ""
     // After the server's flight.
     bool badFinished = false
     bool finishedWithMore = false
@@ -573,6 +580,9 @@ async Result<string, IoError> handshake(ref Client client, read Plan plan, read 
         }
         var again = plan.clone()
         again.tls12Only = plan.retryAs12
+        if plan.retryName.length() > 0 {
+            again.name13 = plan.retryName.clone()
+        }
         var second = helloOf(again, keys, suites, shares)
         client.send(20, byte[1] { 1 })
         client.sendHandshake(second)
@@ -726,13 +736,43 @@ TlsCertificate certificateOf(read HashMap<string, string> pems, read string name
     }
 }
 
+struct Seen {
+    string asked = ""
+}
+
+// A source of one certificate, `gives` of the input, that writes down what it is asked.
+struct One : ICertificateSource {
+    string gives
+    HashMap<string, string> pems
+    shared locked Seen seen
+
+    public async Result<shared TlsCertificate?, TlsError> certificateAsync(read this, read TlsHello hello, read CancellationToken token) {
+        _ = await Task.delay(1, token)
+        lock this.seen as seen {
+            seen.asked.write($" {(read hello.name) ?? "no name"}{(hello.offers("h2") ? " by h2" : "")}{(hello.offers("acme-tls/1") ? " by acme-tls/1" : "")},")
+        }
+        if this.gives == "fails" {
+            return Error(TlsError.Other("the table is away"))
+        }
+        if this.gives == "none" {
+            return Ok(null)
+        }
+        return Ok(new shared certificateOf(this.pems, this.gives))
+    }
+}
+
 // Answers the first connection of `listener` as `plan` says, echoes what it reads until the end,
 // and says what it saw.
-async Result<string, IoError> serve(TcpListener listener, Plan plan, HashMap<string, string> pems) {
+async Result<string, IoError> serve(TcpListener listener, Plan plan, HashMap<string, string> pems, shared locked Seen seen) {
     var tcp = try await listener.acceptAsync()
     var options = TlsServerOptions { protocols = plan.serverProtocols.clone(), lowest = plan.only13 ? TlsVersion.Tls13 : TlsVersion.Tls12 }
-    for name in read plan.certificates {
-        options.certificates.add(certificateOf(pems, name))
+    if !plan.noList {
+        for name in read plan.certificates {
+            options.certificates.add(certificateOf(pems, name))
+        }
+    }
+    if plan.source.length() > 0 {
+        options.source = new One { gives = plan.source.clone(), pems = pems.clone(), seen = share seen }
     }
     var limit = CancellationSource()
     if plan.limit > 0 {
@@ -794,11 +834,18 @@ async Result<void, IoError> run(Plan plan, read HashMap<string, string> pems) {
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
     var name = plan.name.clone()
-    var server = serve(listener, plan.clone(), pems.clone())
+    var sourced = plan.source.length() > 0
+    var seen = new shared locked Seen {}
+    var server = serve(listener, plan.clone(), pems.clone(), share seen)
     var client = play(address, plan, pems.clone())
     print($"{name}")
     print($"  client: {try await client}")
     print($"  server: {try await server}")
+    if sourced {
+        lock seen as all {
+            print($"  source: asked for{all.asked[..(all.asked.length() - 1).max(0)]}")
+        }
+    }
     return Ok()
 }
 
@@ -839,7 +886,7 @@ async Result<void, IoError> pair(string name, List<string> certificates, List<st
     var listener = try TcpListener.bind("127.0.0.1:0")
     var address = $"127.0.0.1:{listener.port()}".toString()
     var plan = Plan { certificates = certificates, serverProtocols = serverProtocols }
-    var server = serve(listener, plan, pems.clone())
+    var server = serve(listener, plan, pems.clone(), new shared locked Seen {})
     var client = connect(address, host, protocols, bytes, pems.clone())
     print($"{name}")
     print($"  client: {try await client}")
@@ -941,6 +988,17 @@ async Result<void, IoError> main() {
     try await run(Plan { name = "thirty-three key updates", keyUpdates = 33 }, pems)
     try await run(Plan { name = "the end without CloseNotify", closeNotify = false }, pems)
     try await run(Plan { name = "silence, the server's token cancelled", silent = true, limit = 300 }, pems)
+    // A source of certificates.
+    try await run(Plan { name = "a source, before the list", certificates = List<string> { "rsa" }, source = "p256" }, pems)
+    try await run(Plan { name = "a source alone, asked once for two hellos", source = "ed25519", noList = true, noShare = true }, pems)
+    try await run(Plan { name = "a source, the second hello for another name", source = "p256", noShare = true, retryName = "other.example.com" }, pems)
+    try await run(Plan { name = "no source, the second hello for another name", noShare = true, retryName = "other.example.com" }, pems)
+    try await run(Plan { name = "a source, and the protocol of an authority", source = "p256", serverProtocols = List<string> { "h2", "acme-tls/1" }, protocols = List<string> { "acme-tls/1" } }, pems)
+    try await run(Plan { name = "a source, no name asked for", source = "p256", name13 = "", protocols = List<string> { "http/1.1", "h2" } }, pems)
+    try await run(Plan { name = "a source with none: the list's", source = "none" }, pems)
+    try await run(Plan { name = "a source with none, and no list", source = "none", noList = true }, pems)
+    try await run(Plan { name = "a source whose key signs by no scheme of the client, the list's not taken", source = "rsa", schemes = List<ushort> { 0x0403 } }, pems)
+    try await run(Plan { name = "a source that fails", source = "fails" }, pems)
     // The client of `std`.
     try await pair("the client of std, P-256", List<string> { "p256" }, List<string>(), "server.example.com", List<string>(), 40000, pems)
     try await pair("the client of std, RSA-2048, a protocol", List<string> { "rsa" }, List<string> { "h2", "http/1.1" }, "server.example.com", List<string> { "http/1.1" }, 60000, pems)

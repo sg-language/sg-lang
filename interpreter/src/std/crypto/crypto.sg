@@ -14,12 +14,16 @@ public open union CryptoError : IEquatable, IFormattable {
     // A key in PEM or DER that cannot be read (choice 3347): what is wrong with it, which is not a
     // secret, and never a byte of the key.
     Key(string message)
+    // A signer of a program's own (`ISigner`) that did not sign, in its words (choice 4032): the
+    // service that keeps the key did not answer, or refused.
+    Other(string cause)
 
-    // `Invalid`, or `the key cannot be read: ` and what is wrong with it.
+    // `Invalid`, `the key cannot be read: ` and what is wrong with it, or the words of a signer.
     public void format(read this, ref Formatter f) {
         match this {
             Invalid => f.write("Invalid")
             Key(message) => f.write($"the key cannot be read: {message}")
+            Other(cause) => f.write(cause)
         }
     }
 }

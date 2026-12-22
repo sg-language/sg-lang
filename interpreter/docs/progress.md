@@ -1419,6 +1419,11 @@ ALPN, and over HTTPS an answer is compressed only once the application allows it
 `CloseNotify` and sends its own. Go, `openssl s_client` and curl reach the server each week, and the fuzzer
 `tlsserver` gives it any hello.
 
+A server of TLS takes a certificate and a key from elsewhere ([choices 4030 to
+4033](../../design/decisions/2026-12-22.md#a-certificate-and-a-key-from-elsewhere)): `TlsServerOptions.source`, an
+`ICertificateSource`, gives the certificate of a name as its client asks for it, and `TlsCertificate.signedBy` takes an
+`ISigner`, whose key stays in a service or in hardware. The handshake waits for both.
+
 HTTP/2 starts ([choices 3509 to 3518](../../design/decisions/2026-12-15.md#http2)), in three pull requests, of which
 the first is built: the frames of HTTP/2 and HPACK, inside `std.http` with nothing public yet. A block of headers is
 decoded into one block of bytes, within the limits of a request counted as it is decoded, so that a few bytes that

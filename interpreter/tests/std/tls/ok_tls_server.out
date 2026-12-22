@@ -169,6 +169,45 @@ the end without CloseNotify
 silence, the server's token cancelled
   client: the server closed the connection
   server: refused: a read or a write failed: cancelled
+a source, before the list
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+  source: asked for server.example.com
+a source alone, asked once for two hellos
+  client: tried again, suite 4865, group 29, server.example.com, scheme 2055 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, Ed25519, read 5 bytes, then the end
+  source: asked for server.example.com
+a source, the second hello for another name
+  client: the server sent the alert IllegalParameter
+  server: refused: this side sent the alert IllegalParameter
+  source: asked for server.example.com
+no source, the second hello for another name
+  client: the server sent the alert IllegalParameter
+  server: refused: this side sent the alert IllegalParameter
+a source, and the protocol of an authority
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol acme-tls/1, echoed hello, closed
+  server: name server.example.com, protocol acme-tls/1, EcdsaP256Sha256, read 5 bytes, then the end
+  source: asked for server.example.com by acme-tls/1
+a source, no name asked for
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name none, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+  source: asked for no name by h2
+a source with none: the list's
+  client: suite 4865, group 29, server.example.com, scheme 1027 signed, finished, protocol none, echoed hello, closed
+  server: name server.example.com, protocol none, EcdsaP256Sha256, read 5 bytes, then the end
+  source: asked for server.example.com
+a source with none, and no list
+  client: the server sent the alert UnrecognizedName
+  server: refused: this side sent the alert UnrecognizedName
+  source: asked for server.example.com
+a source whose key signs by no scheme of the client, the list's not taken
+  client: the server sent the alert HandshakeFailure
+  server: refused: this side sent the alert HandshakeFailure
+  source: asked for server.example.com
+a source that fails
+  client: the server sent the alert InternalError
+  server: refused: the source of certificates failed: the table is away
+  source: asked for server.example.com
 the client of std, P-256
   client: Tls13, EcdsaP256Sha256, server.example.com, protocol none, 40000 bytes back, the same
   server: name server.example.com, protocol none, EcdsaP256Sha256, read 40000 bytes, then the end

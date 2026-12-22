@@ -6,4 +6,7 @@ h2 alone: taken, protocol h2
 HTTP to the port of HTTPS: the alert UnexpectedMessage
 after it: HTTP/1.1 200 OK, plain: https over Tls13, protocol http/1.1, name server.example.com
 behind a balancer: 203.0.113.7:40000
+by a source: HTTP/1.1 200 OK, plain: https over Tls13, protocol http/1.1, name server.example.com
+by a source that fails: refused: the other side sent the alert InternalError
 stopped
+<time> ERROR std.http: connection 9: the handshake of TLS failed: the source of certificates failed: the table is away

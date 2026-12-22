@@ -34,6 +34,24 @@ a P-256 server, the scheme of SHA-384
 ECDHE over P-256, the server's preferred of those offered
   client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 23, EcdsaP256Sha256 signed, finished, echoed hello, closed
   server: Tls12, Aes128Gcm, P256, EcdsaP256Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+a signer elsewhere
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+a signer of RSA elsewhere
+  client: version 771, suite 49199, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, RsaPssSha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, RsaPssSha256, name server.example.com, protocol none, read 5 bytes, then the end
+a signer by SHA-384 alone, the client's second scheme
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP384Sha384 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP384Sha384, name server.example.com, protocol none, read 5 bytes, then the end
+a signer by SHA-384 alone, SHA-256 offered alone
+  client: the server sent the alert HandshakeFailure
+  server: refused: this side sent the alert HandshakeFailure
+a source, its signer elsewhere
+  client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 29, EcdsaP256Sha256 signed, finished, echoed hello, closed
+  server: Tls12, Aes128Gcm, X25519, EcdsaP256Sha256, name server.example.com, protocol none, read 5 bytes, then the end
+a source with none for a client of no name, and no list
+  client: the server sent the alert UnrecognizedName
+  server: refused: this side sent the alert UnrecognizedName
 ECDHE over P-384
   client: version 771, suite 49195, the random says 1.2, a session of 0, extensions 65281 23 11, group 24, EcdsaP384Sha256 signed, finished, echoed hello, closed
   server: Tls12, Aes128Gcm, P384, EcdsaP384Sha256, name server.example.com, protocol none, read 5 bytes, then the end

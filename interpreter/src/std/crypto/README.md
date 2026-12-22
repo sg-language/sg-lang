@@ -10,7 +10,7 @@ over P-256. The arithmetic is HACL\*'s where there is some, and fiat-crypto's fo
 the key as a type, the errors, the DER of a signature, the points of P-384, the paddings of RSA, the files of
 keys) is SG. A key is read from PEM and from DER (PKCS #8, SEC 1, PKCS #1, SPKI) and written to them.
 
-Types: `ChaCha20Poly1305`, `Aes128Gcm`, `Aes256Gcm`, `CryptoError`, `Signature`, `PrivateKey`, `PublicKey`,
+Types: `ChaCha20Poly1305`, `Aes128Gcm`, `Aes256Gcm`, `CryptoError`, `Signature`, `PrivateKey`, `PublicKey`, `ISigner`,
 `X25519`, `P256`, `P384`. Every function, with a program that runs: [Encryption](https://sg-lang.org/library/crypto) and
 [Signatures and key exchange](https://sg-lang.org/library/signatures) on the site.
 
@@ -82,7 +82,9 @@ The keys of signatures and the secrets of an exchange are held the same way ([ch
 3341](../../../../design/decisions/2026-12-11.md#signatures-and-key-exchange-x25519-p-256-ed25519-and-ecdsa)).
 `PrivateKey` and `PublicKey` are structs whose fields no one else sees, so a key is never made but by the
 functions that check its bytes, and is never another kind than the one it was made as: each signs and checks by
-the algorithms of its kind, and gives `Invalid` for another. A private key of Ed25519 holds the 96 bytes HACL\*
+the algorithms of its kind, and gives `Invalid` for another. `ISigner` is what signs with a key that may be
+somewhere else ([choice 4032](../../../../design/decisions/2026-12-22.md#a-certificate-and-a-key-from-elsewhere)),
+and `PrivateKey` is one. A private key of Ed25519 holds the 96 bytes HACL\*
 makes of a seed, so a signature does not hash the seed again. `agree` takes the secret of an exchange and wipes
 it.
 
@@ -169,7 +171,7 @@ Each file is read for a program that names one of its types.
   `sg_evercrypt_seal` and `sg_evercrypt_open`, which call EverCrypt with an address for a place that holds
   nothing (EverCrypt gives such an address to `memcpy`, and a NULL is not to be given it).
 - `x25519.sg`: `X25519`. `p256.sg`: `P256`, and the functions of C over P-256 the signatures call too.
-- `signature.sg`: `Signature`, `PublicKey`, `PrivateKey`, the number of RFC 6979, and DER.
+- `signature.sg`: `Signature`, `PublicKey`, `ISigner`, `PrivateKey`, the number of RFC 6979, and DER.
 - `keys.sg`: the keys read from PKCS #8, SEC 1, PKCS #1 and SPKI, and written to PKCS #8 and SPKI.
 - `rsa.sg`: RSA's keys, its paddings, its signatures and its DER. `hacl/bignum.c`: `Hacl_Bignum64` and the
   functions of `std` that keep the numbers of a modulus.
