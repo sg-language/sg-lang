@@ -68,10 +68,10 @@ DESCRIPTION
      alive. It carries what the system's debugger reads: inside the program on
      Linux, in name.dSYM beside it on macOS, in name.pdb on Windows. A release
      build (--release) is optimised (-O3), lets overflow wrap and a cast keep
-     the bits that fit, and counts nothing. Its values live in the memory of an
-     allocator sg carries, mimalloc. What keeps memory safe is checked in both:
-     an index out of range, division by zero, a conflict of borrows, assert and
-     panic.
+     the bits that fit, and counts nothing. Its values live in the memory of
+     an allocator sg carries, mimalloc. What keeps memory safe is checked in
+     both: an index out of range, division by zero, a conflict of borrows,
+     assert and panic.
 
      A release build takes no notImplemented(): a program that has one
      anywhere is refused, with the file and the line of each, while a debug
