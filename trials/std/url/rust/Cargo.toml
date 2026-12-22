@@ -1,0 +1,13 @@
+[package]
+name = "url-trial"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "url"
+path = "src/main.rs"
+
+# `url`, the crate `reqwest` and `cargo` read addresses with.
+[dependencies]
+url = "2.5.9"

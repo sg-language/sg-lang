@@ -66,7 +66,11 @@ was run).
 ## Against Rust and Zig
 
 `trials/measure.py` checks that SG, Rust and Zig give the same output, byte for byte, then measures them.
-The time is the best of five runs after one to warm up, the memory the most the program held (its peak
+The modules of `std` measured from 22 December 2026 on have a version in Go, built with `go build`, in place of the
+one in Zig<!-- site: leave out --> (choice 4042)<!-- site: end -->: Go is the language a program of theirs is most
+often written in.
+The time is the best of five runs after one to warm up, taken in rounds that run every build once, so that
+what else the machine does falls on all of them alike<!-- site: leave out --> (choice 4045; before 22 December 2026 the runs of one build came one after another)<!-- site: end -->, the memory the most the program held (its peak
 resident set), the size that of the program stripped, and the lines those that are neither blank nor only
 a comment. SG is built with `sg build --release` and once more with its arithmetic checked (the C of
 `sg emit-c` at `-O2`); Rust with `cargo build --release`; Zig twice (1542), `ReleaseFast` and
@@ -116,7 +120,7 @@ python3 bench/checks_left.py prog.sg  # the bounds checks left in its release bu
 python3 bench/checks_left.py --self-test
 ```
 
-From the repository's root, with Rust, Zig 0.17, PCRE2 and a C compiler installed:
+From the repository's root, with Rust, Go 1.27, Zig 0.17, PCRE2 and a C compiler installed:
 
 ```
 python3 trials/measure.py               # every trial: checked, then measured

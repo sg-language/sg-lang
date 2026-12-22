@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Builds each trial in SG, Rust and Zig, checks that the three give the same output, and measures
-them (choices 1418, 1525-1532, 1540-1542). The modules of `std` are measured the same way, each in
+"""Builds each trial in SG, Rust and Zig, or in SG, Go and Rust, checks that the three give the same
+output, and measures them (choices 1418, 1525-1532, 1540-1542, 4042). The modules of `std` are measured the same way, each in
 `trials/std/<module>` (choices 1553, 1629-1637). Run from the repository's root:
 
     python3 trials/measure.py               every trial: checked, then measured
@@ -13,6 +13,7 @@ them (choices 1418, 1525-1532, 1540-1542). The modules of `std` are measured the
     python3 trials/measure.py std/net
     python3 trials/measure.py std/streams
     python3 trials/measure.py std/command_line std/environment std/path
+    python3 trials/measure.py std/uuid std/url std/decimal std/regex
     python3 trials/measure.py --check       only checked, nothing measured (what Linux runs)
     python3 trials/measure.py --runs 1      one run of each instead of the best of five
     SG_COMPILER=path python3 trials/measure.py grep   the same with another build of sg, for a before and after
@@ -43,13 +44,15 @@ alone, as every trial is from slice 180 on, has no `rust/` and no `zig/`: it is 
 it mirrors, its reference, held to its output as the builds are (`lox` against clox, and both with the place in
 the code in a local variable: `SG --ip-local` is SG run with a flag of its own, choice 1894).
 Measured:
-the time (one run to warm up, then the best of five), the most memory held (the peak resident set,
+the time (one run of each build to warm up, then five rounds that run each build once, the best kept,
+so that what else the machine does falls on all of them alike, choice 4045), the most memory held (the peak resident set,
 from `wait4`), the size of the program once stripped, and its lines that are neither blank nor
 only a comment; for the command line and the environment the time is not shown (1553, 1801). SG is built with `sg build --release`, and once more with its arithmetic checked:
 the C of `sg emit-c` compiled with `-O2` as `--release` compiles it (`sg build` alone compiles with
 `-O0`, for a debugger); Rust with `cargo build --release`; Zig twice, `ReleaseFast` and `ReleaseSafe`
 (which keeps its checks of bounds and overflow), with `zig build` where the trial has a `build.zig` (a
-library of C to link) and `zig build-exe` where it has not. A trial may build Rust once more with a
+library of C to link) and `zig build-exe` where it has not; Go with `go build`. A trial is written in
+the languages it has a folder for: `rust/` and `zig/`, or `go/` and `rust/` from choice 4042 on. A trial may build Rust once more with a
 feature people turn on (`flate2` with `zlib-rs`, 1632). Everything built and every input goes to
 `trials/target`. The measurements follow the rules of fairness in `benchmarks/method.md` (1554): every case
 is reported, also those SG loses. A run that has not ended after `HUNG_SECONDS` stops the measuring:
@@ -129,6 +132,12 @@ OTHER_INPUTS = {
     "small-unicode-nfd": "unicode-2-nfd.txt",
     "time": "time-100.txt",
     "small-time": "time-2.txt",
+    "urls": "urls-1000000.txt",
+    "small-urls": "urls-1000.txt",
+    "bad-url": "url-bad.txt",
+    "amounts": "amounts-10000000.txt",
+    "small-amounts": "amounts-1000.txt",
+    "bad-amount": "amount-bad.txt",
     "addresses": "addresses-10000000.txt",
     "small-addresses": "addresses-1000.txt",
     # The hostile inputs of `jq` (1808), made here by Python.
@@ -150,6 +159,8 @@ OTHER_INPUTS = {
 UNICODE_SEED = 1
 TIME_SEED = 1
 ADDRESS_SEED = 1
+URL_SEED = 1
+DECIMAL_SEED = 1
 DOS_TIME = (2026, 11, 20, 13, 45, 30)
 
 
@@ -489,6 +500,17 @@ def other_input(placeholder):
         with open(path, "wb") as f:
             count = "10000000" if placeholder == "addresses" else "1000"
             subprocess.run([maker, count, str(ADDRESS_SEED)], stdout=f, check=True)
+    elif placeholder in ("urls", "small-urls", "amounts", "small-amounts"):
+        kind, seed = ("url", URL_SEED) if placeholder.endswith("urls") else ("decimal", DECIMAL_SEED)
+        maker = OUT / f"{kind}-input"
+        if not maker.exists():
+            run([SG, "build", TRIALS / "inputs" / f"{kind}.sg", "--release", "-o", maker])
+        with open(path, "wb") as f:
+            subprocess.run([maker, path.stem.split("-")[1], str(seed)], stdout=f, check=True)
+    elif placeholder == "bad-url":
+        path.write_bytes(b"https://example.com/a\nhttps://exa mple.com/\n")
+    elif placeholder == "bad-amount":
+        path.write_bytes(b"12.50\n1.2.3\n")
     elif placeholder.startswith("jq-"):
         path.write_bytes(jq_input(placeholder))
     elif placeholder in ("unicode-nfd", "small-unicode-nfd"):
@@ -926,6 +948,83 @@ TRIALS_CASES = {
             ("1,000,000 tokens of the system", ["tokens", "1000000"], None),
         ],
     },
+    "std/uuid": {
+        "check": [
+            ("1,000 of version 4", ["v4", "1000"], None),
+            ("1,000 of version 7", ["v7", "1000"], None),
+            ("1,000 written", ["write", "1000"], None),
+            ("2,000 read", ["read", "2000"], None),
+            ("1,000 in order", ["sort", "1000"], None),
+            ("3 in order", ["sort", "3"], None),
+            ("none", ["sort", "0"], None),
+            ("a wrong use", ["v5", "10"], None),
+        ],
+        "measure": [
+            ("10,000,000 of version 4", ["v4", "10000000"], None),
+            ("10,000,000 of version 7", ["v7", "10000000"], None),
+            ("50,000,000 written", ["write", "50000000"], None),
+            ("50,000,000 read", ["read", "50000000"], None),
+            ("5,000,000 in order", ["sort", "5000000"], None),
+        ],
+    },
+    "std/url": {
+        "check": [
+            ("1,000 addresses", ["parse", "{small-urls}"], None),
+            ("an address that is none", ["parse", "{bad-url}"], None),
+            ("1,000 links", ["resolve", "1000"], None),
+            ("6,400 made", ["build", "6400"], None),
+            ("a missing file", ["parse", "missing.txt"], None),
+            ("a wrong use", ["build", "many"], None),
+        ],
+        "measure": [
+            ("1,000,000 addresses read", ["parse", "{urls}"], None),
+            ("5,000,000 links put on a page", ["resolve", "5000000"], None),
+            ("5,000,000 made from values", ["build", "5000000"], None),
+        ],
+    },
+    "std/decimal": {
+        "check": [
+            ("1,000 amounts", ["parse", "{small-amounts}"], None),
+            ("an amount that is none", ["parse", "{bad-amount}"], None),
+            ("10,000 additions", ["add", "10000"], None),
+            ("10,000 lines of an invoice", ["invoice", "10000"], None),
+            ("10,000 divisions", ["divide", "10000"], None),
+            ("10,000 written", ["write", "10000"], None),
+            ("a wrong use", ["add", "-1"], None),
+        ],
+        "measure": [
+            ("10,000,000 amounts read and added", ["parse", "{amounts}"], None),
+            ("100,000,000 additions", ["add", "100000000"], None),
+            ("20,000,000 lines of an invoice", ["invoice", "20000000"], None),
+            ("10,000,000 divisions", ["divide", "10000000"], None),
+            ("20,000,000 written", ["write", "20000000"], None),
+        ],
+    },
+    "std/regex": {
+        "check": [
+            ("addresses found", ["find", r"[a-z]+[0-9]+@example\.com", "{small}"], None),
+            ("letters past ASCII", ["find", "[A-Z][a-zß]+öß?e", "{small}"], None),
+            ("a bad pattern", ["find", "a(", "{small}"], None),
+            ("the fields of 2 MB", ["fields", "{small}"], None),
+            ("a line that is none", ["fields", "{readme}"], None),
+            ("2 MB with the numbers taken away", ["replace", "{small}"], None),
+            ("2 MB cut at its spaces", ["split", "{small}"], None),
+            ("1,000 texts held to a pattern", ["check", "1000"], None),
+            ("80 patterns", ["compile", "80"], None),
+            ("a hostile text", ["hostile", "10000"], None),
+            ("a wrong use", ["check", "many"], None),
+        ],
+        "measure": [
+            ("addresses found in 100 MB", ["find", r"[a-z]+[0-9]+@example\.com", "{text}"], None),
+            ("one of three words found in 100 MB", ["find", "timeout|refused|payment", "{text}"], None),
+            ("the fields of 921,952 lines", ["fields", "{text}"], None),
+            ("921,952 lines with the numbers taken away", ["replace", "{text}"], None),
+            ("921,952 lines cut at their spaces", ["split", "{text}"], None),
+            ("20,000,000 texts held to a pattern", ["check", "20000000"], None),
+            ("80,000 patterns compiled", ["compile", "80000"], None),
+            ("a hostile text of 10,000,000 letters", ["hostile", "10000000"], None),
+        ],
+    },
     "std/log": {
         "check": [
             ("1,000 lines", ["lines", "1000"], None, "log"),
@@ -1031,6 +1130,8 @@ TRIALS_CASES = {
 # Rust built once more with a feature: trial -> (name of the build, arguments of `cargo build`).
 RUST_FEATURES = {
     "std/compression": [("Rust zlib-rs", ["--features", "zlib-rs"])],
+    # Its page names the feature for a program that makes many (choice 4044).
+    "std/uuid": [("Rust fast-rng", ["--features", "fast-rng"])],
     "std/unicode": [("Rust unicode-normalization", ["--features", "unicode-normalization"])],
     "std/command_line": [("Rust lexopt", ["--no-default-features", "--features", "lexopt"])],
 }
@@ -1109,6 +1210,9 @@ def build(trial, only_sg=False):
         if full in REFERENCES:
             built.update(REFERENCES[full]())
         return built
+    if (folder / "go").exists():
+        built["Go"] = out / f"{trial}-go"
+        run(["go", "build", "-o", built["Go"], "."], cwd=folder / "go")
     run(["cargo", "build", "--release", "--quiet", "--target-dir", out / "cargo"], cwd=folder / "rust")
     built["Rust"] = out / f"{trial}-rust"
     fresh_copy(out / "cargo" / "release" / trial, built["Rust"])
@@ -1119,7 +1223,7 @@ def build(trial, only_sg=False):
         built[name] = out / f"{trial}-{tag}"
         fresh_copy(target / "release" / trial, built[name])
     zig = folder / "zig"
-    for mode, name in (("ReleaseFast", "Zig"), ("ReleaseSafe", "Zig safe")):
+    for mode, name in (("ReleaseFast", "Zig"), ("ReleaseSafe", "Zig safe")) if zig.exists() else ():
         built[name] = out / f"{trial}-zig-{mode}"
         cache = ["--cache-dir", out / "zig-cache"]
         if (zig / "build.zig").exists():
@@ -1437,34 +1541,31 @@ def measure(trial, built, cases, runs):
         stdin_path = expand([stdin], trial)[0] if stdin else None
         # A log writes into a file, as it would, not into `/dev/null`.
         errors = [] if kind == ["log"] else None
-        row = {}
-        for build, path in built.items():
-            if "pool" in kind and build in REFERENCE_NAMES:
-                row[build] = "left out"
-                continue
-            best_time, best_peak = None, None
-            # One run to warm up, then `runs`; a run that fails stops the measuring, so that a
-            # program that gave up early is never counted fast (1685).
-            failed = False
-            for run in range((1 if "once" in kind else runs) + 1):
+        row = {b: "left out" for b in built if "pool" in kind and b in REFERENCE_NAMES}
+        best = {b: None for b in built if b not in row}
+        # One round to warm up, then `runs`, each build once in each (choice 4045); a run that fails
+        # stops the measuring, so that a program that gave up early is never counted fast (1685).
+        for turn in range((1 if "once" in kind else runs) + 1):
+            for build in best:
+                if best[build] == "fails":
+                    continue
                 if kind and kind[0] == "kv":
                     kv_prepare(kind)
-                code, _, seconds, peak = run_once(path, BUILD_ARGS.get(build, []) + args, stdin_path, False, errors, TRIAL_CWD.get(trial))
+                code, _, seconds, peak = run_once(built[build], BUILD_ARGS.get(build, []) + args, stdin_path, False, errors, TRIAL_CWD.get(trial))
                 if code != 0 and build in LOOSE | REFERENCE_NAMES:
                     # A reference that fails a case is shown so, not counted.
-                    failed = True
-                    break
+                    best[build] = "fails"
+                    continue
                 if code != 0:
                     sys.exit(f"  FAILED {trial} / {name}: {build} gave exit {code}")
                 if errors:
                     errors.clear()
-                if run == 0:
-                    continue
-                best_time = seconds if best_time is None else min(best_time, seconds)
-                best_peak = peak if best_peak is None else min(best_peak, peak)
-            row[build] = (None, None) if failed else (best_time, best_peak)
-            # A line as each build is done, so that a long run is seen going on (and where it hangs).
-            done = "fails" if failed else f"{best_time:.3f} s, {best_peak / 1048576:.1f} MB"
+                if turn > 0:
+                    was = best[build] or (seconds, peak)
+                    best[build] = (min(was[0], seconds), min(was[1], peak))
+        for build, was in best.items():
+            row[build] = (None, None) if was == "fails" else was
+            done = "fails" if was == "fails" else f"{was[0]:.3f} s, {was[1] / 1048576:.1f} MB"
             print(f"  {trial} / {name}: {build} {done}", file=sys.stderr, flush=True)
         rows.append((name, row))
     return rows
@@ -1506,7 +1607,7 @@ def report(trial, built, rows, notes):
     sizes = {b: stripped_size(p) for b, p in built.items() if b not in REFERENCE_NAMES}
     print("| Size, stripped | " + " | ".join(f"{sizes[b] / 1024:.0f} KB" if b in sizes else "—" for b in builds) + " |")
     left_out = RUST_LEFT_OUT.get(trial, {})
-    counts = {"SG": lines(folder / "sg", ".sg"), "Zig": lines(folder / "zig", ".zig")}
+    counts = {"SG": lines(folder / "sg", ".sg"), "Go": lines(folder / "go", ".go"), "Zig": lines(folder / "zig", ".zig")}
     if trial == "lox":
         sys.path.insert(0, str(TRIALS / "lox" / "tests"))
         import clox
