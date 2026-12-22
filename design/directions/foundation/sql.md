@@ -100,6 +100,7 @@ as Dapper reads them; and a command that cannot be written with a value inside i
        async Result<void, DbError> commitAsync(ref this, read CancellationToken token)
        async Result<void, DbError> rollbackAsync(ref this, read CancellationToken token)
        bool isValid(read this)
+       bool isAtRest(read this)
        async Result<void, DbError> resetAsync(ref this, read CancellationToken token)
        async Result<void, DbError> closeAsync(this)
    }
@@ -149,7 +150,9 @@ as Dapper reads them; and a command that cannot be written with a value inside i
    when one is taken or given back, with no task in the background (3957); a connection goes back only clean, and
    is closed when a rollback is owed, when its driver's `isValid()` is `false` or when it is older than `life`
    (3954); one taken again is put back by `resetAsync` before its first command (3958); the counts are
-   `db.stats()` (3960).*
+   `db.stats()` (3960). Since 22 December 2026 a connection its driver says is not at rest, by `isAtRest()`, is
+   closed too ([choice 4024](../../decisions/2026-12-22.md#what-a-connection-leaves-in-its-pool)): rows left unread,
+   a batch not ended, a transaction begun by the text of a command.*
 
    ```sg
    var db = try await DbSource.openAsync(drivers, settings.database.url, DbSourceOptions { max = 50 }, token)
@@ -359,8 +362,8 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 13. **Several results.** `reader.nextResultAsync(token)` moves to the next result of a command that gives several,
     ADO.NET's `NextResult`. *Decided as it was built ([choice
     3885](../../decisions/2026-12-20.md#reading-the-rows-of-a-database)):* `IConnection.nextResultAsync` has a body
-    that gives `false`, so a driver whose commands give one result does not write it, and `queryAsync<T>` reads the
-    first result.
+    that reads the rows left and gives `false`, so a driver whose commands give one result does not write it, and
+    `queryAsync<T>` reads the first result and lets go of the others.
 
 ## Transactions
 

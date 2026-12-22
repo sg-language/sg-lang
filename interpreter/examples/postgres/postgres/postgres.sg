@@ -580,6 +580,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
         this.live = false
         if this.ended {
+            try await this.lookAheadAsync(token)
             return Ok(false)
         }
         if token.isCancelled() {
@@ -587,6 +588,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         }
         while this.at >= unsafe PQntuples(this.part) {
             if !try await this.nextPartAsync(token) {
+                try await this.lookAheadAsync(token)
                 return Ok(false)
             }
         }
@@ -594,7 +596,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
             Ok => {}
             Error(error) => {
                 this.ended = true
-                return Error(error)
+                return Error(await this.failedAsync(error, token))
             }
         }
         this.at += 1
@@ -724,6 +726,13 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
     // Whether libpq still holds the connection open.
     public bool isValid(read this) {
         return this.conn != null && unsafe PQstatus(this.conn) != ConnectionBad
+    }
+
+    // At rest once the whole answer of the command was read, which `nextAsync` does with the last row,
+    // and the server says that no transaction is open, one the text of a command began among them
+    // (choice 4024).
+    public bool isAtRest(read this) {
+        return !this.owed && this.ahead.length() == 0 && unsafe PQtransactionStatus(this.conn) == TransactionIdle
     }
 
     // Puts the session back as a new one has it (choices 3958 and 3971): its cursors, its role, what
@@ -1158,7 +1167,28 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         this.ended = true
         var error = failureOf(this.conn, next)
         unsafe PQclear(next)
-        return Error(error)
+        return Error(await this.failedAsync(error, token))
+    }
+
+    // Reads what comes after the last row of a result: the end of the answer, so that a command of one
+    // result leaves nothing to read, or the next result, or the end of a command of a batch, a `null`,
+    // which are kept ahead.
+    async Result<void, DbError> lookAheadAsync(ref this, read CancellationToken token) {
+        if !this.owed || this.ahead.length() > 0 {
+            return Ok()
+        }
+        var next = (try await this.receiveAsync(token)).result
+        if next != null || this.owed {
+            this.ahead.add(next)
+        }
+        return Ok()
+    }
+
+    // `error`, which ended the command or the batch, once what is left of the answer was read: the
+    // server ran nothing after it, and the connection is at rest.
+    async DbError failedAsync(ref this, DbError error, read CancellationToken token) {
+        _ = await this.leaveAsync(token)
+        return error
     }
 
     // Takes the first part of a result: the names and the kinds of its columns, and its rows. A
@@ -1177,7 +1207,7 @@ struct PostgresConnection : IConnection, IDisposable, unsafe ISendable {
         if status != TuplesChunk && status != TuplesOk {
             var error = failureOf(this.conn, first)
             unsafe PQclear(first)
-            return Error(error)
+            return Error(await this.failedAsync(error, token))
         }
         int count = unsafe PQnfields(first)
         for column in 0..count {

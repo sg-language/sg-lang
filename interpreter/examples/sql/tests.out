@@ -35,6 +35,7 @@ ok    a transaction that only reads refuses to write, and each level of isolatio
 ok    transactionAsync gives what its work gives, and an error that is no conflict at once
 ok    a transaction whose first command is cancelled begins nothing
 ok    a source gives its connection back, and a transaction an error ended leaves it rolled back in the pool
+ok    a connection with a command or a transaction that goes on is closed in place of given back
 ok    a batch runs its commands in order, and gives how many rows each changed
 ok    out of a transaction a batch is all or none, and its error names the command that failed
 ok    a reader of a batch reads a result for each command, and the commands after it run when it is left
@@ -70,6 +71,7 @@ ok    sqlite: a commit SQLite refuses has its transaction rolled back at once
 ok    sqlite: a transaction that only reads sets query_only until it ends, by an error too
 ok    sqlite: a statement kept reads the columns its table has after the table changed
 ok    sqlite: a connection keeps the statements of its number and none at 0, and runs the same
+ok    sqlite: a connection given back to its source holds no lock and no transaction, and a batch left early ran whole
 ok    wire: a command cancelled while it waits on the wire does not run, and the connection goes on
 ok    wire: a transaction whose begin is cancelled on the wire begins nothing there, and its rollback is awaited as it ends
 ok    wire: a bool, a moment, a fraction and a kind of the database's own cross the wire as they are
@@ -79,4 +81,4 @@ ok    wire: a server that goes away leaves its connections lost
 ok    wire: a command longer than commandTimeout is cancelled on the wire, and the connection goes on
 ok    wire: a pool closes a connection its server dropped, and gives it no more
 ok    wire: a batch waits on the wire once, and one cancelled there runs none of its commands
-81 test(s) passed
+83 test(s) passed

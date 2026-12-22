@@ -700,6 +700,77 @@ test "a connection of a source taken again has its session put back, and the zon
     try pooled().wait()
 }
 
+// A connection of `db`, given back with the rows of a query left after the first.
+async Result<void, DbError> leftRows(read DbSource db, read SqlText command) {
+    var conn = try await db.connectAsync(CancellationToken.None)
+    var rows = conn.reader(command.clone())
+    assert(try await rows.nextAsync(CancellationToken.None))
+    return Ok()
+}
+
+async Result<void, DbError> atRest() {
+    var token = CancellationToken.None
+    var drivers = List<IDriver*> { new PostgresDriver() }
+    var db = try await DbSource.openAsync(drivers, server(), DbSourceOptions { max = 1 }, token)
+    var other = try await connect()
+    _ = try await db.executeAsync($"drop table if exists sg_at_rest", token)
+    _ = try await db.executeAsync($"create table sg_at_rest (id bigint)", token)
+    _ = try await db.executeAsync($"insert into sg_at_rest select generate_series(1, 20000)", token)
+    // A query of one row ends its command, with values and without: the server holds no lock on the
+    // table, and the connection stays.
+    assert((try await db.queryFirstAsync<string>($"select repeat('x', 1000) from sg_at_rest", token) ?? "").length() == 1000)
+    _ = try await other.executeAsync($"begin; lock table sg_at_rest nowait; commit", token)
+    assert(try await db.queryValueAsync<long>($"select id + {(long)1} from sg_at_rest order by id", token) == 2)
+    _ = try await other.executeAsync($"begin; lock table sg_at_rest nowait; commit", token)
+    // So does a reader read to its end, a row that cannot be read, a command the server refused, and
+    // a batch it refused.
+    if true {
+        var conn = try await db.connectAsync(token)
+        var rows = conn.reader($"select id from sg_at_rest where id <= {(long)3000}")
+        long sum = 0
+        while try await rows.nextAsync(token) {
+            sum += try rows.get<long>(0)
+        }
+        assert(sum == 4501500)
+    }
+    if true {
+        var conn = try await db.connectAsync(token)
+        var rows = conn.reader($"select id from sg_at_rest where id <= 3")
+        while try await rows.nextAsync(token) {}
+    }
+    assert(await db.queryAsync<bool>($"select id from sg_at_rest", token) is Error(Read(_)))
+    assert(await db.queryAsync<long>($"select id from sg_missing", token) is Error(Statement(_)))
+    assert(await db.queryAsync<long>($"select {(long)1} / (id - 5000) from sg_at_rest order by id", token) is Error(Statement(_)))
+    assert(await db.executeBatchAsync(List<SqlText> { $"select 1", $"select 1 / 0", $"select 2" }, token) is Error(Statement(_)))
+    assert(db.stats().closed == 0)
+    // What a deferred rule refuses comes after the rows of the command that broke it: nothing was
+    // kept, and the query says so, with values and without.
+    _ = try await db.executeAsync($"drop table if exists sg_at_rest_key", token)
+    _ = try await db.executeAsync($"create table sg_at_rest_key (id bigint unique deferrable initially deferred)", token)
+    _ = try await db.executeAsync($"insert into sg_at_rest_key values (1)", token)
+    assert(await db.queryValueAsync<long>($"insert into sg_at_rest_key values ({(long)1}) returning id", token) is Error(Constraint(_)))
+    assert(await db.queryFirstAsync<long>($"insert into sg_at_rest_key values (1) returning id", token) is Error(Constraint(_)))
+    assert(await db.queryAsync<long>($"insert into sg_at_rest_key values ({(long)1}) returning id", token) is Error(Constraint(_)))
+    assert(db.stats().closed == 0)
+    // Rows left on the wire, and a transaction the text of a command began, reach no other owner.
+    try await leftRows(db, $"select repeat('x', 1000) from sg_at_rest")
+    assert(db.stats().closed == 1)
+    if true {
+        var conn = try await db.connectAsync(token)
+        _ = try await conn.executeAsync($"begin", token)
+        assert(await conn.executeAsync($"select 1 / 0", token) is Error(Statement(_)))
+    }
+    assert(db.stats().closed == 2)
+    _ = try await db.executeAsync($"insert into sg_at_rest_key values (2)", token)
+    assert(try await other.queryValueAsync<long>($"select count(*) from sg_at_rest_key", token) == 2)
+    _ = try await db.executeAsync($"drop table sg_at_rest, sg_at_rest_key", token)
+    return Ok()
+}
+
+test "a connection with rows left, or a transaction a text began, is closed in place of given back" {
+    try atRest().wait()
+}
+
 // ---- batches
 
 async Result<void, DbError> batchedTogether() {

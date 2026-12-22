@@ -322,6 +322,11 @@ struct MemoryConnection : IConnection {
         return this.rows[this.at][column]
     }
 
+    // At rest once no transaction is open: the rows of a query are a copy, which holds nothing.
+    public bool isAtRest(read this) {
+        return this.saved.length() == 0
+    }
+
     // The tables end with the connection.
     public async Result<void, DbError> closeAsync(this) {
         return Ok()

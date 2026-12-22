@@ -53,6 +53,43 @@ a source that ends closes its idle connections, and one taken when it comes back
   b#4 closed
   and now the last
   b#3 closed
+a query of one row or of one value ends its command, and so does one whose row cannot be read: the connection stays
+  i#1 opened
+  i#1 > select n from three
+  7
+  i#1 > discard all
+  i#1 > select n from three
+  7
+  i#1 > discard all
+  i#1 > select n from three
+  the column n holds a whole number, read as a text
+  i#1 > discard all
+  i#1 > select n from three
+  the column n holds a whole number, read as a text
+what fails after the rows is the error of the query
+  i#1 > discard all
+  i#1 > insert into t values (1) returning n
+  duplicate key value violates unique constraint
+  i#1 > discard all
+  i#1 > insert into t values (1) returning n
+  duplicate key value violates unique constraint
+a reader read to its end leaves nothing; one left before it has its connection closed
+  i#1 > discard all
+  i#1 > select n from three
+  open 1, idle 1, busy 0, waiting 0; given 7, waited 0, timed out 0, closed 0
+  i#1 > discard all
+  i#1 > select n from three
+  i#1 closed
+  open 0, idle 0, busy 0, waiting 0; given 8, waited 0, timed out 0, closed 1
+so has one with a transaction begun by the text of a command, and not one the text ended
+  i#2 opened
+  i#2 > begin
+  i#2 closed
+  i#3 opened
+  i#3 > begin
+  i#3 > commit
+  open 1, idle 1, busy 0, waiting 0; given 10, waited 0, timed out 0, closed 2
+  i#3 closed
 a command longer than commandTimeout is cancelled
   c#1 opened
   c#1 > select pg_sleep(1)

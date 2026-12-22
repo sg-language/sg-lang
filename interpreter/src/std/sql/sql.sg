@@ -199,8 +199,10 @@ public interface IConnection : ISendable {
     // panic when there is no such row, or no such column.
     read DbValue value(read this, nint column)
     // Goes to the next result of a command that gives several, whose rows `nextAsync` reads from then
-    // on: `false` when there is none. A driver whose commands give one result has this body.
+    // on: `false` when there is none, and the command has ended. The rows of the result before left
+    // unread are let go of. A driver whose commands give one result has this body, which reads them.
     async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token) {
+        while try await this.nextAsync(token) {}
         return Ok(false)
     }
 
@@ -257,6 +259,17 @@ public interface IConnection : ISendable {
     // one whose socket broke says `false`, and a pool closes it in place of giving it again (choice
     // 3958). A driver that cannot tell has this body.
     bool isValid(read this) {
+        return true
+    }
+    // Whether nothing of the commands it ran goes on, as the driver knows it without asking the
+    // database: no row or result is left to read, no batch to end, and no transaction is open, one
+    // begun by the text of a command among them. `std` asks when a connection comes back to a pool
+    // with every transaction of its own ended, and one not at rest is closed in place of kept: what
+    // goes on would hold the locks of the database, or reach the next owner (choice 4024). It is
+    // `true` once a command ran with `executeAsync`, once `nextAsync` said that the rows of a command
+    // of one result ended, and after an error of the database. A driver whose connections are always
+    // at rest has this body.
+    bool isAtRest(read this) {
         return true
     }
     // Puts the session back as a new connection has it, what `set` changed, temporary tables, locks
@@ -369,39 +382,49 @@ public struct DbConnection : IDisposable {
     }
 
     // The rows of `command`, each read into a `T`: a struct by the names of its columns, any other type
-    // from the first column. The command and the reading of its rows take `commandTimeout` at most.
+    // from the first column. The command and the reading of its rows take `commandTimeout` at most. The
+    // results after the first are let go of.
     public async Result<List<T>, DbError> queryAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable {
         var within = this.limit(token)
         try await this.sendAsync(command, within)
         var rows = List<T>()
         var fields = List<nint>()
         while try await this.nextAsync(within) {
-            rows.add(try rowOf<T>(this.seen(), ref fields))
+            match rowOf<T>(this.seen(), ref fields) {
+                Ok(row) => rows.add(row)
+                Error(error) => return await this.endingAsync<List<T>>(Error(error), within)
+            }
         }
-        return Ok(rows)
+        return await this.endingAsync<List<T>>(Ok(rows), within)
     }
 
-    // The first row of `command` read into a `T`, or `null` when it gives none; the other rows are
-    // left.
+    // The first row of `command` read into a `T`, or `null` when it gives none. The command ends before
+    // this returns, its other rows let go of, which a database on the network sends all the same: a
+    // command that may give many says `limit 1`.
     public async Result<T?, DbError> queryFirstAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable {
         var within = this.limit(token)
         try await this.sendAsync(command, within)
         if !try await this.nextAsync(within) {
-            return Ok(null)
+            return await this.endingAsync<T?>(Ok(null), within)
         }
         var fields = List<nint>()
-        return Ok(try rowOf<T>(this.seen(), ref fields))
+        match rowOf<T>(this.seen(), ref fields) {
+            Ok(row) => return await this.endingAsync<T?>(Ok(row), within)
+            Error(error) => return await this.endingAsync<T?>(Error(error), within)
+        }
     }
 
     // The first column of the first row of `command`, read as a `T`: `count(*)`. A command that gives
-    // no row is an error.
+    // no row is an error. The command ends before this returns, as that of `queryFirstAsync`.
     public async Result<T, DbError> queryValueAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable {
         var within = this.limit(token)
         try await this.sendAsync(command, within)
         if !try await this.nextAsync(within) {
-            return Error(DbError.Read(DbReadFailure { column = "", code = DecodeError.Missing, message = "the command gave no row" }))
+            var none = DbError.Read(DbReadFailure { column = "", code = DecodeError.Missing, message = "the command gave no row" })
+            return await this.endingAsync<T>(Error(none), within)
         }
-        return columnOf<T>(this.seen(), 0)
+        var value = columnOf<T>(this.seen(), 0)
+        return await this.endingAsync<T>(value, within)
     }
 
     // A reader of the rows of `command`, made without waiting: its first `nextAsync` sends the
@@ -473,14 +496,15 @@ public struct DbConnection : IDisposable {
     }
 
     // One of a source goes back to its pool when nothing is left to roll back on it and its driver
-    // says it may be used again; it is closed otherwise, and the database rolls back what is left.
+    // says that it may be used again and that nothing of its commands goes on (choice 4024); it is
+    // closed otherwise, and the database rolls back what is left.
     void dispose(ref this) {
         var inner = this.inner.take()
         var pool = this.pool.take()
         if inner is null || pool is null {
             return
         }
-        bool clean = this.open == 0 && this.begun == 0 && inner.isValid()
+        bool clean = this.open == 0 && this.begun == 0 && inner.isValid() && inner.isAtRest()
         var closing = List<IConnection*>()
         lock pool as p {
             p.back(inner, this.born, clean, ref closing)
@@ -536,6 +560,20 @@ public struct DbConnection : IDisposable {
     async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token) {
         var next = await this.link().nextResultAsync(token)
         return this.notedValue(next)
+    }
+
+    // `result`, what was read of the rows of a command, once the command has ended: the rows and the
+    // results left are let go of, so that nothing of it goes on when the connection goes back to a
+    // pool (choice 4024). What fails there is the error of the command, a commit the database refused
+    // after its rows, unless its rows could not be read.
+    async Result<R, DbError> endingAsync<R>(ref this, Result<R, DbError> result, read CancellationToken token) where R : ISendable {
+        while true {
+            match await this.nextResultAsync(token) {
+                Ok(true) => {}
+                Ok(false) => return result
+                Error(error) => return result is Ok(_) ? Error(error) : result
+            }
+        }
     }
 
     // Runs one command, once what the database has begun is what the program holds open.

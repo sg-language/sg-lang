@@ -31,7 +31,7 @@ public struct DbSourceStats : ICopyable, IFormattable {
     public nint waiting
     // Since the source was opened: connections given by `connectAsync` and by the commands of the
     // source, those that had to wait, those that waited `wait` in vain, and those closed for being
-    // idle, old, broken, or left with a transaction its rollback did not end.
+    // idle, old, broken, or left with a command or a transaction that goes on.
     public long given
     public long waited
     public long timedOut
