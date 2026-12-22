@@ -1,0 +1,182 @@
+// A `dispose` that panics in a task of a `TaskGroup`, inside a value of a type that holds itself:
+// a tree or a chain, also so deep that it ends by steps put on a list (choice 4082). What is left
+// on the list ends too.
+struct Slot : IDisposable {
+    string name
+
+    public void dispose(ref this) {
+        print($"close {this.name}")
+        if this.name.startsWith("bad") {
+            panic("the end of a slot")
+        }
+    }
+}
+
+struct Node : IDisposable {
+    string name
+    Slot slot
+    List<Node> children
+
+    public void dispose(ref this) {
+        print($"node {this.name}")
+        if this.name.startsWith("bad") {
+            panic("the end of a node")
+        }
+    }
+}
+
+struct Plain {
+    Slot slot
+    Slot other
+    List<Plain> children
+}
+
+struct Link {
+    Slot slot
+    Slot other
+    Link*? next
+}
+
+struct Deep : IDisposable {
+    int at
+    int stop
+    Slot? slot
+    Deep*? next
+
+    public void dispose(ref this) {
+        if this.at == this.stop || this.at % 100 == 0 {
+            print($"deep {this.at}")
+        }
+        if this.at == this.stop {
+            panic("the end of a deep one")
+        }
+    }
+}
+
+union Tree {
+    Leaf(Slot a, Slot b)
+    Branch(Slot a, List<Tree> under, Slot b)
+}
+
+Slot open(string name) {
+    return Slot { name = name }
+}
+
+Node leaf(string name) {
+    return Node { name = name.clone(), slot = open($"slot of {name}".toString()), children = List<Node>() }
+}
+
+Deep chain(int count, int stop) {
+    var last = Deep { at = count, stop = stop, slot = open("end"), next = null }
+    var at = count - 1
+    while at > 0 {
+        Slot? slot = null
+        if at == stop {
+            slot = open("of the stop")
+        }
+        last = Deep { at = at, stop = stop, slot = slot, next = new last }
+        at -= 1
+    }
+    return last
+}
+
+void ofTreeOwn() {
+    print("-- tree, own")
+    var n = Node { name = "bad".clone(), slot = open("s"), children = List<Node> { leaf("x"), leaf("y") } }
+    print(n.children.length())
+}
+
+void ofTreeInside() {
+    print("-- tree, inside")
+    var n = Node { name = "top".clone(), slot = open("s"), children = List<Node> { leaf("bad"), leaf("y") } }
+    print(n.children.length())
+}
+
+void ofTreeNoDisposeOfItsOwn() {
+    print("-- tree, no dispose of its own")
+    var n = Plain { slot = open("s"), other = open("o"), children = List<Plain> { Plain { slot = open("bad"), other = open("x"), children = List<Plain>() }, Plain { slot = open("y"), other = open("z"), children = List<Plain>() } } }
+    print(n.children.length())
+}
+
+void ofChain() {
+    print("-- chain")
+    var n = Link { slot = open("bad"), other = open("o"), next = new Link { slot = open("x"), other = open("y"), next = null } }
+    print(n.slot.name)
+}
+
+void ofChainBehindPointer() {
+    print("-- chain behind T*")
+    var n = new Link { slot = open("a"), other = open("bad"), next = new Link { slot = open("x"), other = open("y"), next = null } }
+    print(n.slot.name)
+}
+
+void ofDeepChainNear() {
+    print("-- deep chain, near")
+    var n = chain(700, 3)
+    print(n.at)
+}
+
+void ofDeepChainFar() {
+    print("-- deep chain, far")
+    var n = chain(700, 500)
+    print(n.at)
+}
+
+void ofDeepChainLast() {
+    print("-- deep chain, last")
+    var n = chain(700, 700)
+    print(n.at)
+}
+
+void ofTreeUnion() {
+    print("-- tree union")
+    var t = Tree.Branch(open("a"), List<Tree> { Tree.Leaf(open("bad"), open("b")), Tree.Leaf(open("c"), open("d")) }, open("e"))
+    print(t is Leaf(_, _))
+}
+
+async void ending(int which) {
+    await Task.delay(1)
+    match which {
+        0 => ofTreeOwn()
+        1 => ofTreeInside()
+        2 => ofTreeNoDisposeOfItsOwn()
+        3 => ofChain()
+        4 => ofChainBehindPointer()
+        5 => ofDeepChainNear()
+        6 => ofDeepChainFar()
+        7 => ofDeepChainLast()
+        _ => ofTreeUnion()
+    }
+    print("not here")
+}
+
+async void ofTreeInsideWaits() {
+    await Task.delay(1)
+    var n = Node { name = "top".clone(), slot = open("s"), children = List<Node> { leaf("bad"), leaf("y") } }
+    print(n.children.length())
+    await Task.delay(1)
+}
+
+async void ofDeepChainFarWaits() {
+    await Task.delay(1)
+    var n = chain(700, 500)
+    print(n.at)
+    await Task.delay(1)
+}
+
+async void alone(Task<void> task) {
+    var group = TaskGroup()
+    group.add(task)
+    await group.whenAll()
+}
+
+async void main() {
+    for which in 0..9 {
+        await alone(ending(which))
+    }
+    print("-- tree, inside, in a function that waits")
+    await alone(ofTreeInsideWaits())
+    print("-- deep chain, far, in a function that waits")
+    await alone(ofDeepChainFarWaits())
+    print("after the groups")
+}

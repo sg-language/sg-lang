@@ -31,21 +31,27 @@ static inline void sg_deep_push(sg_deep* s, sg_deep_step step, void* p, int64_t 
     if (__builtin_expect(s->len == s->cap, 0)) sg_deep_grow(s);
     s->ptr[s->len++] = (sg_deep_task){ step, p, i };
 }
+static void sg_deep_go(sg_deep* s, sg_deep_next next) {
+    for (;;) {
+        while (next.step) next = next.step(s, next.p, 0);
+        if (!s->len) break;
+        sg_deep_task t = s->ptr[--s->len];
+        next = t.step(s, t.p, t.i);
+    }
+}
+/* A panic of a `dispose` under a `TaskGroup` that goes through the list drops what is left on it
+   (choice 4082): a step puts itself back before it runs one. */
 static void sg_deep_end(sg_deep* s) {
+#if SG_UNWIND
+    if (s->len) sg_deep_go(s, SG_DEEP_DONE);
+#endif
     if (s->ptr != s->here) free(s->ptr);
 }
-/* Drops the value at `p` from its step `i` on, and all it holds. A panic of a `dispose` under a
-   `TaskGroup` that goes through here frees the list. */
+/* Drops the value at `p` from its step `i` on, and all it holds. */
 SG_COLD static void sg_deep_run(sg_deep_step step, void* p, int64_t i) {
     sg_deep s __attribute__((cleanup(sg_deep_end)));
     s.ptr = s.here;
     s.len = 0;
     s.cap = 32;
-    sg_deep_next next = step(&s, p, i);
-    for (;;) {
-        while (next.step) next = next.step(&s, next.p, 0);
-        if (!s.len) break;
-        sg_deep_task t = s.ptr[--s.len];
-        next = t.step(&s, t.p, t.i);
-    }
+    sg_deep_go(&s, step(&s, p, i));
 }

@@ -1,0 +1,209 @@
+// A `dispose` that panics in a task of a `TaskGroup`, inside what something else owns: a `shared`
+// value, a pointer, a union, an interface, `Items`, a channel, an argument (choice 4082). What is
+// left of it ends too, each part once.
+struct Slot : IDisposable {
+    string name
+
+    public void dispose(ref this) {
+        print($"close {this.name}")
+        if this.name.startsWith("bad") {
+            panic("the end of a slot")
+        }
+    }
+}
+
+struct Pair {
+    Slot a
+    Slot b
+}
+
+union Kind {
+    None
+    Two(Slot a, string text, Slot b)
+}
+
+interface IShape : IDisposable {
+    int sides(this)
+}
+
+struct Square : IShape {
+    Slot a
+    Slot b
+
+    public int sides(this) {
+        return 4
+    }
+
+    public void dispose(ref this) {
+        print("square")
+    }
+}
+
+Pair made(string name) {
+    return pair(name)
+}
+
+nint counted(Pair taken) {
+    return taken.a.name.length()
+}
+
+Slot open(string name) {
+    return Slot { name = name }
+}
+
+Pair pair(string name) {
+    return Pair { a = open(name.clone()), b = open($"b of {name}".toString()) }
+}
+
+void ofSharedStruct() {
+    print("-- shared struct")
+    var p = new shared Pair { a = open("bad"), b = open("b") }
+    print(p.a.name)
+}
+
+void ofSharedLockedList() {
+    print("-- shared locked list")
+    var p = new shared locked List<Slot> { open("bad"), open("b") }
+    lock p as xs {
+        print(xs.length())
+    }
+}
+
+void ofSharedLockedListCleared() {
+    print("-- shared locked list cleared")
+    var p = new shared checked List<Slot> { open("bad"), open("b") }
+    print(p.length())
+}
+
+void ofListOfPointer() {
+    print("-- list of T*")
+    var xs = List<Slot*> { new open("bad"), new open("b") }
+    print(xs.length())
+}
+
+void ofPointerOfPair() {
+    print("-- T* of pair")
+    var p = new pair("bad")
+    print(p.a.name)
+}
+
+void ofUnion() {
+    print("-- union")
+    var k = Kind.Two(open("bad"), "text".clone(), open("b"))
+    print(k is None)
+}
+
+void ofOptionOfPair() {
+    print("-- option of pair")
+    Pair? p = pair("bad")
+    print(p is null)
+}
+
+void ofInterface() {
+    print("-- interface")
+    IShape* s = new Square { a = open("bad"), b = open("b") }
+    print(s.sides())
+}
+
+void ofListOfInterfaces() {
+    print("-- list of interfaces")
+    var xs = List<IShape*>()
+    xs.add(new Square { a = open("bad"), b = open("b") })
+    xs.add(new Square { a = open("c"), b = open("d") })
+    print(xs.length())
+}
+
+void ofItems() {
+    print("-- items")
+    var items = Items()
+    items.set("a", pair("bad"))
+    items.set("b", pair("y"))
+    print(items.length())
+}
+
+void ofItemsSetAgain() {
+    print("-- items set again")
+    var items = Items()
+    items.set("a", pair("bad"))
+    items.set("b", pair("y"))
+    items.set("a", pair("z"))
+    print("not here")
+}
+
+void ofTwoVariables() {
+    print("-- two variables")
+    var a = pair("a")
+    var b = pair("bad")
+    print(a.a.name)
+    print(b.a.name)
+}
+
+void ofAParameter() {
+    print("-- a parameter")
+    var a = open("a")
+    print(counted(pair("bad")))
+    print(a.name)
+}
+
+void ofAParameterBesideAnotherCall() {
+    print("-- a parameter beside another call")
+    print(counted(pair("x")) + counted(pair("bad")))
+}
+
+void ofAMatchTakenApart() {
+    print("-- a match taken apart")
+    match Kind.Two(open("bad"), "t".clone(), open("b")) {
+        None => print("none")
+        Two(a, text, b) => print(a.name.length() + text.length() + b.name.length())
+    }
+}
+
+void ofAnArgumentWithOthersMade() {
+    print("-- an argument with others made")
+    var xs = List<Pair>()
+    xs.add(Pair { a = open("x"), b = open($"{counted(pair("bad"))}".toString()) })
+    print(xs.length())
+}
+
+void ofValueWithNoName() {
+    print("-- value with no name")
+    print(pair("bad").b.name)
+    print("not here")
+}
+
+async void ending(int which) {
+    await Task.delay(1)
+    match which {
+        0 => ofSharedStruct()
+        1 => ofSharedLockedList()
+        2 => ofSharedLockedListCleared()
+        3 => ofListOfPointer()
+        4 => ofPointerOfPair()
+        5 => ofUnion()
+        6 => ofOptionOfPair()
+        7 => ofInterface()
+        8 => ofListOfInterfaces()
+        9 => ofItems()
+        10 => ofItemsSetAgain()
+        11 => ofTwoVariables()
+        12 => ofAParameter()
+        13 => ofAParameterBesideAnotherCall()
+        14 => ofAMatchTakenApart()
+        15 => ofAnArgumentWithOthersMade()
+        _ => ofValueWithNoName()
+    }
+    print("not here")
+}
+
+async void alone(Task<void> task) {
+    var group = TaskGroup()
+    group.add(task)
+    await group.whenAll()
+}
+
+async void main() {
+    for which in 0..17 {
+        await alone(ending(which))
+    }
+    print("after the groups")
+}

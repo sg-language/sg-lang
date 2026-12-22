@@ -1,0 +1,121 @@
+// A `dispose` that panics in a task of a `TaskGroup`, of a key of a set or a map (choice 4082):
+// what the table gives back, what a set still has to take out and what it holds end too, each once.
+// Keys 2 and 9 are the ones whose end panics, the first time in each task: a second panic while one
+// unwinds would end the program.
+static locked bool Panicked = false
+
+struct Key : IDisposable, IEquatable, IHashable {
+    int at
+
+    public void dispose(ref this) {
+        print($"close {this.at}")
+        if (this.at == 2 || this.at == 9) && first() {
+            panic("the end of a key")
+        }
+    }
+}
+
+bool first() {
+    lock Panicked as panicked {
+        var before = panicked
+        panicked = true
+        return !before
+    }
+}
+
+struct Value : IDisposable {
+    string name
+
+    public void dispose(ref this) {
+        print($"value {this.name}")
+    }
+}
+
+HashSet<Key> keys() {
+    return HashSet<Key> { Key { at = 1 }, Key { at = 2 }, Key { at = 3 }, Key { at = 4 } }
+}
+
+void hold(int which) {
+    match which {
+        // intersectWith
+        0 => {
+            var a = keys()
+            var b = HashSet<Key> { Key { at = 4 } }
+            a.intersectWith(b)
+            print(a.length())
+        }
+        // the end of a set
+        1 => {
+            var a = keys()
+            var b = HashSet<Key> { Key { at = 1 } }
+            print(a.length() + b.length())
+        }
+        // remove of a map
+        2 => {
+            var m = HashMap<Key, Value>()
+            m.add(Key { at = 9 }, Value { name = "nine" })
+            m.add(Key { at = 3 }, Value { name = "three" })
+            var gone = m.remove(Key { at = 9 })
+            print(gone is null)
+        }
+        // the end of a map
+        3 => {
+            var m = HashMap<Key, Value>()
+            m.add(Key { at = 9 }, Value { name = "nine" })
+            m.add(Key { at = 3 }, Value { name = "three" })
+            print(m.length())
+        }
+        // add of a key that is there
+        4 => {
+            var a = keys()
+            print(a.add(Key { at = 2 }))
+        }
+        // remove of a set
+        5 => {
+            var a = keys()
+            print(a.remove(Key { at = 2 }))
+        }
+        // a value of a key that is there
+        6 => {
+            var m = HashMap<Key, Value>()
+            m.add(Key { at = 9 }, Value { name = "nine" })
+            m[Key { at = 9 }] = Value { name = "again" }
+            print(m.length())
+        }
+        // removeAll of a set
+        7 => {
+            var a = keys()
+            a.removeAll(k => k.at < 4)
+            print(a.length())
+        }
+        // exceptWith
+        _ => {
+            var a = keys()
+            var b = HashSet<Key> { Key { at = 4 }, Key { at = 5 } }
+            var c = HashSet<Key> { Key { at = 1 }, Key { at = 3 } }
+            print(b.length())
+            a.exceptWith(b)
+            a.exceptWith(c)
+            print(a.length())
+        }
+    }
+}
+
+async void run(int which) {
+    await Task.delay(1)
+    hold(which)
+    print("not here")
+}
+
+async void main() {
+    for i in 0..9 {
+        print($"-- {i}")
+        lock Panicked as panicked {
+            panicked = false
+        }
+        var group = TaskGroup()
+        group.add(run(i))
+        await group.whenAll()
+    }
+    print("after the groups")
+}

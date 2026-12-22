@@ -1,0 +1,281 @@
+// A `dispose` that panics in a task of a `TaskGroup` keeps nothing else of the value it is part of
+// from its end (choice 4082): the items after it in a list, an array or a map, the fields after
+// it, and the blocks they lie in. The slot named "bad" is the one whose end panics; no `not here`
+// is reached. The leak check of the compiled program holds the blocks.
+struct Slot : IDisposable {
+    string name
+
+    public void dispose(ref this) {
+        print($"close {this.name}")
+        if this.name.startsWith("bad") {
+            panic("the end of a slot")
+        }
+    }
+}
+
+struct Pair {
+    Slot a
+    Slot b
+}
+
+struct Mixed {
+    string first
+    Slot a
+    string second
+    Slot b
+    List<string> third
+}
+
+struct Owner : IDisposable {
+    string name
+    Slot a
+    Slot b
+
+    public void dispose(ref this) {
+        print($"owner {this.name}")
+        if this.name.startsWith("bad") {
+            panic("the end of an owner")
+        }
+    }
+}
+
+Slot open(string name) {
+    return Slot { name = name }
+}
+
+List<Slot> three() {
+    return List<Slot> { open("bad"), open("b"), open("c") }
+}
+
+Owner owner(string name) {
+    return Owner { name = name.clone(), a = open($"a of {name}".toString()), b = open($"b of {name}".toString()) }
+}
+
+Pair pair(string name) {
+    return Pair { a = open(name.clone()), b = open($"b of {name}".toString()) }
+}
+
+void ofList() {
+    print("-- list")
+    var xs = three()
+    print(xs.length())
+}
+
+void ofListClear() {
+    print("-- list clear")
+    var xs = three()
+    xs.clear()
+    print("not here")
+}
+
+void ofListAssigned() {
+    print("-- list assigned")
+    var xs = three()
+    xs = List<Slot>()
+    print(xs.length())
+}
+
+void ofListRemoveall() {
+    print("-- list removeAll")
+    var xs = three()
+    xs.removeAll(x => x.name != "c")
+    print("not here")
+}
+
+void ofListItemAssigned() {
+    print("-- list item assigned")
+    var xs = three()
+    xs[0] = open("x")
+    print(xs.length())
+}
+
+void ofArray() {
+    print("-- array")
+    var xs = Slot[3] { open("bad"), open("b"), open("c") }
+    print(xs[0].name)
+}
+
+void ofMap() {
+    print("-- map")
+    var m = HashMap<int, Slot> { {1, open("bad")}, {2, open("b")}, {3, open("c")} }
+    print(m.length())
+}
+
+void ofMapClear() {
+    print("-- map clear")
+    var m = HashMap<int, Slot> { {1, open("bad")}, {2, open("b")}, {3, open("c")} }
+    m.clear()
+    print("not here")
+}
+
+void ofMapRemoveall() {
+    print("-- map removeAll")
+    var m = HashMap<int, Slot> { {1, open("bad")}, {2, open("b")}, {3, open("c")} }
+    m.removeAll(e => e.key < 3)
+    print("not here")
+}
+
+void ofMapRemoveallAll() {
+    print("-- map removeAll all")
+    var m = HashMap<int, Slot> { {1, open("bad")}, {2, open("b")}, {3, open("c")} }
+    m.removeAll(e => e.key < 30)
+    print("not here")
+}
+
+void ofMapAssignedKey() {
+    print("-- map assigned key")
+    var m = HashMap<string, Pair> { {"k", pair("bad")}, {"l", pair("l")} }
+    m["k"] = pair("n")
+    print(m.length())
+}
+
+void ofMapOfPairsTextKeys() {
+    print("-- map of pairs, text keys")
+    var m = HashMap<string, Pair>()
+    m.add("one".clone(), pair("bad"))
+    m.add("two".clone(), pair("two"))
+    print(m.length())
+}
+
+void ofStruct() {
+    print("-- struct")
+    var p = pair("bad")
+    print(p.a.name)
+}
+
+void ofStructAssigned() {
+    print("-- struct assigned")
+    var p = pair("bad")
+    p = pair("x")
+    print(p.a.name)
+}
+
+void ofMixedStruct() {
+    print("-- mixed struct")
+    var p = Mixed { first = "first".clone(), a = open("bad"), second = "second".clone(), b = open("b"), third = List<string> { "x".clone() } }
+    print(p.a.name)
+}
+
+void ofOwnDispose() {
+    print("-- own dispose")
+    var o = owner("bad")
+    print(o.a.name)
+}
+
+void ofTuple() {
+    print("-- tuple")
+    var t = (open("bad"), open("b"), open("c"))
+    print(t.0.name)
+}
+
+void ofListOfLists() {
+    print("-- list of lists")
+    var xs = List<List<Slot>> { three(), List<Slot> { open("d") } }
+    print(xs.length())
+}
+
+void ofListOfOwnersOwnPanics() {
+    print("-- list of owners, own panics")
+    var xs = List<Owner> { owner("bad"), owner("o"), owner("p") }
+    print(xs.length())
+}
+
+void ofListOfOwnersFieldPanics() {
+    print("-- list of owners, field panics")
+    var xs = List<Owner> { Owner { name = "n".clone(), a = open("bad"), b = open("n.b") }, owner("o"), owner("p") }
+    print(xs.length())
+}
+
+void ofListOfPairs() {
+    print("-- list of pairs")
+    var xs = List<Pair> { pair("bad"), pair("o") }
+    print(xs.length())
+}
+
+void ofForTakesList() {
+    print("-- for takes list")
+    var xs = three()
+    for x in xs {
+        print($"round {x.name}")
+    }
+}
+
+void ofForTakesListBreaks() {
+    print("-- for takes list, breaks")
+    var xs = List<Slot> { open("a"), open("bad"), open("c") }
+    for x in xs {
+        print($"round {x.name}")
+        break
+    }
+    print("not here")
+}
+
+void ofForTakesPairs() {
+    print("-- for takes pairs")
+    var xs = List<Pair> { pair("bad"), pair("o") }
+    for x in xs {
+        print($"round {x.a.name}")
+    }
+}
+
+void ofForTakesMap() {
+    print("-- for takes map")
+    var m = HashMap<int, Slot> { {1, open("bad")}, {2, open("b")}, {3, open("c")} }
+    for e in m {
+        print($"round {e.key}")
+    }
+}
+
+void ofForTakesArray() {
+    print("-- for takes array")
+    var xs = Slot[3] { open("bad"), open("b"), open("c") }
+    for x in xs {
+        print($"round {x.name}")
+    }
+}
+
+async void ending(int which) {
+    await Task.delay(1)
+    match which {
+        0 => ofList()
+        1 => ofListClear()
+        2 => ofListAssigned()
+        3 => ofListRemoveall()
+        4 => ofListItemAssigned()
+        5 => ofArray()
+        6 => ofMap()
+        7 => ofMapClear()
+        8 => ofMapRemoveall()
+        9 => ofMapRemoveallAll()
+        10 => ofMapAssignedKey()
+        11 => ofMapOfPairsTextKeys()
+        12 => ofStruct()
+        13 => ofStructAssigned()
+        14 => ofMixedStruct()
+        15 => ofOwnDispose()
+        16 => ofTuple()
+        17 => ofListOfLists()
+        18 => ofListOfOwnersOwnPanics()
+        19 => ofListOfOwnersFieldPanics()
+        20 => ofListOfPairs()
+        21 => ofForTakesList()
+        22 => ofForTakesListBreaks()
+        23 => ofForTakesPairs()
+        24 => ofForTakesMap()
+        _ => ofForTakesArray()
+    }
+    print("not here")
+}
+
+async void alone(Task<void> task) {
+    var group = TaskGroup()
+    group.add(task)
+    await group.whenAll()
+}
+
+async void main() {
+    for which in 0..26 {
+        await alone(ending(which))
+    }
+    print("after the groups")
+}
