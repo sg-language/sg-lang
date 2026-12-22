@@ -1,0 +1,24 @@
+# A measurement on this branch alone: how the way the keys are held shows in the time of a signature.
+name: timing-places
+on:
+  push:
+    branches: [timing-places]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: interpreter
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo build --release --bin sg
+      - run: |
+          .\target\release\sg.exe build --release tests\timing\rsa_places.sg -o places
+          (Get-CimInstance Win32_Processor).Name
+          for ($i = 0; $i -lt 30; $i++) { foreach ($way in 'two', 'one', 'anew') { .\places.exe $way 6000 } }

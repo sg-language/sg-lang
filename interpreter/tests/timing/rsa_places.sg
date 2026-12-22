@@ -1,0 +1,158 @@
+// Times a signature of RSA-2048 with the keys held in different ways: which of them makes a difference.
+void settle(ref Random random) {
+    for _ in 0..256 {
+        _ = random.nextUlong()
+    }
+}
+
+double welch(read List<long> times, read List<byte> classes, long most) {
+    var count = double[2]
+    var mean = double[2]
+    var spread = double[2]
+    for i in 0..times.length() {
+        if times[i] <= most {
+            nint c = classes[i]
+            double time = (double)times[i]
+            count[c] += 1.0
+            double delta = time - mean[c]
+            mean[c] += delta / count[c]
+            spread[c] += delta * (time - mean[c])
+        }
+    }
+    if count[0] < 2.0 || count[1] < 2.0 {
+        return 0.0
+    }
+    double chance = spread[0] / (count[0] - 1.0) / count[0] + spread[1] / (count[1] - 1.0) / count[1]
+    if chance == 0.0 {
+        return mean[0] == mean[1] ? 0.0 : 1000000.0
+    }
+    return (mean[0] - mean[1]) / chance.sqrt()
+}
+
+double worst(read List<long> times, read List<byte> classes) {
+    var sorted = List<long>()
+    for time in times {
+        sorted.add(time)
+    }
+    sorted.sort()
+    nint all = sorted.length()
+    double found = welch(times, classes, long.MaxValue).abs()
+    var cuts = int[4] { 50, 75, 90, 97 }
+    for percent in cuts {
+        double t = welch(times, classes, sorted[all * percent / 100]).abs()
+        if t > found {
+            found = t
+        }
+    }
+    return found
+}
+
+const string RsaFirst = """
+    -----BEGIN TESTING KEY-----
+    MIIEvwIBADANBgkqhkiG9w0BAQEFAASCBKkwggSlAgEAAoIBAQC+q7okonPi4Pws
+    znOGutJ3tnE8Vq2VxPTX4/5pM1po2yFRI03wTL8xjqvmxZEo8T9EnZ1uf1O9U/C9
+    QK1XYduLnBwyYm2fvn2Yki8UIXhxW/McDGGt34666HRautcoYcsi9Qeo4bSEw5oV
+    n54doepJrLfwYz4ThP0Tg4WzpGldsr3hF3R91KYCa+UjSOsmvh5H41m3IPuFjkk+
+    uhupAd+OFCWf0AU334MuQdAPlXSEbDJzsH6XdhEdHtPs3J6agaPW/JImcqEpvjdM
+    QN4cl2xuNVVNaPhRPf0qcgSDSZx2n6TKzEhD+Zw3IU1eflhHsCOe6oYGGIhgDNmj
+    bIHUux7lAgMBAAECggEADc8tL5sObpeh2/Ll3hOoy5/MirSyZL77hqlOEztzaFW6
+    j4BRlD5SuJmfLJsRfNggH22U6dxR6cvrCyHkjAgb2Pwo9KM5UlD/Eq4/t6MG8Jra
+    vCTPbELdOP898hZHH/cZOcJqWBpksxrhjYBeeMHx0H0wYzok1FAU7jVf2RdmxDDe
+    V9gusTUUx0YsV3HkARuyo07mfqtLjuZEKKhbvERCjuUFsEiMB1WWGLI+V3h6oA9J
+    TMS1ZJU0h/tSP15YFwSFtWc74cf4PupAs/wnC46vkZG7jqea4VQLeGSZrJHNwOxx
+    tn2zXoD+DBTQBEPvc6rfoIYEE1ZAhHm7bQdD0e3UkQKBgQDkGFiPK8zupTjVhJd9
+    kVGVJfA1mKI/XQAa7sz1ELri6zye/Z1mHOv1PKQ2GIMI93Ht0ZrrZRk73wFzKd5P
+    ZsCyOtzaFmcfTljDUJphzaJcXSMZU6DqrlfMMyIwqabxP/Ae+zCm5cjYb71h/ap5
+    8ucpeE3PAjCIqNwVrzJjqxpFjQKBgQDV/0yNfnv/8NIbiHWk+XYmUwcwOUIE/IcB
+    JWzRxrArJXCdS+q1w6ARUB4SQSI3vpojMNkvx576O0qJJfw1S0o/rxyoBC/3K7Rv
+    CQHEn4zGDgjerNXN/0sBdAEpFZycV6fpG5s01zoXuVIrcryHtPWsRmYZ1MbdL2yH
+    uNyhbb1MuQKBgQCV9cergUF/mJKwFjc+795yL3oo0ovBGtSp4FxRtkkYTU4SvWzR
+    KKydE9xmUGE98OkvUMIIhvQ7H5elbl5hV43S3845d8celvTWnFSTfo2DKhycVxYR
+    lMPWVbvhwHgoXj/xLnZDFAmi+nvJQ+vjtyXxZs3JDoh4IIRpoUCAtIpWNQKBgQCa
+    eWv9R6yjGGfS0DJ8IEeVaqHpwatShie+QBHJbC+HNcORCFgpVUmatca/Tp0wuDnz
+    5TMiNmsgHuSzE+R3ZB340qNQ9ZTaS4Y4ELxh/vpTjZYBh6nexcaTCfY8fglLIktn
+    DjJ/dk3NCk2yZ2SIYaxl63uQcfQLfkxNvLgnH1xioQKBgQDWEIkydEwVacg76EYB
+    PbXZkQ8gGUlXVJRJT3ezcQ8BAIORGF6nm6RLdeqZAh1PYcZJGTyCwTViQq4Lbqnm
+    a26FIN700pgOb6V3QCnnqXJkVD4X50jvypOkySsSbS6TB/RnWVHFHJOhPWqLQcKZ
+    fshs55KHVFTwSGOLyO+wmWQlEw==
+    -----END TESTING KEY-----
+
+    """
+const string RsaSecond = """
+    -----BEGIN TESTING KEY-----
+    MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDwCyyp8rwJdXgs
+    hf4l/MeFtXMkl58Ee5nzGOvLD8D9vs7/GFpkm/TaTcPqu3HO5pUYaufXoJIgB6Ht
+    R7fxh/bFVx6WKOUW+gs+TJDN0oHmeup77180pA9ZYM71FQiC6mC9ghe4RJcMtGRK
+    luDWY5r3dnQBLjvV8KPdEAoVgjaK/BHlRjIzJSbntxtwSTj0qiUL5Zs25m6W06Dg
+    LBL6tNQaBPkqd28kZ8514nqSfsFWi5p1VoTlrtMO+njawER2Y+QwttbgKrROAuMA
+    6AfDuGEo7aWPQkj9NdqQNegN++/JLRysOHBP7JgngQL+nH67LLC1KyiazUu28Swp
+    CM7n1n3/AgMBAAECggEAKx4Wu8A6Poi3OWgoKrKpND9Pm3cQvUFmeeA0GpmN1QZ9
+    MB0zv3a0GLJ3Sqa43q1UgrpRQs448T/tui1zwRLnJLNtbxORcvsfIeWm7RGu+7OA
+    gxqQQ2hkyW02P5ezm7B2CBRiJltLtqCAk1VetaPWpjTEyaGAZgF/ram/5fUpzvT3
+    QuMz3WPGrJqyJJrPwsFxErL6CspRpWdVieW7qI+hD6l3G9LFjNG00lMis6ZsfH1p
+    fkYyhPiVD9vGO7JmsP6u90ppdnpB2J+KCgiwGwCDBIk8Gr9Xbl6KtbFREAwT3VnY
+    9iB7lc10qIew+fYAgJeNAJ0nzDRD+ruiFF0krKy1YQKBgQD5t1bh1Kdu8XNneKWD
+    2bFYN8GueYCs1dp4891yI0azlIvV5ypn8tTkVPaxFDn1mFyTZMdbifjhX67ZByhb
+    Vxn8s+pFD8LqHJL1OwbyB3IHq46ApOzJD+qGNjp9qjY/4AwsgZjEcaxa0v6gMWGj
+    ePkZNkJoCqSRjfeKLx33ZO+vVQKBgQD2FYZvlY+i5y+i7uuMy/ZeRC1j31BvjtkU
+    wmVMPb3FYBnqLAjjXUHO0HW5g6MsO+ydNZ88maoR3Cl69LinBqRIm6YxPX3212Bj
+    K4GznzVBofy/wD6peBTECVhuRkJXERrixW1xc2jO/RSp65w6MOPgvANyrleFjiX6
+    WqmqrImwAwKBgArd86X4PyEQ2NjT40ANpS4VnxQcrYDX/Z3t3uEsr9L4z+0LFklX
+    w/P7zpB+NNd/PegcJqDRLEeChnVjXlo7PCJHIhbHTNArVind27uEn22+BYGLq9JE
+    IwycJ4d4dMvq0BzPtvo1iC6bqAEIpRscFJsIRXOJowfCidc1nbQ6bEPRAoGAfJRl
+    HLRgpR3Y9elygjL3pL1rJTZ2qCNvLp1DXxearQN72xsz3Lbni+Xo02QbBVfI78Wn
+    uawpdyU4MrEVkilAnil+N0tkK8TZXRs3bFHbSkDRjdmrX2wVRzFb/WfASge0zr0Y
+    LOk6VB+3iFZpHuSFWM6WCEbOtCREgbvITUlP4zUCgYEAt5ty5Kon4wzNzXftB5sY
+    T2uQUpaEJSGsfLvZksy1CaBYTzW4C8XS4aytTCeHoF9a09GEnivm2RgUEEpTHUNf
+    ZWPQ1gWGe5x/jBtK5TW0t9WK/KCu/iziSH4G2hxFDHfhNTCXXOOzateoJfHC1CH2
+    jHRhls3Hn2BjqQ2TBOD1DPU=
+    -----END TESTING KEY-----
+
+    """
+
+
+PrivateKey keyOfText(read string text) {
+    return PrivateKey.fromPem(text) ?? panic("the key is read")
+}
+
+void timed(read string way, nint count, ref Random random, ref List<long> times, ref List<byte> classes) {
+    var texts = List<string>()
+    texts.add(RsaFirst.replaceAll("TESTING KEY", "PRIVATE KEY"))
+    texts.add((way == "one" ? RsaFirst : RsaSecond).replaceAll("TESTING KEY", "PRIVATE KEY"))
+    var keys = List<PrivateKey>()
+    keys.add(keyOfText(texts[0]))
+    keys.add(keyOfText(texts[1]))
+    var message = "a message".asBytes()
+    for _ in 0..count {
+        byte class = random.nextBool() ? 1 : 0
+        if way == "anew" {
+            var key = keyOfText(texts[class])
+            settle(ref random)
+            var start = Instant.now()
+            var signature = key.sign(Signature.RsaPkcs1Sha256, message) ?? panic("a key of RSA signs by RSA")
+            times.add(start.elapsed().nanoseconds())
+            _ = read signature
+        } else {
+            settle(ref random)
+            var start = Instant.now()
+            var signature = keys[class].sign(Signature.RsaPkcs1Sha256, message) ?? panic("a key of RSA signs by RSA")
+            times.add(start.elapsed().nanoseconds())
+            _ = read signature
+        }
+        classes.add(class)
+    }
+}
+
+void main(List<string> args) {
+    var random = Random.fromSystem()
+    nint count = nint.parse(args[1]) ?? 1000
+    var times = List<long>()
+    var classes = List<byte>()
+    timed(args[0], count / 10, ref random, ref times, ref classes)
+    times.clear()
+    classes.clear()
+    timed(args[0], count, ref random, ref times, ref classes)
+    double t = worst(times, classes)
+    times.sort()
+    print($"{args[0]} |t| = {t:F1} median {times[count / 2]} ns")
+}
