@@ -3422,6 +3422,12 @@ fn the_trials_of_crypto_and_tls() {
             assert_eq!(error.is_empty(), code == 0, "{trial} {args:?}, {way}: {error}");
         }
     }
+    // AES goes first above because the processor has its instructions (choice 4049): with them left
+    // unused, ChaCha20 does, and the trial says that the connection is not the one it is to measure.
+    let source = &trials.iter().find(|(name, _)| *name == "tls").unwrap().1.0;
+    let words = [source.as_str(), "handshakes", ".", "1", "1"];
+    let without = Command::new(env!("CARGO_BIN_EXE_sg")).args(words).current_dir(&dir).env("SG_HARDWARE", "none").stdin(Stdio::null()).finished();
+    assert_eq!(ran(&without), (0, "bytes 1\nsum 0\nTLS 1.3, AES-128-GCM, X25519 false\n".to_string(), String::new()));
 }
 
 /// What a program run beside another task writes comes out as it writes it (choice 4048), interpreted

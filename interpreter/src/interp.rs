@@ -11544,6 +11544,9 @@ impl<'a, 'e> Interp<'a, 'e> {
         if matches!(call, SystemCall::Sha256Hardware | SystemCall::Sha512Hardware) {
             return Ok(Value::Bool(false));
         }
+        if call == SystemCall::AesHardware {
+            return Ok(Value::Bool(crate::hardware_aes::aes_here()));
+        }
         // AES-GCM is the processor's own on ARM64 interpreted too (choice 3333): `std`'s own code,
         // interpreted, seals about 90 KB a second, too slow for a connection of TLS. The bytes go
         // out of the cells and the answer back into those of the `ref` arguments.
@@ -11974,6 +11977,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::Crc32Hardware
             | SystemCall::Sha256Hardware
             | SystemCall::Sha512Hardware
+            | SystemCall::AesHardware
             | SystemCall::AesKeyHardware
             | SystemCall::AesCounterHardware
             | SystemCall::GhashHardware

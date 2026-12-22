@@ -27339,6 +27339,7 @@ impl<'a> Checker<'a> {
                 vec![Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Ulong))))), bytes()],
                 Ty::Bool,
             ),
+            "aesHardware" => (SystemCall::AesHardware, Vec::new(), Ty::Bool),
             "aesKeyHardware" => (SystemCall::AesKeyHardware, vec![bytes(), Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Byte)))))], Ty::Bool),
             "aesCounterHardware" => (
                 SystemCall::AesCounterHardware,
