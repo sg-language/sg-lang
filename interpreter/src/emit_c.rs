@@ -13612,6 +13612,7 @@ impl<'a> Emitter<'a> {
             SystemCall::Crc32Hardware
                 | SystemCall::Sha256Hardware
                 | SystemCall::Sha512Hardware
+                | SystemCall::AesHardware
                 | SystemCall::AesKeyHardware
                 | SystemCall::AesCounterHardware
                 | SystemCall::GhashHardware
@@ -14250,6 +14251,12 @@ impl<'a> Emitter<'a> {
             }
             // AES-GCM by the processor's instructions (choice 3333): none in a program built without
             // an operating system, as for the sums above.
+            SystemCall::AesHardware if self.written_stmts.is_some() => ("sg_system_aes_hardware", Vec::new(), "return false;".to_string()),
+            SystemCall::AesHardware => {
+                self.made.insert("hardware hash".to_string());
+                self.made.insert("hardware aes".to_string());
+                ("sg_system_aes_hardware", Vec::new(), "return sg_aes_hw();".to_string())
+            }
             SystemCall::AesKeyHardware | SystemCall::AesCounterHardware | SystemCall::GhashHardware => {
                 let ref_bytes = || Ty::Ref(Box::new(Ty::Slice(Box::new(Ty::Int(IntTy::Byte)))));
                 let (name, params, body) = match call {

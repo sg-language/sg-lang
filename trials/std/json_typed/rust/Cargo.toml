@@ -1,0 +1,11 @@
+[package]
+name = "json_typed"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# `serde` and `serde_json`; `float_roundtrip` reads a number to the nearest `f64`, as SG and Go do
+# (choice 1634).
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }

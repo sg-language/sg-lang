@@ -1,0 +1,145 @@
+// `date`: `Date` and `TimeOfDay` measured (choices 3929, 4042 to 4045, 4047). Five ways of using
+// them:
+//
+//     date parse COUNT    COUNT days read from their text, `2026-12-22`, 1,024 texts in turn
+//     date write COUNT    COUNT days written as text into a buffer kept from one to the next
+//     date days COUNT     COUNT steps of up to 60 days and back, with the days between two of them
+//                         and how many of them are Sundays
+//     date months COUNT   COUNT steps of up to two years of months, from days up to the 28th
+//     date times COUNT    COUNT times of day read from their text, `09:41:30.250`, and moved on by
+//                         up to 100,000 seconds
+//
+// The days lie between 1900 and 2200 and are made by SplitMix64 from the seed 1. Each prints how
+// many there were and sums over them. A wrong use is told on the standard error, with exit code 2.
+
+struct SplitMix {
+    ulong state
+
+    ulong next(ref this) {
+        this.state = this.state.wrappingAdd(0x9E3779B97F4A7C15)
+        ulong z = this.state
+        z = (z ^ (z >> 30)).wrappingMultiply(0xBF58476D1CE4E5B9)
+        z = (z ^ (z >> 27)).wrappingMultiply(0x94D049BB133111EB)
+        return z ^ (z >> 31)
+    }
+
+    // A number from 0 up to `count`, without it.
+    int below(ref this, int count) {
+        return (int)(this.next() % (ulong)count)
+    }
+}
+
+// 1,024 days, none past the 28th of its month.
+List<Date> someDays() {
+    var random = SplitMix { state = 1 }
+    var days = List<Date>.withCapacity(1024)
+    for _ in 0..1024 {
+        int year = 1900 + random.below(300)
+        int month = 1 + random.below(12)
+        days.add(Date.of(year, month, 1 + random.below(28)) ?? panic("a day of the calendar"))
+    }
+    return days
+}
+
+void parse(long count) {
+    var texts = List<string>.withCapacity(1024)
+    for day in someDays() {
+        texts.add($"{day}".toString())
+    }
+    long sum = 0
+    for i in 0..count {
+        match Date.parse(texts[(nint)(i % 1024)]) {
+            Ok(day) => sum += day.year() * 10000 + day.month() * 100 + day.day()
+            Error(e) => {
+                printError($"date: {e}")
+                exit(1)
+            }
+        }
+    }
+    print($"days {count}\nsum {sum}")
+}
+
+void write(long count) {
+    var days = someDays()
+    var text = string.withCapacity(16)
+    long bytes = 0
+    long sum = 0
+    for i in 0..count {
+        text.clear()
+        text.write($"{days[(nint)(i % 1024)]}")
+        bytes += text.length()
+        sum += text.asBytes()[(nint)(i % text.length())]
+    }
+    print($"days {count}\nbytes {bytes}\nsum {sum}")
+}
+
+void days(long count) {
+    var list = someDays()
+    long between = 0
+    long sundays = 0
+    long sum = 0
+    for i in 0..count {
+        var day = list[(nint)(i % 1024)]
+        var other = list[(nint)(i * 7 % 1024)]
+        var moved = day.plusDays((int)(i % 121) - 60)
+        between += moved.daysSince(other)
+        if moved.dayOfWeek() == DayOfWeek.Sunday {
+            sundays += 1
+        }
+        sum += moved.day()
+    }
+    print($"steps {count}\nbetween {between}\nsundays {sundays}\nsum {sum}")
+}
+
+void months(long count) {
+    var list = someDays()
+    long sum = 0
+    for i in 0..count {
+        var moved = list[(nint)(i % 1024)].plusMonths((int)(i % 49) - 24)
+        sum += moved.year() * 12 + moved.month()
+    }
+    print($"steps {count}\nsum {sum}")
+}
+
+void times(long count) {
+    var random = SplitMix { state = 1 }
+    var texts = List<string>.withCapacity(1024)
+    for _ in 0..1024 {
+        int hour = random.below(24)
+        int minute = random.below(60)
+        int second = random.below(60)
+        texts.add($"{hour:D2}:{minute:D2}:{second:D2}.{1 + random.below(999):D3}".toString())
+    }
+    long sum = 0
+    for i in 0..count {
+        match TimeOfDay.parse(texts[(nint)(i % 1024)]) {
+            Ok(time) => {
+                var later = time.plus(Duration.fromSeconds(i % 100000))
+                sum += later.hour() * 3600 + later.minute() * 60 + later.second() + later.nanosecond() / 1000000
+            }
+            Error(e) => {
+                printError($"date: {e}")
+                exit(1)
+            }
+        }
+    }
+    print($"times {count}\nsum {sum}")
+}
+
+void main(List<string> args) {
+    long count = args.length() == 2 ? long.parse(args[1]) ?? -1 : -1
+    if count >= 0 && args[0] == "parse" {
+        parse(count)
+    } else if count >= 0 && args[0] == "write" {
+        write(count)
+    } else if count >= 0 && args[0] == "days" {
+        days(count)
+    } else if count >= 0 && args[0] == "months" {
+        months(count)
+    } else if count >= 0 && args[0] == "times" {
+        times(count)
+    } else {
+        printError("usage: date parse COUNT | write COUNT | days COUNT | months COUNT | times COUNT")
+        exit(2)
+    }
+}

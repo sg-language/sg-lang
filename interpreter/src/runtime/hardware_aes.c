@@ -141,6 +141,18 @@ SG_HW_AES static void sg_ghash_arm(const uint8_t* h, uint8_t* y, const uint8_t* 
 }
 #endif
 
+/* Whether AES-GCM runs by the processor's own instructions (choice 4049): these on ARM64, those of
+   the proven code on x86-64. */
+static bool sg_aes_hw(void) {
+#if defined(SG_HW_ARM)
+    return sg_hw_has(32) && sg_hw_has(8);
+#elif defined(SG_HW_X86)
+    return sg_hw_has(64) != 0;
+#else
+    return false;
+#endif
+}
+
 /* The round keys of a key of AES of 16 or 32 bytes into `rounds`, 16 bytes for each of its 11 or
    15, or false where `std` works them out itself: a processor without the instructions, x86-64
    (where the proven code has its own), and a place of another length. */

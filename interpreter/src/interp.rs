@@ -6033,13 +6033,19 @@ impl<'a, 'e> Interp<'a, 'e> {
         }
     }
 
+    /// Whether this fiber is the only one of the run, with no task of `Task.run` left to start:
+    /// a wait of it holds up nobody.
+    fn alone(&self) -> bool {
+        let state = self.io.sched.lock();
+        self.me == 0 && state.fibers.is_empty() && state.lazy.iter().all(|task| task.upgrade().is_none_or(|task| !matches!(task.borrow().state, TaskState::Lazy(..))))
+    }
+
     /// Before a call of C, which may wait as long as it likes: in compiled code it holds up
     /// only its own thread, so here the turn goes to the other fibers until it returns, as
     /// for a wait outside the run. A fiber alone in the run keeps the turn, and pays nothing.
     /// Gives what `c_back` takes the turn back with.
     fn c_leave(&mut self, at: Span) -> Res<Option<Leave>> {
-        let alone = |state: &State, me: usize| me == 0 && state.fibers.is_empty() && state.lazy.iter().all(|task| task.upgrade().is_none_or(|task| !matches!(task.borrow().state, TaskState::Lazy(..))));
-        if alone(&self.io.sched.lock(), self.me) {
+        if self.alone() {
             return Ok(None);
         }
         self.start_lazy()?;
@@ -6144,17 +6150,23 @@ impl<'a, 'e> Interp<'a, 'e> {
             StreamCall::Fill => crate::input::Need::More(self.input_do(reader, |input| input.buffer().len())),
             _ => unreachable!("only reads wait for the input"),
         };
-        let stdin = reader.borrow().is_stdin();
         let source = match token {
             Some(token) => self.token(token, frame)?,
             None => None,
         };
+        Ok(self.input_until(reader, need, source.as_ref(), at)?.then(|| failed(io_cancelled())))
+    }
+
+    /// This fiber waits until what a read needs is in the block of the input `reader` reads, and
+    /// the other tasks run meanwhile. Gives whether `source` was cancelled before that.
+    fn input_until(&mut self, reader: &Rc<RefCell<Reader>>, need: crate::input::Need, source: Option<&Rc<RefCell<Cancel>>>, at: Span) -> Res<bool> {
+        let stdin = reader.borrow().is_stdin();
         loop {
-            if source.as_ref().is_some_and(|source| source.borrow().cancelled) {
-                return Ok(Some(failed(io_cancelled())));
+            if source.is_some_and(|source| source.borrow().cancelled) {
+                return Ok(true);
             }
             if self.input_do(reader, |input| input.ready(need)) {
-                return Ok(None);
+                return Ok(false);
             }
             if stdin && self.io.world.borrow().input_is_terminal {
                 self.flush_out()?;
@@ -6167,10 +6179,20 @@ impl<'a, 'e> Interp<'a, 'e> {
                     done.tell(id);
                 })?;
             }
-            if self.wait_for(Outside::Work(id), source.as_ref(), at)? {
-                return Ok(Some(failed(io_cancelled())));
+            if self.wait_for(Outside::Work(id), source, at)? {
+                return Ok(true);
             }
         }
+    }
+
+    /// Before a read that holds the thread, of an input that can make the program wait: in
+    /// compiled code it holds up only its own thread, so here the other tasks run until what it
+    /// needs has come (choice 4048). A fiber alone reads at once.
+    fn input_shared(&mut self, reader: &Rc<RefCell<Reader>>, need: crate::input::Need, at: Span) -> Res<()> {
+        if self.input_do(reader, |input| input.waits) && !self.alone() {
+            self.input_until(reader, need, None, at)?;
+        }
+        Ok(())
     }
 
     /// A number for a piece of work on a thread of its own, and what the thread tells the
@@ -11113,7 +11135,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                     // The file must be there, and is read as well as written (2073).
                     IoCall::OpenUpdate => std::fs::OpenOptions::new().read(true).write(true).open(&name),
                     IoCall::OpenWrite => std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(&name),
-                    _ => std::fs::OpenOptions::new().append(true).create(true).open(&name),
+                    _ => crate::sys::open_append(&name),
                 };
                 let seekable = call != IoCall::OpenAppend;
                 done(opened.map(|file| Value::Writer(Rc::new(RefCell::new(Writer { sink: Sink::File(Some(file)), buffer: Vec::new(), failed: None, seekable, pipe: false, both: call == IoCall::OpenUpdate })))))
@@ -11522,6 +11544,9 @@ impl<'a, 'e> Interp<'a, 'e> {
         if matches!(call, SystemCall::Sha256Hardware | SystemCall::Sha512Hardware) {
             return Ok(Value::Bool(false));
         }
+        if call == SystemCall::AesHardware {
+            return Ok(Value::Bool(crate::hardware_aes::aes_here()));
+        }
         // AES-GCM is the processor's own on ARM64 interpreted too (choice 3333): `std`'s own code,
         // interpreted, seals about 90 KB a second, too slow for a connection of TLS. The bytes go
         // out of the cells and the answer back into those of the `ref` arguments.
@@ -11596,7 +11621,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             });
         }
         if call == SystemCall::Run {
-            return self.run_child(values);
+            return self.run_child(values, args[0].span);
         }
         let number = |at: usize| match &values[at] {
             Value::Int(_, number) => *number,
@@ -11605,6 +11630,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         match call {
             SystemCall::Start => return self.start_child(values, args[0].span),
             SystemCall::Wait => {
+                self.ended_unreaped(number(0) as i64, args[0].span)?;
                 let ended = self.reap(number(0) as i64);
                 for (slot, value) in cells_of(&values[1]).cells().iter().zip([ended.0, ended.1]) {
                     *slot.borrow_mut() = Value::Int(IntTy::Long, i128::from(value));
@@ -11652,7 +11678,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 crate::sys::signal_group(number(0) as i64, number(1) as i64, number(2) as i64);
                 return Ok(Value::Void);
             }
-            SystemCall::WaitChange => return Ok(self.wait_change(number(0) as i64, matches!(values[1], Value::Bool(true)), &values[2])),
+            SystemCall::WaitChange => return self.wait_change(number(0) as i64, matches!(values[1], Value::Bool(true)), &values[2], args[0].span),
             SystemCall::TerminalFront => {
                 return Ok(match crate::sys::terminal_front(number(0) as i64) {
                     Ok(()) => ok(Value::Void),
@@ -11951,6 +11977,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             | SystemCall::Crc32Hardware
             | SystemCall::Sha256Hardware
             | SystemCall::Sha512Hardware
+            | SystemCall::AesHardware
             | SystemCall::AesKeyHardware
             | SystemCall::AesCounterHardware
             | SystemCall::GhashHardware
@@ -12143,6 +12170,14 @@ impl<'a, 'e> Interp<'a, 'e> {
         Ok(ok(Value::Void))
     }
 
+    /// Before a wait for a program that holds the thread: the other tasks run until the program
+    /// has ended, which is not taken away yet (choice 4048). Nothing where no other task is.
+    fn ended_unreaped(&mut self, pid: i64, at: Span) -> Res<()> {
+        let Some(left) = self.c_leave(at)? else { return Ok(()) };
+        wait_unreaped(pid);
+        self.c_back(Some(left))
+    }
+
     /// `System.wait`: waits for the program and takes it away; what it wrote to an output it
     /// shares with the run goes out there now. 0 and the code, or 1 and the signal.
     fn reap(&mut self, pid: i64) -> (i64, i64) {
@@ -12198,11 +12233,17 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// that ended has been taken away, as by `try_reap`; a pause or a going on leaves it as it is.
     /// Windows pauses no program, so there its end is the only change.
     #[cfg(unix)]
-    fn wait_change(&mut self, pid: i64, block: bool, ended: &Value) -> Value {
+    fn wait_change(&mut self, pid: i64, block: bool, ended: &Value, at: Span) -> Res<Value> {
         if !self.io.children.borrow().contains_key(&pid) {
-            return ok(Value::Bool(false));
+            return Ok(ok(Value::Bool(false)));
         }
-        match crate::sys::wait_change(pid, block) {
+        let left = match block {
+            true => self.c_leave(at)?,
+            false => None,
+        };
+        let changed = crate::sys::wait_change(pid, block);
+        self.c_back(left)?;
+        Ok(match changed {
             Ok(None) => ok(Value::Bool(false)),
             Ok(Some((kind, number))) => {
                 if kind < 2 {
@@ -12216,19 +12257,20 @@ impl<'a, 'e> Interp<'a, 'e> {
                 ok(Value::Bool(true))
             }
             Err(error) => failed(io_cause(Some(&error), error.raw_os_error())),
-        }
+        })
     }
 
     #[cfg(windows)]
-    fn wait_change(&mut self, pid: i64, block: bool, ended: &Value) -> Value {
+    fn wait_change(&mut self, pid: i64, block: bool, ended: &Value, at: Span) -> Res<Value> {
         if !block {
-            return self.try_reap(pid, ended);
+            return Ok(self.try_reap(pid, ended));
         }
+        self.ended_unreaped(pid, at)?;
         let (kind, number) = self.reap(pid);
         for (slot, value) in cells_of(ended).cells().iter().zip([kind, number]) {
             *slot.borrow_mut() = Value::Int(IntTy::Long, i128::from(value));
         }
-        ok(Value::Bool(true))
+        Ok(ok(Value::Bool(true)))
     }
 
     /// `System.detach`: the program is let go of. A thread waits for it and takes it away, and
@@ -12733,6 +12775,54 @@ impl<'a, 'e> Interp<'a, 'e> {
         })
     }
 
+    /// The end of a program `run_child` started beside other tasks, which run meanwhile (choice
+    /// 4048): threads read its pipes, and what it writes goes out as it comes, by this fiber when
+    /// it has the turn, or into `kept` for its output.
+    fn run_beside(&mut self, child: &mut std::process::Child, feed: Option<(std::process::ChildStdin, String)>, out_pipe: Option<std::io::PipeReader>, err_pipe: Option<std::io::PipeReader>, mut kept: Option<&mut Vec<u8>>, at: Span) -> Res<std::io::Result<std::process::ExitStatus>> {
+        use std::io::Read;
+        if let Some((mut feed, text)) = feed {
+            // A program that ends before it reads all of it is no error.
+            beside(at, "feeding a program", move || {
+                let _ = feed.write_all(text.as_bytes());
+            })?;
+        }
+        // Few pieces wait at once, so a program that writes without an end is held up by its pipe.
+        let (send, came) = std::sync::mpsc::sync_channel::<(bool, Vec<u8>)>(4);
+        for (is_err, pipe) in [(false, out_pipe), (true, err_pipe)] {
+            let Some(mut pipe) = pipe else { continue };
+            let send = send.clone();
+            beside(at, "reading what a program writes", move || {
+                let mut block = vec![0u8; 65536];
+                while let Ok(got) = pipe.read(&mut block) {
+                    if got == 0 || send.send((is_err, block[..got].to_vec())).is_err() {
+                        break;
+                    }
+                }
+            })?;
+        }
+        drop(send);
+        loop {
+            let left = self.c_leave(at)?;
+            let piece = came.recv();
+            self.c_back(left)?;
+            let Ok((is_err, bytes)) = piece else { break };
+            // An output that takes nothing more is no error of the program.
+            if is_err {
+                let mut world = self.io.world.borrow_mut();
+                let _ = world.err.write_all(&bytes).and_then(|()| world.err.flush());
+            } else if let Some(kept) = kept.as_mut() {
+                kept.extend_from_slice(&bytes);
+            } else {
+                let mut out = self.io.out.borrow_mut();
+                let _ = out.write_all(&bytes).and_then(|()| out.flush());
+            }
+        }
+        let left = self.c_leave(at)?;
+        let ended = child.wait();
+        self.c_back(left)?;
+        Ok(ended)
+    }
+
     /// `System.run`: starts the program at the path and waits for it to end. What was printed
     /// goes out first. Where its output and its standard error are this run's, the program writes
     /// into pipes whose bytes are copied, as they come, to the output and the standard error of
@@ -12740,7 +12830,7 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// streams of the process; a file, nothing or the end of a pipe it gets as they are. Its input
     /// is that of the process, nothing, a file, or the text, written by a thread of its own while
     /// the output is read.
-    fn run_child(&mut self, values: Vec<Value>) -> Res<Value> {
+    fn run_child(&mut self, values: Vec<Value>, at: Span) -> Res<Value> {
         use std::io::Read;
         let text = |at: usize| match &values[at] {
             Value::Str(text) => text.to_string(),
@@ -12777,7 +12867,10 @@ impl<'a, 'e> Interp<'a, 'e> {
         };
         let feed = child.stdin.take();
         let mut kept_out = Vec::new();
-        {
+        let mut ended = None;
+        if !self.alone() {
+            ended = Some(self.run_beside(&mut child, feed.map(|feed| (feed, fed)), out_pipe, err_pipe, capture.then_some(&mut kept_out), at)?);
+        } else {
             let mut world = self.io.world.borrow_mut();
             let err: &mut (dyn Write + Send) = &mut *world.err;
             let mut out = self.io.out.borrow_mut();
@@ -12815,7 +12908,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 }
             });
         }
-        let ended = match child.wait() {
+        let ended = match ended.unwrap_or_else(|| child.wait()) {
             Ok(status) => status,
             Err(error) => return Ok(failed(io_cause(Some(&error), error.raw_os_error()))),
         };
@@ -12947,7 +13040,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 }
                 let mut bytes = Vec::new();
                 let start = reader.borrow().done;
-                let read = self.reading(&reader, |source| source.read_to_end(&mut bytes))?;
+                let read = self.reading(&reader, crate::input::Need::End, recv.span, |source| source.read_to_end(&mut bytes))?;
                 reader.borrow_mut().done += bytes.len() as u64;
                 Ok(match read {
                     Ok(_) => text_read(bytes, start),
@@ -12967,7 +13060,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                     if got == bytes.len() {
                         break Ok(());
                     }
-                    let step = self.reading(&reader, |source| source.read(&mut bytes[got..]))?;
+                    let step = self.reading(&reader, crate::input::Need::Some, recv.span, |source| source.read(&mut bytes[got..]))?;
                     match step {
                         Ok(0) => break Ok(()),
                         Ok(n) => got += n,
@@ -12993,7 +13086,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                     if bytes.is_empty() {
                         break Ok(0);
                     }
-                    let step = self.reading(&reader, |source| source.read(&mut bytes))?;
+                    let step = self.reading(&reader, crate::input::Need::Some, recv.span, |source| source.read(&mut bytes))?;
                     match step {
                         Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
                         other => break other,
@@ -13059,7 +13152,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 if self.cancelled(token, frame)? {
                     return Ok(failed(io_cancelled()));
                 }
-                self.lock_stream(call, &stream)
+                self.lock_stream(call, &stream, at)
             }
             (StreamCall::Seek, stream) => {
                 let Value::Enum(_, kind, fields) = owned(self.expr(&args[0], frame)?) else { unreachable!("the checker makes it a `SeekFrom`") };
@@ -13087,7 +13180,7 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// as compiled code locks it. The input of the program, a standard stream and the pipe of
     /// another program are `NotAFile`. A writer writes what its buffer holds before it lets its
     /// lock go (1985); the lock goes also when that fails, and the error is given.
-    fn lock_stream(&mut self, call: StreamCall, stream: &Value) -> Res<Value> {
+    fn lock_stream(&mut self, call: StreamCall, stream: &Value, at: Span) -> Res<Value> {
         let kind = match call {
             StreamCall::Lock => 0,
             StreamCall::LockShared => 1,
@@ -13100,23 +13193,30 @@ impl<'a, 'e> Interp<'a, 'e> {
             Value::Writer(writer) if kind == 4 && matches!(writer.borrow().sink, Sink::File(Some(_))) && !writer.borrow().pipe => Some(self.write_stream(writer, &[], true)?),
             _ => None,
         };
+        // The lock may be another task's, which runs until it lets it go (choice 4048).
+        let left = match kind {
+            0 | 1 => self.c_leave(at)?,
+            _ => None,
+        };
         let locked = match stream {
             Value::Reader(reader) => {
                 let reader = reader.borrow();
                 match (&reader.file, &reader.net) {
-                    (Some(block), None) if crate::sys::disk_file(&block.file) => crate::sys::lock_file(&block.file, kind),
-                    _ => return Ok(not_a_file()),
+                    (Some(block), None) if crate::sys::disk_file(&block.file) => Some(crate::sys::lock_file(&block.file, kind)),
+                    _ => None,
                 }
             }
             Value::Writer(writer) => {
                 let writer = writer.borrow();
                 match &writer.sink {
-                    Sink::File(Some(file)) if !writer.pipe && crate::sys::disk_file(file) => crate::sys::lock_file(file, kind),
-                    _ => return Ok(not_a_file()),
+                    Sink::File(Some(file)) if !writer.pipe && crate::sys::disk_file(file) => Some(crate::sys::lock_file(file, kind)),
+                    _ => None,
                 }
             }
             _ => unreachable!("the checker makes it a stream"),
         };
+        self.c_back(left)?;
+        let Some(locked) = locked else { return Ok(not_a_file()) };
         if let Some(flushed) = flushed {
             if matches!(&flushed, Value::Enum(_, 1, _)) {
                 return Ok(flushed);
@@ -13406,16 +13506,14 @@ impl<'a, 'e> Interp<'a, 'e> {
 
     /// `read` on what a reader that is not a connection reads through its block: a file, the
     /// end of a pipe, or the input of the program, after what was printed when that is a terminal.
-    fn reading<T>(&mut self, reader: &Rc<RefCell<Reader>>, read: impl FnOnce(&mut dyn BufRead) -> std::io::Result<T>) -> Res<std::io::Result<T>> {
-        {
-            let mut held = reader.borrow_mut();
-            let held = &mut *held;
-            if let Some(file) = held.file.as_mut() {
-                return Ok(read(file));
-            }
-            if let Some(pipe) = held.pipe.as_mut() {
-                return Ok(read(&mut pipe.input));
-            }
+    /// `need` is what the read asks for: the other tasks run until an input that waits has it.
+    fn reading<T>(&mut self, reader: &Rc<RefCell<Reader>>, need: crate::input::Need, at: Span, read: impl FnOnce(&mut dyn BufRead) -> std::io::Result<T>) -> Res<std::io::Result<T>> {
+        if let Some(file) = reader.borrow_mut().file.as_mut() {
+            return Ok(read(file));
+        }
+        self.input_shared(reader, need, at)?;
+        if let Some(pipe) = reader.borrow_mut().pipe.as_mut() {
+            return Ok(read(&mut pipe.input));
         }
         if self.io.world.borrow().input_is_terminal {
             self.flush_out()?;
@@ -13517,6 +13615,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         let read = match read {
             Some(read) => read,
             None => {
+                self.input_shared(reader, crate::input::Need::More(base), at)?;
                 if reader.borrow().is_stdin() && self.io.world.borrow().input_is_terminal {
                     self.flush_out()?;
                 }
@@ -13580,7 +13679,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             return self.net_read(call, reader, Some(slot), &Items::default(), None, at);
         }
         let mut bytes = Vec::new();
-        let read = self.reading(reader, |source| source.read_until(b'\n', &mut bytes))?;
+        let read = self.reading(reader, crate::input::Need::Line, at, |source| source.read_until(b'\n', &mut bytes))?;
         let start = reader.borrow().done;
         reader.borrow_mut().done += bytes.len() as u64;
         // The line goes into the text (or the list of bytes) that is there, which keeps its room.
@@ -13643,14 +13742,15 @@ impl<'a, 'e> Interp<'a, 'e> {
 
     /// Writes `bytes` through a writer; `flush`: what its buffer holds goes out too. Gives
     /// `Ok()`, or the first error the writer met.
-    /// `write_stream`, but for an async method of a writer into the input of another program
-    /// (`away`): the block goes out on a thread of its own while this fiber waits, as compiled
-    /// code writes it on a thread of input and output, so the program it writes to, and a task
-    /// that reads what that program prints, go on meanwhile (issue 10). The wait is not cut
+    /// `write_stream`, but for a writer into the input of another program, in an async method
+    /// (`away`) or beside other tasks (choice 4048): the block goes out on a thread of its own
+    /// while this fiber waits, as compiled code writes it on a thread of input and output, so the
+    /// program it writes to, and a task that reads what that program prints, go on meanwhile
+    /// (issue 10). The wait is not cut
     /// short by a token, which was looked at before; a task that is cut short gives `Cancelled`,
     /// and the thread writes the block to its end.
     fn write_out(&mut self, writer: &Rc<RefCell<Writer>>, bytes: &[u8], flush: bool, away: bool, at: Span) -> Res<Value> {
-        let piped = away && writer.borrow().pipe && matches!(writer.borrow().sink, Sink::File(Some(_)));
+        let piped = writer.borrow().pipe && matches!(writer.borrow().sink, Sink::File(Some(_))) && (away || !self.alone());
         if !piped {
             return self.write_stream(writer, bytes, flush);
         }

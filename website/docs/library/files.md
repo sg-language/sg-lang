@@ -438,7 +438,9 @@ are two holders. It goes when the stream ends, and when the program ends however
 the kind; the old one is let go first, so a `tryLock` that fails after a shared lock holds none, as with `flock`.
 It is a lock for programs that ask for it (`flock` on Linux and macOS): one that reads or writes the file without
 asking is not stopped. On Windows (`LockFileEx`) another opening that reads or writes a locked file is refused
-there, in this program or another; a shared lock refuses writes there to its own opening too. The input of the program, a standard stream and the pipe of another program are `NotAFile`.
+there, in this program or another; a shared lock refuses writes there to its own opening too, and a writer of
+`File.openAppend` is locked only where the program may read the file too. The input of the program, a standard
+stream and the pipe of another program are `NotAFile`.
 
 In an async function `lockAsync()` and `lockSharedAsync()` wait for it, with a token last if they are given one:
 the lock is tried, and while another holds it the task waits on the clock, from 1 ms up to 10, and

@@ -990,7 +990,7 @@ pub(crate) fn open_regular_path(path: &std::path::Path) -> std::io::Result<Optio
 }
 
 /// `writer.setLength(n)`: Rust's `set_len`, which needs the right to write the file's data. A writer
-/// of `openAppend` holds only the right to append, as compiled code's does, so the file is opened
+/// of `openAppend` does not hold it, as compiled code's does not, so the file is opened
 /// once more through its handle (`ReOpenFile`) with the right to write, and its end set there; the
 /// writer still appends.
 pub(crate) fn set_length(file: &std::fs::File, length: u64) -> std::io::Result<()> {
@@ -1010,6 +1010,26 @@ pub(crate) fn set_length(file: &std::fs::File, length: u64) -> std::io::Result<(
         }
         other => other,
     }
+}
+
+/// The file of `File.openAppend(path)`: made if it is not there, and opened with the right to append
+/// and the one to read, never the one to write, so that every write goes after the end. The lock of a
+/// file (`LockFileEx`) asks for the right to read or to write (choice 4050); where the file may not
+/// be read, or another opening does not share that, the writer appends without it, and its `lock` is
+/// refused, as in compiled code.
+pub(crate) fn open_append(path: &std::ffi::OsStr) -> std::io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const READ_DATA: u32 = 0x1;
+    const APPEND_DATA: u32 = 0x4;
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    let open = |access| std::fs::OpenOptions::new().append(true).create(true).access_mode(access).open(path);
+    open(APPEND_DATA | READ_DATA | SYNCHRONIZE).or_else(|error| if append_again(&error) { open(APPEND_DATA | SYNCHRONIZE) } else { Err(error) })
+}
+
+/// Whether a file to append to is opened once more without the right to read:
+/// `ERROR_ACCESS_DENIED`, `ERROR_SHARING_VIOLATION`.
+fn append_again(error: &std::io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(5 | 32))
 }
 
 /// The file of `Log.toFile(path)` (choice 3009): opened with only the right to append

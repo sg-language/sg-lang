@@ -741,8 +741,12 @@ static int sg_root_writer(int64_t root, sg_str path, int how, sg_writer* out) {
     wchar_t* name = sg_root_wide(path, &code);
     if (!name) return code;
     HANDLE h = NULL;
-    code = sg_root_final((HANDLE)(intptr_t)root, name, true, how == 2 ? FILE_APPEND_DATA | SYNCHRONIZE : FILE_GENERIC_WRITE, how == 1 ? FILE_OVERWRITE_IF : FILE_OPEN_IF,
-        FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, false, &h);
+    ACCESS_MASK access = how == 2 ? SG_APPEND_LOCKED : FILE_GENERIC_WRITE;
+    ULONG disposition = how == 1 ? FILE_OVERWRITE_IF : FILE_OPEN_IF;
+    code = sg_root_final((HANDLE)(intptr_t)root, name, true, access, disposition, FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, false, &h);
+    /* As `sg_sys_open` opens one to append (choice 4050). */
+    if (how == 2 && SG_APPEND_AGAIN(code))
+        code = sg_root_final((HANDLE)(intptr_t)root, name, true, SG_APPEND, disposition, FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, false, &h);
     free(name);
     if (code) return code;
     *out = (sg_writer){ (int)(intptr_t)h, 0, 0, { (uint8_t*)"", 0, 0 }, 0, how == 2, 0 };

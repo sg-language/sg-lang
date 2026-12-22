@@ -1047,6 +1047,11 @@ pub(crate) fn open_regular_path(path: &std::path::Path) -> std::io::Result<Optio
     Ok(regular(file.metadata()?)?.then_some(file))
 }
 
+/// The file of `File.openAppend(path)`, made if it is not there.
+pub(crate) fn open_append(path: &std::ffi::OsStr) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new().append(true).create(true).open(path)
+}
+
 /// `writer.setLength(n)`: `ftruncate`, which a file opened to append may do too.
 pub(crate) fn set_length(file: &std::fs::File, length: u64) -> std::io::Result<()> {
     file.set_len(length)

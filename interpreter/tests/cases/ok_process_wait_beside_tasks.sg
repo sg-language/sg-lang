@@ -1,0 +1,113 @@
+// A wait that holds the thread beside a task of `Task.run` that has to go on for it to end
+// (choice 4048): compiled, the task has a thread of its own; interpreted, it runs until the wait
+// is over. A program is fed by a task while `main` reads what it writes, in every way of reading,
+// waits for its end or for its next change, or writes to it more than its pipes hold while a task
+// reads; and a lock of a file is waited for that another task holds.
+Command cat(bool output) {
+    var command = Command("sg-test-tool")
+    command.arg("cat")
+    command.pipeInput()
+    if output {
+        command.pipeOutput()
+    } else {
+        command.discardOutput()
+    }
+    return command
+}
+
+// Writes `lines` lines and closes the pipe.
+Result<void, IoError> feed(StreamWriter writer, long lines) {
+    for i in 0..lines {
+        try writer.writeLine($"line {i}")
+    }
+    return writer.close()
+}
+
+Result<nint, IoError> length(StreamReader reader) {
+    var text = try reader.readText()
+    return Ok(text.length())
+}
+
+Result<void, IoError> second(string path) {
+    var file = try File.openAppend(path)
+    try file.lock()
+    print("the task has the lock")
+    try file.unlock()
+    return file.close()
+}
+
+long rest() {
+    Task.delay(20).wait()
+    return 20
+}
+
+Result<void, ProcessError> main(List<string> args) {
+    // Each way of reading.
+    for way in 0..5 {
+        var process = try cat(true).start()
+        var feeding = Task.run(feed, process.takeInput() ?? panic("asked for"), 3)
+        var output = process.takeOutput() ?? panic("asked for")
+        if way == 0 {
+            print((try output.readText()).length())
+        } else if way == 1 {
+            for line in output.lines() {
+                print(try line)
+            }
+        } else if way == 2 {
+            var line = ""
+            while try output.readLine(ref line) {
+                print(line)
+            }
+        } else if way == 3 {
+            var block = byte[64]
+            print(try output.readBytes(ref block))
+        } else {
+            while try output.fill() {
+            }
+            print(output.buffered().length())
+        }
+        try feeding.wait()
+        print((try process.wait()).success())
+    }
+
+    // The end of a program that a task lets end.
+    var process = try cat(false).start()
+    var feeding = Task.run(feed, process.takeInput() ?? panic("asked for"), 1)
+    print((try process.wait()).success())
+    try feeding.wait()
+
+    // Its next change, which here is its end.
+    var changing = try cat(false).start()
+    var ending = Task.run(feed, changing.takeInput() ?? panic("asked for"), 1)
+    print(try changing.waitChange())
+    try ending.wait()
+    print((try changing.wait()).success())
+
+    // Programs run to their end while a task waits: what they write comes out, and is kept.
+    var resting = Task.run(rest)
+    var told = Command("sg-test-tool")
+    told.arg("out=written by a program")
+    try told.run()
+    print((try told.output()).trim())
+    print(try told.status())
+    print(resting.wait())
+
+    // More than the pipes hold, written while a task reads what comes back.
+    var full = try cat(true).start()
+    var reading = Task.run(length, full.takeOutput() ?? panic("asked for"))
+    try feed(full.takeInput() ?? panic("asked for"), 100000)
+    print(try reading.wait())
+    print((try full.wait()).success())
+
+    // A lock that another task waits for, and gets once `main` lets it go.
+    var path = Path.join(args[0], "locked.txt")
+    var file = try File.openAppend(path)
+    try file.lock()
+    var locking = Task.run(second, path.clone())
+    Task.delay(50).wait()
+    print("main lets go")
+    try file.unlock()
+    try locking.wait()
+    try file.close()
+    return Ok()
+}

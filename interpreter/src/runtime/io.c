@@ -150,17 +150,28 @@ static int sg_win_refine(const wchar_t* path, int code) {
     if (code == ERROR_PATH_NOT_FOUND && sg_win_file_on_the_way(path)) return ERROR_DIRECTORY;
     return code;
 }
+/* The rights of a writer of `openAppend`, and the codes after which it is opened with fewer. */
+#define SG_APPEND (FILE_APPEND_DATA | SYNCHRONIZE)
+#define SG_APPEND_LOCKED (SG_APPEND | FILE_READ_DATA)
+#define SG_APPEND_AGAIN(code) ((code) == ERROR_ACCESS_DENIED || (code) == ERROR_SHARING_VIOLATION)
 /* Opens the file for `how`: 0 to read, 1 to write it new (made or emptied), 2 to write after
    what it holds (made if missing), 3 to write from its start, keeping what it holds (made if
    missing), 4 to read and write one that is there. Others may read, write, rename and delete it meanwhile, as on
-   Linux and macOS. A folder is `IsDirectory`. Gives 0 and the handle in `*fd`, or the code. */
+   Linux and macOS. A folder is `IsDirectory`. Gives 0 and the handle in `*fd`, or the code.
+
+   A writer of `openAppend` holds the right to append and the one to read, never the one to write, so
+   that every write goes after the end: `LockFileEx` asks for one of the two (choice 4050). Where the
+   file may not be read, or another opening does not share that, it holds the right to append alone,
+   and its `lock` is refused. */
 static int sg_sys_open(sg_str path, int how, int* fd) {
     int code = 0;
     wchar_t* name = sg_wide(path, &code);
     if (!name) return code;
-    DWORD access = how == 0 ? GENERIC_READ : how == 2 ? FILE_APPEND_DATA | SYNCHRONIZE : how == 4 ? GENERIC_READ | GENERIC_WRITE : GENERIC_WRITE;
+    DWORD access = how == 0 ? GENERIC_READ : how == 2 ? SG_APPEND_LOCKED : how == 4 ? GENERIC_READ | GENERIC_WRITE : GENERIC_WRITE;
     DWORD disposition = how == 0 || how == 4 ? OPEN_EXISTING : how == 1 ? CREATE_ALWAYS : OPEN_ALWAYS;
     HANDLE h = CreateFileW(name, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, disposition, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE && how == 2 && SG_APPEND_AGAIN(GetLastError()))
+        h = CreateFileW(name, SG_APPEND, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, disposition, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) {
         code = sg_win_refine(name, sg_win_error());
         free(name);
@@ -235,7 +246,7 @@ static int sg_sys_lock(int fd, int kind) {
     return kind >= 2 && code == ERROR_LOCK_VIOLATION ? SG_LOCK_BUSY : code;
 }
 /* `setLength`: the end of the file moved to `n` without moving where it is written. A writer of
-   `openAppend` holds only the right to append (`FILE_APPEND_DATA`), so the file is opened once more
+   `openAppend` does not hold the right to write the file's data, so the file is opened once more
    through its handle with the right to write, and its end set there; the writer still appends. */
 static int sg_sys_set_length(int fd, int64_t n) {
     HANDLE h = sg_handle(fd);

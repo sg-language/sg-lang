@@ -6,6 +6,7 @@
 //! runs interpreted too, and any other processor) each answers `false` with nothing done, as
 //! it does where `SG_HARDWARE=none` is set: the tests run every program a second time that way,
 //! so that the code of `std` without the instructions is still run on a processor that has them.
+//! `aes_here` is `System.aesHardware`, which answers on x86-64 too (choice 4049).
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -13,7 +14,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 static HARDWARE: AtomicU8 = AtomicU8::new(0);
 
 /// Whether `SG_HARDWARE=none` leaves the processor's instructions unused.
-#[cfg(target_arch = "aarch64")]
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 fn allowed() -> bool {
     match HARDWARE.load(Ordering::Relaxed) {
         0 => {
@@ -42,6 +43,15 @@ fn has_aes() -> bool {
 #[cfg(not(target_arch = "aarch64"))]
 fn has_aes() -> bool {
     false
+}
+
+/// Whether AES-GCM runs by the processor's own instructions (choice 4049): those above on ARM64,
+/// and on x86-64 the ones the proven code asks for, which an interpreted program calls too.
+pub fn aes_here() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return allowed() && is_x86_feature_detected!("aes") && is_x86_feature_detected!("pclmulqdq") && is_x86_feature_detected!("sse") && is_x86_feature_detected!("movbe") && is_x86_feature_detected!("avx");
+    #[cfg(not(target_arch = "x86_64"))]
+    return has_aes();
 }
 
 /// The round keys of a key of AES of 16 or 32 bytes into `rounds`, 16 bytes for each of its 11

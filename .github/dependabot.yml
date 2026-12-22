@@ -84,12 +84,15 @@ updates:
       - /trials/std/command_line/rust
       - /trials/std/compression/rust
       - /trials/std/crypto/rust
+      - /trials/std/date/rust
       - /trials/std/decimal/rust
       - /trials/std/encoding/rust
       - /trials/std/hash/rust
       - /trials/std/json/rust
+      - /trials/std/json_typed/rust
       - /trials/std/log/rust
       - /trials/std/net/rust
+      - /trials/std/process/rust
       - /trials/std/random/rust
       - /trials/std/regex/rust
       - /trials/std/time/rust

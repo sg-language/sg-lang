@@ -1,0 +1,9 @@
+[package]
+name = "process"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The standard library's `std::process`, and `tokio`'s for the runs of many tasks.
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "process", "io-util"] }

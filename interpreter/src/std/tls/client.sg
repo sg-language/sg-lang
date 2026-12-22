@@ -2017,9 +2017,7 @@ TlsAlert alertFor(read CertificateError e) {
 
 // Whether the processor seals AES-GCM with its own instructions.
 bool aesInHardware() {
-    var key = byte[16]
-    var rounds = byte[176]
-    return System.aesKeyHardware(key, ref rounds)
+    return System.aesHardware()
 }
 
 void put16(ref List<byte> m, nint value) {

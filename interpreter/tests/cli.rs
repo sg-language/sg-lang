@@ -3422,6 +3422,109 @@ fn the_trials_of_crypto_and_tls() {
             assert_eq!(error.is_empty(), code == 0, "{trial} {args:?}, {way}: {error}");
         }
     }
+    // AES goes first above because the processor has its instructions (choice 4049): with them left
+    // unused, ChaCha20 does, and the trial says that the connection is not the one it is to measure.
+    let source = &trials.iter().find(|(name, _)| *name == "tls").unwrap().1.0;
+    let words = [source.as_str(), "handshakes", ".", "1", "1"];
+    let without = Command::new(env!("CARGO_BIN_EXE_sg")).args(words).current_dir(&dir).env("SG_HARDWARE", "none").stdin(Stdio::null()).finished();
+    assert_eq!(ran(&without), (0, "bytes 1\nsum 0\nTLS 1.3, AES-128-GCM, X25519 false\n".to_string(), String::new()));
+}
+
+/// What a program run beside another task writes comes out as it writes it (choice 4048), interpreted
+/// and compiled: the program says a line and then waits for the input, which it is given only once
+/// that line has come out.
+#[test]
+#[cfg(unix)]
+fn a_program_run_beside_a_task_writes_as_it_goes() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_program_run_beside_a_task_writes_as_it_goes");
+    let source = "long rest() {\n    Task.delay(10).wait()\n    return 1\n}\n\nvoid main() {\n    var resting = Task.run(rest)\n    var sh = Command(\"sh\")\n    sh.arg(\"-c\")\n    sh.arg(\"echo first; cat; echo last\")\n    print(sh.run() is Ok)\n    print(resting.wait())\n}\n";
+    std::fs::write(dir.join("live.sg"), source).unwrap();
+    let built = sg(&dir, &["build", "live.sg", "-o", "live"]);
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut interpreted = Command::new(env!("CARGO_BIN_EXE_sg"));
+    interpreted.arg("live.sg");
+    for (way, mut command) in [("interpreted", interpreted), ("compiled", Command::new(dir.join("live")))] {
+        let mut child = command.current_dir(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let mut lines = std::io::BufRead::lines(std::io::BufReader::new(child.stdout.take().unwrap()));
+        let (said, heard) = std::sync::mpsc::channel();
+        let reading = std::thread::spawn(move || {
+            let _ = said.send(lines.next().map(Result::unwrap));
+            lines.map(Result::unwrap).collect::<Vec<_>>()
+        });
+        let first = heard.recv_timeout(std::time::Duration::from_secs(60));
+        if first.is_err() {
+            let _ = child.kill();
+        }
+        assert_eq!(first, Ok(Some("first".to_string())), "{way}: the first line has not come out");
+        std::io::Write::write_all(&mut input, b"typed\n").unwrap();
+        drop(input);
+        let end = ended(child, way, std::time::Duration::from_secs(60));
+        assert!(end.status.success(), "{way}: {}", String::from_utf8_lossy(&end.stderr));
+        assert_eq!(reading.join().unwrap(), ["typed", "last", "true", "1"], "{way}");
+    }
+}
+
+/// The trials of typed JSON, of `Date` and `TimeOfDay` and of programs started (choices 4042 and
+/// 4047), run small, interpreted and compiled: each prints what its versions in Go and in Rust print.
+#[test]
+fn the_trials_of_json_typed_date_and_process() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_trials_of_json_typed_date_and_process");
+    let two = [
+        r#"{"id":7919,"name":"dennis520","email":"dennis520@example.com","active":true,"score":6726.567,"balance":700798.59,"tags":[],"address":{"street":"36 queue Street","city":"Ankara","zip":"59653","geo":[51.698769,-48.40969]},"note":"日本 \"beta\"\n şehir","history":[]}"#,
+        r#"{"id":15838,"name":"al\u0061n","email":"alan427@example.com","active":false,"score":2149.444,"balance":-788643.7,"tags":["admin","vip"],"address":{"street":"192 şehir Street","city":"İstanbul","zip":"11697","geo":[87.830076,-114.695621]},"note":null,"history":[{"at":1743490586,"event":"purchase","ok":true}]}"#,
+    ];
+    std::fs::write(dir.join("two.ndjson"), format!("{}\n{}\n", two[0], two[1])).unwrap();
+    std::fs::write(dir.join("two.json"), format!("[\n{},\n{}\n]\n", two[0], two[1])).unwrap();
+    std::fs::write(dir.join("bad.ndjson"), "{\"id\":1}\n").unwrap();
+    let whole = "records 2\nbytes 147\ntags 2\nevents 1\nwhole 24345\nsum -78992.675\n";
+    // The trial, its arguments, its exit code and what it prints.
+    let cases: [(&str, &[&str], i32, &str); 18] = [
+        ("json_typed", &["read", "two.json"], 0, whole),
+        ("json_typed", &["lines", "two.ndjson"], 0, whole),
+        ("json_typed", &["stream", "two.ndjson"], 0, whole),
+        ("json_typed", &["part", "two.ndjson"], 0, "records 2\nbytes 74\ntags 0\nevents 0\nwhole 23758\nsum 8876.011\n"),
+        ("json_typed", &["write", "two.json", "2"], 0, "bytes 1152\nsum 1886\n"),
+        ("json_typed", &["lines", "bad.ndjson"], 1, ""),
+        ("json_typed", &["read", "two.ndjson"], 1, ""),
+        ("json_typed", &["write", "two.json", "often"], 2, ""),
+        ("date", &["parse", "2000"], 0, "days 2000\nsum 40939070151\n"),
+        ("date", &["write", "2000"], 0, "days 2000\nbytes 20000\nsum 99645\n"),
+        ("date", &["days", "2000"], 0, "steps 2000\nbetween 108248\nsundays 270\nsum 31115\n"),
+        ("date", &["months", "2000"], 0, "steps 2000\nsum 49138031\n"),
+        ("date", &["times", "2000"], 0, "times 2000\nsum 88082804\n"),
+        ("process", &["run", "3"], 0, "runs 3\n"),
+        ("process", &["output", "11"], 0, "runs 11\nbytes 78\n"),
+        ("process", &["many", "11", "4"], 0, "runs 11\nbytes 78\n"),
+        ("process", &["read", "1"], 0, "bytes 1048576\n"),
+        ("process", &["pipe", "1"], 0, "bytes 1048576\n"),
+    ];
+    let trials: Vec<(&str, (String, String))> = std::thread::scope(|s| {
+        let built: Vec<_> =
+            ["json_typed", "date", "process"].into_iter().map(|m| (m, s.spawn(|| std_trial(&dir, m)))).collect();
+        built.into_iter().map(|(m, b)| (m, b.join().unwrap())).collect()
+    });
+    for (trial, args, code, expected) in cases {
+        // `true`, `echo`, `head` and `cat` are programs of Linux and macOS.
+        if trial == "process" && cfg!(windows) {
+            continue;
+        }
+        let (source, built) = &trials.iter().find(|(name, _)| *name == trial).unwrap().1;
+        let mut words = vec![source.as_str()];
+        words.extend_from_slice(args);
+        let interpreted = ran(&sg(&dir, &words));
+        let compiled = ran(&Command::new(built).args(args).current_dir(&dir).stdin(Stdio::null()).finished());
+        for (way, (exit, printed, error)) in [("interpreted", interpreted), ("compiled", compiled)] {
+            assert_eq!((exit, printed.as_str()), (code, expected), "{trial} {args:?}, {way}: {error}");
+            assert_eq!(error.is_empty(), code == 0, "{trial} {args:?}, {way}: {error}");
+        }
+    }
 }
 
 /// A way of running a program: the exit code, the output and the standard error.

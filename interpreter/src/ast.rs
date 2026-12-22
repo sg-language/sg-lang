@@ -1585,6 +1585,10 @@ pub enum SystemCall {
     /// eight words of a SHA-512 or a SHA-384 by the processor's SHA-512 instructions (ARMv8.2;
     /// choice 3317); `false`, with nothing done, where there are none (and always when interpreted).
     Sha512Hardware,
+    /// `System.aesHardware()`: whether AES-GCM runs by the processor's own instructions here,
+    /// those of ARM64 (3333) or the ones the proven assembly of x86-64 asks for (3331), so that
+    /// TLS offers AES first (choice 4049); interpreted too.
+    AesHardware,
     /// `System.aesKeyHardware(secret, ref rounds)`: the round keys of a key of AES of 16 or
     /// 32 bytes, 16 bytes for each of its 11 or 15, by the processor's AES instructions (ARM64;
     /// choice 3333), interpreted too (`hardware_aes.rs`); `false`, with nothing done, where there

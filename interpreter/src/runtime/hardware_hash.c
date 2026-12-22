@@ -29,7 +29,7 @@
 #if defined(SG_HW_ARM) || defined(SG_HW_X86)
 /* What the processor has: 2 the instructions of CRC-32 (on x86-64 PCLMULQDQ), 4 those of
    SHA-256, 8 on ARM the carry-less product (PMULL), 16 on ARM those of SHA-512, 32 on ARM those
-   of AES; 1 that it was asked. A program built with `SG_NO_HARDWARE` finds none: the tests of
+   of AES, 64 on x86-64 all that the proven assembly of AES-GCM asks for; 1 that it was asked. A program built with `SG_NO_HARDWARE` finds none: the tests of
    the code that does without the instructions run it on a processor that has them. */
 static int sg_hw_features = 0;
 static int sg_hw_ask(void) {
@@ -67,6 +67,14 @@ static int sg_hw_ask(void) {
     if (__get_cpuid(1, &a, &b, &c, &d)) {
         bool sse41 = (c >> 19) & 1;
         if (sse41 && ((c >> 1) & 1)) found |= 2;  /* PCLMULQDQ */
+        /* AES-NI, PCLMULQDQ, SSE, MOVBE and AVX, and an OSXSAVE by which the system says that it
+           keeps the registers of AVX: what `EverCrypt_AutoConfig2_init` looks at (choice 3331). */
+        if (((c >> 25) & 1) && ((c >> 1) & 1) && ((d >> 25) & 1) && ((c >> 22) & 1) && ((c >> 28) & 1) && ((c >> 27) & 1)) {
+            unsigned kept, above;
+            __asm__("xgetbv" : "=a"(kept), "=d"(above) : "c"(0));
+            (void)above;
+            if ((kept & 6) == 6) found |= 64;
+        }
         if (sse41 && __get_cpuid_count(7, 0, &a, &b, &c, &d) && ((b >> 29) & 1)) found |= 4;  /* SHA */
     }
 #endif
