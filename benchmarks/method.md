@@ -94,7 +94,7 @@ was run).
 - **What is kept.** Every run's numbers, the seed, the machine, the versions of the tools and the command that built
   each program go into one file, and the tables are made from that file alone: `--tables FILE` makes them again.
 - **How each is built.** SG with `sg build --release`, and once more with its arithmetic checked (the C of `sg emit-c`
-  at `-O3`), which is shown and not held to the line; Go with `go build`, with no profile (PGO), which was tried and
+  at `-O3`, with the allocator a release build brings), which is shown and not held to the line; Go with `go build`, with no profile (PGO), which was tried and
   changed nothing that could be told (choice 4063); Rust with `cargo build --release`, and once
   more tuned, with fat LTO and one codegen unit (choice 4054). Where people turn on a feature for speed (`flate2`
   with `zlib-rs`, `json/v2` in Go, another hash and another allocator in Rust for the core), that is a build of its own. No

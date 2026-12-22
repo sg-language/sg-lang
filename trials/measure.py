@@ -75,6 +75,7 @@ than 0 stops it too, so that a program that gave up early is never counted fast 
 """
 
 import argparse
+import concurrent.futures
 import datetime
 import functools
 import hashlib
@@ -649,8 +650,9 @@ def json_input(placeholder):
 
 
 # The operations of `core`: name -> (what the tables call it, how many items and how often: measured, and as the
-# second input). A million items are more than the caches near a core hold, a thousand lie in the nearest one; the
-# rounds are such that SG took about 0.4 s when the trial was written, and are never changed for a result.
+# second input). A million items are more than the caches near a core hold, a thousand lie in the nearest one. The
+# rounds are such that SG took about 0.4 s when the trial was written, or as many more as leave about a tenth of its
+# time or less to making what the operation works on (choice 4069), and are never changed for a result.
 CORE_OPERATIONS = {
     "list-add": ("a list, items added at the end", (1_000_000, 500), (1000, 500_000)),
     "list-remove-last": ("a list, the last item taken off", (1_000_000, 500), (1000, 500_000)),
@@ -660,10 +662,10 @@ CORE_OPERATIONS = {
     "list-loop": ("a list gone over", (1_000_000, 5000), (1000, 5_000_000)),
     "list-index-of": ("a list, an item searched for", (1_000_000, 1500), (1000, 1_500_000)),
     "list-clone": ("a list copied", (1_000_000, 2500), (1000, 2_500_000)),
-    "list-clone-texts": ("a list of texts copied", (1_000_000, 4), (1000, 25_000)),
+    "list-clone-texts": ("a list of texts copied", (1_000_000, 70), (1000, 25_000)),
     "sort-numbers": ("numbers sorted", (1_000_000, 6), (1000, 15_000)),
     "sort-sorted": ("numbers sorted that are in order", (1_000_000, 1500), (1000, 1_000_000)),
-    "sort-texts": ("texts sorted", (1_000_000, 1), (1000, 5000)),
+    "sort-texts": ("texts sorted", (1_000_000, 12), (1000, 5000)),
     "sort-records": ("records sorted by a field", (1_000_000, 5), (1000, 12_000)),
     "sort-nearly-sorted": ("records sorted that are nearly in order", (1_000_000, 25), (1000, 90_000)),
     "map-add": ("a map, keys added", (1_000_000, 40), (1000, 65_000)),
@@ -672,19 +674,19 @@ CORE_OPERATIONS = {
     "map-remove": ("a map, keys taken out", (1_000_000, 20), (1000, 30_000)),
     "map-loop": ("a map gone over", (1_000_000, 2000), (1000, 2_000_000)),
     "map-count": ("a map, how often each key is met", (1_000_000, 35), (1000, 125_000)),
-    "map-add-texts": ("a map, texts added as keys", (1_000_000, 3), (1000, 10_000)),
-    "map-find-texts": ("a map, texts found", (1_000_000, 2), (1000, 35_000)),
+    "map-add-texts": ("a map, texts added as keys", (1_000_000, 18), (1000, 10_000)),
+    "map-find-texts": ("a map, texts found", (1_000_000, 50), (1000, 35_000)),
     "set-add": ("a set, items added, half of them there", (1_000_000, 40), (1000, 45_000)),
     "text-write": ("a text put together of small ones", (1_000_000, 100), (1000, 100_000)),
-    "text-join": ("three texts made into a new one", (1_000_000, 4), (1000, 25_000)),
-    "text-find": ("a word searched for in a text", (1_000_000, 2500), (1000, 2_500_000)),
+    "text-join": ("three texts made into a new one", (1_000_000, 70), (1000, 25_000)),
+    "text-find": ("a word searched for in a text", (1_000_000, 1000), (1000, 1_000_000)),
     "text-split": ("a text split at its commas", (1_000_000, 50), (1000, 55_000)),
     "text-replace": ("a word replaced in a text", (1_000_000, 80), (1000, 190_000)),
     "text-upper": ("a text in upper case", (1_000_000, 110), (1000, 125_000)),
     "text-characters": ("a text, its characters gone over", (1_000_000, 100), (1000, 140_000)),
-    "text-to-number": ("numbers read from texts", (1_000_000, 20), (1000, 20_000)),
+    "text-to-number": ("numbers read from texts", (1_000_000, 90), (1000, 20_000)),
     "text-from-number": ("numbers written as texts", (1_000_000, 30), (1000, 55_000)),
-    "text-compare": ("texts compared", (1_000_000, 3), (1000, 90_000)),
+    "text-compare": ("texts compared", (1_000_000, 300), (1000, 90_000)),
     "owner-new": ("values on the heap, one owner each", (1_000_000, 40), (1000, 50_000)),
     "shared-new": ("values on the heap that may be shared", (1_000_000, 35), (1000, 40_000)),
     "shared-share": ("a shared value given one more owner", (1_000_000, 250), (1000, 220_000)),
@@ -1459,6 +1461,21 @@ HOW = {}
 TUNED = ["--config", 'profile.release.lto="fat"', "--config", "profile.release.codegen-units=1"]
 
 
+@functools.cache
+def allocator_flags():
+    """What links the allocator `sg build --release` brings on macOS (choice 4067) into the C of `sg emit-c`, so
+    that the checked build differs from the release build in its checks alone. The flags are those of
+    `interpreter/src/mimalloc.rs`."""
+    if not MACOS:
+        return []
+    folder = ROOT / "interpreter" / "src" / "runtime" / "mimalloc"
+    made = OUT / "mimalloc.o"
+    run([os.environ.get("CC") or "cc", "-std=gnu11", "-O3", "-w", "-DNDEBUG", "-DMI_BUILD_RELEASE", "-DMI_DEBUG=0", "-DMI_PROFILE=0",
+         "-DMI_NO_GETENV=1", "-fvisibility=hidden", "-ffunction-sections", "-fdata-sections", "-I", folder / "include",
+         "-I", folder / "src", "-c", folder / "src" / "static.c", "-o", made])
+    return ["-DSG_MIMALLOC", made, "-Wl,-dead_strip"]
+
+
 def build(trial, only_sg=False, tuned=False):
     """The programs of a trial: name of the build -> path of its executable; with `only_sg`, the
     builds of SG alone, without Rust, Zig and the references (choice 2298); with `tuned`, each build
@@ -1482,9 +1499,10 @@ def build(trial, only_sg=False, tuned=False):
     c_file = out / f"{trial}-checked.c"
     c_file.write_text(run([SG, "emit-c", sg_source]).stdout)
     hardening = ["-fstack-clash-protection"] if sys.platform.startswith("linux") else []
+    allocator = allocator_flags()
     run([os.environ.get("CC") or "cc", "-std=c11", "-O3", "-ffp-contract=off", *hardening, c_file,
-         "-o", built["SG checked"], "-lm", "-pthread"])
-    HOW["SG checked"] = " ".join(["sg emit-c, then cc -std=c11 -O3 -ffp-contract=off", *hardening])
+         "-o", built["SG checked"], "-lm", "-pthread", *allocator])
+    HOW["SG checked"] = " ".join(["sg emit-c, then cc -std=c11 -O3 -ffp-contract=off", *hardening, *(["with mimalloc"] if allocator else [])])
     for name, flags in BUILD_FLAGS.get(full, {}).items():
         built[name] = built["SG"]
         BUILD_ARGS[name] = flags
@@ -1800,56 +1818,65 @@ def verify(kind, args, error):
 
 def check(trial, built, cases, notes):
     """Every build must give the output and the exit code of the first. What a case's check
-    notes of each build goes into `notes`: case -> build -> note."""
-    ok = True
-    for name, words, stdin, *kind in cases:
-        args = expand(words, trial)
-        stdin_path = expand([stdin], trial)[0] if stdin else None
-        results = {}
-        for build, path in built.items():
-            errors = []
-            if kind and kind[0] == "kv":
-                kv_prepare(kind)
-            if "pool" in kind and build in REFERENCE_NAMES:
-                continue
-            code, output = run_once(path, BUILD_ARGS.get(build, []) + args, stdin_path, True, errors, TRIAL_CWD.get(trial))[:2]
-            if kind and kind[0] == "kv":
-                output += kv_log()
-            elif kind == ["own"]:
-                output = b""
-            elif kind == ["pool"]:
-                pass
-            elif kind == ["quirk"]:
-                # jq takes what the three refuse (its quirks, in `trials/jq/README.md`).
-                if build == "jq 1.8.2":
-                    continue
-            elif kind == ["fused"]:
-                if build == "Go" and platform.machine() in ("arm64", "aarch64"):
-                    continue
-            elif kind:
-                said, note = verify(kind[0], args, errors[0])
-                wrong = said.startswith(b"malformed") if kind[0] == "log" else \
-                    kind[0] != "stderr" and said != b"what it wrote opens to its input: True"
-                if wrong:
-                    ok = False
-                    print(f"  WRONG {trial} / {name}: {build}: {said.decode()}")
-                output += said
-                if note is not None:
-                    notes.setdefault(name, {})[build] = note
-            # The output is held as its SHA-256 and its length, so that a case of 1 GB is not
-            # kept once for each build.
-            results[build] = (code, hashlib.sha256(output).digest(), len(output))
-        first = next(iter(results.values()))
-        for build, result in results.items():
-            if build in LOOSE:
-                if result != first:
-                    notes.setdefault("loose", {}).setdefault(build, []).append(name)
-                continue
-            if result != first:
-                ok = False
-                print(f"  DIFFERENT {trial} / {name}: {build} gives exit {result[0]} and "
-                      f"{result[2]} bytes, SG gives exit {first[0]} and {first[2]} bytes")
+    notes of each build goes into `notes`: case -> build -> note. The cases of the core and of the public
+    benchmark only read their inputs and write to their output, so several are checked at once; they are measured
+    one after another, as every other is."""
+    # The inputs are made here, before anything is run, so that no two cases make one at the same time.
+    ready = [(name, expand(words, trial), expand([stdin], trial)[0] if stdin else None, kind) for name, words, stdin, *kind in cases]
+    at_once = min(6, max(1, (os.cpu_count() or 1) // 2)) if trial == "core" or trial.startswith("public/") else 1
+    with concurrent.futures.ThreadPoolExecutor(at_once) as pool:
+        ok = all(list(pool.map(lambda case: check_case(trial, built, notes, *case), ready)))
     print(f"  {trial}: {len(cases)} cases, {'the same output from every build' if ok else 'NOT the same'}")
+    return ok
+
+
+def check_case(trial, built, notes, name, args, stdin_path, kind):
+    """Whether every build gives the output and the exit code of the first in one case."""
+    ok = True
+    results = {}
+    for build, path in built.items():
+        errors = []
+        if kind and kind[0] == "kv":
+            kv_prepare(kind)
+        if "pool" in kind and build in REFERENCE_NAMES:
+            continue
+        code, output = run_once(path, BUILD_ARGS.get(build, []) + args, stdin_path, True, errors, TRIAL_CWD.get(trial))[:2]
+        if kind and kind[0] == "kv":
+            output += kv_log()
+        elif kind == ["own"]:
+            output = b""
+        elif kind == ["pool"]:
+            pass
+        elif kind == ["quirk"]:
+            # jq takes what the three refuse (its quirks, in `trials/jq/README.md`).
+            if build == "jq 1.8.2":
+                continue
+        elif kind == ["fused"]:
+            if build == "Go" and platform.machine() in ("arm64", "aarch64"):
+                continue
+        elif kind:
+            said, note = verify(kind[0], args, errors[0])
+            wrong = said.startswith(b"malformed") if kind[0] == "log" else \
+                kind[0] != "stderr" and said != b"what it wrote opens to its input: True"
+            if wrong:
+                ok = False
+                print(f"  WRONG {trial} / {name}: {build}: {said.decode()}")
+            output += said
+            if note is not None:
+                notes.setdefault(name, {})[build] = note
+        # The output is held as its SHA-256 and its length, so that a case of 1 GB is not
+        # kept once for each build.
+        results[build] = (code, hashlib.sha256(output).digest(), len(output))
+    first = next(iter(results.values()))
+    for build, result in results.items():
+        if build in LOOSE:
+            if result != first:
+                notes.setdefault("loose", {}).setdefault(build, []).append(name)
+            continue
+        if result != first:
+            ok = False
+            print(f"  DIFFERENT {trial} / {name}: {build} gives exit {result[0]} and "
+                  f"{result[2]} bytes, SG gives exit {first[0]} and {first[2]} bytes")
     return ok
 
 

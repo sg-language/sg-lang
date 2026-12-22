@@ -56,10 +56,11 @@ func textJoin(count, rounds int64) int64 {
 }
 
 func textFind(count, rounds int64) int64 {
-	text := wordsWithCommas(count) + "missing"
+	sought := []string{"missing", "returned", "refused", "delivered", "lost", "draft", "parcel", "closed"}
+	text := wordsWithCommas(count) + "," + strings.Join(sought, ",")
 	sum := int64(0)
-	for range rounds {
-		sum += int64(strings.Index(text, "missing"))
+	for round := range rounds {
+		sum += int64(strings.Index(text, sought[round%8]))
 	}
 	return sum
 }

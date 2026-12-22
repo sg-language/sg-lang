@@ -772,3 +772,4 @@ while the slice was built and how it was tested. This folder is that record, one
 | [How far a release build is optimised](2026-12-22.md#how-far-a-release-build-is-optimised) | `--release` compiles with `-O3`, the C files of `std` with `-O2` (4066) | 4066 |
 | [The allocator of a release build](2026-12-22.md#the-allocator-of-a-release-build) | A release build on macOS and Windows takes the blocks of values from mimalloc; on Linux from the C library (4067) | 4067 |
 | [What a measurement says](2026-12-22.md#what-a-measurement-says) | The time of the processor and the memory stand beside the time wherever a measurement is written down (4068) | 4068 |
+| [What an operation is measured by](2026-12-22.md#what-an-operation-is-measured-by) | A case's time grows with its rounds and goes into its work, and the checked build has the release build's allocator (4069, 4070) | 4069, 4070 |

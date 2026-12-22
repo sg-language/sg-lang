@@ -51,13 +51,17 @@ long textJoin(long count, long rounds) {
     return sum
 }
 
-// A word that stands only at the end.
+// Words that stand only at the end, another one each round.
 long textFind(long count, long rounds) {
+    var sought = List<string> { "missing", "returned", "refused", "delivered", "lost", "draft", "parcel", "closed" }
     var text = wordsWithCommas(count)
-    text.write("missing")
+    for word in read sought {
+        text.write(',')
+        text.write(word)
+    }
     long sum = 0
-    for _ in 0..rounds {
-        sum += text.indexOf("missing") ?? -1
+    for round in 0..rounds {
+        sum += text.indexOf(sought[(nint)(round % 8)]) ?? -1
     }
     return sum
 }
