@@ -26,7 +26,8 @@ of Windows among them), does not start with `_`, which C keeps for itself and th
 the code SG writes do (`sg_`, `f_` and the like), and is not a name of C's library or of the system: a function
 of C's library that the runtime uses (`strlen`, `qsort`, `atoi`), or a name a header the code SG writes
 includes declares on Linux, macOS or Windows (`sleep`, `link`, `CreateFileA`), so that a library written on
-one system builds on all three. It is not a method, not `async` and not `main`.
+one system builds on all three. It is not a method, not `async` and not `main`. A parameter may be named as a word
+of C or of C++ (`long`, `class`): the header writes it with `_` after it (`class_`).
 
 It takes and gives what C has: integers, `float`, `double`, `bool`, raw pointers, `CFunc` values and structs
 of plain data by value. A text from C is a `read CString`, its `const char*`, which `string.fromCString(text)`

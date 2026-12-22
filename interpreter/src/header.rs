@@ -165,11 +165,16 @@ pub fn macro_name(name: &str) -> String {
 
 /// A parameter named as a word of C is written with `_` after it; so is one named as a word
 /// the headers of Windows make one (`far`, `near`, `pascal`: macros of nothing), which C read
-/// there would lose (choice 2796).
+/// there would lose (choice 2796), and one named as a word of C23 or of C++, which may read the
+/// header too (`class`, `template`).
 fn param_name(name: &str) -> String {
     const WORDS: &[&str] = &[
-        "bool", "true", "false", "inline", "restrict", "signed", "unsigned", "typedef", "union", "volatile", "register", "auto", "extern", "goto", "sizeof", "static", "default", "case", "char",
-        "short", "long", "const", "far", "near", "pascal",
+        "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "break", "case", "catch", "char", "char8_t", "char16_t", "char32_t", "class", "compl", "concept", "const",
+        "consteval", "constexpr", "constinit", "const_cast", "continue", "co_await", "co_return", "co_yield", "decltype", "default", "delete", "do", "double", "dynamic_cast", "else", "enum",
+        "explicit", "export", "extern", "false", "far", "float", "for", "friend", "goto", "if", "inline", "int", "long", "mutable", "namespace", "near", "new", "noexcept", "not", "not_eq",
+        "nullptr", "operator", "or", "or_eq", "pascal", "private", "protected", "public", "register", "reinterpret_cast", "requires", "restrict", "return", "short", "signed", "sizeof", "static",
+        "static_assert", "static_cast", "struct", "switch", "template", "this", "thread_local", "throw", "true", "try", "typedef", "typeid", "typename", "typeof", "typeof_unqual", "union",
+        "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while", "xor", "xor_eq",
     ];
     if WORDS.contains(&name) {
         format!("{name}_")
