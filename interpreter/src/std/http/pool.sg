@@ -38,13 +38,15 @@ public interface IConnector : ISendable {
     async Result<IStream*, IoError> connectAsync(read this, SocketAddress to, read Url origin, read CancellationToken token)
 }
 
-// A step of the sending that wraps the rest (proposal 8): it may change the request, answer it
-// itself, or give it on with `next.sendAsync(ref request, token)`.
-// A stream a request's body is read from as it is sent (choice 3452): an `IAsyncReader` that may
-// go to another task, since the client's call runs as one.
+// A stream a body is read from: a request's as it is sent (choice 3452), and an answer's that a
+// program made (choice 4037). An `IAsyncReader` that may go to another task, since the client's
+// call runs as one.
 public interface IHttpBodyStream : IAsyncReader, ISendable {
 }
 
+// A step of the sending that wraps the rest (proposal 8): it may change the request, answer it
+// itself, give it on with `next.sendAsync(ref request, token)`, or give another answer over the
+// body of the one it got, with `HttpAnswer.reading`.
 public interface IHttpClientHandler : ISendable {
     async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next, read CancellationToken token)
 }
@@ -238,12 +240,7 @@ async Result<HttpAnswer, HttpClientError> httpSendAsync(shared HttpCore core, Ht
     }
     var first = NextHandler { core = core, at = 0, started = Instant.now() }
     match await first.sendAsync(ref request, limit.token()) {
-        Ok(answer) => {
-            if answer.address is null {
-                answer.address = request.url.clone()
-            }
-            return Ok(answer)
-        }
+        Ok(answer) => return Ok(answer)
         Error(Cancelled) => return Error(token.isCancelled() ? HttpClientError.Cancelled : HttpClientError.Timeout)
         Error(e) => return Error(e)
     }
@@ -261,7 +258,18 @@ public struct NextHandler {
         var handlers = read this.core.options.handlers
         if this.at < handlers.length() {
             var next = NextHandler { core = share this.core, at = this.at + 1, started = this.started }
-            return await handlers[this.at].sendAsync(ref request, next, token)
+            var answer = try await handlers[this.at].sendAsync(ref request, next, token)
+            if answer.held is null {
+                // One a handler made is held to the client's limits, as one that came is, and has
+                // an address for the handlers before it (choice 4039).
+                answer.started = this.started
+                answer.timeout = this.core.options.timeout
+                answer.most = this.core.options.connection.maxBodyBytes
+                if answer.address is null {
+                    answer.address = request.url.clone()
+                }
+            }
+            return Ok(answer)
         }
         return await this.transportAsync(ref request, token)
     }
@@ -497,7 +505,7 @@ public struct NextHandler {
             coding = httpCodingOf(ref headers, head.status())
         }
         var answer = HttpAnswer {
-            code = head.status(), fields = headers, address = url.clone(), held = held, place = place, memory = List<byte>(), at = 0,
+            code = head.status(), fields = headers, address = url.clone(), held = held, place = place, memory = List<byte>(), at = 0, stream = null, most = this.core.options.connection.maxBodyBytes,
             started = this.started, timeout = this.core.options.timeout, opening = null, sniffing = false, early = List<byte>(), packed = List<byte>(), packedSeen = 0,
             broken = false
         }
@@ -1376,20 +1384,25 @@ bool httpGone(read HttpIdle held) {
 
 // The answer to a request: its status and headers, and its body as a stream, read within the
 // time of the call. Reading the body whole, or closing it, gives its connection back to the pool:
-// a body read to its end at once, one not read after up to 64 KB of it in 2 s, or else the
-// connection is closed.
+// a body read to its end at once, by the read that finds the end (choice 4038), one not read after
+// up to 64 KB of it in 2 s, or else the connection is closed.
 public struct HttpAnswer : IReader, IAsyncReader, IClosable {
     int code
     HttpHeaders fields
     // The address that answered, after the redirects; `null` for an answer made in memory until
     // the client gives it.
     Url? address
-    // The connection, while the body is read from it; `null` for an answer made in memory.
+    // The connection, while the body is read from it; `null` once it is read to its end, and for
+    // an answer a program made.
     HttpIdle? held
     HttpPlace place
     // The body of an answer made in memory, and where the next read starts.
     List<byte> memory
     nint at
+    // The body of an answer made over a stream (choice 4037), until it is read to its end.
+    IHttpBodyStream*? stream
+    // The most bytes of a body read whole.
+    long most
     Instant started
     int timeout
     // Opens a body that came in gzip or deflate as it is read (choices 3489 and 3490); `null` for
@@ -1406,13 +1419,14 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
 
     // An answer made in memory, as a handler or a test gives one.
     public HttpAnswer create(int status, HttpHeaders headers, List<byte> body) {
-        if status < 100 || status > 999 {
-            panic($"a status of HTTP has three digits, not {status}")
-        }
-        return HttpAnswer {
-            code = status, fields = headers, address = null, held = null, place = HttpPlace { core = null, origin = "", id = 0, line = null, key = 0, probe = false }, memory = body, at = 0, started = Instant.now(), timeout = 0,
-            opening = null, sniffing = false, early = List<byte>(), packed = List<byte>(), packedSeen = 0, broken = false
-        }
+        return httpMadeAnswer(status, headers, body, null, null)
+    }
+
+    // An answer whose body is read from `body` as it is asked for (choice 4037): over the body of
+    // another answer, which a handler opens, counts or keeps as it passes, or over a stream of the
+    // program's own. `address` is the address that answered, `null` for the request's.
+    public HttpAnswer reading(int status, HttpHeaders headers, IHttpBodyStream* body, Url? address = null) {
+        return httpMadeAnswer(status, headers, List<byte>(), body, address)
     }
 
     // The status: 200, 404.
@@ -1426,12 +1440,12 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
     }
 
     // The address that answered: the request's, or where its redirects led (choice 3482). A panic
-    // for an answer made in memory that a handler reads before the client gives it on, which is
-    // when it takes the request's address.
+    // for an answer made with no address in the hands of the handler that made it: it takes the
+    // request's address as that handler gives it back.
     public read Url url(read this) from this {
         var address = read this.address
         if address is null {
-            panic("an answer made in memory has its address once the client gives it")
+            panic("an answer made with no address has one once its handler gives it back")
         }
         return address
     }
@@ -1439,20 +1453,35 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
     // Bytes of the body, as `IAsyncReader` reads them; 0 at its end.
     // A body that came compressed is given opened; one that does not open is `InvalidData`.
     public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
-        if this.held is null {
+        if this.held is null && this.stream is null {
             return Ok(httpFromMemory(this.memory, ref this.at, ref buffer))
         }
         var limit = httpLimit(this.started, this.timeout, token)
+        var stream = ref this.stream
+        if stream is not null {
+            var n = try await stream.readBytesAsync(ref buffer, limit.token())
+            if n == 0 && buffer.length() > 0 {
+                this.stream = null
+            }
+            return Ok(n)
+        }
         if this.opening is null && !this.sniffing {
+            nint n = 0
             var held = ref this.held
             if held is not null {
-                return await held.conn.readBytesAsync(ref buffer, limit.token())
+                n = try await held.conn.readBytesAsync(ref buffer, limit.token())
             }
-            return Ok(0)
+            if this.isRead() {
+                await this.givenBackAsync()
+            }
+            return Ok(n)
         }
         while true {
             var given = try this.opened(ref buffer)
             if given >= 0 {
+                if given == 0 && buffer.length() > 0 && this.isRead() {
+                    await this.givenBackAsync()
+                }
                 return Ok(given)
             }
             nint n = 0
@@ -1466,19 +1495,29 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
 
     // As `readBytesAsync`, waiting on the thread; without the time limit.
     public Result<nint, IoError> readBytes(ref this, ref byte[] buffer) {
-        if this.held is null {
+        if this.held is null && this.stream is null {
             return Ok(httpFromMemory(this.memory, ref this.at, ref buffer))
         }
+        if this.stream is not null {
+            return this.readStream(ref buffer, CancellationToken.None)
+        }
         if this.opening is null && !this.sniffing {
+            nint n = 0
             var held = ref this.held
             if held is not null {
-                return held.conn.readBytes(ref buffer)
+                n = try held.conn.readBytes(ref buffer)
             }
-            return Ok(0)
+            if this.isRead() {
+                this.givenBack()
+            }
+            return Ok(n)
         }
         while true {
             var given = try this.opened(ref buffer)
             if given >= 0 {
+                if given == 0 && buffer.length() > 0 && this.isRead() {
+                    this.givenBack()
+                }
                 return Ok(given)
             }
             nint n = 0
@@ -1487,6 +1526,51 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
                 n = try held.conn.readBytes(ref this.packed[..])
             }
             this.fed(n)
+        }
+    }
+
+    // A read of the stream waited for on the thread: it runs as a task, which owns the stream and a
+    // buffer of its own while it does.
+    Result<nint, IoError> readStream(ref this, ref byte[] buffer, read CancellationToken token) {
+        var stream = this.stream.take()
+        if stream is null || buffer.length() == 0 {
+            this.stream = stream
+            return Ok(0)
+        }
+        var got = httpReadOwned(stream, buffer.length().min(HttpRawPiece), token.clone()).wait()
+        match got.n {
+            Ok(0) => return Ok(0)
+            Ok(n) => {
+                buffer[..n].copyFrom(got.bytes[..n])
+                this.stream = got.stream
+                return Ok(n)
+            }
+            Error(e) => {
+                this.stream = got.stream
+                return Error(e)
+            }
+        }
+    }
+
+    // Whether the body was read to its end, its connection still held.
+    bool isRead(read this) {
+        var held = read this.held
+        return held is not null && held.conn.step == HttpClientStep.Ready
+    }
+
+    // The connection back to the pool, its body read to the end: what wraps this answer reads it
+    // so and never closes it (choice 4038).
+    async void givenBackAsync(ref this) {
+        var held = this.held.take()
+        if held is not null {
+            await httpGiveBackAsync(ref this.place, held)
+        }
+    }
+
+    void givenBack(ref this) {
+        var held = this.held.take()
+        if held is not null {
+            httpGiveBack(ref this.place, held)
         }
     }
 
@@ -1544,10 +1628,10 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
         }
     }
 
-    // The whole body, up to the connection's `maxBodyBytes` (`TooLarge` past it); the connection
-    // goes back to the pool.
+    // The whole body, up to `maxBodyBytes` of the client's connections (`TooLarge` past it), 4 MB
+    // for an answer no client gave; the connection goes back to the pool.
     public async Result<List<byte>, HttpClientError> readAllBytesAsync(this, read CancellationToken token) {
-        if this.opening is not null || this.sniffing {
+        if this.opening is not null || this.sniffing || this.stream is not null {
             return await this.readAllOpenedAsync(token)
         }
         var limit = httpLimit(this.started, this.timeout, token)
@@ -1573,7 +1657,7 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
     }
 
     public Result<List<byte>, HttpClientError> readAllBytes(this) {
-        if this.opening is not null || this.sniffing {
+        if this.opening is not null || this.sniffing || this.stream is not null {
             return this.readAllOpened()
         }
         var held = this.held
@@ -1594,24 +1678,17 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
         }
     }
 
-    // The whole of a body that came compressed, opened: `TooLarge` when what it opens into, or what
-    // came of it, is more than `maxBodyBytes`.
+    // The whole of a body that came compressed, opened, or of a program's stream: `TooLarge` when
+    // what it opens into, or what came of it, is more than `maxBodyBytes`.
     async Result<List<byte>, HttpClientError> readAllOpenedAsync(this, read CancellationToken token) {
         var body = List<byte>()
         var buffer = byte[HttpRawPiece](0)
-        long most = this.mostBody()
         while true {
             match await this.readBytesAsync(ref buffer[..], token) {
-                Ok(0) => {
-                    var held = this.held
-                    if held is not null {
-                        await httpGiveBackAsync(ref this.place, held)
-                    }
-                    return Ok(body)
-                }
+                Ok(0) => return Ok(body)
                 Ok(n) => {
                     body.addAll(buffer[..n])
-                    if body.length() > most || this.packedSeen > most {
+                    if body.length() > this.most || this.packedSeen > this.most {
                         await httpLetGoAsync(ref this.place, this.held)
                         return Error(HttpClientError.TooLarge)
                     }
@@ -1630,19 +1707,12 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
     Result<List<byte>, HttpClientError> readAllOpened(this) {
         var body = List<byte>()
         var buffer = byte[HttpRawPiece](0)
-        long most = this.mostBody()
         while true {
             match this.readBytes(ref buffer[..]) {
-                Ok(0) => {
-                    var held = this.held
-                    if held is not null {
-                        httpGiveBack(ref this.place, held)
-                    }
-                    return Ok(body)
-                }
+                Ok(0) => return Ok(body)
                 Ok(n) => {
                     body.addAll(buffer[..n])
-                    if body.length() > most || this.packedSeen > most {
+                    if body.length() > this.most || this.packedSeen > this.most {
                         httpLetGo(ref this.place, this.held)
                         return Error(HttpClientError.TooLarge)
                     }
@@ -1660,15 +1730,6 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
     bool overHttp2(read this) {
         var held = read this.held
         return held is not null && held.line != 0
-    }
-
-    // The connection's `maxBodyBytes`.
-    long mostBody(read this) {
-        var held = read this.held
-        if held is not null {
-            return held.conn.options.maxBodyBytes
-        }
-        return long.MaxValue
     }
 
     // The whole body as UTF-8; `Io(InvalidText(position))` when it is not.
@@ -1700,19 +1761,34 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
     }
 
     // Lets the answer go: its connection goes back to the pool once what is left of the body is
-    // read, up to 64 KB in 2 s, and is closed otherwise; a stream of HTTP/2 is reset at once.
+    // read, up to 64 KB in 2 s, and is closed otherwise; a stream of HTTP/2 is reset at once. A
+    // program's stream is read so too, since a connection may lie under it, and then ends.
     public async Result<void, IoError> closeAsync(this) {
         if this.broken || this.overHttp2() {
             await httpLetGoAsync(ref this.place, this.held)
+            return Ok()
+        }
+        if this.held is null && this.stream is null {
+            return Ok()
+        }
+        var limit = CancellationSource.after(HttpLetGoTime)
+        var buffer = byte[4096](0)
+        nint seen = 0
+        var stream = this.stream
+        if stream is not null {
+            while seen <= HttpClientLetGo {
+                match await stream.readBytesAsync(ref buffer[..], limit.token()) {
+                    Ok(0) => break
+                    Ok(n) => seen += n
+                    Error(_) => break
+                }
+            }
             return Ok()
         }
         var held = this.held
         if held is null {
             return Ok()
         }
-        var limit = CancellationSource.after(HttpLetGoTime)
-        var buffer = byte[4096](0)
-        nint seen = 0
         while seen <= HttpClientLetGo {
             match await held.conn.readBytesAsync(ref buffer[..], limit.token()) {
                 Ok(0) => {
@@ -1732,12 +1808,26 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
             httpLetGo(ref this.place, this.held)
             return Ok()
         }
-        var held = this.held
-        if held is null {
+        if this.held is null && this.stream is null {
             return Ok()
         }
         var buffer = byte[4096](0)
         nint seen = 0
+        if this.stream is not null {
+            var limit = CancellationSource.after(HttpLetGoTime)
+            while seen <= HttpClientLetGo {
+                match this.readStream(ref buffer[..], limit.token()) {
+                    Ok(0) => break
+                    Ok(n) => seen += n
+                    Error(_) => break
+                }
+            }
+            return Ok()
+        }
+        var held = this.held
+        if held is null {
+            return Ok()
+        }
         while seen <= HttpClientLetGo {
             match held.conn.readBytes(ref buffer[..]) {
                 Ok(0) => {
@@ -1751,6 +1841,33 @@ public struct HttpAnswer : IReader, IAsyncReader, IClosable {
         httpLetGo(ref this.place, held)
         return Ok()
     }
+}
+
+// An answer a program made, its body in memory or read from `stream`: with the limit of a body read
+// whole that a client has by default, until one gives the answer on.
+HttpAnswer httpMadeAnswer(int status, HttpHeaders headers, List<byte> memory, IHttpBodyStream*? stream, Url? address) {
+    if status < 100 || status > 999 {
+        panic($"a status of HTTP has three digits, not {status}")
+    }
+    return HttpAnswer {
+        code = status, fields = headers, address = address, held = null, place = HttpPlace { core = null, origin = "", id = 0, line = null, key = 0, probe = false }, memory = memory, at = 0,
+        stream = stream, most = HttpClientConnectionOptions {}.maxBodyBytes, started = Instant.now(), timeout = 0, opening = null, sniffing = false, early = List<byte>(), packed = List<byte>(),
+        packedSeen = 0, broken = false
+    }
+}
+
+// One read of a program's stream, and the stream with it.
+struct HttpOwnedRead {
+    IHttpBodyStream* stream
+    List<byte> bytes
+    Result<nint, IoError> n
+}
+
+// A read of `room` bytes at most, in a function a task can run: it owns what it reads from.
+async HttpOwnedRead httpReadOwned(IHttpBodyStream* stream, nint room, CancellationToken token) {
+    var bytes = List<byte>.repeat(0, room)
+    var n = await stream.readBytesAsync(ref bytes[..], token)
+    return HttpOwnedRead { stream = stream, bytes = bytes, n = n }
 }
 
 // The codings of a body the client opens (choice 3489).

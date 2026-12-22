@@ -1322,7 +1322,7 @@ fn std_makers(short: &str) -> &'static str {
         "DbReader" => "`conn.reader(command)`, lent from the connection",
         "DbTransaction" => "`conn.begin(options)`, lent from the connection, or `tx.begin()`, an inner one lent from a transaction",
         "HttpClient" => "`new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.Any })`, made once and shared",
-        "HttpAnswer" => "`client.sendAsync(request, token)`; or `HttpAnswer(status, headers, body)`, an answer in memory",
+        "HttpAnswer" => "`client.sendAsync(request, token)`; or `HttpAnswer(status, headers, body)`, an answer in memory, or `HttpAnswer.reading(status, headers, body)`, one over a stream",
         "NextHandler" => "nothing: the client gives one to each handler",
         "HttpServer" => "`HttpServer(app, HttpServerOptions {})`, then `server.listen(\":8080\")` and `await server.runAsync(token)`",
         "HttpContext" | "HttpServerRequest" | "HttpServerResponse" | "HttpConnectionInfo" | "HttpServerCounters" => "nothing: the server gives a context to `handleAsync`, with its parts",

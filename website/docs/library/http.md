@@ -1784,7 +1784,7 @@ whose answer is given as it came, nor when it asks for a `range`, nor for `HEAD`
   an answer that has one. Deflate is zlib's format, as RFC 9110 names it, or bare DEFLATE, which some servers
   send: the first two bytes tell them apart. Its `content-encoding` and `content-length` are taken from
   `headers()`, since they say what came, not what is read. Any other coding, `br` or two of them, is given as it
-  came, with its headers.
+  came, with its headers; a handler may open it ([An answer over another](#an-answer-over-another)).
 - **Bounded.** `readAllBytesAsync` and those that read the body whole count what it opens into, and what came of
   it, against `maxBodyBytes`: a few kilobytes that would open into gigabytes are `TooLarge` at 4 MB. Read as a
   stream, a body is bounded by what its reader takes, and what the client holds for it stays at a few hundred kilobytes.
@@ -1805,18 +1805,19 @@ async Result<void, HttpClientError> page(Url url, CancellationToken token) {
 ## `HttpAnswer`
 
 The answer to a request, an `IAsyncReader` and an `IReader` of its body, and an `IClosable`: what holds one reads
-its body whole or closes it. Its connection goes back to the pool when the body is read whole, or when it is closed
-with what is left of its body read within 2 s and 64 KB; otherwise the connection is closed, as it is when a task
-that holds the answer panics under a `TaskGroup`.
+its body whole or closes it. Its connection goes back to the pool when the body is read whole, by the read that finds
+its end, or when it is closed with what is left of its body read within 2 s and 64 KB; otherwise the connection is
+closed, as it is when a task that holds the answer panics under a `TaskGroup`.
 
 | Signature | What it does |
 |---|---|
 | `HttpAnswer(int status, HttpHeaders headers, List<byte> body)` | An answer made in memory, as a handler or a test gives one |
+| `HttpAnswer.reading(int status, HttpHeaders headers, IHttpBodyStream* body, Url? address = null)` | An answer whose body is read from `body` as it is asked for ([An answer over another](#an-answer-over-another)); `address` is what `url()` gives, `null` for the request's |
 | `int status(read this)` | The status: 200, 404 |
-| `read Url url(read this)` | The address that answered, after the redirects; a panic for an answer made in memory before the client gives it on, when it takes the request's address |
+| `read Url url(read this)` | The address that answered, after the redirects; an answer a handler made with no address takes the request's as the handler gives it back, and is a panic before |
 | `read HttpHeaders headers(read this)` | The headers, their names in lower case; a value that is not UTF-8 is empty |
 | `readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token)`, `readBytes` | The body as a stream, opened when it came compressed; 0 at its end |
-| `async Result<List<byte>, HttpClientError> readAllBytesAsync(this, read CancellationToken token)`, `readAllBytes(this)` | The whole body, up to the connection's `maxBodyBytes` (`TooLarge` past it) |
+| `async Result<List<byte>, HttpClientError> readAllBytesAsync(this, read CancellationToken token)`, `readAllBytes(this)` | The whole body, up to the `maxBodyBytes` of the client's connections (`TooLarge` past it), 4 MB for an answer no client gave |
 | `readAllTextAsync(this, token)`, `readAllText(this)` | The whole body as UTF-8; `Io(InvalidText(position))` when it is not |
 | `readJsonAsync<T>(this, token)`, `readJson<T>(this)` | The whole body read as a `T`; a status that is not 2xx is `Status` |
 | `async Result<void, IoError> closeAsync(this)`, `close(this)` | Lets the answer go, its body unread |
@@ -1871,6 +1872,75 @@ An `IConnector` connects in place of TCP: `async Result<IStream*, IoError> conne
 read Url origin, read CancellationToken token)`. It is given an address the client looked up and checked against its
 policy, and the origin it is for; Happy Eyeballs is the client's. It gives bytes alone: for `https` the client
 opens TLS over what it gives, and checks the server.
+
+### An answer over another
+
+A handler may give an answer whose body it reads itself, over the body of the one it got: to open a coding `std` does
+not know, to count the bytes that come, or to keep a copy. It writes an `IHttpBodyStream` that owns the answer it
+wraps, and gives `HttpAnswer.reading` over it:
+
+```sg
+// The body of an answer, its small letters given as capitals.
+struct Capitals : IHttpBodyStream {
+    HttpAnswer inner
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        var n = try await this.inner.readBytesAsync(ref buffer, token)
+        for i in 0..n {
+            if buffer[i] >= 97 && buffer[i] <= 122 {
+                buffer[i] -= 32
+            }
+        }
+        return Ok(n)
+    }
+}
+
+struct Shouts : IHttpClientHandler {
+    public async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next, read CancellationToken token) {
+        var answer = try await next.sendAsync(ref request, token)
+        var status = answer.status()
+        var headers = answer.headers().clone()
+        var url = answer.url().clone()
+        return Ok(HttpAnswer.reading(status, headers, new Capitals { inner = answer }, url))
+    }
+}
+
+// Answers in memory, in place of a server.
+struct Greets : IHttpClientHandler {
+    public async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next, read CancellationToken token) {
+        _ = next
+        _ = token
+        var body = List<byte>()
+        body.addAll($"hello from {request.url.path()}".toString().asBytes())
+        return Ok(HttpAnswer(200, HttpHeaders(), body))
+    }
+}
+
+async Result<void, HttpClientError> main() {
+    var handlers = List<IHttpClientHandler*>()
+    handlers.add(new Shouts {})
+    handlers.add(new Greets {})
+    var api = new shared HttpClient(HttpClientOptions { addresses = AddressPolicy.PublicOnly, handlers = handlers })
+    var answer = try await api.sendAsync(HttpRequestMessage(HttpMethod.Get, $"https://api.example.com/me"), CancellationToken.None)
+    print(try await answer.readAllTextAsync(CancellationToken.None))
+    return Ok()
+}
+```
+
+It prints:
+
+```text
+HELLO FROM /ME
+```
+
+- **The connection** goes back to the pool when the stream reads the answer it wraps to its 0; the stream has nothing
+  to close. When the answer over it is closed, up to 64 KB of the stream are read in 2 s to reach that end.
+- **A coding** a handler opens is asked for by the handler, which sets `accept-encoding` on the request; the client
+  then opens nothing itself. The handler takes `content-encoding` and `content-length` from the headers it gives on,
+  since they say what came. A body that does not open is an `IoError` of the stream, `InvalidData`.
+- **The limits** are the client's: `maxBodyBytes` holds what the stream gives, so a small body that opens into
+  gigabytes is `TooLarge` when it is read whole, and the reads end with the time of the call.
+- **A stream of the program's own**, a file or a cache, is given the same way, with no answer under it.
 
 ## `HttpClientConnection`
 
