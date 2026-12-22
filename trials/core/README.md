@@ -67,6 +67,40 @@ taking the work away.
 
 `summary` reads a line in SG and Rust as text, checked to be UTF-8, and in Go as bytes, which **favours Go** a little.
 
+## A service that lives long
+
+`core sessions` is measured apart, by [`memory.py`](../memory.py), since what it is asked is not how fast a program ends
+but what it holds while it lives (choice 4076). A service has a rush and then a quiet hour. Whether it gives the memory of
+the rush back, or grows with every rush, decides how large a machine it needs, and none of the operations above, each a
+process that ends, can show it.
+
+One turn is three words on the input of the program, and there are three turns:
+
+| Word | What happens | Why it is so |
+|---|---|---|
+| `fill` | Sessions begin until there are 1,000,000: a map from a token of 32 characters to a record with the name of the user, when it was last seen and how many requests it made | The commonest thing a service keeps, in the shape that is hard on an allocator: millions of small blocks that live long |
+| `serve` | 1,000,000 requests: the text of a request is made and read, its session is found and marked as seen, a list of items with a text in each is made, and from it a text of JSON, which is the answer. Ten items; a thousand for each hundredth request; twenty thousand, more than a megabyte, for each ten thousandth | Blocks of every size that live for one request, between those that live long |
+| `expire` | The nine of ten sessions nobody asked for in this turn are let go of | What is left decides what can be given back |
+
+Then nothing is asked for ten seconds: the program waits for the next word, as a service waits for the next request.
+
+- **Which tenth stays.** In the first input it stands anywhere among the others, one in every ten side by side, so that
+  nearly every page still holds a session that lives: the hard case, and that of a service whose users come back as they
+  like. In the second, with twice as many sessions, those that stay began side by side, as when sessions end by their age.
+- **Each the plain way.** A map with no capacity asked for, and nobody is asked to give memory back: no
+  `runtime/debug.FreeOSMemory` and no `GOMEMLIMIT` in Go, no `shrink_to_fit` in Rust, no call of the allocator in any.
+- **The sessions let go of** are taken out by `maps.DeleteFunc` in Go and `retain` in Rust. SG has no such call for a map, so
+  its program copies the tokens to go into a list and takes each out, which costs it time and memory that count.
+- **Whom it favours.** Go's session is behind a pointer, as its people write a record that is changed in place. Its
+  collector may work on other cores while the program answers, which the time of the processor shows, and its runtime may
+  give memory back by itself while the program waits. An allocator can only do so when it is called, and a program that is
+  asked for nothing calls none. Neither is evened out: it is what happens to a service at night.
+- **On one thread**, as everything in this module; the same with work on several cores belongs to the module of tasks.
+
+What is taken, and from where, is at the top of [`memory.py`](../memory.py): the memory held at the start, at most while a
+turn works, the moment its work ends, one second and ten seconds later; the time and the time of the processor of the
+work; and the time of the processor of the waiting. On macOS and on Linux, since each gives memory back its own way.
+
 ## The builds
 
 SG has one, `sg build --release` (and the checked one, which is shown and not held to the line). Rust has two, each also
@@ -86,6 +120,7 @@ of its own), and anything only one of the three has a call for.
 python3 trials/measure.py core            # checked, then measured
 python3 trials/measure.py core --closing  # the second inputs
 python3 trials/measure.py core --check    # only that every build prints the same
+python3 trials/memory.py                  # the service that lives long; --linux, --closing, --check
 ```
 
 ## Changed since

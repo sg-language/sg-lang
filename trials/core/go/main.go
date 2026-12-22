@@ -52,7 +52,7 @@ var operations = map[string]func(count, rounds int64) int64{
 }
 
 func wrongUse() {
-	fmt.Fprintln(os.Stderr, "usage: core OPERATION COUNT ROUNDS | summary FILE | page FILE")
+	fmt.Fprintln(os.Stderr, "usage: core OPERATION COUNT ROUNDS | summary FILE | page FILE | sessions SESSIONS REQUESTS scattered|newest")
 	os.Exit(2)
 }
 
@@ -69,6 +69,18 @@ func main() {
 			err = out.Flush()
 		}
 		if err != nil {
+			fmt.Fprintln(os.Stderr, "core:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(words) == 4 && words[0] == "sessions" && (words[3] == "scattered" || words[3] == "newest") {
+		sessions, _ := strconv.ParseInt(words[1], 10, 64)
+		requests, _ := strconv.ParseInt(words[2], 10, 64)
+		if sessions < 10 || sessions%10 != 0 || sessions/10%7_919 == 0 || requests < 1 {
+			wrongUse()
+		}
+		if err := live(os.Stdin, crowd{sessions, words[3] == "scattered"}, requests); err != nil {
 			fmt.Fprintln(os.Stderr, "core:", err)
 			os.Exit(1)
 		}
