@@ -244,6 +244,11 @@ public struct Url : IEquatable, IClonable, IFormattable, IFromTemplate {
         return Url { written = written, hostAt = hostAt, hostEnd = hostEnd, pathAt = pathAt, queryAt = queryAt, fragmentAt = fragmentAt, number = number, from = null, part = UrlPart.Start, aloneAt = -1, aloneEnd = -1, alone = null }
     }
 
+    // The whole address as it is sent, lent: what `print(url)` writes, with no copy made.
+    public read string asString(read this) from this {
+        return this.written
+    }
+
     // Whether the address has a scheme and a host; a relative one has neither.
     public bool isAbsolute(read this) {
         return this.pathAt > 0

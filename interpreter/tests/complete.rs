@@ -268,6 +268,33 @@ fn offered_in(file: &str, text: &str, places: &[(&str, &str)]) {
     std::fs::remove_file(&path).unwrap();
 }
 
+/// The constants of a type are offered behind its name (choice 4051): of a number type those the
+/// checker takes from that type, so no `NaN` of an `int`, though the pages have one row for all of
+/// them; of a name the program gives a number type; of `decimal`, and of `CancellationToken`.
+#[test]
+fn the_constants_of_a_type_are_offered() {
+    sg::fetch::fetch_nothing();
+    let all = ["MinValue", "MaxValue", "NaN", "Infinity", "Pi", "E", "None"];
+    let ends = &all[..2];
+    let types = [("int", ends), ("byte", ends), ("nuint", ends), ("double", &all[..6]), ("float", &all[..6]), ("decimal", ends), ("Count", ends), ("Ratio", &all[..6]), ("CancellationToken", &all[6..]), ("string", &[]), ("File", &[]), ("Label", &[])];
+    let path = std::env::temp_dir().join(format!("sg-complete-constants-{}.sg", std::process::id()));
+    for (ty, constants) in types {
+        // In a value, at the start of a line and in a `match`, where the check cannot read the line.
+        for (before, after) in [("    var a = ", ""), ("    ", ""), ("    match ", " {\n        _ => print(1)\n    }"), ("    print(1 + ", ")")] {
+            let head = format!("alias Count = int\nalias Ratio = double\n\nstruct Label {{\n    int size\n}}\n\nvoid main() {{\n{before}{ty}.");
+            let text = format!("{head}{after}\n}}\n");
+            std::fs::write(&path, &text).unwrap();
+            let found = sg::complete::offered(&path, false, HashMap::from([(path.clone(), text)]), &path, &path, head.len(), &[]);
+            let items = found.map_or(Vec::new(), |(_, items)| items);
+            let mut offered: Vec<&str> = items.iter().map(|item| item.label.as_str()).filter(|label| all.contains(label)).collect();
+            offered.sort_by_key(|label| all.iter().position(|name| name == label));
+            assert_eq!(offered, constants, "after `{before}{ty}.`");
+            assert!(items.iter().filter(|item| all.contains(&item.label.as_str())).all(|item| item.detail.contains(&item.label) && !item.doc.is_empty()), "each constant of `{ty}` with its row");
+        }
+    }
+    std::fs::remove_file(&path).unwrap();
+}
+
 /// What is offered after the box of a value of a type parameter (choice 3230): `equals`,
 /// `compare`, `clone` and `encode` where the `where` of `T` asks for the interface that has
 /// them, as after a `T` itself, and none of them where it does not, since the checker refuses

@@ -139,4 +139,13 @@ void main() {
     print(made == parsed("https://a.example/y"))
     var copy = made.clone()
     print(copy == made)
+
+    print("-- as a string")
+    print(copy.asString())
+    print(parsed("").asString().length())
+    print(parsed("../b?c#d").asString())
+    // Lent: it lies where the address does, and is what the address prints.
+    var long = parsed("https://a.example/users").query("name", "a&b")
+    var text = long.asString()
+    print($"{text == $"{long}".toString()} {text.startsWith(long.origin())} {text.endsWith(long.target())}")
 }

@@ -112,3 +112,8 @@ https://a.example/?x=y
 true
 false
 true
+-- as a string
+https://a.example/x
+0
+../b?c#d
+true true true

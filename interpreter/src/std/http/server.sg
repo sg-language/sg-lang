@@ -1586,7 +1586,7 @@ public struct HttpServerResponse {
         this.redirecting("redirectAway", status)
         if Url.parse(url) is Ok(address) {
             if address.isAbsolute() {
-                try this.headers.set("location", $"{address}".toString())
+                try this.headers.set("location", address.asString())
                 this.redirected = status
                 return Ok()
             }

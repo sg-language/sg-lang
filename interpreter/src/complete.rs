@@ -195,11 +195,22 @@ impl Offer<'_> {
     /// The members of a type of the language's own, as its page lists them (choice 2480): of a
     /// value, or the functions of the type itself.
     fn language(&mut self, owner: &str, of_type: bool) {
-        let mut names: Vec<&str> = help::members().filter(|member| member.owner == owner && member.is_static == of_type).map(|member| member.name).collect();
+        let mut names: Vec<&str> = help::members().filter(|member| member.owner == owner && member.is_static == of_type && !member.is_constant).map(|member| member.name).collect();
         names.dedup();
         for name in names {
             let Some((signatures, told)) = crate::lsp::language_member(&format!("{owner}.{name}")) else { continue };
             self.push(Item { label: name.to_string(), kind: METHOD, detail: signatures, doc: told, sort: format!("1{name}") });
+        }
+    }
+
+    /// The constants of a type of the language's own, `int.MaxValue`: those the checker takes from
+    /// this type, for the pages have one row for all the number types (choice 4051).
+    fn constants(&mut self, ty: &Ty) {
+        let Some(owner) = language_type(ty) else { return };
+        for name in crate::check::constants(ty) {
+            if let Some((signatures, told)) = crate::lsp::language_member(&format!("{owner}.{name}")) {
+                self.push(Item { label: name.to_string(), kind: CONSTANT, detail: signatures, doc: told, sort: format!("0{name}") });
+            }
         }
     }
 
@@ -327,6 +338,7 @@ impl Offer<'_> {
                     Some(owner) if owner != id => self.of_type(owner),
                     _ => {
                         if let Some(owner) = language_type(ty) {
+                            self.constants(ty);
                             self.language(&owner, true);
                         }
                     }
@@ -345,6 +357,7 @@ impl Offer<'_> {
             }
         }
         // A type of the language's own module has its functions on its page too.
+        self.constants(&Ty::Struct(symbol.full.clone()));
         self.language(&symbol.name, true);
         self.made(id, true);
     }
@@ -1486,6 +1499,9 @@ fn member(offer: &mut Offer, file: usize, end: usize, text: &str) {
             Some(ty) if ty.is_number() => "number".to_string(),
             _ => short_name(word).to_string(),
         };
+        if let Some(ty) = Ty::from_name(word) {
+            offer.constants(&ty);
+        }
         offer.language(&owner, true);
     }
 }

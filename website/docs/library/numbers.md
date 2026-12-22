@@ -55,10 +55,11 @@ printed with the fewest digits that read back as it.
 
 ## Constants
 
-| Constant | On |
+| Constant | What it is |
 |---|---|
-| `T.MinValue`, `T.MaxValue` | every number type |
-| `T.NaN`, `T.Infinity`, `T.Pi`, `T.E` | `float` and `double` |
+| `T.MinValue`, `T.MaxValue` | the lowest and the highest number of the type, on every number type |
+| `T.NaN`, `T.Infinity` | what is no number, and what is past the highest, on `float` and `double` |
+| `T.Pi`, `T.E` | π, and the base of the natural logarithm, on `float` and `double` |
 
 A constant is a value of its type: `uint u = int.MaxValue` needs `(uint)`.
 
@@ -402,6 +403,7 @@ build. A whole number widens into it; a `double` or a `float` goes by `(decimal)
 | `decimal abs()` | the size |
 | `long? tryToLong()`, `tryToInt()` and the others | the whole number, the places dropped, or `null` where it does not fit |
 | `Result<decimal, NumberError> decimal.parse(read string text)` | the number a text writes: a sign, digits, a point and an exponent, no `NaN`; `OutOfRange` for what a `decimal` cannot hold, never rounded |
+| `decimal.MinValue`, `decimal.MaxValue` | the lowest and the highest `decimal`: 79228162514264337593543950335 with its sign |
 | `string toString()` | the digits, `12.50`, as `print` writes them |
 | `int compare(decimal other)`, `bool equals(decimal other)` | by value: 1.5 and 1.50 are equal |
 
