@@ -1,0 +1,47 @@
+// The integers read from text at the ends of what each type holds and one past them, with a sign, zeros
+// in front, more digits than 64 bits hold, and something that is no digit at each place: compiled
+// code reads eight digits at a time.
+string shown<T>(Result<T, NumberError> given) where T : IFormattable {
+    return match given {
+        Ok(value) => $"{value}".toString()
+        Error(cause) => $"({cause})".toString()
+    }
+}
+
+void told(read string text) {
+    var parts = List<string> {
+        shown(sbyte.parse(text)), shown(byte.parse(text)), shown(short.parse(text)),
+        shown(ushort.parse(text)), shown(int.parse(text)), shown(uint.parse(text)),
+        shown(long.parse(text)), shown(ulong.parse(text))
+    }
+    print($"{text}: {string.join(", ", parts)}")
+}
+
+void main() {
+    for text in (List<string> {
+            "0", "-0", "+0", "", "-", "+", "7", "+7", "-7", "127", "128", "-128", "-129", "255", "256", "32767", "32768", "-32768", "-32769",
+            "65535", "65536", "2147483647", "2147483648", "-2147483648", "-2147483649", "4294967295", "4294967296",
+            "9223372036854775807", "9223372036854775808", "-9223372036854775808", "-9223372036854775809", "18446744073709551615",
+            "18446744073709551616", "9999999999999999999", "-9999999999999999999", "99999999999999999999", "00000000000000000000000000042",
+            "-00000000000000000000000000042", "12345678", "123456789", "1234567812345678", "12345678123456781", " 1", "1 ", "--1", "+-1", "1_000"
+    }) {
+        told(text)
+    }
+    // One wrong byte at each place of a long number: those next to `0` and `9`, and one past ASCII.
+    var wrong = 0
+    for length in 1..24 {
+        for at in 0..length {
+            for byte in (List<char> { '/', ':', 'a', ' ', 'é', '\0' }) {
+                var text = ""
+                for i in 0..length {
+                    text.write(i == at ? byte : '7')
+                }
+                if long.parse(text) is Error(Invalid(place)) && place == at {
+                    continue
+                }
+                wrong += 1
+            }
+        }
+    }
+    print($"{wrong} wrong")
+}

@@ -19062,11 +19062,18 @@ impl<'a> Emitter<'a> {
                     let (fname, read) = match &**ty {
                         Ty::Int(ty) => (
                             format!("sg_parse{}_{}", if *radix == 16 { "_hex" } else { "" }, int_name(*ty)),
-                            format!(
-                                "__int128 v = 0; int64_t at = sg_read_whole(text.ptr, text.len, {radix}, (__int128){}, (__int128){}, &v);",
-                                int_literal(ty.min(), if ty.signed() { IntTy::Long } else { IntTy::Ulong }),
-                                int_literal(ty.max(), if ty.signed() { IntTy::Long } else { IntTy::Ulong }),
-                            ),
+                            match radix {
+                                10 => format!(
+                                    "uint64_t v = 0; int64_t at = sg_read_decimal(text.ptr, text.len, {}ULL, {}ULL, &v);",
+                                    ty.min().unsigned_abs(),
+                                    ty.max()
+                                ),
+                                _ => format!(
+                                    "__int128 v = 0; int64_t at = sg_read_whole(text.ptr, text.len, {radix}, (__int128){}, (__int128){}, &v);",
+                                    int_literal(ty.min(), if ty.signed() { IntTy::Long } else { IntTy::Ulong }),
+                                    int_literal(ty.max(), if ty.signed() { IntTy::Long } else { IntTy::Ulong }),
+                                ),
+                            },
                         ),
                         Ty::Float(ty) => {
                             // A `double` asks Eisel and Lemire's way, which brings its table.
