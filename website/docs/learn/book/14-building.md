@@ -149,12 +149,11 @@ fiat-crypto, under its MIT licence; a program that does not carries none of it. 
 program, so `sg build` compiles it once for each set of flags and keeps it in your cache (`SG_CACHE`, which
 holds the packages too); the C of `sg emit-c` carries it whole and builds alone.
 
-On macOS and Windows a release build takes the memory of its values from
-[mimalloc](https://github.com/microsoft/mimalloc), Microsoft's allocator, under the MIT licence, which is quicker there
-than the system's and gives back more of what it no longer needs. sg carries it, compiles it once as it does
-the C above, and adds it only to a program that takes memory for its values. On Linux a program has the allocator of
-its C library, and so has, on every system, a debug build, one with `-- -fsanitize=...`, a library, the C of
-`sg emit-c`, and raw memory (`Memory.allocate`).
+A release build takes the memory of its values from
+[mimalloc](https://github.com/microsoft/mimalloc), Microsoft's allocator, under the MIT licence, which is quicker
+than the system's in most of what programs do. sg carries it, compiles it once as it does
+the C above, and adds it only to a program that takes memory for its values. On Linux a list or a text that grows past
+256 KB goes on in the memory of the C library, which makes it longer without a copy. The allocator of the C library is also that of a debug build, one with `-- -fsanitize=...`, a library, the C of `sg emit-c`, and raw memory (`Memory.allocate`).
 The parts, one file of C each, are listed in
 [`interpreter/src/runtime/`](https://github.com/sg-language/sg-lang/blob/main/interpreter/src/runtime/README.md).
 
@@ -164,16 +163,16 @@ What that comes to, built with `sg build --release` and stripped with `strip`:
 |---|---|---|
 | `puts("hello")` in C, `cc -O3` | 33.4 KB | 67.6 KB |
 | `print("hello")` | 51.8 KB | 67.9 KB |
-| `print` of the sum of two `Task.run` | 186.7 KB | 68.2 KB |
-| the first program of [Files and folders](../../library/files.md) | 186.5 KB | 68.0 KB |
-| the first program of [The network](../../library/network.md) | 203.7 KB | 68.1 KB |
-| the first program of [Programs and the system](../../library/process.md) | 221.5 KB | 68.4 KB |
+| `print` of the sum of two `Task.run` | 186.8 KB | 199.5 KB |
+| the first program of [Files and folders](../../library/files.md) | 186.6 KB | 199.5 KB |
+| the first program of [The network](../../library/network.md) | 203.8 KB | 199.6 KB |
+| the first program of [Programs and the system](../../library/process.md) | 221.5 KB | 265.3 KB |
 
 macOS 27 on an Apple M3 Max with Apple's clang 21; Linux on arm64 with GCC 14. A program is laid out in pages:
 of 16 KB on macOS, where SG's `print("hello")` is 18 KB larger than C's, 1.6 KB of code and one page of the
 runtime's data (the buffer of the output, 64 KB, takes room in memory once written, not in the file); of 64 KB on
-Linux on arm64, where every small program, C's too, is about 68 KB. On macOS the allocator is 117 to 134 KB of each
-program but the first two, which take no memory for a value.
+Linux on arm64, where C's program is about 68 KB too. The allocator is 117 to 134 KB of each program on macOS, and two or
+three of those pages on Linux, but not of the first two, which take no memory for a value.
 
 ## Libraries of C: `-L`
 

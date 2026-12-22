@@ -1,19 +1,12 @@
-//! The allocator a release build gives a program on macOS and Windows: mimalloc (choice 4067).
+//! The allocator a release build gives a program: mimalloc (choices 4067, 4077).
 //!
 //! The files of `src/runtime/mimalloc/` are those of one version of mimalloc, byte for byte;
 //! `SHA256SUMS` there holds the hash of each, and the test of this file holds them to it. `sg build`
 //! writes them out, compiles them once for a compiler and its flags, and keeps the object
 //! (`cc::allocator`). The runtime then takes and gives back the blocks of SG's values there
-//! (`SG_MIMALLOC` in `core.c`). On Linux a program keeps the allocator of its C library, and `sg`
-//! there does not carry the files.
+//! (`SG_MIMALLOC` in `core.c`).
 
-#[cfg(any(target_os = "macos", windows, test))]
 include!(concat!(env!("OUT_DIR"), "/mimalloc_files.rs"));
-#[cfg(not(any(target_os = "macos", windows, test)))]
-pub(crate) static FILES: &[(&str, &str)] = &[];
-
-/// Whether a release build on this system gives a program mimalloc.
-pub const CARRIED: bool = cfg!(any(target_os = "macos", windows));
 
 /// The licence of the files (MIT), which goes with the compiler.
 pub const LICENSE: &str = include_str!("runtime/mimalloc/LICENSE");

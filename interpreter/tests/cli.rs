@@ -6556,9 +6556,9 @@ fn tells_the_mistake_of_each_body() {
 /// written in C and built by the same compiler with `-O3`. On macOS the difference was 18.4 KB on
 /// 2 December 2026 (51,800 bytes against 33,432). On Windows only the first half is tried.
 /// A release build on macOS and Windows takes the blocks of values from the allocator `sg` carries
-/// (choice 4067), and one on Linux from the system's: a program that takes memory in several
-/// tasks, gives it back in others, grows its texts and lists and keeps values aligned beyond 16
-/// bytes writes what a debug build writes. A program that takes none does not carry it, nor does
+/// (choices 4067, 4077): a program that takes memory in several tasks, gives it back in others, grows its
+/// texts and lists, far past the size at which a block goes on in the C library's memory on Linux (4079),
+/// and keeps values aligned beyond 16 bytes writes what a debug build writes. A program that takes none does not carry it, nor does
 /// one with a sanitizer, a debug build, or a library; and no variable of the environment
 /// reaches it.
 #[test]
@@ -6589,8 +6589,37 @@ List<Named> made(long from) {
     return out
 }
 
+struct Grown {
+    List<long> numbers
+    string text
+}
+
+Grown grown(long from) {
+    var out = Grown { numbers = List<long>(), text = \"\" }
+    for i in from..from + 40000 {
+        out.numbers.add(i)
+        out.text.write($\"{i},\")
+    }
+    return out
+}
+
 async void main() {
     long sum = 0
+    for round in 0..8 {
+        var tasks = List<Task<Grown>>()
+        for t in 0..4 {
+            tasks.add(Task.run(grown, (long)(round * 4 + t)))
+        }
+        // Grown further here, and let go of, by another thread than the one that took them.
+        for each in await Task.whenAll(tasks) {
+            var one = each
+            for i in 0..60000 {
+                one.numbers.add((long)i)
+                one.text.write('x')
+            }
+            sum += one.numbers.sum() + one.text.length()
+        }
+    }
     for round in 0..20 {
         var tasks = List<Task<List<Named>>>()
         for t in 0..8 {
@@ -6626,7 +6655,7 @@ async void main() {
     build(&["build", "blocks.sg", "--release", "-o", "release"]);
     build(&["build", "hello.sg", "--release", "-o", "hello"]);
     build(&["build", "lib", "--library", "--release", "-o", "blocks.a"]);
-    assert_eq!(carries(&file("release")), sg::mimalloc::CARRIED);
+    assert!(carries(&file("release")), "a release build does not carry the allocator");
     for name in [file("debug"), file("hello"), "blocks.a".to_string()] {
         assert!(!carries(&name), "{name} carries the allocator");
     }
@@ -6646,6 +6675,47 @@ async void main() {
         build(&["build", "blocks.sg", "--release", "-o", "watched", "--", "-fsanitize=address"]);
         assert!(!carries("watched"), "a build with a sanitizer carries the allocator");
         assert_eq!(run("watched", false), said);
+    }
+}
+
+/// Choice 4078: where the addresses of a process are limited (`ulimit -v`), the stacks of `main` and of the tasks leave
+/// enough of them for the values of the program, whatever the limit, in a debug build and a release one. macOS
+/// keeps no such limit.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_runs_where_its_addresses_are_limited() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_program_runs_where_its_addresses_are_limited");
+    let program = "nint made(nint from) {
+    var names = List<string>()
+    for i in from..from + 50000 {
+        names.add($\"name {i}\".toString())
+    }
+    return names.length()
+}
+
+async void main() {
+    var tasks = List<Task<nint>>()
+    for t in 0..4 {
+        tasks.add(Task.run(made, (nint)t))
+    }
+    nint sum = made(7)
+    for part in await Task.whenAll(tasks) {
+        sum += part
+    }
+    print(sum)
+}
+";
+    write(&dir, "limited.sg", program);
+    for (name, words) in [("debug", &["build", "limited.sg", "-o", "debug"][..]), ("release", &["build", "limited.sg", "--release", "-o", "release"])] {
+        assert_eq!(ran(&sg(&dir, words)), (0, String::new(), String::new()), "{name}");
+        for kilobytes in [1_050_000, 1_100_000, 1_200_000, 1_400_000, 2_000_000, 4_100_000, 8_000_000] {
+            let limited = format!("ulimit -v {kilobytes} && exec ./{name}");
+            let said = ran(&Command::new("sh").args(["-c", &limited]).current_dir(&dir).stdin(Stdio::null()).finished());
+            assert_eq!(said, (0, "250000\n".to_string(), String::new()), "{name}, {kilobytes} KB");
+        }
     }
 }
 

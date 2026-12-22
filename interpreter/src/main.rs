@@ -241,9 +241,9 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
     if !apart {
         cc = sg::cc::together(cc, &code);
     }
-    // A release build brings an allocator where the system's is slow or keeps much (choice 4067). A
+    // A release build brings an allocator, quicker than the system's (choices 4067 and 4077). A
     // sanitizer watches the system's, and a library leaves the choice to the program it goes into.
-    if release && sg::mimalloc::CARRIED && matches!(made, Made::Program | Made::Tests) && !machine.flags.iter().any(|flag| flag.starts_with("-fsanitize")) {
+    if release && matches!(made, Made::Program | Made::Tests) && !machine.flags.iter().any(|flag| flag.starts_with("-fsanitize")) {
         if let Err(error) = sg::cc::allocator(&mut cc, work.path()) {
             tell!("note: the program takes its memory from the system's allocator, since the one sg carries could not be compiled: {error}");
         }
