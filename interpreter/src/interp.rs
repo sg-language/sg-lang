@@ -12771,6 +12771,54 @@ impl<'a, 'e> Interp<'a, 'e> {
         })
     }
 
+    /// The end of a program `run_child` started beside other tasks, which run meanwhile (choice
+    /// 4048): threads read its pipes, and what it writes goes out as it comes, by this fiber when
+    /// it has the turn, or into `kept` for its output.
+    fn run_beside(&mut self, child: &mut std::process::Child, feed: Option<(std::process::ChildStdin, String)>, out_pipe: Option<std::io::PipeReader>, err_pipe: Option<std::io::PipeReader>, mut kept: Option<&mut Vec<u8>>, at: Span) -> Res<std::io::Result<std::process::ExitStatus>> {
+        use std::io::Read;
+        if let Some((mut feed, text)) = feed {
+            // A program that ends before it reads all of it is no error.
+            beside(at, "feeding a program", move || {
+                let _ = feed.write_all(text.as_bytes());
+            })?;
+        }
+        // Few pieces wait at once, so a program that writes without an end is held up by its pipe.
+        let (send, came) = std::sync::mpsc::sync_channel::<(bool, Vec<u8>)>(4);
+        for (is_err, pipe) in [(false, out_pipe), (true, err_pipe)] {
+            let Some(mut pipe) = pipe else { continue };
+            let send = send.clone();
+            beside(at, "reading what a program writes", move || {
+                let mut block = vec![0u8; 65536];
+                while let Ok(got) = pipe.read(&mut block) {
+                    if got == 0 || send.send((is_err, block[..got].to_vec())).is_err() {
+                        break;
+                    }
+                }
+            })?;
+        }
+        drop(send);
+        loop {
+            let left = self.c_leave(at)?;
+            let piece = came.recv();
+            self.c_back(left)?;
+            let Ok((is_err, bytes)) = piece else { break };
+            // An output that takes nothing more is no error of the program.
+            if is_err {
+                let mut world = self.io.world.borrow_mut();
+                let _ = world.err.write_all(&bytes).and_then(|()| world.err.flush());
+            } else if let Some(kept) = kept.as_mut() {
+                kept.extend_from_slice(&bytes);
+            } else {
+                let mut out = self.io.out.borrow_mut();
+                let _ = out.write_all(&bytes).and_then(|()| out.flush());
+            }
+        }
+        let left = self.c_leave(at)?;
+        let ended = child.wait();
+        self.c_back(left)?;
+        Ok(ended)
+    }
+
     /// `System.run`: starts the program at the path and waits for it to end. What was printed
     /// goes out first. Where its output and its standard error are this run's, the program writes
     /// into pipes whose bytes are copied, as they come, to the output and the standard error of
@@ -12815,36 +12863,9 @@ impl<'a, 'e> Interp<'a, 'e> {
         };
         let feed = child.stdin.take();
         let mut kept_out = Vec::new();
-        // Beside other tasks, which print and read meanwhile (choice 4048), what it writes is
-        // kept, and goes out once it has ended, as that of a program started does.
-        let left = self.c_leave(at)?;
-        let mut kept_err = Vec::new();
         let mut ended = None;
-        if left.is_some() {
-            std::thread::scope(|scope| {
-                if let Some(mut feed) = feed {
-                    scope.spawn(move || {
-                        let _ = feed.write_all(fed.as_bytes());
-                    });
-                }
-                if let Some(mut err_pipe) = err_pipe {
-                    let kept = &mut kept_err;
-                    scope.spawn(move || {
-                        let _ = err_pipe.read_to_end(kept);
-                    });
-                }
-                if let Some(mut out_pipe) = out_pipe {
-                    let _ = out_pipe.read_to_end(&mut kept_out);
-                }
-            });
-            ended = Some(child.wait());
-            self.c_back(left)?;
-            if !capture {
-                let mut out = self.io.out.borrow_mut();
-                let _ = out.write_all(&std::mem::take(&mut kept_out)).and_then(|()| out.flush());
-            }
-            let mut world = self.io.world.borrow_mut();
-            let _ = world.err.write_all(&kept_err).and_then(|()| world.err.flush());
+        if !self.alone() {
+            ended = Some(self.run_beside(&mut child, feed.map(|feed| (feed, fed)), out_pipe, err_pipe, capture.then_some(&mut kept_out), at)?);
         } else {
             let mut world = self.io.world.borrow_mut();
             let err: &mut (dyn Write + Send) = &mut *world.err;
@@ -13718,9 +13739,10 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// Writes `bytes` through a writer; `flush`: what its buffer holds goes out too. Gives
     /// `Ok()`, or the first error the writer met.
     /// `write_stream`, but for a writer into the input of another program, in an async method
-    /// (`away`) or beside other tasks (choice 4048): the block goes out on a thread of its own while this fiber waits, as compiled
-    /// code writes it on a thread of input and output, so the program it writes to, and a task
-    /// that reads what that program prints, go on meanwhile (issue 10). The wait is not cut
+    /// (`away`) or beside other tasks (choice 4048): the block goes out on a thread of its own
+    /// while this fiber waits, as compiled code writes it on a thread of input and output, so the
+    /// program it writes to, and a task that reads what that program prints, go on meanwhile
+    /// (issue 10). The wait is not cut
     /// short by a token, which was looked at before; a task that is cut short gives `Cancelled`,
     /// and the thread writes the block to its end.
     fn write_out(&mut self, writer: &Rc<RefCell<Writer>>, bytes: &[u8], flush: bool, away: bool, at: Span) -> Res<Value> {

@@ -3424,6 +3424,44 @@ fn the_trials_of_crypto_and_tls() {
     }
 }
 
+/// What a program run beside another task writes comes out as it writes it (choice 4048), interpreted
+/// and compiled: the program says a line and then waits for the input, which it is given only once
+/// that line has come out.
+#[test]
+#[cfg(unix)]
+fn a_program_run_beside_a_task_writes_as_it_goes() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_program_run_beside_a_task_writes_as_it_goes");
+    let source = "long rest() {\n    Task.delay(10).wait()\n    return 1\n}\n\nvoid main() {\n    var resting = Task.run(rest)\n    var sh = Command(\"sh\")\n    sh.arg(\"-c\")\n    sh.arg(\"echo first; cat; echo last\")\n    print(sh.run() is Ok)\n    print(resting.wait())\n}\n";
+    std::fs::write(dir.join("live.sg"), source).unwrap();
+    let built = sg(&dir, &["build", "live.sg", "-o", "live"]);
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut interpreted = Command::new(env!("CARGO_BIN_EXE_sg"));
+    interpreted.arg("live.sg");
+    for (way, mut command) in [("interpreted", interpreted), ("compiled", Command::new(dir.join("live")))] {
+        let mut child = command.current_dir(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let mut lines = std::io::BufRead::lines(std::io::BufReader::new(child.stdout.take().unwrap()));
+        let (said, heard) = std::sync::mpsc::channel();
+        let reading = std::thread::spawn(move || {
+            let _ = said.send(lines.next().map(Result::unwrap));
+            lines.map(Result::unwrap).collect::<Vec<_>>()
+        });
+        let first = heard.recv_timeout(std::time::Duration::from_secs(60));
+        if first.is_err() {
+            let _ = child.kill();
+        }
+        assert_eq!(first, Ok(Some("first".to_string())), "{way}: the first line has not come out");
+        std::io::Write::write_all(&mut input, b"typed\n").unwrap();
+        drop(input);
+        let end = ended(child, way, std::time::Duration::from_secs(60));
+        assert!(end.status.success(), "{way}: {}", String::from_utf8_lossy(&end.stderr));
+        assert_eq!(reading.join().unwrap(), ["typed", "last", "true", "1"], "{way}");
+    }
+}
+
 /// The trials of typed JSON, of `Date` and `TimeOfDay` and of programs started (choices 4042 and
 /// 4047), run small, interpreted and compiled: each prints what its versions in Go and in Rust print.
 #[test]
