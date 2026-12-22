@@ -37,7 +37,8 @@ name in that folder so that 20,000 of them stay within the length of a command l
 `sha256sum` is measured beside it for reference, and left out of a case marked `pool`, which gives `-j`
 (1857). A help each library words its own way is held
 only to its exit code (1798). `std/environment` reads `SG_TRIAL_TEXT` and `SG_TRIAL_BYTES` (not
-UTF-8), which every program is given, and `SG_TRIAL_MISSING`, which none is (1799). A trial written in SG
+UTF-8, which each language answers its own way), which every program is given, and `SG_TRIAL_MISSING`,
+which none is (1799). A trial written in SG
 alone, as every trial is from slice 180 on, has no `rust/` and no `zig/`: it is measured against the C program
 it mirrors, its reference, held to its output as the builds are (`lox` against clox, and both with the place in
 the code in a local variable: `SG --ip-local` is SG run with a flag of its own, choice 1894).
@@ -1001,8 +1002,9 @@ TRIALS_CASES = {
     },
     "std/environment": {
         "check": [
-            ("a variable there, missing and not text",
-             ["get", "SG_TRIAL_TEXT", "SG_TRIAL_MISSING", "SG_TRIAL_BYTES"], None),
+            ("a variable there and missing", ["get", "SG_TRIAL_TEXT", "SG_TRIAL_MISSING"], None),
+            # Text in SG, its bytes written as characters from U+10FF80 (1950), and refused by Rust and Zig.
+            ("a variable that is not UTF-8", ["get", "SG_TRIAL_BYTES"], None, "own"),
             ("a wrong use", ["read", "SG_TRIAL_TEXT", "many"], None),
         ],
         "measure": [
