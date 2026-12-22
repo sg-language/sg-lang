@@ -1,0 +1,127 @@
+// The operations of a `HashMap` and of a `HashSet`, `rounds` times on `count` keys, which come in no order.
+
+HashMap<long, long> mapped(long count) {
+    var map = HashMap<long, long>()
+    for i in 0..count {
+        map.add(keyOf(i), i)
+    }
+    return map
+}
+
+long mapAdd(long count, long rounds) {
+    long sum = 0
+    for round in 0..rounds {
+        var map = mapped(count)
+        sum += map.length() + map[keyOf(round % count)]
+    }
+    return sum
+}
+
+long mapFind(long count, long rounds) {
+    var map = mapped(count)
+    long sum = 0
+    for round in 0..rounds {
+        for i in 0..count {
+            sum += (map.get(keyOf(i)) ?? 0) ^ round
+        }
+    }
+    return sum
+}
+
+// Keys that are not there.
+long mapMiss(long count, long rounds) {
+    var map = mapped(count)
+    long missing = 0
+    for round in 0..rounds {
+        for i in 0..count {
+            if !map.contains(keyOf((round + 1) * count + i)) {
+                missing += 1
+            }
+        }
+    }
+    return missing
+}
+
+// Filled, then every key taken out.
+long mapRemove(long count, long rounds) {
+    long sum = 0
+    for _ in 0..rounds {
+        var map = mapped(count)
+        for i in 0..count {
+            sum += map.remove(keyOf(i)) ?? 0
+        }
+        sum += map.length()
+    }
+    return sum
+}
+
+long mapLoop(long count, long rounds) {
+    var map = mapped(count)
+    long sum = 0
+    for round in 0..rounds {
+        for entry in read map {
+            sum += entry.value ^ round
+        }
+    }
+    return sum
+}
+
+// How often each of `count` keys is met.
+long mapCount(long count, long rounds) {
+    var map = HashMap<long, long>()
+    for i in 0..count * rounds {
+        var met = map.getOrAdd(below(i, count), 0)
+        met += 1
+    }
+    long most = 0
+    for entry in read map {
+        most = most.max(entry.value)
+    }
+    return map.length() + most
+}
+
+HashMap<string, long> mappedTexts(read List<string> keys) {
+    var map = HashMap<string, long>()
+    long place = 0
+    for key in read keys {
+        map.add(key.clone(), place)
+        place += 1
+    }
+    return map
+}
+
+long mapAddTexts(long count, long rounds) {
+    var keys = names(count)
+    long sum = 0
+    for round in 0..rounds {
+        var map = mappedTexts(keys)
+        sum += map.length() + map[keys[(nint)(round % count)]]
+    }
+    return sum
+}
+
+long mapFindTexts(long count, long rounds) {
+    var keys = names(count)
+    var map = mappedTexts(keys)
+    long sum = 0
+    for round in 0..rounds {
+        for key in read keys {
+            sum += (map.get(key) ?? 0) ^ round
+        }
+    }
+    return sum
+}
+
+// Items of which more than half are there already.
+long setAdd(long count, long rounds) {
+    long added = 0
+    for round in 0..rounds {
+        var set = HashSet<long>()
+        for i in 0..count {
+            if set.add(below(round * count + i, count / 2 + 1)) {
+                added += 1
+            }
+        }
+    }
+    return added
+}

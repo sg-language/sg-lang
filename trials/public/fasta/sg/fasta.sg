@@ -1,0 +1,92 @@
+// Made-up sequences of DNA, written in lines of 60. The steps are those of ../rust/src/main.rs.
+
+const nint LineLength = 60
+const uint Modulus = 139968
+
+struct Nucleotide {
+    byte letter
+    double share
+}
+
+struct Random {
+    uint seed
+
+    double next(ref this) {
+        this.seed = (this.seed * 3877 + 29573) % Modulus
+        return (double)Modulus * (double)this.seed / (double)Modulus
+    }
+}
+
+void repeatAndWrap(read string sequence, nint count) {
+    nint n = sequence.length()
+    var padded = sequence.clone()
+    padded.write(sequence[..LineLength])
+    nint from = 0
+    nint written = 0
+    while written < count {
+        nint length = LineLength.min(count - written)
+        print(padded[from..from + length])
+        from += length
+        if from > n {
+            from -= n
+        }
+        written += length
+    }
+}
+
+void generateAndWrap(ref Random random, read List<Nucleotide> nucleotides, nint count) {
+    var totals = List<double>()
+    double total = 0.0
+    for nucleotide in read nucleotides {
+        total += nucleotide.share
+        totals.add(total * (double)Modulus)
+    }
+    var line = byte[61]
+    nint written = 0
+    while written < count {
+        nint length = LineLength.min(count - written)
+        for i in 0..length {
+            double r = random.next()
+            nint place = 0
+            for limit in read totals {
+                if limit <= r {
+                    place += 1
+                }
+            }
+            line[i] = nucleotides[place].letter
+        }
+        line[length] = '\n'
+        _ = Stdout.writeBytes(line[..length + 1])
+        written += length
+    }
+}
+
+void main(List<string> args) {
+    nint n = args.length() > 0 ? nint.parse(args[0]) ?? 1000 : 1000
+    var alu = string.join("", List<string> {
+        "GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGGGAGGCCGAGGCGGGCGGATCACCTGAGGTC",
+        "AGGAGTTCGAGACCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAATACAAAAATTAGCCGGGCG",
+        "TGGTGGCGCGCGCCTGTAATCCCAGCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGGAGGCGG",
+        "AGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCCAGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA",
+    })
+    print(">ONE Homo sapiens alu")
+    repeatAndWrap(alu, 2 * n)
+
+    var random = Random { seed = 42 }
+    var letters = List<Nucleotide> {
+        Nucleotide { letter = 'a', share = 0.27 }, Nucleotide { letter = 'c', share = 0.12 },
+        Nucleotide { letter = 'g', share = 0.12 }, Nucleotide { letter = 't', share = 0.27 },
+    }
+    for letter in "BDHKMNRSVWY".asBytes() {
+        letters.add(Nucleotide { letter = letter, share = 0.02 })
+    }
+    print(">TWO IUB ambiguity codes")
+    generateAndWrap(ref random, letters, 3 * n)
+
+    var human = List<Nucleotide> {
+        Nucleotide { letter = 'a', share = 0.3029549426680 }, Nucleotide { letter = 'c', share = 0.1979883004921 },
+        Nucleotide { letter = 'g', share = 0.1975473066391 }, Nucleotide { letter = 't', share = 0.3015094502008 },
+    }
+    print(">THREE Homo sapiens frequency")
+    generateAndWrap(ref random, human, 5 * n)
+}

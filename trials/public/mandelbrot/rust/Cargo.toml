@@ -1,0 +1,10 @@
+[package]
+name = "mandelbrot"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+generic-array = "1.4.5"
+md5 = "0.8.1"
+numeric-array = "0.6.1"

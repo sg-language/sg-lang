@@ -1,0 +1,77 @@
+// `core`: the ordinary operations of `List`, `HashMap`, `HashSet`, `string`, `sort` and `shared`, each alone, and
+// two programs that use them together. What each is and why it is here is in ../README.md.
+//
+//     core OPERATION COUNT ROUNDS    the operation, ROUNDS times on COUNT items; prints a number that follows from it
+//     core summary FILE              a log told by its paths and its users
+//     core page FILE                 CSV written as a table of HTML
+//
+// A wrong use is told on the standard error, with exit code 2; a file that cannot be read, with 1.
+
+void wrongUse() {
+    printError("usage: core OPERATION COUNT ROUNDS | summary FILE | page FILE")
+    exit(2)
+}
+
+// What an operation gives; `null` for a name that is none.
+long? run(read string operation, long count, long rounds) {
+    return match operation {
+        "list-add" => listAdd(count, rounds)
+        "list-remove-last" => listRemoveLast(count, rounds)
+        "list-insert" => listInsert(count, rounds)
+        "list-remove-at" => listRemoveAt(count, rounds)
+        "list-index" => listIndex(count, rounds)
+        "list-loop" => listLoop(count, rounds)
+        "list-index-of" => listIndexOf(count, rounds)
+        "list-clone" => listClone(count, rounds)
+        "list-clone-texts" => listCloneTexts(count, rounds)
+        "sort-numbers" => sortNumbers(count, rounds)
+        "sort-sorted" => sortSorted(count, rounds)
+        "sort-texts" => sortTexts(count, rounds)
+        "sort-records" => sortRecords(count, rounds)
+        "sort-nearly-sorted" => sortNearlySorted(count, rounds)
+        "map-add" => mapAdd(count, rounds)
+        "map-find" => mapFind(count, rounds)
+        "map-miss" => mapMiss(count, rounds)
+        "map-remove" => mapRemove(count, rounds)
+        "map-loop" => mapLoop(count, rounds)
+        "map-count" => mapCount(count, rounds)
+        "map-add-texts" => mapAddTexts(count, rounds)
+        "map-find-texts" => mapFindTexts(count, rounds)
+        "set-add" => setAdd(count, rounds)
+        "text-write" => textWrite(count, rounds)
+        "text-join" => textJoin(count, rounds)
+        "text-find" => textFind(count, rounds)
+        "text-split" => textSplit(count, rounds)
+        "text-replace" => textReplace(count, rounds)
+        "text-upper" => textUpper(count, rounds)
+        "text-characters" => textCharacters(count, rounds)
+        "text-to-number" => textToNumber(count, rounds)
+        "text-from-number" => textFromNumber(count, rounds)
+        "text-compare" => textCompare(count, rounds)
+        "owner-new" => ownerNew(count, rounds)
+        "shared-new" => sharedNew(count, rounds)
+        "shared-share" => sharedShare(count, rounds)
+        _ => null
+    }
+}
+
+void main(List<string> args) {
+    if args.length() == 2 && (args[0] == "summary" || args[0] == "page") {
+        var told = args[0] == "summary" ? summary(args[1]) : page(args[1])
+        if told is Error(cause) {
+            printError($"core: {args[1]}: {cause}")
+            exit(1)
+        }
+        return
+    }
+    long count = args.length() == 3 ? long.parse(args[1]) ?? 0 : 0
+    long rounds = args.length() == 3 ? long.parse(args[2]) ?? 0 : 0
+    if count < 2 || rounds < 1 {
+        wrongUse()
+    }
+    var answer = run(args[0], count, rounds)
+    if answer is null {
+        wrongUse()
+    }
+    print(answer ?? 0)
+}

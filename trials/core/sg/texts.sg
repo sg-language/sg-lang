@@ -1,0 +1,152 @@
+// The operations of a `string`, `rounds` times on `count` pieces.
+
+// Texts like `ada.4417.x7c1`, each of its own.
+List<string> names(long count) {
+    var first = List<string> { "ada", "grace", "linus", "ayşe", "barbara", "zoë", "margaret", "alan" }
+    var made = List<string>()
+    for i in 0..count {
+        ulong key = mixed((ulong)i)
+        made.add($"{first[(nint)(key % 8)]}.{key >> 40}.{i}".toString())
+    }
+    return made
+}
+
+// `count` words of a few letters with a comma between them.
+string wordsWithCommas(long count) {
+    var words = List<string> { "order", "late", "gift", "café", "leave", "door", "straße", "paid" }
+    var text = ""
+    for i in 0..count {
+        if i > 0 {
+            text.write(',')
+        }
+        text.write(words[(nint)below(i, 8)])
+    }
+    return text
+}
+
+// One long text put together of small ones.
+long textWrite(long count, long rounds) {
+    var words = List<string> { "order", "late", "gift", "café" }
+    long sum = 0
+    for _ in 0..rounds {
+        var text = ""
+        for i in 0..count {
+            text.write(words[(nint)(i % 4)])
+        }
+        sum += text.length() + text.asBytes()[text.length() / 2]
+    }
+    return sum
+}
+
+// A new text made of three.
+long textJoin(long count, long rounds) {
+    var from = names(count)
+    long sum = 0
+    for _ in 0..rounds {
+        for name in read from {
+            var joined = $"user:{name}:profile".toString()
+            sum += joined.length()
+        }
+    }
+    return sum
+}
+
+// A word that stands only at the end.
+long textFind(long count, long rounds) {
+    var text = wordsWithCommas(count)
+    text.write("missing")
+    long sum = 0
+    for _ in 0..rounds {
+        sum += text.indexOf("missing") ?? -1
+    }
+    return sum
+}
+
+long textSplit(long count, long rounds) {
+    var text = wordsWithCommas(count)
+    long sum = 0
+    for round in 0..rounds {
+        for part in text.split(',') {
+            sum += part.length() ^ round
+        }
+    }
+    return sum
+}
+
+long textReplace(long count, long rounds) {
+    var text = wordsWithCommas(count)
+    long sum = 0
+    for _ in 0..rounds {
+        var changed = text.replaceAll("gift", "present")
+        sum += changed.length()
+    }
+    return sum
+}
+
+long textUpper(long count, long rounds) {
+    // Without `ß`, whose upper case is two letters in some languages and none in others.
+    var text = wordsWithCommas(count).replaceAll("ß", "s")
+    long sum = 0
+    for _ in 0..rounds {
+        var changed = text.toUpper()
+        sum += changed.length() + changed.asBytes()[changed.length() / 2]
+    }
+    return sum
+}
+
+// Its characters, one after another.
+long textCharacters(long count, long rounds) {
+    var text = wordsWithCommas(count)
+    long sum = 0
+    for round in 0..rounds {
+        for c in text.chars() {
+            sum += (long)(uint)c ^ round
+        }
+    }
+    return sum
+}
+
+long textToNumber(long count, long rounds) {
+    var texts = List<string>()
+    for i in 0..count {
+        texts.add($"{keyOf(i) >> (int)(i % 60)}".toString())
+    }
+    long sum = 0
+    for round in 0..rounds {
+        for text in read texts {
+            sum = sum.wrappingAdd((long.parse(text) ?? 0) ^ round)
+        }
+    }
+    return sum
+}
+
+long textFromNumber(long count, long rounds) {
+    long sum = 0
+    var text = ""
+    for _ in 0..rounds {
+        for i in 0..count {
+            text.clear()
+            text.write(keyOf(i) >> (int)(i % 60))
+            sum += text.length()
+        }
+    }
+    return sum
+}
+
+// Each text held to the next: whether the two are the same, and which comes first.
+long textCompare(long count, long rounds) {
+    var texts = names(count)
+    var others = texts.clone()
+    long sum = 0
+    for round in 0..rounds {
+        for i in 1..texts.length() {
+            if texts[i] == others[i] {
+                sum += round
+            }
+            if texts[i - 1].compare(others[i]) < 0 {
+                sum += 1
+            }
+        }
+    }
+    return sum
+}

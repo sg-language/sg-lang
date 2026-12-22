@@ -1,0 +1,92 @@
+# core
+
+The ordinary operations of `List`, `HashMap`, `HashSet`, `string`, `sort` and `shared`, each alone, and two programs that
+use them together, in SG, Go and Rust (choice 4059). The accepted programs of a public benchmark stand beside them in
+[`public`](../public/README.md). How anything here is measured is in [How it is measured](../../benchmarks/method.md).
+
+## Why these
+
+- **They are what programs do all day.** Adding to a list, finding a key, sorting, splitting a text: whoever chooses a
+  language meets these first, so they are measured before anything clever.
+- **Each is the call the language's own library has for it**, written as its documentation shows it, with no capacity
+  asked for beforehand and nothing tuned. A faster way someone could write by hand is not measured, in any of the three.
+- **Each runs alone**, in a process of its own, so that a slow one cannot hide behind the others.
+- They are in [`measure.py`](../measure.py) (`CORE_OPERATIONS`) with their sizes, and were merged before the first
+  number was taken (choice 4057). A case changed after that is named [below](#changed-since).
+
+## Two sizes
+
+Measured first with **1,000,000 items**, more than the caches near a core hold, and as the second input, which is not run
+while SG is mended, with **1,000 items**, which lie in the nearest cache. The two operations that move half the list each
+time take 20,000 items in place of a million. Each is repeated until SG took about 0.4 s on the day it was written; the
+work is the same for all three, and the rounds are never changed for a result.
+
+Keys and numbers come from SplitMix64 over their place, so they are in no order and the same in every language. Each
+program prints a number that follows from its work, which must be the same in all three; that also keeps a compiler from
+taking the work away.
+
+## The operations
+
+| Operation | SG | Go | Rust | What to know |
+|---|---|---|---|---|
+| `list-add` | `add` | `append` | `push` | Growing is in it, as no capacity is asked for |
+| `list-remove-last` | `removeLast` | `s[:len(s)-1]` | `pop` | The list is filled first, which is in the time |
+| `list-insert`, `list-remove-at` | `insert`, `removeAt` | `slices.Insert`, `slices.Delete` | `insert`, `remove` | Mostly the moving of memory |
+| `list-index` | `items[i]` | `items[i]` | `items[i]` | Places in no order, each checked against the length |
+| `list-loop` | `for … in read` | `range` | `for … in &` | |
+| `list-index-of` | `indexOf` | `slices.Index` | `iter().position` | Found in the last tenth |
+| `list-clone` | `clone` | `slices.Clone` | `clone` | |
+| `list-clone-texts` | `clone` | `slices.Clone` | `clone` | **Favours Go**, whose texts cannot change, so a copy shares them; SG and Rust copy each |
+| `sort-numbers`, `sort-sorted` | `sort` | `slices.Sort` | `sort_unstable` | **Favours Go and Rust**: SG has one sort, which keeps equal items in their order; theirs need not. For numbers nobody can tell |
+| `sort-texts` | `sort` | `slices.Sort` | `sort_unstable` | The same; the texts are lent, so none is copied |
+| `sort-records`, `sort-nearly-sorted` | `sortByKey` | `slices.SortFunc` | `sort_unstable_by_key` | The same; records of 24 bytes, no two keys equal |
+| `map-add`, `map-find`, `map-miss`, `map-remove`, `map-loop` | `add`, `get`, `contains`, `remove`, `for` | `m[k] = v`, `m[k]`, `v, ok :=`, `delete`, `range` | `insert`, `get`, `contains_key`, `remove`, `values` | Keys are numbers of 64 bits. Rust's own hash is slow for them and safe against keys made to collide; its build `fast` has the hash people take instead |
+| `map-count` | `getOrAdd` | `m[k]++` | `entry` | A word count, the most common use of a map |
+| `map-add-texts`, `map-find-texts` | `add`, `get` | `m[k] = v`, `m[k]` | `insert`, `get` | The map owns its keys: SG and Rust copy each text, **which favours Go**, as above |
+| `set-add` | `HashSet.add` | `map[K]struct{}` | `HashSet::insert` | More than half are there already |
+| `text-write` | `text.write` | `strings.Builder` | `push_str` | |
+| `text-join` | `$"…".toString()` | `+` | `format!` | A text of its own on the heap each time |
+| `text-find` | `indexOf` | `strings.Index` | `find` | The word stands at the end |
+| `text-split` | `split` | `strings.SplitSeq` | `split` | Nothing is copied in any of the three |
+| `text-replace` | `replaceAll` | `strings.ReplaceAll` | `replace` | |
+| `text-upper` | `toUpper` | `strings.ToUpper` | `to_uppercase` | With letters outside ASCII; `ß` is left out, whose upper case the three do not agree on |
+| `text-characters` | `chars` | `range` | `chars` | Code points |
+| `text-to-number` | `long.parse` | `strconv.ParseInt` | `parse` | Of 1 to 20 characters |
+| `text-from-number` | `text.write` | `strconv.AppendInt` | `write!` | Into a text that is used again |
+| `text-compare` | `==`, `compare` | `==`, `strings.Compare` | `==`, `cmp` | Equal texts in different memory |
+| `owner-new` | `new` | `&point{}` | `Box::new` | 1,024 stay alive. Go collects its garbage on other cores, which the time of the processor shows |
+| `shared-new`, `shared-share` | `new shared`, `share` | a pointer | `Rc::new`, `Rc::clone` | **Favours Go and Rust**: `Rc` counts for one thread only and Go counts nothing, while SG's `shared` may always be given to another thread |
+
+## The two programs
+
+| Program | What it does | Why |
+|---|---|---|
+| `summary` | A log of 1 GB: how often each path was asked for, its time in all and its 50th and 99th percentile, and the lines of each user | Reading lines, cutting them, maps with texts as keys, lists in a map, sorting: everything above in its true proportion. The second input has two million long paths in place of a few thousand short ones |
+| `page` | 6,000,000 rows of CSV written as a table of HTML, 1 GB | Small pieces of text, looked at and written, as every server does. Go has CSV in its library and Rust takes the crate `csv`; SG has none, so its program cuts the fields itself, in 40 lines. The second input has long notes, nearly all in quotes |
+
+`summary` reads a line in SG and Rust as text, checked to be UTF-8, and in Go as bytes, which **favours Go** a little.
+
+## The builds
+
+SG has one, `sg build --release` (and the checked one, which is shown and not held to the line). Rust has two, each also
+[tuned](../../benchmarks/method.md): as it comes, and `Rust fast`, with `foldhash` and `mimalloc`, the hash and the
+allocator people turn on for speed. All of them count (choice 4061). Go has one: a build with a profile (PGO) was tried and
+left out, since the profiler of Go on this Mac puts most of a program's time in the wrong place, and the build came out
+within 3% of the plain one (choice 4063).
+
+## Left out
+
+Asking for capacity beforehand, custom hashes and allocators in SG and Go, arenas, `unsafe`, work on several cores (a module
+of its own), and anything only one of the three has a call for.
+
+## Running
+
+```sh
+python3 trials/measure.py core            # checked, then measured
+python3 trials/measure.py core --closing  # the second inputs
+python3 trials/measure.py core --check    # only that every build prints the same
+```
+
+## Changed since
+
+Nothing.

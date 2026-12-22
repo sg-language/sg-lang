@@ -1,0 +1,64 @@
+// Values on the heap: made, given one more owner, and let go. The last 1,024 stay, so that what is let go is
+// not what was made last.
+
+struct Point {
+    long x
+    long y
+}
+
+const nint Kept = 1024
+
+// One owner for each.
+long ownerNew(long count, long rounds) {
+    var kept = List<Point*?>()
+    for _ in 0..Kept {
+        kept.add(null)
+    }
+    long sum = 0
+    for round in 0..rounds {
+        for i in 0..count {
+            var point = new Point { x = i, y = round }
+            sum += point.x ^ point.y
+            kept[(nint)(i % Kept)] = point
+        }
+    }
+    return sum
+}
+
+// Values several may own.
+long sharedNew(long count, long rounds) {
+    var kept = List<shared Point?>()
+    for _ in 0..Kept {
+        kept.add(null)
+    }
+    long sum = 0
+    for round in 0..rounds {
+        for i in 0..count {
+            var point = new shared Point { x = i, y = round }
+            sum += point.x ^ point.y
+            kept[(nint)(i % Kept)] = point
+        }
+    }
+    return sum
+}
+
+// One more owner of a value that is there, in place of an owner of another.
+long sharedShare(long count, long rounds) {
+    var points = List<shared Point>()
+    for i in 0..16 {
+        points.add(new shared Point { x = i, y = i })
+    }
+    var kept = List<shared Point?>()
+    for _ in 0..Kept {
+        kept.add(null)
+    }
+    long sum = 0
+    for round in 0..rounds {
+        for i in 0..count {
+            var point = share points[(nint)((i + round) % 16)]
+            sum += point.x
+            kept[(nint)(i % Kept)] = point
+        }
+    }
+    return sum
+}
