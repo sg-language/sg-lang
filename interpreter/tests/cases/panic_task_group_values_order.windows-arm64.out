@@ -7,5 +7,3 @@ panic: boom
   --> panic_task_group_values_order.sg:178:19
  178 |         group.add(serve(i))
      |                   ^^^^^^^^
-  ~b
-  ~a

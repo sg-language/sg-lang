@@ -1,0 +1,81 @@
+// What the condition of a `?:` made with no name ends before the arm runs, as the test of an `if`
+// ends before its block (choice 2349), across an `await` too; what an arm made ends with the arm.
+struct Said : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        print($"  ~{this.name}")
+    }
+
+    nint size(read this) {
+        return this.name.length()
+    }
+
+    Said? longer(read this) {
+        return this.size() > 1 ? made($"{this.name}+".toString()) : null
+    }
+}
+
+struct Own {
+    string text
+}
+
+Said made(string name) {
+    return Said { name = name }
+}
+
+string say(string text) {
+    print(text)
+    return text
+}
+
+int change(shared checked Own own) {
+    own.text = "changed"
+    return 1
+}
+
+async Said later(string name) {
+    await Task.delay(1)
+    return Said { name = name }
+}
+
+union Held {
+    One(Said said)
+    None
+}
+
+Held held(string name) {
+    return Held.One(Said { name = name })
+}
+
+void inLines() {
+    var a = made("a").size() == 1 ? say("one") : say("more")
+    var b = made("b").size() == 1 && made("bb").size() == 2 ? say("both") : say("not both")
+    var c = made("c").longer() is null ? say("no longer") : say("longer")
+    var d = made("dd").longer() is not null ? say("longer") : say("no longer")
+    var e = held("e") is One(said) ? say($"held {said.name}".toString()) : say("none")
+    var f = made("f").size() > 1 ? say("more") : made("ff").size() > 1 ? say("two") : say("one")
+    var g = List<Said> { made("g"), made("gg") }.length() == 2 ? made("arm").size() : made("other").size()
+    print($"{a} {b} {c} {d} {e} {f} {g}")
+    print(made("h").size() == 1 ? made("i").size() + made("j").size() : 0)
+}
+
+void lent() {
+    var own = new shared checked Own { text = "text" }
+    print(own.text.length() == 4 ? change(share own) : 0)
+    print(own.text)
+}
+
+async void awaited() {
+    var a = (await later("a")).size() == 1 ? say("one") : say("more")
+    var b = made("b").size() == 1 ? say((await later("arm")).name.clone()) : say("more")
+    var c = (await later("c")).size() == 1 ? (await later("d")).size() : 0
+    print($"{a} {b} {c}")
+    print((await later("e")).size() == 1 ? made("f").size() : (await later("g")).size())
+}
+
+async void main() {
+    inLines()
+    lent()
+    await awaited()
+}

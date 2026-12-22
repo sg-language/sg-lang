@@ -7583,12 +7583,14 @@ impl<'a, 'e> Interp<'a, 'e> {
             ExprKind::IsVariant { .. } => self.is_variant_value(expr, frame),
             ExprKind::Match { .. } => self.match_value(expr, frame),
             ExprKind::Select { .. } => self.select_value(expr, frame),
-            // The names of an `is` in the condition last until the arm is done.
+            // The names of an `is` in the condition last until the arm is done; what the condition
+            // made with no name ends before it.
             ExprKind::Cond { cond, then, els } => {
                 let depth = frame.scopes.len();
                 frame.scopes.push(Scope::default());
-                let arm = if self.condition(cond, frame)? { then } else { els };
                 let temps = frame.temps.len();
+                let arm = if self.condition(cond, frame)? { then } else { els };
+                self.settle(frame, temps)?;
                 let value = self.expr(arm, frame);
                 frame.scopes.truncate(depth);
                 let value = value?;
