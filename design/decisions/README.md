@@ -771,3 +771,4 @@ while the slice was built and how it was tested. This folder is that record, one
 | [The sort and the counts of the core](2026-12-22.md#the-sort-and-the-counts-of-the-core) | `sort` is a stable quicksort over the runs of a list, and spreads integers out byte by byte (4064); the counts of a `shared` value are plain numbers in a program that runs on one thread (4065) | 4064, 4065 |
 | [How far a release build is optimised](2026-12-22.md#how-far-a-release-build-is-optimised) | `--release` compiles with `-O3`, the C files of `std` with `-O2` (4066) | 4066 |
 | [The allocator of a release build](2026-12-22.md#the-allocator-of-a-release-build) | A release build on macOS and Windows takes the blocks of values from mimalloc; on Linux from the C library (4067) | 4067 |
+| [What a measurement says](2026-12-22.md#what-a-measurement-says) | The time of the processor and the memory stand beside the time wherever a measurement is written down (4068) | 4068 |

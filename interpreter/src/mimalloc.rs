@@ -29,6 +29,10 @@ pub(crate) const FLAGS: &[&str] = &[
     "-xc++",
     #[cfg(windows)]
     "-std=c++17",
+    // Microsoft's headers of C++ refuse a clang older than the one they were tested with, though
+    // the little asked of them here (`<atomic>` and four small ones) needs nothing newer.
+    #[cfg(windows)]
+    "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH",
     "-w",
     "-DNDEBUG",
     "-DMI_BUILD_RELEASE",

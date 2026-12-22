@@ -4103,8 +4103,8 @@ __attribute__((noinline)) static int64_t sg_find_long(sg_str h, sg_str n) {
    goes on being rare, it alone is looked for, sixty-four starts at a time, which reads half as
    much. */
 __attribute__((noinline)) static int64_t sg_find_far(sg_str h, sg_str n) {
-    int64_t s = SG_FIND_LOOK, spent = 0, near = sg_find_long((sg_str){ h.ptr, s + n.len - 1 }, n);
-    if (near >= 0) return near;
+    int64_t s = SG_FIND_LOOK, spent = 0, early = sg_find_long((sg_str){ h.ptr, s + n.len - 1 }, n);
+    if (early >= 0) return early;
     uint16_t many[256] = { 0 };
     for (int64_t i = 0; i < SG_FIND_LOOK / 4; i++) many[h.ptr[i]]++;
 #define SG_RARITY(i) ((uint32_t)many[n.ptr[i]] << 8 | sg_byte_rank[n.ptr[i]])

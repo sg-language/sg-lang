@@ -25,7 +25,8 @@ in only where the program calls it.
 
 It is compiled for release (`-O2`), without its profiler, and with `MI_NO_GETENV`, so that no variable of the
 environment (`MIMALLOC_...`) changes how a program of SG takes memory. On Windows it is compiled as C++, as its own
-build does there.
+build does there. Microsoft's headers are told to take a clang older than the one they were tested with
+(`_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH`), which they refuse otherwise.
 
 What does not go through it: `Memory.allocate` and `Memory.free`, and the C files and C libraries of a program, which
 give blocks to each other and stay with C's functions; a debug build, which counts its blocks; a program built with a

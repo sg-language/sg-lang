@@ -113,9 +113,9 @@ SG_SORT_PART void sg_sort_small(uint8_t* items, int64_t count, uint8_t* room, si
 /* The place of the item in the middle of three, or of three such, among `count` items. */
 SG_SORT_PART int64_t sg_sort_pivot(const uint8_t* items, int64_t count, size_t size, sg_order compare, const void* by) {
     int64_t eighth = count / 8, found[4] = { 0, eighth * 4, eighth * 7, 0 };
-    int64_t near = eighth / 8;
+    int64_t apart = eighth / 8;
     for (int round = count < 128 ? 3 : 0; round < 4; round++) {
-        int64_t a = round < 3 ? found[round] : found[0], b = round < 3 ? a + near * 4 : found[1], c = round < 3 ? a + near * 7 : found[2];
+        int64_t a = round < 3 ? found[round] : found[0], b = round < 3 ? a + apart * 4 : found[1], c = round < 3 ? a + apart * 7 : found[2];
         bool x = SG_LESS(SG_AT(items, a), SG_AT(items, b)), y = SG_LESS(SG_AT(items, a), SG_AT(items, c));
         if (x == y) a = SG_LESS(SG_AT(items, b), SG_AT(items, c)) != x ? c : b;
         found[round] = a;

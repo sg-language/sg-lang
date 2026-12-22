@@ -24,6 +24,10 @@ No measurement is made, chosen or reported so that it favours SG. In particular:
 - **SG as it ships.** SG is measured in its release build with every check of safety it has by default, and
   once more with its arithmetic checked. Nothing is turned off, and nothing is tuned for a measurement alone (1543):
   a change counts only where it serves every program.
+- **Time, processor and memory together.** No measurement is written down by its time alone: beside it stand the time
+  of the processor and the most memory the program held, for every language, in a table, in a page that sums one up and in
+  a note of a change. A program that is quicker because it keeps ten times the memory, or works on every core, has not
+  won, and a reader has to see it (choice 4068).
 - **Said plainly.** The machine, the compilers and their versions, the build flags, how time, memory and
   size are taken, and what is left out (a shared library Zig loads) are written beside every table, and a
   difference that comes from the tools rather than the language (another C compiler, another LLVM) is
@@ -90,7 +94,7 @@ was run).
 - **What is kept.** Every run's numbers, the seed, the machine, the versions of the tools and the command that built
   each program go into one file, and the tables are made from that file alone: `--tables FILE` makes them again.
 - **How each is built.** SG with `sg build --release`, and once more with its arithmetic checked (the C of `sg emit-c`
-  at `-O2`), which is shown and not held to the line; Go with `go build`, with no profile (PGO), which was tried and
+  at `-O3`), which is shown and not held to the line; Go with `go build`, with no profile (PGO), which was tried and
   changed nothing that could be told (choice 4063); Rust with `cargo build --release`, and once
   more tuned, with fat LTO and one codegen unit (choice 4054). Where people turn on a feature for speed (`flate2`
   with `zlib-rs`, `json/v2` in Go, another hash and another allocator in Rust for the core), that is a build of its own. No

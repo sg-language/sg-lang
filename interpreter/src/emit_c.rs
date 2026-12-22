@@ -20412,6 +20412,51 @@ fn lets_go_of_borrow(line: &str) -> bool {
 mod tests {
     use super::{far_output, hoisted, nodebug_temps, Kept, FAR_OUTPUT};
 
+    /// The headers of Windows define these words as macros, `near` and `far` as nothing at all, so a
+    /// variable of the runtime named so breaks every program there and none elsewhere.
+    #[test]
+    fn no_name_of_the_runtime_is_a_macro_of_windows() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("runtime");
+        let mut wrong = Vec::new();
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|extension| extension != "c") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            // What a comment or a text in quotes says is no name.
+            let mut code = String::new();
+            let mut rest = text.as_str();
+            while let Some(at) = rest.find(['"', '\'', '/']) {
+                code.push_str(&rest[..at]);
+                rest = &rest[at..];
+                let length = if rest.starts_with("/*") {
+                    rest.find("*/").map_or(rest.len(), |end| end + 2)
+                } else if rest.starts_with("//") {
+                    rest.find('\n').unwrap_or(rest.len())
+                } else if rest.starts_with('/') {
+                    1
+                } else {
+                    let quote = rest.as_bytes()[0];
+                    let mut end = 1;
+                    while end < rest.len() && rest.as_bytes()[end] != quote {
+                        end += if rest.as_bytes()[end] == b'\\' { 2 } else { 1 };
+                    }
+                    (end + 1).min(rest.len())
+                };
+                code.push(' ');
+                rest = &rest[length..];
+            }
+            code.push_str(rest);
+            for word in code.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
+                if ["near", "far", "pascal", "cdecl"].contains(&word) {
+                    wrong.push(format!("{}: {word}", path.file_name().unwrap().to_string_lossy()));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
+
     /// Choice 3049: a number that no place to come back to lies across is a variable of C; one
     /// that one lies across is too, and the frame keeps it while the function waits; what is not
     /// a number, has its address taken, or is used outside its block stays in the frame. The
