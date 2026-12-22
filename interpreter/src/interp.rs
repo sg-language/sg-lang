@@ -2407,6 +2407,11 @@ fn find_bytes(text: &[u8], part: &[u8], last: bool) -> Option<usize> {
 
 type Entries = Table<(Value, Cell)>;
 
+/// An entry of a map as a loop or a function is lent it: its key, and the place of its value.
+fn entry_of((key, value): &(Value, Cell)) -> Value {
+    Value::Struct("entry".into(), Fields::plain(vec![cell(key.clone()), value.clone()]))
+}
+
 /// A value an `Items` keeps: `of` is what the checker wrote for its type, the same text for the
 /// same type and no other.
 #[derive(Debug)]
@@ -2474,6 +2479,28 @@ impl<V> Table<V> {
             self.index.insert(moved.clone(), at);
         }
         Some(value)
+    }
+
+    /// Takes out the entries `gone` says yes to, one for each in order: those that stay keep their
+    /// order, and those taken out are given in theirs.
+    fn remove_all(&mut self, gone: &[bool]) -> Vec<V> {
+        let keys = std::mem::take(&mut self.keys);
+        let held = std::mem::take(&mut self.held);
+        let mut out = Vec::new();
+        for ((key, value), gone) in keys.into_iter().zip(held).zip(gone) {
+            match gone {
+                true => {
+                    self.index.remove(&key);
+                    out.push(value);
+                }
+                false => {
+                    *self.index.get_mut(&key).expect("each key has its place") = self.keys.len();
+                    self.keys.push(key);
+                    self.held.push(value);
+                }
+            }
+        }
+        out
     }
 
     fn keys(&self) -> std::slice::Iter<'_, Key> {
@@ -7095,9 +7122,9 @@ impl<'a, 'e> Interp<'a, 'e> {
         // turn, as in compiled code, and not with the collection.
         let owns = by.is_none() && !constant && (iter.moved || !iter.is_place());
         // A map or a set is gone over as it was when the loop started.
-        let entry = |(key, value): &(Value, Cell)| {
-            let value = if owns { cell(value.replace(Value::Null)) } else { value.clone() };
-            cell(Value::Struct("entry".into(), Fields::plain(vec![cell(key.clone()), value])))
+        let entry = |held: &(Value, Cell)| match owns {
+            true => cell(entry_of(&(held.0.clone(), cell(held.1.replace(Value::Null))))),
+            false => cell(entry_of(held)),
         };
         let snapshot: Option<Vec<Cell>> = match &collection {
             Value::Map(entries) => Some(entries.borrow().values().map(entry).collect()),
@@ -9123,6 +9150,11 @@ impl<'a, 'e> Interp<'a, 'e> {
                 }
                 self.change_reserved(mark..lent)?;
                 self.let_go_from = Some(waiting());
+                // That of a map or a set (choice 4080).
+                if name == "removeAll" && matches!(recv, Value::Map(_) | Value::Set(_)) {
+                    let lend = matches!(args[0].ty.strip_borrow(), Ty::Func(params, _, _) if params[0].is_borrow());
+                    return self.table_remove_all(&recv, &values[0], lend, expr.span);
+                }
                 // The methods given a function of an item (choices 3023, 3037).
                 if !matches!(name.as_str(), "sortBy" | "sortByKey" | "binarySearchBy" | "lowerBoundBy" | "upperBoundBy") && crate::lent::item_func(expr).is_some() {
                     let (Ty::Func(params, _, _), Some(item)) = (args[0].ty.strip_borrow(), items_in(&recv_expr.ty)) else {
@@ -10586,6 +10618,36 @@ impl<'a, 'e> Interp<'a, 'e> {
             Value::Lambda(lambda) => self.run_lambda(lambda, args, span),
             _ => unreachable!("the checker gives a function"),
         }
+    }
+
+    /// `removeAll` of a map or a set (choice 4080): the function is asked about every entry, in
+    /// order, before the first is taken out.
+    fn table_remove_all(&mut self, recv: &Value, func: &Value, lend: bool, span: Span) -> Res<Value> {
+        let asked: Vec<Value> = match recv {
+            Value::Map(entries) => entries.borrow().values().map(entry_of).collect(),
+            Value::Set(items) => items.borrow().values().cloned().collect(),
+            _ => unreachable!("only called for a map or a set"),
+        };
+        let mut gone = Vec::with_capacity(asked.len());
+        for item in asked {
+            let given = if lend { Value::Borrow(cell(item)) } else { fresh(&item) };
+            gone.push(matches!(strip(self.call_lent(func, vec![given], span)?), Value::Bool(true)));
+        }
+        match recv {
+            Value::Map(entries) => {
+                let out = entries.borrow_mut().remove_all(&gone);
+                for (key, value) in out {
+                    let_go(key);
+                    let_go_cell(value);
+                }
+            }
+            Value::Set(items) => {
+                let out = items.borrow_mut().remove_all(&gone);
+                out.into_iter().for_each(let_go);
+            }
+            _ => unreachable!("only called for a map or a set"),
+        }
+        Ok(Value::Void)
     }
 
     /// `any`, `all`, `count`, `find`, `findIndex`, `filter`, `removeAll` (choice 3023) and `map`

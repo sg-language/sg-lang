@@ -1,0 +1,6 @@
+error: `removeAll` may end items of this map, in a function that is not async, and `Link` ends with `disposeAsync`
+  `disposeAsync` is awaited where its value ends, and only an async function awaits; one that is not async may make such a value, give it back and lend it
+  --> error_table_remove_all_dispose_async.sg:12:11
+ 12 |     links.removeAll(entry => entry.value.id > 1)
+    |           ^^^^^^^^^
+  hint: make the function async

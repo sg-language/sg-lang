@@ -1,0 +1,10 @@
+// The type of an entry has no name, so a function of the program cannot take one: `removeAll`
+// of a map takes a lambda (choice 4080).
+bool isOld(read string name) {
+    return name.length() > 3
+}
+
+void main() {
+    var names = HashMap<int, string> { {1, "ada"} }
+    names.removeAll(isOld)
+}

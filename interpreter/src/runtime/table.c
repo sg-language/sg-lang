@@ -72,23 +72,25 @@ static inline void sg_put_@N(sg_@N* m, @K key@V{, @W value@V}) {
     sg_place_@N(m, sg_khash_@N(sg_kof_@N(&m->entries[m->len].m_key)), (uint32_t)m->len);
     m->len++;
 }
-/* Takes the entry out of the table without freeing what it holds; the last entry takes its room.
-   Its slot is marked as never used when no search can have passed it on the way to another (a
-   run of eight slots taken, or once taken, around it), as hashbrown does, and as taken out when
-   one may have. */
-static void sg_take_@N(sg_@N* m, int64_t entry) {
-    uint64_t mask = (uint64_t)m->mask;
-    int64_t slot = sg_slot_@N(m, sg_kof_@N(&m->entries[entry].m_key), sg_khash_@N(sg_kof_@N(&m->entries[entry].m_key)));
-    uint64_t before = sg_ctrl_empty(sg_ctrl_at(m->ctrl + (((uint64_t)slot - 8) & mask)));
+/* Leaves a slot whose entry goes: marked as never used when no search can have passed it on the
+   way to another (a run of eight slots taken, or once taken, around it), as hashbrown does, and
+   as taken out when one may have. */
+static inline void sg_unmark_@N(sg_@N* m, uint64_t slot) {
+    uint64_t before = sg_ctrl_empty(sg_ctrl_at(m->ctrl + ((slot - 8) & (uint64_t)m->mask)));
     uint64_t after = sg_ctrl_empty(sg_ctrl_at(m->ctrl + slot));
     int lead = before ? __builtin_clzll(before) >> 3 : 8;
     int trail = after ? __builtin_ctzll(after) >> 3 : 8;
     if (lead + trail >= 8) {
-        sg_mark_@N(m, (uint64_t)slot, SG_GONE);
+        sg_mark_@N(m, slot, SG_GONE);
     } else {
-        sg_mark_@N(m, (uint64_t)slot, SG_EMPTY);
+        sg_mark_@N(m, slot, SG_EMPTY);
         m->room++;
     }
+}
+/* Takes the entry out of the table without freeing what it holds; the last entry takes its room. */
+static void sg_take_@N(sg_@N* m, int64_t entry) {
+    int64_t slot = sg_slot_@N(m, sg_kof_@N(&m->entries[entry].m_key), sg_khash_@N(sg_kof_@N(&m->entries[entry].m_key)));
+    sg_unmark_@N(m, (uint64_t)slot);
     int64_t last = m->len - 1;
     if (entry != last) {
         int64_t moved = sg_slot_@N(m, sg_kof_@N(&m->entries[last].m_key), sg_khash_@N(sg_kof_@N(&m->entries[last].m_key)));

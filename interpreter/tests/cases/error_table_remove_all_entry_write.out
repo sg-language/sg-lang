@@ -1,0 +1,5 @@
+error: this field is reached through a `read` borrow and cannot be written
+  --> error_table_remove_all_entry_write.sg:5:9
+ 5 |         entry.value += 1
+   |         ^^^^^^^^^^^
+  hint: take the value as `ref` instead of `read`

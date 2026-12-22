@@ -1,0 +1,9 @@
+error: `map` cannot be changed here: `first` borrows from it and is used again later
+  --> error_table_remove_all_kept.sg:5:5
+ 5 |     map.removeAll(entry => entry.key == 1)
+   |     ^^^
+  `first` borrowed it here:
+  --> error_table_remove_all_kept.sg:4:17
+ 4 |     var first = map.get(1)
+   |                 ^^^
+  hint: finish with `first` before this line: a borrow ends at its last use

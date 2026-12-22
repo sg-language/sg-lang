@@ -1625,6 +1625,9 @@ static _Noreturn void sg_panic_end(void) {
 #define SG_OWNED(type) __attribute__((cleanup(sg_drop_##type), unused))
 /* The same of a task, inside an expression of an async function (see `sg_left_put`). */
 #define SG_OWNED_LEFT(type) __attribute__((cleanup(sg_lost_##type), unused))
+/* In front of a pointer to a block of `malloc` that is kept while a function of the program runs. */
+static inline void sg_free_kept(void* p) { void* kept; memcpy(&kept, p, sizeof kept); free(kept); }
+#define SG_FREED __attribute__((cleanup(sg_free_kept)))
 /* Whoever waits for a task that panicked panics in turn, where it waits: the message was told. */
 SG_COLD static _Noreturn void sg_repanic(void) {
     sg_panic_start();
@@ -1641,6 +1644,7 @@ SG_COLD static _Noreturn void sg_repanic(void) {
 #endif
 #ifndef SG_OWNED
 #define SG_OWNED(type)
+#define SG_FREED
 #endif
 
 SG_COLD static _Noreturn void sg_die(const char* loc) {

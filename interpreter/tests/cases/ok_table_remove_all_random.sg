@@ -1,0 +1,58 @@
+// `removeAll` of a map (choice 4080) against the same done one key at a time, on tables of 200
+// sizes with slots left by keys taken out before: the same keys are found after it, no other
+// is, and keys added next find their place.
+int next(ref ulong state) {
+    state = state.wrappingMultiply(6364136223846793005).wrappingAdd(1442695040888963407)
+    return (int)(state >> 40)
+}
+
+void main() {
+    ulong state = 7
+    nint left = 0
+    for size in 0..200 {
+        var numbers = HashMap<int, int>()
+        var same = HashMap<int, int>()
+        for _ in 0..size * 3 {
+            var key = next(ref state) % 500
+            var value = next(ref state) % 100
+            if numbers.contains(key) {
+                _ = numbers.remove(key)
+                _ = same.remove(key)
+            } else {
+                numbers.add(key, value)
+                same.add(key, value)
+            }
+        }
+        for turn in 0..3 {
+            var limit = next(ref state) % 40
+            numbers.removeAll(entry => (entry.value + turn * 30) % 100 < limit)
+            var gone = List<int>()
+            for entry in read same {
+                if (entry.value + turn * 30) % 100 < limit {
+                    gone.add(entry.key)
+                }
+            }
+            for key in read gone {
+                _ = same.remove(key)
+            }
+            if numbers.length() != same.length() {
+                panic($"{numbers.length()} left of {size}, and not {same.length()}")
+            }
+            for key in 0..500 {
+                if (numbers.get(key) ?? -1) != (same.get(key) ?? -1) {
+                    panic($"the key {key} of {size}")
+                }
+            }
+        }
+        left += numbers.length()
+        for key in 500..900 {
+            numbers.add(key, key)
+        }
+        for key in 500..900 {
+            if numbers[key] != key {
+                panic($"the new key {key} of {size}")
+            }
+        }
+    }
+    print(left)
+}

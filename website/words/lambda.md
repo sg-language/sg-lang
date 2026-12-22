@@ -217,7 +217,8 @@ Linus
 
 A list, an array and a window take a lambda in `any`, `all`, `count`, `find`, `findIndex`, `filter`,
 `removeAll`, `map`, `sortBy`, `sortByKey` and the searches by a function
-([Collections](../docs/library/collections.md#listt)). `find` gives a look at the
+([Collections](../docs/library/collections.md#listt)); a `HashMap` and a `HashSet` in `removeAll`,
+`ages.removeAll(entry => entry.value < adult)`. `find` gives a look at the
 person where it is, which borrows from the list.
 
 ### A lambda that waits

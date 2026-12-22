@@ -5885,6 +5885,37 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Whether the end of a value of this type does more than give back memory: it runs a `dispose`,
+    /// or ends a file, a connection, a task or a channel. Values that end so end in the order they
+    /// had; of the others nobody sees which was first.
+    fn ends_seen(&self, ty: &Ty, seen: &mut Vec<String>) -> bool {
+        match ty {
+            Ty::Str | Ty::Weak(..) | Ty::CString => false,
+            Ty::Ptr(inner) | Ty::Shared(inner, _) | Ty::Locked(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Nullable(inner) | Ty::Array(inner, _) => self.ends_seen(inner, seen),
+            Ty::Map(key, value) | Ty::Entry(key, value) | Ty::Result(key, value) => self.ends_seen(key, seen) || self.ends_seen(value, seen),
+            Ty::Interface(name) => {
+                if seen.contains(name) {
+                    return false;
+                }
+                seen.push(name.clone());
+                self.having(name).iter().any(|ty| self.ends_seen(ty, seen))
+            }
+            Ty::Struct(name) | Ty::Enum(name) => {
+                if seen.contains(name) {
+                    return false;
+                }
+                seen.push(name.clone());
+                let fields: Vec<&FieldDecl> = match self.structs.get(name.as_str()) {
+                    Some(decl) if decl.disposable() => return true,
+                    Some(decl) => decl.fields.iter().collect(),
+                    None => self.enums[name.as_str()].variants.iter().flat_map(|variant| &variant.fields).collect(),
+                };
+                fields.into_iter().any(|field| self.written(&field.ty).is_ok_and(|ty| self.ends_seen(&ty, seen)))
+            }
+            _ => self.droppable(ty),
+        }
+    }
+
     /// Whether a value that ends with `disposeAsync`, or a borrow of one, is anywhere in the body:
     /// one that ends there is awaited there, with no `await` written.
     fn mentions_awaited_end(&self, body: &Block) -> bool {
@@ -7832,6 +7863,60 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// `removeAll` of a map or a set (choice 4080): every entry is asked about first, so that a
+    /// panic of the function leaves the table as it was, and `place` says where each goes once one
+    /// does. The slots are then gone over once and no hash is worked out again: those of the entries
+    /// that go are left, the others get the new place of their entry. The entries that stay keep
+    /// their order.
+    fn table_remove_all(&mut self, recv: &'a Expr, func: &'a Expr, span: Span) -> Res<String> {
+        let (table, _) = table_behind(&recv.ty).expect("the checker gives this a map or a set");
+        let name = mangle(table).ok_or_else(|| not_yet(span, &format!("the type `{table}`")))?;
+        let (item, at) = match table {
+            Ty::Map(key, value) => (Ty::Entry(key.clone(), value.clone()), "m->entries[i]"),
+            Ty::Set(key) => ((**key).clone(), "m->entries[i].m_key"),
+            _ => unreachable!("it is a table"),
+        };
+        let Ty::Func(params, ..) = func.ty.strip_borrow() else { unreachable!("the checker gives this a function") };
+        self.ctype(table, span)?;
+        let before = self.mark();
+        let address = self.list_address(recv)?;
+        let receiver = self.part(recv, &Ty::Ref(Box::new(table.clone())), address, before);
+        let called = self.item_called(func)?;
+        let helper = format!("sg_lent_removeAll_{name}_{}", called.key);
+        if self.made.insert(helper.clone()) {
+            let extra = called.given.as_ref().map_or(String::new(), |given| format!(", {} f", given.ctype));
+            let test = called.on(&[self.item_given(&item, &params[0], &format!("&{at}"), span)?]);
+            let drop = if self.droppable(&item) { format!("sg_drop_{}(&{at});", mangle(&item).ok_or_else(|| not_yet(span, &format!("the type `{table}`")))?) } else { String::new() };
+            // Entries whose end is seen end in the order they had, once the table is whole again;
+            // any other as soon as it is passed.
+            let moved = match self.ends_seen(&item, &mut Vec::new()) {
+                false => format!(
+                    "int64_t held = m->len; for (int64_t i = first; i < held; i++) {{ if (place[i - first] == UINT32_MAX) {{ {drop} }} else m->entries[place[i - first]] = m->entries[i]; }} \
+                     free(place); place = NULL; m->len = stay;"
+                ),
+                true => format!(
+                    "int64_t held = m->len, cap = 0, n = 0; sg_E_{name}* out = sg_reserve(NULL, &cap, held - stay, sizeof(sg_E_{name}), _Alignof(sg_E_{name})); \
+                     for (int64_t i = first; i < held; i++) {{ if (place[i - first] == UINT32_MAX) out[n++] = m->entries[i]; else m->entries[place[i - first]] = m->entries[i]; }} \
+                     memcpy(m->entries + stay, out, (size_t)n * sizeof(sg_E_{name})); sg_free_as(out, sg_E_{name}); free(place); place = NULL; m->len = stay; \
+                     for (int64_t i = stay; i < held; i++) {{ {drop} }}"
+                ),
+            };
+            let _ = writeln!(
+                self.glue,
+                "static void {helper}(sg_{name}* m{extra}) {{ SG_FREED uint32_t* place = NULL; int64_t first = 0, stay = 0; \
+                 for (int64_t i = 0; i < m->len; i++) {{ if ({test}) {{ \
+                 if (!place) {{ first = i; place = malloc((size_t)(m->len - i) * sizeof *place); if (!place) abort(); }} place[i - first] = UINT32_MAX; }} \
+                 else {{ if (place) place[i - first] = (uint32_t)stay; stay++; }} }} \
+                 if (!place) return; if (stay == 0) {{ free(place); place = NULL; sg_clear_{name}(m); return; }} \
+                 for (uint64_t slot = 0; slot <= (uint64_t)m->mask; slot++) {{ if (m->ctrl[slot] & 0x80 || (int64_t)m->index[slot] < first) continue; \
+                 uint32_t to = place[m->index[slot] - first]; if (to == UINT32_MAX) sg_unmark_{name}(m, slot); else m->index[slot] = to; }} \
+                 {moved} }}"
+            );
+        }
+        let leading: Vec<Part> = std::iter::once(receiver).chain(called.given).collect();
+        self.call_with(helper, leading, &[], false, &Ty::Void)
+    }
+
     /// The helper of `item_func_call`, made once for each method, type of items and function,
     /// and what it returns. `ret`: what the function returns.
     #[allow(clippy::too_many_arguments)]
@@ -7924,6 +8009,22 @@ impl<'a> Emitter<'a> {
                 let list_c = self.ctype(&list, span)?;
                 let test = test(self, "&l->ptr[i]")?;
                 let owns = self.droppable(item);
+                // Items whose end is seen end in the order they had, which a swap does not keep:
+                // each is asked about first, and those that go are put behind the others by way
+                // of a block of their own.
+                if self.ends_seen(item, &mut Vec::new()) {
+                    let _ = writeln!(
+                        self.glue,
+                        "static void {helper}({list_c}* l{extra}) {{ SG_FREED uint8_t* gone = NULL; int64_t held = l->len, count = 0; \
+                         for (int64_t i = 0; i < held; i++) {{ if (!({test})) continue; if (!gone && !(gone = calloc((size_t)held, 1))) abort(); gone[i] = 1; count++; }} \
+                         if (!gone) return; int64_t cap = 0, w = 0, n = 0; {held}* out = sg_reserve(NULL, &cap, count, sizeof({held}), _Alignof({held})); \
+                         for (int64_t i = 0; i < held; i++) {{ if (gone[i]) out[n++] = l->ptr[i]; else l->ptr[w++] = l->ptr[i]; }} \
+                         memcpy(l->ptr + w, out, (size_t)count * sizeof({held})); sg_free_as(out, {held}); free(gone); gone = NULL; l->len = w; \
+                         for (int64_t i = w; i < held; i++) sg_drop_{}(&l->ptr[i]); }}",
+                        mangle(item).ok_or_else(missing)?
+                    );
+                    return Ok((helper, returned));
+                }
                 let moved = match owns {
                     true => format!("{held} t = l->ptr[w]; l->ptr[w] = l->ptr[i]; l->ptr[i] = t;"),
                     false => "l->ptr[w] = l->ptr[i];".to_string(),
@@ -18347,6 +18448,7 @@ impl<'a> Emitter<'a> {
                         ItemsCall::New => unreachable!("`Items()` is a call, not a method"),
                     }
                 }
+                Callee::Plain if name == "removeAll" && table_behind(&recv.ty).is_some() => self.table_remove_all(recv, &args[0], expr.span),
                 Callee::Plain if table_behind(&recv.ty).is_some() => {
                     let (table, _) = table_behind(&recv.ty).expect("just tested");
                     let base = mangle(table).ok_or_else(|| not_yet(expr.span, &format!("the type `{table}`")))?;

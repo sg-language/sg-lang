@@ -1,0 +1,48 @@
+// The items `removeAll` takes out end in the order they had, once those that stay are in place:
+// of a list, of a map, its key before its value, and of a set (choices 4080, 4081).
+struct Note : IDisposable, IEquatable, IHashable {
+    string name
+
+    public void dispose(ref this) {
+        print($"dispose {this.name}")
+    }
+}
+
+struct Page {
+    int number
+    Note* note
+}
+
+Note note(string name) {
+    return Note { name = name }
+}
+
+void main() {
+    var list = List<Note> { note("a"), note("b"), note("c"), note("d"), note("e") }
+    list.removeAll(n => n.name != "c" && n.name != "e")
+    print($"{list.length()} left, {list[0].name} and {list[1].name}")
+
+    // What is disposed of is further inside.
+    var pages = List<Page>()
+    for i in 0..7 {
+        pages.add(Page { number = i, note = new note($"page {i}".toString()) })
+    }
+    pages.removeAll(page => page.number % 3 != 0)
+    print($"{pages.length()} left")
+
+    var map = HashMap<Note, Note>()
+    for name in "f g h i j".split(" ") {
+        map.add(note(name.clone()), note($"{name} value".toString()))
+    }
+    map.removeAll(entry => entry.key.name != "g" && entry.key.name != "j")
+    print($"{map.length()} left")
+    for entry in read map {
+        print(entry.value.name)
+    }
+
+    var set = HashSet<Note> { note("k"), note("l"), note("m"), note("n") }
+    set.removeAll(n => n.name != "l")
+    print($"{set.length()} left")
+    set.removeAll(n => true)
+    print("the set is empty")
+}

@@ -1,0 +1,9 @@
+// `removeAll` changes the map (choice 4080), which a `read` borrow does not.
+void trim(read HashMap<int, int> map) {
+    map.removeAll(entry => entry.value > 1)
+}
+
+void main() {
+    var map = HashMap<int, int> { {1, 2} }
+    trim(map)
+}

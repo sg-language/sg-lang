@@ -106,16 +106,9 @@ struct Service {
 
     // How many sessions were let go of, those last seen before `since`.
     long expire(ref this, long since) {
-        var gone = List<string>()
-        for entry in read this.sessions {
-            if entry.value.seen < since {
-                gone.add(entry.key.clone())
-            }
-        }
-        for token in read gone {
-            _ = this.sessions.remove(token)
-        }
-        return gone.length()
+        long before = this.sessions.length()
+        this.sessions.removeAll(entry => entry.value.seen < since)
+        return before - this.sessions.length()
     }
 }
 
