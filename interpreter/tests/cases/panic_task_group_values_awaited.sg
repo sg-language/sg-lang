@@ -1,0 +1,201 @@
+// A value with no name in an async function, kept across a wait or inside one line, is dropped as a
+// panic unwinds its task (`panic_task_group_values_unnamed`); a task given to a call that is not
+// made is waited for before the group ends.
+struct Slot : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        printError($"  ~{this.name}")
+    }
+
+    async int sizeAsync(read this, int n) {
+        await Task.delay(1)
+        return (int)this.name.length() + n
+    }
+
+    int size(read this, int n) {
+        return (int)this.name.length() + n
+    }
+}
+
+struct Box {
+    Slot slot
+    int n
+}
+
+Slot open(string name) {
+    return Slot { name = name }
+}
+
+async Slot openAsync(string name) {
+    await Task.delay(1)
+    return Slot { name = name }
+}
+
+string text(string s) {
+    return $"{s}{s}".toString()
+}
+
+int boom(int n) {
+    if n >= 0 {
+        panic("boom")
+    }
+    return n
+}
+
+async int boomAsync(int n) {
+    await Task.delay(1)
+    return boom(n)
+}
+
+int three(Slot a, string b, int c) {
+    return a.size(c) + (int)b.length()
+}
+
+async int threeAsync(Slot a, string b, int c) {
+    await Task.delay(1)
+    return a.size(c) + (int)b.length()
+}
+
+async void slow(string name) {
+    var s = open(name)
+    await Task.delay(50)
+    printError($"  slow {s.name}")
+}
+
+async int withTask(Task<void> t, int n) {
+    await t
+    return n
+}
+
+yield Slot slots(string a, int n) {
+    yield open($"{a}1".toString())
+    yield open($"{a}{boom(n)}".toString())
+}
+
+Result<Slot, string> asked(string name, bool ok) {
+    return ok ? Ok(open(name)) : Error(text("no"))
+}
+
+async Result<int, string> tried(int n) {
+    var a = three(try asked("t1", true), text("x"), try given(n))
+    return Ok(a)
+}
+
+Result<int, string> given(int n) {
+    return Ok(boom(n))
+}
+
+async void run(int which, int n) {
+    match which {
+        0 => print(three(open("a"), text("b"), await boomAsync(n)))
+        1 => print(three(await openAsync("a"), text("b"), await boomAsync(n)))
+        2 => print(three(await openAsync("a"), text("b"), boom(n)))
+        3 => print(await threeAsync(open("a"), text("b"), boom(n)))
+        4 => print(await threeAsync(await openAsync("a"), text("b"), await boomAsync(n)))
+        5 => print(await open("a").sizeAsync(boom(n)))
+        6 => print(await open("a").sizeAsync(await boomAsync(n)))
+        7 => print($"{(await openAsync("a")).name} {text("b")} {await boomAsync(n)}")
+        8 => print(await withTask(slow("s"), boom(n)))
+        9 => print(await withTask(slow("s"), await boomAsync(n)))
+        10 => {
+            for s in slots("i", n) {
+                print(s.name)
+            }
+        }
+        11 => {
+            for s in slots("i", n) {
+                print(three(open("w"), s.name.clone(), boom(n)))
+            }
+        }
+        12 => {
+            for s in slots("i", n) {
+                print(three(open("w"), s.name.clone(), await boomAsync(n)))
+            }
+        }
+        13 => print((await tried(n)) ?? 0)
+        14 => {
+            var box = Box { slot = await openAsync("a"), n = await boomAsync(n) }
+            print(box.n)
+        }
+        15 => {
+            var l = List<Slot> { await openAsync("a"), open("b"), await openAsync(text($"{await boomAsync(n)}".toString())) }
+            print(l.length())
+        }
+        16 => {
+            var l = List<Slot> { open("a") }
+            l[await boomAsync(n) + 1] = await openAsync("b")
+            print(l.length())
+        }
+        17 => {
+            for s in (List<Slot> { open("a"), open("b"), open("c") }) {
+                print(await s.sizeAsync(await boomAsync(n)))
+            }
+        }
+        18 => {
+            if (await openAsync("a")).size(boom(n)) > 1 {
+                print("yes")
+            }
+        }
+        19 => {
+            match asked("a", true) {
+                Ok(s) => print(await s.sizeAsync(await boomAsync(n)))
+                Error(e) => print(e)
+            }
+        }
+        20 => {
+            var m = HashMap<string, Slot>()
+            _ = m.getOrAdd(text("k"), open("v")).size(boom(n))
+            print(m.length())
+        }
+        21 => {
+            var m = HashMap<string, Slot>()
+            m[text("k")] = open("v")
+            m[text($"{boom(n)}".toString())] = open("w")
+            print(m.length())
+        }
+        22 => {
+            var jobs = Channel<Slot>(2)
+            var tx = jobs.sender()
+            _ = await tx.sendAsync(open("a"))
+            _ = await tx.sendAsync(open($"{boom(n)}".toString()))
+            print(await jobs.receiveAsync() is null)
+        }
+        23 => {
+            var s = open("a")
+            var old = s.name.replace($"{boom(n)}".toString())
+            print(old)
+        }
+        24 => {
+            var l = List<Slot> { open("a") }
+            l.insert(boom(n) + 1, open("b"))
+            l.insert(n, open("b"))
+            print(l.length())
+        }
+        25 => {
+            var l = List<Slot> { open("a") }
+            l.insert(n + 9, open("b"))
+            print(l.length())
+        }
+        26 => {
+            var group = TaskGroup()
+            group.add(slow("in"))
+            print(boom(n))
+            await group.whenAll()
+        }
+        27 => {
+            var t = Task.run(three, open("a"), text("b"), boom(n))
+            print(await t)
+        }
+        _ => print("done")
+    }
+}
+
+async void main() {
+    for i in 0..29 {
+        printError($"case {i}")
+        var group = TaskGroup()
+        group.add(run(i, 0))
+        await group.whenAll()
+    }
+}

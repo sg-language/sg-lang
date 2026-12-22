@@ -1561,6 +1561,11 @@ static _Noreturn void sg_panic_end(void) {
 /* A drop in an async function: the place is left as after a move, so that a panic later in the
    frame does not drop it again as it unwinds the frame (`a_unwind_...`). */
 #define SG_DROP_OUT(type, place) do { __typeof__(place) sg_out_value = sg_move_##type(&(place)); sg_drop_##type(&sg_out_value); } while (0)
+/* In front of the declaration of a value with no name that owns something: a panic that comes
+   before it is dropped or taken over drops it. */
+#define SG_OWNED(type) __attribute__((cleanup(sg_drop_##type), unused))
+/* The same of a task, inside an expression of an async function (see `sg_left_put`). */
+#define SG_OWNED_LEFT(type) __attribute__((cleanup(sg_lost_##type), unused))
 /* Whoever waits for a task that panicked panics in turn, where it waits: the message was told. */
 SG_COLD static _Noreturn void sg_repanic(void) {
     sg_panic_start();
@@ -1574,6 +1579,9 @@ SG_COLD static _Noreturn void sg_repanic(void) {
 #define sg_task_note() ((void)0)
 /* With no tasks nothing unwinds (choice 2632). */
 #define SG_HELD(n) ((void)0)
+#endif
+#ifndef SG_OWNED
+#define SG_OWNED(type)
 #endif
 
 SG_COLD static _Noreturn void sg_die(const char* loc) {

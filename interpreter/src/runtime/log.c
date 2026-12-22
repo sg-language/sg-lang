@@ -1236,6 +1236,16 @@ static void sg_log_panic_ends(void) {
 /* The blocks of the program counted at its end (`sg_blocks_left`) while the writer holds none it
    is formatting with. */
 static bool sg_log_blocks_left(const char* ended, int64_t before) {
+#if SG_LOG_FEEDS
+    /* A task that was left (`sg_task_leave`) and still runs holds blocks that are no leak, at the
+       end of this test or, given back since, at the end of the one before. */
+    static bool ran = false;
+    sg_mtx_lock(&sg_tasks_left.m);
+    bool runs = sg_tasks_left.count > 0, unsure = runs || ran;
+    sg_mtx_unlock(&sg_tasks_left.m);
+    ran = runs;
+    if (unsure) return false;
+#endif
     if (!__atomic_load_n(&sg_log_rings, __ATOMIC_ACQUIRE)) return sg_blocks_left(ended, before);
     sg_log_flush();
     sg_mtx_lock(&sg_log_lock);

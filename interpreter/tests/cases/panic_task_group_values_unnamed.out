@@ -1,0 +1,401 @@
+a
+done
+case 0
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 1
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 2
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 3
+  ~a
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a1
+case 4
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 5
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 6
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 7
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+case 8
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+case 9
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 10
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 11
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 12
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+case 13
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+  ~b
+case 14
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 15
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 16
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 17
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 18
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~b
+  ~a
+case 19
+panic: index 5 is out of range: the length is 1
+  --> panic_task_group_values_unnamed.sg:161:13
+ 161 |             l[n + 5] = open("b")
+     |             ^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  hint: `.get(i)` reads with `null` instead; before a write, compare the index with `.length()`
+  ~b
+  ~a
+case 20
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 21
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 22
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~t1
+case 23
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~v
+case 24
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 25
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 26
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~b
+  ~a
+case 27
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+case 28
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+case 29
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 30
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+case 31
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 32
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 33
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+case 34
+panic: index 100 is out of range: the length is 6
+  --> panic_task_group_values_unnamed.sg:214:21
+ 214 |         34 => print(text("abc")[n + 100])
+     |                     ^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+case 35
+panic: index 5 is out of range: the length is 1
+  --> panic_task_group_values_unnamed.sg:215:21
+ 215 |         35 => print(List<string> { text("a") }[n + 5])
+     |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  hint: `.get(i)` reads with `null` instead; before a write, compare the index with `.length()`
+case 36
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 37
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~b
+  ~a
+case 38
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+case 39
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+case 40

@@ -1,0 +1,181 @@
+// The values with no name that a panic drops end newest first, in both back ends, as the names of a
+// block do, also in the helpers of the collections: a key that is there twice, a place out of range,
+// a lambda that panics in the middle of a `map`, a `sortBy` or a `removeAll`.
+struct Slot : IDisposable, IEquatable {
+    string name
+
+    void dispose(ref this) {
+        printError($"  ~{this.name}")
+    }
+
+    bool equals(read this, read Slot other) {
+        return this.name == other.name
+    }
+
+    nint hash(read this) {
+        return this.name.length()
+    }
+}
+
+struct Two {
+    Slot second
+    Slot first
+    int n = 0
+}
+
+struct Holder : IDisposable {
+    Slot a
+    Slot b
+
+    void dispose(ref this) {
+        printError($"  holder {this.a.name} {this.b.name}")
+    }
+}
+
+union Kind {
+    One(Slot a, Slot b, int n)
+    Nothing
+}
+
+Slot open(string name) {
+    return Slot { name = name }
+}
+
+string text(string s) {
+    return $"{s}{s}".toString()
+}
+
+int boom(int n) {
+    if n >= 0 {
+        panic("boom")
+    }
+    return n
+}
+
+int three(Slot a, Slot b, int c) {
+    return (int)(a.name.length() + b.name.length()) + c
+}
+
+Slot bad(int n) {
+    return open($"{boom(n)}".toString())
+}
+
+Holder holder() {
+    return Holder { a = open("h1"), b = open("h2") }
+}
+
+void run(int which, int n) {
+    match which {
+        0 => print(three(open("a"), open("b"), boom(n)))
+        1 => print((Two { first = open("a"), second = open("b"), n = boom(n) }).n)
+        2 => print((List<Slot> { open("a"), open("b"), bad(n) }).length())
+        3 => {
+            var t = (open("a"), open("b"), boom(n))
+            print(t.2)
+        }
+        4 => print(Kind.One(open("a"), open("b"), boom(n)) is Nothing)
+        5 => {
+            var arr = Slot[3] { open("a"), open("b"), bad(n) }
+            print(arr[0].name)
+        }
+        6 => {
+            var h = holder() with { a = open("c"), b = bad(n) }
+            print(h.a.name)
+        }
+        7 => {
+            var h = holder() with { a = open("c"), b = open("d") }
+            print(h.a.name)
+        }
+        8 => {
+            var m = HashMap<string, Slot> { {text("k"), open("a")}, {text("k"), open("b")}, {text("q"), open("c")} }
+            print(m.length())
+        }
+        9 => {
+            var m = HashMap<string, Slot> { {text("k"), open("a")} }
+            m.add(text("k"), open("b"))
+            print(m.length())
+        }
+        10 => {
+            var l = List<Slot> { open("a"), open("b") }
+            l.insert(n + 9, open("c"))
+            print(l.length())
+        }
+        11 => {
+            var l = List<Slot> { open("a"), open("b") }
+            swap(ref l[0], ref l[n + 7])
+            print(l.length())
+        }
+        12 => {
+            var l = List<Slot> { open("a"), open("b") }
+            print(l.removeAt(n + 7).name)
+        }
+        13 => {
+            var l = List<Slot> { open("a"), open("b"), open("c") }
+            l.removeAll(s => s.name == "a" || boom(n) > 0)
+            print(l.length())
+        }
+        14 => {
+            var l = List<Slot> { open("a"), open("b"), open("c") }
+            print(l.map(s => open(s.name == "c" ? text($"{boom(n)}".toString()) : text(s.name.clone()))).length())
+        }
+        15 => {
+            var l = List<Slot> { open("a"), open("b"), open("c") }
+            l.sortBy((x, y) => x.name.length() + y.name.length() > 0 ? boom(n) : 0)
+            print(l.length())
+        }
+        16 => {
+            var l = List<string> { text("a"), text("b"), text("c") }
+            l.sortByKey(x => boom((int)x.length()))
+            print(l.length())
+        }
+        17 => {
+            var o = new Two { first = open("a"), second = open("b") }
+            o.first = bad(n)
+            print(o.n)
+        }
+        18 => {
+            var o = new shared checked Two { first = open("a"), second = open("b") }
+            o.first = n == 0 ? bad(n) : open("c")
+            print(o.n)
+        }
+        19 => {
+            var l = List<Slot> { open("a") }
+            l[n + 3] = n == 0 ? open("b") : open("c")
+            print(l.length())
+        }
+        20 => {
+            var s = HashSet<string> { text("a"), text("b"), $"{boom(n)}".toString() }
+            print(s.length())
+        }
+        21 => {
+            for s in (HashSet<string> { text("a"), text("b") }) {
+                print(s.length() + boom(n))
+            }
+        }
+        22 => {
+            for e in (HashMap<string, Slot> { {text("a"), open("a")}, {text("b"), open("b")} }) {
+                print(e.key.length() + boom(n))
+            }
+        }
+        23 => {
+            for s in (Slot[2] { open("a"), open("b") }) {
+                print(s.name.length() + boom(n))
+            }
+        }
+        _ => print("done")
+    }
+}
+
+async void serve(int which) {
+    await Task.delay(0)
+    run(which, 0)
+}
+
+async void main() {
+    for i in 0..25 {
+        printError($"case {i}")
+        var group = TaskGroup()
+        group.add(serve(i))
+        await group.whenAll()
+    }
+}

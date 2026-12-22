@@ -747,6 +747,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         frame_drops: std::cell::RefCell::new(Vec::new()),
         asked: std::cell::RefCell::new(HashMap::new()),
         cleaned: HashSet::new(),
+        taker_panics: false,
         looks: false,
         layouts: &prog.value_layouts,
         frame: 0,
@@ -3405,6 +3406,9 @@ struct Emitter<'a> {
     asked: std::cell::RefCell<HashMap<(&'static str, String), bool>>,
     /// The variables freed by C's `cleanup` attribute, whose drop is not written.
     cleaned: HashSet<String>,
+    /// What the parts about to be put in order are given to may panic once it has taken some of
+    /// them (`in_order`).
+    taker_panics: bool,
     /// The names being written are those of the condition of an arm, which only looks: each
     /// stands for its place in the subject (`taken_name`).
     looks: bool,
@@ -4656,6 +4660,8 @@ impl<'a> Emitter<'a> {
                         lines.replace_range(at..=end, &drop.replace('$', &place));
                     }
                 }
+                let (own_key, own_value) = (self.lost_mark(key), value.as_ref().map_or(String::new(), |value| self.lost_mark(value)));
+                let lines = lines.replace("@OWNK", &own_key).replace("@OWNW", &own_value);
                 code.push_str(&lines.replace("@N", &name).replace("@K", &key_c).replace("@P", &given).replace("@W", &value_c));
                 // What frees one entry: the `for` that was handed the map owns them one by one.
                 if value.is_some() && (!drop_key.is_empty() || !drop_value.is_empty()) {
@@ -5934,7 +5940,6 @@ impl<'a> Emitter<'a> {
         self.scopes.iter().flatten().any(|local| local.name == "lock")
     }
 
-    /// The C statement that drops what is at `place`.
     /// The group a method of a `TaskGroup` is called on: lent, or taken (`whenAll`), through as
     /// many borrows as it is reached by.
     fn group_of(&mut self, recv: &'a Expr, takes: bool) -> Res<String> {
@@ -5955,12 +5960,70 @@ impl<'a> Emitter<'a> {
         format!(" __attribute__((cleanup(sg_drop_{})))", mangle(ty).expect("what is dropped has a C type"))
     }
 
+    /// The declaration of `temp`, a value with no name that owns something, up to its `=`: in a
+    /// program that unwinds, a panic that comes before the value is dropped or taken over drops
+    /// it, as it drops a variable (`SG_OWNED`). One declared on a statement of its own in an
+    /// async function is of its frame, which drops it (`frame_unwind`), and `hoisted` takes the
+    /// mark away.
+    fn owned(&mut self, ctype: &str, ty: &Ty, temp: &str) -> String {
+        if !self.unwinds || !self.droppable(ty) {
+            return format!("{ctype} {temp}");
+        }
+        let held = mangle(ty).expect("what is dropped has a C type");
+        match self.awaits.is_some() {
+            true => self.frame_dropped(temp, ty),
+            false => _ = self.cleaned.insert(temp.to_string()),
+        }
+        // A task held inside an expression of an async function is let go as one of its frame is,
+        // and the task waits for it once the panic has unwound it: its thread is not held.
+        if self.awaits.is_some() && (matches!(ty, Ty::Task(_) | Ty::Group) || is_task_list(ty)) {
+            self.left_glue(ty, &held);
+            if self.made.insert(format!("lost {held}")) {
+                let _ = writeln!(self.glue_protos, "__attribute__((unused)) static void sg_lost_{held}(sg_{held}{}* v);", if is_task_list(ty) { "" } else { "*" });
+                let _ = writeln!(self.glue, "static bool sg_lost_done_{held}(void* place) {{ if (!sg_left_done_{held}(place)) return false; (free)(place); return true; }}");
+                let _ = writeln!(
+                    self.glue,
+                    "__attribute__((unused)) static void sg_lost_{held}(sg_{held}{0}* v) {{ if (sg_panic_now != 2) return; sg_{held}{0}* kept = (malloc)(sizeof *kept); if (!kept) abort(); *kept = *v; sg_left_put(kept, sg_left_cut_{held}, sg_lost_done_{held}); }}",
+                    if is_task_list(ty) { "" } else { "*" }
+                );
+            }
+            return format!("SG_OWNED_LEFT({held}) {ctype} {temp}");
+        }
+        format!("SG_OWNED({held}) {ctype} {temp}")
+    }
+
+    /// The mark in front of a value a helper was given and panics with, before the value is in its
+    /// place: it is dropped as the panic unwinds. A task is not: no helper waits for one.
+    fn lost_mark(&self, ty: &Ty) -> String {
+        match self.unwinds && self.droppable(ty) && !matches!(ty, Ty::Task(_) | Ty::Group) && !is_task_list(ty) {
+            true => format!("SG_OWNED({}) ", mangle(ty).expect("what is dropped has a C type")),
+            false => String::new(),
+        }
+    }
+
+    /// A collection that a `for` takes (`it`, of type `ty`), its items at `place`: how it is
+    /// declared, how a round takes its item, and the line that ends it, with the items after the
+    /// one at `at`. In a program that unwinds a round leaves the place of its item empty, so that
+    /// a panic in the body can drop the whole of it.
+    fn taken_apart(&mut self, ctype: &str, ty: &Ty, item: &Ty, it: &str, at: &str, place: &str) -> (String, String, String) {
+        if !self.unwinds || is_task_list(ty) {
+            return (format!("{ctype} {it}"), place.to_string(), format!("sg_drop_from_{}(&{it}, {at} + 1);", mangle(ty).expect("it has a C type")));
+        }
+        let taken = if self.droppable(item) { self.move_of(item, place) } else { place.to_string() };
+        (self.owned(ctype, ty, it), taken, self.drop_of(ty, it))
+    }
+
+    /// The C statement that drops what is at `place`.
     fn drop_of(&self, ty: &Ty, place: &str) -> String {
         let name = mangle(ty).expect("what is dropped has a C type");
         // An async function that unwinds leaves the place as a move does, so that a panic later
         // in its frame does not drop it again; and the frame drops each such place it has.
         if self.unwinds && self.awaits.is_some() {
             self.frame_dropped(place, ty);
+            return format!("SG_DROP_OUT({name}, {place});");
+        }
+        // So does one with a cleanup, which finds nothing after it.
+        if self.cleaned.contains(place) {
             return format!("SG_DROP_OUT({name}, {place});");
         }
         format!("sg_drop_{name}(&{place});")
@@ -5977,8 +6040,9 @@ impl<'a> Emitter<'a> {
         if self.awaits.is_some() {
             self.frame_dropped(place, ty);
         }
-        let was = self.temp();
-        format!("{{ {ctype} {temp} = {new}; {ctype} {was} = {place}; {place} = {temp}; sg_drop_{}(&{was}); }}", mangle(ty).expect("what is dropped has a C type"))
+        // Finding the place may panic (an index), with the new value made.
+        let (made, given, was) = (self.owned(ctype, ty, &temp), self.move_of(ty, &temp), self.temp());
+        format!("{{ {made} = {new}; {ctype} {was} = {place}; {place} = {given}; sg_drop_{}(&{was}); }}", mangle(ty).expect("what is dropped has a C type"))
     }
 
     /// A place of the frame of the async function being written that holds what it drops: one
@@ -7448,9 +7512,10 @@ impl<'a> Emitter<'a> {
             }
             // An item put in at a place, at most the length, the items from it on moved one up.
             "insert" => {
+                let lost = self.lost_mark(item);
                 let _ = writeln!(
                     self.glue,
-                    "static inline void {helper}(const char* loc, {list_c}* v, int64_t at, {held} item) {{ if ((uint64_t)at > (uint64_t)v->len) sg_index_fail(at, v->len, loc); \
+                    "static inline void {helper}(const char* loc, {list_c}* v, int64_t at, {held} item) {{ if ((uint64_t)at > (uint64_t)v->len) {{ {lost}{held} lost = item; (void)lost; sg_index_fail(at, v->len, loc); }} \
                      if (v->len == v->cap) v->ptr = sg_grow(v->ptr, &v->cap, sizeof({held}), _Alignof({held})); \
                      memmove(v->ptr + at + 1, v->ptr + at, (size_t)(v->len - at) * sizeof({held})); v->ptr[at] = item; v->len++; }}"
                 );
@@ -7932,7 +7997,8 @@ impl<'a> Emitter<'a> {
             return self.list_address(iter);
         }
         let (value, ctype, temp) = (self.value(owner)?, self.ctype(&owner.ty, owner.span)?, self.temp());
-        self.pre.push(format!("{ctype} {temp} = {value};"));
+        let made = self.owned(&ctype, &owner.ty, &temp);
+        self.pre.push(format!("{made} = {value};"));
         self.post.push(self.drop_of(&owner.ty, &temp));
         Ok(match how.and_then(|how| self.opening(&temp, how, owner)) {
             Some(open) => format!("({open}, {temp})"),
@@ -9885,19 +9951,26 @@ impl<'a> Emitter<'a> {
                     (None, ExprKind::Var(name)) => self.local(name).ty.strip_borrow().clone(),
                     (None, _) => target.ty.strip_borrow().clone(),
                 };
+                // Finding the place may panic, with the new value made and in no place yet.
+                let owns = self.unwinds && self.droppable(&held) && !rebinds;
                 let new = if branches(value) {
                     let (ctype, temp) = (self.ctype(&held, value.span)?, self.temp());
-                    let _ = writeln!(out, "{pad}{ctype} {temp};");
+                    let start = match owns {
+                        true => format!("{} = {{ 0 }}; (void){};", self.owned(&ctype, &held, &temp), self.move_of(&held, &temp)),
+                        false => format!("{ctype} {temp};"),
+                    };
+                    let _ = writeln!(out, "{pad}{start}");
                     self.branch_stmt(value, &Dest::Place(temp.clone(), held.clone()), depth, out)?;
-                    temp
+                    if owns { self.move_of(&held, &temp) } else { temp }
                 } else {
                     let new = self.head_value(value, &held)?;
                     match &target.kind {
                         ExprKind::Var(_) => new,
                         _ => {
                             let (ctype, temp) = (self.ctype(&held, value.span)?, self.temp());
-                            self.pre.push(format!("{ctype} {temp} = {new};"));
-                            temp
+                            let made = if owns { self.owned(&ctype, &held, &temp) } else { format!("{ctype} {temp}") };
+                            self.pre.push(format!("{made} = {new};"));
+                            if owns { self.move_of(&held, &temp) } else { temp }
                         }
                     }
                 };
@@ -10124,7 +10197,7 @@ impl<'a> Emitter<'a> {
             }
             StmtKind::ForEach { var, iter, body, by, .. } if table_behind(&iter.ty).is_some_and(|(_, boxes)| by.is_some() || boxes == 0) => {
                 let table = table_behind(&iter.ty).expect("just tested").0.clone();
-                let (table_c, name) = (self.ctype(&table, iter.span)?, mangle(&table).expect("it has a C type"));
+                let table_c = self.ctype(&table, iter.span)?;
                 // A map gives its entries (a key and a value), a set its items.
                 let (item, at_item) = match &table {
                     Ty::Map(key, value) => (Ty::Entry(key.clone(), value.clone()), ""),
@@ -10151,15 +10224,15 @@ impl<'a> Emitter<'a> {
                         let value = self.first(iter, true)?;
                         self.flush_pre(&pad, out);
                         let _ = writeln!(out, "{pad}{{");
-                        let _ = writeln!(out, "{inner}{table_c} {it} = {value}; int64_t {at} = 0;");
+                        let (made, taken, rest) = self.taken_apart(&table_c, &table, &item, &it, &at, &format!("{it}.entries[{at}]{at_item}"));
+                        let _ = writeln!(out, "{inner}{made} = {value}; int64_t {at} = 0;");
                         self.flush_post(&inner, out);
-                        let rest = format!("sg_drop_from_{name}(&{it}, {at} + 1);");
                         self.scopes.push(vec![Local { name: String::new(), cname: it.clone(), ty: table.clone(), gone: false, drop: Some(rest.clone()) }]);
                         let item_c = self.ctype(&item, iter.span)?;
                         self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {it}.len"), var, body, depth + 1, |this| {
                             this.temps += 1;
                             let cname = format!("v_{}_{}", local_cname(var), this.temps);
-                            let line = format!("{item_c} {cname} = {it}.entries[{at}]{at_item};{}", unnamed(var, &cname));
+                            let line = format!("{item_c} {cname} = {taken};{}", unnamed(var, &cname));
                             Ok(vec![(Local { name: var.clone(), cname, ty: item.clone(), gone: false, drop: None }, line)])
                         })?;
                         self.scopes.pop();
@@ -10193,18 +10266,25 @@ impl<'a> Emitter<'a> {
                     // the items after the one of this round are freed when the loop is left.
                     None => {
                         let Ty::Array(_, length) = &iter.ty else { return Err(not_yet(iter.span, &format!("a `for` over a `{}`", iter.ty))) };
-                        let (array_c, held, name) = (self.ctype(&iter.ty, iter.span)?, self.ctype(item, iter.span)?, mangle(&iter.ty).expect("it has a C type"));
+                        let (array_c, held) = (self.ctype(&iter.ty, iter.span)?, self.ctype(item, iter.span)?);
                         let value = self.first(iter, true)?;
                         self.flush_pre(&pad, out);
                         let _ = writeln!(out, "{pad}{{");
-                        let _ = writeln!(out, "{inner}{array_c} {it} = {value}; int64_t {at} = 0;");
+                        let place = format!("{it}.items[{at}]");
+                        let (made, taken, rest) = match self.droppable(item) {
+                            true => {
+                                let (made, taken, rest) = self.taken_apart(&array_c, &iter.ty, item, &it, &at, &place);
+                                (made, taken, Some(rest))
+                            }
+                            false => (format!("{array_c} {it}"), place, None),
+                        };
+                        let _ = writeln!(out, "{inner}{made} = {value}; int64_t {at} = 0;");
                         self.flush_post(&inner, out);
-                        let rest = self.droppable(item).then(|| format!("sg_drop_from_{name}(&{it}, {at} + 1);"));
                         self.scopes.push(vec![Local { name: String::new(), cname: it.clone(), ty: Ty::Void, gone: false, drop: rest.clone() }]);
                         self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {length}"), var, body, depth + 1, |this| {
                             this.temps += 1;
                             let cname = format!("v_{}_{}", local_cname(var), this.temps);
-                            let line = format!("{held} {cname} = {it}.items[{at}];{}", unnamed(var, &cname));
+                            let line = format!("{held} {cname} = {taken};{}", unnamed(var, &cname));
                             Ok(vec![(Local { name: var.clone(), cname, ty: (**item).clone(), gone: false, drop: None }, line)])
                         })?;
                         self.scopes.pop();
@@ -10291,7 +10371,7 @@ impl<'a> Emitter<'a> {
                     _ => return Err(not_yet(iter.span, &format!("a `for` over a `{}`", iter.ty))),
                 };
                 let Ty::List(item) = &list else { unreachable!("it is a list") };
-                let (list_c, held, name) = (self.ctype(&list, iter.span)?, self.ctype(item, iter.span)?, mangle(&list).expect("it has a C type"));
+                let (list_c, held) = (self.ctype(&list, iter.span)?, self.ctype(item, iter.span)?);
                 let (it, at) = (self.temp(), self.temp());
                 let inner = format!("{pad}    ");
                 self.nothing_gone();
@@ -10317,14 +10397,14 @@ impl<'a> Emitter<'a> {
                         let value = self.first(iter, true)?;
                         self.flush_pre(&pad, out);
                         let _ = writeln!(out, "{pad}{{");
-                        let _ = writeln!(out, "{inner}{list_c} {it} = {value}; int64_t {at} = 0;");
+                        let (made, taken, rest) = self.taken_apart(&list_c, &list, item, &it, &at, &format!("{it}.ptr[{at}]"));
+                        let _ = writeln!(out, "{inner}{made} = {value}; int64_t {at} = 0;");
                         self.flush_post(&inner, out);
-                        let rest = format!("sg_drop_from_{name}(&{it}, {at} + 1);");
                         self.scopes.push(vec![Local { name: String::new(), cname: it.clone(), ty: list.clone(), gone: false, drop: Some(rest.clone()) }]);
                         self.counted_loop(&inner, out, (&at, IntTy::Long), &format!("{at} < {it}.len"), var, body, depth + 1, |this| {
                             this.temps += 1;
                             let cname = format!("v_{}_{}", local_cname(var), this.temps);
-                            let line = format!("{held} {cname} = {it}.ptr[{at}];{}", unnamed(var, &cname));
+                            let line = format!("{held} {cname} = {taken};{}", unnamed(var, &cname));
                             Ok(vec![(Local { name: var.clone(), cname, ty: (**item).clone(), gone: false, drop: None }, line)])
                         })?;
                         self.scopes.pop();
@@ -12643,8 +12723,13 @@ impl<'a> Emitter<'a> {
     /// value has been handed over, so that the drop at the end of the statement finds nothing.
     fn keep(&mut self, value: String, ty: &Ty, span: Span) -> Res<(String, String)> {
         let (ctype, temp) = (self.ctype(ty, span)?, self.temp());
-        self.pre.push(format!("{ctype} {temp} = {value};"));
+        let made = self.owned(&ctype, ty, &temp);
+        self.pre.push(format!("{made} = {value};"));
         self.post.push(self.drop_of(ty, &temp));
+        // What takes it over may panic, and drops it then: the name is emptied before it runs.
+        if self.unwinds {
+            return Ok((self.move_of(ty, &temp), String::new()));
+        }
         let handed = format!("(void){};", self.move_of(ty, &temp));
         Ok((temp, handed))
     }
@@ -12674,7 +12759,9 @@ impl<'a> Emitter<'a> {
         }
         if taking.head && later_leaves {
             let (value, line) = self.keep(value, ty, expr.span)?;
-            taking.handed.push(line);
+            if !line.is_empty() {
+                taking.handed.push(line);
+            }
             let mut part = self.part(expr, ty, value, before);
             (part.settled, part.effect) = (true, Effect::Reads);
             return Ok(part);
@@ -12839,7 +12926,8 @@ impl<'a> Emitter<'a> {
         self.unwind = false;
         let value = value?;
         let (ctype, temp) = (self.ctype(&expr.ty, expr.span)?, self.temp());
-        self.pre.push(format!("{ctype} {temp} = {value};"));
+        let made = self.owned(&ctype, &expr.ty, &temp);
+        self.pre.push(format!("{made} = {value};"));
         if !self.droppable(&expr.ty) {
             return Ok(temp);
         }
@@ -12861,6 +12949,7 @@ impl<'a> Emitter<'a> {
     /// out, so it has to run before the lines of the parts after it; moving it there is the
     /// same step.
     fn in_order(&mut self, mut parts: Vec<Part>) -> Res<(Vec<String>, String)> {
+        let taker_panics = std::mem::take(&mut self.taker_panics);
         let values = |parts: &[Part]| parts.iter().map(|part| part.value.clone()).collect::<Vec<_>>();
         if parts.iter().any(|part| part.ctype.is_empty()) {
             // Nothing can be moved here; then nothing may need to be.
@@ -12883,15 +12972,19 @@ impl<'a> Emitter<'a> {
                     continue;
                 }
                 let temp = self.temp();
-                self.pre.insert(part.pre.1 + added, format!("{} {temp} = {};", part.ctype, part.value));
+                let made = match &part.owns {
+                    Some(ty) => self.owned(&part.ctype, ty, &temp),
+                    None => format!("{} {temp}", part.ctype),
+                };
+                self.pre.insert(part.pre.1 + added, format!("{made} = {};", part.value));
                 added += 1;
                 let mut value = temp.clone();
                 if let Some(ty) = &part.owns {
                     owned.push((index, self.drop_of(ty, &temp)));
-                    // What takes the value over empties the name, as `keep` hands it over: an
-                    // async function that unwinds drops each such name of its frame, and would
-                    // drop the value a second time where it was taken (the struct, the call).
-                    if self.unwinds && self.awaits.is_some() {
+                    // What takes the value over empties the name, as `keep` hands it over: a
+                    // panic drops each such name, and would drop the value a second time where
+                    // it was taken (the struct, the call).
+                    if self.unwinds {
                         value = self.move_of(ty, &temp);
                     }
                 }
@@ -12933,14 +13026,23 @@ impl<'a> Emitter<'a> {
         let seen = open.iter().filter(|index| parts[**index].effect >= Effect::Stops).count() >= 2
             || (open.len() >= 2 && open.iter().any(|index| parts[*index].effect == Effect::Changes));
         let mut names = String::new();
-        if seen {
-            let last_effect = open.iter().rposition(|index| parts[*index].effect >= Effect::Stops).expect("an order that can be seen has an effect");
+        let last_effect = open.iter().rposition(|index| parts[*index].effect >= Effect::Stops);
+        // A part that may panic after one that owns something: the owner is dropped as the panic
+        // unwinds, so it is taken over only when every such part has been computed.
+        let guarded = self.unwinds && last_effect.is_some_and(|last| parts[..open[last] + usize::from(taker_panics)].iter().any(|part| part.owns.is_some()));
+        if seen || guarded {
+            let last_effect = last_effect.expect("an order that can be seen has an effect");
             // The last part can stay where it is: everything before it is already computed.
-            let keep = if last_effect + 1 == open.len() { last_effect } else { last_effect + 1 };
-            for index in &open[..keep] {
+            let keep = if last_effect + 1 == open.len() && !guarded { last_effect } else { last_effect + 1 };
+            for (at, index) in open[..keep].iter().enumerate() {
                 let temp = self.temp();
-                let _ = write!(names, "{} {temp} = {}; ", parts[*index].ctype, parts[*index].value);
-                parts[*index].value = temp;
+                let part = &parts[*index];
+                let (made, value) = match &part.owns {
+                    Some(ty) if self.unwinds && (at < last_effect || taker_panics) => (self.owned(&part.ctype, ty, &temp), self.move_of(ty, &temp)),
+                    _ => (format!("{} {temp}", part.ctype), temp),
+                };
+                let _ = write!(names, "{made} = {}; ", parts[*index].value);
+                parts[*index].value = value;
             }
         }
         Ok((values(&parts), names))
@@ -13096,9 +13198,10 @@ impl<'a> Emitter<'a> {
                             if self.stmt_waits {
                                 // Made empty before the values, any of which may leave the
                                 // line by `try`, where it is dropped.
-                                self.pre.push(format!("sg_string {temp} = {{ 0 }};"));
+                                let made = self.owned("sg_string", &Ty::Str, &temp);
+                                self.pre.push(format!("{made} = {{ 0 }};"));
                                 late.push(format!("sg_room(&{temp}, sg_measuref({inner_format}{given})); sg_putf(&{temp}, {inner_format}{given});"));
-                                self.post.push(format!("sg_drop_string(&{temp});"));
+                                self.post.push(self.drop_of(&Ty::Str, &temp));
                                 values.extend([format!("(int64_t){temp}.len"), format!("(const char*){temp}.ptr")]);
                             } else {
                                 late.push(format!(
@@ -13138,8 +13241,9 @@ impl<'a> Emitter<'a> {
                             let (view, temp) = (self.view(expr)?, self.temp());
                             format.push_str("%.*s");
                             if self.stmt_waits {
-                                self.pre.push(format!("sg_string {temp} = sg_concat(1, (sg_str[]){{ {view} }});"));
-                                self.post.push(format!("sg_drop_string(&{temp});"));
+                                let made = self.owned("sg_string", &Ty::Str, &temp);
+                                self.pre.push(format!("{made} = sg_concat(1, (sg_str[]){{ {view} }});"));
+                                self.post.push(self.drop_of(&Ty::Str, &temp));
                                 values.extend([format!("(int64_t){temp}.len"), format!("(const char*){temp}.ptr")]);
                             } else {
                                 self.pre.push(format!("int64_t {temp} = sg_scratch.len; {{ sg_str {temp}v = {view}; sg_put(&sg_scratch, {temp}v.ptr, {temp}v.len); }} int64_t {temp}n = sg_scratch.len - {temp};"));
@@ -13282,8 +13386,9 @@ impl<'a> Emitter<'a> {
         if self.stmt_waits {
             // Made empty before the values, any of which may leave the line by `try`, where it
             // is dropped.
-            self.pre.push(format!("sg_string {temp} = {{ 0 }};"));
-            self.post.push(format!("sg_drop_string(&{temp});"));
+            let made = self.owned("sg_string", &Ty::Str, &temp);
+            self.pre.push(format!("{made} = {{ 0 }};"));
+            self.post.push(self.drop_of(&Ty::Str, &temp));
             values.extend([format!("(int64_t){temp}.len"), format!("(const char*){temp}.ptr")]);
             return format!("{shower}(&{temp}, {at});");
         }
@@ -15989,6 +16094,7 @@ impl<'a> Emitter<'a> {
                 // A place may be written more than once in a statement (`xs[i] += 1`): what
                 // finds it is computed once if computing it does more than read.
                 let once = self.effect(index).max(self.effect(recv)) >= Effect::Acts;
+                let before = self.mark();
                 let mut address = self.list_address(recv)?;
                 // `xs[^n]` (1921): the list is found once, and its length read where it is.
                 let mut from_end_at = None;
@@ -16002,13 +16108,25 @@ impl<'a> Emitter<'a> {
                     from_end_at = Some(format!("sg_from_end({count}, {temp}->len, {})", self.loc(expr.span)));
                     address = temp;
                 }
-                let sum = if from_end_at.is_some() { None } else { self.index_sum(index)? };
-                let found = match sum {
-                    _ if from_end_at.is_some() => format!("sg_at_{name}({address}, {}, {})", from_end_at.unwrap_or_default(), self.loc(expr.span)),
-                    Some((at, sum)) => format!("sg_ats_{name}({address}, {at}, &{sum}, {})", self.loc(expr.span)),
+                let found = match from_end_at {
+                    Some(at) => format!("sg_at_{name}({address}, {at}, {})", self.loc(expr.span)),
+                    // The list is found first, then the index: C computes them in any order.
                     None => {
-                        let at = self.value(index)?;
-                        format!("sg_at_{name}({address}, {at}, {})", self.loc(expr.span))
+                        let mut parts = vec![self.part(recv, &Ty::Ref(Box::new(list.clone())), address, before)];
+                        let before = self.mark();
+                        let (at, sum) = match self.index_sum(index)? {
+                            Some((at, sum)) => (at, Some(sum)),
+                            None => (self.value(index)?, None),
+                        };
+                        parts.push(self.part(index, &index.ty, at, before));
+                        let (values, names) = self.in_order(parts)?;
+                        sequence(
+                            &names,
+                            match sum {
+                                Some(sum) => format!("sg_ats_{name}({}, {}, &{sum}, {})", values[0], values[1], self.loc(expr.span)),
+                                None => format!("sg_at_{name}({}, {}, {})", values[0], values[1], self.loc(expr.span)),
+                            },
+                        )
                     }
                 };
                 // An item of a list of borrows (1732) stands for what it points at, as a
@@ -16110,9 +16228,16 @@ impl<'a> Emitter<'a> {
                 let (name, held) = (mangle(table).ok_or_else(|| not_yet(expr.span, &format!("the type `{table}`")))?, self.ctype(value, expr.span)?);
                 self.ctype(table, expr.span)?;
                 let once = self.effect(index).max(self.effect(recv)) >= Effect::Acts;
-                let (address, key) = (self.list_address(recv)?, self.key(table, index)?);
+                // The map is found first, then the key.
+                let before = self.mark();
+                let address = self.list_address(recv)?;
+                let mut parts = vec![self.part(recv, &Ty::Ref(Box::new(table.clone())), address, before)];
+                let before = self.mark();
+                let key = self.key(table, index)?;
+                parts.push(Part { ctype: "__auto_type".to_string(), owns: None, ..self.part(index, &index.ty, key, before) });
+                let (values, names) = self.in_order(parts)?;
                 let loc = self.loc(expr.span);
-                let found = format!("sg_at_{name}({address}, {key}, {loc})");
+                let found = sequence(&names, format!("sg_at_{name}({}, {}, {loc})", values[0], values[1]));
                 if !once {
                     return Ok(format!("(*{found})"));
                 }
@@ -16187,7 +16312,12 @@ impl<'a> Emitter<'a> {
             let (lets_go, post): (Vec<String>, Vec<String>) = self.post.drain(before.1..).partition(|line| lets_go_of_borrow(line));
             self.post.extend(lets_go);
             let post: String = post.into_iter().rev().map(|line| format!("{line} ")).collect();
-            decls.push(format!("{ctype} {temp};"));
+            let declared = self.owned(&ctype, &expr.ty, &temp);
+            decls.push(match self.cleaned.contains(&temp) {
+                // Bytes that are all zero are a value of a type with `dispose`: it starts as moved out.
+                true => format!("{declared} = {{ 0 }}; (void){};", self.move_of(&expr.ty, &temp)),
+                false => format!("{ctype} {temp};"),
+            });
             let made = match self.droppable(&expr.ty) {
                 true => {
                     decls.push(format!("bool {temp}m = false;"));
@@ -16203,7 +16333,8 @@ impl<'a> Emitter<'a> {
             self.late = Some((decls, sets));
             return Ok(temp);
         }
-        self.pre.push(format!("{ctype} {temp} = {value};"));
+        let made = self.owned(&ctype, &expr.ty, &temp);
+        self.pre.push(format!("{made} = {value};"));
         if self.droppable(&expr.ty) {
             self.post.push(self.drop_of(&expr.ty, &temp));
         }
@@ -16551,8 +16682,9 @@ impl<'a> Emitter<'a> {
             }
             (_, Ty::Str) => {
                 let (value, temp) = (self.value(expr)?, self.temp());
-                self.pre.push(format!("sg_string {temp} = {value};"));
-                self.post.push(format!("sg_drop_string(&{temp});"));
+                let made = self.owned("sg_string", &Ty::Str, &temp);
+                self.pre.push(format!("{made} = {value};"));
+                self.post.push(self.drop_of(&Ty::Str, &temp));
                 Ok(format!("sg_view(&{temp})"))
             }
             // Text on the heap is looked at where it is: `name.length()` with `string* name`.
@@ -16953,7 +17085,8 @@ impl<'a> Emitter<'a> {
                     self.hoist = None;
                     let value = self.first(expr, true)?;
                     let (ctype, temp) = (self.ctype(&expr.ty, expr.span)?, self.temp());
-                    self.pre.push(format!("{ctype} {temp} = {value};"));
+                    let made = self.owned(&ctype, &expr.ty, &temp);
+                    self.pre.push(format!("{made} = {value};"));
                     if !self.droppable(&expr.ty) {
                         return Ok(temp);
                     }
@@ -17551,7 +17684,12 @@ impl<'a> Emitter<'a> {
                     let written = self.first_as(value, want, taking.head)?;
                     parts.push(self.taken(value, written, want, before, given[position + 1..].iter().any(|(later, _)| may_leave(later)), &mut taking)?);
                 }
+                // A key that is there already panics, with the map made so far and the entries
+                // after it.
+                self.taker_panics = matches!(expr.ty, Ty::Map(..)) && spans.len() > 1;
                 let (values, names) = self.items_in_order(parts)?;
+                let made = self.owned(&ctype, &expr.ty, &temp);
+                let done = if self.unwinds { self.move_of(&expr.ty, &temp) } else { temp.clone() };
                 let mut adds = String::new();
                 for (entry, span) in values.chunks(wanted.len()).zip(spans) {
                     let _ = match wanted.len() {
@@ -17559,7 +17697,7 @@ impl<'a> Emitter<'a> {
                         _ => write!(adds, "sg_add_{name}(&{temp}, {}); ", entry[0]),
                     };
                 }
-                let made = self.handed_over(format!("({{ {ctype} {temp} = {{ 0 }}; {adds}{temp}; }})"), &expr.ty, &taking.handed, expr.span)?;
+                let made = self.handed_over(format!("({{ {made} = {{ 0 }}; {adds}{done}; }})"), &expr.ty, &taking.handed, expr.span)?;
                 Ok(sequence(&names, made))
             }
             // `Channel<T>(n)`: the block of the channel, with what drops an item left in it.
@@ -17587,7 +17725,9 @@ impl<'a> Emitter<'a> {
                 }
                 let (values, names) = self.items_in_order(parts)?;
                 let adds: String = values.iter().map(|value| format!("sg_add_{name}(&{temp}, {value}); ")).collect();
-                let made = self.handed_over(format!("({{ {ctype} {temp} = {{ 0 }}; {adds}{temp}; }})"), &expr.ty, &taking.handed, expr.span)?;
+                let made = self.owned(&ctype, &expr.ty, &temp);
+                let done = if self.unwinds { self.move_of(&expr.ty, &temp) } else { temp.clone() };
+                let made = self.handed_over(format!("({{ {made} = {{ 0 }}; {adds}{done}; }})"), &expr.ty, &taking.handed, expr.span)?;
                 Ok(sequence(&names, made))
             }
             // A byte of text and a range of it: checked in every build.
@@ -19872,6 +20012,13 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
                 continue;
             }
             CTok::Ident if word(i) == "else" => at_start = true,
+            // `SG_OWNED(string) sg_string t = ...` on a statement of its own: the frame drops it.
+            CTok::Ident if statement && matches!(word(i), "SG_OWNED" | "SG_OWNED_LEFT") => {
+                edits.push((start, toks[i + 3].2, String::new()));
+                at_start = true;
+                i += 4;
+                continue;
+            }
             // A label: a statement starts after it.
             CTok::Ident if statement && kind(i + 1) == Some(CTok::Punct(b':')) => {
                 at_start = true;

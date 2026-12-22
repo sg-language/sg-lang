@@ -1,0 +1,24 @@
+// The task of an output is let go when a panic under a `TaskGroup` ends its feed (choice 3951), and
+// nobody waits for it: a program that ends while it still runs, its output not listening to the
+// token, ends as any other, and what the task holds then is no leak.
+struct Slow : ILogOutput {
+    public async Result<void, LogOutputError> writeAsync(ref this, read LogBatch batch, read CancellationToken token) {
+        await Task.delay(60000)
+        return Ok()
+    }
+}
+
+async void holds() {
+    var feed = Log.sendTo(Slow {}, LogOutputOptions { batchTime = 0 })
+    Log.info($"given to the output")
+    await Task.delay(50)
+    panic("the task gives up")
+}
+
+async void main() {
+    Log.setConsoleLevel(LogLevel.Off)
+    var group = TaskGroup()
+    group.add(holds())
+    await group.whenAll()
+    print("the program goes on")
+}
