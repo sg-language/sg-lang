@@ -19,7 +19,8 @@ that commit, byte for byte, at the path it has under `dist/` there:
 - `SHA256SUMS`: the SHA-256 of each file, as `shasum -a 256` writes it, in the order of the bytes of the paths.
 
 Nothing here is edited. A test of `src/hacl.rs` holds every file to its line of `SHA256SUMS`, and fails for a
-file that is not listed, a line with no file, or a file no C file of `std` takes in.
+file that is not listed, a line with no file, or a file no C file of `std` takes in. What a program carries is
+this text with its masks hidden from the optimizer ([below](#the-masks)).
 
 Two files that the C names are not here, since HACL\* does not publish them:
 
@@ -61,6 +62,17 @@ the text, keep the object in the cache (`SG_CACHE`, the folder `c`) and build th
 
 `build.rs` lists the files for `src/hacl.rs`, so a file added here needs no line of Rust.
 
+## The masks
+
+HACL\* takes one of two numbers by a mask of all ones or all zeros made of a bit, `(mask & a) | (~mask & b)`, so
+that the C has no branch on it. A C compiler that sees the mask is `0ULL - bit` knows it has two values, and may
+compile the line to a branch: Clang does, on x86-64 at `-O2` and on ARM64 at `-O3`, in the last subtraction of a
+product of Montgomery and in the products of Karatsuba. So `src/hacl.rs` writes each mask as `SG_HACL_HIDDEN(0ULL - bit)`, which passes it through
+an assembly of no instructions: the optimizer has to take it for any number, and a signature costs the same. The
+masks that KaRaMeL's functions give (`FStar_UInt64_eq_mask`) are hidden where they are returned. A test of
+`src/hacl.rs` finds no mask of the files left in sight, holds their count, and holds the rest of the text to the
+files.
+
 | Files | Algorithm | Who uses it |
 |---|---|---|
 | `Hacl_Chacha20.c`, `Hacl_MAC_Poly1305.c`, `Hacl_AEAD_Chacha20Poly1305.c`, and the headers they include | ChaCha20-Poly1305 (RFC 8439), the portable code of 32 bits ([choice 3328](../../../../design/decisions/2026-12-11.md#encryption-chacha20-poly1305)) | `ChaCha20Poly1305` |
@@ -78,5 +90,7 @@ A change here is a change of its own, which says what moved.
    (`fstar_uint128_msvc.h` is read only by one compiler, and is here for it). A file of assembly comes for
    the three systems (`-linux.S`, `-darwin.S`, `-mingw.S`).
 2. Write `SHA256SUMS` again: `find . -type f ! -name SHA256SUMS ! -name README.md | sed 's|^\./||' | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS`.
-3. For another commit, change the line of the commit above, and say in the change which files differ.
+3. For another commit, change the line of the commit above, and say in the change which files differ. The test
+   that counts the masks fails where their count changed: look at each new one, and at whether HACL\* makes any in
+   a shape the test does not look for.
 4. Add the C file of `std` that names the new files to `UNITS` in `src/hacl.rs`, and a row to the table above.
