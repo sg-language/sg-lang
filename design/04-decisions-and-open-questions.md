@@ -86,6 +86,11 @@ SG's; the tables taken before, against C or Rust, are not run again. A case SG l
 it wins. *From 27 November to 29 November (choice 2078) SG was held to safe Rust doing the same work, the language
 that gives the same guarantee, with C as the yardstick.*
 
+*Changed on 22 December 2026 (choices 4055 and 4056).* What SG is measured against is **Go and Rust doing the same work**:
+its time, its time of the processor and its memory are each to be within 5% of the best build of either. How a place
+where SG is slower is read stays as above, C stays the ceiling, and tables with Zig in them are not run again
+([How it is measured](../benchmarks/method.md#the-rival-and-the-yardstick)).
+
 *Added on 12 November 2026.* We are not tied to a single language. Rust's guarantees, C#'s notation, Go's simplicity, Zig's
 smallness: what each language does best is taken in the form that fits us, and is not taken if it does not fit. A proposal is accepted not because
 "Rust does it this way" but because it fits the goals of this language.
