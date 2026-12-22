@@ -1,0 +1,92 @@
+// The order of two texts and the hash of one are found eight bytes at a time: texts of every length up to 40, with a
+// byte that differs at every place, held to an order worked out byte by byte.
+
+int byteOrder(read string a, read string b) {
+    var left = a.asBytes()
+    var right = b.asBytes()
+    for i in 0..left.length().min(right.length()) {
+        if left[i] != right[i] {
+            return left[i] < right[i] ? -1 : 1
+        }
+    }
+    return left.length().compare(right.length())
+}
+
+// `length` letters, the one at `place` another; at `place` = `length` none is.
+string letters(nint length, nint place, char other) {
+    var text = ""
+    for i in 0..length {
+        text.write(i == place ? other : (char)('b' + i % 7))
+    }
+    return text
+}
+
+void main() {
+    var others = List<char> { 'a', 'z', 'é' }
+    var besides = List<nint> { 0, 1, 7, 8, 9 }
+    long compared = 0
+    long wrong = 0
+    for length in 0..41 {
+        var whole = letters(length, length, 'b')
+        for place in 0..length + 1 {
+            // Before the letters, after them, and past ASCII, whose bytes have the top bit.
+            for other in read others {
+                var changed = letters(length, place, other)
+                // Beside a text of the same length, of one that is shorter and of one that is longer.
+                for beside in read besides {
+                    var longer = letters(length + beside, length + beside, 'b')
+                    compared += 2
+                    if changed.compare(longer) != byteOrder(changed, longer) { wrong += 1 }
+                    if longer.compare(changed) != byteOrder(longer, changed) { wrong += 1 }
+                }
+                if (changed == whole) != (byteOrder(changed, whole) == 0) { wrong += 1 }
+            }
+        }
+    }
+    print($"{compared} compared, {wrong} wrong")
+
+    // Every one of them as a key: each is found again, and what is not there is not.
+    var map = HashMap<string, nint>()
+    var set = HashSet<string>()
+    for length in 0..41 {
+        for place in 0..length + 1 {
+            var key = letters(length, place, 'z')
+            if set.add(key.clone()) {
+                map.add(key, length * 100 + place)
+            }
+        }
+    }
+    long lost = 0
+    long found = 0
+    for length in 0..41 {
+        for place in 0..length + 1 {
+            var value = map.get(letters(length, place, 'z')) ?? -1
+            if value != length * 100 + place { lost += 1 }
+            if map.contains(letters(length, place, 'y')) && place < length { found += 1 }
+        }
+    }
+    print($"{map.length()} keys, {lost} lost, {found} found that are not there")
+
+    // Taken out one after another, the others stay.
+    for length in 0..41 {
+        for place in 0..length + 1 {
+            if (length + place) % 2 == 0 { _ = map.remove(letters(length, place, 'z')) }
+        }
+    }
+    long left = 0
+    for entry in read map {
+        if entry.value / 100 % 2 != entry.value % 100 % 2 { left += 1 }
+    }
+    print($"{map.length()} keys left, {left} of them right")
+
+    var sorted = List<string>()
+    for length in 0..41 {
+        for place in 0..length + 1 { sorted.add(letters(length, place, place % 2 == 0 ? 'a' : 'é')) }
+    }
+    sorted.sort()
+    long order = 0
+    for i in 1..sorted.length() {
+        if byteOrder(sorted[i - 1], sorted[i]) > 0 { order += 1 }
+    }
+    print($"{sorted.length()} sorted, {order} out of order")
+}

@@ -2430,9 +2430,36 @@ static sg_string sg_clone(sg_str s) {
     memcpy(bytes, s.ptr, (size_t)s.len);
     return (sg_string){ bytes, s.len, s.len };
 }
+/* Eight bytes as the machine reads them, and turned round where it reads the least first. */
+static inline uint64_t sg_eight_at(const uint8_t* p) { uint64_t v; memcpy(&v, p, 8); return v; }
+static inline uint64_t sg_eight_turned(uint64_t v) {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+    return v;
+#else
+    return __builtin_bswap64(v);
+#endif
+}
 static inline bool sg_eq(sg_str a, sg_str b) { return a.len == b.len && (a.len == 0 || memcmp(a.ptr, b.ptr, (size_t)a.len) == 0); }
+/* The order of two texts is found in their first bytes more often than not, so those are looked at
+   here, eight at a time and with no call: read as one number whose first byte weighs most, eight
+   bytes are in the order `memcmp` gives them. Which is less is worked out before it is asked whether
+   they differ, so that the answer, which nobody can guess, is not made a branch. */
 static inline int sg_cmp(sg_str a, sg_str b) {
+#define SG_CMP_EIGHT(at) do { \
+        uint64_t x = sg_eight_turned(sg_eight_at(a.ptr + (at))), y = sg_eight_turned(sg_eight_at(b.ptr + (at))); \
+        int order = x < y ? -1 : 1; \
+        if (x != y) return order; \
+    } while (0)
     int64_t n = a.len < b.len ? a.len : b.len;
+    if (n >= 8) {
+        SG_CMP_EIGHT(0);
+        if (n >= 16) SG_CMP_EIGHT(8);
+        if (n <= 24) {
+            SG_CMP_EIGHT(n - 8);
+            return (a.len > b.len) - (a.len < b.len);
+        }
+    }
+#undef SG_CMP_EIGHT
     int c = n ? memcmp(a.ptr, b.ptr, (size_t)n) : 0;
     return c ? c : (a.len > b.len) - (a.len < b.len);
 }
@@ -3043,7 +3070,21 @@ static uint64_t sg_hash_bytes(uint64_t h, const uint8_t* data, int64_t len) {
         v3 ^= m; SG_SIPROUND v0 ^= m;
     }
     uint64_t last = (uint64_t)len << 56;
-    for (int64_t i = whole; i < len; i++) last |= (uint64_t)data[i] << (8 * (i - whole));
+    int64_t rest = len - whole;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    /* The bytes left over in one step, with some of those before them, or in two that overlap. */
+    if (rest > 0 && whole > 0) {
+        last |= sg_eight_at(data + len - 8) >> (64 - 8 * rest);
+        rest = 0;
+    } else if (rest >= 4) {
+        uint32_t first, end;
+        memcpy(&first, data, 4);
+        memcpy(&end, data + len - 4, 4);
+        last |= (uint64_t)first | (uint64_t)end << (8 * (rest - 4));
+        rest = 0;
+    }
+#endif
+    for (int64_t i = 0; i < rest; i++) last |= (uint64_t)data[whole + i] << (8 * i);
     v3 ^= last; SG_SIPROUND v0 ^= last;
     v2 ^= 0xff;
     SG_SIPROUND SG_SIPROUND SG_SIPROUND
@@ -3075,7 +3116,6 @@ static inline uint64_t sg_hash_fixed(uint64_t word) {
 #define SG_GONE 0x80
 #define SG_BYTES_LO 0x0101010101010101ULL
 #define SG_BYTES_HI 0x8080808080808080ULL
-#define SG_BYTES_7F 0x7F7F7F7F7F7F7F7FULL
 static inline uint64_t sg_ctrl_at(const uint8_t* ctrl) {
     uint64_t group;
     memcpy(&group, ctrl, 8);
@@ -3084,11 +3124,22 @@ static inline uint64_t sg_ctrl_at(const uint8_t* ctrl) {
 #endif
     return group;
 }
-/* The top bit of each byte that is `tag`, exactly: a byte matched by mistake would send the search
-   to a slot that holds no entry. */
+/* The top bit of each byte that is `tag`. The byte after one of them may be named too where it is
+   `tag ^ 1`, whose slot holds an entry as well, so that its key is compared for nothing; a slot that
+   holds none is never named, since its byte differs from every tag in the top bit. */
 static inline uint64_t sg_ctrl_tag(uint64_t group, uint8_t tag) {
+#ifdef __ARM_NEON
+    /* One instruction compares the eight bytes there. */
+    typedef uint8_t sg_eight __attribute__((vector_size(8)));
+    sg_eight bytes, tags = { tag, tag, tag, tag, tag, tag, tag, tag };
+    memcpy(&bytes, &group, 8);
+    bytes = (sg_eight)(bytes == tags);
+    memcpy(&group, &bytes, 8);
+    return group & SG_BYTES_HI;
+#else
     uint64_t x = group ^ (SG_BYTES_LO * tag);
-    return ~(((x & SG_BYTES_7F) + SG_BYTES_7F) | x | SG_BYTES_7F);
+    return (x - SG_BYTES_LO) & ~x & SG_BYTES_HI;
+#endif
 }
 static inline uint64_t sg_ctrl_empty(uint64_t group) { return group & (group << 1) & SG_BYTES_HI; }
 static inline uint64_t sg_ctrl_open(uint64_t group) { return group & SG_BYTES_HI; }
@@ -4309,7 +4360,12 @@ static bool sg_split_next(sg_iter* it, sg_str* out) {
     if (it->done) return false;
     sg_str rest = { SG_PAST(it->s.ptr, it->at), it->s.len - it->at };
     sg_str sep = it->sep.ptr ? it->sep : (sg_str){ it->mark, it->sep.len };
-    int64_t end = sg_find(rest, sep);
+    int64_t end;
+    /* Most parts are short: a separator of one byte is looked for in the next eight with no call. The
+       first of the bytes `sg_ctrl_tag` names is always one, whichever byte is sought. */
+    uint64_t near = sep.len == 1 && rest.len >= 8 ? sg_ctrl_tag(sg_ctrl_at(rest.ptr), sep.ptr[0]) : 0;
+    if (near) end = sg_ctrl_first(near);
+    else end = sg_find(rest, sep);
     if (end < 0) { it->done = true; *out = rest; return true; }
     *out = (sg_str){ rest.ptr, end };
     it->at += end + sep.len;
