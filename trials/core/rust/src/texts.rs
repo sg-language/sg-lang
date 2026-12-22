@@ -52,11 +52,11 @@ pub fn text_join(count: i64, rounds: i64) -> i64 {
 }
 
 pub fn text_find(count: i64, rounds: i64) -> i64 {
-    let mut text = words_with_commas(count);
-    text.push_str("missing");
+    let sought = ["missing", "returned", "refused", "delivered", "lost", "draft", "parcel", "closed"];
+    let text = words_with_commas(count) + "," + &sought.join(",");
     let mut sum = 0;
-    for _ in 0..rounds {
-        sum += text.find("missing").map_or(-1, |place| place as i64);
+    for round in 0..rounds {
+        sum += text.find(sought[(round % 8) as usize]).map_or(-1, |place| place as i64);
     }
     sum
 }

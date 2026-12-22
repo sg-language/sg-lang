@@ -18,8 +18,9 @@ use them together, in SG, Go and Rust (choice 4059). The accepted programs of a 
 
 Measured first with **1,000,000 items**, more than the caches near a core hold, and as the second input, which is not run
 while SG is mended, with **1,000 items**, which lie in the nearest cache. The two operations that move half the list each
-time take 20,000 items in place of a million. Each is repeated until SG took about 0.4 s on the day it was written; the
-work is the same for all three, and the rounds are never changed for a result.
+time take 20,000 items in place of a million. Each is repeated until SG took about 0.4 s on the day it was written, or more
+often, until making what it works on (the million texts, the map that is searched) took about a tenth of its time or less;
+the work is the same for all three, and the rounds are never changed for a result.
 
 Keys and numbers come from SplitMix64 over their place, so they are in no order and the same in every language. Each
 program prints a number that follows from its work, which must be the same in all three; that also keeps a compiler from
@@ -46,7 +47,7 @@ taking the work away.
 | `set-add` | `HashSet.add` | `map[K]struct{}` | `HashSet::insert` | More than half are there already |
 | `text-write` | `text.write` | `strings.Builder` | `push_str` | |
 | `text-join` | `$"…".toString()` | `+` | `format!` | A text of its own on the heap each time |
-| `text-find` | `indexOf` | `strings.Index` | `find` | The word stands at the end |
+| `text-find` | `indexOf` | `strings.Index` | `find` | The word stands at the end; another of eight each time, so that no compiler can search once and keep the answer |
 | `text-split` | `split` | `strings.SplitSeq` | `split` | Nothing is copied in any of the three |
 | `text-replace` | `replaceAll` | `strings.ReplaceAll` | `replace` | |
 | `text-upper` | `toUpper` | `strings.ToUpper` | `to_uppercase` | With letters outside ASCII; `ß` is left out, whose upper case the three do not agree on |
@@ -62,7 +63,7 @@ taking the work away.
 | Program | What it does | Why |
 |---|---|---|
 | `summary` | A log of 1 GB: how often each path was asked for, its time in all and its 50th and 99th percentile, and the lines of each user | Reading lines, cutting them, maps with texts as keys, lists in a map, sorting: everything above in its true proportion. The second input has two million long paths in place of a few thousand short ones |
-| `page` | 6,000,000 rows of CSV written as a table of HTML, 1 GB | Small pieces of text, looked at and written, as every server does. Go has CSV in its library and Rust takes the crate `csv`; SG has none, so its program cuts the fields itself, in 40 lines. The second input has long notes, nearly all in quotes |
+| `page` | 6,000,000 rows of CSV written as a table of HTML, 1 GB | Small pieces of text, looked at and written, as every server does. Go has CSV in its library and Rust takes the crate `csv`; SG has none, so its program cuts the fields itself, in 50 lines. The second input has long notes, nearly all in quotes |
 
 `summary` reads a line in SG and Rust as text, checked to be UTF-8, and in Go as bytes, which **favours Go** a little.
 
@@ -89,4 +90,17 @@ python3 trials/measure.py core --check    # only that every build prints the sam
 
 ## Changed since
 
-Nothing.
+All on 22 December 2026, the first three after the first numbers had been seen and SG had been mended (choice 4069), the
+last after the second inputs had been run (choice 4075):
+
+- **`text-find`** searched for one word in every round. At `-O3` the C compiler saw that the answer is the same each time
+  and searched once, so SG took 0.012 s for no work. It now searches for eight words in turn, in all three languages, a
+  thousand times in place of 2,500.
+- **Seven operations on texts** are repeated more often, since between 29% and 92% of their time went into making the
+  texts and not into what they are named after: `list-clone-texts` 4 to 70 times, `sort-texts` 1 to 12, `map-add-texts` 3 to
+  18, `map-find-texts` 2 to 50, `text-join` 4 to 70, `text-to-number` 20 to 90, `text-compare` 3 to 300. Copying the
+  list is so quick in Go, which shares the texts, that half of its time still goes into making them.
+- Each of the others was run at three numbers of rounds in SG, Go and Rust: the time grows with the rounds in all of them, so
+  no compiler took the work of a round away.
+- **`page` in SG** took a record apart from its beginning again at every line its quotes held, nine for each record of the
+  second input. It now goes on where the line before ended. The [numbers](../../benchmarks/core.md) show both.

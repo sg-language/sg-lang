@@ -3324,7 +3324,7 @@ fn the_trial_of_core() {
         ("sort-numbers", "-103113318269789656"), ("sort-sorted", "-441608026057"), ("sort-texts", "214"), ("sort-records", "181"),
         ("sort-nearly-sorted", "218"), ("map-add", "121"), ("map-find", "3540"), ("map-miss", "120"), ("map-remove", "3540"),
         ("map-loop", "3540"), ("map-count", "60"), ("map-add-texts", "121"), ("map-find-texts", "3540"), ("set-add", "50"),
-        ("text-write", "746"), ("text-join", "3528"), ("text-find", "690"), ("text-split", "568"), ("text-replace", "714"),
+        ("text-write", "746"), ("text-join", "3528"), ("text-find", "700"), ("text-split", "568"), ("text-replace", "714"),
         ("text-upper", "834"), ("text-characters", "66359"), ("text-to-number", "4226557040169281084"),
         ("text-from-number", "1296"), ("text-compare", "121"), ("owner-new", "3540"), ("shared-new", "3540"),
         ("shared-share", "864"),

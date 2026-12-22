@@ -26,6 +26,31 @@ timing a copy of the C without checks.
 An entry gets its **Why** when it is next looked at; nothing was measured again to give it one, and an entry
 without one has not been looked at since 27 November 2026.
 
+## The core
+
+Measured on 22 December 2026 against Go and Rust, macOS, ten rounds ([all the numbers](core.md)); each figure is SG over
+the best build of either.
+
+- **Counting in a map** (`map-count` 1.46, 0.356 s against `hashbrown`'s 0.244 with a quicker hash; the log of 1 GB
+  1.18; `knucleotide` 1.23 of the processor, and 39 MB against 23): a map keeps the order in which its keys were
+  added, so what is found is a place in a list, and then the entry there. **Why**: our library, by choice: the
+  order makes going over a map 12 times as quick as Rust's. Candidates: `withCapacity` for `HashMap` and `HashSet`,
+  which have none; fewer steps when a table grows.
+- **A list of texts copied** (`list-clone-texts`, 3.17 times Go and 1.67 of the processor, 0.90 of Rust): each text is
+  copied into a block of its own, where Go shares it. **Why**: a text of SG can be written to. Candidate: a short
+  text kept inside its own three words, which would serve maps with texts as keys as well, and touches every place
+  that lends a text.
+- **One more owner of a `shared` value** (`shared-share`, 1.75 times Go, which counts nothing; 1.25 times Rust's `Rc`).
+  **Why**: not found for the part over `Rc`; it is not the allocator, which was tried.
+- **A few numbers sorted** (`sort-numbers` 1.27 and `sort-sorted` 1.14 with 1,000 items, 0.75 and 1.02 with a million).
+  **Why**: not found. Comparing them in place of going byte by byte was tried and is slower, 0.157 s for 0.127.
+- **A text gone over by its characters** (`text-characters`, 1.09 and 1.50 times Go; Rust takes as long as SG). **Why**:
+  our code: a character of one byte and one of several share the end of the step. Kept apart, English took 0.76 of the
+  time, Turkish 1.6 times and Chinese 2.2 times as much, so it was left.
+- **`mandelbrot`** (1.11 times Rust, 0.263 s against 0.237, and 8.4 MB against 5.0). **Why**: not looked into yet.
+- **The memory of what grows** (a list of 8 MB, 18.2 MB held against 11.7; a text, 16.1 against 9.5, macOS). **Why**: our
+  allocator keeps the blocks a list left as it grew. To be looked at with memory under load.
+
 ## The library
 
 - **Rows of SQLite through the contracts of a database** (`IConnection` and `IRows` of the package `sql`,
