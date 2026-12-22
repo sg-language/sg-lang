@@ -10,6 +10,7 @@ mod lists;
 mod maps;
 mod owners;
 mod page;
+mod sessions;
 mod sorting;
 mod summary;
 mod text;
@@ -78,6 +79,19 @@ fn main() -> ExitCode {
             }
             return ExitCode::SUCCESS;
         }
+        ["sessions", sessions, requests, spread @ ("scattered" | "newest")] => {
+            if let (Ok(sessions @ 10..), Ok(requests @ 1..)) = (sessions.parse::<i64>(), requests.parse())
+                && sessions % 10 == 0
+                && sessions / 10 % 7_919 != 0
+            {
+                let crowd = sessions::Crowd { sessions, scattered: spread == "scattered" };
+                if let Err(cause) = sessions::live(&crowd, requests) {
+                    eprintln!("core: {cause}");
+                    return ExitCode::from(1);
+                }
+                return ExitCode::SUCCESS;
+            }
+        }
         [operation, count, rounds] => {
             if let (Ok(count @ 2..), Ok(rounds @ 1..)) = (count.parse(), rounds.parse())
                 && let Some(answer) = run(operation, count, rounds)
@@ -88,6 +102,6 @@ fn main() -> ExitCode {
         }
         _ => {}
     }
-    eprintln!("usage: core OPERATION COUNT ROUNDS | summary FILE | page FILE");
+    eprintln!("usage: core OPERATION COUNT ROUNDS | summary FILE | page FILE | sessions SESSIONS REQUESTS scattered|newest");
     ExitCode::from(2)
 }

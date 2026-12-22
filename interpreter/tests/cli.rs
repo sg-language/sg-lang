@@ -3343,6 +3343,43 @@ fn the_trial_of_core() {
     run_both_ways(&dir, &source, "core", &cases);
 }
 
+/// The service of `core` that lives long (choice 4076), told on its input what to do, interpreted and compiled: it
+/// answers what its versions in Go and in Rust answer (`python3 trials/memory.py --check` holds the three to one another).
+#[test]
+fn the_trial_of_a_service_that_lives_long() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_trial_of_a_service_that_lives_long");
+    std::fs::write(dir.join("turns.txt"), "fill\nserve\nexpire\nfill\nserve\nexpire\n").unwrap();
+    std::fs::write(dir.join("wrong.txt"), "fill\nnap\n").unwrap();
+    std::fs::write(dir.join("none.txt"), "").unwrap();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("trials").join("core").join("sg");
+    let source = source.to_string_lossy().into_owned();
+    let built = program(&dir, "core").to_string_lossy().into_owned();
+    assert_eq!(ran(&sg(&dir, &["build", &source, "--release", "-o", &built])), (0, String::new(), String::new()));
+    let cases: [(&[&str], &str, i32, &str); 6] = [
+        (&["100", "300", "scattered"], "turns.txt", 0, "ready\n100 sessions\n436581 bytes, 0 unknown\n90 gone, 10 left\n100 sessions\n442196 bytes, 0 unknown\n90 gone, 10 left\n"),
+        (&["200", "400", "newest"], "turns.txt", 0, "ready\n200 sessions\n590520 bytes, 0 unknown\n180 gone, 20 left\n200 sessions\n590578 bytes, 0 unknown\n180 gone, 20 left\n"),
+        (&["100", "1", "newest"], "wrong.txt", 2, "ready\n100 sessions\n"),
+        (&["105", "1", "newest"], "none.txt", 2, ""),
+        (&["79190", "1", "newest"], "none.txt", 2, ""),
+        (&["100", "1", "oldest"], "none.txt", 2, ""),
+    ];
+    let interpreter = env!("CARGO_BIN_EXE_sg");
+    for (words, input, code, expected) in cases {
+        for (way, mut command) in [("interpreted", Command::new(interpreter)), ("compiled", Command::new(&built))] {
+            if way == "interpreted" {
+                command.arg(&source);
+            }
+            command.arg("sessions").args(words).current_dir(&dir).stdin(std::fs::File::open(dir.join(input)).unwrap());
+            let (exit, printed, error) = ran(&command.finished());
+            assert_eq!((exit, error.is_empty()), (code, code == 0), "{words:?} {input}, {way}: {error}");
+            assert_eq!(printed, expected, "{words:?} {input}, {way}");
+        }
+    }
+}
+
 /// The programs of the public benchmark (choice 4060), run small, interpreted and compiled: each prints what the
 /// benchmark's own programs in Rust and, where the processor rounds as Rust does, in Go print.
 #[test]

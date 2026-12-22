@@ -101,6 +101,12 @@ was run).
   build is made for the one processor it runs on.
 - **The size** is that of the program stripped, and the lines those that are neither blank nor only a comment.
 
+**What a service holds of memory while it lives** is measured by `trials/memory.py` (choice 4076): it tells a program on
+its input what to do, looks at it from outside while it works, the moment its work ends, a second later and ten seconds later, three
+times over, and checks that every build answers the same. On macOS it reads the footprint of the process, on Linux its
+resident set without the pages it gave back; five rounds count, and the tables show the median. The builds of a round live side by side and
+work one at a time. Its [page](../trials/core/README.md#a-service-that-lives-long) says what is asked and why.
+
 The tables taken before 22 December 2026 show the best of five runs, with no time of the processor and no tuned build;
 those with Zig in them have it built twice, `ReleaseFast` and `ReleaseSafe`, which keeps its checks of bounds and
 overflow (1542). The size of Zig's `grep` leaves out PCRE2, which it loads as a shared library (about 650 KB).
@@ -156,4 +162,5 @@ python3 trials/measure.py std/json      # one module of std
 python3 trials/measure.py core --closing # the second input of each case
 python3 trials/measure.py --check       # only that the outputs are the same
 python3 trials/measure.py --tables FILE # the tables again, from the numbers of a run
+python3 trials/memory.py                # what a service that lives long holds of memory; --linux for Linux
 ```

@@ -4,11 +4,12 @@
 //     core OPERATION COUNT ROUNDS    the operation, ROUNDS times on COUNT items; prints a number that follows from it
 //     core summary FILE              a log told by its paths and its users
 //     core page FILE                 CSV written as a table of HTML
+//     core sessions SESSIONS REQUESTS scattered|newest    a service that lives long, told on its input what to do
 //
 // A wrong use is told on the standard error, with exit code 2; a file that cannot be read, with 1.
 
 void wrongUse() {
-    printError("usage: core OPERATION COUNT ROUNDS | summary FILE | page FILE")
+    printError("usage: core OPERATION COUNT ROUNDS | summary FILE | page FILE | sessions SESSIONS REQUESTS scattered|newest")
     exit(2)
 }
 
@@ -60,6 +61,19 @@ void main(List<string> args) {
         var told = args[0] == "summary" ? summary(args[1]) : page(args[1])
         if told is Error(cause) {
             printError($"core: {args[1]}: {cause}")
+            exit(1)
+        }
+        return
+    }
+    if args.length() == 4 && args[0] == "sessions" && (args[3] == "scattered" || args[3] == "newest") {
+        long sessions = long.parse(args[1]) ?? 0
+        long requests = long.parse(args[2]) ?? 0
+        if sessions < 10 || sessions % 10 != 0 || sessions / 10 % 7_919 == 0 || requests < 1 {
+            wrongUse()
+        }
+        var lived = live(Crowd { sessions = sessions, scattered = args[3] == "scattered" }, requests)
+        if lived is Error(cause) {
+            printError($"core: {cause}")
             exit(1)
         }
         return

@@ -1,0 +1,171 @@
+// A service that lives long, told on its input what to do, a word on each line, and measured from outside by
+// ../../memory.py while it does it and while it waits for the next word:
+//
+//     fill      the sessions that are missing begin, until there are SESSIONS of them
+//     serve     REQUESTS requests are answered, each for one of the sessions that are used in this turn
+//     expire    the sessions no request came for in this turn, nine of ten, are let go of; the next turn begins
+//
+// Each word is answered with one line, when its work is done. In every group of ten sessions one is used in a
+// turn: SCATTERED, it stands anywhere among the ten; NEWEST, those used are a tenth that began side by side.
+
+struct Session {
+    string user
+    long seen
+    long requests
+}
+
+struct Item {
+    long id
+    string name
+    long cents
+}
+
+struct Crowd {
+    long sessions
+    bool scattered
+
+    // The session of `group` that is used in `turn`.
+    long used(read this, long group, long turn) {
+        if this.scattered {
+            return group * 10 + below(group + turn * this.sessions, 10)
+        }
+        return (9 - turn % 10) * (this.sessions / 10) + group
+    }
+
+    bool isUsed(read this, long session, long turn) {
+        long group = this.scattered ? session / 10 : session % (this.sessions / 10)
+        return this.used(group, turn) == session
+    }
+
+    // The turn in which the session that has this place in `turn` began: one that was used was kept.
+    long begun(read this, long session, long turn) {
+        long first = turn
+        while first > 0 && this.isUsed(session, first - 1) {
+            first -= 1
+        }
+        return first
+    }
+
+    // What names a session, which nobody can guess: 32 digits.
+    string token(read this, long session, long begun) {
+        ulong place = (ulong)(session + begun * this.sessions)
+        return $"{mixed(place):x16}{mixed(place ^ 0x8000000000000000):x16}".toString()
+    }
+}
+
+struct Service {
+    HashMap<string, Session> sessions
+    // Counts what happens, in place of a clock.
+    long now
+
+    void fill(ref this, read Crowd crowd, long turn) {
+        for session in 0..crowd.sessions {
+            this.now += 1
+            if crowd.begun(session, turn) == turn {
+                this.sessions.add(crowd.token(session, turn), Session {
+                    user = $"user{session + turn * crowd.sessions}@example.com".toString(),
+                    seen = this.now,
+                    requests = 0,
+                })
+            }
+        }
+    }
+
+    // The answer to a request, as JSON; `null` when nobody knows its session.
+    string? answer(ref this, read string request) {
+        var token = read ""
+        long count = 0
+        for line in request.lines() {
+            if line.startsWith("GET /api/items?count=") {
+                count = long.parse(line[21..].split(' ').next() ?? "") ?? 0
+            } else if line.startsWith("Cookie: session=") {
+                token = line[16..]
+            }
+        }
+        if !this.sessions.contains(token) {
+            return null
+        }
+        var session = ref this.sessions[token]
+        session.seen = this.now
+        session.requests += 1
+        var items = List<Item>()
+        for i in 0..count {
+            long id = below(this.now * 31 + i, 1_000_000)
+            items.add(Item { id = id, name = $"item {id} of {session.user}".toString(), cents = id * 7 })
+        }
+        var text = "{\"items\":["
+        for item in read items {
+            if text.length() > 10 {
+                text.write(',')
+            }
+            text.write($"{{\"id\":{item.id},\"name\":\"{item.name}\",\"cents\":{item.cents}}}")
+        }
+        text.write("]}")
+        return text
+    }
+
+    // How many sessions were let go of, those last seen before `since`.
+    long expire(ref this, long since) {
+        var gone = List<string>()
+        for entry in read this.sessions {
+            if entry.value.seen < since {
+                gone.add(entry.key.clone())
+            }
+        }
+        for token in read gone {
+            _ = this.sessions.remove(token)
+        }
+        return gone.length()
+    }
+}
+
+// How many items a request asks for: ten, a thousand once in a hundred, twenty thousand once in ten thousand,
+// which is an answer of more than a megabyte.
+long wanted(long request) {
+    if request % 10_000 == 9_999 {
+        return 20_000
+    }
+    return request % 100 == 99 ? 1_000 : 10
+}
+
+Result<void, IoError> live(read Crowd crowd, long requests) {
+    var service = Service { sessions = HashMap<string, Session>(), now = 0 }
+    long groups = crowd.sessions / 10
+    long turn = 0
+    long since = 0
+    print("ready")
+    try Stdout.flush()
+    var word = ""
+    while try Stdin.readLine(ref word) {
+        if word == "fill" {
+            service.fill(crowd, turn)
+            print($"{service.sessions.length()} sessions")
+        } else if word == "serve" {
+            since = service.now + 1
+            long bytes = 0
+            long unknown = 0
+            for i in 0..requests {
+                service.now += 1
+                // Every group in turn, in no order: 7919 is prime and does not divide their number.
+                long session = crowd.used(i * 7_919 % groups, turn)
+                var request = $"GET /api/items?count={wanted(i)} HTTP/1.1\r\nHost: shop.example.com\r\nAccept: application/json\r\nCookie: session={crowd.token(session, crowd.begun(session, turn))}\r\n\r\n".toString()
+                var answer = service.answer(request)
+                if answer is not null {
+                    bytes += answer.length()
+                } else {
+                    unknown += 1
+                }
+            }
+            print($"{bytes} bytes, {unknown} unknown")
+        } else if word == "expire" {
+            long gone = service.expire(since)
+            turn += 1
+            print($"{gone} gone, {service.sessions.length()} left")
+        } else {
+            printError($"core: no such word: {word}")
+            exit(2)
+        }
+        try Stdout.flush()
+    }
+    return Ok()
+}
