@@ -37,3 +37,9 @@ bad [LPT³.txt] LPT³.txt: invalid input
 bad [ab] a\u{85}b: invalid input
 bad [ab] a\u{9b}b: invalid input
 ok  [a b] -> files\a b
+c3a9: false, one part: false
+61c28562: false, one part: false
+612f80: false, one part: false
+ff: false, one part: false
+f48fbdbf: true, one part: true
+f48fbc80: true, one part: true
