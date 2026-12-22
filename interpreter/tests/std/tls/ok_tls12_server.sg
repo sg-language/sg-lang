@@ -30,6 +30,11 @@ struct Plan : IClonable {
     List<string> certificates = List<string>()
     List<string> serverProtocols = List<string>()
     bool only13 = false
+    // Another signer holds the server's keys (choice 4031), and signs by SHA-384 alone when `narrow`;
+    // a source gives the first certificate, asked at the hello (choice 4030).
+    bool signer = false
+    bool narrow = false
+    bool sourced = false
     // The client's hello. Each list empty for what a client sends most.
     ushort version = 0x0303
     List<ushort> versions = List<ushort>()
@@ -751,13 +756,50 @@ TlsCertificate certificateOf(read HashMap<string, string> pems, read string name
     }
 }
 
+// A key held elsewhere: its signature comes after the loop turned.
+struct Elsewhere : ISigner {
+    PrivateKey key
+    bool narrow
+
+    public PublicKey publicKey(read this) {
+        return this.key.publicKey()
+    }
+
+    public bool signs(read this, Signature algorithm) {
+        return !this.narrow || algorithm == Signature.EcdsaP384Sha384 || algorithm == Signature.EcdsaP256Sha384
+    }
+
+    public async Result<List<byte>, CryptoError> signAsync(read this, Signature algorithm, read byte[] message, read CancellationToken token) {
+        _ = await Task.delay(1, token)
+        return await this.key.signAsync(algorithm, message, token)
+    }
+}
+
+struct One : ICertificateSource {
+    shared TlsCertificate certificate
+
+    public async Result<shared TlsCertificate?, TlsError> certificateAsync(read this, read TlsHello hello, read CancellationToken token) {
+        _ = await Task.delay(1, token)
+        return Ok(hello.name is null ? null : share this.certificate)
+    }
+}
+
 // Answers the first connection of `listener` as `plan` says, echoes what it reads until the end,
 // and says what it saw.
 async Result<string, IoError> serve(TcpListener listener, Plan plan, HashMap<string, string> pems) {
     var tcp = try await listener.acceptAsync()
     var options = TlsServerOptions { protocols = plan.serverProtocols.clone(), lowest = plan.only13 ? TlsVersion.Tls13 : TlsVersion.Tls12 }
     for name in read plan.certificates {
-        options.certificates.add(certificateOf(pems, name))
+        if plan.signer {
+            var chain = Certificate.fromPem(pems[name]) ?? panic("a chain")
+            var signer = new Elsewhere { key = keyOf(pems[$"{name} key".toString()]), narrow = plan.narrow }
+            options.certificates.add(TlsCertificate.signedBy(chain, signer) ?? panic("the signer"))
+        } else {
+            options.certificates.add(certificateOf(pems, name))
+        }
+    }
+    if plan.sourced {
+        options.source = new One { certificate = new shared (options.certificates.removeLast() ?? panic("no certificate")) }
     }
     // A token that can be cancelled, so the handshake has no limit of 10 seconds: interpreted, a
     // signature of RSA or over P-384 takes long when the machine is busy.
@@ -855,6 +897,13 @@ async Result<void, IoError> main() {
     try await run(Plan { name = "a P-384 server, the scheme of SHA-256", certificates = List<string> { "p384" }, schemes = List<ushort> { 0x0403 } }, pems)
     try await run(Plan { name = "a P-256 server, the scheme of SHA-384", schemes = List<ushort> { 0x0503 } }, pems)
     try await run(Plan { name = "ECDHE over P-256, the server's preferred of those offered", groups = List<ushort> { P384Code, P256Code } }, pems)
+    // A signer and a source of the program's own.
+    try await run(Plan { name = "a signer elsewhere", signer = true }, pems)
+    try await run(Plan { name = "a signer of RSA elsewhere", signer = true, certificates = List<string> { "rsa" } }, pems)
+    try await run(Plan { name = "a signer by SHA-384 alone, the client's second scheme", signer = true, narrow = true, certificates = List<string> { "p384" }, schemes = List<ushort> { 0x0403, 0x0503 } }, pems)
+    try await run(Plan { name = "a signer by SHA-384 alone, SHA-256 offered alone", signer = true, narrow = true, certificates = List<string> { "p384" }, schemes = List<ushort> { 0x0403 } }, pems)
+    try await run(Plan { name = "a source, its signer elsewhere", signer = true, sourced = true }, pems)
+    try await run(Plan { name = "a source with none for a client of no name, and no list", sourced = true, serverName = "" }, pems)
     try await run(Plan { name = "ECDHE over P-384", certificates = List<string> { "p384" }, groups = List<ushort> { P384Code } }, pems)
     try await run(Plan { name = "the certificate of the curve the client names", certificates = List<string> { "p256", "p384" }, groups = List<ushort> { X25519Code, P384Code } }, pems)
     try await run(Plan { name = "the certificate of RSA, for suites of RSA alone", certificates = List<string> { "p256", "rsa" }, suites = List<ushort> { 0xc02f } }, pems)

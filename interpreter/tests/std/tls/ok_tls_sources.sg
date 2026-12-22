@@ -1,0 +1,211 @@
+// What a server of TLS takes of a program: a source of certificates that finds each name as it is
+// asked for (choice 4030), and a key that is not in memory (`ISigner`, choice 4031), against the
+// client of `std`. Two customers have certificates of their own in a table reached with a wait, each
+// looked up once; what the table does not know is the list's. A signer is waited for, says by which
+// algorithms it signs, fails in its own words, and is given up with the time of the handshake; one
+// whose key is another's is refused as the certificate is made. Then `PrivateKey` as an `ISigner`,
+// and a copy of each kind of public key. The certificates and keys are those of `p384.sh`.
+
+PrivateKey keyOf(read HashMap<string, string> pems, read string name) {
+    return PrivateKey.fromPem(pems[$"{name} key".toString()].replaceAll("TESTING KEY", "PRIVATE KEY")) ?? panic("the key")
+}
+
+List<Certificate> chainOf(read HashMap<string, string> pems, read string name) {
+    return Certificate.fromPem(pems[name]) ?? panic("the chain")
+}
+
+TlsCertificate certificateOf(read HashMap<string, string> pems, read string name) {
+    return TlsCertificate.create(chainOf(pems, name), keyOf(pems, name)) ?? panic("the certificate")
+}
+
+// ---- a table of customers
+
+struct Kept {
+    HashMap<string, shared TlsCertificate> certificates = HashMap<string, shared TlsCertificate>()
+    int looked = 0
+}
+
+struct Customers : ICertificateSource {
+    // The name of each customer, and its certificate in the input.
+    HashMap<string, string> table
+    HashMap<string, string> pems
+    shared locked Kept kept
+
+    public async Result<shared TlsCertificate?, TlsError> certificateAsync(read this, read TlsHello hello, read CancellationToken token) {
+        var name = read hello.name
+        if name is null {
+            return Ok(null)
+        }
+        var row = read this.table.get(name)
+        if row is null {
+            return Ok(null)
+        }
+        if row == "broken" {
+            return Error(TlsError.Io(IoError.ConnectionRefused))
+        }
+        lock this.kept as kept {
+            var had = read kept.certificates.get(name)
+            if had is not null {
+                return Ok(share had)
+            }
+        }
+        _ = await Task.delay(2, token)
+        var made = new shared certificateOf(this.pems, row)
+        lock this.kept as kept {
+            kept.looked += 1
+            kept.certificates.add(name.clone(), share made)
+        }
+        return Ok(made)
+    }
+}
+
+// ---- a key in a service
+
+enum Mood : ICopyable, IEquatable {
+    Signs
+    Refuses
+    // Answers after the handshake was given up.
+    Sleeps
+}
+
+struct Service : ISigner {
+    PublicKey known
+    PrivateKey far
+    Mood mood
+    // The one algorithm it signs by, or all of its key.
+    Signature? alone
+
+    public PublicKey publicKey(read this) {
+        return this.known.clone()
+    }
+
+    public bool signs(read this, Signature algorithm) {
+        return this.alone is null || this.alone == algorithm
+    }
+
+    public async Result<List<byte>, CryptoError> signAsync(read this, Signature algorithm, read byte[] message, read CancellationToken token) {
+        if await Task.delay(this.mood == Mood.Sleeps ? 60000 : 2, token) is Error(_) {
+            return Error(CryptoError.Other("the service did not answer in time"))
+        }
+        if this.mood == Mood.Refuses {
+            return Error(CryptoError.Other("the service refused: no such key"))
+        }
+        return this.far.sign(algorithm, message)
+    }
+}
+
+TlsServerOptions signedElsewhere(read HashMap<string, string> pems, read string name, Mood mood, Signature? alone) {
+    var key = keyOf(pems, name)
+    var signer = new Service { known = key.publicKey(), far = key, mood = mood, alone = alone }
+    return TlsServerOptions { certificates = List<TlsCertificate> { TlsCertificate.signedBy(chainOf(pems, name), signer) ?? panic("the signer") } }
+}
+
+// ---- a handshake of both sides of `std`
+
+async string serve(TcpListener listener, shared TlsServerOptions options, int limit) {
+    var tcp = await listener.acceptAsync() ?? panic("a connection")
+    var time = CancellationSource()
+    if limit > 0 {
+        time.cancelAfter(limit)
+    }
+    match await TlsStream.acceptAsync(tcp, options, time.token()) {
+        Ok(tls) => {
+            var saw = $"asked for {tls.serverName() ?? "no name"}, signed by {tls.signature()}".toString()
+            _ = await tls.closeAsync()
+            return saw
+        }
+        Error(e) => return $"{e}".toString()
+    }
+}
+
+async void meet(string what, shared TlsServerOptions options, string host, read HashMap<string, string> pems, int limit = 0) {
+    var listener = TcpListener.bind("127.0.0.1:0") ?? panic("a port")
+    var tcp = await TcpStream.connectAsync($"127.0.0.1:{listener.port()}".toString()) ?? panic("a connection")
+    var serving = serve(listener, share options, limit)
+    var time = CancellationSource()
+    var asks = TlsClientOptions { roots = Roots.fromPem($"{pems["root"]}{pems["namesRoot"]}".toString()) ?? panic("the roots") }
+    print(what)
+    match await TlsStream.connectAsync(tcp, host, asks, time.token()) {
+        Ok(tls) => {
+            print($"  client: the certificate of {tls.peerCertificates()[0].names()[0]}, signed by {tls.signature()}")
+            _ = await tls.closeAsync()
+        }
+        Error(e) => {
+            if limit == 0 {
+                print($"  client: {e}")
+            }
+        }
+    }
+    print($"  server: {await serving}")
+}
+
+void copied(read string what, read PrivateKey key, Signature algorithm) {
+    var message = "a message".asBytes()
+    var signature = key.sign(algorithm, message) ?? panic("a signature")
+    var other = key.publicKey().clone()
+    print($"  {what}: {(other.verify(algorithm, message, signature) is Ok ? "checks" : "does not check")}, {(other.toDer() == key.publicKey().toDer() ? "the same bytes" : "other bytes")}")
+}
+
+async Result<void, IoError> main() {
+    var pems = HashMap<string, string>()
+    string line = ""
+    string name = ""
+    var pem = ""
+    while try await Stdin.readLineAsync(ref line) {
+        if line.startsWith("== ") {
+            if name.length() > 0 {
+                pems.add(name, pem)
+            }
+            name = line[3..].clone()
+            pem = ""
+            continue
+        }
+        pem.write(line)
+        pem.write("\n")
+    }
+    pems.add(name, pem)
+
+    var kept = new shared locked Kept {}
+    var table = HashMap<string, string>()
+    table.add("www.example.net", "exact")
+    table.add("shop.example.net", "wild")
+    table.add("away.example.net", "broken")
+    var customers = new shared TlsServerOptions { certificates = List<TlsCertificate> { certificateOf(pems, "p256") }, source = new Customers { table = table, pems = pems.clone(), kept = share kept } }
+    await meet("a customer", share customers, "www.example.net", pems)
+    await meet("another", share customers, "shop.example.net", pems)
+    await meet("the first again", share customers, "www.example.net", pems)
+    await meet("a name of no customer: the list's", share customers, "server.example.com", pems)
+    await meet("a client that names an address: the list's", share customers, "127.0.0.1", pems)
+    await meet("a table that is away", share customers, "away.example.net", pems)
+    lock kept as k {
+        print($"looked up {k.looked} times")
+    }
+
+    await meet("a key in a service", new shared signedElsewhere(pems, "p256", Mood.Signs, null), "server.example.com", pems)
+    await meet("a key of RSA in a service", new shared signedElsewhere(pems, "rsa", Mood.Signs, null), "server.example.com", pems)
+    await meet("a service that signs by PSS with SHA-512 alone", new shared signedElsewhere(pems, "rsa", Mood.Signs, Signature.RsaPssSha512), "server.example.com", pems)
+    await meet("a service that signs by nothing TLS takes", new shared signedElsewhere(pems, "p384", Mood.Signs, Signature.EcdsaP384Sha256), "server.example.com", pems)
+    await meet("a service that refuses", new shared signedElsewhere(pems, "p256", Mood.Refuses, null), "server.example.com", pems)
+    await meet("a service that sleeps past the handshake's time", new shared signedElsewhere(pems, "p256", Mood.Sleeps, null), "server.example.com", pems, 300)
+
+    var other = keyOf(pems, "other")
+    match TlsCertificate.signedBy(chainOf(pems, "p256"), new Service { known = other.publicKey(), far = other, mood = Mood.Signs, alone = null }) {
+        Ok(_) => print("a signer of another key: taken")
+        Error(e) => print($"a signer of another key: {e}")
+    }
+
+    ISigner* signer = new keyOf(pems, "p384")
+    print($"a key in memory signs by SHA-384 {signer.signs(Signature.EcdsaP384Sha384)}, by RSA {signer.signs(Signature.RsaPssSha256)}, by P-256 {signer.signs(Signature.EcdsaP256Sha256)}")
+    var signature = await signer.signAsync(Signature.EcdsaP384Sha384, "a message".asBytes(), CancellationToken.None) ?? panic("a signature")
+    print($"  {(signer.publicKey().verify(Signature.EcdsaP384Sha384, "a message".asBytes(), signature) is Ok ? "checks" : "does not check")}")
+    match await signer.signAsync(Signature.Ed25519, "a message".asBytes(), CancellationToken.None) {
+        Ok(_) => print("  by Ed25519: signed")
+        Error(e) => print($"  by Ed25519: {e}")
+    }
+    print("copies of public keys")
+    copied("P-256", keyOf(pems, "p256"), Signature.EcdsaP256Sha256)
+    copied("P-384", keyOf(pems, "p384"), Signature.EcdsaP384Sha384)
+    copied("Ed25519", keyOf(pems, "ed25519"), Signature.Ed25519)
+    copied("RSA", keyOf(pems, "rsa"), Signature.RsaPkcs1Sha256)
+    return Ok()
+}

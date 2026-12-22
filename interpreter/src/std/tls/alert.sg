@@ -95,10 +95,13 @@ public open union TlsError : IFormattable {
     // is not the key of the first certificate, or of a kind TLS does not sign with; what is wrong,
     // never a byte of the key.
     Key(string message)
+    // What a server's own source of certificates (`ICertificateSource`) or signer (`ISigner`) failed
+    // with, in its words (choice 4033): the client was sent the alert `InternalError`.
+    Other(string cause)
 
     // `a read or a write failed: ` and the error of the stream, `this side sent the alert `,
-    // `the other side sent the alert `, the error of the certificate, or `the key cannot be used: `
-    // and what is wrong with it.
+    // `the other side sent the alert `, the error of the certificate, `the key cannot be used: `
+    // and what is wrong with it, or the words of a source or of a signer.
     public void format(read this, ref Formatter f) {
         match this {
             Io(e) => f.write($"a read or a write failed: {e}")
@@ -106,6 +109,7 @@ public open union TlsError : IFormattable {
             AlertReceived(alert) => f.write($"the other side sent the alert {alert}")
             Certificate(e) => f.write($"{e}")
             Key(message) => f.write($"the key cannot be used: {message}")
+            Other(cause) => f.write(cause)
         }
     }
 }

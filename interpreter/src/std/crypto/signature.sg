@@ -56,7 +56,7 @@ enum KeyKind : ICopyable, IEquatable {
 
 // A key that checks signatures. It is made from the bytes of a public key, which are checked to
 // be a point of the curve, and is never anything but the kind it was made as (choice 3341).
-public struct PublicKey {
+public struct PublicKey : IClonable {
     KeyKind kind
     // Ed25519: the 32 bytes of the key; P-256: x and y, 32 bytes each; P-384: x and y, 48 bytes
     // each.
@@ -120,6 +120,14 @@ public struct PublicKey {
     // The public key of SPKI in DER (choice 3353), as `fromPem` reads it.
     public Result<PublicKey, CryptoError> fromDer(read byte[] der) {
         return publicFromDer(der)
+    }
+
+    // Another of the same key.
+    public PublicKey clone(read this) {
+        if this.kind == KeyKind.Rsa {
+            return PublicKey { kind = this.kind, held = List<byte>(), rsa = rsaPublicOf(this.rsa) }
+        }
+        return PublicKey { kind = this.kind, held = this.held.clone() }
     }
 
     // This key as SPKI in PEM, `-----BEGIN PUBLIC KEY-----`, as OpenSSL writes it (choice 3352).
@@ -200,6 +208,41 @@ public struct PublicKey {
     }
 }
 
+// What signs with a private key the program may never hold (choice 4032): `PrivateKey`, a key in
+// the memory of the program, or a type of a package whose key stays in a service of a cloud or in a
+// module of hardware. A server of TLS signs its handshakes by one (`TlsCertificate.signedBy`).
+//
+// ```sg
+// struct ServiceKey : ISigner {
+//     PublicKey known
+//     shared HttpClient client
+//
+//     public PublicKey publicKey(read this) {
+//         return this.known.clone()
+//     }
+//
+//     public async Result<List<byte>, CryptoError> signAsync(read this, Signature algorithm, read byte[] message, read CancellationToken token) {
+//         var hash = Sha256.of(message)
+//         ...
+//     }
+// }
+// ```
+public interface ISigner : ISendable {
+    // The public key that checks what this signs, known without waiting.
+    PublicKey publicKey(read this)
+    // Whether it signs by `algorithm`, one its kind of key can: a service may sign by one of them
+    // alone, as with a key over P-384 by SHA-384 and not by SHA-256. A signer that signs by all of
+    // them has this body.
+    bool signs(read this, Signature algorithm) {
+        _ = algorithm
+        return true
+    }
+    // The signature of `message`, the whole of it and not its hash, in the form `Signature` says for
+    // `algorithm`: for ECDSA the DER of its two numbers. One it cannot make is `CryptoError.Other`
+    // with why. `token` is cancelled when the signature is waited for no more.
+    async Result<List<byte>, CryptoError> signAsync(read this, Signature algorithm, read byte[] message, read CancellationToken token)
+}
+
 // A key that signs. It is made from the bytes of a private key, is not copied, not compared,
 // written as `***`, and wiped where it ends (choice 3336). Its bytes come from `SecureRandom`, or
 // from a file of the program, which wipes them when it has no more use for them.
@@ -212,7 +255,7 @@ public struct PublicKey {
 // List<byte> signature = try signer.sign(Signature.Ed25519, message)
 // try signer.publicKey().verify(Signature.Ed25519, message, signature)
 // ```
-public struct PrivateKey : IDisposable, IFormattable {
+public struct PrivateKey : ISigner, IDisposable, IFormattable {
     KeyKind kind
     // Ed25519: the 96 bytes HACL* makes of a seed (the public key, the scalar, the prefix), then
     // the seed, which a file holds; P-256 and P-384: the scalar, 32 or 48 bytes big-endian. In
@@ -352,6 +395,24 @@ public struct PrivateKey : IDisposable, IFormattable {
             }
             Rsa => return PublicKey { kind = KeyKind.Rsa, held = List<byte>(), rsa = rsaPublicOf(this.rsa) }
         }
+    }
+
+    // Whether `algorithm` is one of this key's kind.
+    public bool signs(read this, Signature algorithm) {
+        match algorithm {
+            Ed25519 => return this.kind == KeyKind.Ed25519
+            EcdsaP256Sha256 => return this.kind == KeyKind.EcdsaP256
+            EcdsaP256Sha384 => return this.kind == KeyKind.EcdsaP256
+            EcdsaP384Sha384 => return this.kind == KeyKind.EcdsaP384
+            EcdsaP384Sha256 => return this.kind == KeyKind.EcdsaP384
+            _ => return this.kind == KeyKind.Rsa
+        }
+    }
+
+    // `sign`, as an `ISigner` signs: the key is in memory, so nothing is waited for.
+    public async Result<List<byte>, CryptoError> signAsync(read this, Signature algorithm, read byte[] message, read CancellationToken token) {
+        _ = token
+        return this.sign(algorithm, message)
     }
 
     // The signature of `message` by `algorithm`. An algorithm this key does not sign by is

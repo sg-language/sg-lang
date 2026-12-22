@@ -8,7 +8,9 @@
 // - `certificates`: the name the client asks for (SNI) chooses one: a certificate that holds the
 //   name written whole, then one whose wildcard stands for it, then the first of the list, also
 //   for a client that names none. Among those, the first whose key signs by a scheme the client
-//   takes. At least one.
+//   takes. At least one, unless there is a `source`.
+// - `source`: gives the certificate of a name as its client asks (choice 4030), before the list is
+//   looked in; what it has none for is the list's.
 // - `protocols`: the protocols of ALPN (RFC 7301) the server speaks, as `h2` and `http/1.1`, the
 //   one preferred first; the server chooses the first of them the client offers. A client that
 //   offers protocols and none of these is refused with `NoApplicationProtocol`; one that offers
@@ -19,15 +21,57 @@
 //   ECDHE, an AEAD and the extended master secret alone (choice 3120).
 public struct TlsServerOptions {
     public List<TlsCertificate> certificates = List<TlsCertificate>()
+    public ICertificateSource*? source = null
     public List<string> protocols = List<string>()
     public TlsVersion lowest = TlsVersion.Tls12
+}
+
+// What a client asks for as it reaches a server, given to an `ICertificateSource`.
+public struct TlsHello {
+    // The name it asks for (SNI), in small letters and without a last dot; `null` when it names
+    // none, as a client that reaches an address does not. The client chose it, and any text of
+    // printable ASCII may come.
+    public string? name
+    // The extension of ALPN as it came.
+    List<byte> alpn
+
+    // Whether the client offers `protocol` by ALPN: `h2`, or the `acme-tls/1` an authority asks for
+    // to see that the name is the server's (RFC 8737).
+    public bool offers(read this, read string protocol) {
+        var wire = Wire.over(this.alpn)
+        _ = wire.u16()
+        while !wire.bad && !wire.atEnd() {
+            nint length = wire.u8()
+            nint at = wire.take(length)
+            if !wire.bad && this.alpn[at..at + length] == protocol.asBytes() {
+                return true
+            }
+        }
+        return false
+    }
+}
+
+// Where a server finds the certificate of a name while its clients come (choice 4030): a table of a
+// database with a name for each customer, an authority asked at the first client of a name, files
+// that are read again. One value for every listener it is given to, lent `read`: what it keeps
+// between clients is `locked`.
+//
+// It is asked at every handshake, so it keeps what it found. Anybody can ask for any name, and a
+// source that goes out to an authority or a database for a name looks first whether the name is one
+// of its own.
+public interface ICertificateSource : ISendable {
+    // The certificate for the client of `hello`; `null` for a name it has none for, which gets one
+    // of `TlsServerOptions.certificates`, or the alert `UnrecognizedName` when that is empty. An error
+    // ends the handshake with the alert `InternalError`, and `acceptAsync` gives it as
+    // `TlsError.Other`. `token` is cancelled when the time of the handshake is over.
+    async Result<shared TlsCertificate?, TlsError> certificateAsync(read this, read TlsHello hello, read CancellationToken token)
 }
 
 // A chain of certificates, the server's own first, and the key of the first, as a server of TLS
 // sends and signs with them (choice 3498).
 public struct TlsCertificate {
     List<Certificate> certificates
-    PrivateKey key
+    ISigner* signer
     KeyOf kind
     // The `certificate_list` of TLS 1.3's Certificate message, made once: each certificate with no
     // extensions.
@@ -37,6 +81,12 @@ public struct TlsCertificate {
     // the key of the first. A chain with no certificate, a key that is not the first
     // certificate's, and a key TLS does not sign with are `TlsError.Key`.
     public Result<TlsCertificate, TlsError> create(List<Certificate> chain, PrivateKey key) {
+        return TlsCertificate.signedBy(chain, new key)
+    }
+
+    // `create`, for a key that is not in the program's memory (choice 4031): `signer` signs each
+    // handshake, waited for within the time of the handshake.
+    public Result<TlsCertificate, TlsError> signedBy(List<Certificate> chain, ISigner* signer) {
         if chain.length() == 0 {
             return Error(TlsError.Key("the chain holds no certificate"))
         }
@@ -46,7 +96,7 @@ public struct TlsCertificate {
         if kind == KeyOf.Other {
             return Error(TlsError.Key("the first certificate's key is not of P-256, P-384, Ed25519 or RSA"))
         }
-        if key.publicKey().toDer()[..] != spki {
+        if signer.publicKey().toDer()[..] != spki {
             return Error(TlsError.Key("it is not the key of the first certificate"))
         }
         var entries = List<byte>()
@@ -58,7 +108,7 @@ public struct TlsCertificate {
         if entries.length() > MostHandshakeBytes - 8 {
             return Error(TlsError.Key("the chain is longer than a message of the handshake holds (64 KB)"))
         }
-        return Ok(TlsCertificate { certificates = chain, key = key, kind = kind, entries = entries })
+        return Ok(TlsCertificate { certificates = chain, signer = signer, kind = kind, entries = entries })
     }
 
     // The chain in the PEM file `chainPath` (every block `CERTIFICATE`, the server's own first)
@@ -114,9 +164,9 @@ public struct TlsCertificate {
 }
 
 // The server's side, waiting for the client's hello; `InvalidInput` for options with no
-// certificate, or a protocol of no bytes or of more than 255.
+// certificate and no source of them, or a protocol of no bytes or of more than 255.
 Result<TlsSide, TlsError> acceptSide(read TlsServerOptions options) {
-    if options.certificates.length() == 0 {
+    if options.certificates.length() == 0 && options.source is null {
         return Error(TlsError.Io(IoError.InvalidInput))
     }
     for protocol in read options.protocols {
@@ -157,18 +207,19 @@ struct HelloParts {
 // Answers the client's hello that waits, with `options`: a request to try again with another
 // group, or the server's flight (its hello, then under the keys of the handshake its extensions,
 // certificate, signature and Finished). Then the messages and the records that came after the
-// hello are read.
-void answerHello(ref TlsSide side, read TlsServerOptions options) {
+// hello are read. It waits for a source of certificates and for a signer of the program's own, within
+// `token`.
+async void answerHello(ref TlsSide side, read TlsServerOptions options, read CancellationToken token) {
     side.helloWaiting = false
     var message = side.clientHello.replace(List<byte>())
-    helloOf(ref side, message, options)
+    await helloOf(ref side, message, options, token)
     if side.step != Step.Failed {
         side.messages(TlsClientOptions {})
         side.process(TlsClientOptions {})
     }
 }
 
-void helloOf(ref TlsSide side, read byte[] message, read TlsServerOptions options) {
+async void helloOf(ref TlsSide side, read byte[] message, read TlsServerOptions options, read CancellationToken token) {
     var body = message[4..]
     var wire = Wire.over(body)
     ushort legacyVersion = wire.u16()
@@ -262,7 +313,7 @@ void helloOf(ref TlsSide side, read byte[] message, read TlsServerOptions option
             // its own version is looked at.
             side.fail(TlsAlert.InappropriateFallback)
         } else if offers12 && !side.only13 {
-            hello12(ref side, message, parts, body[suites..suites + suitesLength], body[compression..compression + compressionLength], options)
+            await hello12(ref side, message, parts, body[suites..suites + suitesLength], body[compression..compression + compressionLength], options, token)
         } else {
             side.fail(TlsAlert.ProtocolVersion)
         }
@@ -360,15 +411,23 @@ void helloOf(ref TlsSide side, read byte[] message, read TlsServerOptions option
         }
     }
     // The name asked for, the certificate and the scheme it signs by, and the protocol.
+    string? asked = null
     if parts.names >= 0 {
         match nameOf(body[parts.names..parts.names + parts.namesLength]) {
-            Ok(name) => side.serverName = name
+            Ok(name) => asked = name
             Error(alert) => {
                 side.fail(alert)
                 return
             }
         }
     }
+    if side.retried && !sameName(asked, side.serverName) {
+        // The second hello is the first but for its share (RFC 8446 section 4.1.2), and the
+        // certificate was chosen by the name of the first.
+        side.fail(TlsAlert.IllegalParameter)
+        return
+    }
+    side.serverName = asked
     var schemes = body[parts.schemes..parts.schemes + parts.schemesLength]
     var schemeWire = Wire.over(schemes)
     nint schemesLength = schemeWire.u16()
@@ -377,10 +436,14 @@ void helloOf(ref TlsSide side, read byte[] message, read TlsServerOptions option
         side.fail(TlsAlert.DecodeError)
         return
     }
+    if !side.retried && !await askSource(ref side, options, body[parts.alpn.max(0)..parts.alpn.max(0) + parts.alpnLength], token) {
+        return
+    }
+    var given = share side.given
     ushort scheme = 0
-    nint? found = certificateFor(options, side.serverName, schemes[schemesAt..schemesAt + schemesLength], List<byte>(), List<byte>(), false, ref scheme)
+    nint? found = certificateFor(options, given, side.serverName, schemes[schemesAt..schemesAt + schemesLength], List<byte>(), List<byte>(), false, ref scheme)
     if found is null {
-        side.fail(TlsAlert.HandshakeFailure)
+        side.fail(noCertificate(options, given))
         return
     }
     nint index = found
@@ -407,7 +470,73 @@ void helloOf(ref TlsSide side, read byte[] message, read TlsServerOptions option
         retry(ref side, body[session..session + sessionLength], suite, wanted)
         return
     }
-    flight(ref side, body[session..session + sessionLength], shares[shareAt..shareAt + shareLength], group, options.certificates[index], scheme)
+    if given is not null {
+        await flight(ref side, body[session..session + sessionLength], shares[shareAt..shareAt + shareLength], group, given, scheme, token)
+        return
+    }
+    await flight(ref side, body[session..session + sessionLength], shares[shareAt..shareAt + shareLength], group, options.certificates[index], scheme, token)
+}
+
+// Whether two hellos ask for one name, or both for none.
+bool sameName(read string? one, read string? other) {
+    if one is null || other is null {
+        return one is null && other is null
+    }
+    return one == other
+}
+
+// Asks the source of `options`, when there is one, for the certificate of the client's hello, whose
+// extension of ALPN is `alpn`, and keeps it in `side.given`; false when the source failed and the
+// handshake with it.
+async bool askSource(ref TlsSide side, read TlsServerOptions options, read byte[] alpn, read CancellationToken token) {
+    var source = read options.source
+    if source is null {
+        return true
+    }
+    var offered = List<byte>.withCapacity(alpn.length())
+    offered.addAll(alpn)
+    var hello = TlsHello { name = side.serverName?.clone(), alpn = offered }
+    match await source.certificateAsync(hello, token) {
+        Ok(certificate) => {
+            side.given = certificate
+            return true
+        }
+        Error(e) => {
+            side.fail(TlsAlert.InternalError, TlsError.Other($"the source of certificates failed: {e}".toString()))
+            return false
+        }
+    }
+}
+
+// The alert for a client no certificate was found for: `UnrecognizedName` when neither the source nor
+// the list has one, else `HandshakeFailure`, as none signs by a scheme the client takes.
+TlsAlert noCertificate(read TlsServerOptions options, read shared TlsCertificate? given) {
+    return given is null && options.certificates.length() == 0 ? TlsAlert.UnrecognizedName : TlsAlert.HandshakeFailure
+}
+
+// The algorithm a key of `kind` signs by under `scheme`: a scheme of ECDSA names its hash alone in
+// TLS 1.2, over either curve (choice 3387).
+Signature signatureOf(ushort scheme, KeyOf kind) {
+    var algorithm = schemeSignature(scheme) ?? Signature.Ed25519
+    if algorithm == Signature.EcdsaP256Sha256 && kind == KeyOf.P384 {
+        return Signature.EcdsaP384Sha256
+    }
+    if algorithm == Signature.EcdsaP384Sha384 && kind == KeyOf.P256 {
+        return Signature.EcdsaP256Sha384
+    }
+    return algorithm
+}
+
+// The signature of the handshake by the signer of `certificate`; `null` when it gave none and the
+// handshake failed with it.
+async List<byte>? signedFor(ref TlsSide side, read TlsCertificate certificate, Signature algorithm, read byte[] signed, read CancellationToken token) {
+    match await certificate.signer.signAsync(algorithm, signed, token) {
+        Ok(signature) => return signature
+        Error(e) => {
+            side.fail(TlsAlert.InternalError, TlsError.Other($"the signer of the certificate failed: {e}".toString()))
+            return null
+        }
+    }
 }
 
 // Whether `supported_versions` offers TLS 1.3 and 1.2, in `offers13` and `offers12`; false for one
@@ -539,11 +668,16 @@ Result<string?, TlsAlert> nameOf(read byte[] data) {
 }
 
 // The certificate of `options` for `name` whose key signs by a scheme of `schemes`, and that
-// scheme in `scheme`, or `null` when none of them does (choice 3499).
+// scheme in `scheme`, or `null` when none of them does (choice 3499). What the source gave, `given`,
+// is the only one looked at when there is one, and the number is then 0.
 //
 // In TLS 1.2 (`legacy`), the certificate's key must also be of one of the client's `suites`, and
 // a key of ECDSA of a curve among its `groups` (RFC 8422 section 5.1.1).
-nint? certificateFor(read TlsServerOptions options, read string? name, read byte[] schemes, read byte[] suites, read byte[] groups, bool legacy, ref ushort scheme) {
+nint? certificateFor(read TlsServerOptions options, read shared TlsCertificate? given, read string? name, read byte[] schemes, read byte[] suites, read byte[] groups, bool legacy, ref ushort scheme) {
+    if given is not null {
+        scheme = signsBy(given, schemes, suites, groups, legacy)
+        return scheme != 0 ? 0 : null
+    }
     match read name {
         null => {}
         var asked => {
@@ -554,7 +688,7 @@ nint? certificateFor(read TlsServerOptions options, read string? name, read byte
                         for i in 0..options.certificates.length() {
                             var certificate = read options.certificates[i]
                             if certificate.certificates[0].dnsNames.contains(reference.name) {
-                                scheme = signsBy(certificate.kind, schemes, suites, groups, legacy)
+                                scheme = signsBy(certificate, schemes, suites, groups, legacy)
                                 if scheme != 0 {
                                     return i
                                 }
@@ -564,7 +698,7 @@ nint? certificateFor(read TlsServerOptions options, read string? name, read byte
                     for i in 0..options.certificates.length() {
                         var certificate = read options.certificates[i]
                         if matches(certificate.certificates[0], reference) {
-                            scheme = signsBy(certificate.kind, schemes, suites, groups, legacy)
+                            scheme = signsBy(certificate, schemes, suites, groups, legacy)
                             if scheme != 0 {
                                 return i
                             }
@@ -576,7 +710,7 @@ nint? certificateFor(read TlsServerOptions options, read string? name, read byte
         }
     }
     for i in 0..options.certificates.length() {
-        scheme = signsBy(options.certificates[i].kind, schemes, suites, groups, legacy)
+        scheme = signsBy(options.certificates[i], schemes, suites, groups, legacy)
         if scheme != 0 {
             return i
         }
@@ -584,39 +718,44 @@ nint? certificateFor(read TlsServerOptions options, read string? name, read byte
     return null
 }
 
-// The scheme a key of `kind` signs by in the version spoken, of those the client takes; 0 for none,
-// and in TLS 1.2 for a key of no suite the client offers, or of a curve not among its groups.
-ushort signsBy(KeyOf kind, read byte[] schemes, read byte[] suites, read byte[] groups, bool legacy) {
+// The scheme the key of `certificate` signs by in the version spoken, of those the client takes; 0
+// for none, and in TLS 1.2 for a key of no suite the client offers, or of a curve not among its
+// groups.
+ushort signsBy(read TlsCertificate certificate, read byte[] schemes, read byte[] suites, read byte[] groups, bool legacy) {
     if !legacy {
-        return schemeFor(kind, schemes)
+        return schemeFor(certificate, schemes)
     }
+    var kind = certificate.kind
     if suite12For(kind, suites) == 0 {
         return 0
     }
     if (kind == KeyOf.P256 && !offers(groups, P256Group)) || (kind == KeyOf.P384 && !offers(groups, P384Group)) {
         return 0
     }
-    return scheme12For(kind, schemes)
+    return scheme12For(certificate, schemes)
 }
 
-// The scheme a key of `kind` signs a CertificateVerify by, of those the client takes; 0 for none.
-// RSA signs by PSS alone in TLS 1.3, SHA-256 first.
-ushort schemeFor(KeyOf kind, read byte[] schemes) {
-    match kind {
-        Ed25519 => return offers(schemes, Ed25519Scheme) ? Ed25519Scheme : 0
-        P256 => return offers(schemes, EcdsaP256Scheme) ? EcdsaP256Scheme : 0
-        P384 => return offers(schemes, EcdsaP384Scheme) ? EcdsaP384Scheme : 0
+// The scheme the key of `certificate` signs a CertificateVerify by, of those the client takes; 0 for
+// none. RSA signs by PSS alone in TLS 1.3, SHA-256 first.
+ushort schemeFor(read TlsCertificate certificate, read byte[] schemes) {
+    match certificate.kind {
+        Ed25519 => return schemeTaken(certificate, Ed25519Scheme, schemes)
+        P256 => return schemeTaken(certificate, EcdsaP256Scheme, schemes)
+        P384 => return schemeTaken(certificate, EcdsaP384Scheme, schemes)
         Rsa => {
-            if offers(schemes, RsaPssSha256Scheme) {
-                return RsaPssSha256Scheme
+            ushort scheme = schemeTaken(certificate, RsaPssSha256Scheme, schemes)
+            if scheme == 0 {
+                scheme = schemeTaken(certificate, RsaPssSha384Scheme, schemes)
             }
-            if offers(schemes, RsaPssSha384Scheme) {
-                return RsaPssSha384Scheme
-            }
-            return offers(schemes, RsaPssSha512Scheme) ? RsaPssSha512Scheme : 0
+            return scheme != 0 ? scheme : schemeTaken(certificate, RsaPssSha512Scheme, schemes)
         }
         Other => return 0
     }
+}
+
+// `scheme` when the client takes it and the signer of `certificate` signs by it, else 0.
+ushort schemeTaken(read TlsCertificate certificate, ushort scheme, read byte[] schemes) {
+    return offers(schemes, scheme) && certificate.signer.signs(signatureOf(scheme, certificate.kind)) ? scheme : 0
 }
 
 // The protocol of ALPN the server chooses of those the client offers in `data`: the first of the
@@ -700,7 +839,7 @@ List<byte> serverHelloOf(read byte[] random, read byte[] session, ushort suite, 
 // extensions, its certificate, its signature over the handshake by the scheme `scheme`, and its
 // Finished, as one record; the keys of application data are made, the server's taken for what it
 // writes, the client's kept for when its Finished comes.
-void flight(ref TlsSide side, read byte[] session, read byte[] theirs, ushort group, read TlsCertificate certificate, ushort scheme) {
+async void flight(ref TlsSide side, read byte[] session, read byte[] theirs, ushort group, read TlsCertificate certificate, ushort scheme, read CancellationToken token) {
     side.newShare(group)
     var agreedSecret = byte[48]
     var ours = List<byte>()
@@ -780,13 +919,10 @@ void flight(ref TlsSide side, read byte[] session, read byte[] theirs, ushort gr
     signed.add(0)
     _ = side.transcript.current(ref hash)
     signed.addAll(hash[..size])
-    var algorithm = schemeSignature(scheme) ?? Signature.Ed25519
-    var signature = match certificate.key.sign(algorithm, signed) {
-        Ok(made) => made
-        Error(_) => {
-            side.fail(TlsAlert.InternalError)
-            return
-        }
+    var algorithm = signatureOf(scheme, certificate.kind)
+    var signature = await signedFor(ref side, certificate, algorithm, signed, token)
+    if signature is null {
+        return
     }
     side.serverSignature = algorithm
     at = flight.length()
@@ -855,7 +991,7 @@ const ushort RenegotiationScsv = 0x00ff
 // the extended master secret, an empty `renegotiation_info` when there is one, whole points, and
 // a group, a suite and a scheme in common. The server answers with its hello, its certificates, its share of ECDHE signed and
 // the end of its hellos, in one write.
-void hello12(ref TlsSide side, read byte[] message, read HelloParts parts, read byte[] suites, read byte[] compression, read TlsServerOptions options) {
+async void hello12(ref TlsSide side, read byte[] message, read HelloParts parts, read byte[] suites, read byte[] compression, read TlsServerOptions options, read CancellationToken token) {
     var body = message[4..]
     bool uncompressed = false
     for method in compression {
@@ -941,10 +1077,14 @@ void hello12(ref TlsSide side, read byte[] message, read HelloParts parts, read 
             }
         }
     }
+    if !await askSource(ref side, options, body[parts.alpn.max(0)..parts.alpn.max(0) + parts.alpnLength], token) {
+        return
+    }
+    var given = share side.given
     ushort scheme = 0
-    nint? found = certificateFor(options, side.serverName, schemes[schemesAt..schemesAt + schemesLength], suites, offeredGroups, true, ref scheme)
+    nint? found = certificateFor(options, given, side.serverName, schemes[schemesAt..schemesAt + schemesLength], suites, offeredGroups, true, ref scheme)
     if found is null {
-        side.fail(TlsAlert.HandshakeFailure)
+        side.fail(noCertificate(options, given))
         return
     }
     nint index = found
@@ -962,8 +1102,7 @@ void hello12(ref TlsSide side, read byte[] message, read HelloParts parts, read 
         side.fail(TlsAlert.UnexpectedMessage)
         return
     }
-    var certificate = read options.certificates[index]
-    ushort code = suite12For(certificate.kind, suites)
+    ushort code = suite12For(given is not null ? given.kind : options.certificates[index].kind, suites)
     side.legacy = true
     side.ecdsaSuite = code == 0xc02b || code == 0xc02c || code == 0xcca9
     if code == 0xc02b || code == 0xc02f {
@@ -977,7 +1116,11 @@ void hello12(ref TlsSide side, read byte[] message, read HelloParts parts, read 
     side.transcript.choose(suiteWide(side.suite))
     side.transcript.add(message)
     side.theirRandom.copyFrom(body[2..34])
-    flight12(ref side, code, group, certificate, scheme, safe, parts.points >= 0)
+    if given is not null {
+        await flight12(ref side, code, group, given, scheme, safe, parts.points >= 0, token)
+        return
+    }
+    await flight12(ref side, code, group, options.certificates[index], scheme, safe, parts.points >= 0, token)
 }
 
 // The suite of TLS 1.2 for a key of `kind`: the client's first of the six that SG speaks whose
@@ -997,35 +1140,25 @@ ushort suite12For(KeyOf kind, read byte[] suites) {
     return 0
 }
 
-// The scheme a key of `kind` signs the share of TLS 1.2 by: the client's first that it can, as Go
-// chooses. A scheme of ECDSA names its hash alone in TLS 1.2 (choice 3387); RSA signs by
+// The scheme the key of `certificate` signs the share of TLS 1.2 by: the client's first that it can,
+// as Go chooses. A scheme of ECDSA names its hash alone in TLS 1.2 (choice 3387); RSA signs by
 // PKCS #1 v1.5 or PSS. 0 for none.
-ushort scheme12For(KeyOf kind, read byte[] schemes) {
+ushort scheme12For(read TlsCertificate certificate, read byte[] schemes) {
     var wire = Wire.over(schemes)
     while !wire.atEnd() {
         ushort scheme = wire.u16()
-        match kind {
-            Ed25519 => {
-                if scheme == Ed25519Scheme {
-                    return scheme
-                }
-            }
-            P256 => {
-                if scheme == EcdsaP256Scheme || scheme == EcdsaP384Scheme {
-                    return scheme
-                }
-            }
-            P384 => {
-                if scheme == EcdsaP256Scheme || scheme == EcdsaP384Scheme {
-                    return scheme
-                }
-            }
+        bool fits = false
+        match certificate.kind {
+            Ed25519 => fits = scheme == Ed25519Scheme
+            P256 => fits = scheme == EcdsaP256Scheme || scheme == EcdsaP384Scheme
+            P384 => fits = scheme == EcdsaP256Scheme || scheme == EcdsaP384Scheme
             Rsa => {
-                if scheme == RsaPkcs1Sha256Scheme || scheme == RsaPkcs1Sha384Scheme || scheme == RsaPkcs1Sha512Scheme || scheme == RsaPssSha256Scheme || scheme == RsaPssSha384Scheme || scheme == RsaPssSha512Scheme {
-                    return scheme
-                }
+                fits = scheme == RsaPkcs1Sha256Scheme || scheme == RsaPkcs1Sha384Scheme || scheme == RsaPkcs1Sha512Scheme || scheme == RsaPssSha256Scheme || scheme == RsaPssSha384Scheme || scheme == RsaPssSha512Scheme
             }
             Other => {}
+        }
+        if fits && certificate.signer.signs(signatureOf(scheme, certificate.kind)) {
+            return scheme
         }
     }
     return 0
@@ -1034,7 +1167,7 @@ ushort scheme12For(KeyOf kind, read byte[] schemes) {
 // The server's hello of TLS 1.2, its certificates, its share of `group` signed over both randoms
 // by `scheme`, and the end of its hellos, as one write. The random's last eight bytes say that TLS
 // 1.3 was not chosen (RFC 8446 section 4.1.3).
-void flight12(ref TlsSide side, ushort code, ushort group, read TlsCertificate certificate, ushort scheme, bool safe, bool points) {
+async void flight12(ref TlsSide side, ushort code, ushort group, read TlsCertificate certificate, ushort scheme, bool safe, bool points, read CancellationToken token) {
     SecureRandom.fill(ref side.random)
     side.random[24..31].copyFrom(DowngradeRandom[..])
     side.random[31] = 1
@@ -1092,18 +1225,10 @@ void flight12(ref TlsSide side, ushort code, ushort group, read TlsCertificate c
     signed.addAll(side.theirRandom)
     signed.addAll(side.random)
     signed.addAll(flight[parameters..])
-    var algorithm = schemeSignature(scheme) ?? Signature.Ed25519
-    if algorithm == Signature.EcdsaP256Sha256 && certificate.kind == KeyOf.P384 {
-        algorithm = Signature.EcdsaP384Sha256
-    } else if algorithm == Signature.EcdsaP384Sha384 && certificate.kind == KeyOf.P256 {
-        algorithm = Signature.EcdsaP256Sha384
-    }
-    var signature = match certificate.key.sign(algorithm, signed) {
-        Ok(made) => made
-        Error(_) => {
-            side.fail(TlsAlert.InternalError)
-            return
-        }
+    var algorithm = signatureOf(scheme, certificate.kind)
+    var signature = await signedFor(ref side, certificate, algorithm, signed, token)
+    if signature is null {
+        return
     }
     side.serverSignature = algorithm
     put16(ref flight, scheme)

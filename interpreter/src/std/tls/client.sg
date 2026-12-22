@@ -190,6 +190,9 @@ struct TlsSide {
     List<byte> clientHello
     string? serverName
     Secret clientApplication
+    // The certificate the server's own source gave for the first hello (choice 4030), kept for a
+    // second one.
+    shared TlsCertificate? given
 
     // A client that reaches `host` and has its first hello waiting to be sent; `InvalidInput`
     // for a name that is neither a name of DNS of ASCII nor an address.
@@ -233,7 +236,7 @@ struct TlsSide {
             retried = false, cookie = List<byte>(), certificateRequested = false, requestContext = List<byte>(),
             chain = List<Certificate>(), serverKey = null, protocol = null, sentChangeCipherSpec = false, tookChangeCipherSpec = false, checkWanted = false,
             emptyRecords = 0, bytesRead = 0, keyUpdates = 0, updateAnswered = false, sendingClosed = false, failure = null,
-            helloWaiting = false, clientHello = List<byte>(), serverName = null, clientApplication = Secret.none()
+            helloWaiting = false, clientHello = List<byte>(), serverName = null, clientApplication = Secret.none(), given = null
         }
     }
 

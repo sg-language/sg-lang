@@ -1,0 +1,45 @@
+a customer
+  client: the certificate of www.example.net, signed by EcdsaP256Sha256
+  server: asked for www.example.net, signed by EcdsaP256Sha256
+another
+  client: the certificate of *.example.net, signed by EcdsaP256Sha256
+  server: asked for shop.example.net, signed by EcdsaP256Sha256
+the first again
+  client: the certificate of www.example.net, signed by EcdsaP256Sha256
+  server: asked for www.example.net, signed by EcdsaP256Sha256
+a name of no customer: the list's
+  client: the certificate of server.example.com, signed by EcdsaP256Sha256
+  server: asked for server.example.com, signed by EcdsaP256Sha256
+a client that names an address: the list's
+  client: the certificate of server.example.com, signed by EcdsaP256Sha256
+  server: asked for no name, signed by EcdsaP256Sha256
+a table that is away
+  client: the other side sent the alert InternalError
+  server: the source of certificates failed: a read or a write failed: connection refused
+looked up 2 times
+a key in a service
+  client: the certificate of server.example.com, signed by EcdsaP256Sha256
+  server: asked for server.example.com, signed by EcdsaP256Sha256
+a key of RSA in a service
+  client: the certificate of server.example.com, signed by RsaPssSha256
+  server: asked for server.example.com, signed by RsaPssSha256
+a service that signs by PSS with SHA-512 alone
+  client: the certificate of server.example.com, signed by RsaPssSha512
+  server: asked for server.example.com, signed by RsaPssSha512
+a service that signs by nothing TLS takes
+  client: the other side sent the alert HandshakeFailure
+  server: this side sent the alert HandshakeFailure
+a service that refuses
+  client: the other side sent the alert InternalError
+  server: the signer of the certificate failed: the service refused: no such key
+a service that sleeps past the handshake's time
+  server: the signer of the certificate failed: the service did not answer in time
+a signer of another key: the key cannot be used: it is not the key of the first certificate
+a key in memory signs by SHA-384 true, by RSA false, by P-256 false
+  checks
+  by Ed25519: Invalid
+copies of public keys
+  P-256: checks, the same bytes
+  P-384: checks, the same bytes
+  Ed25519: checks, the same bytes
+  RSA: checks, the same bytes
