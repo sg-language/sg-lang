@@ -39,9 +39,8 @@ integer overflow, a cast that does not fit, a shift past the bits of its type, r
 aligned for its type, and, when `main` returns, the `shared` values still alive. It carries what the system's
 debugger reads: inside the program on Linux, in `name.dSYM` beside it on macOS, in `name.pdb` on Windows. A
 **release build** (`--release`) is optimised (`-O3`), lets overflow wrap and a cast keep the bits that fit,
-and counts nothing. On macOS and Windows its values live in the memory of an allocator sg carries, mimalloc; on
-Linux in that of the system. What keeps memory safe is checked in both: an index out of range,
-division by zero, a conflict of borrows, `assert` and `panic`.
+and counts nothing. Its values live in the memory of an allocator sg carries, mimalloc. What keeps memory safe is
+checked in both: an index out of range, division by zero, a conflict of borrows, `assert` and `panic`.
 
 A release build takes no [`notImplemented()`](not-implemented.md): a program that has one anywhere is refused,
 with the file and the line of each, while a debug build takes it and stops when the program gets there.

@@ -1408,12 +1408,15 @@ fn a_stack_that_overflows_is_told() {
     assert_eq!(ran(&sg(&dir, &["fits_interpreted.sg"])), (0, "100000\n".into(), String::new()));
 }
 
-/// Where the system gives no thread a stack of 1 GB, compiled code runs `main` on the stack it
-/// has; `ok_json_small_stack` of the module `std.json` on 1 MB of it reads and writes the deep part
-/// of its texts with the list of `Json.parse` and of a value written (choices 1832, 2970), and prints what it
-/// prints on 1 GB. That the stack is that small is seen from a recursion a million calls deep,
-/// which fits 1 GB.
-#[cfg(target_os = "linux")]
+/// What makes `sg build` give `main` a stack of 1 MB in place of 1 GB, after the `--` of its words.
+#[cfg(unix)]
+const STACK_OF_1_MB: &str = "-DSG_MAIN_STACK=1048576";
+
+/// `ok_json_small_stack` of the module `std.json`, compiled for a stack of 1 MB, reads and writes the
+/// deep part of its texts with the list of `Json.parse` and of a value written (choices 1832, 2970),
+/// and prints what it prints on 1 GB. That the stack is that small is seen from a recursion a million
+/// calls deep, which fits 1 GB.
+#[cfg(unix)]
 #[test]
 fn json_compiled_reads_deep_texts_on_a_small_stack() {
     if !has_compiler() {
@@ -1425,20 +1428,17 @@ fn json_compiled_reads_deep_texts_on_a_small_stack() {
     let expected = std::fs::read_to_string(tests.join("ok_json_small_stack.out")).unwrap();
     write(&dir, "json.sg", &source);
     write(&dir, "fits.sg", "int sum(int n) {\n    if n == 0 {\n        return 0\n    }\n    return sum(n - 1) + 1\n}\n\nvoid main() {\n    print(sum(1000000))\n}\n");
-    // 800 MB of address space leaves no room for a stack of 1 GB.
-    let small = |stem: &str| {
-        let line = format!("ulimit -s 1024 && ulimit -v 800000 && exec '{}'", program(&dir, stem).display());
-        ran(&Command::new("sh").arg("-c").arg(line).output().unwrap())
-    };
+    let small = |stem: &str| ran(&Command::new(program(&dir, stem)).output().unwrap());
     for release in [false, true] {
         let mut words = vec!["build", "json.sg"];
         if release {
             words.push("--release");
         }
+        words.extend(["--", STACK_OF_1_MB]);
         assert_eq!(ran(&sg(&dir, &words)).0, 0);
         assert_eq!(small("json"), (0, expected.clone(), String::new()), "release: {release}");
     }
-    assert_eq!(ran(&sg(&dir, &["build", "fits.sg"])).0, 0);
+    assert_eq!(ran(&sg(&dir, &["build", "fits.sg", "--", STACK_OF_1_MB])).0, 0);
     let (code, out, err) = small("fits");
     assert_eq!((code, out.as_str()), (1, ""));
     assert!(err.starts_with("panic: stack overflow"), "{err}");
@@ -1496,8 +1496,8 @@ void main(List<string> args) {
 
 /// A text nested deeper than the stack holds is an error of `Json.decode` and never a crash, also
 /// when `maxDepth` allows it (choices 3196 and 3243): the decoder looks at the stack as it goes
-/// in. Interpreted, where a level takes more of the stack, 300,000 lists and as many objects; on
-/// Linux, compiled on a stack of 1 MB, 200,000 of each, where 500 are read.
+/// in. Interpreted, where a level takes more of the stack, 300,000 lists and as many objects;
+/// compiled for a stack of 1 MB, 200,000 of each, where 500 are read.
 #[test]
 fn json_decode_gives_an_error_for_a_text_deeper_than_the_stack() {
     let dir = work("json_decode_gives_an_error_for_a_text_deeper_than_the_stack");
@@ -1506,18 +1506,15 @@ fn json_decode_gives_an_error_for_a_text_deeper_than_the_stack() {
     let deep = (0, "too deep\ntoo deep\n".to_string(), String::new());
     assert_eq!(ran(&sg(&dir, &["deep.sg", "500"])), read, "interpreted");
     assert_eq!(ran(&sg(&dir, &["deep.sg", "300000"])), deep, "interpreted");
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     if has_compiler() {
-        // 800 MB of address space leaves no room for a stack of 1 GB.
-        let small = |depth: &str| {
-            let line = format!("ulimit -s 1024 && ulimit -v 800000 && exec '{}' {depth}", program(&dir, "deep").display());
-            ran(&Command::new("sh").arg("-c").arg(line).output().unwrap())
-        };
+        let small = |depth: &str| ran(&Command::new(program(&dir, "deep")).arg(depth).output().unwrap());
         for release in [false, true] {
             let mut words = vec!["build", "deep.sg"];
             if release {
                 words.push("--release");
             }
+            words.extend(["--", STACK_OF_1_MB]);
             assert_eq!(ran(&sg(&dir, &words)).0, 0);
             assert_eq!(small("500"), read, "release: {release}");
             assert_eq!(small("200000"), deep, "release: {release}");
@@ -1528,7 +1525,7 @@ fn json_decode_gives_an_error_for_a_text_deeper_than_the_stack() {
 /// A chain of `shared` links (choice 2345) and one of `T*` links are freed in a loop: on a stack
 /// of 1 MB, where a call for each link would overflow after some ten thousand, a chain of two
 /// million of each is freed, and the program ends as it should.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[test]
 fn chains_are_freed_on_a_small_stack() {
     if !has_compiler() {
@@ -1545,10 +1542,9 @@ fn chains_are_freed_on_a_small_stack() {
         if release {
             words.push("--release");
         }
+        words.extend(["--", STACK_OF_1_MB]);
         assert_eq!(ran(&sg(&dir, &words)).0, 0);
-        // 800 MB of address space leaves no room for a stack of 1 GB: `main` runs on 1 MB.
-        let line = format!("ulimit -s 1024 && ulimit -v 800000 && exec '{}'", program(&dir, "chains").display());
-        let run = ran(&Command::new("sh").arg("-c").arg(line).output().unwrap());
+        let run = ran(&Command::new(program(&dir, "chains")).output().unwrap());
         assert_eq!(run, (0, "freed\n".into(), String::new()), "release: {release}");
     }
 }
@@ -6556,9 +6552,9 @@ fn tells_the_mistake_of_each_body() {
 /// written in C and built by the same compiler with `-O3`. On macOS the difference was 18.4 KB on
 /// 2 December 2026 (51,800 bytes against 33,432). On Windows only the first half is tried.
 /// A release build on macOS and Windows takes the blocks of values from the allocator `sg` carries
-/// (choice 4067), and one on Linux from the system's: a program that takes memory in several
-/// tasks, gives it back in others, grows its texts and lists and keeps values aligned beyond 16
-/// bytes writes what a debug build writes. A program that takes none does not carry it, nor does
+/// (choices 4067, 4077): a program that takes memory in several tasks, gives it back in others, grows its
+/// texts and lists, far past the size at which a block goes on in the C library's memory on Linux (4079),
+/// and keeps values aligned beyond 16 bytes writes what a debug build writes. A program that takes none does not carry it, nor does
 /// one with a sanitizer, a debug build, or a library; and no variable of the environment
 /// reaches it.
 #[test]
@@ -6589,8 +6585,37 @@ List<Named> made(long from) {
     return out
 }
 
+struct Grown {
+    List<long> numbers
+    string text
+}
+
+Grown grown(long from) {
+    var out = Grown { numbers = List<long>(), text = \"\" }
+    for i in from..from + 40000 {
+        out.numbers.add(i)
+        out.text.write($\"{i},\")
+    }
+    return out
+}
+
 async void main() {
     long sum = 0
+    for round in 0..8 {
+        var tasks = List<Task<Grown>>()
+        for t in 0..4 {
+            tasks.add(Task.run(grown, (long)(round * 4 + t)))
+        }
+        // Grown further here, and let go of, by another thread than the one that took them.
+        for each in await Task.whenAll(tasks) {
+            var one = each
+            for i in 0..60000 {
+                one.numbers.add((long)i)
+                one.text.write('x')
+            }
+            sum += one.numbers.sum() + one.text.length()
+        }
+    }
     for round in 0..20 {
         var tasks = List<Task<List<Named>>>()
         for t in 0..8 {
@@ -6626,7 +6651,7 @@ async void main() {
     build(&["build", "blocks.sg", "--release", "-o", "release"]);
     build(&["build", "hello.sg", "--release", "-o", "hello"]);
     build(&["build", "lib", "--library", "--release", "-o", "blocks.a"]);
-    assert_eq!(carries(&file("release")), sg::mimalloc::CARRIED);
+    assert!(carries(&file("release")), "a release build does not carry the allocator");
     for name in [file("debug"), file("hello"), "blocks.a".to_string()] {
         assert!(!carries(&name), "{name} carries the allocator");
     }
@@ -6646,6 +6671,47 @@ async void main() {
         build(&["build", "blocks.sg", "--release", "-o", "watched", "--", "-fsanitize=address"]);
         assert!(!carries("watched"), "a build with a sanitizer carries the allocator");
         assert_eq!(run("watched", false), said);
+    }
+}
+
+/// Choice 4078: where the addresses of a process are limited (`ulimit -v`), the stacks of `main` and of the tasks leave
+/// enough of them for the values of the program, whatever the limit, in a debug build and a release one. macOS
+/// keeps no such limit.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_runs_where_its_addresses_are_limited() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("a_program_runs_where_its_addresses_are_limited");
+    let program = "nint made(nint from) {
+    var names = List<string>()
+    for i in from..from + 50000 {
+        names.add($\"name {i}\".toString())
+    }
+    return names.length()
+}
+
+async void main() {
+    var tasks = List<Task<nint>>()
+    for t in 0..4 {
+        tasks.add(Task.run(made, (nint)t))
+    }
+    nint sum = made(7)
+    for part in await Task.whenAll(tasks) {
+        sum += part
+    }
+    print(sum)
+}
+";
+    write(&dir, "limited.sg", program);
+    for (name, words) in [("debug", &["build", "limited.sg", "-o", "debug"][..]), ("release", &["build", "limited.sg", "--release", "-o", "release"])] {
+        assert_eq!(ran(&sg(&dir, words)), (0, String::new(), String::new()), "{name}");
+        for kilobytes in [1_050_000, 1_100_000, 1_200_000, 1_400_000, 2_000_000, 4_100_000, 8_000_000] {
+            let limited = format!("ulimit -v {kilobytes} && exec ./{name}");
+            let said = ran(&Command::new("sh").args(["-c", &limited]).current_dir(&dir).stdin(Stdio::null()).finished());
+            assert_eq!(said, (0, "250000\n".to_string(), String::new()), "{name}, {kilobytes} KB");
+        }
     }
 }
 

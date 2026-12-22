@@ -1463,17 +1463,15 @@ TUNED = ["--config", 'profile.release.lto="fat"', "--config", "profile.release.c
 
 @functools.cache
 def allocator_flags():
-    """What links the allocator `sg build --release` brings on macOS (choice 4067) into the C of `sg emit-c`, so
+    """What links the allocator `sg build --release` brings (choices 4067, 4077) into the C of `sg emit-c`, so
     that the checked build differs from the release build in its checks alone. The flags are those of
     `interpreter/src/mimalloc.rs`."""
-    if not MACOS:
-        return []
     folder = ROOT / "interpreter" / "src" / "runtime" / "mimalloc"
     made = OUT / "mimalloc.o"
     run([os.environ.get("CC") or "cc", "-std=gnu11", "-O3", "-w", "-DNDEBUG", "-DMI_BUILD_RELEASE", "-DMI_DEBUG=0", "-DMI_PROFILE=0",
          "-DMI_NO_GETENV=1", "-fvisibility=hidden", "-ffunction-sections", "-fdata-sections", "-I", folder / "include",
          "-I", folder / "src", "-c", folder / "src" / "static.c", "-o", made])
-    return ["-DSG_MIMALLOC", made, "-Wl,-dead_strip"]
+    return ["-DSG_MIMALLOC", made, "-Wl,-dead_strip" if MACOS else "-Wl,--gc-sections"]
 
 
 def build(trial, only_sg=False, tuned=False):
@@ -1508,7 +1506,7 @@ def build(trial, only_sg=False, tuned=False):
     allocator = allocator_flags()
     run([os.environ.get("CC") or "cc", "-std=c11", "-O3", "-ffp-contract=off", *hardening, c_file,
          "-o", built["SG checked"], "-lm", "-pthread", *allocator])
-    HOW["SG checked"] = " ".join(["sg emit-c, then cc -std=c11 -O3 -ffp-contract=off", *hardening, *(["with mimalloc"] if allocator else [])])
+    HOW["SG checked"] = " ".join(["sg emit-c, then cc -std=c11 -O3 -ffp-contract=off", *hardening, "with mimalloc"])
     for name, flags in BUILD_FLAGS.get(full, {}).items():
         built[name] = built["SG"]
         BUILD_ARGS[name] = flags

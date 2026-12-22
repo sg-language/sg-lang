@@ -514,6 +514,15 @@ __attribute__((unused)) static int sg_main_on_stack(sg_main_fn f, int argc, char
     return c.code;
 }
 #else
+#include <sys/resource.h>
+/* The addresses a process may take, where they are limited to less than four of these stacks
+   (`ulimit -v`), else 0. There `main` has a quarter of them and a task 8 MB (choice 4078): a stack
+   of 1 GB would leave none for the values of the program, which then ended at its first list. */
+static size_t sg_few_addresses(void) {
+    struct rlimit most;
+    if (getrlimit(RLIMIT_AS, &most) != 0 || most.rlim_cur == RLIM_INFINITY || most.rlim_cur / 4 >= SG_MAIN_STACK) return 0;
+    return (size_t)most.rlim_cur;
+}
 static void* sg_main_thread(void* given) {
     sg_main_call* c = (sg_main_call*)given;
     c->code = c->f(c->argc, c->argv);
@@ -525,7 +534,8 @@ __attribute__((unused)) static int sg_main_on_stack(sg_main_fn f, int argc, char
     pthread_attr_t attr;
     pthread_t thread;
     if (pthread_attr_init(&attr) != 0) return f(argc, argv);
-    int code = pthread_attr_setstacksize(&attr, SG_MAIN_STACK);
+    size_t few = sg_few_addresses();
+    int code = pthread_attr_setstacksize(&attr, few ? few / 4 & ~(size_t)0xffff : SG_MAIN_STACK);
     if (code == 0) code = pthread_create(&thread, &attr, sg_main_thread, &c);
     pthread_attr_destroy(&attr);
     if (code != 0) return f(argc, argv);
@@ -940,18 +950,53 @@ static bool sg_log_blocks_left(const char* ended, int64_t before);
 #else
 #define SG_KEPT(n) ((void)0)
 #ifdef SG_MIMALLOC
-/* The blocks of values come from mimalloc, which `sg build --release` links on macOS and Windows.
+/* The blocks of values come from mimalloc, which `sg build --release` links.
    Raw memory and the C files of the program stay with C's own functions, as in a debug build. */
 void* mi_malloc(size_t size) __attribute__((malloc));
 void* mi_calloc(size_t count, size_t size) __attribute__((malloc));
 void* mi_aligned_alloc(size_t align, size_t size) __attribute__((malloc));
 void* mi_realloc(void* old, size_t size);
 void mi_free(void* p);
+#if defined(__linux__)
+/* A block that grows to 256 KB goes on in the C library's memory, whose `realloc` makes it longer
+   where it lies or moves its pages without a copy, and keeps what it took for the next one; mimalloc
+   copies a block each time it grows (choice 4079). Every other block is mimalloc's. A block let go
+   of is asked for whose it is only in a program that has had such a block. */
+#ifndef SG_LARGE
+#define SG_LARGE ((size_t)1 << 18)
+#endif
+bool mi_is_in_heap_region(const void* p);
+size_t mi_usable_size(const void* p);
+static bool sg_large_met;
+static inline bool sg_is_large(const void* p) {
+    return __builtin_expect(__atomic_load_n(&sg_large_met, __ATOMIC_RELAXED), 0) && !mi_is_in_heap_region(p);
+}
+static void* sg_grown(void* old, size_t size) {
+    if (old && sg_is_large(old)) return (realloc)(old, size);
+    if (size < SG_LARGE) return mi_realloc(old, size);
+    void* block = (malloc)(size);
+    if (!block) return NULL;
+    __atomic_store_n(&sg_large_met, true, __ATOMIC_RELAXED);
+    if (old) {
+        size_t held = mi_usable_size(old);
+        memcpy(block, old, held < size ? held : size);
+        mi_free(old);
+    }
+    return block;
+}
+static inline void sg_let_go(void* p) {
+    if (sg_is_large(p)) (free)(p);
+    else mi_free(p);
+}
+#define realloc(old, size) sg_grown(old, size)
+#define free(p) sg_let_go(p)
+#else
+#define realloc(old, size) mi_realloc(old, size)
+#define free(p) mi_free(p)
+#endif
 #define malloc(size) mi_malloc(size)
 #define calloc(count, size) mi_calloc(count, size)
 #define aligned_alloc(align, size) mi_aligned_alloc(align, size)
-#define realloc(old, size) mi_realloc(old, size)
-#define free(p) mi_free(p)
 #endif
 #endif
 #if defined(_WIN32) && !SG_FREESTANDING
@@ -1363,7 +1408,7 @@ static int sg_thread_start(sg_thread* thread, sg_thread_body body, void* arg, bo
     pthread_attr_t attr;
     int code = pthread_attr_init(&attr);
     if (code == 0) {
-        code = pthread_attr_setstacksize(&attr, SG_THREAD_STACK);
+        code = pthread_attr_setstacksize(&attr, sg_few_addresses() ? SG_THREAD_STACK_SMALL : SG_THREAD_STACK);
         if (code == 0 && detached) code = pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
         if (code == 0) code = pthread_create(thread, &attr, sg_thread_guarded, begin);
         /* A system that gives no stack of 1 GB gives the 8 MB of before. */

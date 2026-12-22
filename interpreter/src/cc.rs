@@ -382,7 +382,7 @@ fn kept(key: &str, extension: &str, source: &str, make: impl FnOnce(&Path, &Path
     Ok(object)
 }
 
-/// The allocator `sg` carries (`src/mimalloc.rs`, choice 4067), given to `cc`, the whole command that
+/// The allocator `sg` carries (`src/mimalloc.rs`, choices 4067 and 4077), given to `cc`, the whole command that
 /// builds a program: `-DSG_MIMALLOC` and the library, which the cache keeps for the compiler, its
 /// flags and the files, as it keeps the C of `std`. The linker takes the library in only where the
 /// program calls it, so one that takes no memory for its values is as small as it was. Without a
@@ -441,7 +441,7 @@ pub fn allocator(cc: &mut std::process::Command, work: &Path) -> Result<(), Stri
         // An object between these two is taken in as one of a library is.
         true => cc.arg("-Wl,/start-lib").arg(&library).args(["-Wl,/end-lib", "-lpsapi", "-luser32", "-ladvapi32", "-lbcrypt"]),
         // What nothing calls is left out, which halves what the library adds.
-        false => cc.arg(&library).arg("-Wl,-dead_strip"),
+        false => cc.arg(&library).arg(if cfg!(target_os = "macos") { "-Wl,-dead_strip" } else { "-Wl,--gc-sections" }),
     };
     Ok(())
 }
