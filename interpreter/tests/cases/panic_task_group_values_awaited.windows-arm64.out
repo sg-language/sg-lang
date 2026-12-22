@@ -7,4 +7,3 @@ panic: boom
   --> panic_task_group_values_awaited.sg:198:19
  198 |         group.add(run(i, 0))
      |                   ^^^^^^^^^
-  ~a

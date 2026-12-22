@@ -1220,6 +1220,12 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     let _ = writeln!(out, "#define SG_THREADS {}", u8::from(threads));
     if emitter.unwinds {
         out.push_str("#define SG_UNWIND 1\n");
+        // Without optimization GCC stops with an error of its own (`internal compiler error: in
+        // expand_builtin_eh_common`, seen in 15 and 16) at a variable with a `cleanup` made in an
+        // expression that holds another, when no call there can throw: it takes the region of the
+        // unwinder away and leaves what reads it. A read through a pointer that may throw, as every
+        // move and drop makes one, keeps the region.
+        out.push_str("#if defined(__GNUC__) && !defined(__clang__) && !defined(__OPTIMIZE__)\n#pragma GCC optimize (\"non-call-exceptions\")\n#endif\n");
     }
     let _ = writeln!(out, "#define SG_SYNC {}", u8::from(sync));
     let _ = writeln!(out, "#define SG_LOG {}", u8::from(emitter.made.contains("log")));
