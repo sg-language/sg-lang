@@ -1,0 +1,5 @@
+error: there is no const named `Limit`
+  the root files of the program declare a `Limit`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_size_of_the_root/kit/size.sg:2:9
+ 2 |     int[Limit] all = int[Limit]
+   |         ^^^^^

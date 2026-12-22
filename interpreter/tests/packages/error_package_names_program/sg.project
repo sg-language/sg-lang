@@ -1,0 +1,2 @@
+require nosy example.com/eve/nosy 0.1.0
+local nosy ../lib/nosy

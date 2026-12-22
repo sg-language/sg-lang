@@ -1087,6 +1087,28 @@ impl Names {
         }
     }
 
+    /// Whether `written`, a name nothing in the file at `at` gives a meaning, is one the root
+    /// files declare: the root has no name, so what it declares is seen in it alone, `public`
+    /// or not (choice 4028). The tables keep a name of the root as it is written, so a name
+    /// left as it is written would be found there.
+    fn of_the_root(&self, written: &str, at: Span) -> bool {
+        module_of(written).is_empty() && !self.module(at).is_empty() && self.known(written)
+    }
+
+    /// Whether a name may be suggested in the file at `at`: one of the root is not, in a module.
+    fn suggested(&self, full: &str, at: Span) -> bool {
+        !self.of_the_root(full, at)
+    }
+
+    /// What is said of a name that was not found and that the root files of the program declare.
+    /// A package is told nothing of the program it is in.
+    fn root_note(&self, diag: Diag, written: &str, at: Span) -> Diag {
+        match self.of_the_root(written, at) && self.package(self.module(at)).is_empty() {
+            true => diag.note(format!("the root files of the program declare a `{written}`, which only they see: what a module uses is in the module, or in one it names with `use`")),
+            false => diag,
+        }
+    }
+
     /// For a name that was not found: the `use` line that would bring it in.
     fn use_hint(&self, written: &str, at: Span) -> Option<String> {
         let file = self.file(at)?;
@@ -2292,8 +2314,8 @@ fn not_asked(bound: &str, at: Span, param: &str, names: &Names) -> Res<Diag> {
             Diag::error(at, format!("`{bound}` is a type, and a `where` asks for an interface")).note(format!("the interfaces of the language a `where` asks for: {asked}"))
         }
         _ => {
-            let diag = Diag::error(at, format!("there is no interface named `{bound}`"));
-            let own: Vec<&str> = names.interfaces.keys().map(|full| short_name(full)).collect();
+            let diag = names.root_note(Diag::error(at, format!("there is no interface named `{bound}`")), bound, at);
+            let own: Vec<&str> = names.interfaces.keys().filter(|full| names.suggested(full, at)).map(|full| short_name(full)).collect();
             match nearest_interface(short_name(bound), Bounds::NAMES.iter().copied().chain(own)) {
                 Some(close) => diag.meant(close),
                 None => diag.note(format!("the interfaces of the language a `where` asks for: {asked}")),
@@ -2685,8 +2707,8 @@ fn no_interface(written: &str, at: Span, names: &Names, of_type: bool) -> Res<Di
         let what = if of_type { "after the `:` of a type come the interfaces it has" } else { "an interface is over interfaces" };
         return Ok(Diag::error(at, format!("`{written}` is a type, not an interface")).note(what));
     }
-    let diag = Diag::error(at, format!("there is no interface named `{written}`"));
-    let own: Vec<&str> = names.interfaces.keys().map(|full| short_name(full)).collect();
+    let diag = names.root_note(Diag::error(at, format!("there is no interface named `{written}`")), written, at);
+    let own: Vec<&str> = names.interfaces.keys().filter(|full| names.suggested(full, at)).map(|full| short_name(full)).collect();
     Ok(match nearest_interface(short_name(written), INTERFACES.iter().copied().chain(own)) {
         Some(close) => diag.meant(close),
         None => diag
@@ -6943,9 +6965,7 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
             if let Some(full) = names.own_interface(&ty.name, ty.span)? {
                 return interface_type(ty, full, names);
             }
-            let diag = {
-                Diag::error(ty.span, format!("there is no type named `{}`", ty.name))
-            };
+            let diag = names.root_note(Diag::error(ty.span, format!("there is no type named `{}`", ty.name)), &ty.name, ty.span);
             // `Self` outside an interface (choice 2910).
             if ty.name == SELF {
                 return Err(diag.note("`Self` is written in the signatures of an interface, for the type that has the interface; anywhere else a type is written by its name"));
@@ -6980,7 +7000,7 @@ fn resolve_type(ty: &TypeExpr, names: &Names, allow_void: bool) -> Res<Ty> {
                         name => format!("`where T : {name}` after the parameters, and `T` where the type is written"),
                     }));
             }
-            let known = names.kinds.keys().map(String::as_str).chain(["byte", "int", "long", "nint", "double", "bool", "char", "string"]);
+            let known = names.kinds.keys().map(String::as_str).filter(|full| names.suggested(full, ty.span)).chain(["byte", "int", "long", "nint", "double", "bool", "char", "string"]);
             return Err(match nearest(&ty.name, known) {
                 Some(close) => diag.meant(close),
                 None => diag.note("a type is one of the language, such as `int`, `string`, `List<T>` or `Duration`, one of the program, or a `public` one of a module named with `use`"),
@@ -7297,7 +7317,7 @@ fn named_size(written: &str, at: Span, names: &Names) -> Res<usize> {
         names.note(Span::new(at.end.saturating_sub(short_name(shown).len()).max(at.start), at.end), || Meant::Global(full.clone()));
     }
     let Some(full) = full else {
-        let diag = Diag::error(at, format!("there is no const named `{shown}`"));
+        let diag = names.root_note(Diag::error(at, format!("there is no const named `{shown}`")), shown, at);
         return Err(match names.full(written, at)? {
             Some(_) => diag.note("the count of an array is a number or an integer `const`"),
             None => diag,
@@ -12151,6 +12171,7 @@ impl<'a> Checker<'a> {
             };
         }
         let diag = self.names.not_a_value(Diag::error(span, format!("there is no variable named `{name}`")), name, span);
+        let diag = self.names.root_note(diag, name, span);
         let is_field = self.owner.is_some_and(|owner| self.structs.get(owner).is_some_and(|info| info.fields.iter().any(|(field, _)| field == name)));
         if is_field && has_this {
             return diag.hint(format!("a field is reached through `this`: `this.{name}`"));
@@ -12170,6 +12191,53 @@ impl<'a> Checker<'a> {
         }
         let visible = self.scopes.iter().flat_map(|scope| scope.vars.iter().map(|var| var.name.as_str()));
         match nearest(name, visible) {
+            Some(close) => diag.meant(close),
+            None => diag,
+        }
+    }
+
+    /// A call of a name that is no function.
+    fn unknown_function(&self, name: &str, at: Span) -> Diag {
+        let diag = self.names.not_a_value(Diag::error(at, format!("there is no function named `{name}`")), name, at);
+        let diag = self.names.root_note(diag, name, at);
+        if self.static_named(name, at).ok().flatten().is_some() {
+            return diag.note(format!("`{name}` is a static, which a call does not read")).hint(format!("copy the function it holds to a local first: `var f = {name}`, then `f(...)`"));
+        }
+        if name == "StringBuilder" {
+            return diag.hint(STRING_BUILDER);
+        }
+        if let Some(hint) = self.names.use_hint(name, at) {
+            return diag.hint(hint);
+        }
+        let known = self.sigs.keys().map(String::as_str).filter(|full| self.names.suggested(full, at));
+        match nearest(name, known.chain(BUILTINS.iter().copied())) {
+            Some(close) => diag.meant(close),
+            None => diag,
+        }
+    }
+
+    /// `Nothing { ... }`: a struct built by a name that is none.
+    fn unknown_struct(&self, name: &str, at: Span) -> Diag {
+        let diag = self.names.not_a_value(Diag::error(at, format!("there is no struct named `{name}`")), name, at);
+        let diag = self.names.root_note(diag, name, at);
+        if let Some(hint) = self.names.use_hint(name, at) {
+            return diag.hint(hint);
+        }
+        match nearest(name, self.structs.keys().map(String::as_str).filter(|full| self.names.suggested(full, at))) {
+            Some(close) => diag.meant(close),
+            None => diag,
+        }
+    }
+
+    /// `nothing.find(1)`: a name in front of a dot that is no variable and no type.
+    fn unknown_owner(&self, name: &str, at: Span) -> Diag {
+        let diag = self.names.not_a_value(Diag::error(at, format!("there is no variable or type named `{name}`")), name, at);
+        let diag = self.names.root_note(diag, name, at);
+        if let Some(hint) = self.names.use_hint(name, at) {
+            return diag.hint(hint);
+        }
+        let vars = self.scopes.iter().flat_map(|scope| scope.vars.iter().map(|var| var.name.as_str()));
+        match nearest(name, vars.chain(self.structs.keys().map(String::as_str).filter(|full| self.names.suggested(full, at)))) {
             Some(close) => diag.meant(close),
             None => diag,
         }
@@ -12358,9 +12426,38 @@ impl<'a> Checker<'a> {
         let (ExprKind::Var(name) | ExprKind::Call { name, .. } | ExprKind::StructLit { name, .. }) = &mut expr.kind else {
             unreachable!("matched above")
         };
-        if let Some(full) = self.names.full(name, span)? {
-            self.names.note(name_at, || Meant::Global(full.clone()));
-            *name = full;
+        match self.names.full(name, span)? {
+            Some(full) => {
+                self.names.note(name_at, || Meant::Global(full.clone()));
+                *name = full;
+            }
+            // Of the names of the root a module sees none (choice 4028): the name is the
+            // language's where the language has it, and no name at all otherwise. A type
+            // parameter of that name is the function's own.
+            None if self.names.of_the_root(name, span) && type_param(name).is_none() => {
+                match is_reserved_type(name) {
+                    // `long.MinValue`: a function of the root may have the name of such a type,
+                    // and in front of a dot the name is the type.
+                    true if as_recv => return Ok(()),
+                    false if is_builtin_name(name) => {
+                        *name = format!("{STD_MODULE}.{name}");
+                        return Ok(());
+                    }
+                    _ => {}
+                }
+                // The files of `std` write `System` and `Entropy`, which only the compiler knows
+                // (choice 2604).
+                if !crate::source::names_std(self.names.module(span)) {
+                    let name = name.clone();
+                    return Err(match &expr.kind {
+                        ExprKind::Call { .. } => self.unknown_function(&name, name_at),
+                        ExprKind::StructLit { .. } => self.unknown_struct(&name, name_at),
+                        _ if as_recv => self.unknown_owner(&name, name_at),
+                        _ => self.unknown_var(&name, span),
+                    });
+                }
+            }
+            None => {}
         }
         // `opterr`, a variable of C: the item at its address, in raw memory.
         if is_var && self.names.cvars.contains(name.as_str()) {
@@ -20384,14 +20481,15 @@ impl<'a> Checker<'a> {
                     let written = written.clone();
                     let close = self.src[span.start..operand.span.start].rfind(')').map_or(operand.span.start, |at| span.start + at + 1);
                     let cast_span = Span::new(span.start, close);
-                    let full = self.names.full(&written, cast_span)?.unwrap_or_else(|| written.clone());
+                    // A name that is not seen here is none, whatever the root calls by it (4028).
+                    let full = self.names.full(&written, cast_span)?.unwrap_or_default();
                     match self.alias_target(&full, cast_span)? {
                         // A distinct type is cast to as its base is, and from as its base is
                         // (choice 2708).
                         Some(target) if target.is_number() || target == Ty::Char || matches!(target, Ty::Distinct(..)) => *ty = target,
                         _ => {
                             let text = self.src[operand.span.start..operand.span.end].trim();
-                            let diag = Diag::error(cast_span, format!("a value is cast to a number type or to `char`, and `{written}` is neither"));
+                            let diag = self.names.root_note(Diag::error(cast_span, format!("a value is cast to a number type or to `char`, and `{written}` is neither")), &written, cast_span);
                             let numbered = self.enums.get(full.as_str()).is_some_and(|info| info.numbers.is_some());
                             if self.enums.get(full.as_str()).is_some_and(|info| info.flags.is_some()) {
                                 return Err(diag.note("not every bit of a number is a flag").hint(format!("the flags of a number, or `null` when a bit of it is no flag: `{written}.fromValue({text})`")));
@@ -20687,14 +20785,7 @@ impl<'a> Checker<'a> {
                     });
                 }
                 let Some(info) = self.structs.get(name.as_str()) else {
-                    let diag = self.names.not_a_value(Diag::error(*name_span, format!("there is no struct named `{name}`")), name, *name_span);
-                    if let Some(hint) = self.names.use_hint(name, span) {
-                        return Err(diag.hint(hint));
-                    }
-                    return Err(match nearest(name, self.structs.keys().map(String::as_str)) {
-                        Some(close) => diag.meant(close),
-                        None => diag,
-                    });
+                    return Err(self.unknown_struct(name, *name_span));
                 };
                 if info.opaque {
                     return Err(Diag::error(*name_span, format!("`{}` is a type of C whose insides SG does not see, so only C makes one", short_name(name)))
@@ -21418,13 +21509,16 @@ impl<'a> Checker<'a> {
     }
 
     /// `CancellationSource` or `CancellationToken` written in front of a dot. A variable of
-    /// that name wins.
+    /// that name wins, and a type of the program does, beside which the language's is
+    /// `std.CancellationToken` (choices 2250, 2251).
     fn cancel_type_named(&mut self, expr: &Expr) -> Option<Ty> {
         let ExprKind::Var(name) = &expr.kind else { return None };
-        if self.find(name).is_some() {
-            return None;
-        }
-        Ty::from_name(name).filter(|ty| matches!(ty, Ty::Source | Ty::Token))
+        let language = match name.strip_prefix("std.") {
+            Some(language) => language,
+            None if self.find(name).is_some() || self.structs.contains_key(name) || self.enums.contains_key(name) => return None,
+            None => name,
+        };
+        Ty::from_name(language).filter(|ty| matches!(ty, Ty::Source | Ty::Token))
     }
 
     fn enum_named(&mut self, expr: &Expr) -> Option<&'a str> {
@@ -24056,7 +24150,7 @@ impl<'a> Checker<'a> {
         // `std.TaskGroup()`: the language's type, also beside a type of the program with its
         // name, which `TaskGroup()` makes then (choices 2250, 2251).
         let (name, language) = match name.strip_prefix("std.") {
-            Some(rest) if matches!(rest, "CancellationSource" | "TaskGroup" | "CancellationToken") => (rest, true),
+            Some(rest) if matches!(rest, "CancellationSource" | "TaskGroup" | "CancellationToken" | "Items") => (rest, true),
             _ => (name, false),
         };
         let builtin = language || !(self.structs.contains_key(name) || self.enums.contains_key(name));
@@ -24211,21 +24305,7 @@ impl<'a> Checker<'a> {
                             .note("what a type parameter is, each call says, and so how a value of it is made")
                             .hint("take the value as a parameter of the function"));
                     }
-                    let diag = self.names.not_a_value(Diag::error(name_span, format!("there is no function named `{name}`")), name, name_span);
-                    if self.static_named(name, name_span).ok().flatten().is_some() {
-                        return Err(diag.note(format!("`{name}` is a static, which a call does not read")).hint(format!("copy the function it holds to a local first: `var f = {name}`, then `f(...)`")));
-                    }
-                    if name == "StringBuilder" {
-                        return Err(diag.hint(STRING_BUILDER));
-                    }
-                    if let Some(hint) = self.names.use_hint(name, name_span) {
-                        return Err(diag.hint(hint));
-                    }
-                    let known = sigs.keys().map(String::as_str).chain(BUILTINS.iter().copied());
-                    return Err(match nearest(name, known) {
-                        Some(close) => diag.meant(close),
-                        None => diag,
-                    });
+                    return Err(self.unknown_function(name, name_span));
                 };
                 if sig.foreign {
                     return self.foreign_call(name, args, sig, callee, span);
@@ -25375,7 +25455,7 @@ impl<'a> Checker<'a> {
         // The name of an `export` function is its address, as C takes it.
         let export = match &arg.kind {
             ExprKind::Var(name) if self.find(name).is_none() => {
-                let full = self.names.full(name, arg.span)?.unwrap_or_else(|| name.clone());
+                let full = self.names.full(name, arg.span)?.unwrap_or_default();
                 self.sigs.get(full.as_str()).filter(|sig| sig.export).map(|sig| Ty::CFunc(sig.params.clone().into(), Box::new(sig.ret.clone())))
             }
             _ => None,
@@ -28245,15 +28325,7 @@ impl<'a> Checker<'a> {
                         None => diag.note("there is no `Math`: math is a method of the number, written after it with a dot"),
                     });
                 }
-                let diag = self.names.not_a_value(Diag::error(recv.span, format!("there is no variable or type named `{owner}`")), owner, recv.span);
-                if let Some(hint) = self.names.use_hint(owner, recv.span) {
-                    return Err(diag.hint(hint));
-                }
-                let vars = self.scopes.iter().flat_map(|scope| scope.vars.iter().map(|var| var.name.as_str()));
-                return Err(match nearest(owner, vars.chain(self.structs.keys().map(String::as_str))) {
-                    Some(close) => diag.meant(close),
-                    None => diag,
-                });
+                return Err(self.unknown_owner(owner, recv.span));
             }
         }
 

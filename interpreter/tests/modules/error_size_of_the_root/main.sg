@@ -1,0 +1,8 @@
+// The count of an array in a module is no const of the root files (choice 4028).
+use kit
+
+const int Limit = 5
+
+void main() {
+    print(items())
+}

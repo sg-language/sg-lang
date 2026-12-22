@@ -1,0 +1,10 @@
+// A type of the root files is no type in a module (choice 4028), and is not suggested to it.
+use kit
+
+public struct Point {
+    public int x
+}
+
+void main() {
+    print(xOf(null))
+}

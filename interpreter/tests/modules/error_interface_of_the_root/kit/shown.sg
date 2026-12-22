@@ -1,0 +1,11 @@
+struct Label : IShown {
+    string text
+
+    public string shown(read this) {
+        return this.text.clone()
+    }
+}
+
+public string told() {
+    return Label { text = "a" }.shown()
+}

@@ -158,6 +158,25 @@ This is how a module keeps a rule true: no code outside `stock` can make a quant
 code outside can write it. A `public` name cannot show a type that is not public either: a `public` function
 that returns a private struct is an error, with the hint to make both public or neither.
 
+The files beside `main.sg` are the root of the program, and the root has no name to `use`. So what they declare is
+theirs alone, and `public` on it changes nothing. With a function `label` in `main.sg`, this file does not find it:
+
+```sg nocheck title="inventory/stock/report.sg"
+public string report(read Product product) {
+    return label(product.code)
+}
+```
+
+```text
+error: there is no function named `label`
+  the root files of the program declare a `label`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> stock/report.sg:2:12
+ 2 |     return label(product.code)
+   |            ^^^^^
+```
+
+What both need goes in a module both name, or the root gives it in the call, as an argument.
+
 The line is drawn by the folder, not by the file: every file of `stock` sees `quantity`. There is no `private`
 for a field that only its own type should touch. When a type needs that, it gets a folder of its own, a module
 under the first (`stock/counter/`), and the files beside it see only what it makes `public`. Writing

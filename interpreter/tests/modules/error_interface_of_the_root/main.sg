@@ -1,0 +1,10 @@
+// An interface of the root files is no interface in a module (choice 4028).
+use kit
+
+public interface IShown {
+    string shown(read this)
+}
+
+void main() {
+    print(told())
+}

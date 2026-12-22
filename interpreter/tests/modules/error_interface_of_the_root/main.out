@@ -1,0 +1,7 @@
+error: there is no interface named `IShown`
+  the root files of the program declare an `IShown`, which only they see: what a module uses is in the module, or in one it names with `use`
+  the interfaces of the language: `ICopyable`, `IClonable`, `IFormattable`, `IEquatable`, `IHashable`, `IComparable`, `IDisposable`, `IClosable`, `IEncodable`, `IDecodable` and `IFromTemplate`
+  --> error_interface_of_the_root/kit/shown.sg:1:16
+ 1 | struct Label : IShown {
+   |                ^^^^^^
+  hint: one of your own is declared at the top level of a file: `interface IShown { ... }`

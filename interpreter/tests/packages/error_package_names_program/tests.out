@@ -1,0 +1,4 @@
+error: there is no function named `secret`
+  --> lib/nosy/nosy.sg:2:12
+ 2 |     return secret(1)
+   |            ^^^^^^
