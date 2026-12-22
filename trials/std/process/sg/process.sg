@@ -1,0 +1,151 @@
+// `process`: other programs started, fed and read (choices 4042 to 4045, 4047). Five ways of using
+// it:
+//
+//     process run COUNT            `true` run COUNT times, one after another
+//     process output COUNT         `echo` run COUNT times, one after another, and what it wrote taken
+//     process many COUNT TASKS     the same from TASKS tasks at once, awaited
+//     process read MEGABYTES       MEGABYTES megabytes that `head` writes, read from its pipe 64 KB at
+//                                  a time
+//     process pipe MEGABYTES       MEGABYTES megabytes given to `cat` 64 KB at a time and read back
+//                                  meanwhile
+//
+// The programs are those of the system, found by its `PATH`, the same for each language. Each prints
+// how many runs there were and how many bytes came back. A wrong use is told on the standard error,
+// with exit code 2; a program that cannot be started or that fails, with 1.
+
+void fail(read string why) {
+    printError($"process: {why}")
+    exit(1)
+}
+
+void run(long count) {
+    for _ in 0..count {
+        if Command("true").run() is Error(e) {
+            fail($"{e}".toString())
+        }
+    }
+    print($"runs {count}")
+}
+
+void output(long count) {
+    long bytes = 0
+    for i in 0..count {
+        var echo = Command("echo")
+        echo.arg($"line {i}".toString())
+        match echo.output() {
+            Ok(text) => bytes += text.length()
+            Error(e) => fail($"{e}".toString())
+        }
+    }
+    print($"runs {count}\nbytes {bytes}")
+}
+
+// The runs `first`, `first + tasks`, `first + 2 * tasks` and so on up to `count`.
+async long someOf(long first, long count, long tasks) {
+    long bytes = 0
+    long i = first
+    while i < count {
+        var echo = Command("echo")
+        echo.arg($"line {i}".toString())
+        match await echo.outputAsync() {
+            Ok(text) => bytes += text.length()
+            Error(e) => fail($"{e}".toString())
+        }
+        i += tasks
+    }
+    return bytes
+}
+
+async void many(long count, long tasks) {
+    var running = List<Task<long>>()
+    for first in 0..tasks {
+        running.add(someOf(first, count, tasks))
+    }
+    long bytes = 0
+    while running.length() > 0 {
+        bytes += await Task.whenAny(ref running)
+    }
+    print($"runs {count}\nbytes {bytes}")
+}
+
+// What came out of a pipe, read to its end 64 KB at a time.
+Result<long, IoError> readAll(StreamReader reader) {
+    var buffer = byte[65536]
+    long bytes = 0
+    while true {
+        var n = try reader.readBytes(ref buffer)
+        if n == 0 {
+            return Ok(bytes)
+        }
+        bytes += n
+    }
+}
+
+Result<long, IoError> readFrom(long megabytes) {
+    var head = Command("head")
+    head.arg("-c")
+    head.arg($"{megabytes * 1048576}".toString())
+    head.arg("/dev/zero")
+    head.pipeOutput()
+    var process = try head.start()
+    var bytes = try readAll(process.takeOutput() ?? panic("asked for with pipeOutput"))
+    var ended = try process.wait()
+    if !ended.success() {
+        fail($"head: {ended}".toString())
+    }
+    return Ok(bytes)
+}
+
+// `megabytes` megabytes written to a pipe, which is then closed.
+Result<void, IoError> feed(StreamWriter writer, long megabytes) {
+    var buffer = byte[65536](7)
+    for _ in 0..megabytes * 16 {
+        try writer.writeBytes(buffer)
+    }
+    return writer.close()
+}
+
+Result<long, IoError> throughCat(long megabytes) {
+    var cat = Command("cat")
+    cat.pipeInput()
+    cat.pipeOutput()
+    var process = try cat.start()
+    var feeding = Task.run(feed, process.takeInput() ?? panic("asked for with pipeInput"), megabytes)
+    var bytes = try readAll(process.takeOutput() ?? panic("asked for with pipeOutput"))
+    try feeding.wait()
+    var ended = try process.wait()
+    if !ended.success() {
+        fail($"cat: {ended}".toString())
+    }
+    return Ok(bytes)
+}
+
+void main(List<string> args) {
+    long count = args.length() >= 2 ? long.parse(args[1]) ?? -1 : -1
+    if count >= 0 && args.length() == 3 && args[0] == "many" {
+        long tasks = long.parse(args[2]) ?? -1
+        if tasks > 0 {
+            many(count, tasks).wait()
+            return
+        }
+    }
+    if count >= 0 && args.length() == 2 {
+        if args[0] == "run" {
+            run(count)
+            return
+        }
+        if args[0] == "output" {
+            output(count)
+            return
+        }
+        if args[0] == "read" || args[0] == "pipe" {
+            match args[0] == "read" ? readFrom(count) : throughCat(count) {
+                Ok(bytes) => print($"bytes {bytes}")
+                Error(e) => fail($"{e}".toString())
+            }
+            return
+        }
+    }
+    printError("usage: process run COUNT | output COUNT | many COUNT TASKS | read MEGABYTES | pipe MEGABYTES")
+    exit(2)
+}

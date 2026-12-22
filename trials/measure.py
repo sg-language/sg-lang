@@ -15,6 +15,7 @@ output, and measures them (choices 1418, 1525-1532, 1540-1542, 4042). The module
     python3 trials/measure.py std/command_line std/environment std/path
     python3 trials/measure.py std/uuid std/url std/decimal std/regex
     python3 trials/measure.py std/crypto std/tls
+    python3 trials/measure.py std/json_typed std/date std/process
     python3 trials/measure.py --check       only checked, nothing measured (what Linux runs)
     python3 trials/measure.py --runs 1      one run of each instead of the best of five
     SG_COMPILER=path python3 trials/measure.py grep   the same with another build of sg, for a before and after
@@ -107,6 +108,7 @@ JSON_INPUTS = {
     "small-records": ("records", 2, "records-2.json"),
     "small-lines": ("lines", 2, "lines-2.ndjson"),
     "small-numbers": ("numbers", 2, "numbers-2.json"),
+    "records-10": ("records", 10, "records-10.json"),
     "records-1g": ("records", 1000, "records-1000.json"),
 }
 JSON_SEED = 1
@@ -1028,6 +1030,62 @@ TRIALS_CASES = {
             ("a hostile text of 10,000,000 letters", ["hostile", "10000000"], None),
         ],
     },
+    "std/json_typed": {
+        "check": [
+            ("records, read", ["read", "{small-records}"], None),
+            ("records, written twice", ["write", "{small-records}", "2"], None),
+            ("a record a line", ["lines", "{small-lines}"], None),
+            ("six fields of a record a line", ["part", "{small-lines}"], None),
+            ("a stream of records", ["stream", "{small-lines}"], None),
+            ("lines that are not records", ["lines", "{readme}"], None),
+            ("a stream that is not JSON", ["stream", "{readme}"], None),
+            ("a record where an array is asked for", ["read", "{small-lines}"], None),
+            ("a missing file", ["part", "missing.json"], None),
+            ("a wrong use", ["write", "{small-records}", "often"], None),
+        ],
+        "measure": [
+            ("100 MB of records, read", ["read", "{records}"], None),
+            ("10 MB of records, written ten times", ["write", "{records-10}", "10"], None),
+            ("100 MB, a record a line, each read", ["lines", "{lines}"], None),
+            ("100 MB, six fields of a record a line", ["part", "{lines}"], None),
+            ("a stream of 100 MB of records", ["stream", "{lines}"], None),
+        ],
+    },
+    "std/date": {
+        "check": [
+            ("2,000 days read", ["parse", "2000"], None),
+            ("2,000 days written", ["write", "2000"], None),
+            ("200,000 steps of days", ["days", "200000"], None),
+            ("200,000 steps of months", ["months", "200000"], None),
+            ("200,000 times of day", ["times", "200000"], None),
+            ("a wrong use", ["days", "many"], None),
+        ],
+        "measure": [
+            ("50,000,000 days read", ["parse", "50000000"], None),
+            ("50,000,000 days written", ["write", "50000000"], None),
+            ("50,000,000 steps of days", ["days", "50000000"], None),
+            ("50,000,000 steps of months", ["months", "50000000"], None),
+            ("50,000,000 times of day read and moved on", ["times", "50000000"], None),
+        ],
+    },
+    "std/process": {
+        "check": [
+            ("10 runs", ["run", "10"], None),
+            ("10 outputs", ["output", "10"], None),
+            ("100 outputs of 8 tasks", ["many", "100", "8"], None),
+            ("4 MB read", ["read", "4"], None),
+            ("4 MB through a pipe", ["pipe", "4"], None),
+            ("nothing through a pipe", ["pipe", "0"], None),
+            ("a wrong use", ["many", "10", "0"], None),
+        ],
+        "measure": [
+            ("2,000 runs one after another", ["run", "2000"], None),
+            ("2,000 outputs one after another", ["output", "2000"], None),
+            ("8,000 outputs of 16 tasks", ["many", "8000", "16"], None),
+            ("8 GB read from a pipe", ["read", "8192"], None),
+            ("4 GB through a pipe and back", ["pipe", "4096"], None),
+        ],
+    },
     "std/crypto": {
         "check": [
             *((f"1 MB in pieces of {size}, {cipher}", ["aead", cipher, size, "1"], None)
@@ -1187,8 +1245,12 @@ RUST_FEATURES = {
     "std/command_line": [("Rust lexopt", ["--no-default-features", "--features", "lexopt"])],
 }
 
-# The files of `rust/src` each Rust build leaves out of its lines, where one crate holds two ways.
-RUST_LEFT_OUT = {
+# The builds of Go beside the plain one, by the flags they are built with (choice 4047).
+GO_FLAGS = {"std/json_typed": [("Go json/v2", ["-tags", "v2"])]}
+
+# The files each build of Rust or Go leaves out of its lines, where one program holds two ways.
+LEFT_OUT = {
+    "std/json_typed": {"Go": {"json_v2.go"}, "Go json/v2": {"json_v1.go"}},
     "std/command_line": {"Rust": {"with_lexopt.rs"}, "Rust lexopt": {"with_clap.rs"}},
 }
 
@@ -1262,8 +1324,9 @@ def build(trial, only_sg=False):
             built.update(REFERENCES[full]())
         return built
     if (folder / "go").exists():
-        built["Go"] = out / f"{trial}-go"
-        run(["go", "build", "-o", built["Go"], "."], cwd=folder / "go")
+        for name, flags in [("Go", []), *GO_FLAGS.get(full, [])]:
+            built[name] = out / f"{trial}-{name.lower().replace(' ', '-').replace('/', '-')}"
+            run(["go", "build", *flags, "-o", built[name], "."], cwd=folder / "go")
     # A script that builds a crate may read every variable of the environment as text, as `aws-lc-sys`'s
     # does, and stop at `SG_TRIAL_BYTES`.
     run(["cargo", "build", "--release", "--quiet", "--target-dir", out / "cargo"], cwd=folder / "rust", env=UTF8_ENVIRONMENT())
@@ -1683,8 +1746,8 @@ def report(trial, built, rows, notes):
         print(f"| {name} | " + " | ".join(cells) + " |")
     sizes = {b: stripped_size(p) for b, p in built.items() if b not in REFERENCE_NAMES}
     print("| Size, stripped | " + " | ".join(f"{sizes[b] / 1024:.0f} KB" if b in sizes else "—" for b in builds) + " |")
-    left_out = RUST_LEFT_OUT.get(trial, {})
-    counts = {"SG": lines(folder / "sg", ".sg"), "Go": lines(folder / "go", ".go"), "Zig": lines(folder / "zig", ".zig")}
+    left_out = LEFT_OUT.get(trial, {})
+    counts = {"SG": lines(folder / "sg", ".sg"), "Zig": lines(folder / "zig", ".zig")}
     if trial == "lox":
         sys.path.insert(0, str(TRIALS / "lox" / "tests"))
         import clox
@@ -1694,6 +1757,8 @@ def report(trial, built, rows, notes):
     for b in builds:
         if b.startswith("Rust"):
             counts[b] = lines(folder / "rust", ".rs", left_out.get(b, frozenset()))
+        elif b.startswith("Go"):
+            counts[b] = lines(folder / "go", ".go", left_out.get(b, frozenset()))
     print("| Lines | " + " | ".join("—" if b in REFERENCE_NAMES else str(counts.get(b, counts[b.split()[0]])) for b in builds) + " |")
     for build, cases in notes.get("loose", {}).items():
         print(f"\n{build} writes another output or exit code in: " + ", ".join(cases))

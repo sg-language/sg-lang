@@ -1,0 +1,229 @@
+// `json_typed`: JSON read into the types of a program and written from them (choices 4042 to 4045,
+// 4047). Five ways of using it:
+//
+//     json_typed read FILE          an array of records read whole, and walked
+//     json_typed write FILE TIMES   the same read once and written TIMES times
+//     json_typed lines FILE         a record on each line, each line read and walked
+//     json_typed part FILE          a record on each line, six of its fields read and the others passed
+//                                   over, its texts lent from the line where the language can
+//     json_typed stream FILE        a record on each line, read from the file one after another, with
+//                                   the memory of one
+//
+// What is printed is what the records hold: how many there were, the bytes of their texts, how many
+// tags and events, and the sums of their numbers. `write` prints the bytes it wrote and a sum of
+// every 64th of them. A file that cannot be read or is not such JSON is told on the standard error,
+// with exit code 1; a wrong use, with 2.
+
+struct Address : IDecodable, IEncodable {
+    string street
+    string city
+    string zip
+    List<double> geo
+}
+
+struct Event : IDecodable, IEncodable {
+    long at
+    string event
+    bool ok
+}
+
+struct Record : IDecodable, IEncodable {
+    long id
+    string name
+    string email
+    bool active
+    double score
+    double balance
+    List<string> tags
+    Address address
+    string? note
+    List<Event> history
+}
+
+// What `part` reads of a record, its texts lent from the line.
+struct Part<from line> : IDecodable {
+    long id
+    read string name
+    read string email
+    bool active
+    double score
+    read string? note
+}
+
+struct Counts {
+    long records
+    long bytes
+    long tags
+    long events
+    long whole
+    double sum
+
+    void add(ref this, read Record r) {
+        this.records += 1
+        this.bytes += r.name.length() + r.email.length() + (r.note?.length() ?? 0)
+        this.bytes += r.address.street.length() + r.address.city.length() + r.address.zip.length()
+        this.tags += r.tags.length()
+        for tag in read r.tags {
+            this.bytes += tag.length()
+        }
+        this.events += r.history.length()
+        for e in read r.history {
+            this.bytes += e.event.length()
+            this.whole += e.at % 1000 + (e.ok ? 1 : 0)
+        }
+        this.whole += r.id + (r.active ? 1 : 0)
+        this.sum += r.score + r.balance
+        for g in read r.address.geo {
+            this.sum += g
+        }
+    }
+
+    void print(read this) {
+        print($"records {this.records}\nbytes {this.bytes}\ntags {this.tags}\nevents {this.events}\nwhole {this.whole}\nsum {this.sum:F3}")
+    }
+}
+
+Counts none() {
+    return Counts { records = 0, bytes = 0, tags = 0, events = 0, whole = 0, sum = 0 }
+}
+
+void fail(read string path, read string why) {
+    printError($"json_typed: {path}: {why}")
+    exit(1)
+}
+
+List<byte> bytesOf(read string path) {
+    match File.readBytes(path) {
+        Ok(bytes) => return bytes
+        Error(e) => {
+            printError($"json_typed: {path}: {e}")
+            exit(1)
+        }
+    }
+}
+
+List<Record> recordsOf(read string path) {
+    match Json.decodeBytes<List<Record>>(bytesOf(path)) {
+        Ok(records) => return records
+        Error(e) => {
+            printError($"json_typed: {path}: {e}")
+            exit(1)
+        }
+    }
+}
+
+void readAll(read string path) {
+    var counts = none()
+    for r in read recordsOf(path) {
+        counts.add(r)
+    }
+    counts.print()
+}
+
+void writeAll(read string path, long times) {
+    var records = recordsOf(path)
+    long written = 0
+    long sum = 0
+    for _ in 0..times {
+        match Json.encode(records) {
+            Ok(text) => {
+                var bytes = text.asBytes()
+                written += bytes.length()
+                nint at = 0
+                while at < bytes.length() {
+                    sum += bytes[at]
+                    at += 64
+                }
+            }
+            Error(e) => fail(path, $"{e}".toString())
+        }
+    }
+    print($"bytes {written}\nsum {sum}")
+}
+
+Result<void, IoError> lines(read string path) {
+    var reader = try File.open(path)
+    string line = ""
+    var counts = none()
+    while try reader.readLine(ref line) {
+        match Json.decode<Record>(line) {
+            Ok(r) => counts.add(r)
+            Error(e) => fail(path, $"line {counts.records + 1}: {e}".toString())
+        }
+    }
+    counts.print()
+    return Ok()
+}
+
+Result<void, IoError> part(read string path) {
+    var reader = try File.open(path)
+    var line = List<byte>()
+    var counts = none()
+    while try reader.readLineBytes(ref line) {
+        var from = Json.inPlace(ref line)
+        match Part.decode(ref from) {
+            Ok(p) => {
+                counts.records += 1
+                counts.bytes += p.name.length() + p.email.length() + (p.note?.length() ?? 0)
+                counts.whole += p.id + (p.active ? 1 : 0)
+                counts.sum += p.score
+            }
+            Error(code) => fail(path, $"line {counts.records + 1}: {from.error(code)}".toString())
+        }
+    }
+    counts.print()
+    return Ok()
+}
+
+Result<void, IoError> stream(read string path) {
+    var file = try File.open(path)
+    var values = JsonValues<Record>.create()
+    var counts = none()
+    while true {
+        match values.next(ref file) {
+            Ok(r) => {
+                if r is null {
+                    break
+                }
+                counts.add(r)
+            }
+            Error(e) => fail(path, $"record {counts.records + 1}: {e}".toString())
+        }
+    }
+    counts.print()
+    return Ok()
+}
+
+void usage() {
+    printError("usage: json_typed read FILE | write FILE TIMES | lines FILE | part FILE | stream FILE")
+    exit(2)
+}
+
+void main(List<string> args) {
+    if args.length() == 3 && args[0] == "write" {
+        var times = long.parse(args[2]) ?? -1
+        if times < 0 {
+            usage()
+        }
+        writeAll(args[1], times)
+        return
+    }
+    if args.length() != 2 {
+        usage()
+    }
+    Result<void, IoError> result = Ok()
+    if args[0] == "read" {
+        readAll(args[1])
+    } else if args[0] == "lines" {
+        result = lines(args[1])
+    } else if args[0] == "part" {
+        result = part(args[1])
+    } else if args[0] == "stream" {
+        result = stream(args[1])
+    } else {
+        usage()
+    }
+    if result is Error(e) {
+        fail(args[1], $"{e}".toString())
+    }
+}
