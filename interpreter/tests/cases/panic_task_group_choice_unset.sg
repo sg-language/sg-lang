@@ -1,0 +1,65 @@
+// A variable given a value by a `?:` or a `match` holds nothing until the value of the arm is
+// made: a panic while it is made ends no value that never was, in a task whose panic unwinds.
+struct Count {
+    atomic long open
+    atomic long closed
+}
+
+struct Slot : IDisposable {
+    shared Count count
+    int id
+
+    void dispose(ref this) {
+        _ = this.count.closed.fetchAdd(1)
+        printError($"slot {this.id} ends")
+    }
+}
+
+Slot opened(read shared Count count, int id) {
+    if id < 0 {
+        panic($"no slot {id}")
+    }
+    _ = count.open.fetchAdd(1)
+    return Slot { count = share count, id = id }
+}
+
+void chosen(shared Count count, int id) {
+    var before = opened(count, 10)
+    var slot = id == 7 ? opened(count, 1) : opened(count, id)
+    printError($"{before.id} {slot.id}")
+}
+
+void matched(shared Count count, int id) {
+    var slot = match id {
+        7 => opened(count, 1)
+        _ => opened(count, id)
+    }
+    printError(slot.id)
+}
+
+void nested(shared Count count, int id) {
+    var slots = id == 7 ? List<Slot> { opened(count, 1) } : (id == 8 ? List<Slot>() : List<Slot> { opened(count, id) })
+    printError(slots.length())
+}
+
+async void serve(shared Count count, int n) {
+    await Task.delay(1)
+    match n {
+        0 => chosen(share count, -1)
+        1 => matched(share count, -1)
+        2 => nested(share count, -1)
+        3 => chosen(share count, 7)
+        _ => nested(share count, 7)
+    }
+}
+
+async void main() {
+    var count = new shared Count { open = atomic 0, closed = atomic 0 }
+    for n in 0..5 {
+        printError($"case {n}")
+        var group = TaskGroup()
+        group.add(serve(share count, n))
+        await group.whenAll()
+    }
+    printError($"opened {count.open.load()}, closed {count.closed.load()}")
+}

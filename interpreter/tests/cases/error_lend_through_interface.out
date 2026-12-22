@@ -1,0 +1,29 @@
+error: `pet` cannot be changed here: `name` borrows from it and is used again later
+  --> error_lend_through_interface.sg:28:5
+ 28 |     pet = new dog("two")
+    |     ^^^
+  `name` borrowed it here:
+  --> error_lend_through_interface.sg:27:16
+ 27 |     var name = pet.name()
+    |                ^^^
+  hint: finish with `name` before this line: a borrow ends at its last use
+
+error: `pet` cannot be moved here: `name` borrows from it and is used again later
+  --> error_lend_through_interface.sg:34:17
+ 34 |     var other = pet
+    |                 ^^^
+  `name` borrowed it here:
+  --> error_lend_through_interface.sg:33:16
+ 33 |     var name = pet.name()
+    |                ^^^
+  hint: finish with `name` before this line: a borrow ends at its last use
+
+error: `pet` cannot be changed here: `first` borrows from it and is used again later
+  --> error_lend_through_interface.sg:41:5
+ 41 |     pet.parts().clear()
+    |     ^^^
+  `first` borrowed it here:
+  --> error_lend_through_interface.sg:40:22
+ 40 |     var first = read pet.parts()[0]
+    |                      ^^^
+  hint: finish with `first` before this line: a borrow ends at its last use

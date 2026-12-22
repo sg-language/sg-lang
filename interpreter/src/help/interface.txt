@@ -202,13 +202,16 @@ DESCRIPTION
      variable stays a template, made or lent where it is given later.
 
      IDisposable and IClosable are about the end of a value. dispose is never
-     called by the program; it runs once, where the last owner ends. A type
-     whose end waits writes disposeAsync in its place, awaited where the value
-     ends: such a value ends only in an async function, and only from a name.
-     close is called by the program, and a local or a parameter left unclosed
-     is a compile error, so the error that closing gives is never lost. A
-     value ended in more than one way, a transaction committed or rolled back,
-     has no close: each of its methods that takes this and gives a Result, an
+     called by the program; it runs once, where the last owner ends. It may
+     look at what the value borrows, so that is borrowed until then: until the
+     block ends for a variable, until clear() for the items of a list, and
+     until its line ends for a value with no name. A type whose end waits
+     writes disposeAsync in its place, awaited where the value ends: such a
+     value ends only in an async function, and only from a name. close is
+     called by the program, and a local or a parameter left unclosed is a
+     compile error, so the error that closing gives is never lost. A value
+     ended in more than one way, a transaction committed or rolled back, has
+     no close: each of its methods that takes this and gives a Result, an
      async one too, closes it. Both are for structs for now.
 
      A method of the right name does not take the interface: the name after

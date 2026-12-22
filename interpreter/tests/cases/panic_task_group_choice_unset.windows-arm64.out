@@ -1,0 +1,9 @@
+case 0
+panic: no slot -1
+  --> panic_task_group_choice_unset.sg:20:9
+ 20 |         panic($"no slot {id}")
+    |         ^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_choice_unset.sg:61:19
+ 61 |         group.add(serve(share count, n))
+    |                   ^^^^^^^^^^^^^^^^^^^^^

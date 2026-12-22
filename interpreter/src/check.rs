@@ -5409,13 +5409,25 @@ fn plain_constant(expr: &Expr) -> bool {
     }
 }
 
-/// Whether a value of `ty` holds an `IDisposable` value by value anywhere: in a field, an item, a
-/// variant or a `T?` (choice 1592). Its `dispose` runs where such a value ends.
-fn holds_disposable(ty: &Ty, structs: &Structs, enums: &Enums, seen: &mut Vec<String>) -> bool {
+/// Whether a value of `ty` owns an `IDisposable` value anywhere: in a field, an item, a variant, a
+/// `T?`, or behind a `T*` or a `shared T` (choice 1592). Its `dispose` runs where such a value ends.
+fn holds_disposable(ty: &Ty, structs: &Structs, enums: &Enums, names: &Names, seen: &mut Vec<String>) -> bool {
+    let inner = |ty: &Ty, seen: &mut Vec<String>| holds_disposable(ty, structs, enums, names, seen);
     match ty {
-        Ty::Nullable(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Array(inner, _) => holds_disposable(inner, structs, enums, seen),
-        Ty::Map(key, value) | Ty::Result(key, value) => holds_disposable(key, structs, enums, seen) || holds_disposable(value, structs, enums, seen),
-        Ty::Tuple(items, _) => items.iter().any(|item| holds_disposable(item, structs, enums, seen)),
+        Ty::Nullable(item) | Ty::List(item) | Ty::Set(item) | Ty::Array(item, _) | Ty::Ptr(item) | Ty::Shared(item, _) | Ty::Locked(item) => inner(item, seen),
+        Ty::Map(a, b) | Ty::Result(a, b) => inner(a, seen) || inner(b, seen),
+        Ty::Tuple(items, _) => items.iter().any(|item| inner(item, seen)),
+        // Behind an interface: a value of any type that names it, or an interface over it.
+        Ty::Interface(wanted) => {
+            if seen.contains(wanted) {
+                return false;
+            }
+            seen.push(wanted.clone());
+            names.implements.iter().filter(|(_, said)| names.names_interface(said, wanted)).any(|(name, _)| {
+                let behind = if enums.contains_key(name) { Ty::Enum(name.clone()) } else { Ty::Struct(name.clone()) };
+                inner(&behind, seen)
+            })
+        }
         Ty::Struct(name) | Ty::Enum(name) => {
             if seen.contains(name) {
                 return false;
@@ -5423,7 +5435,7 @@ fn holds_disposable(ty: &Ty, structs: &Structs, enums: &Enums, seen: &mut Vec<St
             // What was looked into holds none, or the answer is given already: it stays seen,
             // and a type held twice is looked into once.
             seen.push(name.clone());
-            structs.get(name).is_some_and(|info| info.disposable) || fields_of(name, structs, enums).any(|(_, field)| holds_disposable(field, structs, enums, seen))
+            structs.get(name).is_some_and(|info| info.disposable) || fields_of(name, structs, enums).any(|(_, field)| inner(field, seen))
         }
         _ => false,
     }
@@ -8124,6 +8136,10 @@ fn where_of_types(written: &[Written], said: &Said, structs: &Structs, enums: &E
 /// How the name of the variable that holds what the iterator function of a loop was lent
 /// starts: no name can be written so.
 const OVER: &str = "#over";
+
+/// The start of the name of the variable that holds what a value with no name borrows until its
+/// line ends and its `dispose` runs (`unnamed_ends`): no name can be written so.
+const ENDS: &str = "#ends";
 /// How the name of the variable that holds what a call given a lambda was lent starts, for the
 /// bodies of its lambdas (`lambda_bodies`): no name can be written so.
 const LENT: &str = "#lent";
@@ -10673,6 +10689,9 @@ struct Borrows {
     /// Every read of a variable: which one, and where.
     uses: Vec<(usize, Point)>,
     clashes: Vec<Clash>,
+    /// The call whose lambdas were read last, with the touches and the uses they made: an iterator
+    /// function a loop goes over runs them between the rounds (`for_over_iterator`).
+    lambdas_read: Option<(Span, std::ops::Range<usize>, std::ops::Range<usize>)>,
     /// What the names of the pattern being declared borrow from.
     binds: Vec<Loan>,
     /// How far the function has been read.
@@ -11869,13 +11888,27 @@ impl<'a> Checker<'a> {
     /// A value that ends with `disposeAsync` ends only from a name (choice 3950): a value with no name
     /// that holds one, and ends where it is (`value`), is a mistake. The `dispose` is awaited
     /// where a variable ends, as its block ends, and not inside a line.
-    fn unnamed_ends(&self, value: &Expr, ty: &Ty) -> Res<()> {
+    ///
+    /// One that ends with a plain `dispose` looks at what it borrows once more there: a variable no
+    /// one can name holds its borrows until then (see `unnamed_over`).
+    fn unnamed_ends(&mut self, value: &Expr, ty: &Ty) -> Res<()> {
         // The text an editor completes is checked with `HOLE` where the cursor is (choice 2527):
         // `make().HOLE` names no method yet, and what may follow the dot is asked of the value.
         if value.is_place() || ty.is_borrow() || self.names.hole().is_some() {
             return Ok(());
         }
-        let Some((part, at)) = ends_async(ty, self.structs, self.enums, self.names, &mut Vec::new()) else { return Ok(()) };
+        let Some((part, at)) = ends_async(ty, self.structs, self.enums, self.names, &mut Vec::new()) else {
+            if self.disposes(ty) {
+                let loans: Vec<Loan> = self.loans_of(value, false).into_iter().filter(|loan| loan.root != UNNAMED && !loan.held).collect();
+                if !loans.is_empty() {
+                    let id = self.borrows.next_id;
+                    self.borrows.next_id += 1;
+                    let (decl_loops, held) = (self.borrows.loops.clone(), Ty::Read(Box::new(Ty::Bool)));
+                    self.scopes.last_mut().expect("an open scope").vars.push(Var { id, decl_loops, loans, param: false, name: format!("{ENDS}{}.{}", value.span.start, value.span.end), unopened: None, declared: held.clone(), current: held, moved: Moved::default(), assigned: 0, at: value.span, sender_of: None, unsent: None, opened: false });
+                }
+            }
+            return Ok(());
+        };
         let text = &self.src[value.span.start..value.span.end];
         let holds = match part == *ty {
             true => String::new(),
@@ -12945,7 +12978,7 @@ impl<'a> Checker<'a> {
                 };
                 fields.into_iter().any(|field| self.holds_ref(field, seen))
             }
-            Ty::Ptr(inner) | Ty::Nullable(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Array(inner, _) => self.holds_ref(inner, seen),
+            Ty::Ptr(inner) | Ty::Nullable(inner) | Ty::List(inner) | Ty::Set(inner) | Ty::Array(inner, _) | Ty::Slice(inner) => self.holds_ref(inner, seen),
             Ty::Result(a, b) | Ty::Map(a, b) | Ty::Entry(a, b) => self.holds_ref(a, seen) || self.holds_ref(b, seen),
             Ty::Tuple(items, _) => items.iter().any(|item| self.holds_ref(item, seen)),
             _ => false,
@@ -13038,9 +13071,11 @@ impl<'a> Checker<'a> {
             return self.lent_through(place, mutable, span);
         }
         let Some((name, path)) = store_path(place) else {
-            let mut loans = self.loans_of(place, mutable);
-            // A part of a value with no name (`make().name`) is lent from that value.
+            // A part of a borrow with no name (`first(xs).text`, `xs[a..b][0]`) is lent from
+            // what the borrow is, whatever type the part has.
             let base = base_of(place);
+            let mut loans = self.loans_of(base, mutable);
+            // A part of a value with no name (`make().name`) is lent from that value.
             if unnamed_owner(base) {
                 loans.push(Loan { root: UNNAMED, path: String::new(), mutable, held: false, through: false, span: base.span });
             }
@@ -13217,6 +13252,11 @@ impl<'a> Checker<'a> {
                 if matches!(callee, Callee::Take | Callee::Replace) {
                     return self.loans_of(recv, mutable);
                 }
+                // The copy of a value borrows what the value does, and not the value: nothing when
+                // it owns all it holds.
+                if matches!(callee, Callee::Clone(_)) {
+                    return if expr.ty.is_borrow() || self.holds(&expr.ty) { self.lent_by(recv, true, mutable) } else { Vec::new() };
+                }
                 // What `get` of an `Items` gives a look at lies in the items, which are lent as
                 // long as it is used. What `take` gives is no longer there, and what an `Items`
                 // keeps borrows nothing.
@@ -13269,6 +13309,9 @@ impl<'a> Checker<'a> {
                     // A method an interface asked of a type parameter declares (choice 2909),
                     // which may lend what the type in its place borrows (choice 3214).
                     (Callee::Plain, Ty::Param(_, bounds)) => self.names.own_method(bounds.own(), name).map(|(_, declared)| &declared.sig),
+                    // A method called through an interface lends what the interface says: what
+                    // runs is known only while the program runs.
+                    (Callee::Interface { interface, .. }, _) => self.names.own_method(std::slice::from_ref(interface), name).map(|(_, declared)| &declared.sig),
                     _ => None,
                 };
                 let source_of = |param: &str| sig.and_then(|sig| sig.sources.iter().find(|source| source.param == param));
@@ -13591,10 +13634,13 @@ impl<'a> Checker<'a> {
             // (the `clear` itself is a use at the same place); not in a branch or a loop the use is
             // outside of.
             let cleared_before = |at: &Point| {
+                // What a `clear` disposes of is used by the `clear`, not after it.
+                let disposed = self.borrows.disposed.contains(&at.seq);
+                let earlier = |cleared: &Point| cleared.pos < at.pos || cleared.pos == at.pos && (!disposed || cleared.seq < at.seq);
                 self.borrows.released.iter().any(|(holder, _, cleared)| {
                     let on_the_way = match (after(at), next_round(at)) {
-                        (true, _) => after(cleared) && cleared.pos <= at.pos,
-                        (false, true) => (after(cleared) && next_round(cleared)) || (next_round(cleared) && cleared.pos <= at.pos),
+                        (true, _) => after(cleared) && earlier(cleared),
+                        (false, true) => (after(cleared) && next_round(cleared)) || (next_round(cleared) && earlier(cleared)),
                         _ => false,
                     };
                     *holder == clash.holder
@@ -13659,6 +13705,18 @@ impl<'a> Checker<'a> {
                     .note("the lambda runs inside the call, while the call holds what it was given")
                     .hint("keep what the lambda finds in a variable of its own, and use or change this after the call"));
             }
+            // A value with no name ends with its line, and its `dispose` looks at what it borrows.
+            if holder.starts_with(ENDS) {
+                let diag = match clash.access {
+                    Access::Read => Diag::error(clash.span, format!("`{text}` cannot be used here: a value of this line holds a `ref` borrow of it until the line ends")),
+                    Access::Write => Diag::error(clash.span, format!("`{text}` cannot be changed here: a value of this line borrows it until the line ends")),
+                    Access::Move | Access::Gone => Diag::error(clash.span, format!("`{text}` cannot be moved here: a value of this line borrows it until the line ends")),
+                };
+                return Err(diag
+                    .related(clash.loan.span, "it is lent to the value here")
+                    .note("a value with no name ends with its line, and its `dispose` runs there and looks at what it borrows")
+                    .hint("use the value in a line of its own, before this"));
+            }
             // What the iterator function of a loop was lent, it holds until the loop ends
             // (choice 2872): the holder is the variable no one can name, of `for_over_iterator`.
             if holder.starts_with(OVER) {
@@ -13679,6 +13737,11 @@ impl<'a> Checker<'a> {
             };
             let mut diag = diag.related(clash.loan.span, format!("`{holder}` borrowed it here"));
             if self.borrows.disposed.contains(&later.seq) {
+                if self.borrows.released.iter().any(|(id, _, cleared)| *id == clash.holder && cleared.pos == later.pos) {
+                    return Err(diag
+                        .note(format!("`{holder}.clear()` runs the `dispose` of what `{holder}` holds, which uses it there"))
+                        .hint(format!("clear `{holder}` before this line")));
+                }
                 return Err(diag
                     .note(format!("`{holder}` is `IDisposable`: its `dispose` runs at the end of its block and uses it there"))
                     .hint(format!("put `{holder}` in a block of its own that ends before this line")));
@@ -13785,6 +13848,11 @@ impl<'a> Checker<'a> {
             // source's, which the caller keeps, and the value that held it ends here. That it
             // comes from the source is checked by the loan of what the value holds.
             if loan.through && var.param && self.sources.iter().any(|source| source.param == *name && source.held) {
+                if self.disposes(&var.declared) && self.holds_ref(&var.declared, &mut Vec::new()) {
+                    return Err(Diag::error(value.span, format!("this {returns} a borrow of what `{name}` holds as `ref`, and the `dispose` of `{name}` may change it as the function ends"))
+                        .note(format!("`{name}` is the function's own: its `dispose` runs when the function returns, before the caller looks at what it was given"))
+                        .hint(format!("take `{name}` as `ref`, so that the caller keeps it, or return a copy: `.clone()`")));
+                }
                 continue;
             }
             // An item lent out of the iterator function itself is for later (choice 2873).
@@ -13817,9 +13885,10 @@ impl<'a> Checker<'a> {
     /// lends what it borrows again, to be changed (choice 1592): the call changes that place, as
     /// it does one written `ref xs`, and it goes with no other borrow of it in the call.
     fn lent_twice(&mut self, recv: Option<(&Expr, bool)>, args: &[Expr], params: &[Ty]) -> Res<()> {
+        let args: Vec<&Expr> = args.iter().map(as_lent).collect();
         let given = |at: usize, arg: &Expr| matches!(params.get(at), Some(Ty::Ref(_))) && arg.is_place() && !matches!(arg.kind, ExprKind::Borrow { .. });
         let chosen = |at: usize, arg: &Expr| matches!(params.get(at), Some(Ty::Ref(_))) && chosen_refs(arg).is_some();
-        for (at, arg) in args.iter().enumerate() {
+        for (at, &arg) in args.iter().enumerate() {
             if given(at, arg) || chosen(at, arg) {
                 self.not_locked(arg, Access::Write)?;
             }
@@ -13827,7 +13896,7 @@ impl<'a> Checker<'a> {
         // A `ref` chosen by `?:` or `match` lends each place it may be (choice 2601); one place
         // named in two arms is lent once.
         let mut arms: Vec<(&Expr, bool, Option<&Expr>)> = Vec::new();
-        for (_, arg) in args.iter().enumerate().filter(|(at, arg)| chosen(*at, arg)) {
+        for (_, &arg) in args.iter().enumerate().filter(|(at, arg)| chosen(*at, arg)) {
             let mut seen: Vec<(String, String)> = Vec::new();
             for arm in chosen_refs(arg).unwrap_or_default() {
                 let (place, mutable, borrow) = match &arm.kind {
@@ -13846,7 +13915,7 @@ impl<'a> Checker<'a> {
         let places: Vec<(&Expr, bool, Option<&Expr>)> = recv
             .map(|(recv, mutable)| (recv, mutable, None))
             .into_iter()
-            .chain(args.iter().enumerate().filter_map(|(at, arg)| match &arg.kind {
+            .chain(args.iter().enumerate().filter_map(|(at, &arg)| match &arg.kind {
                 _ if given(at, arg) => Some((arg, true, None)),
                 ExprKind::Borrow { mutable, expr } => Some((&**expr, *mutable, Some(arg))),
                 // `ref xs[a..b]`, kept as the range alone: its items are lent to be changed.
@@ -13881,7 +13950,7 @@ impl<'a> Checker<'a> {
                 _ if chosen_refs(arg).is_some() => true,
                 _ => places.iter().any(|(place, _, _)| std::ptr::eq(*place, arg)),
             };
-            for arg in args.iter().filter(|arg| !lent_itself(arg)) {
+            for &arg in args.iter().filter(|arg| !lent_itself(arg)) {
                 for loan in self.part_loans(arg, false) {
                     let overlaps = |path: &str| path.is_empty() || loan.path.is_empty() || within(path, &loan.path) || within(&loan.path, path);
                     // A range only looked at beside a `ref` one of the same place (choice 2015):
@@ -13924,7 +13993,80 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        self.lent_places(places)
+        self.lent_places(places)?;
+        self.changed_beside(recv, &args, params)
+    }
+
+    /// What a change through a place lent as `ref` may change, as loans: the place itself, what
+    /// the variable it starts at or a `ref` field on the way to it borrows to be changed, and,
+    /// where it starts at what a call gives (`pick(ref own)`), what the call borrowed so. `lent`:
+    /// one of the places a choice may be (`lent_choices`).
+    fn changed_through(&self, lent: &Expr) -> Vec<Loan> {
+        let place = match &lent.kind {
+            ExprKind::Borrow { expr, .. } => expr,
+            ExprKind::Slice { recv, .. } => recv,
+            _ => lent,
+        };
+        if place.in_raw_memory() {
+            return Vec::new();
+        }
+        let mut loans = self.place_loans(place, true, lent.span);
+        loans.retain(|loan| loan.mutable && !loan.held && loan.root != UNNAMED);
+        loans
+    }
+
+    /// A `ref` that reaches a place without naming it, as what a call gives does (`both(pick(ref
+    /// own), own.text)`, `pick(ref own).put(own.text)`) and as a `ref` field does (`both(h.own,
+    /// own.text)`): the call may change that place, so no part after it looks there. A place that
+    /// is named is `lent_places`'s, and a part before it `lent_to_the_end`'s.
+    fn changed_beside(&self, recv: Option<(&Expr, bool)>, args: &[&Expr], params: &[Ty]) -> Res<()> {
+        let parts: Vec<(&Expr, bool, bool)> = recv
+            .map(|(recv, mutable)| (recv, true, mutable))
+            .into_iter()
+            .chain(args.iter().enumerate().map(|(at, arg)| (*arg, false, matches!(params.get(at), Some(Ty::Ref(_))))))
+            .collect();
+        for (at, (given, receiver, _)) in parts.iter().enumerate().filter(|(_, (.., mutable))| *mutable) {
+            for lent in lent_choices(given) {
+                let place = match &lent.kind {
+                    ExprKind::Borrow { expr, .. } => expr,
+                    _ => lent,
+                };
+                let start = lent_path(place).map(|(name, _)| name);
+                match start {
+                    Some(_) if !self.through_ref(place) => continue,
+                    None if !matches!(lent.ty, Ty::Ref(_)) => continue,
+                    _ => {}
+                }
+                let root = start.and_then(|name| self.var_named(name)).map(|var| var.id);
+                let changed: Vec<Loan> = self.changed_through(lent).into_iter().filter(|loan| Some(loan.root) != root).collect();
+                for (beside, looked, _) in parts.iter().skip(at + 1) {
+                    // Two parts of one value: a `ref` in it borrows what no other field does.
+                    if root.is_some() && lent_choices(beside).iter().all(|part| lent_path(part).and_then(|(name, _)| self.var_named(name)).map(|var| var.id) == root) {
+                        continue;
+                    }
+                    for loan in self.part_loans(beside, *looked) {
+                        let overlaps = |held: &Loan| held.root == loan.root && (held.path.is_empty() || loan.path.is_empty() || within(&held.path, &loan.path) || within(&loan.path, &held.path));
+                        let Some(held) = changed.iter().find(|held| overlaps(held)) else { continue };
+                        // Items of one place the two share none of (choices 2011-2015).
+                        if let (Some(earlier), Some(later)) = (self.window_of(held), self.taken(beside)) {
+                            if let Some(apart) = self.held_apart(&later, earlier, None) {
+                                apart?;
+                                continue;
+                            }
+                        }
+                        if self.two_windows(held, &loan) {
+                            continue;
+                        }
+                        let (text, given) = (self.src[beside.span.start..beside.span.end].trim(), range_named(&self.src[lent.span.start..lent.span.end]));
+                        return Err(Diag::error(beside.span, format!("`{text}` looks at what `{given}` borrows to change, and one call is not given both"))
+                            .related(lent.span, if *receiver { "the method is called on it here, and may change it" } else { "given as `ref` here" })
+                            .note(format!("the call may change it while `{text}` is read, and it would be read from what was there"))
+                            .hint("make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that"));
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The places lent to one call: a `ref` borrow must be the only one of its place.
@@ -14053,9 +14195,12 @@ impl<'a> Checker<'a> {
     /// in a `$"..."` are computed before anything is written, so they may come from it.
     /// `list.addAll(items)` where `items` looks at `list` is refused for the same reason.
     fn written_into_itself(&self, recv: &Expr, arg: &Expr) -> Res<()> {
-        let Some((name, path)) = store_path(recv) else { return Ok(()) };
-        let Some(root) = self.var_named(name).map(|var| var.id) else { return Ok(()) };
-        let overlaps = |other: &str| path.is_empty() || other.is_empty() || within(&path, other) || within(other, &path);
+        let rooted = |place: &Expr| store_path(place).and_then(|(name, path)| self.var_named(name).map(|var| (var.id, path)));
+        let within_each = |a: &str, b: &str| a.is_empty() || b.is_empty() || within(a, b) || within(b, a);
+        // What the call changes: the text or the list, and what is reached through it when it is
+        // a borrow (`grown.addAll(xs[0..])` with `var grown = ref xs`, `pick(ref xs).addAll(...)`).
+        let own: Vec<(usize, String)> = lent_choices(recv).into_iter().filter_map(rooted).collect();
+        let reached: Vec<Loan> = lent_choices(recv).into_iter().flat_map(|place| self.changed_through(place)).collect();
         let mut parts = vec![arg];
         while let Some(part) = parts.pop() {
             if let ExprKind::Interp(pieces) = &part.kind {
@@ -14068,7 +14213,8 @@ impl<'a> Checker<'a> {
             if matches!(part.ty.strip_borrow(), Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Char) {
                 continue;
             }
-            let same_place = store_path(part).is_some_and(|(other, other_path)| self.var_named(other).is_some_and(|var| var.id == root) && overlaps(&other_path));
+            let part_at = rooted(part);
+            let same_place = part_at.as_ref().is_some_and(|(root, path)| own.iter().any(|(id, at)| id == root && within_each(at, path)));
             // The mark "what this parameter holds" is not the parameter's own fields: a named
             // place of it (`read this.extra` while `this.out` grows) is told apart by its path.
             let mut place = part;
@@ -14076,8 +14222,15 @@ impl<'a> Checker<'a> {
                 place = inner;
             }
             let named = store_path(place).is_some();
-            let lent = self.loans_of(part, false).iter().any(|loan| loan.root == root && !(loan.held && named) && overlaps(&loan.path));
-            if same_place || lent {
+            let loans = self.loans_of(part, false);
+            let lent = loans.iter().any(|loan| own.iter().any(|(id, at)| *id == loan.root && within_each(at, &loan.path)) && !(loan.held && named));
+            // Two fields of one value do not borrow one place, when one of them is a `ref`.
+            let beside = part_at.as_ref().is_some_and(|(root, _)| own.iter().any(|(id, _)| id == root));
+            let through = !same_place && !lent && !beside && {
+                let looked = if part.is_place() { self.place_loans(part, false, part.span) } else { loans };
+                looked.iter().any(|loan| !loan.held && reached.iter().any(|held| held.root == loan.root && within_each(&held.path, &loan.path) && !self.two_windows(held, loan)))
+            };
+            if same_place || lent || through {
                 let (text, into) = (&self.src[part.span.start..part.span.end], &self.src[recv.span.start..recv.span.end]);
                 let items = matches!(part.ty.strip_borrow(), Ty::Slice(_));
                 let diag = match (text == into || text == format!("read {into}"), items) {
@@ -14085,7 +14238,7 @@ impl<'a> Checker<'a> {
                         .note(format!("`{into}` may move to a larger block while it grows, and what is written would be read from the old one")),
                     (true, true) => Diag::error(part.span, format!("`{into}` is added to itself"))
                         .note(format!("`{into}` may move to a larger block while it grows, and the items would be read from the old one")),
-                    (false, _) => Diag::error(part.span, format!("`{text}` looks at `{into}`, which this call {}", if items { "adds to" } else { "writes into" }))
+                    (false, _) => Diag::error(part.span, format!("`{text}` looks at {}`{into}`{}, which this call {}", if through { "what " } else { "" }, if through { " borrows" } else { "" }, if items { "adds to" } else { "writes into" }))
                         .note(format!("`{into}` may move to a larger block while it grows, and `{text}` would be read from the old one")),
                 };
                 return Err(match part.ty.strip_borrow() {
@@ -14152,6 +14305,39 @@ impl<'a> Checker<'a> {
         self.scopes.last_mut().expect("an open scope").narrowed.push(saved);
     }
 
+    /// Whether a `dispose` runs where a value of `ty` ends.
+    fn disposes(&self, ty: &Ty) -> bool {
+        holds_disposable(ty, self.structs, self.enums, self.names, &mut Vec::new())
+    }
+
+    /// The values with no name made since `from` end here (see `unnamed_ends`): the `dispose` of
+    /// each runs, and looks at what the value borrows. `end`: where the line, or the part of it
+    /// the values end with, ends.
+    fn unnamed_over(&mut self, from: usize, end: usize) {
+        let over = |var: &Var| var.id >= from && var.name.starts_with(ENDS);
+        let ended: Vec<usize> = self.scopes.iter().flat_map(|scope| &scope.vars).filter(|var| over(var)).map(|var| var.id).collect();
+        if ended.is_empty() {
+            return;
+        }
+        for id in ended {
+            let at = self.point(end);
+            self.borrows.uses.push((id, at));
+        }
+        for scope in &mut self.scopes {
+            scope.vars.retain(|var| !over(var));
+        }
+    }
+
+    /// The values with no name a condition makes end with it, unless a name of it points into
+    /// them (`x is Circle(r)`): then they stay until the `if` or the `while` is done.
+    fn condition_over(&mut self, cond: &mut Expr, made: usize) {
+        let mut named = false;
+        crate::generic::each_part(cond, &mut |part| named |= matches!(&part.kind, ExprKind::IsVariant { pattern, .. } if crate::opening::names_in(pattern)));
+        if !named {
+            self.unnamed_over(made, cond.span.end);
+        }
+    }
+
     /// Closes the scope. A `Result` kept in a variable that nothing looked at is an error:
     /// the failure it may hold would be lost silently.
     fn pop_scope(&mut self, reached: bool) -> Res<()> {
@@ -14164,7 +14350,14 @@ impl<'a> Checker<'a> {
         // `dispose` runs there. What it borrows from must still be there then, also an owner of
         // the same block declared after it, which is gone before it.
         for (index, var) in scope.vars.iter().enumerate() {
-            let disposes = !var.declared.is_borrow() && holds_disposable(&var.declared, self.structs, self.enums, &mut Vec::new());
+            // A value with no name of an arm ends with the arm, after all that was read of it.
+            if var.name.starts_with(ENDS) {
+                let read = self.borrows.touched.iter().map(|touch| touch.4.pos).max().unwrap_or(0);
+                let at = self.point(self.borrows.pos.max(read));
+                self.borrows.uses.push((var.id, at));
+                continue;
+            }
+            let disposes = !var.declared.is_borrow() && self.disposes(&var.declared);
             if var.loans.is_empty() || !disposes || (var.moved.whole.is_some() && !var.moved.partly) {
                 continue;
             }
@@ -14503,6 +14696,14 @@ impl<'a> Checker<'a> {
     }
 
     fn stmt(&mut self, stmt: &mut Stmt) -> Res<()> {
+        let from = self.borrows.next_id;
+        self.stmt_within(stmt)?;
+        self.unnamed_over(from, stmt.span.end);
+        Ok(())
+    }
+
+    /// `stmt`, whose values with no name end after it.
+    fn stmt_within(&mut self, stmt: &mut Stmt) -> Res<()> {
         self.type_asked(stmt)?;
         let stmt_span = stmt.span;
         match &mut stmt.kind {
@@ -14915,7 +15116,7 @@ impl<'a> Checker<'a> {
                 // reached through what the right side moved has nothing left to write into
                 // (`a.next = a` would put a value inside itself).
                 if !matches!(target.kind, ExprKind::Var(_)) {
-                    self.place_kept(target)?;
+                    self.place_kept(target, value.span)?;
                 }
                 // A number written in the program that does not fit a bit field.
                 if let (None, ExprKind::Field { recv, index, .. }) = (*op, &target.kind) {
@@ -14935,7 +15136,7 @@ impl<'a> Checker<'a> {
                 // here, and its `dispose` still looks at what it borrowed (choice 1592).
                 if let (None, ExprKind::Var(name)) = (*op, &target.kind) {
                     let old = self.var_named(name).filter(|var| !var.declared.is_borrow() && !var.loans.is_empty()).map(|var| (var.id, var.declared.clone()));
-                    if let Some((id, _)) = old.filter(|(_, declared)| holds_disposable(declared, self.structs, self.enums, &mut Vec::new())) {
+                    if let Some((id, _)) = old.filter(|(_, declared)| self.disposes(declared)) {
                         let at = self.point(value.span.end);
                         self.borrows.disposed.push(at.seq);
                         self.borrows.uses.push((id, at));
@@ -15026,7 +15227,9 @@ impl<'a> Checker<'a> {
                 // not: the names of `x is Circle(r)` and what `x is not null` narrows.
                 self.scopes.push(Scope::default());
                 let fails = if els.is_some() || leaves(then, true) { NamesSeen::Fails } else { NamesSeen::StaysIn };
+                let made = self.borrows.next_id;
                 let (holds, fails) = self.condition(cond, fails)?;
+                self.condition_over(cond, made);
                 // Not `null` where the condition holds: `x is not null && ...`; where it does
                 // not: `x is null || ...`, `!(x is not null)`.
                 let (when_true, when_false) = condition_facts(cond);
@@ -15086,7 +15289,10 @@ impl<'a> Checker<'a> {
                 let exit = first_break(body, label.as_ref());
                 let fails = exit.map_or(NamesSeen::Fails, NamesSeen::Break);
                 let head = self.borrows.touched.len();
-                let result = self.condition(cond, fails).and_then(|(_, fails)| self.loop_body(body, &[], Vec::new(), label.as_ref(), Some(head)).map(|cx| (fails, cx)));
+                let made = self.borrows.next_id;
+                let found = self.condition(cond, fails);
+                self.condition_over(cond, made);
+                let result = found.and_then(|(_, fails)| self.loop_body(body, &[], Vec::new(), label.as_ref(), Some(head)).map(|cx| (fails, cx)));
                 self.borrows.loops.pop();
                 let (fails, cx) = result?;
                 self.pop_scope(true)?;
@@ -15113,6 +15319,7 @@ impl<'a> Checker<'a> {
             StmtKind::For { var, var_span, from, to, body, label, .. } => {
                 self.forget_narrowing_of_assigned(body, None);
                 let src = self.src;
+                let made = self.borrows.next_id;
                 // `for c in 'a'..'e'`: a `for` counts integers, the codes of the characters.
                 let from_found = self.seen(from, None, FOR_LOOKS)?;
                 let from_own = from_found.strip_borrow().clone();
@@ -15130,6 +15337,7 @@ impl<'a> Checker<'a> {
                 let to_found = self.seen(to, Some(&like), FOR_LOOKS)?;
                 let to_own = to_found.strip_borrow().clone();
                 let to_ty = self.int_found(to, to_found, "the end of the range", true)?;
+                self.unnamed_over(made, to.span.end);
                 // A range of a distinct type counts values of it: both ends are of the one type,
                 // a number written in the program taking it (choices 2707, 2709).
                 let own = match (&from_own, &to_own) {
@@ -15876,8 +16084,8 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Method { recv, args, callee, .. } => {
                 let how = match callee {
-                    Callee::Method { this: This::Read, .. } => Some(false),
-                    Callee::Method { this: This::Ref, .. } => Some(true),
+                    Callee::Method { this: This::Read, .. } | Callee::Interface { this: This::Read, .. } => Some(false),
+                    Callee::Method { this: This::Ref, .. } | Callee::Interface { this: This::Ref, .. } => Some(true),
                     _ => None,
                 };
                 if let Some(mutable) = how {
@@ -15924,9 +16132,24 @@ impl<'a> Checker<'a> {
         let (from, to) = (self.me, self.iter_callee.get());
         let (to_waits, body_waits, yields) = (self.iter_callee_waits.get(), crate::waits::block_waits(body), block_yields(body));
         ITER_LOOPS.with(|found| found.borrow_mut().push(IterLoop { from, to, passes, at: iter.span, to_waits, body_waits, yields }));
+        let lambdas = self.borrows.lambdas_read.take().filter(|(call, ..)| *call == iter.span);
         let node = self.node();
         self.borrows.loops.push(node);
         let result = self.loop_body(body, &[], vec![(var.to_string(), item, var_span)], label, None);
+        // The function runs the lambdas it is given between two rounds, and after the last: what
+        // they read is used there, and what they change is changed there, when a round has left
+        // it lent.
+        if let (Ok(cx), Some((_, touched, used))) = (&result, lambdas) {
+            let at = self.point(span.end);
+            let used: Vec<usize> = self.borrows.uses[used].iter().map(|(id, _)| *id).collect();
+            self.borrows.uses.extend(used.into_iter().map(|id| (id, at.clone())));
+            let mark = self.borrows.touched.len();
+            let again: Vec<_> = self.borrows.touched[touched].iter().map(|(root, path, access, span, _)| (*root, path.clone(), *access, *span, at.clone())).collect();
+            self.borrows.touched.extend(again);
+            for start in &cx.continues {
+                self.lent_for_next_round(&cx.before, start, mark);
+            }
+        }
         self.borrows.loops.pop();
         for _ in 0..locks {
             self.locks.pop();
@@ -16048,6 +16271,8 @@ impl<'a> Checker<'a> {
             self.expr(&mut copy, Some(&lent))?;
             let span = copy.span;
             let ExprKind::Lambda(lambda) = &mut copy.kind else { unreachable!("only a lambda's result is found") };
+            body_of_value(lambda);
+            self.forget_narrowing_of_assigned(&lambda.body, None);
             self.lambda_body(lambda, span)?;
             let Ty::Func(_, ret, _) = &lambda.func else { unreachable!("set by the reading") };
             Ok((**ret).clone())
@@ -16127,8 +16352,8 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Method { recv, name, args, callee, .. } => {
                 let how = match callee {
-                    Callee::Method { this: This::Read, .. } => Some(false),
-                    Callee::Method { this: This::Ref, .. } => Some(true),
+                    Callee::Method { this: This::Read, .. } | Callee::Interface { this: This::Read, .. } => Some(false),
+                    Callee::Method { this: This::Ref, .. } | Callee::Interface { this: This::Ref, .. } => Some(true),
                     // A method of the items (choice 3023) reads them while the lambda runs, or
                     // changes them.
                     Callee::Plain => Some(matches!(name.as_str(), "removeAll" | "sortBy" | "sortByKey")),
@@ -16157,12 +16382,31 @@ impl<'a> Checker<'a> {
         if !args.iter().any(|arg| is_lambda(&arg)) {
             self.lent_templates.insert(call.span.start);
         }
+        // The call may run them in any order, and each again after the others: what one changes is
+        // not known to be what it was in another, and what one leaves lent, another finds lent.
+        for arg in args.iter_mut() {
+            if let ExprKind::Lambda(lambda) | ExprKind::LentTemplate { lambda, .. } = &mut arg.kind {
+                body_of_value(lambda);
+                self.forget_narrowing_of_assigned(&lambda.body, None);
+            }
+        }
+        let (before, touched, used) = (self.moves(), self.borrows.touched.len(), self.borrows.uses.len());
+        let node = self.node();
+        self.borrows.loops.push(node);
+        let mut read = Ok(());
         for arg in args.iter_mut() {
             let span = arg.span;
             if let ExprKind::Lambda(lambda) | ExprKind::LentTemplate { lambda, .. } = &mut arg.kind {
-                self.lambda_body(lambda, span)?;
+                read = read.and_then(|()| self.lambda_body(lambda, span));
             }
         }
+        self.borrows.loops.pop();
+        read?;
+        if args.iter().filter(|arg| !not_lambda(arg)).count() > 1 {
+            let after = self.moves();
+            self.lent_for_next_round(&before, &after, touched);
+        }
+        self.borrows.lambdas_read = Some((call.span, touched..self.borrows.touched.len(), used..self.borrows.uses.len()));
         // What a lambda reads and nothing changes while the call runs, once every part of the
         // call is read: its compiled body may hold a copy.
         for arg in args.iter_mut() {
@@ -16205,19 +16449,6 @@ impl<'a> Checker<'a> {
             count.set(count.get() + 1);
             count.get()
         });
-        // A body written without braces gives its value as a `return` does; one that gives no
-        // value is the one statement it is.
-        if let Some(value) = lambda.value.take() {
-            let at = value.span;
-            let kind = match *ret {
-                Ty::Void => StmtKind::Expr(value),
-                _ => StmtKind::Return(Some(value)),
-            };
-            lambda.body.push(Stmt { kind, span: at });
-        }
-        // What the lambda changes is not known to be what it was before the call, in it or
-        // after the call.
-        self.forget_narrowing_of_assigned(&lambda.body, None);
         let base = self.scopes.len();
         let saved_ret = std::mem::replace(&mut self.ret, (*ret).clone());
         // Its type is being found, or was, by a reading of a copy of it (`lambda_result`).
@@ -16855,14 +17086,20 @@ impl<'a> Checker<'a> {
     /// Not through a parameter, whose items are the caller's.
     fn release(&mut self, recv: &Expr) {
         let ExprKind::Var(name) = &recv.kind else { return };
-        let at = self.point(recv.span.start);
         let mark = self.borrows.touched.len();
         let Some(var) = self.find(name) else { return };
         if var.param || var.declared.is_borrow() {
             return;
         }
-        var.loans.clear();
         let id = var.id;
+        let (declared, loans) = (var.declared.clone(), std::mem::take(&mut var.loans));
+        // The `dispose` of each item runs here, and looks at what the item borrowed.
+        if !loans.is_empty() && self.disposes(&declared) {
+            let last = self.point(recv.span.start);
+            self.borrows.disposed.push(last.seq);
+            self.borrows.uses.push((id, last));
+        }
+        let at = self.point(recv.span.start);
         self.borrows.released.push((id, mark, at));
     }
 
@@ -17917,15 +18154,8 @@ impl<'a> Checker<'a> {
     /// The type of a variable or field, without using its value up. `None` if `expr` is
     /// not a place. The flag says whether it can be written to.
     fn place(&mut self, expr: &mut Expr) -> Res<Option<(Ty, bool)>> {
-        let mark = self.borrows.touched.len();
-        let stored = self.borrows.stored.len();
         let found = self.place_unchecked(expr)?;
         if found.is_some() {
-            // What a part lends lasts until the index or call runs, also where its value is only
-            // looked at (`print(s[cut(ref s)])`, choice 1382), as in `expr`.
-            if self.borrows.touched[mark..].iter().any(|touch| touch.2 != Access::Read) {
-                self.lent_to_the_end(expr, mark, stored)?;
-            }
             self.check_parts(expr, false)?;
             self.touch(expr, Access::Read);
         }
@@ -17934,6 +18164,20 @@ impl<'a> Checker<'a> {
 
     /// `place` without the check for fields that were moved out.
     fn place_unchecked(&mut self, expr: &mut Expr) -> Res<Option<(Ty, bool)>> {
+        let mark = self.borrows.touched.len();
+        let stored = self.borrows.stored.len();
+        let found = self.place_found(expr)?;
+        // What a part lends lasts until the index runs, also where its value is only looked at
+        // (`print(s[cut(ref s)])`, choice 1382) and where it is written (`s[cut(ref s)] = 1`),
+        // as in `expr`.
+        if found.is_some() && self.borrows.touched[mark..].iter().any(|touch| touch.2 != Access::Read) {
+            self.lent_to_the_end(expr, mark, stored)?;
+        }
+        Ok(found)
+    }
+
+    /// `place_unchecked`, which asks what the parts of an index do to each other after it.
+    fn place_found(&mut self, expr: &mut Expr) -> Res<Option<(Ty, bool)>> {
         let found = self.place_untyped(expr)?;
         if let Some((ty, _)) = &found {
             expr.ty = ty.clone();
@@ -18401,20 +18645,40 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The place of an assignment after its right side: the variable it is reached through, and
-    /// the fields on the way, must still hold their values.
-    fn place_kept(&mut self, target: &Expr) -> Res<()> {
-        let Some((name, path)) = path_of(target) else { return Ok(()) };
-        let Some(var) = self.find(name) else { return Ok(()) };
-        let gone = match var.moved.whole {
-            Some(at) => Some((name.to_string(), at)),
-            None => var.moved.parts.iter().find(|(part, _)| within(&path, part) && path != *part).map(|(part, at)| (format!("{name}.{part}"), *at)),
-        };
-        if let Some((through, at)) = gone {
+    /// The place of an assignment after its right side: the variable it is reached through, the
+    /// fields on the way, and what its indexes read must still hold their values.
+    fn place_kept(&mut self, target: &Expr, value: Span) -> Res<()> {
+        // The longest paths of the target, each a place that is read once the right side is done.
+        let mut read: Vec<Expr> = Vec::new();
+        crate::generic::each_part(&mut target.clone(), &mut |part| {
+            let known = read.last().is_some_and(|last| last.span.start <= part.span.start && part.span.end <= last.span.end);
+            if !known && path_of(part).is_some() {
+                read.push(part.clone());
+            }
+        });
+        for part in &read {
+            let Some((name, path)) = path_of(part) else { continue };
+            let Some(var) = self.find(name) else { continue };
+            // The target itself gets a new value, so only a moved field above it is in the way.
+            let written = part.span == target.span;
+            let gone = match var.moved.whole {
+                Some(at) => Some((name.to_string(), at)),
+                None => {
+                    let stands = |moved: &String| within(&path, moved) && (!written || path != *moved) || !written && within(moved, &path);
+                    var.moved.parts.iter().find(|(moved, _)| stands(moved)).map(|(moved, at)| (format!("{name}.{moved}"), *at))
+                }
+            };
+            // What an index of the target moves is asked as the index is checked.
+            let Some((through, at)) = gone.filter(|(_, at)| value.start <= at.start && at.end <= value.end) else { continue };
             let text = &self.src[target.span.start..target.span.end];
-            return Err(Diag::error(target.span, format!("`{text}` is reached through `{through}`, which the right side moves"))
+            // What an index is made from comes after what the place is reached through.
+            let (reads, note) = match part.span.start == target.span.start {
+                true => ("is reached through", "nothing is left to write into; a value cannot be put inside itself"),
+                false => ("reads", "nothing is left to find the place with"),
+            };
+            return Err(Diag::error(target.span, format!("`{text}` {reads} `{through}`, which the right side moves"))
                 .related(at, "it is moved here")
-                .note("the right side is computed first, so nothing is left to write into; a value cannot be put inside itself"));
+                .note(format!("the right side is computed first, so {note}")));
         }
         Ok(())
     }
@@ -19118,6 +19382,18 @@ impl<'a> Checker<'a> {
         Some(Window { key: borrow.span, touches: Vec::new(), root, path, base, at: step.base.span.start, items: (step.from, step.to) })
     }
 
+    /// The items of a place that `loan` is a borrow of, taken here or held by a variable.
+    fn window_of(&self, loan: &Loan) -> Option<&Window> {
+        self.borrows.windows.iter().find(|window| (window.key == loan.span || window.touches.contains(&loan.span)) && window.root == loan.root && window.path == loan.path)
+    }
+
+    /// Whether the two are borrows of items of one place taken at two places in the program: that
+    /// they share none is told, or checked, where the second is taken, since the first is used
+    /// after it (choices 2011-2015).
+    fn two_windows(&self, a: &Loan, b: &Loan) -> bool {
+        matches!((self.window_of(a), self.window_of(b)), (Some(a), Some(b)) if a.key != b.key)
+    }
+
     /// A borrow as a message names it: `xs[0..2]` for `ref xs[0..2]`, `xs[i]` for `read xs[i]`.
     fn borrowed_named(&self, at: Span) -> &str {
         let text = self.src[at.start..at.end].trim();
@@ -19200,6 +19476,8 @@ impl<'a> Checker<'a> {
         }
         let loans: Vec<Vec<Loan>> = parts.iter().map(|(part, receiver)| self.loans_before(part, *receiver, stored)).collect();
         for (at, (part, _)) in parts.iter().enumerate() {
+            // A value lent as one of an interface holds what it holds.
+            let part = as_lent(part);
             let read = matches!(part.ty, Ty::Read(_)) || matches!(part.kind, ExprKind::Borrow { mutable: false, .. });
             let written = what == "value" && (matches!(part.kind, ExprKind::Borrow { mutable: true, .. }) || matches!(part.ty, Ty::Ref(_)));
             if read || !(written || self.holds_ref(part.ty.strip_borrow(), &mut Vec::new())) {
@@ -19294,6 +19572,7 @@ impl<'a> Checker<'a> {
                 }
                 // The same where the earlier part lends them through a variable that holds a
                 // window of the place (`swap(ref head[0], ref xs[i])`): held apart from its window.
+                let part = as_lent(part);
                 let lent = match &part.kind {
                     ExprKind::Borrow { expr, .. } => lent_path(expr),
                     _ => lent_path(part),
@@ -19323,7 +19602,7 @@ impl<'a> Checker<'a> {
                     true => diag.related(loan.span, format!("lent to the {what} here")),
                     false => diag.related(part.span, format!("lent to the {what} here")),
                 };
-                let whole = parts.iter().map(|(later, _)| *later).find(|later| later.span.start <= span.start && span.start < later.span.end);
+                let whole = parts.iter().map(|(later, _)| as_lent(later)).find(|later| later.span.start <= span.start && span.start < later.span.end);
                 return Err(match (access, whole) {
                     (Access::Move, _) | (_, None) => diag.hint(format!("the {what} cannot both look at `{earlier}` and take `{text}`: give it a copy of one of them")),
                     (_, Some(Expr { kind: ExprKind::Borrow { mutable: true, .. }, .. })) => diag.hint("a `ref` borrow must be the only one of its place: lend it once"),
@@ -21783,6 +22062,23 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
+    /// Whether a pattern leaves a part of the value it matches that ends with a `dispose` where
+    /// it is, in no name of the pattern.
+    fn leaves_disposable(&self, pattern: &Pattern, ty: &Ty) -> bool {
+        let within = |patterns: &[Pattern], types: &mut dyn Iterator<Item = &Ty>| patterns.iter().zip(types).any(|(pattern, ty)| self.leaves_disposable(pattern, ty));
+        match (&pattern.kind, ty) {
+            (PatternKind::Bind(_) | PatternKind::Null, _) => false,
+            (PatternKind::Or(patterns), _) => patterns.iter().any(|pattern| self.leaves_disposable(pattern, ty)),
+            (PatternKind::Variant { .. } | PatternKind::Tuple(_), Ty::Nullable(inner)) => self.leaves_disposable(pattern, inner),
+            (PatternKind::Tuple(patterns), Ty::Tuple(items, _)) => within(patterns, &mut items.iter()),
+            (PatternKind::Variant { index, args: Some(args), .. }, _) => match self.enum_behind(ty, pattern.span, "a pattern") {
+                Ok((of, _)) => within(args, &mut of.list[*index].1.iter().map(|(_, field)| field)),
+                Err(_) => self.disposes(ty),
+            },
+            _ => self.disposes(ty),
+        }
+    }
+
     /// The pattern as the search for missing values sees it (`exhaust`), for a value of `ty`.
     fn search_pattern(&self, pattern: &Pattern, ty: &Ty) -> exhaust::Pat {
         use exhaust::Pat;
@@ -22204,6 +22500,11 @@ impl<'a> Checker<'a> {
                 Some(_) => binds.iter().filter(|(_, ty, _)| !ty.is_borrow()).map(|(name, _, span)| (name.clone(), *span)).collect(),
                 None => Vec::new(),
             };
+            // What an arm takes out of a value with no name ends with the names of the arm.
+            if mode.is_none() && !subject.is_place() && !self.leaves_disposable(&arm.pattern, &subject_ty) {
+                let taken = format!("{ENDS}{}.{}", subject.span.start, subject.span.end);
+                self.scopes.iter_mut().flat_map(|scope| &mut scope.vars).filter(|var| var.name == taken).for_each(|var| var.loans.clear());
+            }
             self.declare_binds(binds)?;
             match &mut arm.guard {
                 Some(guard) => {
@@ -27973,6 +28274,7 @@ impl<'a> Checker<'a> {
         // `xs[a..b].sort()`: a range in front of a method that changes the items is lent as
         // the method needs, as a variable in front of it is; the range is then `ref xs[a..b]`.
         if matches!(name, "sort" | "sortBy" | "sortByKey" | "reverse" | "copyFrom") {
+            let (mark, stored) = (self.borrows.touched.len(), self.borrows.stored.len());
             if let ExprKind::Slice { recv: inner, from, to } = &mut recv.kind {
                 let (window, writable) = self.range(inner, from, to)?;
                 let Ty::Read(behind) = window else { unreachable!("a range is a `read` window") };
@@ -27987,6 +28289,7 @@ impl<'a> Checker<'a> {
                     self.not_locked(inner, Access::Write)?;
                 }
                 recv.ty = if *behind == Ty::Str { Ty::Read(behind) } else { Ty::Ref(behind) };
+                self.lent_to_the_end(recv, mark, stored)?;
             }
         }
         // `Task.whenAll(tasks).wait()`: waits for the task of the call where it is written.
@@ -28285,7 +28588,7 @@ impl<'a> Checker<'a> {
                 self.takes_this(recv, &recv_ty, target, this, name, writable, borrowed, is_place)?;
                 self.fill_defaults(name, &sig, args, span)?;
                 self.args(name, args, &sig.params, span)?;
-                if is_place && this != This::Value {
+                if this != This::Value {
                     self.lent_twice(Some((recv, this == This::Ref)), args, &sig.params)?;
                 }
                 let this_ty = match this {
@@ -28338,7 +28641,7 @@ impl<'a> Checker<'a> {
             })?;
             self.fill_defaults(name, &sig, args, span)?;
             self.args(name, args, &sig.params, span)?;
-            if is_place && this != This::Value {
+            if this != This::Value {
                 self.lent_twice(Some((recv, this == This::Ref)), args, &sig.params)?;
             }
             let this_ty = match this {
@@ -28474,7 +28777,7 @@ impl<'a> Checker<'a> {
                         false => diag,
                     })?;
                 }
-                if is_place && this != This::Value {
+                if this != This::Value {
                     self.lent_twice(Some((recv, this == This::Ref)), args, &sig.params)?;
                 }
                 *callee = Callee::Method { owner: owner.clone(), this, whole: false };
@@ -30376,8 +30679,9 @@ impl<'a> Checker<'a> {
         self.not_locked(recv, Access::Write)?;
         let slot = recv_ty.strip_borrow().clone();
         self.arg(&mut args[0], &slot)?;
+        // What the old value borrowed is still held by the place, as the call gives the old value.
         if self.holds(&slot) {
-            self.stores(recv, &args[0], false)?;
+            self.stores(recv, &args[0], true)?;
         }
         *callee = Callee::Replace;
         Ok(slot)
@@ -30420,38 +30724,59 @@ impl<'a> Checker<'a> {
         // The same item given twice changes nothing (choice 2334): the two are not checked
         // apart when the program runs. The rest of what was checked stays.
         let_through(args[1].span, args[0].span);
-        // What each value borrows is held by the other place from now on.
+        // What each value borrows is held by both places from now on. A variable given a new
+        // value forgets what its old one borrowed, so that is given to it too.
         if self.holds(&slot) {
             if let (Some(a), Some(b)) = (lent_place(&args[0]), lent_place(&args[1])) {
-                self.stores(a, b, false)?;
-                self.stores(b, a, false)?;
+                let held = |place: &Expr| match &place.kind {
+                    ExprKind::Var(name) => self.var_named(name).filter(|var| !var.declared.is_borrow()).map(|var| var.loans.clone()).unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                let (mut into_a, mut into_b) = (self.loans_of(b, false), self.loans_of(a, false));
+                into_a.extend(held(a));
+                into_b.extend(held(b));
+                self.stores_loans(a, b, into_a, false)?;
+                self.stores_loans(b, a, into_b, false)?;
             }
         }
         Ok(Ty::Void)
     }
 }
 
+/// A borrow as it is lent, without the forms the checker puts around it where the call takes
+/// another one: a slice of a list, an interface of a value, the value of a box. The place lent
+/// is the same.
+fn as_lent(arg: &Expr) -> &Expr {
+    match &arg.kind {
+        ExprKind::AsSlice(inner) | ExprKind::Unbox(inner) | ExprKind::AsInterface { inner, .. } if inner.ty.is_borrow() => as_lent(inner),
+        _ => arg,
+    }
+}
+
 /// The places a `ref` chosen by `?:` or `match` may be (`c ? xs : ys`, `c ? rx : ref ys`), each
 /// as written in its arm; `None` when the expression is not such a choice (choice 2601).
 fn chosen_refs(expr: &Expr) -> Option<Vec<&Expr>> {
-    fn leaves<'e>(expr: &'e Expr, into: &mut Vec<&'e Expr>) {
-        match &expr.kind {
-            ExprKind::Cond { then, els, .. } => {
-                leaves(then, into);
-                leaves(els, into);
-            }
-            ExprKind::Match { arms, .. } => arms.iter().filter_map(|arm| arm.value.as_ref()).for_each(|value| leaves(value, into)),
-            ExprKind::Borrow { expr: inner, .. } if inner.is_place() => into.push(expr),
-            _ if expr.is_place() => into.push(expr),
-            _ => {}
-        }
-    }
+    let expr = as_lent(expr);
     if !matches!(expr.kind, ExprKind::Cond { .. } | ExprKind::Match { .. }) || !matches!(expr.ty, Ty::Ref(_)) {
         return None;
     }
-    let mut into = Vec::new();
-    leaves(expr, &mut into);
-    Some(into)
+    let mut chosen = lent_choices(expr);
+    chosen.retain(|arm| match &arm.kind {
+        ExprKind::Borrow { expr: inner, .. } => inner.is_place(),
+        _ => arm.is_place(),
+    });
+    Some(chosen)
+}
+
+/// What a borrow may be: what each arm of a `?:` or a `match` gives, or the one it is.
+fn lent_choices(expr: &Expr) -> Vec<&Expr> {
+    let expr = as_lent(expr);
+    match &expr.kind {
+        ExprKind::Cond { then, els, .. } => [then, els].into_iter().flat_map(|arm| lent_choices(arm)).collect(),
+        ExprKind::Match { arms, .. } => arms.iter().filter_map(|arm| arm.value.as_ref()).flat_map(lent_choices).collect(),
+        _ if expr.ty == Ty::Never => Vec::new(),
+        _ => vec![expr],
+    }
 }
 
 /// What `swap` exchanges when it is given a field or an item that holds a `read` borrow: the
@@ -30461,6 +30786,18 @@ pub(crate) fn swapped(arg: &Expr) -> Option<Ty> {
         ExprKind::Borrow { expr, .. } if matches!(expr.kind, ExprKind::Field { .. } | ExprKind::Index { .. }) && matches!(expr.ty, Ty::Read(_)) => Some(expr.ty.clone()),
         _ => None,
     }
+}
+
+/// A lambda's body written without braces gives its value as a `return` does; one that gives no
+/// value is the one statement it is.
+fn body_of_value(lambda: &mut Lambda) {
+    let Some(value) = lambda.value.take() else { return };
+    let at = value.span;
+    let kind = match &lambda.func {
+        Ty::Func(_, ret, _) if **ret == Ty::Void => StmtKind::Expr(value),
+        _ => StmtKind::Return(Some(value)),
+    };
+    lambda.body.push(Stmt { kind, span: at });
 }
 
 /// The place a `ref` argument lends: `x` of `ref x`, also of one of a `shared checked` value.

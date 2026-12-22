@@ -1,0 +1,37 @@
+// The right side of an assignment is computed first, then the place on the left is found: what
+// the right side moves can be neither what the place is reached through nor what an index reads.
+struct Word {
+    string text
+    int n
+}
+
+int taken(string text) {
+    return (int)text.length()
+}
+
+int first(List<int> xs) {
+    return xs[0]
+}
+
+void key(HashMap<string, int> sizes, string text) {
+    sizes[text] = taken(text)
+}
+
+void added(HashMap<string, int> sizes, Word word) {
+    sizes[word.text] += taken(word.text)
+}
+
+void index(List<List<int>> rows, List<int> at) {
+    rows[at[0]][0] = first(at)
+}
+
+void throughIndex(List<int> xs) {
+    xs[0] = first(xs)
+}
+
+void main() {
+    key(HashMap<string, int>(), "one")
+    added(HashMap<string, int>(), Word { text = "one", n = 1 })
+    index(List<List<int>>(), List<int> { 1 })
+    throughIndex(List<int> { 1 })
+}

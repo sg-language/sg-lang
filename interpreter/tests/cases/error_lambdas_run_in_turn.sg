@@ -1,0 +1,52 @@
+// A function runs the lambdas it is given as often and in the order it likes, and an iterator
+// function between any two rounds of the loop over it: what one of them, or a round, leaves lent
+// is still lent when another runs.
+yield int twice(read Func<void> between) {
+    yield 1
+    between()
+    yield 2
+}
+
+void run(read Func<void> a, read Func<void> b) {
+    a()
+    b()
+    a()
+}
+
+struct Own {
+    int n
+}
+
+void overLoop(List<string> xs) {
+    var other = "z"
+    var seen = read other
+    for x in twice(() => xs.clear()) {
+        print(seen)
+        if x == 1 {
+            seen = read xs[0]
+        }
+    }
+}
+
+void besideAnother(List<string> xs) {
+    var other = "z"
+    var seen = read other
+    run(() => {
+        print(seen)
+        seen = read xs[0]
+    }, () => xs.clear())
+}
+
+void narrowed(Own*? own) {
+    if own is not null {
+        run(() => print(own.n), () => {
+            own = null
+        })
+    }
+}
+
+void main() {
+    overLoop(List<string> { "one" })
+    besideAnother(List<string> { "one" })
+    narrowed(new Own { n = 4 })
+}

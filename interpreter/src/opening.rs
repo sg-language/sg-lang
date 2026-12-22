@@ -36,11 +36,13 @@ enum Use {
     LendChange,
     /// The receiver of a method that changes it and has arguments.
     Reserve,
+    /// Assigned, once an index that calls a function is computed.
+    Target,
 }
 
 impl Use {
     fn lends(self) -> bool {
-        matches!(self, Use::Lend | Use::LendChange | Use::Reserve)
+        matches!(self, Use::Lend | Use::LendChange | Use::Reserve | Use::Target)
     }
 
     /// How a `shared checked` value is opened for this use.
@@ -51,6 +53,7 @@ impl Use {
             Use::Lend => Opening::Lend,
             Use::LendChange => Opening::LendChange,
             Use::Reserve => Opening::Reserve,
+            Use::Target => Opening::Target,
         }
     }
 
@@ -62,6 +65,20 @@ impl Use {
             Use::Hold
         }
     }
+}
+
+/// Whether an index calls a function: a built-in method that is given none (`xs.length()`)
+/// changes nothing.
+fn calls(index: &mut Expr) -> bool {
+    let mut found = false;
+    crate::generic::each_part(index, &mut |part| {
+        found |= match &part.kind {
+            ExprKind::Call { .. } | ExprKind::Lambda(_) => true,
+            ExprKind::Method { callee, .. } => !matches!(callee, Callee::Plain),
+            _ => false,
+        }
+    });
+    found
 }
 
 /// What a borrow in progress was lent to, for the messages.
@@ -129,7 +146,7 @@ pub(crate) fn changes(name: &str) -> bool {
 }
 
 /// Whether a pattern gives names.
-fn names_in(pattern: &Pattern) -> bool {
+pub(crate) fn names_in(pattern: &Pattern) -> bool {
     match &pattern.kind {
         PatternKind::Bind(_) => true,
         PatternKind::Variant { args: Some(args), .. } | PatternKind::Tuple(args) => args.iter().any(names_in),
@@ -354,7 +371,7 @@ impl Opener<'_> {
             }
         }
         if used.lends() {
-            self.borrowed.push(Borrowed { key, write, reserved: used == Use::Reserve, span, why: self.why });
+            self.borrowed.push(Borrowed { key, write, reserved: matches!(used, Use::Reserve | Use::Target), span, why: self.why });
         }
         Ok(())
     }
@@ -416,6 +433,9 @@ impl Opener<'_> {
                         self.reached(recv, Use::Lend)?;
                     }
                     Use::Hold => self.reached(recv, Use::Lend)?,
+                    // A place that is written is looked at while a call in its index runs, which
+                    // may reach it through another owner, and changed only after.
+                    Use::Change if calls(index) => self.reached(recv, Use::Target)?,
                     _ => self.reached(recv, used.of_holder_read())?,
                 }
                 self.expr(index, Use::Value)?;

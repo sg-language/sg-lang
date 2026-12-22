@@ -38,7 +38,8 @@ async void main() {
     print(await feed.drainAsync(ref doubled, 1))
     var feeds = List<IFeed*> { feed.counter(), doubled }
     for one in ref feeds {
-        print($"{one.name()}: {one.next()}")
+        var next = one.next()
+        print($"{one.name()}: {next}")
     }
     // Past the list of the counter behind `doubled`: the panic is in the package.
     for one in ref feeds {

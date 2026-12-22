@@ -1,0 +1,85 @@
+7
+one two
+case 1
+panic: this `Own` is being read, so it cannot be changed here
+  a `shared checked` value is lent to one that changes it or to any number that read it, not both at once
+  --> panic_task_group_checked_held.sg:27:5
+ 27 |     own.text = "changed"
+    |     ^^^
+  it is being read from here:
+  --> panic_task_group_checked_held.sg:52:5
+ 52 |     own.rows[0].cells[change(share own)] = 7
+    |     ^^^
+case 2
+panic: this `Own` is being read, so it cannot be changed here
+  a `shared checked` value is lent to one that changes it or to any number that read it, not both at once
+  --> panic_task_group_checked_held.sg:27:5
+ 27 |     own.text = "changed"
+    |     ^^^
+  it is being read from here:
+  --> panic_task_group_checked_held.sg:56:5
+ 56 |     own.rows[0].cells[change(share own)] += 7
+    |     ^^^
+case 3
+panic: this `Own` is being read, so it cannot be changed here
+  a `shared checked` value is lent to one that changes it or to any number that read it, not both at once
+  --> panic_task_group_checked_held.sg:27:5
+ 27 |     own.text = "changed"
+    |     ^^^
+  it is being read from here:
+  --> panic_task_group_checked_held.sg:60:5
+ 60 |     own.rows[change(share own)].cells[0] = 7
+    |     ^^^
+case 4
+panic: this `Own` is being changed, so it cannot be changed here
+  a `shared checked` value is lent to one that changes it or to any number that read it, not both at once
+  --> panic_task_group_checked_held.sg:27:5
+ 27 |     own.text = "changed"
+    |     ^^^
+  it is being changed from here:
+  --> panic_task_group_checked_held.sg:64:16
+ 64 |     printError(own.text.replace($"{change(share own)}".toString()))
+    |                ^^^
+case 5
+one
+panic: this `Own` is being read, so it cannot be changed here
+  a `shared checked` value is lent to one that changes it or to any number that read it, not both at once
+  --> panic_task_group_checked_held.sg:27:5
+ 27 |     own.text = "changed"
+    |     ^^^
+  it is being read from here:
+  --> panic_task_group_checked_held.sg:68:17
+ 68 |     for part in own.text.split(" ") {
+    |                 ^^^
+case 6
+a
+panic: this `Own` is being read, so it cannot be changed here
+  a `shared checked` value is lent to one that changes it or to any number that read it, not both at once
+  --> panic_task_group_checked_held.sg:27:5
+ 27 |     own.text = "changed"
+    |     ^^^
+  it is being read from here:
+  --> panic_task_group_checked_held.sg:75:22
+ 75 |     for name in each(own.names) {
+    |                      ^^^
+case 7
+panic: this `Own` is being read, so it cannot be changed here
+  a `shared checked` value is lent to one that changes it or to any number that read it, not both at once
+  --> panic_task_group_checked_held.sg:27:5
+ 27 |     own.text = "changed"
+    |     ^^^
+  it is being read from here:
+  --> panic_task_group_checked_held.sg:82:10
+ 82 |     show(own.home?.street ?? "none", change(share own))
+    |          ^^^
+case 8
+panic: this `Own` is being read, so it cannot be changed here
+  a `shared checked` value is lent to one that changes it or to any number that read it, not both at once
+  --> panic_task_group_checked_held.sg:27:5
+ 27 |     own.text = "changed"
+    |     ^^^
+  it is being read from here:
+  --> panic_task_group_checked_held.sg:86:21
+ 86 |     show(match read own.way {
+    |                     ^^^
+the groups went on

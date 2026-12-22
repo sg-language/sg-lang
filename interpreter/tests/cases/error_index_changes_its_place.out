@@ -1,0 +1,65 @@
+error: `rows` cannot be changed here: `rows[0].cells` is what this index looks into, and the index still uses it
+  the parts of an index are computed from left to right, and it runs after the last one
+  --> error_index_changes_its_place.sg:25:28
+ 25 |     rows[0].cells[drop(ref rows)] = 7
+    |                            ^^^^
+  lent to the index here:
+  --> error_index_changes_its_place.sg:25:5
+ 25 |     rows[0].cells[drop(ref rows)] = 7
+    |     ^^^^^^^^^^^^^
+  hint: compute it before the index: `var value = drop(ref rows)`, then give it `value`
+
+error: `rows` cannot be changed here: `rows[0].cells` is what this index looks into, and the index still uses it
+  the parts of an index are computed from left to right, and it runs after the last one
+  --> error_index_changes_its_place.sg:29:28
+ 29 |     rows[0].cells[drop(ref rows)] += 7
+    |                            ^^^^
+  lent to the index here:
+  --> error_index_changes_its_place.sg:29:5
+ 29 |     rows[0].cells[drop(ref rows)] += 7
+    |     ^^^^^^^^^^^^^
+  hint: compute it before the index: `var value = drop(ref rows)`, then give it `value`
+
+error: `rows` cannot be changed here: `rows` is what this index looks into, and the index still uses it
+  the parts of an index are computed from left to right, and it runs after the last one
+  --> error_index_changes_its_place.sg:33:19
+ 33 |     rows[drop(ref rows)].cells[0] = 7
+    |                   ^^^^
+  lent to the index here:
+  --> error_index_changes_its_place.sg:33:5
+ 33 |     rows[drop(ref rows)].cells[0] = 7
+    |     ^^^^
+  hint: compute it before the index: `var value = drop(ref rows)`, then give it `value`
+
+error: `row` cannot be moved here: `row.cells` is what this index looks into, and the index still uses it
+  the parts of an index are computed from left to right, and it runs after the last one
+  --> error_index_changes_its_place.sg:37:19
+ 37 |     row.cells[eat(row)] = 7
+    |                   ^^^
+  lent to the index here:
+  --> error_index_changes_its_place.sg:37:5
+ 37 |     row.cells[eat(row)] = 7
+    |     ^^^^^^^^^
+  hint: the index cannot both look at `row.cells` and take `row`: give it a copy of one of them
+
+error: `rows` cannot be changed here: `rows[0].cells` is what this range looks into, and the range still uses it
+  the parts of a range are computed from left to right, and it runs after the last one
+  --> error_index_changes_its_place.sg:41:28
+ 41 |     rows[0].cells[drop(ref rows)..].sort()
+    |                            ^^^^
+  lent to the range here:
+  --> error_index_changes_its_place.sg:41:5
+ 41 |     rows[0].cells[drop(ref rows)..].sort()
+    |     ^^^^^^^^^^^^^
+  hint: compute it before the range: `var value = drop(ref rows)`, then give it `value`
+
+error: `rows` cannot be changed here: `rows[0].cells` is what this range looks into, and the range still uses it
+  the parts of a range are computed from left to right, and it runs after the last one
+  --> error_index_changes_its_place.sg:45:30
+ 45 |     rows[0].cells[..drop(ref rows)].reverse()
+    |                              ^^^^
+  lent to the range here:
+  --> error_index_changes_its_place.sg:45:5
+ 45 |     rows[0].cells[..drop(ref rows)].reverse()
+    |     ^^^^^^^^^^^^^
+  hint: compute it before the range: `var value = drop(ref rows)`, then give it `value`

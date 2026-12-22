@@ -1,0 +1,11 @@
+// The value `replace` puts in a bit field fits its bits, as one assigned to it does.
+struct Bits {
+    uint low : 3
+    uint high : 5
+}
+
+void main() {
+    var bits = Bits { low = 3, high = 4 }
+    print(bits.low.replace(bits.high + 3))
+    print(bits.low.replace(bits.high * 3))
+}

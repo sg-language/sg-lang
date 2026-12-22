@@ -1,0 +1,111 @@
+// A value with no name that ends with a `dispose` ends with its line, with the condition or the
+// ends of a range it is made in, or with the names an arm gives it to: what it borrowed may
+// change after that.
+struct Look<from source> : IDisposable {
+    read string text
+
+    int size(read this) {
+        return (int)this.text.length()
+    }
+
+    void dispose(ref this) {
+        print($"gone {this.text}")
+    }
+}
+
+union Seen<from source> {
+    One(Look look)
+    Counted(Look look, int count)
+    Nothing
+}
+
+Look look(read string text) from text {
+    return Look { text = text }
+}
+
+Look? some(read string text) from text {
+    return look(text)
+}
+
+Result<Look, string> open(read string text) from text {
+    return Ok(look(text))
+}
+
+Seen seen(read string text) from text {
+    return Seen.Counted(look(text), 2)
+}
+
+int change(ref string text) {
+    text = $"{text}+".toString()
+    return 1
+}
+
+int taken(Look look) {
+    return look.size()
+}
+
+void heads(string text) {
+    if look(text).size() > 2 {
+        text = "if"
+    }
+    while look(text).size() > 1 {
+        text = "w"
+    }
+    for i in 0..look(text).size() {
+        text = $"for {i}".toString()
+    }
+    print(text)
+}
+
+void parts(string text) {
+    var n = text.length() > 2 ? look(text).size() : change(ref text)
+    print(n)
+    var size = look(text).size()
+    print(change(ref text) + size)
+    print(taken(look(text)) + change(ref text))
+    print($"{look(text).size()} {text}")
+}
+
+void arms(string text) {
+    match open(text) {
+        Ok(look) => {
+            print(taken(look))
+            text = "ok"
+        }
+        Error(error) => print(error)
+    }
+    match seen(text) {
+        Counted(look, _) => {
+            print(taken(look))
+            text = "counted"
+        }
+        _ => print("other")
+    }
+    match some(text) {
+        null => print("none")
+        var look => {
+            print(taken(look))
+            text = "some"
+        }
+    }
+    var kept = open(text) ?? look("else")
+    print(kept.size())
+}
+
+void rounds(string text) {
+    var looks = List<Look>()
+    for i in 0..2 {
+        looks.clear()
+        looks.add(look(text))
+        print(looks[0].size() + i)
+        looks.clear()
+        text = $"round {i}".toString()
+    }
+}
+
+void main() {
+    heads("one".clone())
+    parts("two".clone())
+    arms("three".clone())
+    rounds("four".clone())
+}

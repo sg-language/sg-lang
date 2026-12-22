@@ -1,0 +1,38 @@
+// `replace` finds the place first and computes the new value after, and gives back the old one.
+struct Bits {
+    uint low : 3
+    uint high : 5
+}
+
+struct Own {
+    string text
+    int n
+}
+
+nint at(nint index) {
+    print($"at {index}")
+    return index
+}
+
+string made(string text) {
+    print($"made {text}")
+    return text
+}
+
+void main() {
+    var own = Own { text = "a", n = 1 }
+    print(own.text.replace(made("b")))
+    print(own.n.replace(4) + own.n)
+    var names = List<string> { "x", "y" }
+    print(names[at(1)].replace(made(names[0].clone())))
+    print(names[1])
+    var shown = new shared checked Own { text = "c", n = 2 }
+    print(shown.text.replace($"{own.n}d".toString()))
+    print(shown.text)
+    var bits = Bits { low = 3, high = 4 }
+    print(bits.low.replace(bits.high + 1))
+    print($"{bits.low} {bits.high}")
+    int? maybe = 3
+    print(maybe.replace(null) ?? 0)
+    print(maybe is null)
+}

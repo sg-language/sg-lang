@@ -1,0 +1,29 @@
+error: `text` cannot be changed here: `copy` borrows from it and is used again later
+  --> error_borrower_copied_or_replaced.sg:11:5
+ 11 |     text = "two"
+    |     ^^^^
+  `copy` borrowed it here:
+  --> error_borrower_copied_or_replaced.sg:8:44
+ 8 |     var words = List<Word> { Word { text = text } }
+   |                                            ^^^^
+  hint: finish with `copy` before this line: a borrow ends at its last use
+
+error: `text` cannot be changed here: `old` borrows from it and is used again later
+  --> error_borrower_copied_or_replaced.sg:18:5
+ 18 |     text = "two"
+    |     ^^^^
+  `old` borrowed it here:
+  --> error_borrower_copied_or_replaced.sg:16:30
+ 16 |     var word = Word { text = text }
+    |                              ^^^^
+  hint: finish with `old` before this line: a borrow ends at its last use
+
+error: `text` cannot be changed here: `a` borrows from it and is used again later
+  --> error_borrower_copied_or_replaced.sg:26:5
+ 26 |     text = "two"
+    |     ^^^^
+  `a` borrowed it here:
+  --> error_borrower_copied_or_replaced.sg:23:27
+ 23 |     var a = Word { text = text }
+    |                           ^^^^
+  hint: finish with `a` before this line: a borrow ends at its last use

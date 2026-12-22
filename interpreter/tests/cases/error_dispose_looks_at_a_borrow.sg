@@ -1,0 +1,78 @@
+// The `dispose` of a value runs where the value ends, and looks at what it borrows: where a list of
+// them is cleared, behind a `T*`, and where a value with no name ends, with its line.
+struct Look<from source> : IDisposable {
+    read string text
+
+    void dispose(ref this) {
+        print($"gone {this.text}")
+    }
+}
+
+struct Wipe<from source> : IDisposable {
+    ref List<string> xs
+
+    void dispose(ref this) {
+        this.xs.clear()
+    }
+}
+
+Look look(read string text) from text {
+    return Look { text = text }
+}
+
+Result<Look, string> open(read string text) from text {
+    return Ok(look(text))
+}
+
+int change(ref string text) {
+    text = "two"
+    return 1
+}
+
+read string first(Wipe wipe) from wipe {
+    return wipe.xs[0]
+}
+
+void cleared(string text) {
+    var looks = List<Look>()
+    looks.add(look(text))
+    text = "two"
+    looks.clear()
+}
+
+void eachRound() {
+    var looks = List<Look>()
+    for i in 0..2 {
+        var text = $"{i}".toString()
+        looks.clear()
+        looks.add(look(text))
+    }
+    looks.clear()
+}
+
+void owned(string text) {
+    var box = new look(text)
+    text = "two"
+    print("end")
+}
+
+void inTheLine(string text) {
+    print(look(text).text.length() + change(ref text))
+}
+
+void inTheArm(string text) {
+    match open(text) {
+        Ok(_) => print(change(ref text))
+        Error(error) => print(error)
+    }
+}
+
+void main() {
+    cleared("one".clone())
+    eachRound()
+    owned("one".clone())
+    inTheLine("one".clone())
+    inTheArm("one".clone())
+    var xs = List<string> { "one" }
+    print(first(Wipe { xs = ref xs }))
+}

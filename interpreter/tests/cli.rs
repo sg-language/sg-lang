@@ -71,22 +71,31 @@ fn ran(out: &Output) -> (i32, String, String) {
 /// holding the run for ever (a compiled trial of the network once waited 46 minutes).
 const PROGRAM_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
 
+/// For the trial of `depot`, which runs its scenario with each server and client, interpreted too:
+/// more than five minutes on the slowest machine of the CI.
+const DEPOT_LIMIT: std::time::Duration = std::time::Duration::from_secs(900);
+
 /// `output()` with `PROGRAM_LIMIT`: what it wrote is captured; one past the limit is killed, and
 /// the test panics with its command line.
 trait Finished {
-    fn finished(&mut self) -> Output;
+    fn finished(&mut self) -> Output {
+        self.finished_within(PROGRAM_LIMIT)
+    }
+
+    /// The same with a limit of its own, for a program that is known to take longer.
+    fn finished_within(&mut self, limit: std::time::Duration) -> Output;
 }
 
 impl Finished for Command {
-    fn finished(&mut self) -> Output {
+    fn finished_within(&mut self, limit: std::time::Duration) -> Output {
         let child = self.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-        ended(child, &format!("{:?} {:?}", self.get_program(), self.get_args().collect::<Vec<_>>()))
+        ended(child, &format!("{:?} {:?}", self.get_program(), self.get_args().collect::<Vec<_>>()), limit)
     }
 }
 
 /// What a child started with its output and its standard error piped did, read as it runs; one
-/// that does not end within `PROGRAM_LIMIT` is killed, and the test fails saying so.
-fn ended(mut child: std::process::Child, label: &str) -> Output {
+/// that does not end within `limit` is killed, and the test fails saying so.
+fn ended(mut child: std::process::Child, label: &str, limit: std::time::Duration) -> Output {
     use std::io::Read;
     let take = |pipe: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
@@ -104,10 +113,10 @@ fn ended(mut child: std::process::Child, label: &str) -> Output {
         if let Some(status) = child.try_wait().unwrap() {
             break status;
         }
-        if start.elapsed() > PROGRAM_LIMIT {
+        if start.elapsed() > limit {
             let _ = child.kill();
             let _ = child.wait();
-            panic!("{label} did not end within {} s", PROGRAM_LIMIT.as_secs());
+            panic!("{label} did not end within {} s", limit.as_secs());
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     };
@@ -2411,12 +2420,12 @@ fn a_log_file_that_fails() {
         // was open, and the pipe would have a reader after this one let it go.
         let reader = Command::new("sh").arg("-c").arg("IFS= read -r line < \"$0\" && printf '%s\\n' \"$line\"").arg(&fifo).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let mut child = command.arg(&fifo).arg(&good).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-        let read = ended(reader, &format!("{way}: the reader of the pipe"));
+        let read = ended(reader, &format!("{way}: the reader of the pipe"), PROGRAM_LIMIT);
         assert!(read.status.success(), "{way}: {}", text(&read.stderr));
         assert_eq!(log_lines(&text(&read.stdout)), ["INFO  one"], "{way}");
         // Nobody reads the pipe any more: the next lines find no reader.
         child.stdin.take().unwrap().write_all(b"go\n").unwrap();
-        let (code, out, err) = ran(&ended(child, &way));
+        let (code, out, err) = ran(&ended(child, &way, PROGRAM_LIMIT));
         assert_eq!((code, out.as_str()), (0, "done\n"), "{way}: {err}");
         let lines = log_lines(&err);
         assert_eq!(lines.len(), 3, "{way}: {err}");
@@ -3441,7 +3450,7 @@ fn the_trial_of_depot() {
             .env("DEPOT_TARGET", &dir)
             .env("DEPOT_BUILT", depot_built())
             .stdin(Stdio::null())
-            .finished();
+            .finished_within(DEPOT_LIMIT);
         let (code, output, error) = ran(&out);
         assert_eq!(code, 0, "{args:?}:\n{output}{error}");
         // Python ends its lines with `\r\n` on Windows.

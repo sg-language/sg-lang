@@ -60,6 +60,10 @@ async int sumLater(ref int[] items, nint split) {
     return low[0]
 }
 
+void join(ref List<int> into, read List<int> more) {
+    into.addAll(more)
+}
+
 async void main(List<string> args) {
     var xs = List<int> { 1, 2, 3, 4, 5, 6 }
     var k = args.length() + 3
@@ -124,6 +128,7 @@ async void main(List<string> args) {
     var top = ref rows[0]
     var bottom = ref rows[1]
     top.addAll(bottom)
+    join(top, bottom)
     print(rows[0].length())
 
     // Through `this`, in place, in a loop, and across an `await`.
