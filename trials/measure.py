@@ -1497,7 +1497,13 @@ def build(trial, only_sg=False, tuned=False):
     HOW["SG"] = "sg build --release"
     built["SG checked"] = out / f"{trial}-sg-checked"
     c_file = out / f"{trial}-checked.c"
-    c_file.write_text(run([SG, "emit-c", sg_source]).stdout)
+    # `emit-c` gives the C of a debug build, which counts every block it takes, to tell of a leak when it ends, and
+    # so keeps to C's `malloc`. Neither is a check of arithmetic, so the count is left out (choice 4070).
+    counted = "#define SG_COUNT 1\n"
+    c = run([SG, "emit-c", sg_source]).stdout
+    if c.count(counted) != 1:
+        sys.exit("the C of `sg emit-c` no longer says `#define SG_COUNT 1` once: see how a debug build counts its blocks now")
+    c_file.write_text(c.replace(counted, ""))
     hardening = ["-fstack-clash-protection"] if sys.platform.startswith("linux") else []
     allocator = allocator_flags()
     run([os.environ.get("CC") or "cc", "-std=c11", "-O3", "-ffp-contract=off", *hardening, c_file,
