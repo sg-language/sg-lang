@@ -48,7 +48,7 @@ and their tables are in [The library against Rust and Zig](../benchmarks/library
 | [std/tls](std/tls) | Whole handshakes of TLS 1.3 one after another and from 16 clients, echoes of 64 bytes and 16 KB, 1,000 connections at once, 4 GB one way; SG, Go and Rust | choice 4046 |
 | [std/json_typed](std/json_typed) | 100 MB of records read into the types of the program whole, a line at a time, as a stream, and six fields of each alone; 10 MB of them written ten times; SG, Go and Rust | choice 4047 |
 | [std/date](std/date) | Fifty million days read from their text, written, moved by days and by months, and as many times of day read and moved on; SG, Go and Rust | choice 4047 |
-| [std/process](std/process) | Programs run one after another and from 16 tasks at once, gigabytes read from the pipe of one and sent through one and back; SG, Go and Rust | choice 4047 |
+| [std/process](std/process) | Programs run one after another and from 8 tasks at once, gigabytes read from the pipe of one and sent through one and back; SG, Go and Rust | choice 4047 |
 | [std/net](std/net) | Echoes of 64 bytes to 64 KB, 1,000 connections at once, 50,000 one after another, 1 GB one way, 100 MB in lines, datagrams, ten million addresses read and written; async and blocking | 154 |
 
 Servers are measured in [server](server) (choices 1698-1707): a store that speaks a part of Redis's protocol,

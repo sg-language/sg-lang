@@ -1081,7 +1081,7 @@ TRIALS_CASES = {
         "measure": [
             ("2,000 runs one after another", ["run", "2000"], None),
             ("2,000 outputs one after another", ["output", "2000"], None),
-            ("8,000 outputs of 16 tasks", ["many", "8000", "16"], None),
+            ("8,000 outputs of 8 tasks", ["many", "8000", "8"], None),
             ("8 GB read from a pipe", ["read", "8192"], None),
             ("4 GB through a pipe and back", ["pipe", "4096"], None),
         ],
