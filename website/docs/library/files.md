@@ -969,8 +969,9 @@ by part, so that it **stays inside**:
 - `.` and `..` that stay inside are parts as any other: `css/../index.html` is `index.html`;
 - a name that one of the systems cannot keep inside a folder is `InvalidInput` on all of them, as for
   `Path.joinInside`: an empty path or part (`a//b`, `a/`), a `\` or a `:`, a control character, a part that ends
-  with `.` or a space, the name of a device of Windows (`CON`, `nul.txt`). A name `list` gave is taken whatever
-  it holds, the characters that stand for [bytes that are not text](#names-that-are-not-text) with it.
+  with `.` or a space, the name of a device of Windows (`CON`, `nul.txt`). The characters that stand
+  for [bytes that are not text](#names-that-are-not-text) are taken as `list` gives them; a name that writes a
+  text by them, `é` or a control character by its bytes, is `InvalidInput`.
 
 | Signature | What it does |
 |---|---|

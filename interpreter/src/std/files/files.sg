@@ -543,7 +543,10 @@ public struct DirectoryRoot : IDisposable {
     // What no system may be given as a path under a folder (choice 2070): `InvalidInput` for a `\\`
     // or a `:` anywhere, then `OutsideRoot` for a path that starts at the root of the system, then
     // `InvalidInput` for a part that is no name on every system. One pass over the bytes: this is
-    // asked before every call of a root.
+    // asked before every call of a root. The characters that stand for bytes of a name (U+10FF80 to
+    // U+10FFFF, `Path.systemBytes`) are taken as `list` gives them, and `InvalidInput` where the
+    // bytes are a text, which has a writing of its own: a control character came in by them (choice
+    // 4029).
     Result<void, IoError> named(read string path) {
         var bytes = path.asBytes()
         var count = bytes.length()
@@ -552,6 +555,7 @@ public struct DirectoryRoot : IDisposable {
         }
         var outside = bytes[0] == (int)'/'
         var bad = false
+        var standing = false
         nint start = 0
         for at in 0..count {
             var b = (int)bytes[at]
@@ -566,7 +570,13 @@ public struct DirectoryRoot : IDisposable {
             } else if b < 32 || b == 127 || (b == 0xC2 && at + 1 < count && (int)bytes[at + 1] >= 0x80 && (int)bytes[at + 1] < 0xA0) {
                 // A control character: C0, DEL, and C1, which UTF-8 writes as C2 80 to C2 9F.
                 bad = true
+            } else if b == 0xF4 && (int)bytes[at + 1] == 0x8F && (int)bytes[at + 2] >= 0xBE {
+                // U+10FF80 to U+10FFFF.
+                standing = true
             }
+        }
+        if standing && Path.fromSystemBytes(Path.systemBytes(path)) != path {
+            bad = true
         }
         if outside {
             return Error(System.errorAt(IoError.OutsideRoot, path))
