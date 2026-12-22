@@ -16,6 +16,9 @@
 //! (choice 3312), and a C file inside a guard, so that two C files of `std` made of it give it
 //! once.
 //!
+//! One thing of the text is changed on the way: a mask made of a secret is hidden from the
+//! optimizer (`hidden`), which would otherwise be free to branch on it.
+//!
 //! The files of fiat-crypto in `src/runtime/fiat/` (choice 3345) are taken in the same way, named
 //! `fiat/p384_64.c` from a C file of `std`. Their names carry the name of the file they are in, so
 //! none of them is given another, and a C file of `std` calls them by their own.
@@ -60,9 +63,54 @@ pub fn path(folder: &str, written: &str) -> Option<String> {
 pub fn text(path: &str) -> Option<String> {
     let name = path.strip_prefix(BUILT_IN)?;
     let (_, unit) = *UNITS.iter().find(|(unit, _)| *unit == name)?;
-    let mut out = String::new();
+    let mut out = String::from(HIDDEN);
     expand("", unit, true, &mut Written::default(), &mut out);
     Some(out)
+}
+
+/// What hides a mask from the optimizer: its value goes through an assembly of no instructions,
+/// which the C compiler has to take for one that may have made any value of it.
+const HIDDEN: &str = "#ifndef SG_HACL_HIDDEN\n#define SG_HACL_HIDDEN(mask) __extension__ ({ __typeof__(mask) hidden = (mask); __asm__(\"\" : \"+r\"(hidden)); hidden; })\n#endif\n";
+
+/// A line of HACL\* with each mask it makes hidden.
+///
+/// HACL\* takes one of two numbers with no branch, by a mask of all ones or all zeros:
+/// `(mask & a) | (~mask & b)`. That is what the C says and not what a C compiler has to do: one
+/// that sees the mask is `0 - bit` knows it has two values, and may branch on the bit. Clang does,
+/// on x86-64 at `-O2` and on ARM64 at `-O3`, in the last subtraction of a product of Montgomery
+/// and in the products of Karatsuba, and the path of a signature of RSA is then that of its
+/// secrets.
+///
+/// The masks are made in two shapes: `0ULL - bit` (`0U - bit`), with a name or parentheses after
+/// it, and the `return x - 1ULL;` of the functions of KaRaMeL that give one
+/// (`FStar_UInt64_eq_mask`), which are not inlined, but whose two values the optimizer can carry
+/// to where they are called.
+fn hidden(line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some((at, zero)) = ["0ULL - ", "0U - "].iter().filter_map(|zero| rest.find(zero).map(|at| (at, *zero))).min() {
+        let after = &rest[at + zero.len()..];
+        let bit = if after.starts_with('(') {
+            after.find(')').map_or(0, |end| end + 1)
+        } else {
+            after.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).unwrap_or(after.len())
+        };
+        let end = at + zero.len() + bit;
+        // `10U - n` is a count.
+        let zero_alone = !rest[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+        if zero_alone && bit > 0 {
+            out.push_str(&format!("{}SG_HACL_HIDDEN({})", &rest[..at], &rest[at..end]));
+        } else {
+            out.push_str(&rest[..end]);
+        }
+        rest = &rest[end..];
+    }
+    let given = rest.trim_end().strip_suffix(';').filter(|given| given.ends_with(" - 1ULL") || given.ends_with(" - 1U"));
+    match given.and_then(|given| given.split_once("return ")) {
+        Some((before, mask)) if before.trim().is_empty() => out.push_str(&format!("{before}return SG_HACL_HIDDEN({mask});\n")),
+        _ => out.push_str(rest),
+    }
+    out
 }
 
 /// `path` without its `.` and `..`, as the table of the files names it.
@@ -244,7 +292,7 @@ fn expand(path: &'static str, text: &'static str, certain: bool, written: &mut W
         }
         let Some(name) = included(line) else {
             depth += deeper(line);
-            out.push_str(line);
+            out.push_str(&hidden(line));
             continue;
         };
         if ABSENT.contains(&name) {
@@ -340,6 +388,30 @@ mod tests {
             assert_eq!(*sum, hash(text), "{path} is not the file `SHA256SUMS` names");
             assert!(!text.contains('\r'), "{path} has a line that ends in \\r\\n");
         }
+    }
+
+    /// Every mask HACL\* makes is written out hidden from the optimizer, and nothing else of its
+    /// text is changed: the C without what hides them is the C of the files.
+    #[test]
+    fn every_mask_is_hidden() {
+        assert_eq!(hidden("  uint64_t c2 = 0ULL - c00;\n"), "  uint64_t c2 = SG_HACL_HIDDEN(0ULL - c00);\n");
+        assert_eq!(hidden("    uint32_t odd = 0U - (us & 1U);\n"), "    uint32_t odd = SG_HACL_HIDDEN(0U - (us & 1U));\n");
+        assert_eq!(hidden("    x = ((0U - c0) & t[i]) | (~(0U - c0) & u[i]);\n"), "    x = ((SG_HACL_HIDDEN(0U - c0)) & t[i]) | (~(SG_HACL_HIDDEN(0U - c0)) & u[i]);\n");
+        assert_eq!(hidden("  return xnx - 1ULL;\n"), "  return SG_HACL_HIDDEN(xnx - 1ULL);\n");
+        assert_eq!(hidden("  x = load(tmp + (10U - i - 1U) * 8U);\n"), "  x = load(tmp + (10U - i - 1U) * 8U);\n");
+        let mut masks = 0;
+        for (path, text) in FILES.iter().filter(|(path, _)| !path.ends_with(".S")) {
+            let changed: String = text.split_inclusive('\n').map(hidden).collect();
+            masks += changed.matches("SG_HACL_HIDDEN(").count();
+            // A mask left in sight: a `0 - x`, with or without blanks, that nothing hides.
+            for (line, was) in changed.lines().zip(text.lines()) {
+                let bare: String = line.replace("SG_HACL_HIDDEN(0", "").split_whitespace().collect();
+                let found = ["0ULL-", "0U-"].iter().any(|zero| bare.match_indices(zero).any(|(at, _)| !bare[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')));
+                assert!(!found, "{path} makes a mask that is not hidden: {was}");
+            }
+            assert_eq!(changed.replace("SG_HACL_HIDDEN(", "").replace(')', ""), text.replace(')', ""), "{path} is changed in more than its masks");
+        }
+        assert_eq!(masks, 42, "the masks of the files, counted: a new file of HACL\\* may make them in another shape");
     }
 
     /// Every C file of `std` is written out whole: no `#include "..."` is left for the C compiler

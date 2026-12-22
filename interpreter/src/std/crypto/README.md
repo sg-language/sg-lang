@@ -127,7 +127,8 @@ secret, the reduction of a number, and the product, sum, difference and comparis
 numbers of it first (R² modulo it, and the inverse of its lowest word), which was most of the time of a check;
 `bignum.c` has the functions of `std` that work them out once (`sg_rsa_prepare`) and give them to the
 `_precomp` functions of HACL\* after (`sg_rsa_reduce`, `sg_rsa_power`, `sg_rsa_power_public`), so a key keeps
-them for its modulus and for each of its primes (`RsaModulus`).
+them for its modulus and for each of its primes (`RsaModulus`). The masks by which HACL\* takes one of two numbers
+are hidden from the C compiler, which would branch on them ([the masks](../../runtime/hacl/README.md#the-masks)).
 
 A signature is made from the two primes apart (the Chinese remainder theorem) and put together with Garner's
 formula; each exponent is blinded, dP + r·(p − 1) with r of 64 random bits, so that no two signatures raise to
