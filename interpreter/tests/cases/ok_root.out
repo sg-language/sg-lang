@@ -44,6 +44,15 @@ names that only start as a device does: (console.txt: not found)
 spaces alone: (  : invalid input)
 a dot and a space: (. : invalid input)
 two dots and more: (sub/..x: not found)
+61c285622e747874 refused: true
+7375622fc3a9 refused: true
+c3a9fff09f9880 refused: true
+636166e9 refused: false
+eda080 refused: false
+f48fbe80 refused: false
+c32fa9 refused: false
+f48fbdbf refused: false
+a text by its bytes, from the root of the system: (/􏿃􏾩: outside the root)
 regular: beta
 a folder is no regular file: true
 nor is the root: true

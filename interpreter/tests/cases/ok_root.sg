@@ -144,6 +144,18 @@ Result<void, IoError> main() {
     shown("a dot and a space", textOf(root, ". "))
     shown("two dots and more", textOf(root, "sub/..x"))
 
+    // The characters that stand for bytes of a name are refused where the bytes are a text, which
+    // has a writing of its own, and taken as `list` gives them: a byte that is not text, the half of
+    // a pair, U+10FF80 itself, and two halves of a character on both sides of a `/`.
+    var standing = List<string> {
+        "a\u{10FFC2}\u{10FF85}b.txt", "sub/\u{10FFC3}\u{10FFA9}", "é\u{10FFFF}\u{10FFF0}\u{10FF9F}\u{10FF98}\u{10FF80}", "caf\u{10FFE9}", "\u{10FFED}\u{10FFA0}\u{10FF80}",
+        "\u{10FFF4}\u{10FF8F}\u{10FFBE}\u{10FF80}", "\u{10FFC3}/\u{10FFA9}", "\u{10FF7F}"
+    }
+    for name in read standing {
+        print($"{Hex.encode(Path.systemBytes(name))} refused: {root.info(name) is Error(InvalidInput)}")
+    }
+    shown("a text by its bytes, from the root of the system", textOf(root, "/\u{10FFC3}\u{10FFA9}"))
+
     // Only a regular file.
     shown("regular", regularOf(root, "sub/b.txt"))
     print($"a folder is no regular file: {root.openRegular("sub") is Error(IsDirectory)}")
