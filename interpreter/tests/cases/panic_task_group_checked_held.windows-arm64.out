@@ -1,0 +1,12 @@
+7
+one two
+case 1
+panic: this `Own` is being read, so it cannot be changed here
+  a `shared checked` value is lent to one that changes it or to any number that read it, not both at once
+  --> panic_task_group_checked_held.sg:27:5
+ 27 |     own.text = "changed"
+    |     ^^^
+  it is being read from here:
+  --> panic_task_group_checked_held.sg:52:5
+ 52 |     own.rows[0].cells[change(share own)] = 7
+    |     ^^^

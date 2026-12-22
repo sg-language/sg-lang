@@ -1,0 +1,26 @@
+error: `xs` cannot be changed here: `seen` borrows from it and is used again later
+  the loop comes round again, and `seen` still holds the borrow of the round before
+  --> error_lambdas_run_in_turn.sg:23:26
+ 23 |     for x in twice(() => xs.clear()) {
+    |                          ^^
+  `seen` borrowed it here:
+  --> error_lambdas_run_in_turn.sg:26:20
+ 26 |             seen = read xs[0]
+    |                    ^^^^^^^^^^
+  hint: finish with `seen` before this line: a borrow ends at its last use
+
+error: `xs` cannot be changed here: `seen` borrows from it and is used again later
+  --> error_lambdas_run_in_turn.sg:37:14
+ 37 |     }, () => xs.clear())
+    |              ^^
+  `seen` borrowed it here:
+  --> error_lambdas_run_in_turn.sg:36:16
+ 36 |         seen = read xs[0]
+    |                ^^^^^^^^^^
+  hint: finish with `seen` before this line: a borrow ends at its last use
+
+error: this is `Own*?` and may be `null`; `.n` needs a value
+  --> error_lambdas_run_in_turn.sg:42:25
+ 42 |         run(() => print(own.n), () => {
+    |                         ^^^
+  hint: test it first: `if own is not null { ... }`

@@ -1,0 +1,30 @@
+// A `dispose` that panics, in a task whose panic unwinds, keeps no other value of the task from its
+// own: each one the task still holds is disposed of, newest first.
+struct Bad : IDisposable {
+    int n
+
+    void dispose(ref this) {
+        printError($"dispose {this.n}")
+        if this.n == 3 {
+            panic("in dispose")
+        }
+    }
+}
+
+async void serve(int count) {
+    await Task.delay(1)
+    var a = Bad { n = 1 }
+    var b = Bad { n = 2 }
+    var c = Bad { n = count }
+    var d = Bad { n = 4 }
+    printError(a.n + b.n + c.n + d.n)
+}
+
+async void main() {
+    for count in 3..5 {
+        var group = TaskGroup()
+        group.add(serve(count))
+        await group.whenAll()
+    }
+    printError("the groups went on")
+}

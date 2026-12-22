@@ -2476,6 +2476,9 @@ pub enum Opening {
     /// The receiver of a method that changes it: lent to read while the arguments are
     /// computed, then to change for the call.
     Reserve,
+    /// The target of an assignment with an index that calls a function (`a.rows[next()] = 1`):
+    /// lent to read while its indexes are computed, then to change until the value is written.
+    Target,
 }
 
 /// Where an integer that may be past every `nint` is given (`ExprKind::FitIndex`), and so what

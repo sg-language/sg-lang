@@ -1,0 +1,120 @@
+// What a `shared checked` value holds stays lent for as long as something reached through it is
+// looked at: a place while its index is computed, the receiver of `replace` while its argument
+// is, what a loop goes over, and the value an arm gives. Another owner that changes it then
+// panics.
+struct Row {
+    List<int> cells
+}
+
+struct Home {
+    string street
+}
+
+union Way {
+    To(string place)
+    Nowhere
+}
+
+struct Own {
+    string text
+    Way way
+    Home*? home
+    List<Row> rows
+    List<string> names
+}
+
+int change(shared checked Own own) {
+    own.text = "changed"
+    own.way = Way.Nowhere
+    own.home = null
+    own.rows.clear()
+    own.names.clear()
+    return 1
+}
+
+shared checked Own made() {
+    var rows = List<Row> { Row { cells = List<int> { 1, 2, 3 } } }
+    var home = new Home { street = "first street" }
+    return new shared checked Own { text = "one two", way = Way.To("the end"), home = home, rows = rows, names = List<string> { "a", "b" } }
+}
+
+void show(read string text, int changed) {
+    printError($"{text} {changed}")
+}
+
+yield read string each(read List<string> names) {
+    for name in read names {
+        yield name
+    }
+}
+
+void index(shared checked Own own) {
+    own.rows[0].cells[change(share own)] = 7
+}
+
+void indexAdded(shared checked Own own) {
+    own.rows[0].cells[change(share own)] += 7
+}
+
+void rowIndex(shared checked Own own) {
+    own.rows[change(share own)].cells[0] = 7
+}
+
+void replaced(shared checked Own own) {
+    printError(own.text.replace($"{change(share own)}".toString()))
+}
+
+void overText(shared checked Own own) {
+    for part in own.text.split(" ") {
+        printError(part)
+        _ = change(share own)
+    }
+}
+
+void overFunction(shared checked Own own) {
+    for name in each(own.names) {
+        printError(name)
+        _ = change(share own)
+    }
+}
+
+void coalesced(shared checked Own own) {
+    show(own.home?.street ?? "none", change(share own))
+}
+
+void matched(shared checked Own own) {
+    show(match read own.way {
+        To(place) => place
+        Nowhere => "none"
+    }, change(share own))
+}
+
+async void serve(int n) {
+    var own = made()
+    await Task.delay(1)
+    match n {
+        1 => index(own)
+        2 => indexAdded(own)
+        3 => rowIndex(own)
+        4 => replaced(own)
+        5 => overText(own)
+        6 => overFunction(own)
+        7 => coalesced(own)
+        _ => matched(own)
+    }
+}
+
+async void main() {
+    // What is not lent is free to change.
+    var own = made()
+    own.rows[0].cells[change(made())] = 7
+    printError(own.rows[0].cells[1])
+    printError(own.text.replace($"{change(made())}".toString()))
+    for n in 1..9 {
+        printError($"case {n}")
+        var group = TaskGroup()
+        group.add(serve(n))
+        await group.whenAll()
+    }
+    printError("the groups went on")
+}

@@ -1,0 +1,77 @@
+error: `own.text` is lent twice in one call, and a `ref` borrow must be the only one
+  --> error_lent_twice_behind_a_call.sg:60:25
+ 60 |     bothChange(ref own, own.text)
+    |                         ^^^^^^^^
+  the other borrow is here:
+  --> error_lent_twice_behind_a_call.sg:60:20
+ 60 |     bothChange(ref own, own.text)
+    |                    ^^^
+  hint: copy what is needed into a variable before the call
+
+error: `own.text` looks at what `pick(ref own)` borrows to change, and one call is not given both
+  the call may change it while `own.text` is read, and it would be read from what was there
+  --> error_lent_twice_behind_a_call.sg:64:25
+ 64 |     both(pick(ref own), own.text)
+    |                         ^^^^^^^^
+  given as `ref` here:
+  --> error_lent_twice_behind_a_call.sg:64:10
+ 64 |     both(pick(ref own), own.text)
+    |          ^^^^^^^^^^^^^
+  hint: make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that
+
+error: `own` is lent twice in one call, and a `ref` borrow must be the only one
+  --> error_lent_twice_behind_a_call.sg:68:22
+ 68 |     both(first ? ref own : ref other, own.text)
+    |                      ^^^
+  the other borrow is here:
+  --> error_lent_twice_behind_a_call.sg:68:39
+ 68 |     both(first ? ref own : ref other, own.text)
+    |                                       ^^^^^^^^
+  hint: copy what is needed into a variable before the call
+
+error: `box.own.text` looks at what `box.at()` borrows to change, and one call is not given both
+  the call may change it while `box.own.text` is read, and it would be read from what was there
+  --> error_lent_twice_behind_a_call.sg:72:20
+ 72 |     both(box.at(), box.own.text)
+    |                    ^^^^^^^^^^^^
+  given as `ref` here:
+  --> error_lent_twice_behind_a_call.sg:72:10
+ 72 |     both(box.at(), box.own.text)
+    |          ^^^^^^^^
+  hint: make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that
+
+error: `own.text` looks at what `pick(ref own)` borrows to change, and one call is not given both
+  the call may change it while `own.text` is read, and it would be read from what was there
+  --> error_lent_twice_behind_a_call.sg:76:23
+ 76 |     pick(ref own).put(own.text)
+    |                       ^^^^^^^^
+  the method is called on it here, and may change it:
+  --> error_lent_twice_behind_a_call.sg:76:5
+ 76 |     pick(ref own).put(own.text)
+    |     ^^^^^^^^^^^^^
+  hint: make it a value of its own before the call (`.clone()`, `.toList()`), and give the call that
+
+error: `xs[0..]` looks at what `itself(ref xs)` borrows, which this call adds to
+  `itself(ref xs)` may move to a larger block while it grows, and `xs[0..]` would be read from the old one
+  --> error_lent_twice_behind_a_call.sg:80:27
+ 80 |     itself(ref xs).addAll(xs[0..])
+    |                           ^^^^^^^
+  hint: add the items one by one: `itself(ref xs).add(itself(ref xs)[i])` copies each before the list grows
+
+error: `xs[0..]` looks at what `all` borrows, which this call adds to
+  `all` may move to a larger block while it grows, and `xs[0..]` would be read from the old one
+  --> error_lent_twice_behind_a_call.sg:85:16
+ 85 |     all.addAll(xs[0..])
+    |                ^^^^^^^
+  hint: add the items one by one: `all.add(all[i])` copies each before the list grows
+
+error: `xs[0]` borrows from a place that `ref hold` holds a `ref` borrow of, and one call is not given both
+  a `ref` borrow is the only one of its place: what is changed through it would change under the other
+  --> error_lent_twice_behind_a_call.sg:90:21
+ 90 |     empty(ref hold, xs[0])
+    |                     ^^^^^
+  the `ref` borrow:
+  --> error_lent_twice_behind_a_call.sg:90:11
+ 90 |     empty(ref hold, xs[0])
+    |           ^^^^^^^^
+  hint: give a copy (`.clone()`), or use the two one after the other

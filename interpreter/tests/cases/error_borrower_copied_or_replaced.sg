@@ -1,0 +1,35 @@
+// A copy of a value that borrows borrows the same, and so does the value `replace` gives back, and
+// each of the two `swap` gives the other's value.
+struct Word<from source> : ICopyable {
+    read string text
+}
+
+void copied(string text) {
+    var words = List<Word> { Word { text = text } }
+    var copy = words.clone()
+    words.clear()
+    text = "two"
+    print(copy[0].text)
+}
+
+void replaced(string text) {
+    var word = Word { text = text }
+    var old = word.replace(Word { text = "z" })
+    text = "two"
+    print(old.text)
+}
+
+void swapped(string text) {
+    var a = Word { text = text }
+    var b = Word { text = "z" }
+    swap(ref a, ref b)
+    text = "two"
+    print(b.text)
+    print(a.text)
+}
+
+void main() {
+    copied("one".clone())
+    replaced("one".clone())
+    swapped("one".clone())
+}

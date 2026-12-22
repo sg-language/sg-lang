@@ -34,7 +34,8 @@ or `ref x as n`, for the block. A borrow also covers each `shared checked` value
 
 A borrow of what it holds ends with its line, so a variable does not keep one, except inside an `as` block,
 where it lasts to the `}`. The receiver of a method that changes it is lent to read while the arguments are
-computed, and to change after them: `a.items.add(a.items.length())` works.
+computed, and to change after them: `a.items.add(a.items.length())` works. So is a place that is written while its
+index is computed: `a.items[next()] = 1` stops the program if `next` changes the list through another owner.
 
 A conflict the compiler can see, through the same variable and the same fields, is a compile error: the line
 would stop the program every time it ran. Items of a list are left to run time, as for any list:

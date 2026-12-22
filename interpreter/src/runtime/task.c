@@ -1612,7 +1612,8 @@ static void sg_cancel_unlink(sg_cancel* c) {
         d->token = NULL;
     }
     c->parent = NULL;
-    if (__atomic_sub_fetch(&parent->refs, 1, __ATOMIC_ACQ_REL) == 0) sg_cancel_free(parent, true);
+    /* This may have been the last to hold it but the clock. */
+    sg_cancel_less_held(parent);
 }
 /* The clock's lock is held: a linked source leaves its parent (1775), which it needs no more;
    the sources linked to this one are cancelled first, then every delay that looks at it ends,

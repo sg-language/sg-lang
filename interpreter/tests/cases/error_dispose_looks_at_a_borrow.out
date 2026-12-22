@@ -1,0 +1,56 @@
+error: this returns a borrow of what `wipe` holds as `ref`, and the `dispose` of `wipe` may change it as the function ends
+  `wipe` is the function's own: its `dispose` runs when the function returns, before the caller looks at what it was given
+  --> error_dispose_looks_at_a_borrow.sg:33:12
+ 33 |     return wipe.xs[0]
+    |            ^^^^^^^^^^
+  hint: take `wipe` as `ref`, so that the caller keeps it, or return a copy: `.clone()`
+
+error: `text` cannot be changed here: `looks` borrows from it and is used again later
+  `looks.clear()` runs the `dispose` of what `looks` holds, which uses it there
+  --> error_dispose_looks_at_a_borrow.sg:39:5
+ 39 |     text = "two"
+    |     ^^^^
+  `looks` borrowed it here:
+  --> error_dispose_looks_at_a_borrow.sg:38:20
+ 38 |     looks.add(look(text))
+    |                    ^^^^
+  hint: clear `looks` before this line
+
+error: `looks` borrows from `text` here, but `text` is gone at the end of its block and `looks` is used after that
+  --> error_dispose_looks_at_a_borrow.sg:48:24
+ 48 |         looks.add(look(text))
+    |                        ^^^^
+  hint: declare `text` where `looks` is declared, so that it lives as long
+
+error: `text` cannot be changed here: `box` borrows from it and is used again later
+  `box` is `IDisposable`: its `dispose` runs at the end of its block and uses it there
+  --> error_dispose_looks_at_a_borrow.sg:55:5
+ 55 |     text = "two"
+    |     ^^^^
+  `box` borrowed it here:
+  --> error_dispose_looks_at_a_borrow.sg:54:24
+ 54 |     var box = new look(text)
+    |                        ^^^^
+  hint: put `box` in a block of its own that ends before this line
+
+error: `text` cannot be changed here: a value of this line borrows it until the line ends
+  a value with no name ends with its line, and its `dispose` runs there and looks at what it borrows
+  --> error_dispose_looks_at_a_borrow.sg:60:49
+ 60 |     print(look(text).text.length() + change(ref text))
+    |                                                 ^^^^
+  it is lent to the value here:
+  --> error_dispose_looks_at_a_borrow.sg:60:16
+ 60 |     print(look(text).text.length() + change(ref text))
+    |                ^^^^
+  hint: use the value in a line of its own, before this
+
+error: `text` cannot be changed here: a value of this line borrows it until the line ends
+  a value with no name ends with its line, and its `dispose` runs there and looks at what it borrows
+  --> error_dispose_looks_at_a_borrow.sg:65:35
+ 65 |         Ok(_) => print(change(ref text))
+    |                                   ^^^^
+  it is lent to the value here:
+  --> error_dispose_looks_at_a_borrow.sg:64:16
+ 64 |     match open(text) {
+    |                ^^^^
+  hint: use the value in a line of its own, before this

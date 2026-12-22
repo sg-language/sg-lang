@@ -3478,14 +3478,15 @@ fn block_count_sees_a_leak() {
 /// clock does not keep it until its time: a server that sets one for each connection to a minute
 /// would otherwise hold every connection's source, and its place on the clock, for that minute
 /// (a million of them took 470 MB). The C of the program is made to fail when the clock still
-/// holds more than the one source the program keeps.
+/// holds more than the one source the program keeps. A source that only the one linked to it still
+/// holds goes with that one.
 #[test]
 fn a_source_let_go_leaves_the_clock() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let work = root.join("target").join("source-let-go");
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).unwrap();
-    let source = "async Result<void, IoError> main() {\n    var outer = CancellationSource()\n    var kept = CancellationSource()\n    kept.cancelAfter(60000)\n    for _ in 0..1000 {\n        var s = CancellationSource()\n        s.cancelAfter(60000)\n        var l = CancellationSource.linked(outer.token())\n        l.cancelAfter(60000)\n    }\n    var short = CancellationSource()\n    short.cancelAfter(5)\n    _ = await Task.delay(1000, short.token())\n    print(\"done\")\n    print(kept.isCancelled())\n    return Ok()\n}\n";
+    let source = "async Result<void, IoError> main() {\n    var outer = CancellationSource()\n    var kept = CancellationSource()\n    kept.cancelAfter(60000)\n    for _ in 0..1000 {\n        var s = CancellationSource()\n        s.cancelAfter(60000)\n        var l = CancellationSource.linked(outer.token())\n        l.cancelAfter(60000)\n        var last = CancellationSource.linked(l.token())\n        l = CancellationSource()\n        _ = last.isCancelled()\n    }\n    var short = CancellationSource()\n    short.cancelAfter(5)\n    _ = await Task.delay(1000, short.token())\n    print(\"done\")\n    print(kept.isCancelled())\n    return Ok()\n}\n";
     let code = sg::emit_c_sources(&sg::Sources::single(source, "let_go.sg"), false).unwrap();
     let find = "sg_out_put(\"done\\n\", 5);";
     assert!(code.contains(find), "the place to look at the clock is not in the C");

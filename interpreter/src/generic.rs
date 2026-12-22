@@ -157,6 +157,11 @@ pub(crate) fn each_expr(body: &mut Block, on: &mut dyn FnMut(&mut Expr)) {
     block(body, &mut Visit { ty: &mut |_| {}, expr: on });
 }
 
+/// Every expression inside a value, and the value itself.
+pub(crate) fn each_part(value: &mut Expr, on: &mut dyn FnMut(&mut Expr)) {
+    expr(value, &mut Visit { ty: &mut |_| {}, expr: on });
+}
+
 /// Every type written in a function, in its signature and in its body, a type inside another
 /// (`List<T>`) after it.
 fn each_type(func: &mut Func, on: &mut Visit) {

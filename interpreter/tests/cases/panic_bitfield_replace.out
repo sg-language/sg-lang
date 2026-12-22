@@ -1,0 +1,5 @@
+3
+panic: 12 does not fit in a bit field of 3 bit(s), which holds 0 to 7
+  --> panic_bitfield_replace.sg:10:11
+ 10 |     print(bits.low.replace(bits.high * 3))
+    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

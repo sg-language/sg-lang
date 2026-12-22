@@ -782,6 +782,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         in_arm: 0,
         guard_decls: Vec::new(),
         reserving: None,
+        targets: Vec::new(),
         sites: Vec::new(),
         records: std::collections::BTreeSet::new(),
         // An iterator function is written only as the copies its loops run, never as itself.
@@ -3501,6 +3502,9 @@ struct Emitter<'a> {
     /// The receiver of a method that changes it, lent to read while the arguments are computed
     /// (`Opening::Reserve`): the call lends it to change once they are (see `reserved_call`).
     reserving: Option<String>,
+    /// The borrows of the target of the assignment being written that are to change once its
+    /// indexes are computed (`Opening::Target`).
+    targets: Vec<String>,
     /// Where each `Task.run` starts its task (`sg_site`): the name of the function, or `NULL`,
     /// and the line; one `static` each.
     sites: Vec<String>,
@@ -9258,12 +9262,14 @@ impl<'a> Emitter<'a> {
         Some(match how {
             Opening::Look => format!("sg_look({pointer}, {what}, {loc})"),
             Opening::Change => format!("sg_change({pointer}, {what}, {loc})"),
-            Opening::Lend | Opening::LendChange | Opening::Reserve => {
+            Opening::Lend | Opening::LendChange | Opening::Reserve | Opening::Target => {
                 let guard = self.new_guard();
-                if how == Opening::Reserve {
-                    self.reserving = Some(guard.clone());
+                match how {
+                    Opening::Reserve => self.reserving = Some(guard.clone()),
+                    Opening::Target => self.targets.push(guard.clone()),
+                    _ => {}
                 }
-                format!("sg_lend(&{guard}, {pointer}, {}, {}, {what}, {loc})", how == Opening::LendChange, how == Opening::Reserve)
+                format!("sg_lend(&{guard}, {pointer}, {}, {}, {what}, {loc})", how == Opening::LendChange, matches!(how, Opening::Reserve | Opening::Target))
             }
         })
     }
@@ -9351,6 +9357,28 @@ impl<'a> Emitter<'a> {
         let line = newest_first(&std::mem::take(&mut self.post));
         self.scopes.push(vec![Local { name: String::new(), cname: String::new(), ty: Ty::Void, gone: false, drop: Some(line.clone()) }]);
         Some(line)
+    }
+
+    /// What was made for what the arms of a `match`, a `?:` or a `select` look at, kept until
+    /// they are done; and what was lent of `shared checked` values, which stays lent until the
+    /// statement is, when the arms give it a value: the value may point into them. A way out of
+    /// an arm lets go of both (`new_guard`).
+    fn hold_for_arms(&mut self, dest: &Dest) -> (Option<String>, Vec<String>) {
+        let lent = match dest {
+            Dest::Place(..) => {
+                let (lent, made) = std::mem::take(&mut self.post).into_iter().partition(|line| lets_go_of_borrow(line));
+                self.post = made;
+                lent
+            }
+            Dest::Return | Dest::Unused => Vec::new(),
+        };
+        (self.hold(), lent)
+    }
+
+    fn release_after_arms(&mut self, (held, lent): (Option<String>, Vec<String>), pad: &str, out: &mut String) {
+        self.release(held, pad, out);
+        let arms = std::mem::replace(&mut self.post, lent);
+        self.post.extend(arms);
     }
 
     fn release(&mut self, held: Option<String>, pad: &str, out: &mut String) {
@@ -9810,8 +9838,14 @@ impl<'a> Emitter<'a> {
                     self.temps += 1;
                     let cname = format!("v_{}_{}", local_cname(name), self.temps);
                     let attr = self.cleanup(&cname, &ty);
-                    let zero = if attr.is_empty() { "" } else { " = {0}" };
-                    let _ = writeln!(out, "{pad}{ctype} {cname}{attr}{zero};");
+                    // A panic in an arm unwinds the variable before it has a value: it starts as a
+                    // variable whose value was moved out, since bytes that are all zero are a
+                    // value of a type with `dispose`, a descriptor 0 to close.
+                    let start = match attr.is_empty() {
+                        true => ";".to_string(),
+                        false => format!("{attr} = {{0}}; (void){};", self.move_of(&ty, &cname)),
+                    };
+                    let _ = writeln!(out, "{pad}{ctype} {cname}{start}");
                     self.branch_stmt(init, &Dest::Place(cname.clone(), ty.clone()), depth, out)?;
                     self.on_stack(&ty);
                     self.scopes.last_mut().expect("an open scope").push(Local { name: name.clone(), cname, ty, gone: false, drop: None });
@@ -9873,6 +9907,9 @@ impl<'a> Emitter<'a> {
                     (None, None) if item => (self.slot(target)?.0, held),
                     (None, None) => self.slot(target)?,
                 };
+                for guard in std::mem::take(&mut self.targets) {
+                    self.pre.push(format!("sg_change_reserved(&{guard});"));
+                }
                 // A bit field takes only what fits its bits, in a debug build.
                 let fits = |emitter: &mut Self, value: String| match emitter.bit_field(target) {
                     Some((width, ty)) if emitter.checked => {
@@ -10232,7 +10269,8 @@ impl<'a> Emitter<'a> {
                 self.flush_pre(&pad, out);
                 let _ = writeln!(out, "{pad}{{");
                 let _ = writeln!(out, "{inner}{iter_c} {it} = {value}; {held} {at};");
-                self.flush_post(&inner, out);
+                // The parts lie in the text: what it was lent of stays until the loop ends.
+                let kept = self.hold();
                 let _ = writeln!(out, "{inner}while ({}(&{it}, &{at})) {{", next_of(kind));
                 self.temps += 1;
                 let cname = format!("v_{}_{}", local_cname(var), self.temps);
@@ -10242,7 +10280,9 @@ impl<'a> Emitter<'a> {
                 self.block_with(body, depth + 2, out, vec![(local, line)])?;
                 self.next_round_label(&format!("{inner}    "), out);
                 self.loops.pop();
-                let _ = writeln!(out, "{inner}}}\n{pad}}}");
+                let _ = writeln!(out, "{inner}}}");
+                self.release(kept, &inner, out);
+                let _ = writeln!(out, "{pad}}}");
                 self.loop_end_label(&pad, out);
             }
             StmtKind::ForEach { var, iter, body, by, .. } => {
@@ -11720,8 +11760,7 @@ impl<'a> Emitter<'a> {
         // What the subject was made from stays until the arms are done, as Rust keeps the
         // temporaries of a `match`: the names of a borrowing `match` point into it, and so does
         // a value that carries a borrow of one of them (`match make().trim()`, choice 1397).
-        let kept = self.hold();
-        self.flush_post(&inner, out);
+        let kept = self.hold_for_arms(dest);
 
         // What the arms test: a number, a `bool`, a `T?`, or the enum behind the borrow or
         // the pointer.
@@ -11878,7 +11917,7 @@ impl<'a> Emitter<'a> {
         } else {
             let _ = writeln!(out, "{inner}}}");
         }
-        self.release(kept, &inner, out);
+        self.release_after_arms(kept, &inner, out);
         let _ = writeln!(out, "{pad}}}");
         Ok(())
     }
@@ -11953,7 +11992,7 @@ impl<'a> Emitter<'a> {
             }
             wait += 1;
         }
-        let kept = self.hold();
+        let kept = self.hold_for_arms(dest);
         // The place of a wait is the word, as the interpreter shows it.
         let word = Span::new(expr.span.start, expr.span.start + if *awaited { "await select".len() } else { "select".len() });
         let loc = self.loc(word);
@@ -12041,7 +12080,7 @@ impl<'a> Emitter<'a> {
             self.gone_only_if(&before);
         }
         let _ = writeln!(out, "{inner}}}");
-        self.release(kept, &inner, out);
+        self.release_after_arms(kept, &inner, out);
         let _ = writeln!(out, "{pad}}}");
         Ok(())
     }
@@ -12067,7 +12106,7 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(out, "{pad}{line}");
         }
         self.flush_pre(&pad, out);
-        let mut kept = None;
+        let mut kept = (None, Vec::new());
         if !self.post.is_empty() {
             let temp = self.temp();
             let _ = writeln!(out, "{pad}bool {temp} = {test};");
@@ -12075,7 +12114,7 @@ impl<'a> Emitter<'a> {
             if names.is_empty() && !chained {
                 self.flush_post(&pad, out);
             } else {
-                kept = self.hold();
+                kept = self.hold_for_arms(dest);
             }
             test = temp;
         }
@@ -12084,7 +12123,7 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(out, "{pad}}} else {{");
         self.cond_arm(els, dest, depth + 1, out, Vec::new())?;
         let _ = writeln!(out, "{pad}}}");
-        self.release(kept, &pad, out);
+        self.release_after_arms(kept, &pad, out);
         if chained {
             self.keep_names(&[]);
         }
@@ -18052,10 +18091,22 @@ impl<'a> Emitter<'a> {
                     ))
                 }
                 Callee::Replace => {
+                    // The place is found, and what it is reached through lent, before the new
+                    // value is computed.
                     let (place, ty) = self.slot(recv)?;
+                    let after = self.pre.len();
                     let new = self.value_as(&args[0], &ty)?;
                     let (ctype, temp) = (self.ctype(&ty, recv.span)?, self.temp());
-                    Ok(format!("({{ {ctype} {temp}n = {new}; {ctype} {temp} = {place}; {place} = {temp}n; {temp}; }})"))
+                    // A bit field has no address, and holds a number, which nothing lends.
+                    if let Some((width, int)) = self.bit_field(recv) {
+                        let fits = match self.checked {
+                            true => format!("({})sg_bits_{}({temp}n, {width}, {})", int_ctype(int), if int.signed() { "s" } else { "u" }, self.loc(expr.span)),
+                            false => format!("{temp}n"),
+                        };
+                        return Ok(format!("({{ {ctype} {temp}n = {new}; {ctype} {temp} = {place}; {place} = {fits}; {temp}; }})"));
+                    }
+                    let at = self.receiver_first(&format!("{ctype}*"), format!("&{place}"), after);
+                    Ok(format!("({{ {ctype}* {temp}p = {at}; {ctype} {temp}n = {new}; {ctype} {temp} = *{temp}p; *{temp}p = {temp}n; {temp}; }})"))
                 }
                 Callee::Join => {
                     if self.made.insert("sg_join_list".to_string()) {

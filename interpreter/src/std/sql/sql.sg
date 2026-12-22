@@ -610,7 +610,8 @@ public struct DbConnection : IDisposable {
                 // is counted, and left, so a rollback goes before the next command, which does
                 // nothing when it had not.
                 this.begun = 1
-                var begun = await this.link().beginAsync(this.options, token)
+                var options = this.options
+                var begun = await this.link().beginAsync(options, token)
                 try this.noted(begun)
             } else {
                 var saved = await this.link().savepointAsync(savepointName(this.begun + 1), token)

@@ -1,0 +1,48 @@
+// A part of what a call or a range lends is lent from what the call or the range was lent from.
+struct Own {
+    string text
+}
+
+struct Look<from source> {
+    read Own own
+}
+
+read Own me(read Own own) {
+    return own
+}
+
+Look look(read Own own) from own {
+    return Look { own = own }
+}
+
+int change(ref Own own) {
+    own.text = "two"
+    return 1
+}
+
+void show(read string text, int changed) {
+    print(text)
+    print(changed)
+}
+
+void ofCall(Own own) {
+    var text = read me(own).text
+    own.text = "two"
+    print(text)
+}
+
+void ofRange(List<string> xs) {
+    var first = read xs[0..1][0]
+    xs.clear()
+    print(first)
+}
+
+void ofHolder(Own own) {
+    show(look(own).own.text, change(ref own))
+}
+
+void main() {
+    ofCall(Own { text = "one" })
+    ofRange(List<string> { "one" })
+    ofHolder(Own { text = "one" })
+}

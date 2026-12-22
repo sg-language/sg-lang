@@ -1,0 +1,55 @@
+// What an index or a range looks into stays as it is until the index is computed, also where the
+// place is written, and where a range is sorted in place.
+struct Row {
+    List<int> cells
+}
+
+struct Fixed {
+    int[4] cells
+}
+
+List<Row> rows() {
+    return List<Row> { Row { cells = List<int> { 3, 1, 2 } } }
+}
+
+int drop(ref List<Row> rows) {
+    rows.clear()
+    return 0
+}
+
+int eat(Fixed* row) {
+    return row.cells[1]
+}
+
+void written(List<Row> rows) {
+    rows[0].cells[drop(ref rows)] = 7
+}
+
+void added(List<Row> rows) {
+    rows[0].cells[drop(ref rows)] += 7
+}
+
+void partWritten(List<Row> rows) {
+    rows[drop(ref rows)].cells[0] = 7
+}
+
+void moved(Fixed* row) {
+    row.cells[eat(row)] = 7
+}
+
+void sorted(List<Row> rows) {
+    rows[0].cells[drop(ref rows)..].sort()
+}
+
+void reversed(List<Row> rows) {
+    rows[0].cells[..drop(ref rows)].reverse()
+}
+
+void main() {
+    written(rows())
+    added(rows())
+    partWritten(rows())
+    moved(new Fixed { cells = int[4] { 1, 2, 3, 4 } })
+    sorted(rows())
+    reversed(rows())
+}

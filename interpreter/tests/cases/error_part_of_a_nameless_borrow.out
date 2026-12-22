@@ -1,0 +1,30 @@
+error: `own.text` cannot be changed here: `text` borrows from it and is used again later
+  --> error_part_of_a_nameless_borrow.sg:30:5
+ 30 |     own.text = "two"
+    |     ^^^^^^^^
+  `text` borrowed it here:
+  --> error_part_of_a_nameless_borrow.sg:29:24
+ 29 |     var text = read me(own).text
+    |                        ^^^
+  hint: finish with `text` before this line: a borrow ends at its last use
+
+error: `xs` cannot be changed here: `first` borrows from it and is used again later
+  --> error_part_of_a_nameless_borrow.sg:36:5
+ 36 |     xs.clear()
+    |     ^^
+  `first` borrowed it here:
+  --> error_part_of_a_nameless_borrow.sg:35:22
+ 35 |     var first = read xs[0..1][0]
+    |                      ^^^^^^^^
+  hint: finish with `first` before this line: a borrow ends at its last use
+
+error: `own` cannot be changed here: `look(own).own.text` is given to this call before it, and the call still uses it
+  the parts of a call are computed from left to right, and it runs after the last one
+  --> error_part_of_a_nameless_borrow.sg:41:41
+ 41 |     show(look(own).own.text, change(ref own))
+    |                                         ^^^
+  lent to the call here:
+  --> error_part_of_a_nameless_borrow.sg:41:15
+ 41 |     show(look(own).own.text, change(ref own))
+    |               ^^^
+  hint: compute it before the call: `var value = change(ref own)`, then give it `value`

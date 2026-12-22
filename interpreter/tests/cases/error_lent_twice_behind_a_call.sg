@@ -1,0 +1,102 @@
+// What a call or a value lends to change is the only borrow of its place in the call it is given
+// to, also when it is given as one of an interface, chosen by a `?:`, or kept in a field.
+interface IChange {
+    void change(ref this)
+}
+
+struct Own : IChange {
+    string text
+
+    void change(ref this) {
+        this.text = "changed"
+    }
+
+    void put(ref this, read string text) {
+        this.text = "x"
+        print(text)
+    }
+}
+
+struct Box {
+    Own own
+
+    ref Own at(ref this) {
+        return ref this.own
+    }
+}
+
+struct Hold<from source> {
+    ref List<string> xs
+}
+
+Own own() {
+    return Own { text = "one" }
+}
+
+ref Own pick(ref Own own) {
+    return own
+}
+
+ref List<int> itself(ref List<int> xs) {
+    return xs
+}
+
+void both(ref Own target, read string text) {
+    target.change()
+    print(text)
+}
+
+void bothChange(ref IChange target, read string text) {
+    target.change()
+    print(text)
+}
+
+void empty(ref Hold hold, read string text) {
+    hold.xs.clear()
+    print(text)
+}
+
+void asInterface(Own own) {
+    bothChange(ref own, own.text)
+}
+
+void given(Own own) {
+    both(pick(ref own), own.text)
+}
+
+void chosen(Own own, Own other, bool first) {
+    both(first ? ref own : ref other, own.text)
+}
+
+void ofMethod(Box box) {
+    both(box.at(), box.own.text)
+}
+
+void calledOn(Own own) {
+    pick(ref own).put(own.text)
+}
+
+void intoItself(List<int> xs) {
+    itself(ref xs).addAll(xs[0..])
+}
+
+void intoItselfBorrowed(List<int> xs) {
+    var all = ref xs
+    all.addAll(xs[0..])
+}
+
+void held(List<string> xs) {
+    var hold = Hold { xs = ref xs }
+    empty(ref hold, xs[0])
+}
+
+void main() {
+    asInterface(own())
+    given(own())
+    chosen(own(), own(), true)
+    ofMethod(Box { own = own() })
+    calledOn(own())
+    intoItself(List<int> { 1 })
+    intoItselfBorrowed(List<int> { 2 })
+    held(List<string> { "c" })
+}

@@ -1,0 +1,50 @@
+// A method called through an interface lends what the interface says it lends, as one called on
+// the type itself.
+interface INamed {
+    read string name(read this)
+    ref List<string> parts(ref this)
+}
+
+struct Dog : INamed {
+    string text
+    List<string> list
+
+    read string name(read this) {
+        return this.text
+    }
+
+    ref List<string> parts(ref this) {
+        return ref this.list
+    }
+}
+
+Dog dog(string text) {
+    return Dog { text = text, list = List<string> { "a" } }
+}
+
+void replaced() {
+    INamed* pet = new dog("one")
+    var name = pet.name()
+    pet = new dog("two")
+    print(name)
+}
+
+void moved(INamed* pet) {
+    var name = pet.name()
+    var other = pet
+    print(name)
+    print(other.name())
+}
+
+void changed(ref INamed pet) {
+    var first = read pet.parts()[0]
+    pet.parts().clear()
+    print(first)
+}
+
+void main() {
+    replaced()
+    moved(new dog("three"))
+    var pet = dog("four")
+    changed(ref pet)
+}

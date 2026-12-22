@@ -1,0 +1,39 @@
+error: `sizes[text]` reads `text`, which the right side moves
+  the right side is computed first, so nothing is left to find the place with
+  --> error_right_side_moves_an_index.sg:17:5
+ 17 |     sizes[text] = taken(text)
+    |     ^^^^^^^^^^^
+  it is moved here:
+  --> error_right_side_moves_an_index.sg:17:25
+ 17 |     sizes[text] = taken(text)
+    |                         ^^^^
+
+error: `sizes[word.text]` reads `word.text`, which the right side moves
+  the right side is computed first, so nothing is left to find the place with
+  --> error_right_side_moves_an_index.sg:21:5
+ 21 |     sizes[word.text] += taken(word.text)
+    |     ^^^^^^^^^^^^^^^^
+  it is moved here:
+  --> error_right_side_moves_an_index.sg:21:31
+ 21 |     sizes[word.text] += taken(word.text)
+    |                               ^^^^^^^^^
+
+error: `rows[at[0]][0]` reads `at`, which the right side moves
+  the right side is computed first, so nothing is left to find the place with
+  --> error_right_side_moves_an_index.sg:25:5
+ 25 |     rows[at[0]][0] = first(at)
+    |     ^^^^^^^^^^^^^^
+  it is moved here:
+  --> error_right_side_moves_an_index.sg:25:28
+ 25 |     rows[at[0]][0] = first(at)
+    |                            ^^
+
+error: `xs[0]` is reached through `xs`, which the right side moves
+  the right side is computed first, so nothing is left to write into; a value cannot be put inside itself
+  --> error_right_side_moves_an_index.sg:29:5
+ 29 |     xs[0] = first(xs)
+    |     ^^^^^
+  it is moved here:
+  --> error_right_side_moves_an_index.sg:29:19
+ 29 |     xs[0] = first(xs)
+    |                   ^^

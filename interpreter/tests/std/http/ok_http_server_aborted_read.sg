@@ -15,6 +15,9 @@ struct Reader : IHttpApplication {
                     if n == 0 {
                         break
                     }
+                    if got == 0 {
+                        _ = await this.told.sendAsync("reading".clone())
+                    }
                     got += (int)n
                 }
                 Error(_) => break
@@ -25,11 +28,13 @@ struct Reader : IHttpApplication {
     }
 }
 
-// Sends half the body, and closes a moment later, while the server waits for the rest.
+// Sends half the body, and closes a moment after the server read it, while it waits for the rest:
+// a request whose client closed before the server took it is not given to the application.
 async Result<void, IoError> asking(int port, CancellationSource stop, Channel<string> told) {
     for _ in 0..5 {
         var conn = try await TcpStream.connectAsync($"127.0.0.1:{port}".toString())
         try await conn.writeBytesAsync("POST /body HTTP/1.1\r\nhost: x\r\ncontent-length: 10\r\n\r\nab".asBytes())
+        _ = await told.receiveAsync()
         await Task.delay(20)
         try conn.closeSending()
         print(await told.receiveAsync() ?? "")

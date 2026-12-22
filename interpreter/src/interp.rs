@@ -6683,14 +6683,20 @@ impl<'a, 'e> Interp<'a, 'e> {
                 return Ok(());
             }
             self.tell_untold();
-            for (name, cells) in batch {
+            let mut batch = batch.into_iter();
+            while let Some((name, cells)) = batch.next() {
                 let methods = &self.methods[&*name];
                 let func = *methods.get("dispose").unwrap_or_else(|| &methods["disposeAsync"]);
                 let value = cell(Value::Struct(name, Fields::plain(cells)));
                 // A `disposeAsync` is awaited where the value ends, and a panic that unwinds
                 // awaits nothing: what the value holds ends without it, as compiled code does.
                 if !(func.is_async && UNWINDING.with(Flag::get)) {
-                    self.call(func, Some(Value::Borrow(value.clone())), Vec::new(), func.name_span)?;
+                    if let Err(stop) = self.call(func, Some(Value::Borrow(value.clone())), Vec::new(), func.name_span) {
+                        // One that panics keeps no other from its `dispose`: those left wait for
+                        // the end of the frames the panic unwinds, as in compiled code.
+                        PENDING.with(|pending| drop(pending.borrow_mut().splice(0..0, batch)));
+                        return Err(stop);
+                    }
                 }
                 drop(value);
                 self.disposals()?;
@@ -6828,13 +6834,24 @@ impl<'a, 'e> Interp<'a, 'e> {
         Ok(Flow::Next)
     }
 
+    /// How many bits a place holds, if it is a bit field.
+    fn bits_of(&self, place: &Expr) -> Option<u32> {
+        match &place.kind {
+            ExprKind::Field { recv, index, .. } => struct_name(&recv.ty).and_then(|name| self.plain.get(name)).and_then(|plain| plain.bits[*index]),
+            _ => None,
+        }
+    }
+
     #[inline(never)]
     fn stmt_assign(&mut self, stmt: &'a Stmt, frame: &mut Frame) -> Res<Flow> {
         let StmtKind::Assign { target, op, value, through } = &stmt.kind else { unreachable!() };
         let mut new = self.expr(value, frame)?;
+        let mark = self.guards.len();
         // An item kept as bytes is written where it lies.
         if matches!(target.kind, ExprKind::Index { .. }) {
-            let slot = match self.item_spot(target, frame)? {
+            let spot = self.item_spot(target, frame)?;
+            self.change_reserved(mark..self.guards.len())?;
+            let slot = match spot {
                 Spot::Item(items, at) => {
                     if let Some(op) = op {
                         let old = items.get(at).expect("an item in range");
@@ -6854,11 +6871,9 @@ impl<'a, 'e> Interp<'a, 'e> {
             let_go(old);
             return Ok(Flow::Next);
         }
-        let width = match &target.kind {
-            ExprKind::Field { recv, index, .. } => struct_name(&recv.ty).and_then(|name| self.plain.get(name)).and_then(|plain| plain.bits[*index]),
-            _ => None,
-        };
+        let width = self.bits_of(target);
         let mut target = self.place(target, frame)?;
+        self.change_reserved(mark..self.guards.len())?;
         if *through {
             target = behind_borrows(target);
         }
@@ -6964,7 +6979,12 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// functions go over one another (choice 2879).
     fn stmt_for_iterator(&mut self, stmt: &'a Stmt, passes: bool, frame: &mut Frame) -> Res<Flow> {
         let StmtKind::ForEach { var, iter, body, label, .. } = &stmt.kind else { unreachable!() };
-        self.expr(iter, frame)?;
+        // What the call is lent of `shared checked` values, the function holds until the loop ends.
+        let mut head = iter;
+        while let ExprKind::Within(call) = &head.kind {
+            head = call;
+        }
+        self.expr(head, frame)?;
         let (func, this, args, span) = self.iter_call.take().expect("the checker finds the call of an iterator function at the head of this loop");
         if passes {
             self.iter_run = true;
@@ -8994,6 +9014,9 @@ impl<'a, 'e> Interp<'a, 'e> {
             Callee::Replace => {
                 let slot = behind_borrows(self.place(recv, frame)?);
                 let new = self.expr(&args[0], frame)?;
+                if let Some(width) = self.bits_of(recv) {
+                    fits_bits(&new, width, expr.span)?;
+                }
                 Ok(slot.replace(new))
             }
             // `text.write(x)` and `text.clear()` change the text where it is. A text that
@@ -9436,7 +9459,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         }
         let write = how == Opening::LendChange;
         match how {
-            Opening::Lend | Opening::Reserve | Opening::LendChange => {
+            Opening::Lend | Opening::Reserve | Opening::Target | Opening::LendChange => {
                 let mut lock = lock.borrow_mut();
                 match write {
                     true => lock.write = Some(holder.span),
@@ -9445,7 +9468,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             }
             Opening::Look | Opening::Change => return Ok(()),
         }
-        self.guards.push(Guard { held, write, reserved: how == Opening::Reserve, span: holder.span, what });
+        self.guards.push(Guard { held, write, reserved: matches!(how, Opening::Reserve | Opening::Target), span: holder.span, what });
         Ok(())
     }
 

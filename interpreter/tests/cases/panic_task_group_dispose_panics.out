@@ -1,0 +1,19 @@
+10
+dispose 4
+dispose 3
+panic: in dispose
+  --> panic_task_group_dispose_panics.sg:9:13
+ 9 |             panic("in dispose")
+   |             ^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_dispose_panics.sg:26:19
+ 26 |         group.add(serve(count))
+    |                   ^^^^^^^^^^^^
+dispose 2
+dispose 1
+11
+dispose 4
+dispose 4
+dispose 2
+dispose 1
+the groups went on
