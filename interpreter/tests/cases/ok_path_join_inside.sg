@@ -1,7 +1,8 @@
 // `Path.joinInside`: a name from outside the program joined to a folder only when the path
 // stays inside it, the same on every system; `Path.join` joins whatever it is given. A name of
 // four or five bytes whose first three are not ASCII is no device. The control characters of C1
-// (U+0080 to U+009F) are refused as those of C0 are.
+// (U+0080 to U+009F) are refused as those of C0 are, and so are the characters that stand for a byte
+// of a name (U+10FF80 to U+10FFFF), which would write `é`, or a control character, in a second way.
 void main() {
     print(Path.join("files", "../etc"))
     var names = List<string> {"report.txt", "2026/report.txt", ".profile", "a..b", "", "a//b", "a/", "/etc", "../x", "a/../b", "a/./b", "..", ".", "x.", "x ", "C:x", "a\\b", "CON", "con.txt", "Nul", "nul .txt", "COM1", "lpt9.log", "COM0", "COM10", "COM¹", "CONOUT$", "console", "tab\there", "ünlü.txt", "ğğ", "😀", "çom1", "COMé", "LPT³.txt", "a\u{85}b", "a\u{9b}b", "a\u{a0}b" }
@@ -10,5 +11,10 @@ void main() {
             Ok(path) => print($"ok  [{name}] -> {path}")
             Error(cause) => print($"bad [{name}] {cause}")
         }
+    }
+    var bytes = List<string> { "\u{10FFC3}\u{10FFA9}", "a\u{10FFC2}\u{10FF85}b", "a/\u{10FF80}", "\u{10FFFF}", "\u{10FF7F}", "\u{10FF00}" }
+    for name in read bytes {
+        var taken = Path.joinInside("files", name) is Ok(_)
+        print($"{Hex.encode(Path.systemBytes(name))}: {taken}, one part: {Path.staysInside(name)}")
     }
 }

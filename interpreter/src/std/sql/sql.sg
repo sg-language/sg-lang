@@ -118,8 +118,10 @@ public struct DbFailure : IFormattable, IClonable {
 // What went wrong, the same for every driver. A failure of the database carries a `DbFailure`, so
 // that what it says grows without breaking a pattern that names the variant (choice 3149).
 public open union DbError : IFormattable {
-    // No driver given to `Sql.openAsync` takes the address.
-    NoDriver(string address)
+    // No driver given to `Sql.openAsync` takes the address: its scheme, what stands before its
+    // first `:`, and the empty text for an address with none. The address itself is not kept: it
+    // may hold a password, and an error is written to a log (choice 4026).
+    NoDriver(string scheme)
     // The database could not be reached, or refused the connection.
     CannotConnect(DbFailure failure)
     // The command could not run: its text, a value, or what it met while it ran.
@@ -143,7 +145,13 @@ public open union DbError : IFormattable {
 
     public void format(read this, ref Formatter f) {
         match this {
-            NoDriver(address) => f.write($"no driver for {address}")
+            NoDriver(scheme) => {
+                if scheme.length() == 0 {
+                    f.write("no driver for an address with no scheme")
+                } else {
+                    f.write($"no driver for the scheme {scheme}")
+                }
+            }
             CannotConnect(failure) => f.write($"cannot connect: {failure}")
             Statement(failure) => f.write(failure)
             Constraint(failure) => f.write(failure)
@@ -1078,8 +1086,25 @@ public struct Sql {
                 return Ok(DbConnection { inner = try await driver.openAsync(address, limit.token()), born = Instant.now(), timer = CancellationSource(), linkedTo = CancellationToken.None })
             }
         }
-        return Error(DbError.NoDriver(address.clone()))
+        return Error(DbError.NoDriver(dbSchemeOf(address)))
     }
+}
+
+// The scheme of an address no driver takes, for the error: what stands before its first `:`, when
+// it is written as a scheme is, a letter and then letters, digits, `+`, `-` and `.`. Anything else
+// before a `:`, or an address without one, may be a password (`host=db password=a:b`), and gives the
+// empty text.
+string dbSchemeOf(read string address) {
+    var length = address.indexOf(':') ?? 0
+    for at in 0..length {
+        var c = address[at]
+        bool letter = (c | 0x20) >= 'a' && (c | 0x20) <= 'z'
+        bool inner = (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.'
+        if !letter && (at == 0 || !inner) {
+            return ""
+        }
+    }
+    return address[..length].clone()
 }
 
 // Whether `driver` takes `address`: its scheme stands before the first `:` of it.

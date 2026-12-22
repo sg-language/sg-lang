@@ -311,7 +311,7 @@ async Result<void, IoError> requests(int port, read Channel<string> told) {
     var names = List<string> {
         "a/b/c.txt", "C:\\\\files\\\\report.doc", "..", ".", "../../etc/passwd", ".htaccess", "nul.txt", "CON", "con .txt", "Com1.log",
         "COM¹.png", "lpt0", "CONIN$", "a\u{202e}gnp.exe", "\u{2066}x\u{2069}.txt", "file. . .", "x<y>:z|?*.txt", "tab\there", "   ", "%2e%2e",
-        "\u{feff}bom.txt", "ok-name_1.tar.gz", "é", "dir\\\\"
+        "\u{feff}bom.txt", "ok-name_1.tar.gz", "é", "\u{10FFC3}\u{10FFA9}.txt", "dir\\\\"
     }
     var all = string.withCapacity(1000)
     for name in names {

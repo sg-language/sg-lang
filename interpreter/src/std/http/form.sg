@@ -938,9 +938,10 @@ nint httpNameCut(read string name, nint most) {
 
 // Whether a character is made `_` in the name of a file: a control character (C0, DEL, C1), one
 // Windows does not take in a name (`<>:"|?*`), one that turns text around or separates lines
-// (U+061C, U+200E, U+200F, U+2028 to U+202E, U+2066 to U+2069), and the mark of a byte order.
+// (U+061C, U+200E, U+200F, U+2028 to U+202E, U+2066 to U+2069), the mark of a byte order, and one
+// that stands for a byte of a name (U+10FF80 to U+10FFFF, `Path.systemBytes`).
 bool httpUnsafeInName(int c) {
-    if c < 32 || (c >= 127 && c < 160) {
+    if c < 32 || (c >= 127 && c < 160) || c >= 0x10FF80 {
         return true
     }
     if c == '<' || c == '>' || c == ':' || c == '"' || c == '|' || c == '?' || c == '*' {

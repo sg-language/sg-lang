@@ -969,7 +969,8 @@ by part, so that it **stays inside**:
 - `.` and `..` that stay inside are parts as any other: `css/../index.html` is `index.html`;
 - a name that one of the systems cannot keep inside a folder is `InvalidInput` on all of them, as for
   `Path.joinInside`: an empty path or part (`a//b`, `a/`), a `\` or a `:`, a control character, a part that ends
-  with `.` or a space, the name of a device of Windows (`CON`, `nul.txt`).
+  with `.` or a space, the name of a device of Windows (`CON`, `nul.txt`). A name `list` gave is taken whatever
+  it holds, the characters that stand for [bytes that are not text](#names-that-are-not-text) with it.
 
 | Signature | What it does |
 |---|---|
@@ -1085,9 +1086,11 @@ and `\` on Windows, where a path may also start with a drive (`C:\`) or a share 
 what the name names does it through [a folder as a root](#a-folder-as-a-root).
 
 `joinInside` refuses an empty name or part, a root, `\`, `:`, `..`, a part that ends in `.` or a space, a
-control character (C0, DEL and C1), and Windows' device names (`CON`, `NUL`, `COM1`, also `nul.txt`). A name from a request, an
-archive or a file goes through it, never through `join`. `fileName`, `extension` and `parent` give views of
-the path, not copies.
+control character (C0, DEL and C1), Windows' device names (`CON`, `NUL`, `COM1`, also `nul.txt`), and the
+characters that stand for [bytes that are not text](#names-that-are-not-text) (U+10FF80 to U+10FFFF), with which
+two names could be one file. A name from a request, an archive or a file goes through it, never through `join`;
+a name the system gave, as `Directory.list` does, goes through `join`. `fileName`, `extension` and `parent` give
+views of the path, not copies.
 
 ```sg
 void main() {
@@ -1127,7 +1130,8 @@ the environment, a name `Directory.list` gives. Each byte that is not UTF-8 is w
 U+10FF80 to U+10FFFF (U+10FF00 and the byte), which goes back to that byte when the name is given to the
 system, so `File.open(entry.name)` opens the file whatever its name holds. On Windows a half of a pair of
 UTF-16 alone is three such bytes. `Path.systemBytes` gives the bytes themselves, to write a name as it is or
-to compare it; `Path.fromSystemBytes` makes a name of bytes read out of data, such as an entry of an archive.
+to compare it; `Path.fromSystemBytes` makes a name of bytes read out of data, such as a line of `find -print0`.
+`Path.joinInside` refuses these characters, so a name from outside the program is one of text.
 
 ```sg
 void main() {

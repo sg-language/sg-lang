@@ -1,6 +1,8 @@
 // Characters a reader does not see, or that turn or drive the text around them, are escaped in the
 // name of an entry of a zip archive shown in an error (`UnicodeCategory.hides`, as `Log` escapes
-// them). The folder is the first word of the command line.
+// them). A name with characters that stand for bytes (U+10FF80 to U+10FFFF), which the system would
+// take for the name of another entry, is refused by the writer and by the reader. The folder is the
+// first word of the command line.
 
 Result<void, ZipError> main(List<string> args) {
     var key = "a\u{61c}b\u{e0041}c\u{206a}d\u{ad}e\u{180e}f\u{fff9}g\u{34f}h\u{3164}i\u{2066}j\u{85}k\u{2028}l\u{263a}\u{fe0f}"
@@ -13,6 +15,34 @@ Result<void, ZipError> main(List<string> args) {
         Ok => print("added")
         Error(e) => print(e)
     }
+    // `é` by its two bytes, beside `é` itself: one file to the system, two names to a reader.
+    var twin = "\u{10FFC3}\u{10FFA9}.txt"
+    print(Path.systemBytes(twin) == Path.systemBytes("é.txt"))
+    try zip.add("é.txt", "first".asBytes(), ZipMethod.Stored, when)
+    match zip.add(twin, "second".asBytes(), ZipMethod.Stored, when) {
+        Ok => print("added")
+        Error(e) => print(e)
+    }
+    try zip.add("12345678.txt", "second".asBytes(), ZipMethod.Stored, when)
     try zip.close()
+
+    // The same name in an archive another program wrote: eight bytes of a name of ASCII, changed.
+    var bytes = File.readBytes(path) ?? panic("cannot read the archive")
+    var plain = "12345678.txt".asBytes()
+    nint changed = 0
+    for at in 0..bytes.length() - plain.length() {
+        if bytes[at..at + plain.length()] == plain {
+            var with = twin.asBytes()
+            for i in 0..with.length() {
+                bytes[at + i] = with[i]
+            }
+            changed += 1
+        }
+    }
+    print($"{changed} names changed")
+    match ZipReader.of(new MemoryReader(bytes)) {
+        Ok(_) => print("read")
+        Error(e) => print(e)
+    }
     return Ok()
 }

@@ -213,8 +213,11 @@ async Result<void, DbError> main() {
     }
     print(DbError.Read(DbReadFailure { column = "address", code = DecodeError.WrongKind, message = "the column address holds a text, read as a value of the kind inet" }))
 
-    // Each error says what it is.
-    var addresses = List<string> { "postgres://host/db", "notes", "note", "not:es", "", ":", "note:closed" }
+    // Each error says what it is. The one of an address no driver takes names its scheme alone, and
+    // nothing of an address whose start is not written as one: it may be a password.
+    var addresses = List<string> {
+        "postgres://ada:secret@host/db", "notes", "note", "not:es", "", ":", "postgres+tls-1.3:x", "host=db password=a:secret", "3des:secret", "pässword:x", "note:closed"
+    }
     for address in read addresses {
         match await Sql.openAsync(drivers, address, token) {
             Ok(_) => print($"`{address}` opened")

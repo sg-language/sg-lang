@@ -409,7 +409,7 @@ as Dapper reads them; and a command that cannot be written with a value inside i
 
     ```sg
     public open union DbError {
-        NoDriver(string address)
+        NoDriver(string scheme)            // not the address, which may hold a password (choice 4026)
         CannotConnect(DbFailure failure)
         Statement(DbFailure failure)       // the text, a type, a value
         Constraint(DbFailure failure)      // unique, foreign key, not null, check: the name of the rule

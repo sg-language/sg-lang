@@ -73,7 +73,7 @@ public struct DbSource : IDisposable {
             }
         }
         if chosen is null {
-            return Error(DbError.NoDriver(address.clone()))
+            return Error(DbError.NoDriver(dbSchemeOf(address)))
         }
         var pool = new shared locked DbPool {
             options = options, idle = List<DbIdle>(), open = 1, waiting = 0, given = 0, waited = 0, timedOut = 0, closed = 0, ended = false
