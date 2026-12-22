@@ -40,7 +40,9 @@ static inline sg_rc* sg_rc_of(void* p) { return (sg_rc*)p - 1; }
 #define SG_RC_UNDER_TSAN 1
 #endif
 #endif
-#ifdef SG_RC_UNDER_TSAN
+#if !SG_THREADS && !SG_FREESTANDING
+#define SG_RC_SEEN(count) ((void)(count))
+#elif defined(SG_RC_UNDER_TSAN)
 #define SG_RC_SEEN(count) ((void)__atomic_load_n((count), __ATOMIC_ACQUIRE))
 #else
 #define SG_RC_SEEN(count) ((void)(count), __atomic_thread_fence(__ATOMIC_ACQUIRE))
@@ -157,8 +159,19 @@ static inline bool sg_rc_alone(void* p) {
     return rc->strong == 1 && rc->weak == 1;
 #endif
 }
+/* A count goes up or down by one, and what it was is given. A program that runs on one thread counts
+   as any number is counted: it has no task, no `locked` value and no `export` function that a
+   thread of C could call. Without an operating system the counts stay atomic, since what else
+   runs there, an interrupt or another processor, is not known here. */
+#if SG_THREADS || SG_FREESTANDING
+#define SG_RC_UP(count) __atomic_fetch_add((count), 1, __ATOMIC_RELAXED)
+#define SG_RC_DOWN(count) __atomic_fetch_sub((count), 1, __ATOMIC_RELEASE)
+#else
+#define SG_RC_UP(count) ((*(count))++)
+#define SG_RC_DOWN(count) ((*(count))--)
+#endif
 /* `share x`: one more owner. */
-static inline void* sg_rc_share(void* p) { if (p) __atomic_fetch_add(&sg_rc_of(p)->strong, 1, __ATOMIC_RELAXED); return p; }
+static inline void* sg_rc_share(void* p) { if (p) (void)SG_RC_UP(&sg_rc_of(p)->strong); return p; }
 /* `weak x`: one more looker. While `sg_rc_alone` holds the count (-1) it waits, which is a few
    instructions of another thread. */
 static inline void* sg_rc_weaken(void* p) {
@@ -186,7 +199,7 @@ static inline bool sg_rc_last(void* p, int how) {
         if (!sg_when_let_go(p, &sg_rc_of(p)->strong)) return false;
     } else
 #endif
-    if (__atomic_fetch_sub(&sg_rc_of(p)->strong, 1, __ATOMIC_RELEASE) != 1) return false;
+    if (SG_RC_DOWN(&sg_rc_of(p)->strong) != 1) return false;
     SG_RC_SEEN(&sg_rc_of(p)->strong);
 #if SG_TRACK
     sg_live* live = (sg_live*)((char*)p - sg_front(how));
@@ -206,7 +219,7 @@ static inline void sg_rc_unweak(void* p, int how) {
         if (!sg_when_let_go(p, &sg_rc_of(p)->weak)) return;
     } else
 #endif
-    if (__atomic_fetch_sub(&sg_rc_of(p)->weak, 1, __ATOMIC_RELEASE) != 1) return;
+    if (SG_RC_DOWN(&sg_rc_of(p)->weak) != 1) return;
     SG_RC_SEEN(&sg_rc_of(p)->weak);
 #if SG_THREADS
     if ((how & 3) == 2) sg_mtx_destroy(&sg_mutex_of(p)->m);
@@ -217,11 +230,17 @@ static inline void sg_rc_unweak(void* p, int how) {
 /* `share w`: an owner while one is left, otherwise `null`. */
 static inline void* sg_rc_upgrade(void* p) {
     if (!p) return NULL;
+#if SG_THREADS || SG_FREESTANDING
     int64_t n = __atomic_load_n(&sg_rc_of(p)->strong, __ATOMIC_RELAXED);
     while (n != 0) {
         if (__atomic_compare_exchange_n(&sg_rc_of(p)->strong, &n, n + 1, true, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return p;
     }
     return NULL;
+#else
+    if (sg_rc_of(p)->strong == 0) return NULL;
+    sg_rc_of(p)->strong += 1;
+    return p;
+#endif
 }
 
 /* An access to a `shared checked` value that a borrow in progress does not allow. */
