@@ -454,11 +454,13 @@ test "a connection closes and says how" {
 }
 
 async Result<void, DbError> chooses() {
-    var refused = List<string> { "", "sqlite", "memory", "wire", "sqlitex:a.db", "SQLITE::memory:", "sql:memory:", ":memory:", "postgres://localhost/db" }
-    for address in read refused {
-        match await connect(address) {
-            Error(NoDriver(named)) => assert(named == address)
-            _ => panic($"a driver took {address}")
+    // Each address with its scheme, the empty text for one without: the error names no more of it.
+    var refused = List<string> { "", "sqlite", "memory", "wire", "sqlitex:a.db", "SQLITE::memory:", "sql:memory:", ":memory:", "postgres://ada:secret@localhost/db" }
+    var schemes = List<string> { "", "", "", "", "sqlitex", "SQLITE", "sql", "", "postgres" }
+    for at in 0..refused.length() {
+        match await connect(refused[at]) {
+            Error(NoDriver(scheme)) => assert(scheme == schemes[at])
+            _ => panic($"a driver took {refused[at]}")
         }
     }
     match await connect("memory:jobs") {

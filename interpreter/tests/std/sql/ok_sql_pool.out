@@ -3,7 +3,7 @@ a source opens its first connection at once
   open 1, idle 1, busy 0, waiting 0; given 0, waited 0, timed out 0, closed 0
 one the database refuses is an error of openAsync, as is an address no driver takes
   cannot connect: password authentication failed
-  no driver for mysql://host/shop
+  no driver for the scheme mysql
   a#1 closed
 the idle one is taken, and a second at once is a new one
   b#1 opened

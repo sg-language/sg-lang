@@ -4163,8 +4163,8 @@ fn declared(prog: &mut Program, src: &str, tests: bool, names: &mut Names) -> Re
             return Err(Diag::error(func.name_span, "`main` is where the program starts, and C does not call it")
                 .hint("give the function C calls a name of its own"));
         }
-        if C_WORDS.contains(&c_name) {
-            return Err(Diag::error(func.name_span, format!("C cannot see a function of SG named `{c_name}`")).note(format!("`{c_name}` is a word of C{}", windows_word(c_name))));
+        if let Some(word) = crate::header::word_of(c_name) {
+            return Err(Diag::error(func.name_span, format!("C cannot see a function of SG named `{c_name}`")).note(format!("`{c_name}` is {word}")));
         }
         if let Some(why) = crate::emit_c::c_name_taken(c_name) {
             return Err(Diag::error(func.name_span, format!("C cannot see a function of SG named `{c_name}`")).note(why));
@@ -7871,20 +7871,6 @@ fn held(holder: Holder, inner: Ty, ty: &TypeExpr, names: &Names) -> Res<Ty> {
         Holder::Shared => Ty::Shared(Box::new(inner), checked),
         Holder::Weak => Ty::Weak(Box::new(inner), checked),
     })
-}
-
-/// The words of C, which no function C calls, and no type or field the header of a library
-/// names, may be named; with them `far`, `near` and `pascal`, which the headers of Windows make
-/// words too, macros of nothing (choice 2796).
-const C_WORDS: &[&str] = &[
-    "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum", "extern", "float", "for", "goto", "if",
-    "inline", "int", "long", "register", "restrict", "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef", "union",
-    "unsigned", "void", "volatile", "while", "asm", "typeof", "far", "near", "pascal",
-];
-
-/// What a message about a word of C adds for one only the headers of Windows make a word.
-fn windows_word(name: &str) -> &'static str {
-    if ["far", "near", "pascal"].contains(&name) { " on Windows, whose headers make it one" } else { "" }
 }
 
 thread_local! {
@@ -31454,7 +31440,7 @@ fn handle_param(ty: &Ty, structs: &Structs) -> bool {
 
 /// The header of a library names each type of its `export` functions under the name it has in
 /// SG, without its module, and each field of a plain struct under its own: the names must be
-/// one each, apart from the functions, and not words of C.
+/// one each, apart from the functions, and not words of C or of C++.
 fn header_names(prog: &Program, sigs: &HashMap<String, FuncSig>, structs: &Structs, exported: &HashMap<&str, &Func>) -> Res<()> {
     fn named(ty: &Ty, structs: &Structs, found: &mut Vec<String>) {
         match ty {
@@ -31495,8 +31481,8 @@ fn header_names(prog: &Program, sigs: &HashMap<String, FuncSig>, structs: &Struc
     for full in &found {
         let short = short_name(full);
         let span = span_of(full);
-        if C_WORDS.contains(&short) {
-            return Err(Diag::error(span, format!("the header of the library names `{short}`, and `{short}` is a word of C{}", windows_word(short))).hint("give the type another name"));
+        if let Some(word) = crate::header::word_of(short) {
+            return Err(Diag::error(span, format!("the header of the library names `{short}`, and `{short}` is {word}")).hint("give the type another name"));
         }
         // A name a header of the system takes, or one that starts with `_`, as for a function
         // (choice 2801): a program of C that includes both would not build.
@@ -31513,9 +31499,8 @@ fn header_names(prog: &Program, sigs: &HashMap<String, FuncSig>, structs: &Struc
         }
         if let Some(info) = structs.get(full.as_str()).filter(|info| !info.opaque && not_plain(&Ty::Struct(full.clone()), structs).is_none()) {
             for (field, _) in &info.fields {
-                if C_WORDS.contains(&field.as_str()) {
-                    return Err(Diag::error(span, format!("the header of the library writes the field `{field}` of `{short}`, and `{field}` is a word of C{}", windows_word(field)))
-                        .hint("give the field another name"));
+                if let Some(word) = crate::header::word_of(field) {
+                    return Err(Diag::error(span, format!("the header of the library writes the field `{field}` of `{short}`, and `{field}` is {word}")).hint("give the field another name"));
                 }
             }
         }

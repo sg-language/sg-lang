@@ -632,7 +632,7 @@ An open union, the same for every driver: a `match` on it outside `std` ends wit
 
 | Variant | When |
 |---|---|
-| `NoDriver(string address)` | No driver given to `openAsync` takes the address |
+| `NoDriver(string scheme)` | No driver given to `openAsync` takes the address: what stands before its first `:`, or the empty text when that is not a letter and then letters, digits, `+`, `-` and `.`. The address, which may hold a password, is in no part of the error |
 | `CannotConnect(DbFailure failure)` | The database could not be reached, or refused the connection |
 | `Statement(DbFailure failure)` | The command could not run: its text, a value, or what it met while it ran |
 | `Constraint(DbFailure failure)` | A rule of a table refused a row: a unique key, a foreign key, a `not null`, a check |
@@ -776,7 +776,7 @@ async Result<void, DbError> main() {
 note: buy tea
 note: 42
 a note is one value, 0 were given
-no driver for postgres://localhost/notes
+no driver for the scheme postgres
 ```
 
 What a driver keeps to:

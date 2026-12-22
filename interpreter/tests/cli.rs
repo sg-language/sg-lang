@@ -1140,18 +1140,26 @@ fn a_header_renames_a_parameter_named_as_a_word_of_windows() {
 }
 
 /// A header says `extern "C"` to C++, so a parameter named as a word of C++, or of C23, is
-/// written with `_` after it too: the header is read as C and as C++.
+/// written with `_` after it too: the header is read as C, as C23 and as C++. A field so named is
+/// free in a program with no header, whose C gives it a name of its own (choice 4027).
 #[test]
 fn a_header_renames_a_parameter_named_as_a_word_of_cpp() {
     let dir = work("a_header_renames_a_parameter_named_as_a_word_of_cpp");
     write(&dir, "kit.sg", "export int sum(int class, int template, int nullptr, int alignas) {\n    return class + template + nullptr + alignas\n}\n");
+    write(&dir, "plain.sg", "struct Point {\n    int template\n    int friend\n}\nvoid main() {\n    var p = Point { template = 40, friend = 2 }\n    print(p.template + p.friend)\n}\n");
     if !has_compiler() {
         return;
     }
+    assert_eq!(ran(&sg(&dir, &["plain.sg"])), (0, "42\n".to_string(), String::new()));
     let (code, _, err) = ran(&sg(&dir, &["build", "kit.sg", "--library"]));
     assert_eq!((code, err.as_str()), (0, ""));
     let header = std::fs::read_to_string(dir.join("kit.h")).unwrap();
     assert!(header.contains("KIT_API int32_t sum(int32_t class_, int32_t template_, int32_t nullptr_, int32_t alignas_);"), "{header}");
+    for (file, standard) in [("use.cc", "-std=c++17"), ("use.c", "-std=c11"), ("use.c", "-std=c2x")] {
+        write(&dir, file, "#include \"kit.h\"\nint used(void) { return (int)sum(1, 2, 3, 4); }\n");
+        let read = Command::new(sg::cc::compiler().unwrap()).args([standard, "-fsyntax-only", "-Wall", "-Werror", file]).current_dir(&dir).finished();
+        assert!(read.status.success(), "{standard}: {}", text(&read.stderr));
+    }
 }
 
 /// The runtime checks UTF-8 in vectors where the processor has them (choices 2421-2426), and one

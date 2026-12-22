@@ -63,10 +63,11 @@ public struct Path {
     // same on Linux, macOS and Windows, when it is empty or has an empty part (`a//b`), starts at
     // a root (`/etc`), holds a `\` or a `:` (`C:`, `\\server`), has a part that ends with `.` or a
     // space (`..` among them, which Windows would take away), holds a control character (C0, DEL
-    // or C1), or has
-    // a part that is the name of a device on Windows (`CON`, `PRN`, `AUX`, `NUL`, `COM0` to
+    // or C1) or a character that stands for a byte of a name (U+10FF80 to U+10FFFF, `systemBytes`),
+    // or has a part that is the name of a device on Windows (`CON`, `PRN`, `AUX`, `NUL`, `COM0` to
     // `COM9`, `LPT0` to `LPT9`, also with an extension: `nul.txt`). A link inside `folder` that
-    // points out of it is still followed when the path is opened.
+    // points out of it is still followed when the path is opened. A name the system gave, as
+    // `Directory.list` does, is not from outside, and goes through `join`.
     public Result<string, IoError> joinInside(read string folder, read string name) {
         if name.length() == 0 || name.contains('\\') || name.contains(':') {
             return Error(System.errorAt(IoError.InvalidInput, name))
@@ -87,8 +88,10 @@ public struct Path {
             return false
         }
         for c in part.chars() {
-            // The control characters: C0, DEL and C1 (U+0080 to U+009F).
-            if (int)c < 32 || ((int)c >= 127 && (int)c < 160) {
+            // The control characters: C0, DEL and C1 (U+0080 to U+009F). A character that stands
+            // for a byte is that byte to the system, so two of them write a name of others: `é`,
+            // or a control character, that the program sees as neither (choice 4025).
+            if (int)c < 32 || ((int)c >= 127 && (int)c < 160) || (int)c >= 0x10FF80 {
                 return false
             }
         }

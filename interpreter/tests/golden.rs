@@ -3176,6 +3176,11 @@ fn libraries() {
         ("dir.sg", "struct DIR {\n    List<int> items\n}\nexport DIR* make() { return new DIR { items = List<int>() } }\n", "`DIR` is declared by a header of C's library or of the system"),
         ("under.sg", "distinct _Id = long\nexport _Id next(_Id id) { return id }\n", "C keeps the names that start with `_` for itself and the system"),
         ("far.sg", "struct Clip {\n    float near\n    float far\n}\nexport Clip clip() { return Clip { near = 1.0, far = 2.0 } }\n", "the field `near` of `Clip`, and `near` is a word of C on Windows"),
+        ("delete.sg", "export int delete(int x) { return x }\n", "`delete` is a word of C++, which may include the header of a library too"),
+        ("nullptr.sg", "export int nullptr(int x) { return x }\n", "`nullptr` is a word of C\n"),
+        ("friend.sg", "struct Point {\n    int template\n    int friend\n}\nexport int first(Point p) { return p.template }\n", "the field `template` of `Point`, and `template` is a word of C++"),
+        ("bool.sg", "struct Kind {\n    int bool\n}\nexport int first(Kind k) { return k.bool }\n", "the field `bool` of `Kind`, and `bool` is a word of C\n"),
+        ("typename.sg", "distinct typename = long\nexport typename next(typename id) { return id }\n", "the header of the library names `typename`, and `typename` is a word of C++"),
         ("plain.sg", "struct Point {\n    int x\n}\nexport Point* make() { return new Point { x = 1 } }\n", "error: C calls `make`, and cannot take a `Point*` from it"),
         ("borrow.sg", "struct Box {\n    List<int> items\n}\nexport read Box give(read Box b) from b { return b }\n", "give C the value itself: `Box*`"),
     ] {

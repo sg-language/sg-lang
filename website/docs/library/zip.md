@@ -145,7 +145,8 @@ notes/çay.txt: 11 bytes, 11 in the archive, 2026-11-20T12:00:00Z
 A name is refused by the rule of [`Path.joinInside`](./files.md), part by part, so a name `ZipReader` gives
 is one `joinInside` takes: it is refused when it is empty, begins with `/`, holds a `\` or a `:`, has an empty
 part (`a//b`), a part `.` or `..`, a part that ends with `.` or a space (Windows would take them away: `x.txt.`
-is `x.txt` there), a control character (C0, DEL and C1), or a part that Windows keeps for a device (`CON`,
+is `x.txt` there), a control character (C0, DEL and C1), a character that stands for a byte of a name (U+10FF80
+to U+10FFFF, with which two entries could be one file), or a part that Windows keeps for a device (`CON`,
 `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM0` to `COM9`, `LPT0` to `LPT9`, with an extension or not). Only
 the `/` at the end of a folder's name is let through. The rule is the same on every system, so an archive
 that is safe on Linux is safe on Windows too. Two names that differ only in case (`README.TXT` and

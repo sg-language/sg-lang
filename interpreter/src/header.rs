@@ -163,23 +163,45 @@ pub fn macro_name(name: &str) -> String {
     out
 }
 
-/// A parameter named as a word of C is written with `_` after it; so is one named as a word
-/// the headers of Windows make one (`far`, `near`, `pascal`: macros of nothing), which C read
-/// there would lose (choice 2796), and one named as a word of C23 or of C++, which may read the
-/// header too (`class`, `template`).
-fn param_name(name: &str) -> String {
-    const WORDS: &[&str] = &[
-        "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "break", "case", "catch", "char", "char8_t", "char16_t", "char32_t", "class", "compl", "concept", "const",
-        "consteval", "constexpr", "constinit", "const_cast", "continue", "co_await", "co_return", "co_yield", "decltype", "default", "delete", "do", "double", "dynamic_cast", "else", "enum",
-        "explicit", "export", "extern", "false", "far", "float", "for", "friend", "goto", "if", "inline", "int", "long", "mutable", "namespace", "near", "new", "noexcept", "not", "not_eq",
-        "nullptr", "operator", "or", "or_eq", "pascal", "private", "protected", "public", "register", "reinterpret_cast", "requires", "restrict", "return", "short", "signed", "sizeof", "static",
-        "static_assert", "static_cast", "struct", "switch", "template", "this", "thread_local", "throw", "true", "try", "typedef", "typeid", "typename", "typeof", "typeof_unqual", "union",
-        "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while", "xor", "xor_eq",
-    ];
-    if WORDS.contains(&name) {
-        format!("{name}_")
+/// The words of C, those C23 added among them, and `asm`, which GCC and Clang make one.
+const C_WORDS: &[&str] = &[
+    "alignas", "alignof", "asm", "auto", "bool", "break", "case", "char", "const", "constexpr", "continue", "default", "do", "double", "else", "enum", "extern", "false", "float", "for", "goto",
+    "if", "inline", "int", "long", "nullptr", "register", "restrict", "return", "short", "signed", "sizeof", "static", "static_assert", "struct", "switch", "thread_local", "true", "typedef",
+    "typeof", "typeof_unqual", "union", "unsigned", "void", "volatile", "while",
+];
+
+/// The words the headers of Windows make, macros of nothing, which C read there would lose
+/// (choice 2796).
+const WINDOWS_WORDS: &[&str] = &["far", "near", "pascal"];
+
+/// The words of C++ that are none of C: the header says `extern "C"` to C++, which reads it too.
+const CPP_WORDS: &[&str] = &[
+    "and", "and_eq", "bitand", "bitor", "catch", "char8_t", "char16_t", "char32_t", "class", "co_await", "co_return", "co_yield", "compl", "concept", "consteval", "constinit", "const_cast",
+    "contract_assert", "decltype", "delete", "dynamic_cast", "explicit", "export", "friend", "mutable", "namespace", "new", "noexcept", "not", "not_eq", "operator", "or", "or_eq", "private",
+    "protected", "public", "reinterpret_cast", "requires", "static_cast", "template", "this", "throw", "try", "typeid", "typename", "using", "virtual", "wchar_t", "xor", "xor_eq",
+];
+
+/// Whose word `name` is, when the header of a library cannot write it as a name, told as a
+/// message ends: "`union` is a word of C". No function C calls, and no type or field the header
+/// names, may be named so (choice 4027).
+pub fn word_of(name: &str) -> Option<&'static str> {
+    if C_WORDS.contains(&name) {
+        Some("a word of C")
+    } else if WINDOWS_WORDS.contains(&name) {
+        Some("a word of C on Windows, whose headers make it one")
+    } else if CPP_WORDS.contains(&name) {
+        Some("a word of C++, which may include the header of a library too")
     } else {
-        name.to_string()
+        None
+    }
+}
+
+/// A parameter named as such a word is written with `_` after it: C calls a function by the
+/// places of its arguments, so the name of one is for the reader alone.
+fn param_name(name: &str) -> String {
+    match word_of(name) {
+        Some(_) => format!("{name}_"),
+        None => name.to_string(),
     }
 }
 

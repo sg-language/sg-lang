@@ -46,23 +46,27 @@ inet: 10.0.0.0/24
 ::1
 "::1"
 the column address holds a text, read as a value of the kind inet
-no driver for postgres://host/db
-no driver for notes
-no driver for note
-no driver for not:es
-no driver for 
-no driver for :
+no driver for the scheme postgres
+no driver for an address with no scheme
+no driver for an address with no scheme
+no driver for the scheme not
+no driver for an address with no scheme
+no driver for an address with no scheme
+no driver for the scheme postgres+tls-1.3
+no driver for an address with no scheme
+no driver for an address with no scheme
+no driver for an address with no scheme
 cannot connect: note is closed
 notes knows only `notes`, not `select`
 refused by no_failing, of notes, code 23514: a note may not fail; transient: false
 cancelled
 not found
-no driver for 
+no driver for an address with no scheme
 could not serialize access
 the connection was lost: the server closed the connection
 no connection of the pool came free in time
 2 bytes and 1 byte
 [null,1,1.5,"a",false,"2025-12-20T00:00:00Z"]
 1
-no driver for notes:mine
+no driver for the scheme notes
 note closed with 1 notes
