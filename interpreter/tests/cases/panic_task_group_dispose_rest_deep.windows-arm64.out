@@ -1,0 +1,11 @@
+-- tree, own
+2
+node bad
+panic: the end of a node
+  --> panic_task_group_dispose_rest_deep.sg:23:13
+ 23 |             panic("the end of a node")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_deep.sg:175:21
+ 175 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^

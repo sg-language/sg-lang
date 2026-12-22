@@ -121,6 +121,22 @@ static sg_chan* sg_chan_more(sg_chan* c, bool sends) {
     sg_mtx_unlock(&c->m);
     return c;
 }
+/* What is left where the last end is gone, from the item `at` on. */
+typedef struct { sg_chan* c; int64_t at; } sg_chan_left;
+static inline void sg_chan_items(sg_chan_left* left) {
+    sg_chan* c = left->c;
+    while (left->at < c->len) c->drop(sg_chan_slot(c, left->at++));
+}
+/* The block, after the items left by one whose `dispose` panicked (choice 4082). */
+static void sg_chan_free(sg_chan_left* left) {
+    sg_chan* c = left->c;
+#if SG_UNWIND
+    sg_chan_items(left);
+#endif
+    sg_mtx_destroy(&c->m);
+    if (c->aligned) sg_aligned_free(c);
+    else free(c);
+}
 /* An end lets go. The last of its kind wakes every one that waits on the other side, which now
    goes on alone; the last of all frees the block and drops what is left in it. */
 static void sg_chan_less(sg_chan* c, bool sends) {
@@ -130,12 +146,8 @@ static void sg_chan_less(sg_chan* c, bool sends) {
     bool last = c->senders == 0 && c->receivers == 0;
     sg_mtx_unlock(&c->m);
     if (!last) return;
-    if (c->drop) {
-        for (int64_t i = 0; i < c->len; i++) c->drop(sg_chan_slot(c, i));
-    }
-    sg_mtx_destroy(&c->m);
-    if (c->aligned) sg_aligned_free(c);
-    else free(c);
+    sg_chan_left rest __attribute__((cleanup(sg_chan_free))) = { c, c->drop ? 0 : c->len };
+    sg_chan_items(&rest);
 }
 static inline void sg_chan_drop_receiver(sg_chan** p) { sg_chan* c = *p; *p = NULL; if (c) sg_chan_less(c, false); }
 static inline void sg_chan_drop_sender(sg_chan** p) { sg_chan* c = *p; *p = NULL; if (c) sg_chan_less(c, true); }

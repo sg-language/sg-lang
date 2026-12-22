@@ -1,0 +1,302 @@
+// A `dispose` that panics in a task of a `TaskGroup`, of a value the frame of a function that waits
+// holds (choice 4082): what is left of the value ends too, also a part with a `disposeAsync`, and
+// what tasks not awaited give.
+struct Slot : IDisposable {
+    string name
+
+    public void dispose(ref this) {
+        print($"close {this.name}")
+        if this.name.startsWith("bad") {
+            panic("the end of a slot")
+        }
+    }
+}
+
+struct Pair {
+    Slot a
+    Slot b
+}
+
+struct Mixed {
+    string first
+    Slot a
+    string second
+    Slot b
+    List<string> third
+}
+
+struct Owner : IDisposable {
+    string name
+    Slot a
+    Slot b
+
+    public void dispose(ref this) {
+        print($"owner {this.name}")
+        if this.name.startsWith("bad") {
+            panic("the end of an owner")
+        }
+    }
+}
+
+union Kind {
+    None
+    Two(Slot a, string text, Slot b)
+}
+
+struct Session : IDisposable {
+    string name
+    Slot a
+    Slot b
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"session {this.name}")
+        if this.name == "bad" {
+            panic("the end of a session")
+        }
+    }
+}
+
+Session session(string name, string a) {
+    return Session { name = name.clone(), a = open(a.clone()), b = open($"b of {name}".toString()) }
+}
+
+Pair made(string name) {
+    return pair(name)
+}
+
+Result<int, string> failing() {
+    return Error("failed".clone())
+}
+
+async Result<int, string> twoTasks() {
+    var a = Task.run(made, "bad".clone())
+    var b = Task.run(made, "two".clone())
+    await Task.delay(20)
+    var n = try failing()
+    print((await a).a.name)
+    print((await b).a.name)
+    return Ok(n)
+}
+
+async Result<int, string> taskList() {
+    var tasks = List<Task<Pair>> { Task.run(made, "one".clone()), Task.run(made, "bad".clone()), Task.run(made, "two".clone()) }
+    await Task.delay(20)
+    var n = try failing()
+    print((await Task.whenAll(tasks)).length())
+    return Ok(n)
+}
+
+Slot open(string name) {
+    return Slot { name = name }
+}
+
+List<Slot> three() {
+    return List<Slot> { open("bad"), open("b"), open("c") }
+}
+
+Owner owner(string name) {
+    return Owner { name = name.clone(), a = open($"a of {name}".toString()), b = open($"b of {name}".toString()) }
+}
+
+Pair pair(string name) {
+    return Pair { a = open(name.clone()), b = open($"b of {name}".toString()) }
+}
+
+async void ofListWaits() {
+    await Task.delay(1)
+    var xs = three()
+    print(xs.length())
+    await Task.delay(1)
+}
+
+async void ofListClearWaits() {
+    await Task.delay(1)
+    var xs = three()
+    xs.clear()
+    print("not here")
+    await Task.delay(1)
+}
+
+async void ofListRemoveallWaits() {
+    await Task.delay(1)
+    var xs = three()
+    xs.removeAll(x => x.name != "c")
+    print("not here")
+    await Task.delay(1)
+}
+
+async void ofMapWaits() {
+    await Task.delay(1)
+    var m = HashMap<int, Slot> { {1, open("bad")}, {2, open("b")}, {3, open("c")} }
+    print(m.length())
+    await Task.delay(1)
+}
+
+async void ofMapAssignedKeyWaits() {
+    await Task.delay(1)
+    var m = HashMap<string, Pair> { {"k", pair("bad")}, {"l", pair("l")} }
+    m["k"] = pair("n")
+    print(m.length())
+    await Task.delay(1)
+}
+
+async void ofMixedStructWaits() {
+    await Task.delay(1)
+    var p = Mixed { first = "first".clone(), a = open("bad"), second = "second".clone(), b = open("b"), third = List<string> { "x".clone() } }
+    print(p.a.name)
+    await Task.delay(1)
+}
+
+async void ofOwnDisposeWaits() {
+    await Task.delay(1)
+    var o = owner("bad")
+    print(o.a.name)
+    await Task.delay(1)
+}
+
+async void ofTupleWaits() {
+    await Task.delay(1)
+    var t = (open("bad"), open("b"), open("c"))
+    print(t.0.name)
+    await Task.delay(1)
+}
+
+async void ofListOfOwnersFieldPanicsWaits() {
+    await Task.delay(1)
+    var xs = List<Owner> { Owner { name = "n".clone(), a = open("bad"), b = open("n.b") }, owner("o"), owner("p") }
+    print(xs.length())
+    await Task.delay(1)
+}
+
+async void ofForTakesListWaits() {
+    await Task.delay(1)
+    var xs = three()
+    for x in xs {
+        print($"round {x.name}")
+    }
+    await Task.delay(1)
+}
+
+async void ofForTakesMapWaits() {
+    await Task.delay(1)
+    var m = HashMap<int, Slot> { {1, open("bad")}, {2, open("b")}, {3, open("c")} }
+    for e in m {
+        print($"round {e.key}")
+    }
+    await Task.delay(1)
+}
+
+async void ofSharedStructWaits() {
+    await Task.delay(1)
+    var p = new shared Pair { a = open("bad"), b = open("b") }
+    print(p.a.name)
+    await Task.delay(1)
+}
+
+async void ofUnionWaits() {
+    await Task.delay(1)
+    var k = Kind.Two(open("bad"), "text".clone(), open("b"))
+    print(k is None)
+    await Task.delay(1)
+}
+
+async void ofChannelWaits() {
+    await Task.delay(1)
+    var notes = Channel<Slot>(4)
+    var tx = notes.sender()
+    _ = await tx.sendAsync(open("bad"))
+    _ = await tx.sendAsync(open("b"))
+    _ = await tx.sendAsync(open("c"))
+    print("sent")
+    await Task.delay(1)
+}
+
+async void ofItemsWaits() {
+    await Task.delay(1)
+    var items = Items()
+    items.set("a", pair("bad"))
+    items.set("b", pair("y"))
+    print(items.length())
+    await Task.delay(1)
+}
+
+async void ofListOfSessionsWaits() {
+    await Task.delay(1)
+    var xs = List<Session> { session("s", "a of s"), session("bad", "a of bad"), session("t", "a of t") }
+    print(xs.length())
+    await Task.delay(1)
+}
+
+async void ofAFieldOfASessionPanicsWaits() {
+    await Task.delay(1)
+    var xs = List<Session> { session("s", "bad"), session("t", "a of t") }
+    print(xs.length())
+    await Task.delay(1)
+}
+
+async void ofTwoTasksWaits() {
+    await Task.delay(1)
+    match await twoTasks() {
+        Ok(n) => print(n)
+        Error(why) => print(why)
+    }
+    await Task.delay(1)
+}
+
+async void ofAListOfTasksWaits() {
+    await Task.delay(1)
+    match await taskList() {
+        Ok(n) => print(n)
+        Error(why) => print(why)
+    }
+    await Task.delay(1)
+}
+
+async void alone(Task<void> task) {
+    var group = TaskGroup()
+    group.add(task)
+    await group.whenAll()
+}
+
+async void main() {
+    print("-- list, in a function that waits")
+    await alone(ofListWaits())
+    print("-- list clear, in a function that waits")
+    await alone(ofListClearWaits())
+    print("-- list removeAll, in a function that waits")
+    await alone(ofListRemoveallWaits())
+    print("-- map, in a function that waits")
+    await alone(ofMapWaits())
+    print("-- map assigned key, in a function that waits")
+    await alone(ofMapAssignedKeyWaits())
+    print("-- mixed struct, in a function that waits")
+    await alone(ofMixedStructWaits())
+    print("-- own dispose, in a function that waits")
+    await alone(ofOwnDisposeWaits())
+    print("-- tuple, in a function that waits")
+    await alone(ofTupleWaits())
+    print("-- list of owners, field panics, in a function that waits")
+    await alone(ofListOfOwnersFieldPanicsWaits())
+    print("-- for takes list, in a function that waits")
+    await alone(ofForTakesListWaits())
+    print("-- for takes map, in a function that waits")
+    await alone(ofForTakesMapWaits())
+    print("-- shared struct, in a function that waits")
+    await alone(ofSharedStructWaits())
+    print("-- union, in a function that waits")
+    await alone(ofUnionWaits())
+    print("-- channel, in a function that waits")
+    await alone(ofChannelWaits())
+    print("-- items, in a function that waits")
+    await alone(ofItemsWaits())
+    print("-- list of sessions, in a function that waits")
+    await alone(ofListOfSessionsWaits())
+    print("-- a field of a session panics, in a function that waits")
+    await alone(ofAFieldOfASessionPanicsWaits())
+    print("-- two tasks, in a function that waits")
+    await alone(ofTwoTasksWaits())
+    print("-- a list of tasks, in a function that waits")
+    await alone(ofAListOfTasksWaits())
+    print("after the groups")
+}

@@ -1,0 +1,11 @@
+-- returned
+bad
+close bad
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_returned.sg:9:13
+ 9 |             panic("the end of a slot")
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_returned.sg:296:21
+ 296 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^

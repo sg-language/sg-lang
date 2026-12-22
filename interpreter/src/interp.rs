@@ -6624,9 +6624,10 @@ impl<'a, 'e> Interp<'a, 'e> {
         if !self.started.is_empty() && !stops {
             self.unwaited()?;
         }
-        if !stops {
-            self.disposals()?;
-        }
+        let result = match stops {
+            true => result,
+            false => self.disposals_with(result)?,
+        };
         match result {
             Ok(Flow::Return(value)) | Err(Unwind::Return(value)) => Ok(value),
             Ok(_) => Ok(Value::Void),
@@ -6677,9 +6678,10 @@ impl<'a, 'e> Interp<'a, 'e> {
         }
         drop(frame);
         ended?;
-        if !stops {
-            self.disposals()?;
-        }
+        let result = match stops {
+            true => result,
+            false => self.disposals_with(result)?,
+        };
         match result {
             Ok(Flow::Return(value)) | Err(Unwind::Return(value)) => Ok(value),
             Ok(_) => Ok(Value::Void),
@@ -6697,8 +6699,18 @@ impl<'a, 'e> Interp<'a, 'e> {
             }
         }
         frame.scopes.pop();
-        self.disposals()?;
-        Ok(flow)
+        self.disposals_with(flow)
+    }
+
+    /// Runs the `dispose` of what ended while `carried`, a value just made, is on its way out of a
+    /// block, a statement or a function. When one panics the value ends too: it is the newest, so
+    /// it ends before what is left (choice 4083).
+    fn disposals_with<T>(&mut self, carried: T) -> Res<T> {
+        let Err(stop) = self.disposals() else { return Ok(carried) };
+        let left = PENDING.with(|pending| std::mem::take(&mut *pending.borrow_mut()));
+        drop(carried);
+        PENDING.with(|pending| pending.borrow_mut().extend(left));
+        Err(stop)
     }
 
     /// A statement. What it lent of `shared checked` values ends with it.
@@ -6712,10 +6724,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         // What the statement made with no name ends with it, newest first (2348, 2351); on a
         // way out (`return`, `try`) before the names of the function.
         end_temps(frame, temps);
-        if flow.is_ok() {
-            self.disposals()?;
-        }
-        flow
+        self.disposals_with(flow?)
     }
 
     /// The values with no name made since `mark` end here, newest first, and what they hold
@@ -6751,14 +6760,20 @@ impl<'a, 'e> Interp<'a, 'e> {
                 // awaits nothing: what the value holds ends without it, as compiled code does.
                 if !(func.is_async && UNWINDING.with(Flag::get)) {
                     if let Err(stop) = self.call(func, Some(Value::Borrow(value.clone())), Vec::new(), func.name_span) {
-                        // One that panics keeps no other from its `dispose`: those left wait for
-                        // the end of the frames the panic unwinds, as in compiled code.
-                        PENDING.with(|pending| drop(pending.borrow_mut().splice(0..0, batch)));
+                        // One that panics keeps no other from its `dispose`: what it holds, and then
+                        // those left, wait for the end of the frames the panic unwinds, as in
+                        // compiled code (choice 4082).
+                        drop(value);
+                        PENDING.with(|pending| pending.borrow_mut().extend(batch));
                         return Err(stop);
                     }
                 }
                 drop(value);
-                self.disposals()?;
+                // So do those left when it is one in it that panics.
+                if let Err(stop) = self.disposals() {
+                    PENDING.with(|pending| pending.borrow_mut().extend(batch));
+                    return Err(stop);
+                }
             }
         }
     }

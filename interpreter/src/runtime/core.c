@@ -1628,6 +1628,20 @@ static _Noreturn void sg_panic_end(void) {
 /* In front of a pointer to a block of `malloc` that is kept while a function of the program runs. */
 static inline void sg_free_kept(void* p) { void* kept; memcpy(&kept, p, sizeof kept); free(kept); }
 #define SG_FREED __attribute__((cleanup(sg_free_kept)))
+/* A `dispose` that panics keeps no other part of its value from its end (choice 4082). What ends
+   after a part that may panic is declared before it, the last first, and ends where the drop
+   returns, or as the panic goes through it: a field (`SG_PART`), the items left of a run
+   (`SG_REST`), the block they lie in (`SG_BLOCK`). `d`: how deep the drop is (`SG_DEEP`). */
+typedef struct { void* p; int d; } sg_part;
+typedef struct { void* p; int64_t at; int64_t end; int d; } sg_rest;
+typedef struct { void* p; size_t align; } sg_block;
+#define SG_PART(type) __attribute__((cleanup(sg_part_##type), unused)) sg_part
+#define SG_REST(type) __attribute__((cleanup(sg_rest_##type), unused)) sg_rest
+static inline void sg_free_block(sg_block* b) {
+    if (b->align > 16) sg_aligned_free(b->p);
+    else free(b->p);
+}
+#define SG_BLOCK __attribute__((cleanup(sg_free_block), unused)) sg_block
 /* Whoever waits for a task that panicked panics in turn, where it waits: the message was told. */
 SG_COLD static _Noreturn void sg_repanic(void) {
     sg_panic_start();

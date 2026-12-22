@@ -227,6 +227,13 @@ static inline void sg_rc_unweak(void* p, int how) {
     if (how >> 2) sg_aligned_free((char*)p - sg_front(how));
     else free((char*)p - sg_front(how));
 }
+#if SG_UNWIND
+/* The block of a `shared` value whose last owner ends, let go of once the value has ended, as a
+   panic of its `dispose` goes through the drop too (see `SG_PART`). */
+typedef struct { void* p; int how; } sg_rc_ending;
+static inline void sg_rc_ended(sg_rc_ending* e) { sg_rc_unweak(e->p, e->how); }
+#define SG_RC_ENDING __attribute__((cleanup(sg_rc_ended), unused)) sg_rc_ending
+#endif
 /* `share w`: an owner while one is left, otherwise `null`. */
 static inline void* sg_rc_upgrade(void* p) {
     if (!p) return NULL;

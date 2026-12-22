@@ -4168,9 +4168,17 @@ impl<'a> Emitter<'a> {
             self.glue_protos,
             "static void sg_drop_from_{name}({list}* v, int64_t from);\nstatic inline void sg_drop_{name}({list}* v);\nstatic inline {list} sg_move_{name}({list}* v);"
         );
+        const FREED: &str = "sg_free_as(v->ptr, __typeof__(*v->ptr)); sg_group_free(v->group); v->group = NULL;";
+        let ended = match self.end_may_panic(item) {
+            true => {
+                let _ = writeln!(self.glue, "static inline void sg_ended_{name}({list}** held) {{ {list}* v = *held; {FREED} }}");
+                format!("__attribute__((cleanup(sg_ended_{name}), unused)) {list}* sg_held = v; sg_run_{}(v->ptr, from, v->len, 0);", self.run_glue(item, &held))
+            }
+            false => format!("for (int64_t i = from; i < v->len; i++) sg_drop_{task}(&v->ptr[i]); {FREED}"),
+        };
         let _ = writeln!(
             self.glue,
-            "static void sg_drop_from_{name}({list}* v, int64_t from) {{ if (from < v->len) sg_cut_tasks((void* const*)v->ptr + from, v->len - from); if (v->group) sg_group_park_all(v->group, v->len, NULL); for (int64_t i = from; i < v->len; i++) sg_drop_{task}(&v->ptr[i]); sg_free_as(v->ptr, __typeof__(*v->ptr)); sg_group_free(v->group); v->group = NULL; }}"
+            "static void sg_drop_from_{name}({list}* v, int64_t from) {{ if (from < v->len) sg_cut_tasks((void* const*)v->ptr + from, v->len - from); if (v->group) sg_group_park_all(v->group, v->len, NULL); {ended} }}"
         );
         let _ = writeln!(self.glue, "static inline void sg_drop_{name}({list}* v) {{ sg_drop_from_{name}(v, 0); }}");
         let _ = writeln!(self.glue, "static inline {list} sg_move_{name}({list}* v) {{ {list} out = *v; *v = ({list}){{ 0 }}; return out; }}");
@@ -4277,8 +4285,9 @@ impl<'a> Emitter<'a> {
     fn chain_link(&mut self, owner: &Ty, inner: &Ty, deep: bool) -> Res<Option<(String, String)>> {
         let Ty::Struct(of) = inner else { return Ok(None) };
         // A link that ends with `disposeAsync` goes on the list of its task, which ends the next one
-        // after it (see `deep`).
-        if self.disposes_async(of) {
+        // after it (see `deep`). One whose `dispose` may panic, where that is unwound, is dropped as
+        // any value that holds itself: the links after it end as the panic goes through.
+        if self.disposes_async(of) || self.end_may_panic(inner) {
             return Ok(None);
         }
         let decl: &'a StructDecl = self.structs[of.as_str()];
@@ -4309,14 +4318,18 @@ impl<'a> Emitter<'a> {
     /// program runs, an `IShape*` or what an `Items` keeps: `fat` is their C type, and their
     /// table says how the value is dropped and how its block is aligned. The drop runs the drop
     /// of the type behind them, found in the table, and frees the block.
-    fn owned_words(&mut self, name: &str, fat: &str) {
+    fn owned_words(&mut self, name: &str, fat: &str, may_panic: bool) {
         let free = "if (v->table->align > 16) sg_aligned_free(v->at); else free(v->at);";
+        let drop = match may_panic {
+            true => "SG_BLOCK sg_held = { v->at, v->table->align }; v->table->drop(v->at, d + 1);".to_string(),
+            false => format!("v->table->drop(v->at, d + 1); {free}"),
+        };
         let _ = writeln!(self.glue_protos, "static inline {fat} sg_move_{name}({fat}* v);\nstatic inline void sg_drop_{name}({fat}* v);");
         self.deep_protos(name, fat, false, "static");
         let _ = writeln!(self.glue, "static inline {fat} sg_move_{name}({fat}* v) {{ {fat} out = *v; v->at = NULL; return out; }}");
         let _ = writeln!(
             self.glue,
-            "static void sg_dropd_{name}({fat}* v, int d) {{\n    if (__builtin_expect(d >= SG_DEEP, 0)) {{ sg_deep_run(sg_step_{name}, v, 0); return; }}\n    if (v->at) {{ v->table->drop(v->at, d + 1); {free} }}\n}}"
+            "static void sg_dropd_{name}({fat}* v, int d) {{\n    if (__builtin_expect(d >= SG_DEEP, 0)) {{ sg_deep_run(sg_step_{name}, v, 0); return; }}\n    if (v->at) {{ {drop} }}\n}}"
         );
         let _ = writeln!(self.glue, "static inline void sg_drop_{name}({fat}* v) {{ sg_dropd_{name}(v, 0); }}");
         let _ = writeln!(self.glue, "static sg_deep_next sg_freed_{name}(sg_deep* s, void* p, int64_t i) {{ (void)s; (void)i; {fat}* v = p; {free} return SG_DEEP_DONE; }}");
@@ -4391,7 +4404,8 @@ impl<'a> Emitter<'a> {
                 }
                 self.need(inner, span)?;
                 let fat = format!("sg_{}", mangle(inner).expect("an interface has a C name"));
-                self.owned_words(&name, &fat);
+                let may_panic = self.end_may_panic(ty);
+                self.owned_words(&name, &fat, may_panic);
             }
             // What an `Items` keeps under a key: the two words of an `IShape*`, which own a value
             // on the heap, with a table that holds only how the value is dropped. The address of
@@ -4402,7 +4416,7 @@ impl<'a> Emitter<'a> {
                 }
                 let _ = writeln!(self.types, "typedef struct sg_T_item sg_T_item;\ntypedef struct {{ void* at; const sg_T_item* table; }} sg_item;");
                 let _ = writeln!(self.late_types, "struct sg_T_item {{ size_t size; size_t align; void (*drop)(void*, int); sg_deep_next (*step)(sg_deep*, void*, int64_t); const char* name; }};");
-                self.owned_words(&name, "sg_item");
+                self.owned_words(&name, "sg_item", self.unwinds);
             }
             Ty::Ptr(inner) => {
                 if !self.made.insert(name.clone()) {
@@ -4412,6 +4426,11 @@ impl<'a> Emitter<'a> {
                 let drop_inner = match self.droppable(inner) {
                     true => format!("sg_drop_{}(p); ", mangle(inner).expect("it has a C type")),
                     false => String::new(),
+                };
+                let may_panic = self.end_may_panic(inner);
+                let ending = |drop: &str| match may_panic {
+                    true => format!("SG_BLOCK sg_held = {{ p, _Alignof({target}) }}; {}", drop.trim_end()),
+                    false => format!("{drop}sg_free_as(p, {target});"),
                 };
                 let _ = writeln!(self.glue_protos, "static inline {target}* sg_new_{name}({target} value);");
                 let _ = writeln!(self.glue_protos, "static inline {target}* sg_move_{name}({target}** v);");
@@ -4428,7 +4447,7 @@ impl<'a> Emitter<'a> {
                     };
                     let body = match self.chain_link(ty, inner, true)? {
                         Some((link, rest)) => format!("{target}* p = *v;\n    while (p) {{ {rest}{target}* next = p->m_{link}; sg_free_as(p, {target}); p = next; }}"),
-                        None => format!("{target}* p = *v;\n    if (p) {{ {drop_inner} sg_free_as(p, {target}); }}"),
+                        None => format!("{target}* p = *v;\n    if (p) {{ {} }}", ending(&format!("{drop_inner} "))),
                     };
                     self.deep_protos(&name, &format!("{target}*"), false, "static inline");
                     let _ = writeln!(
@@ -4450,7 +4469,7 @@ impl<'a> Emitter<'a> {
                         self.glue,
                         "static inline void sg_drop_{name}({target}** v) {{\n    {target}* p = *v;\n    while (p) {{ {rest}{target}* next = p->m_{link}; sg_free_as(p, {target}); p = next; }}\n}}"
                     ),
-                    None => writeln!(self.glue, "static inline void sg_drop_{name}({target}** v) {{ {target}* p = *v; if (p) {{ {drop_inner}sg_free_as(p, {target}); }} }}"),
+                    None => writeln!(self.glue, "static inline void sg_drop_{name}({target}** v) {{ {target}* p = *v; if (p) {{ {} }} }}", ending(&drop_inner)),
                 };
             }
             // A `shared T`: made with its counts in front (`sg_rc_new`), dropped by the last owner.
@@ -4472,6 +4491,11 @@ impl<'a> Emitter<'a> {
                     true => format!("sg_drop_{}(p); ", mangle(inner).expect("it has a C type")),
                     false => String::new(),
                 };
+                let may_panic = self.end_may_panic(inner);
+                let ending = |drop: &str| match may_panic {
+                    true => format!("SG_RC_ENDING sg_held = {{ p, {checked} }}; {}", drop.trim_end()),
+                    false => format!("{drop}sg_rc_unweak(p, {checked});"),
+                };
                 let kind = self.kind(inner, span)?;
                 let _ = writeln!(self.glue_protos, "static inline {target}* sg_new_{name}({target} value, const char* made);");
                 let _ = writeln!(self.glue_protos, "static inline {target}* sg_move_{name}({target}** v);");
@@ -4490,7 +4514,7 @@ impl<'a> Emitter<'a> {
                         Some((link, rest)) => format!(
                             "{target}* p = *v;\n    while (p && sg_rc_last(p, {checked})) {{ {rest}{target}* next = p->m_{link}; sg_rc_unweak(p, {checked}); p = next; }}"
                         ),
-                        None => format!("{target}* p = *v;\n    if (p && sg_rc_last(p, {checked})) {{ {drop_inner} sg_rc_unweak(p, {checked}); }}"),
+                        None => format!("{target}* p = *v;\n    if (p && sg_rc_last(p, {checked})) {{ {} }}", ending(&format!("{drop_inner} "))),
                     };
                     self.deep_protos(&name, &format!("{target}*"), false, "static inline");
                     let _ = writeln!(
@@ -4514,7 +4538,7 @@ impl<'a> Emitter<'a> {
                         self.glue,
                         "static inline void sg_drop_{name}({target}** v) {{\n    {target}* p = *v;\n    while (p && sg_rc_last(p, {checked})) {{ {rest}{target}* next = p->m_{link}; sg_rc_unweak(p, {checked}); p = next; }}\n}}"
                     ),
-                    None => writeln!(self.glue, "static inline void sg_drop_{name}({target}** v) {{ {target}* p = *v; if (p && sg_rc_last(p, {checked})) {{ {drop_inner}sg_rc_unweak(p, {checked}); }} }}"),
+                    None => writeln!(self.glue, "static inline void sg_drop_{name}({target}** v) {{ {target}* p = *v; if (p && sg_rc_last(p, {checked})) {{ {} }} }}", ending(&drop_inner)),
                 };
             }
             // A `weak T` keeps the block, not the value: the last looker frees it.
@@ -4650,6 +4674,7 @@ impl<'a> Emitter<'a> {
                     _ => String::new(),
                 };
                 let mut lines = table_lines(value.is_some());
+                let may_panic = self.end_may_panic(key) || value.as_ref().is_some_and(|value| self.end_may_panic(value));
                 // A table whose keys or values hold the table: its entries are dropped one call
                 // deeper, and past `SG_DEEP` by the list (`@DROPD`, choice 2692).
                 let deep = self.deep(ty);
@@ -4671,6 +4696,31 @@ impl<'a> Emitter<'a> {
                     };
                     marks.push(("@DROPD(", format!("{key_d} {value_d}")));
                 }
+                // What an entry holds, in the order it ends.
+                let mut entry_parts = Vec::new();
+                if self.droppable(key) {
+                    entry_parts.push(((**key).clone(), "v->m_key".to_string()));
+                }
+                if let Some(value) = value.as_ref().filter(|value| self.droppable(value)) {
+                    entry_parts.push((value.clone(), "v->m_value".to_string()));
+                }
+                // Entries whose end may panic end by `sg_run_E_...`, and the blocks after them.
+                if may_panic {
+                    let each = match self.parts_ended("", &entry_parts, deep) {
+                        Some(each) => each,
+                        None => entry_parts.iter().map(|(ty, place)| if deep { self.drop_deeper(ty, place) } else { self.drop_of(ty, place) } + " ").collect(),
+                    };
+                    self.run_of(&format!("E_{name}"), &format!("sg_E_{name}"), each.trim_end());
+                    let looped = if deep { "for (int64_t i = from; i < m->len; i++) { @DROPD(m->entries[i]) }" } else { "for (int64_t i = from; i < m->len; i++) { @DROPE(m->entries[i]) }" };
+                    const CLEARED: &str = "for (int64_t i = 0; i < held; i++) { @DROPE(m->entries[i]) }";
+                    const FREED: &str = "\n    sg_free_as(m->entries, sg_E_@N);\n    free(m->ctrl);\n    free(m->index);\n}";
+                    let dropped = format!("{looped}{FREED}");
+                    assert!(lines.contains(&dropped) && lines.contains(CLEARED), "the template drops a table so");
+                    let blocks = "SG_BLOCK index = { m->index, 1 };\n    SG_BLOCK ctrl = { m->ctrl, 1 };\n    SG_BLOCK entries = { m->entries, _Alignof(sg_E_@N) };";
+                    lines = lines
+                        .replacen(&dropped, &format!("{blocks}\n    sg_run_E_@N(m->entries, from, m->len, {});\n}}", if deep { "d" } else { "0" }), 1)
+                        .replacen(CLEARED, "sg_run_E_@N(m->entries, 0, held, 0);", 1);
+                }
                 // `@DROPE(x)` frees an entry, `@DROPK(x)` a key.
                 for (mark, drop) in marks {
                     while let Some(at) = lines.find(mark) {
@@ -4685,7 +4735,8 @@ impl<'a> Emitter<'a> {
                 // What frees one entry: the `for` that was handed the map owns them one by one.
                 if value.is_some() && (!drop_key.is_empty() || !drop_value.is_empty()) {
                     let _ = writeln!(self.glue_protos, "static inline void sg_drop_E_{name}(sg_E_{name}* v);");
-                    let _ = writeln!(code, "static inline void sg_drop_E_{name}(sg_E_{name}* v) {{ {} {} }}", drop_key.replace('$', "v->m_key"), drop_value.replace('$', "(*v)"));
+                    let drops = self.parts_ended("", &entry_parts, false).unwrap_or_else(|| format!("{} {}", drop_key.replace('$', "v->m_key"), drop_value.replace('$', "(*v)")));
+                    let _ = writeln!(code, "static inline void sg_drop_E_{name}(sg_E_{name}* v) {{ {drops} }}");
                     // And what moves one out, emptying what it leaves (a drop on a way out where a
                     // panic unwinds, see `drops`).
                     let mut emptied = String::new();
@@ -4754,7 +4805,11 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.glue_protos, "static inline {task}* sg_move_{name}({task}** v);\nstatic void sg_drop_{name}({task}** v);\nstatic inline {gives} sg_wait_{name}({task}* t, const char* loc);");
                 let _ = writeln!(self.glue, "static inline {task}* sg_move_{name}({task}** v) {{ {task}* out = *v; *v = NULL; return out; }}");
                 // Dropped only on a way out with an error: the task is let go first (1691).
-                let _ = writeln!(self.glue, "static void sg_drop_{name}({task}** v) {{ {task}* t = *v; if (!t) return; *v = NULL; sg_task_cut(&t->head); sg_task_join(&t->head, NULL); {drop_result}sg_task_free(t); }}");
+                let ended = match self.end_may_panic(result) {
+                    true => format!("SG_TASK_ENDING sg_held = &t->head; {}", drop_result.trim_end()),
+                    false => format!("{drop_result}sg_task_free(t);"),
+                };
+                let _ = writeln!(self.glue, "static void sg_drop_{name}({task}** v) {{ {task}* t = *v; if (!t) return; *v = NULL; sg_task_cut(&t->head); sg_task_join(&t->head, NULL); {ended} }}");
                 let _ = writeln!(self.glue, "static inline {gives} sg_wait_{name}({task}* t, const char* loc) {{ sg_task_join(&t->head, loc);{took} {take}sg_task_free(t);{back} }}");
             }
             // An async function kept as a value (choice 3606): a pointer to the record of the
@@ -4823,10 +4878,9 @@ impl<'a> Emitter<'a> {
                 let list = format!("sg_{name}");
                 let _ = writeln!(self.types, "typedef struct {{ {held}* ptr; int64_t len; int64_t cap; }} {list};");
                 let drop_item = if self.droppable(item) { self.drop_of(item, "v->ptr[i]") } else { String::new() };
-                let drop_items = |from: &str| match drop_item.is_empty() {
-                    false => format!("for (int64_t i = {from}; i < v->len; i++) {drop_item} "),
-                    true => String::new(),
-                };
+                // Items whose end may panic end by `sg_run_...`, and the block after them.
+                let run = self.end_may_panic(item).then(|| self.run_glue(item, &held));
+                let block = format!("SG_BLOCK sg_held = {{ v->ptr, _Alignof({held}) }};");
                 let _ = writeln!(
                     self.glue_protos,
                     "static void sg_drop_from_{name}({list}* v, int64_t from);\nstatic inline void sg_drop_{name}({list}* v);\nstatic inline {list} sg_move_{name}({list}* v);"
@@ -4836,9 +4890,13 @@ impl<'a> Emitter<'a> {
                     // on the heap, which goes on with the list at its next item (choice 2692).
                     self.deep_protos(&name, &list, true, "static");
                     let (drop, step) = (self.drop_deeper(item, "v->ptr[i]"), self.deep_step_of(item, "v->ptr[i]"));
+                    let ended = match &run {
+                        Some(of) => format!("{block}\n    sg_run_{of}(v->ptr, from, v->len, d + 1);"),
+                        None => format!("for (int64_t i = from; i < v->len; i++) {drop}\n    sg_free_as(v->ptr, __typeof__(*v->ptr));"),
+                    };
                     let _ = writeln!(
                         self.glue,
-                        "static void sg_dropd_from_{name}({list}* v, int64_t from, int d) {{\n    if (__builtin_expect(d >= SG_DEEP, 0)) {{ sg_deep_run(sg_step_{name}, v, from); return; }}\n    for (int64_t i = from; i < v->len; i++) {drop}\n    sg_free_as(v->ptr, __typeof__(*v->ptr));\n}}"
+                        "static void sg_dropd_from_{name}({list}* v, int64_t from, int d) {{\n    if (__builtin_expect(d >= SG_DEEP, 0)) {{ sg_deep_run(sg_step_{name}, v, from); return; }}\n    {ended}\n}}"
                     );
                     let _ = writeln!(self.glue, "static void sg_drop_from_{name}({list}* v, int64_t from) {{ sg_dropd_from_{name}(v, from, 0); }}");
                     let _ = writeln!(self.glue, "SG_DEEP_PART void sg_dropd_{name}({list}* v, int d) {{ sg_dropd_from_{name}(v, 0, d); }}");
@@ -4848,11 +4906,13 @@ impl<'a> Emitter<'a> {
                     );
                 } else {
                     // What a `for` that was handed the list leaves behind: the items from `from` on.
-                    let _ = writeln!(self.glue, "static void sg_drop_from_{name}({list}* v, int64_t from) {{ {}sg_free_as(v->ptr, __typeof__(*v->ptr)); }}", match drop_item.is_empty() {
+                    let ended = match &run {
+                        Some(of) => format!("{block} sg_run_{of}(v->ptr, from, v->len, 0);"),
                         // Items that own nothing: there is nothing to drop from `from` on.
-                        true => "(void)from; ".to_string(),
-                        false => drop_items("from"),
-                    });
+                        None if drop_item.is_empty() => "(void)from; sg_free_as(v->ptr, __typeof__(*v->ptr));".to_string(),
+                        None => format!("for (int64_t i = from; i < v->len; i++) {drop_item} sg_free_as(v->ptr, __typeof__(*v->ptr));"),
+                    };
+                    let _ = writeln!(self.glue, "static void sg_drop_from_{name}({list}* v, int64_t from) {{ {ended} }}");
                 }
                 let _ = writeln!(self.glue, "static inline void sg_drop_{name}({list}* v) {{ sg_drop_from_{name}(v, 0); }}");
                 let _ = writeln!(self.glue, "static inline {list} sg_move_{name}({list}* v) {{ {list} out = *v; *v = ({list}){{ 0 }}; return out; }}");
@@ -4876,9 +4936,10 @@ impl<'a> Emitter<'a> {
                 );
                 // The list is empty before its items are dropped: a `dispose` that panics leaves
                 // none of them in it.
-                let clear = match drop_item.is_empty() {
-                    true => "v->len = 0;".to_string(),
-                    false => format!("int64_t held = v->len; v->len = 0; for (int64_t i = 0; i < held; i++) {{ {drop_item} }}"),
+                let clear = match &run {
+                    Some(of) => format!("int64_t held = v->len; v->len = 0; sg_run_{of}(v->ptr, 0, held, 0);"),
+                    None if drop_item.is_empty() => "v->len = 0;".to_string(),
+                    None => format!("int64_t held = v->len; v->len = 0; for (int64_t i = 0; i < held; i++) {{ {drop_item} }}"),
                 };
                 let _ = writeln!(self.glue, "static inline void sg_clear_{name}({list}* v) {{ {clear} }}");
                 self.sigs.insert(format!("sg_add_{name}"), vec![(**item).clone()]);
@@ -4920,6 +4981,7 @@ impl<'a> Emitter<'a> {
                 );
                 if self.droppable(item) {
                     let (drop, forget) = (self.drop_of(item, "v->items[i]"), self.move_of(item, "v->items[i]"));
+                    let run = self.end_may_panic(item).then(|| self.run_glue(item, &held));
                     let _ = writeln!(
                         self.glue_protos,
                         "static void sg_drop_from_{name}({array}* v, int64_t from);\nstatic inline void sg_drop_{name}({array}* v);\nstatic inline {array} sg_move_{name}({array}* v);"
@@ -4927,7 +4989,11 @@ impl<'a> Emitter<'a> {
                     if self.deep(ty) {
                         self.deep_protos(&name, &array, true, "SG_DEEP_PART");
                         let (drop, step) = (self.drop_deeper(item, "v->items[i]"), self.deep_step_of(item, "v->items[i]"));
-                        let _ = writeln!(self.glue, "SG_DEEP_PART void sg_dropd_from_{name}({array}* v, int64_t from, int d) {{ for (int64_t i = from; i < {length}; i++) {drop} }}");
+                        let ended = match &run {
+                            Some(of) => format!("sg_run_{of}(v->items, from, {length}, d + 1);"),
+                            None => format!("for (int64_t i = from; i < {length}; i++) {drop}"),
+                        };
+                        let _ = writeln!(self.glue, "SG_DEEP_PART void sg_dropd_from_{name}({array}* v, int64_t from, int d) {{ {ended} }}");
                         let _ = writeln!(self.glue, "SG_DEEP_PART void sg_dropd_{name}({array}* v, int d) {{ sg_dropd_from_{name}(v, 0, d); }}");
                         let _ = writeln!(self.glue, "static void sg_drop_from_{name}({array}* v, int64_t from) {{ sg_dropd_from_{name}(v, from, 0); }}");
                         let _ = writeln!(
@@ -4936,7 +5002,11 @@ impl<'a> Emitter<'a> {
                         );
                     } else {
                         // What a `for` that was handed the array leaves behind: the items from `from` on.
-                        let _ = writeln!(self.glue, "static void sg_drop_from_{name}({array}* v, int64_t from) {{ for (int64_t i = from; i < {length}; i++) {drop} }}");
+                        let ended = match &run {
+                            Some(of) => format!("sg_run_{of}(v->items, from, {length}, 0);"),
+                            None => format!("for (int64_t i = from; i < {length}; i++) {drop}"),
+                        };
+                        let _ = writeln!(self.glue, "static void sg_drop_from_{name}({array}* v, int64_t from) {{ {ended} }}");
                     }
                     let _ = writeln!(self.glue, "static inline void sg_drop_{name}({array}* v) {{ sg_drop_from_{name}(v, 0); }}");
                     let _ = writeln!(self.glue, "static inline {array} sg_move_{name}({array}* v) {{ {array} out = *v; for (int64_t i = 0; i < {length}; i++) (void){forget}; return out; }}");
@@ -5802,7 +5872,11 @@ impl<'a> Emitter<'a> {
     /// put on the list when its type holds itself, dropped at once when it does not.
     fn step_part(&self, ty: &Ty, place: &str) -> (bool, String) {
         if !self.deep(ty) {
-            return (false, format!("{} ", self.drop_of(ty, place)));
+            // One that may panic is the last its step does: the list goes on after it.
+            return match self.end_may_panic(ty) {
+                true => (true, format!("{} return SG_DEEP_DONE;", self.drop_of(ty, place))),
+                false => (false, format!("{} ", self.drop_of(ty, place))),
+            };
         }
         let name = mangle(ty).expect("what is dropped has a C type");
         // A value held where it is (a struct, an enum, a `T?`, a `Result`, an array) is gone into
@@ -5914,6 +5988,92 @@ impl<'a> Emitter<'a> {
             }
             _ => self.droppable(ty),
         }
+    }
+
+    /// Whether a panic may leave the drop of a value of this type and be unwound: the program unwinds
+    /// one, and the value holds, at some depth, a value with a `dispose`, or one of a type not known
+    /// here. What ends after it in the same drop then ends as the panic goes through (choice 4082,
+    /// `SG_PART` in `runtime/core.c`); every other drop is written with no more than its calls.
+    fn end_may_panic(&self, ty: &Ty) -> bool {
+        let ty = unpointed(ty);
+        let (true, Some(name)) = (self.unwinds && self.droppable(ty), mangle(ty)) else { return false };
+        self.once("ends", &name, || {
+            let (mut seen, mut left) = (HashSet::new(), vec![ty.clone()]);
+            while let Some(ty) = left.pop() {
+                match unpointed(&ty) {
+                    Ty::Item => return true,
+                    Ty::Struct(name) if self.structs.get(name.as_str()).is_some_and(|decl| decl.disposable()) => return true,
+                    Ty::Task(inner) | Ty::Channel(inner) | Ty::Sender(inner) => left.push((**inner).clone()),
+                    Ty::Entry(key, value) => left.extend([(**key).clone(), (**value).clone()]),
+                    ty => {
+                        if mangle(ty).is_some_and(|name| seen.insert(name)) {
+                            left.extend(self.owned_parts(ty));
+                        }
+                    }
+                }
+            }
+            false
+        })
+    }
+
+    /// The C that ends the parts of a value in their order, `first` before them (its own `dispose`,
+    /// or nothing), when what ends before one of them may panic (`end_may_panic`): each part after
+    /// it is declared before it, the last first, with a cleanup that ends it (`SG_PART`), whether
+    /// the drop returns or a panic goes through it. `deep`: the parts are one call deeper (`deep`).
+    /// `None` when nothing that ends there may panic with a part after it.
+    fn parts_ended(&mut self, first: &str, parts: &[(Ty, String)], deep: bool) -> Option<String> {
+        let kept = match first.is_empty() {
+            false if self.unwinds => 0,
+            _ => parts.iter().position(|(ty, _)| self.end_may_panic(ty))? + 1,
+        };
+        if kept >= parts.len() {
+            return None;
+        }
+        let mut out = String::new();
+        for (at, (ty, place)) in parts.iter().enumerate().skip(kept).rev() {
+            let of = self.part_glue(ty);
+            let _ = write!(out, "SG_PART({of}) sg_part_{at} = {{ &{place}, {} }}; ", if deep { "d + 1" } else { "0" });
+        }
+        out.push_str(first);
+        for (ty, place) in &parts[..kept] {
+            let _ = write!(out, "{} ", if deep { self.drop_deeper(ty, place) } else { self.drop_of(ty, place) });
+        }
+        Some(out)
+    }
+
+    /// Writes, once for a type, the cleanup that ends a part of a value (`SG_PART`), and gives the
+    /// name of the type in it.
+    fn part_glue(&mut self, ty: &Ty) -> String {
+        let of = mangle(ty).expect("what is dropped has a C type");
+        if self.made.insert(format!("sg_part_{of}")) {
+            let drop = if self.deep(ty) { format!("sg_dropd_{of}(e->p, e->d);") } else { format!("sg_drop_{of}(e->p);") };
+            let _ = writeln!(self.glue_protos, "static inline void sg_part_{of}(sg_part* e);");
+            let _ = writeln!(self.glue, "static inline void sg_part_{of}(sg_part* e) {{ {drop} }}");
+        }
+        of
+    }
+
+    /// Writes, once for a type whose end may panic, `sg_run_<of>(p, at, end, d)`, which ends the
+    /// values from `at` to `end` of those that lie at `p`, and gives `of`: one whose `dispose`
+    /// panics keeps no other from its end (`SG_REST`).
+    fn run_glue(&mut self, ty: &Ty, ctype: &str) -> String {
+        let of = mangle(ty).expect("what is dropped has a C type");
+        let drop = if self.deep(ty) { format!("sg_dropd_{of}(v, d);") } else { format!("sg_drop_{of}(v);") };
+        self.run_of(&of, ctype, &drop);
+        of
+    }
+
+    /// The same for values of the C type `ctype`, each, at `v`, ended by `drop`.
+    fn run_of(&mut self, of: &str, ctype: &str, drop: &str) {
+        if !self.made.insert(format!("sg_run_{of}")) {
+            return;
+        }
+        let _ = writeln!(self.glue_protos, "static void sg_run_{of}({ctype}* p, int64_t at, int64_t end, int d);\nstatic inline void sg_rest_{of}(sg_rest* r);");
+        let _ = writeln!(self.glue, "static inline void sg_rest_{of}(sg_rest* r) {{ if (r->at < r->end) sg_run_{of}(r->p, r->at, r->end, r->d); }}");
+        let _ = writeln!(
+            self.glue,
+            "static void sg_run_{of}({ctype}* p, int64_t at, int64_t end, int d) {{ SG_REST({of}) rest = {{ p, at, end, d }}; while (rest.at < rest.end) {{ {ctype}* v = &p[rest.at++]; {drop} }} }}"
+        );
     }
 
     /// Whether a value that ends with `disposeAsync`, or a borrow of one, is anywhere in the body:
@@ -7314,6 +7474,22 @@ impl<'a> Emitter<'a> {
                 let copy = self.copy_at(key, "&b->entries[i].m_key", span)?;
                 format!("for (int64_t i = 0; i < b->len; i++) if (sg_find_{name}(a, sg_kof_{name}(&b->entries[i].m_key)) < 0) sg_put_{name}(a, {copy});")
             }
+            // Items whose end may panic end once each that goes is out, in the same order.
+            "intersectWith" | "exceptWith" if self.end_may_panic(key) => {
+                let of = self.run_glue(key, &key_c);
+                let taken = match what {
+                    "intersectWith" => format!(
+                        "if (b->len == 0) {{ sg_clear_{name}(a); return; }} for (int64_t i = a->len - 1; i >= 0; i--) if (sg_find_{name}(b, sg_kof_{name}(&a->entries[i].m_key)) < 0) {{ out[gone.end++] = a->entries[i].m_key; sg_take_{name}(a, i); }}"
+                    ),
+                    _ => format!(
+                        "for (int64_t i = 0; i < b->len && a->len > 0; i++) {{ int64_t entry = sg_find_{name}(a, sg_kof_{name}(&b->entries[i].m_key)); if (entry >= 0) {{ out[gone.end++] = a->entries[entry].m_key; sg_take_{name}(a, entry); }} }}"
+                    ),
+                };
+                format!(
+                    "int64_t cap = 0; {key_c}* out = sg_reserve(NULL, &cap, a->len, sizeof({key_c}), _Alignof({key_c})); SG_BLOCK room = {{ out, _Alignof({key_c}) }}; SG_REST({of}) gone = {{ out, 0, 0, 0 }}; \
+                     {taken} int64_t end = gone.end; gone.end = 0; sg_run_{of}(out, 0, end, 0);"
+                )
+            }
             "intersectWith" => {
                 let drop = if self.droppable(key) { self.drop_of(key, "gone") } else { String::new() };
                 format!(
@@ -7405,6 +7581,10 @@ impl<'a> Emitter<'a> {
                 (false, false) => "NULL".to_string(),
             };
             let drop_key = if self.droppable(key) { self.drop_of(key, "gone") } else { String::new() };
+            let (own, back) = match self.end_may_panic(key) && self.droppable(value) {
+                true => (format!("SG_OWNED({}) ", mangle(value).expect("it has a C type")), self.move_of(value, "out")),
+                false => (String::new(), "out".to_string()),
+            };
             let _ = match what {
                 "get" => {
                     let at = if lent { self.lend(&format!("&{place}"), value, span)? } else { place.clone() };
@@ -7416,7 +7596,7 @@ impl<'a> Emitter<'a> {
                 _ => writeln!(
                     self.glue,
                     "static inline {gives} {helper}(sg_{name}* m, {given} key) {{ int64_t entry = sg_find_{name}(m, key); if ({missing}) return {none}; \
-                     {gives} out = {place}; {key_c} gone = m->entries[entry].m_key; {freed}sg_take_{name}(m, entry); {drop_key} (void)gone; return out; }}"
+                     {own}{gives} out = {place}; {key_c} gone = m->entries[entry].m_key; {freed}sg_take_{name}(m, entry); {drop_key} (void)gone; return {back}; }}"
                 ),
             };
             return Ok(helper);
@@ -7430,7 +7610,12 @@ impl<'a> Emitter<'a> {
             true => (format!("({option_c}){{ true, {place} }}"), format!("({option_c}){{ false }}")),
             false => (place.clone(), "NULL".to_string()),
         };
-        // The key is freed once the entry is out: taking it out reads the key.
+        // The key is freed once the entry is out: taking it out reads the key. One whose `dispose`
+        // panics leaves the value to the unwinding.
+        let (own, back) = match self.end_may_panic(key) && self.droppable(value) {
+            true => (format!("SG_OWNED({}) ", mangle(&option).expect("it has a C type")), self.move_of(&option, "out")),
+            false => (String::new(), "out".to_string()),
+        };
         let drop_key = if self.droppable(key) { self.drop_of(key, "gone") } else { String::new() };
         let _ = match what {
             // A look at the value: the map still owns it.
@@ -7451,7 +7636,7 @@ impl<'a> Emitter<'a> {
             _ => writeln!(
                 self.glue,
                 "static inline {option_c} {helper}(sg_{name}* m, {given} key) {{ int64_t entry = sg_find_{name}(m, key); if ({missing}) return {none}; \
-                 {option_c} out = {some}; {key_c} gone = m->entries[entry].m_key; {freed}sg_take_{name}(m, entry); {drop_key} (void)gone; return out; }}"
+                 {own}{option_c} out = {some}; {key_c} gone = m->entries[entry].m_key; {freed}sg_take_{name}(m, entry); {drop_key} (void)gone; return {back}; }}"
             ),
         };
         Ok(helper)
@@ -7887,6 +8072,10 @@ impl<'a> Emitter<'a> {
             let extra = called.given.as_ref().map_or(String::new(), |given| format!(", {} f", given.ctype));
             let test = called.on(&[self.item_given(&item, &params[0], &format!("&{at}"), span)?]);
             let drop = if self.droppable(&item) { format!("sg_drop_{}(&{at});", mangle(&item).ok_or_else(|| not_yet(span, &format!("the type `{table}`")))?) } else { String::new() };
+            let ended = match self.end_may_panic(&item) {
+                true => format!("sg_run_E_{name}(m->entries, stay, held, 0);"),
+                false => format!("for (int64_t i = stay; i < held; i++) {{ {drop} }}"),
+            };
             // Entries whose end is seen end in the order they had, once the table is whole again;
             // any other as soon as it is passed.
             let moved = match self.ends_seen(&item, &mut Vec::new()) {
@@ -7897,8 +8086,7 @@ impl<'a> Emitter<'a> {
                 true => format!(
                     "int64_t held = m->len, cap = 0, n = 0; sg_E_{name}* out = sg_reserve(NULL, &cap, held - stay, sizeof(sg_E_{name}), _Alignof(sg_E_{name})); \
                      for (int64_t i = first; i < held; i++) {{ if (place[i - first] == UINT32_MAX) out[n++] = m->entries[i]; else m->entries[place[i - first]] = m->entries[i]; }} \
-                     memcpy(m->entries + stay, out, (size_t)n * sizeof(sg_E_{name})); sg_free_as(out, sg_E_{name}); free(place); place = NULL; m->len = stay; \
-                     for (int64_t i = stay; i < held; i++) {{ {drop} }}"
+                     memcpy(m->entries + stay, out, (size_t)n * sizeof(sg_E_{name})); sg_free_as(out, sg_E_{name}); free(place); place = NULL; m->len = stay; {ended}"
                 ),
             };
             let _ = writeln!(
@@ -8013,15 +8201,17 @@ impl<'a> Emitter<'a> {
                 // each is asked about first, and those that go are put behind the others by way
                 // of a block of their own.
                 if self.ends_seen(item, &mut Vec::new()) {
+                    let ended = match self.end_may_panic(item) {
+                        true => format!("sg_run_{}(l->ptr, w, held, 0);", self.run_glue(item, &held)),
+                        false => format!("for (int64_t i = w; i < held; i++) sg_drop_{}(&l->ptr[i]);", mangle(item).ok_or_else(missing)?),
+                    };
                     let _ = writeln!(
                         self.glue,
                         "static void {helper}({list_c}* l{extra}) {{ SG_FREED uint8_t* gone = NULL; int64_t held = l->len, count = 0; \
                          for (int64_t i = 0; i < held; i++) {{ if (!({test})) continue; if (!gone && !(gone = calloc((size_t)held, 1))) abort(); gone[i] = 1; count++; }} \
                          if (!gone) return; int64_t cap = 0, w = 0, n = 0; {held}* out = sg_reserve(NULL, &cap, count, sizeof({held}), _Alignof({held})); \
                          for (int64_t i = 0; i < held; i++) {{ if (gone[i]) out[n++] = l->ptr[i]; else l->ptr[w++] = l->ptr[i]; }} \
-                         memcpy(l->ptr + w, out, (size_t)count * sizeof({held})); sg_free_as(out, {held}); free(gone); gone = NULL; l->len = w; \
-                         for (int64_t i = w; i < held; i++) sg_drop_{}(&l->ptr[i]); }}",
-                        mangle(item).ok_or_else(missing)?
+                         memcpy(l->ptr + w, out, (size_t)count * sizeof({held})); sg_free_as(out, {held}); free(gone); gone = NULL; l->len = w; {ended} }}"
                     );
                     return Ok((helper, returned));
                 }
@@ -8279,7 +8469,7 @@ impl<'a> Emitter<'a> {
         let (mut fields, mut drops, mut forgets) = (String::new(), String::new(), String::new());
         // The drop that counts how deep it is and the parts of its step, for a struct that holds
         // itself (`deep`).
-        let (mut deep_drops, mut steps) = (String::new(), Vec::new());
+        let (mut deep_drops, mut steps, mut parts) = (String::new(), Vec::new(), Vec::new());
         // A field that borrows is a pointer (or, for text, a pointer and a length) to what
         // someone else owns: it is never freed here. The checker has seen that it does not
         // outlive its owner.
@@ -8319,6 +8509,23 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(deep_drops, "    {}", self.drop_deeper(&ty, &place));
                 steps.push(self.step_part(&ty, &place));
                 let _ = writeln!(forgets, "    (void){};", self.move_of(&ty, &place));
+                parts.push((ty, place));
+            }
+        }
+        // Its own `dispose` comes first. One left out of the C (one that needs what this system does
+        // not run yet) has no value to run on: nothing makes one there. A `disposeAsync` is no
+        // call here, see below.
+        let awaited = self.disposes_async(&decl.name);
+        let disposed = match decl.disposable() && !self.left_out.contains(&format!("{}.{}", decl.name, if awaited { "disposeAsync" } else { "dispose" })) {
+            true => format!("f_{name}_dispose(v);"),
+            false => String::new(),
+        };
+        let first = if awaited { "" } else { disposed.as_str() };
+        for (drops, deep) in [(&mut drops, false), (&mut deep_drops, true)] {
+            if let Some(ended) = self.parts_ended(first, &parts, deep) {
+                *drops = format!("    {}\n", ended.trim_end());
+            } else if !first.is_empty() {
+                drops.insert_str(0, &format!("    {first}\n"));
             }
         }
         // An `IDisposable` value knows whether it was moved out of its place, which then holds
@@ -8326,14 +8533,7 @@ impl<'a> Emitter<'a> {
         // gives a live value.
         if decl.disposable() {
             let _ = writeln!(fields, "    uint8_t sg_gone;");
-            // A `dispose` left out of the C (one that needs what this system does not run yet)
-            // has no value to run on: nothing makes one there.
-            let ending = if self.disposes_async(&decl.name) { "disposeAsync" } else { "dispose" };
-            let call = match self.left_out.contains(&format!("{}.{ending}", decl.name)) {
-                true => String::new(),
-                false => format!("    f_{name}_dispose(v);\n"),
-            };
-            if !call.is_empty() && self.disposes_async(&decl.name) {
+            if awaited && !disposed.is_empty() {
                 // A `disposeAsync` is awaited where the value ends: the value is moved to a
                 // block of its own, which the task's list holds until its `dispose` has ended,
                 // and then what it holds ends (`sg_end_put`).
@@ -8348,10 +8548,15 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(self.glue, "static void sg_endr_S_{name}(void* p) {{\n    S_{name} held = *(S_{name}*)p;\n    S_{name}* v = &held;\n    (void)v;\n    free(p);\n{drops}}}");
                 drops = format!("    if (v->sg_gone) return;\n    v->sg_gone = 1;\n    S_{name}* held = malloc(sizeof *held);\n    if (!held) abort();\n    *held = *v;\n    sg_end_put(held, sg_ends_S_{name}, sg_endr_S_{name});\n");
             } else {
-                drops.insert_str(0, &format!("    if (v->sg_gone) return;\n    v->sg_gone = 1;\n{call}"));
+                drops.insert_str(0, "    if (v->sg_gone) return;\n    v->sg_gone = 1;\n");
             }
-            deep_drops.insert_str(0, &format!("    if (v->sg_gone) return;\n    v->sg_gone = 1;\n{call}"));
-            steps.insert(0, (false, format!("if (v->sg_gone) return SG_DEEP_DONE; v->sg_gone = 1; {} ", call.trim())));
+            deep_drops.insert_str(0, "    if (v->sg_gone) return;\n    v->sg_gone = 1;\n");
+            const GONE: &str = "if (v->sg_gone) return SG_DEEP_DONE; v->sg_gone = 1;";
+            match self.unwinds && !disposed.is_empty() {
+                // One that may panic is a step of its own: the list goes on after it.
+                true => steps.splice(0..0, [(false, format!("{GONE} ")), (true, format!("{disposed} return SG_DEEP_DONE;"))]).for_each(drop),
+                false => steps.insert(0, (false, format!("{GONE} {disposed} "))),
+            }
             let _ = writeln!(forgets, "    v->sg_gone = 1;");
         }
         fields.push_str(&gaps_before(decl.fields.len()));
@@ -8458,7 +8663,7 @@ impl<'a> Emitter<'a> {
         let mut owning = String::new();
         for (index, variant) in decl.variants.iter().enumerate() {
             let (mut fields, mut drops) = (String::new(), String::new());
-            let (mut deep_drops, mut steps) = (String::new(), Vec::new());
+            let (mut deep_drops, mut steps, mut parts) = (String::new(), Vec::new(), Vec::new());
             for field in &variant.fields {
                 let ty = self.written(&field.ty)?;
                 let mut held = Vec::new();
@@ -8472,10 +8677,16 @@ impl<'a> Emitter<'a> {
                     let _ = write!(drops, "{} ", self.drop_of(&ty, &place));
                     let _ = write!(deep_drops, "{} ", self.drop_deeper(&ty, &place));
                     steps.push(self.step_part(&ty, &place));
+                    parts.push((ty, place));
                 }
             }
             if !fields.is_empty() {
                 let _ = writeln!(members, "        struct {{ {fields}}} v{index};");
+            }
+            for (drops, deep) in [(&mut drops, false), (&mut deep_drops, true)] {
+                if let Some(ended) = self.parts_ended("", &parts, deep) {
+                    *drops = format!("{{ {ended}}} ");
+                }
             }
             if !drops.is_empty() {
                 let _ = write!(owning, " case {index}:");
@@ -8985,6 +9196,11 @@ impl<'a> Emitter<'a> {
         if ret != Ty::Void {
             let _ = writeln!(fields, "    {} sg_ret;", self.ctype(&ret, span)?);
         }
+        // Whether `sg_ret` is given while the frame still drops what it holds.
+        let leaves_with = mentions(&text, "sg_gives");
+        if leaves_with {
+            fields.push_str("    bool sg_gives;\n");
+        }
         // What the function that polls declares first: the parameters that are numbers, read
         // from the frame, and the variables of C (choice 3049).
         let (mut defines, mut undefines, mut locals) = (String::new(), String::new(), String::new());
@@ -9096,7 +9312,7 @@ impl<'a> Emitter<'a> {
         }
         bodies.push_str(&defines);
         let unwound = match self.unwinds {
-            true => Some(self.frame_unwind(&name, &frame, &hoisted.fields, params)?),
+            true => Some(self.frame_unwind(&name, &frame, &hoisted.fields, params, leaves_with.then_some(&ret))?),
             false => None,
         };
         if let Some(unwind) = &unwound {
@@ -9136,7 +9352,7 @@ impl<'a> Emitter<'a> {
     /// The tasks it still holds are let go and handed to the task, which ends once they have
     /// (`sg_left_put`, choice 2633). Run on every way out of the machine, it does nothing but
     /// while a panic unwinds.
-    fn frame_unwind(&mut self, name: &str, frame: &str, fields: &[Field], params: &[(String, String)]) -> Res<String> {
+    fn frame_unwind(&mut self, name: &str, frame: &str, fields: &[Field], params: &[(String, String)], gives: Option<&Ty>) -> Res<String> {
         let drops = std::mem::take(&mut *self.frame_drops.borrow_mut());
         let mut text = format!("static void a_unwind_{name}({frame}** sg_g) {{
     if (__builtin_expect(sg_panic_now != 2, 1)) return;
@@ -9146,6 +9362,11 @@ impl<'a> Emitter<'a> {
         // What ended before the panic, and waits for its `disposeAsync`, may borrow from what the
         // frame drops: it goes first.
         text.push_str("#if SG_CLOSING\n    if (sg_job_now->closing) sg_closing_left(sg_job_now);\n#endif\n");
+        // The newest is what a `try` was leaving with (choice 4083).
+        if let Some(ty) = gives {
+            let line = self.frame_drop("sg_f->sg_ret", ty);
+            let _ = writeln!(text, "    if (sg_f->sg_gives) {line}");
+        }
         for (cname, ty) in drops.iter().rev() {
             if !fields.iter().any(|field| field.name == *cname) && !params.iter().any(|(_, param)| param == cname) {
                 continue;
@@ -9155,17 +9376,22 @@ impl<'a> Emitter<'a> {
                 let _ = writeln!(text, "    sg_unlend(&{cname});");
                 continue;
             }
-            let held = mangle(ty).expect("what is dropped has a C type");
-            if matches!(ty, Ty::Task(_) | Ty::Group) || is_task_list(ty) {
-                self.left_glue(ty, &held);
-                let _ = writeln!(text, "    sg_left_put(&{cname}, sg_left_cut_{held}, sg_left_done_{held});");
-            } else {
-                let _ = writeln!(text, "    sg_drop_{held}(&{cname});");
-            }
+            let line = self.frame_drop(cname, ty);
+            let _ = writeln!(text, "    {line}");
         }
         text.push_str("}
 ");
         Ok(text)
+    }
+
+    /// The C statement of `frame_unwind` for one place of the frame.
+    fn frame_drop(&mut self, place: &str, ty: &Ty) -> String {
+        let held = mangle(ty).expect("what is dropped has a C type");
+        if matches!(ty, Ty::Task(_) | Ty::Group) || is_task_list(ty) {
+            self.left_glue(ty, &held);
+            return format!("sg_left_put(&{place}, sg_left_cut_{held}, sg_left_done_{held});");
+        }
+        format!("sg_drop_{held}(&{place});")
     }
 
     /// How a frame that unwinds lets go of a task, a group or a list of tasks it holds, and waits
@@ -10873,9 +11099,19 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(out, "{pad}{line}");
         }
         let _ = writeln!(out, "{pad}{{");
+        let mut returned = ret_slot.clone();
         if returns {
             let ret = self.ret.clone();
-            let _ = writeln!(out, "{inner}{} {ret_slot} = {{ 0 }};", self.ctype(&ret, iter.span)?);
+            let ctype = self.ctype(&ret, iter.span)?;
+            let start = match self.unwinds && self.droppable(&ret) {
+                true => {
+                    let (start, moved) = self.given_later(&ctype, &ret, &ret_slot);
+                    returned = moved;
+                    start
+                }
+                false => format!("{ctype} {ret_slot} = {{ 0 }};"),
+            };
+            let _ = writeln!(out, "{inner}{start}");
         }
         if left {
             let _ = writeln!(out, "{inner}int {left_slot} = 0;");
@@ -10908,7 +11144,7 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(out, "{inner}{line}");
         }
         if gives_code(&text, 2) {
-            let lines = self.leave_lines(returns.then_some(ret_slot.as_str()));
+            let lines = self.leave_lines(returns.then_some(returned.as_str()));
             let _ = writeln!(out, "{inner}if ({code} == 2) {{ {} }}", lines.join(" "));
         }
         if left {
@@ -12403,6 +12639,28 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
 
+    /// Whether what is dropped on a way out of the function may panic with the value it gives, of
+    /// the type `ty`, already made: then the value ends as the panic unwinds, before what is left
+    /// (choice 4083). `others`: the statement drops more than the variables there.
+    fn loses(&self, ty: &Ty, others: bool) -> bool {
+        let may_panic = |local: &Local| match &local.drop {
+            Some(_) => local.name != "lock",
+            None => !local.gone && self.end_may_panic(&local.ty),
+        };
+        self.unwinds && self.droppable(ty) && (others || self.scopes[self.floor()..].iter().flatten().any(may_panic))
+    }
+
+    /// The declaration of `temp`, which the parts of an expression that run only sometimes give
+    /// its value, and that value where it is used. In a program that unwinds, what a part still
+    /// drops after it may panic: the place starts empty, and the unwinding drops what is in it.
+    fn given_later(&mut self, ctype: &str, ty: &Ty, temp: &str) -> (String, String) {
+        if !self.unwinds || !self.droppable(ty) {
+            return (format!("{ctype} {temp};"), temp.to_string());
+        }
+        let moved = self.move_of(ty, temp);
+        (format!("{} = {{ 0 }}; (void){moved};", self.owned(ctype, ty, temp)), moved)
+    }
+
     /// The lines of a `return`: the value is ready before anything it may be made from is
     /// dropped. `pending`: what the statement around it still has to drop, when the `return`
     /// stands inside an expression (`x ?? return y`). Uses up the lines waiting in `pre` and `post`.
@@ -12415,15 +12673,20 @@ impl<'a> Emitter<'a> {
         };
         let mut lines = std::mem::take(&mut self.pre);
         let post: Vec<String> = std::mem::take(&mut self.post).into_iter().rev().collect();
+        let loses = self.loses(&ret, !post.is_empty() || !pending.is_empty());
         let drops = self.drops(self.floor());
         match value {
             Some(value) if !drops.is_empty() || !post.is_empty() || !pending.is_empty() => {
                 let (ctype, temp) = (self.ctype(&ret, span)?, self.temp());
-                lines.push(format!("{ctype} {temp} = {value};"));
+                let (made, given) = match loses {
+                    true => (self.owned(&ctype, &ret, &temp), self.move_of(&ret, &temp)),
+                    false => (format!("{ctype} {temp}"), temp),
+                };
+                lines.push(format!("{made} = {value};"));
                 lines.extend(post);
                 lines.extend(pending.iter().cloned());
                 lines.extend(drops);
-                lines.push(self.return_line(Some(&temp)));
+                lines.push(self.return_line(Some(&given)));
             }
             Some(value) => lines.push(self.return_line(Some(&value))),
             None => {
@@ -17153,8 +17416,9 @@ impl<'a> Emitter<'a> {
                 let (holds, held) = self.held_in(&left.ty, &temp).expect("tested above");
                 let held = if expr.copies_success() { format!("(*{held})") } else { held };
                 let (result_ctype, result) = (self.ctype(&expr.ty, expr.span)?, self.temp());
+                let (start, given) = self.given_later(&result_ctype, &expr.ty, &result);
                 self.pre.push(format!("{ctype} {temp} = {value};"));
-                self.pre.push(format!("{result_ctype} {result};"));
+                self.pre.push(start);
                 let before = (self.pre.len(), self.post.len());
                 self.maybe += 1;
                 self.unwind = !head;
@@ -17169,7 +17433,7 @@ impl<'a> Emitter<'a> {
                     None => String::new(),
                 };
                 self.pre.push(format!("if ({holds}) {{ {result} = {held}; }} else {{ {dropped}{pre}{result} = {right_value};{post} }}"));
-                Ok(result)
+                Ok(given)
             }
             // The right side runs only when there is no value. On a `Result` the error is dropped first.
             ExprKind::Coalesce { left, right, on_result } => {
@@ -17207,10 +17471,11 @@ impl<'a> Emitter<'a> {
                             Some(error) => format!("{} ", self.drop_of(error, &format!("{temp}.u.v1.m_cause"))),
                             None => String::new(),
                         };
+                        let (start, given) = self.given_later(&result_ctype, &expr.ty, &result);
                         self.pre.push(format!("{ctype} {temp} = {value};"));
-                        self.pre.push(format!("{result_ctype} {result};"));
+                        self.pre.push(start);
                         self.pre.push(format!("if ({holds}) {{ {result} = {held}; }} else {{ {dropped}{pre}{result} = {fallback};{post} }}"));
-                        return Ok(result);
+                        return Ok(given);
                     }
                     // A borrow could point at what was made for it.
                     (false, _) => return Err(not_yet(right.span, "a value that needs a temporary on the right of `??`").hint("give it a name first")),
@@ -17284,9 +17549,12 @@ impl<'a> Emitter<'a> {
                         format!("(({}){{ .tag = 1, .u.v1 = {{ {cause} }} }})", self.ctype(&ret, expr.span)?)
                     }
                 };
-                // What is returned is made of the opened value alone, so it can be written last.
+                // What is returned is made of the opened value alone, so it can be written last,
+                // unless what is dropped before it may panic: the error is then held by a name, or
+                // by the frame.
                 let mut exit: Vec<String> = unwind.then(|| UNWIND.to_string()).into_iter().collect();
                 exit.extend(self.post.iter().rev().cloned());
+                let loses = matches!(kind, TryKind::Result(_)) && self.loses(&ret, !exit.is_empty());
                 if self.awaits.is_some() {
                     // In an async function the rest of the way out is written after the body,
                     // where a task it has to await on the way can be awaited.
@@ -17301,7 +17569,13 @@ impl<'a> Emitter<'a> {
                         Some(body) => {
                             body.leaves.set(true);
                             let _ = writeln!(block, "    {}", code_line(2, true));
-                            exit.push(format!("sg_yr{} = {returned}; goto {label};", body.id));
+                            exit.insert(if loses { 0 } else { exit.len() }, format!("sg_yr{} = {returned};", body.id));
+                            exit.push(format!("goto {label};"));
+                        }
+                        None if loses => {
+                            block.push_str("    return true;\n");
+                            exit.insert(0, format!("sg_f->sg_ret = {returned}; sg_f->sg_gives = true;"));
+                            exit.push(format!("goto {label};"));
                         }
                         None => {
                             block.push_str("    return true;\n");
@@ -17310,8 +17584,17 @@ impl<'a> Emitter<'a> {
                     }
                     self.exit_blocks.push(block);
                 } else {
-                    exit.extend(self.drops(self.floor()));
-                    exit.push(self.return_line(Some(&returned)));
+                    let drops = self.drops(self.floor());
+                    let given = match loses {
+                        true => {
+                            let (ctype, held) = (self.ctype(&ret, expr.span)?, self.temp());
+                            exit.insert(0, format!("{} = {returned};", self.owned(&ctype, &ret, &held)));
+                            self.move_of(&ret, &held)
+                        }
+                        false => returned,
+                    };
+                    exit.extend(drops);
+                    exit.push(self.return_line(Some(&given)));
                 }
                 self.open(&inner.ty, &temp, value, exit, inner.span)
             }
@@ -17393,6 +17676,7 @@ impl<'a> Emitter<'a> {
             // that come before it are computed before it too (see `in_order`).
             ExprKind::Match { .. } | ExprKind::Cond { .. } | ExprKind::Select { .. } if !matches!(expr.ty, Ty::Void | Ty::Never) && self.ctype(&expr.ty, expr.span).is_ok() => {
                 let (ctype, temp) = (self.ctype(&expr.ty, expr.span)?, self.temp());
+                let (start, given) = self.given_later(&ctype, &expr.ty, &temp);
                 let (pre, post) = (std::mem::take(&mut self.pre), std::mem::take(&mut self.post));
                 // What the statement keeps so far is freed on every way out of an arm. Not first
                 // in its statement, a way out also drops what `in_order` keeps before it, at the
@@ -17404,8 +17688,8 @@ impl<'a> Emitter<'a> {
                     self.scopes.push(vec![Local { name: String::new(), cname: String::new(), ty: Ty::Void, gone: false, drop: Some(drop) }]);
                 }
                 let (ways_out, gone) = (self.ways_out, self.gone());
-                let mut text = format!("{ctype} {temp};\n");
-                let written = self.branch_stmt(expr, &Dest::Place(temp.clone(), expr.ty.clone()), 1, &mut text);
+                let mut text = format!("{start}\n");
+                let written = self.branch_stmt(expr, &Dest::Place(temp, expr.ty.clone()), 1, &mut text);
                 if kept {
                     self.scopes.pop();
                 }
@@ -17423,7 +17707,7 @@ impl<'a> Emitter<'a> {
                     self.gone_only_if(&gone);
                 }
                 self.pre.push(text.trim_end().to_string());
-                Ok(temp)
+                Ok(given)
             }
             ExprKind::Match { .. } | ExprKind::Cond { .. } | ExprKind::Select { .. } => {
                 let (what, start) = branch_words(expr);

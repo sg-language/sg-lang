@@ -378,6 +378,12 @@ static inline void sg_task_free(void* t) {
     if (((sg_task*)t)->aligned) sg_aligned_free(t);
     else free(t);
 }
+#if SG_UNWIND
+/* The block of a task that is dropped, freed once what it gave has ended, as a panic of a
+   `dispose` goes through the drop too (see `SG_PART`). */
+static inline void sg_task_ending(sg_task** t) { sg_task_free(*t); }
+#define SG_TASK_ENDING __attribute__((cleanup(sg_task_ending), unused)) sg_task*
+#endif
 /* A thread of a task is waited for as the others are, so that the count sees it (`sg_awake`),
    and then joined, which is quick. */
 static inline void sg_task_join(sg_task* task, const char* loc) {

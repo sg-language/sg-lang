@@ -1,0 +1,218 @@
+-- shared struct
+bad
+close bad
+close b
+-- shared locked list
+2
+close bad
+close b
+-- shared locked list cleared
+2
+close bad
+close b
+-- list of T*
+2
+close bad
+close b
+-- T* of pair
+bad
+close bad
+close b of bad
+-- union
+false
+close bad
+close b
+-- option of pair
+false
+close bad
+close b of bad
+-- interface
+square
+close bad
+close b
+-- list of interfaces
+2
+square
+close bad
+close b
+square
+close c
+close d
+-- items
+2
+close bad
+close b of bad
+close y
+close b of y
+-- items set again
+close bad
+close b of bad
+close z
+close b of z
+close y
+close b of y
+-- two variables
+a
+bad
+close bad
+close b of bad
+close a
+close b of a
+-- a parameter
+close bad
+close b of bad
+close a
+-- a parameter beside another call
+close x
+close b of x
+close bad
+close b of bad
+-- a match taken apart
+5
+close b
+close bad
+-- an argument with others made
+close bad
+close b of bad
+close x
+-- value with no name
+b of bad
+close bad
+close b of bad
+after the groups
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_owned.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_owned.sg:206:21
+ 206 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_owned.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_owned.sg:206:21
+ 206 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_owned.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_owned.sg:206:21
+ 206 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_owned.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_owned.sg:206:21
+ 206 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_owned.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_owned.sg:206:21
+ 206 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_owned.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_owned.sg:206:21
+ 206 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_owned.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_owned.sg:206:21
+ 206 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_owned.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_owned.sg:206:21
+ 206 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_owned.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_owned.sg:206:21
+ 206 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_owned.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_owned.sg:206:21
+ 206 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_owned.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_owned.sg:206:21
+ 206 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_owned.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_owned.sg:206:21
+ 206 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_owned.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_owned.sg:206:21
+ 206 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_owned.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_owned.sg:206:21
+ 206 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_owned.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_owned.sg:206:21
+ 206 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_owned.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_owned.sg:206:21
+ 206 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_owned.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_owned.sg:206:21
+ 206 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^

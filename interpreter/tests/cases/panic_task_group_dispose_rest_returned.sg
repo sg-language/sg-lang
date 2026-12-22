@@ -1,0 +1,307 @@
+// A `dispose` that panics in a task of a `TaskGroup` while a value is on its way out of a function
+// or an expression: the value ends too, before what is left, being the newest (choice 4083).
+struct Slot : IDisposable {
+    string name
+
+    public void dispose(ref this) {
+        print($"close {this.name}")
+        if this.name.startsWith("bad") {
+            panic("the end of a slot")
+        }
+    }
+}
+
+struct Pair {
+    Slot a
+    Slot b
+}
+
+union Kind {
+    None
+    Two(Slot a, string text, Slot b)
+}
+
+Pair giving() {
+    var a = open("bad")
+    print(a.name)
+    return pair("given")
+}
+
+Pair givingNamed() {
+    var given = pair("given")
+    var a = open("bad")
+    print(a.name)
+    return given
+}
+
+Result<Pair, Slot> carrying(bool fails) {
+    var a = open("bad")
+    print(a.name)
+    if fails {
+        return Error(open("error"))
+    }
+    return Ok(pair("given"))
+}
+
+Result<int, Slot> refusing() {
+    return Error(open("error"))
+}
+
+Result<Pair, Slot> trying() {
+    var a = open("bad")
+    print(a.name)
+    var n = try refusing()
+    print(n)
+    return Ok(pair("given"))
+}
+
+async Pair givingAsync() {
+    var a = open("bad")
+    await Task.delay(1)
+    print(a.name)
+    return pair("given")
+}
+
+async Pair givingNamedAsync() {
+    var given = pair("given")
+    var a = open("bad")
+    await Task.delay(1)
+    print(a.name)
+    return given
+}
+
+async Result<Pair, Slot> tryingAsync() {
+    var a = open("bad")
+    await Task.delay(1)
+    print(a.name)
+    var n = try refusing()
+    print(n)
+    return Ok(pair("given"))
+}
+
+Pair givingWithOthers() {
+    var x = open("x")
+    var a = open("bad")
+    var y = open("y")
+    print($"{a.name}{x.name}{y.name}")
+    if a.name == "bad" {
+        var inner = open("inner")
+        print(inner.name)
+        return pair("given")
+    }
+    return pair("other")
+}
+
+async Pair givingWithOthersAsync() {
+    var x = open("x")
+    var a = open("bad")
+    var y = open("y")
+    await Task.delay(1)
+    print($"{a.name}{x.name}{y.name}")
+    if a.name == "bad" {
+        var inner = open("inner")
+        await Task.delay(1)
+        print(inner.name)
+        return pair("given")
+    }
+    return pair("other")
+}
+
+Pair givingFromInner() {
+    var x = open("x")
+    if x.name == "x" {
+        var inner = open("bad")
+        print(inner.name)
+        return pair("given")
+    }
+    return pair("other")
+}
+
+yield int upTo(int count) {
+    var guard = open("bad")
+    for i in 0..count {
+        yield i
+    }
+    print(guard.name)
+}
+
+Pair givingFromLoop() {
+    for i in upTo(3) {
+        var each = open($"each {i}".toString())
+        if i == 1 {
+            return pair(each.name.clone())
+        }
+    }
+    return pair("other")
+}
+
+Pair? maybe(bool some) {
+    if some {
+        return pair("some")
+    }
+    return null
+}
+
+nint counted(Pair taken) {
+    return taken.a.name.length()
+}
+
+Slot open(string name) {
+    return Slot { name = name }
+}
+
+Pair pair(string name) {
+    return Pair { a = open(name.clone()), b = open($"b of {name}".toString()) }
+}
+
+void ofReturned() {
+    print("-- returned")
+    var p = giving()
+    print(p.a.name)
+}
+
+void ofReturnedByName() {
+    print("-- returned by name")
+    var p = givingNamed()
+    print(p.a.name)
+}
+
+void ofReturnedOk() {
+    print("-- returned Ok")
+    match carrying(false) {
+        Ok(p) => print(p.a.name)
+        Error(e) => print(e.name)
+    }
+}
+
+void ofReturnedError() {
+    print("-- returned Error")
+    match carrying(true) {
+        Ok(p) => print(p.a.name)
+        Error(e) => print(e.name)
+    }
+}
+
+void ofLeftByTry() {
+    print("-- left by try")
+    match trying() {
+        Ok(p) => print(p.a.name)
+        Error(e) => print(e.name)
+    }
+}
+
+void ofReturnedWithOthers() {
+    print("-- returned with others")
+    var p = givingWithOthers()
+    print(p.a.name)
+}
+
+void ofReturnedFromABlock() {
+    print("-- returned from a block")
+    var p = givingFromInner()
+    print(p.a.name)
+}
+
+void ofReturnedFromALoop() {
+    print("-- returned from a loop")
+    var p = givingFromLoop()
+    print(p.a.name)
+}
+
+void ofTheValueOfAMatch() {
+    print("-- the value of a match")
+    var p = match Kind.Two(open("bad"), "t".clone(), open("b")) {
+        None => pair("none")
+        Two(a, text, b) => pair($"{a.name}{text}{b.name}".toString().replaceAll("bad", "x"))
+    }
+    print(p.a.name)
+}
+
+void ofAMatchInAnExpression() {
+    print("-- a match in an expression")
+    print(counted(match Kind.Two(open("bad"), "t".clone(), open("b")) {
+        None => pair("none")
+        Two(a, text, b) => pair($"{a.name}{text}{b.name}".toString().replaceAll("bad", "x"))
+    }))
+}
+
+void ofTheRightOf() {
+    print("-- the right of ??")
+    var p = maybe(false) ?? pair(pair("bad").a.name.replaceAll("bad", "x"))
+    print(p.a.name)
+}
+
+void ofInAnExpression() {
+    print("-- ?? in an expression")
+    print(counted(maybe(false) ?? pair(pair("bad").a.name.replaceAll("bad", "x"))))
+}
+
+async void ending(int which) {
+    await Task.delay(1)
+    match which {
+        0 => ofReturned()
+        1 => ofReturnedByName()
+        2 => ofReturnedOk()
+        3 => ofReturnedError()
+        4 => ofLeftByTry()
+        5 => ofReturnedWithOthers()
+        6 => ofReturnedFromABlock()
+        7 => ofReturnedFromALoop()
+        8 => ofTheValueOfAMatch()
+        9 => ofAMatchInAnExpression()
+        10 => ofTheRightOf()
+        _ => ofInAnExpression()
+    }
+    print("not here")
+}
+
+async void ofReturnedWaits() {
+    await Task.delay(1)
+    var p = await givingAsync()
+    print(p.a.name)
+    await Task.delay(1)
+}
+
+async void ofReturnedByNameWaits() {
+    await Task.delay(1)
+    var p = await givingNamedAsync()
+    print(p.a.name)
+    await Task.delay(1)
+}
+
+async void ofLeftByTryWaits() {
+    await Task.delay(1)
+    match await tryingAsync() {
+        Ok(p) => print(p.a.name)
+        Error(e) => print(e.name)
+    }
+    await Task.delay(1)
+}
+
+async void ofReturnedWithOthersWaits() {
+    await Task.delay(1)
+    var p = await givingWithOthersAsync()
+    print(p.a.name)
+    await Task.delay(1)
+}
+
+async void alone(Task<void> task) {
+    var group = TaskGroup()
+    group.add(task)
+    await group.whenAll()
+}
+
+async void main() {
+    for which in 0..12 {
+        await alone(ending(which))
+    }
+    print("-- returned, in a function that waits")
+    await alone(ofReturnedWaits())
+    print("-- returned by name, in a function that waits")
+    await alone(ofReturnedByNameWaits())
+    print("-- left by try, in a function that waits")
+    await alone(ofLeftByTryWaits())
+    print("-- returned with others, in a function that waits")
+    await alone(ofReturnedWithOthersWaits())
+    print("after the groups")
+}

@@ -1,0 +1,185 @@
+-- tree, own
+2
+node bad
+close s
+node x
+close slot of x
+node y
+close slot of y
+-- tree, inside
+2
+node top
+close s
+node bad
+close slot of bad
+node y
+close slot of y
+-- tree, no dispose of its own
+2
+close s
+close o
+close bad
+close x
+close y
+close z
+-- chain
+bad
+close bad
+close o
+close x
+close y
+-- chain behind T*
+a
+close a
+close bad
+close x
+close y
+-- deep chain, near
+1
+deep 3
+close of the stop
+deep 100
+deep 200
+deep 300
+deep 400
+deep 500
+deep 600
+deep 700
+close end
+-- deep chain, far
+1
+deep 100
+deep 200
+deep 300
+deep 400
+deep 500
+close of the stop
+deep 600
+deep 700
+close end
+-- deep chain, last
+1
+deep 100
+deep 200
+deep 300
+deep 400
+deep 500
+deep 600
+deep 700
+close end
+-- tree union
+false
+close a
+close bad
+close b
+close c
+close d
+close e
+-- tree, inside, in a function that waits
+2
+node top
+close s
+node bad
+close slot of bad
+node y
+close slot of y
+-- deep chain, far, in a function that waits
+1
+deep 100
+deep 200
+deep 300
+deep 400
+deep 500
+close of the stop
+deep 600
+deep 700
+close end
+after the groups
+panic: the end of a node
+  --> panic_task_group_dispose_rest_deep.sg:23:13
+ 23 |             panic("the end of a node")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_deep.sg:175:21
+ 175 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a node
+  --> panic_task_group_dispose_rest_deep.sg:23:13
+ 23 |             panic("the end of a node")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_deep.sg:175:21
+ 175 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_deep.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_deep.sg:175:21
+ 175 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_deep.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_deep.sg:175:21
+ 175 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_deep.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_deep.sg:175:21
+ 175 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a deep one
+  --> panic_task_group_dispose_rest_deep.sg:51:13
+ 51 |             panic("the end of a deep one")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_deep.sg:175:21
+ 175 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a deep one
+  --> panic_task_group_dispose_rest_deep.sg:51:13
+ 51 |             panic("the end of a deep one")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_deep.sg:175:21
+ 175 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a deep one
+  --> panic_task_group_dispose_rest_deep.sg:51:13
+ 51 |             panic("the end of a deep one")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_deep.sg:175:21
+ 175 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_deep.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ending` started here:
+  --> panic_task_group_dispose_rest_deep.sg:175:21
+ 175 |         await alone(ending(which))
+     |                     ^^^^^^^^^^^^^
+panic: the end of a node
+  --> panic_task_group_dispose_rest_deep.sg:23:13
+ 23 |             panic("the end of a node")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ofTreeInsideWaits` started here:
+  --> panic_task_group_dispose_rest_deep.sg:178:17
+ 178 |     await alone(ofTreeInsideWaits())
+     |                 ^^^^^^^^^^^^^^^^^^^
+panic: the end of a deep one
+  --> panic_task_group_dispose_rest_deep.sg:51:13
+ 51 |             panic("the end of a deep one")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ofDeepChainFarWaits` started here:
+  --> panic_task_group_dispose_rest_deep.sg:180:17
+ 180 |     await alone(ofDeepChainFarWaits())
+     |                 ^^^^^^^^^^^^^^^^^^^^^

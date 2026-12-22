@@ -171,9 +171,10 @@ or given to one that waits for it, but it never goes to another task.
 A panic in a task of a group ends that task alone, from the moment it is given to the group, and so does one
 in a task that such a task started. The message is written at once, with the line that started the task.
 The task unwinds as a `return` would: what its functions hold is dropped and `dispose` runs, and the tasks it
-started and did not wait for are cut and waited for. Whoever waits for it (`await`, `wait`, `Task.whenAll`)
-panics in turn where it waits, with no second message, so the panic goes up to the task the group holds,
-which the group lets go. The other tasks go on. When `main` then ends, the program ends with 1 (`exit(n)`
+started and did not wait for are cut and waited for. When it is a `dispose` that panics, the rest of the value
+it ended is let go of as well: its other fields, the other items of its list. Whoever waits for the task
+(`await`, `wait`, `Task.whenAll`) panics in turn where it waits, with no second message, so the panic goes up to
+the task the group holds, which the group lets go. The other tasks go on. When `main` then ends, the program ends with 1 (`exit(n)`
 keeps `n`), and in a test the test fails. The program still ends at once on a panic outside a group, in a
 `lock` block, while a static value is being found, on a stack or a memory that ran out, and on a second
 panic as a task unwinds. On Windows on Arm every panic ends the program.

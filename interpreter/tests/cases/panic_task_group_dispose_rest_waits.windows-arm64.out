@@ -1,0 +1,11 @@
+-- list, in a function that waits
+3
+close bad
+panic: the end of a slot
+  --> panic_task_group_dispose_rest_waits.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ofListWaits` started here:
+  --> panic_task_group_dispose_rest_waits.sg:264:17
+ 264 |     await alone(ofListWaits())
+     |                 ^^^^^^^^^^^^^
