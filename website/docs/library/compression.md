@@ -412,10 +412,6 @@ done: true
 
 The first message holds the header of gzip; the last piece, its end and checksum, opens into nothing.
 
-## How fast
-
-On an Apple M3 Max text compresses at level 6 in zlib's time or less, and opens in 1.31 times zlib's time
-([the tables](../benchmarks/library.md#compression)). A program that needs zlib's speed calls zlib through C,
-as the [zlib example](https://github.com/sg-language/sg-lang/tree/main/interpreter/examples/zlib) does.
+A program that needs zlib itself calls it through C, as the [zlib example](https://github.com/sg-language/sg-lang/tree/main/interpreter/examples/zlib) does.
 
 [Zip archives](./zip.md) are built on `Deflate`.

@@ -307,10 +307,6 @@ It prints:
 stopped
 ```
 
-Measured on Linux, the group costs nothing beside a list, and a limit on the time of a request costs 3 to 4% of
-the answers; beside 10,000 clients that send a byte a second, that limit closes all of them within its 5 seconds
-([Servers](../benchmarks/server.md#a-group-of-tasks-slow-clients-and-a-limit-on-a-request)).
-
 ## `Channel<T>` and `Sender<T>`
 
 A channel carries items from its senders to its receivers, in the order they were sent. It has no `close`:

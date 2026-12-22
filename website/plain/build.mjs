@@ -3,7 +3,7 @@
 // the language (`../words/`) and the front page (`home.html`); nothing is copied by hand.
 //
 // What it makes:
-// - a page for every Markdown page of `../docs/` (Learn, Library, Benchmarks, About, Status), with the pages of
+// - a page for every Markdown page of `../docs/` (Learn, Library, About, Status), with the pages of
 //   its section beside it;
 // - the Reference: the index of every name (`../words/index.txt`, the pages of `../words/`, and the types and
 //   modules of the library, taken from the headings of `../docs/library/`), and a page for each word;
@@ -132,7 +132,6 @@ const SECTIONS = [
   { id: 'reference', title: 'Reference', work: 'SG Reference', description: 'Every word, type and sign of the language, each with its own page.' },
   { id: 'library', title: 'Library', work: 'SG Library', description: 'The types that come with SG, each with its methods.' },
   { id: 'manual', title: 'Manual', work: 'SG Manual', description: 'The manual pages, as man shows them in a terminal.' },
-  { id: 'benchmarks', title: 'Benchmarks', work: 'SG Benchmarks', description: 'How fast SG is, and how it is measured.' },
   { id: 'about', title: 'About', work: 'About SG', description: 'Why SG, and where to talk about it.' },
 ];
 // The site in a tab: the front page, and the pages that are in no section (Status, the page for no page).
@@ -149,7 +148,7 @@ sectionPages.learn.push(addDoc(join(docs, 'learn/install.md'), 'learn'));
 sectionPages.learn.push(addDoc(join(docs, 'learn/tour.md'), 'learn'));
 sectionPages.learn.push({ group: BOOK, pages: ordered(join(docs, 'learn/book')).map((src) => addDoc(src, 'learn', { work: BOOK })) });
 if (existsSync(join(docs, 'learn/for-rust.md'))) sectionPages.learn.push(addDoc(join(docs, 'learn/for-rust.md'), 'learn'));
-for (const id of ['library', 'benchmarks', 'about']) {
+for (const id of ['library', 'about']) {
   const folder = join(docs, id);
   if (existsSync(folder)) for (const src of ordered(folder)) sectionPages[id].push(addDoc(src, id));
 }
@@ -540,7 +539,8 @@ const NAV = [
   ['Reference', 'reference/index.html', 'reference'],
   ['Library', 'library/index.html', 'library'],
   ['Manual', 'manual/index.html', 'manual'],
-  ['Benchmarks', 'benchmarks/index.html', 'benchmarks'],
+  // The numbers are in the repository alone (choice 4058): the menu leads there.
+  ['Benchmarks', 'https://github.com/sg-language/sg-lang/tree/main/benchmarks', 'benchmarks'],
   ['Status', 'status.html', 'status'],
   ['About', 'about/index.html', 'about'],
 ];

@@ -303,9 +303,6 @@ U+0301 COMBINING ACUTE ACCENT. The normal forms of Unicode (UAX #15), in which t
 `Unicode`'s: `Unicode.normalize(text, NormalizationForm.C)` and `Unicode.isNormalized`
 ([Normal forms of Unicode](./unicode.md)).
 
-`c.category()` of every character of 100 MB of text in many writings takes 0.46 seconds on an Apple M3 Max,
-against 0.49 for Rust's ICU4X ([the tables](../benchmarks/library.md#unicode)).
-
 ## Writing values into text
 
 Inside `$"..."` a width and a letter may follow a value, as in C#: `{n,5}` takes at least five characters with

@@ -197,11 +197,6 @@ the entry is larger than the limit
 A name in a message is quoted, and what is not seen or drives a terminal is escaped, so a name in an archive
 cannot forge what a program prints.
 
-## How fast
-
-70,000 small entries are read in 31 ms and written in 96 ms on an Apple M3 Max, and a large entry opens at
-the speed of [`Deflate`](./compression.md#how-fast) ([the tables](../benchmarks/library.md#zip)).
-
 Not yet: encryption, methods other than stored and deflated (bzip2, LZMA, Zstandard), the comments of an
 archive, the modes of Unix and links, and an archive written into memory: the writer owns its target and
 closes it, so the bytes of a `MemoryWriter` given to it go with it.

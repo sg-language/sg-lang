@@ -35,7 +35,7 @@ are built and tested on Linux, macOS and Windows; what is written here can still
 Every test program runs both in the interpreter and compiled, under the address, undefined-behaviour and
 thread sanitizers, and the two must print the same. Real programs (`grep`, `wc`, `jq`, a key-value store,
 servers, and [gifsicle](https://github.com/sg-language/sg-gifsicle), which writes the same bytes as the C
-original) are written in SG and measured: [Benchmarks](./benchmarks/index.md) has the numbers, the cases SG
+original) are written in SG and measured: [Benchmarks](https://github.com/sg-language/sg-lang/tree/main/benchmarks) has the numbers, the cases SG
 loses as well as those it wins.
 
 ## Not yet

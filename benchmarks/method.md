@@ -109,7 +109,7 @@ prove are never taken. Where SG is slower, the first question is often whether a
 information, and lists each check left in the machine code by its line of SG, with the kind of check, how many
 copies are left (a function inlined in several places can leave one in each) and the functions they ended up in.
 It does not say how hot a check is; a profiler says that. It says whether a change (an `assert`, a slice taken once
-before the loop, a `for` over the items) took a check away <!-- site: leave out -->([choice 2308](../design/decisions/2026-11-29.md#checks-left))<!-- site: end -->.
+before the loop, a `for` over the items) took a check away ([choice 2308](../design/decisions/2026-11-29.md#checks-left)).
 
 ```
 $ python3 bench/checks_left.py ../trials/lox/sg

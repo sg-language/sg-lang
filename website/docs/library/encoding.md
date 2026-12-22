@@ -763,8 +763,3 @@ void main() {
 10.0.0.0/24
 ```
 
-## How fast
-
-On an Apple M3 Max, 100 MB go into Base64 in 0.069 seconds and come back in 0.066, against 0.050 and 0.057
-for Rust's `base64` ([the tables](../benchmarks/library.md#encoding)).
-

@@ -42,11 +42,9 @@ Apple M3 Max, macOS 27, best of five runs, 29 November 2026, with `main`'s stack
 - **The product at 256 and 512** is 1.4 times C. That is where the arrays lie, not the code SG writes: the same
   C with its three arrays on the stack instead of `static` takes 149 ms at 256, as SG does. The flat list, whose
   items are on the heap, takes C's time.
-<!-- site: leave out -->
 - **The stencil at 64** took 186 ms before `main`'s stack was made 1 GB less 1 MB: on macOS the top of a stack
   of 1 GB lay on `0x7040000000`, and on the M3 two arrays on either side of such an address are read and
   written up to seven times slower ([the choice](../design/decisions/2026-11-29.md#stack-size)).
-<!-- site: end -->
 - **A list of rows** is 2.8 to 5 times C: each row is a block of its own, reached through the list.
 - **Zig** is 1.6 to 2.6 times C here, since Zig 0.17.1 does not turn these loops into vector instructions: its
   LLVM IR holds no vector type, in each of four ordinary ways of writing them (global arrays, arrays in `main`,

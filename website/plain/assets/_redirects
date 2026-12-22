@@ -16,4 +16,8 @@
 # the history of the project, the map of the repository and the list of what is still slower are kept there.
 /about/history              https://github.com/sg-language/sg-lang/blob/main/design/history.md            301
 /about/repository           https://github.com/sg-language/sg-lang/blob/main/design/repository.md         301
-/benchmarks/slower-than-c   https://github.com/sg-language/sg-lang/blob/main/benchmarks/slower-than-c.md  301
+
+# The benchmarks are in the repository alone (choice 4058).
+/benchmarks                 https://github.com/sg-language/sg-lang/tree/main/benchmarks                   301
+/benchmarks/                https://github.com/sg-language/sg-lang/tree/main/benchmarks                   301
+/benchmarks/:page           https://github.com/sg-language/sg-lang/blob/main/benchmarks/:page.md          301

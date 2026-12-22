@@ -190,8 +190,7 @@ hash made slow on purpose.
 key of the first step) before they return. The keys a program holds are its own to wipe, with
 `Memory.zeroSecurely`.
 
-## How fast
+## The processor's own instructions
 
 A compiled program uses the processor's SHA instructions where it has them (for SHA-384 and SHA-512, those of
-ARM64); the hash is the same either way. With SHA-256 a gigabyte takes 0.41 seconds on an Apple M3 Max, where OpenSSL takes 0.35
-([the tables](../benchmarks/library.md#hash)).
+ARM64); the hash is the same either way.

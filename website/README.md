@@ -7,14 +7,15 @@ wildcat logo. How to build and check it is in [`plain/README.md`](plain/README.m
 - **What goes on the site** (choice [2316](../design/decisions/2026-11-29.md#site-for-developers)): what a
   developer using SG needs: what a thing is, how to write it, what it does, examples, errors, limits, costs. The
   reasons of the design, choice and slice numbers, the history of the project and its process stay in the
-  repository (`design/`, `interpreter/docs/`, `benchmarks/`); a page says what is, not how it came to be.
+  repository (`design/`, `interpreter/docs/`); a page says what is, not how it came to be. What was measured is in
+  the repository's `benchmarks/` alone (choice [4058](../design/decisions/2026-12-22.md#the-numbers-in-the-repository-alone)):
+  the menu leads there, and no page of the site gives a time or a ratio against another language.
 - `docs/` holds the pages: `learn/` (install, the tour, the book), `library/`, `about/` (why SG, and the
   community: the mailing list, Discussions and where each kind of question goes) and `status.md`. A page of
   `library/` is a module of the library in the index `sg help` reads, unless its front matter says `guide: true`:
   a page that shows how the parts go together.
-  `learn/for-rust.md` is made from `design/06-rust-to-sg.md`, and `benchmarks/` from the repository's
-  `benchmarks/` (all but `slower-than-c.md`), by `scripts/sync-docs.mjs` before every build: change those files,
-  not the copies. They are the repository's full record, so the copy leaves out the numbers of choices and slices,
+  `learn/for-rust.md` is made from `design/06-rust-to-sg.md` by `scripts/sync-docs.mjs` before every build: change
+  that file, not the copy. It is the repository's full record, so the copy leaves out the numbers of choices and slices,
   and what lies between `<!-- site: leave out -->` and `<!-- site: end -->`: whole paragraphs, lists or tables
   with each marker on a line of its own, or a part of one line (a sentence, a part of a table's cell) with both
   markers on that line.

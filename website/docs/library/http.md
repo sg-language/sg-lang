@@ -103,8 +103,7 @@ goes to another task.
 `HttpConnection<S>` is generic in the type of its stream, `where S : IStream`, and the type is found from
 the stream given, so it is written only where a connection or a request is named: `ref
 HttpConnection<TcpStream> conn`, `read HttpRequest<TcpStream> req`. A read and a write are then calls of
-that type, with no table between: through a table they cost 1.5% of the processor's time for each answer
-([measured](../benchmarks/library.md#http)). A stream chosen when the program runs, behind an `IStream*`,
+that type, with no table between, which each answer would pay for. A stream chosen when the program runs, behind an `IStream*`,
 is served through a struct of the program's own that names `IStream` and passes each call to it.
 
 ## `HttpServer`
@@ -2181,13 +2180,6 @@ that is not segments of one. An `open enum`, printed in words.
 it is sent: methods are told apart by case. An `open union`, matched by name: `if req.method() is Get or Head`.
 `HttpMethod.parse(token)` gives the method a token names, or `null` when the text is not a token; `print`
 writes the token.
-
-## How fast
-
-`HttpServer` is not measured yet. An HTTP server written on `HttpConnection`, with its limits on, answers within
-2.2% of one written by hand on `TcpStream` ([the tables](../benchmarks/library.md#http)). A server of files written on it answers files of
-1 MB and more at the rate of the same server in C, and files of 1 KB at 0.71 times it
-([Servers](../benchmarks/server.md#files)).
 
 ## Not here yet
 

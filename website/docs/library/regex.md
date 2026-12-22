@@ -233,9 +233,7 @@ It prints:
 A pattern is compiled to a program, and the program is run by lazy DFAs, as RE2 and Rust's `regex` run it:
 a state of the automaton is made the first time a search needs it and kept in the `Regex` for the next search,
 up to about 2 MB for each DFA; past that its states are let go and made again. Plain text that every match
-holds is looked for first, so a text without it is passed over at the speed of a search for text. Over 100 MB
-of a log, `isMatchBytes` of `[a-z]+[0-9]+@example\.com (PUT|DELETE)` on each line takes about the time of Rust's
-`regex::bytes` ([grep](../benchmarks/programs.md#grep)).
+holds is looked for first, so a text without it is passed over at the speed of a search for text.
 
 What a pattern may cost is bounded before it runs: its program has at most 100,000 steps, each repetition
 counted with every copy it writes (`x*` writes its `x` once, `x{1000}` a thousand times), so a pattern above

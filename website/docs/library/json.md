@@ -1188,8 +1188,7 @@ A name twice in one object, a number beyond a `double` (`1e400`) and one written
 `long` (`9223372036854775808`) are JSON, and are refused as [errors of the
 value](#what-a-jsonvalue-does-not-hold).
 
-The reader takes about the time of cJSON on a document of 34 MB, 0.96 of it
-([against C](../benchmarks/against-c.md)). `Json.parse` reads the whole text first, and the
+`Json.parse` reads the whole text first, and the
 values take more room than the text ([`JsonValues<T>`](#from-a-stream) reads a stream a value at a time, and
 `JsonReader` a token at a time): 3 to 8 bytes for each byte of a
 document, and many more for a text of short values (a `JsonValue` takes 32 bytes, and each array and each object

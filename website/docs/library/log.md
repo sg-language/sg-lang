@@ -355,11 +355,6 @@ When the standard error is a terminal, the level is coloured: `ERROR` red, `WARN
 when `NO_COLOR` is set or `TERM` is `dumb`. On Windows the console is asked to take the escape sequences, and
 an old one that refuses them shows no colour.
 
-## How fast
-
-On an Apple M3 Max a hundred million lines that are off take 0.05 seconds ([the
-tables](../benchmarks/library.md#log)).
-
 ## An output of your own
 
 A struct that is an `ILogOutput` takes the lines anywhere else: a table of a database, a collector over the
