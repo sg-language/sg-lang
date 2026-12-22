@@ -69,7 +69,7 @@ const WARNINGS: [&str; 4] = ["-Wall", "-Wextra", "-Werror", "-Wno-unused-functio
 /// `target`.
 fn compile(c_file: &Path, object: &Path, target: Option<&str>, release: bool) {
     let mut cc = Command::new(if target.is_some() { cross_clang() } else { host_cc() });
-    cc.args(["-std=c11", "-ffreestanding", "-fno-stack-protector", "-ffp-contract=off", "-c", if release { "-O2" } else { "-O0" }]).args(WARNINGS);
+    cc.args(["-std=c11", "-ffreestanding", "-fno-stack-protector", "-ffp-contract=off", "-c", if release { sg::cc::RELEASE } else { "-O0" }]).args(WARNINGS);
     if let Some(target) = target {
         cc.arg(format!("--target={target}"));
     }

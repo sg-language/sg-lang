@@ -939,6 +939,20 @@ static bool sg_log_blocks_left(const char* ended, int64_t before);
 #endif
 #else
 #define SG_KEPT(n) ((void)0)
+#ifdef SG_MIMALLOC
+/* The blocks of values come from mimalloc, which `sg build --release` links on macOS and Windows.
+   Raw memory and the C files of the program stay with C's own functions, as in a debug build. */
+void* mi_malloc(size_t size) __attribute__((malloc));
+void* mi_calloc(size_t count, size_t size) __attribute__((malloc));
+void* mi_aligned_alloc(size_t align, size_t size) __attribute__((malloc));
+void* mi_realloc(void* old, size_t size);
+void mi_free(void* p);
+#define malloc(size) mi_malloc(size)
+#define calloc(count, size) mi_calloc(count, size)
+#define aligned_alloc(align, size) mi_aligned_alloc(align, size)
+#define realloc(old, size) mi_realloc(old, size)
+#define free(p) mi_free(p)
+#endif
 #endif
 #if defined(_WIN32) && !SG_FREESTANDING
 /* Text of UTF-8 as UTF-16 ended by a zero, in a block of `malloc`, and the units it has.

@@ -113,7 +113,7 @@
 //! allocated for it. A slice (`read T[]`, `ref T[]`) is a window: a pointer to the first item
 //! and a count, whatever the items are kept in. A range `xs[a..b]` checks its two ends once and
 //! gives such a window; an index into a window is checked against the count. `sort` and
-//! `reverse` on a window move the items where they are, with the list's merge sort.
+//! `reverse` on a window move the items where they are, with the list's sort.
 //!
 //! A value of an interface of the program's own (choices 2915-2929): `read IShape`, `ref IShape`
 //! and `IShape*` are one C type, two words passed by value as a window is: where the value lies
@@ -1470,7 +1470,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     out.push_str(&start);
     // The C files last, so that what they define touches none of the program.
     if !c_files.is_empty() {
-        out.push_str("\n/* The C files of the program, which take and give back with C's own functions. */\n#ifdef SG_SELF_QUIET\n#pragma GCC diagnostic pop\n#endif\n#ifdef SG_NAN_QUIET\n#pragma clang diagnostic pop\n#endif\n#if SG_COUNT\n#undef malloc\n#undef calloc\n#undef aligned_alloc\n#undef realloc\n#undef free\n#endif\n");
+        out.push_str("\n/* The C files of the program, which take and give back with C's own functions. */\n#ifdef SG_SELF_QUIET\n#pragma GCC diagnostic pop\n#endif\n#ifdef SG_NAN_QUIET\n#pragma clang diagnostic pop\n#endif\n#if SG_COUNT || defined(SG_MIMALLOC)\n#undef malloc\n#undef calloc\n#undef aligned_alloc\n#undef realloc\n#undef free\n#endif\n");
         let (own, std): (Vec<&String>, Vec<&String>) = c_files.iter().partition(|file| !file.starts_with(crate::hacl::BUILT_IN));
         for file in own {
             out.push_str(&crate::ffi::include_line(file));
@@ -7039,7 +7039,7 @@ impl<'a> Emitter<'a> {
                 self.sigs.insert(helper.clone(), vec![key]);
             }
             // The items in order where they are, in the list or the array that the window
-            // looks at; the same merge sort as a list's.
+            // looks at; the same sort as a list's.
             "sort" => {
                 let compare = self.item_compare(item, slice, span)?;
                 let sort = self.sort_call(&held, "v.", Some(item), &compare, "NULL");

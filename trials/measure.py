@@ -60,7 +60,7 @@ the highest beside it (choices 4045, 4053). Every run's numbers, the machine, th
 was built go into `trials/target/results/`, and the tables are made from that file alone. The last table
 holds SG to the best build of Go or Rust in each case, in time, processor and memory: more than 5% behind is
 behind (choice 4055). SG is built with `sg build --release`, and once more with its arithmetic checked:
-the C of `sg emit-c` compiled with `-O2` as `--release` compiles it (`sg build` alone compiles with
+the C of `sg emit-c` compiled with `-O3` as `--release` compiles it (`sg build` alone compiles with
 `-O0`, for a debugger); Rust with `cargo build --release`; Zig twice, `ReleaseFast` and `ReleaseSafe`
 (which keeps its checks of bounds and overflow), with `zig build` where the trial has a `build.zig` (a
 library of C to link) and `zig build-exe` where it has not; Go with `go build`. A trial is written in
@@ -1482,9 +1482,9 @@ def build(trial, only_sg=False, tuned=False):
     c_file = out / f"{trial}-checked.c"
     c_file.write_text(run([SG, "emit-c", sg_source]).stdout)
     hardening = ["-fstack-clash-protection"] if sys.platform.startswith("linux") else []
-    run([os.environ.get("CC") or "cc", "-std=c11", "-O2", "-ffp-contract=off", *hardening, c_file,
+    run([os.environ.get("CC") or "cc", "-std=c11", "-O3", "-ffp-contract=off", *hardening, c_file,
          "-o", built["SG checked"], "-lm", "-pthread"])
-    HOW["SG checked"] = " ".join(["sg emit-c, then cc -std=c11 -O2 -ffp-contract=off", *hardening])
+    HOW["SG checked"] = " ".join(["sg emit-c, then cc -std=c11 -O3 -ffp-contract=off", *hardening])
     for name, flags in BUILD_FLAGS.get(full, {}).items():
         built[name] = built["SG"]
         BUILD_ARGS[name] = flags

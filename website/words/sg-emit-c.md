@@ -97,7 +97,7 @@ $ ./fast
 
 In a debug build `x * 2` is a call that checks for overflow, and is given the place to name when it panics:
 the line, written out as the message shows it. In a release build the same multiplication wraps, and the
-place is not there. `-O3` is a flag of your own; `sg build --release` compiles with `-O2`, or takes it after
+place is not there. `sg build --release` compiles with `-O3` too, or with the level written after
 `--`.
 
 ### The C of the tests

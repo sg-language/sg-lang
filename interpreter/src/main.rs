@@ -142,7 +142,7 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
         tell!("error: cannot write {}: {error}", c_file.display());
         return ExitCode::FAILURE;
     }
-    let level = if release { "-O2" } else { "-O0" };
+    let level = if release { sg::cc::RELEASE } else { "-O0" };
     // No fused multiply-add: a fractional result is the same as in the interpreter. `-lm`
     // for the math functions (`sqrt`, `fmod`), `-pthread` for the threads of tasks.
     // A machine named by its target is compiled for by Clang, which knows them all: the one `CC`
@@ -237,8 +237,16 @@ fn build(path: &str, out: Option<String>, release: bool, made: Made, machine: &M
     cc.args(&machine.flags);
     // A program's C files of `std` from the cache, compiled once for these flags (choice 3519).
     // Where that fails they are compiled in the program, as its C has them.
-    if matches!(made, Made::Program | Made::Tests) {
-        let _ = sg::cc::apart(&mut cc, &code);
+    let apart = matches!(made, Made::Program | Made::Tests) && sg::cc::apart(&mut cc, &code).is_ok();
+    if !apart {
+        cc = sg::cc::together(cc, &code);
+    }
+    // A release build brings an allocator where the system's is slow or keeps much (choice 4067). A
+    // sanitizer watches the system's, and a library leaves the choice to the program it goes into.
+    if release && sg::mimalloc::CARRIED && matches!(made, Made::Program | Made::Tests) && !machine.flags.iter().any(|flag| flag.starts_with("-fsanitize")) {
+        if let Err(error) = sg::cc::allocator(&mut cc, work.path()) {
+            tell!("note: the program takes its memory from the system's allocator, since the one sg carries could not be compiled: {error}");
+        }
     }
     // What the C compiler writes to the standard error is caught, to tell whose mistake it found
     // (choice 2230), and written on as it is. A file the C compiler should write is looked at

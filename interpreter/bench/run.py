@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compiles each program three ways and prints the best of five runs of each: SG as a release
 build (overflow wraps), SG with overflow checked, and the C written by hand. All three go through
-the C compiler `sg build` uses (`cc` on Linux and macOS, Clang on Windows) with `-O2`, without
+the C compiler `sg build` uses (`cc` on Linux and macOS, Clang on Windows) with `-O3`, without
 fused multiply-add (SG's rule for fractional numbers). The measurements are fair (choice 1554, the rules
 in `benchmarks/method.md`): the C is the ordinary program a C programmer writes, and every program is shown,
 also where SG loses. Run from the `interpreter` folder, on any of the three systems:
@@ -56,7 +56,7 @@ def compiler():
 
 CC = compiler()
 # On Windows as `sg build` compiles: LLVM's linker and C's library linked into the program.
-FLAGS = ["-std=c11", "-O2", "-ffp-contract=off"] + (["-fuse-ld=lld", "-fms-runtime-lib=static"] if WINDOWS else [])
+FLAGS = ["-std=c11", "-O3", "-ffp-contract=off"] + (["-fuse-ld=lld", "-fms-runtime-lib=static"] if WINDOWS else [])
 # The C written by hand calls `fopen` and its kin, which Microsoft's headers warn against (SG's
 # runtime says the same in its C).
 C_FLAGS = FLAGS + (["-D_CRT_SECURE_NO_WARNINGS"] if WINDOWS else [])
@@ -197,7 +197,7 @@ def measure(name, dirs, env):
 def measure_library(env):
     """A library C calls: one program of C (`library_main.c`) linked against the library built
     from `library.sg`, as a release build and with overflow checked, and against the same library
-    written in C (`library.c`), each a static library compiled with `-O2`."""
+    written in C (`library.c`), each a static library compiled with `-O3`."""
     name = "library"
     static = "library.lib" if WINDOWS else "liblibrary.a"
     kinds = {kind: OUT / f"lib-{kind}" for kind in ("release", "checked", "c")}
@@ -230,7 +230,7 @@ def measure_library(env):
 
 def measure_kernel():
     """The kernel of `examples/kernel` against the same kernel written in C (`kernel.c`), by size:
-    both built with `-O2` for RISC-V, each function in a section of its own, and linked with the
+    both built with `-O3` for RISC-V, each function in a section of its own, and linked with the
     kernel's linker script, leaving out what nothing calls (`--gc-sections`); the code and the data
     that are loaded (`text`) are compared, the stack and the zeroed memory left out. Booted in QEMU,
     they must write the same, but the SG kernel's line about its heap. It needs a Clang that knows
@@ -248,7 +248,7 @@ def measure_kernel():
     machine = ["--target=riscv64-unknown-elf", "-mcmodel=medany", "-march=rv64gc", "-mabi=lp64d"]
     env = dict(os.environ, CC=kcc)
     run([SG, "build", "examples/kernel", "--freestanding", "--release", "--target", "riscv64-unknown-elf", "-o", OUT / "kernel-sg.o", "--", *machine[1:]], cwd=ROOT, env=env, stdout=subprocess.DEVNULL)
-    run([kcc, *machine, "-std=c11", "-O2", "-ffreestanding", "-fno-stack-protector", "-ffunction-sections", "-fdata-sections", "-c", "-o", OUT / "kernel-c.o", "bench/kernel.c"], cwd=ROOT)
+    run([kcc, *machine, "-std=c11", "-O3", "-ffreestanding", "-fno-stack-protector", "-ffunction-sections", "-fdata-sections", "-c", "-o", OUT / "kernel-c.o", "bench/kernel.c"], cwd=ROOT)
     said = {}
     for kind in ("sg", "c"):
         elf = OUT / f"kernel-{kind}.elf"

@@ -6516,8 +6516,102 @@ fn tells_the_mistake_of_each_body() {
 /// A program carries only the parts of the runtime it uses (choice 2588): the C of `print("hello")`
 /// holds `core.c` and the text of no other file of `src/runtime/`, in a debug build and a release
 /// one; and, built for release and stripped, it is at most 24 KB larger than the same program
-/// written in C and built by the same compiler with `-O2`. On macOS the difference was 18.4 KB on
+/// written in C and built by the same compiler with `-O3`. On macOS the difference was 18.4 KB on
 /// 2 December 2026 (51,800 bytes against 33,432). On Windows only the first half is tried.
+/// A release build on macOS and Windows takes the blocks of values from the allocator `sg` carries
+/// (choice 4067), and one on Linux from the system's: a program that takes memory in several
+/// tasks, gives it back in others, grows its texts and lists and keeps values aligned beyond 16
+/// bytes writes what a debug build writes. A program that takes none does not carry it, nor does
+/// one with a sanitizer, a debug build, or a library; and no variable of the environment
+/// reaches it.
+#[test]
+fn a_release_build_brings_its_allocator() {
+    let dir = work("a_release_build_brings_its_allocator");
+    let program = "\
+align(64) struct Wide {
+    long[8] items
+}
+
+struct Named {
+    string name
+    List<long> places
+    Wide wide
+}
+
+List<Named> made(long from) {
+    var out = List<Named>()
+    for i in from..from + 300 {
+        var places = List<long>()
+        for j in 0..i % 97 {
+            places.add(i * j)
+        }
+        var wide = Wide { items = long[8] }
+        wide.items[7] = i
+        out.add(Named { name = $\"name {i}\".toString(), places = places, wide = wide })
+    }
+    return out
+}
+
+async void main() {
+    long sum = 0
+    for round in 0..20 {
+        var tasks = List<Task<List<Named>>>()
+        for t in 0..8 {
+            long from = (long)(round * 8 + t)
+            tasks.add(Task.run(made, from))
+        }
+        // Given back here, by another thread than the one that took them.
+        var names = HashMap<string, long>()
+        for part in await Task.whenAll(tasks) {
+            for named in read part {
+                var met = names.getOrAdd(named.name.clone(), 0)
+                met += named.places.sum() + named.wide.items[7]
+            }
+        }
+        for entry in read names {
+            sum += entry.value + entry.key.length()
+        }
+    }
+    print(sum)
+}
+";
+    write(&dir, "blocks.sg", program);
+    write(&dir, "hello.sg", "void main() {\n    print(\"hello\")\n}\n");
+    std::fs::create_dir(dir.join("lib")).unwrap();
+    write(&dir, "lib/lib.sg", "export long summed(long count) {\n    var list = List<long>()\n    for i in 0..count {\n        list.add(i)\n    }\n    return list.sum()\n}\n");
+    let carries = |name: &str| std::fs::read(dir.join(name)).unwrap().windows(9).any(|bytes| bytes == b"mimalloc:");
+    let build = |words: &[&str]| {
+        let (code, _, err) = ran(&sg(&dir, words));
+        assert_eq!((code, err.as_str()), (0, ""), "{words:?}");
+    };
+    let file = |name: &str| sg::cc::program_file(name);
+    build(&["build", "blocks.sg", "-o", "debug"]);
+    build(&["build", "blocks.sg", "--release", "-o", "release"]);
+    build(&["build", "hello.sg", "--release", "-o", "hello"]);
+    build(&["build", "lib", "--library", "--release", "-o", "blocks.a"]);
+    assert_eq!(carries(&file("release")), sg::mimalloc::CARRIED);
+    for name in [file("debug"), file("hello"), "blocks.a".to_string()] {
+        assert!(!carries(&name), "{name} carries the allocator");
+    }
+    let run = |name: &str, shown: bool| {
+        let mut command = Command::new(dir.join(file(name)));
+        if shown {
+            command.envs([("MIMALLOC_VERBOSE", "1"), ("MIMALLOC_SHOW_STATS", "1")]);
+        }
+        ran(&command.current_dir(&dir).stdin(Stdio::null()).finished())
+    };
+    let said = run("debug", false);
+    assert_eq!((said.0, said.2.as_str()), (0, ""));
+    assert_eq!(run("release", false), said);
+    assert_eq!(run("release", true), said, "a variable of the environment reached the allocator");
+    // Windows has no address sanitizer for the C library SG links there.
+    if !cfg!(windows) {
+        build(&["build", "blocks.sg", "--release", "-o", "watched", "--", "-fsanitize=address"]);
+        assert!(!carries("watched"), "a build with a sanitizer carries the allocator");
+        assert_eq!(run("watched", false), said);
+    }
+}
+
 /// Choice 2595: a function whose lines of `print` call more than 256 pieces calls the twins of
 /// them that the C compiler does not put in place, in a program and in a test, and writes what
 /// the interpreter writes, in a debug build and a release one; a function with a few lines keeps
@@ -6610,7 +6704,7 @@ fn a_small_program_carries_a_small_runtime() {
         assert_eq!(code, 0, "{err}");
         write(&dir, "hello.c", "#include <stdio.h>\nint main(void) {\n    puts(\"hello\");\n    return 0;\n}\n");
         let cc = sg::cc::compiler().unwrap();
-        let built = Command::new(&cc).args(["-O2", "hello.c", "-o", "hello-c"]).current_dir(&dir).stdin(Stdio::null()).finished();
+        let built = Command::new(&cc).args(["-O3", "hello.c", "-o", "hello-c"]).current_dir(&dir).stdin(Stdio::null()).finished();
         assert!(built.status.success(), "{cc}: {}", text(&built.stderr));
         let (sg_size, c_size) = (stripped(&dir.join("hello-sg")), stripped(&dir.join("hello-c")));
         assert!(sg_size <= c_size + 24 * 1024, "hello is {sg_size} bytes in SG and {c_size} in C: SG adds {} bytes, more than 24 KB", sg_size - c_size);

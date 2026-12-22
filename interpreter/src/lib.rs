@@ -62,6 +62,7 @@ pub mod signals;
 #[path = "sys/signals_windows.rs"]
 pub mod signals;
 pub mod names;
+pub mod mimalloc;
 mod sorting;
 pub mod source;
 pub mod project;

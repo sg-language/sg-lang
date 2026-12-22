@@ -38,8 +38,9 @@ A **debug build**, the default, is compiled without optimisation (`-O0`) and che
 integer overflow, a cast that does not fit, a shift past the bits of its type, raw memory read at an address not
 aligned for its type, and, when `main` returns, the `shared` values still alive. It carries what the system's
 debugger reads: inside the program on Linux, in `name.dSYM` beside it on macOS, in `name.pdb` on Windows. A
-**release build** (`--release`) is optimised (`-O2`), lets overflow wrap and a cast keep the bits that fit,
-and counts nothing. What keeps memory safe is checked in both: an index out of range,
+**release build** (`--release`) is optimised (`-O3`), lets overflow wrap and a cast keep the bits that fit,
+and counts nothing. On macOS and Windows its values live in the memory of an allocator sg carries, mimalloc; on
+Linux in that of the system. What keeps memory safe is checked in both: an index out of range,
 division by zero, a conflict of borrows, `assert` and `panic`.
 
 A release build takes no [`notImplemented()`](not-implemented.md): a program that has one anywhere is refused,
@@ -71,7 +72,7 @@ the program (its `rpath` on Linux and macOS), so the program finds them when it 
 linked from those folders are copied beside the program.
 
 The flags after `--` go to the C compiler on every kind of build, after sg's own, so the last one written
-wins: `-O3` over `-O2`, `-march=native`, `-flto`, `-g`, `-fsanitize=address`, `-l`, `-I`, `-Wl,`. Most go on
+wins: `-O2` over `-O3`, `-march=native`, `-flto`, `-g`, `-fsanitize=address`, `-l`, `-I`, `-Wl,`. Most go on
 quietly, unknown ones too. Some go on with a warning, written on every build: what changes fractional results
 (`-ffast-math`, `-Ofast`, `-ffp-contract=fast` or `on`, `-funsafe-math-optimizations`, `-ffinite-math-only`,
 `-fno-signed-zeros`, `-freciprocal-math`, `-fassociative-math`, `-mfpmath=387`), what takes a guard away
