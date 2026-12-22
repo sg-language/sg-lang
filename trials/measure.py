@@ -14,6 +14,7 @@ output, and measures them (choices 1418, 1525-1532, 1540-1542, 4042). The module
     python3 trials/measure.py std/streams
     python3 trials/measure.py std/command_line std/environment std/path
     python3 trials/measure.py std/uuid std/url std/decimal std/regex
+    python3 trials/measure.py std/crypto std/tls
     python3 trials/measure.py --check       only checked, nothing measured (what Linux runs)
     python3 trials/measure.py --runs 1      one run of each instead of the best of five
     SG_COMPILER=path python3 trials/measure.py grep   the same with another build of sg, for a before and after
@@ -159,6 +160,8 @@ OTHER_INPUTS = {
 UNICODE_SEED = 1
 TIME_SEED = 1
 ADDRESS_SEED = 1
+# What `std/crypto` signs with and `std/tls` serves with, made once by `openssl` (choice 4046).
+KEYS_DIR = OUT / "keys"
 URL_SEED = 1
 DECIMAL_SEED = 1
 DOS_TIME = (2026, 11, 20, 13, 45, 30)
@@ -1025,6 +1028,52 @@ TRIALS_CASES = {
             ("a hostile text of 10,000,000 letters", ["hostile", "10000000"], None),
         ],
     },
+    "std/crypto": {
+        "check": [
+            *((f"1 MB in pieces of {size}, {cipher}", ["aead", cipher, size, "1"], None)
+              for cipher in ("aes128", "aes256", "chacha20") for size in ("64", "16384")),
+            *((f"100 secrets, {curve}", ["agree", curve, "100"], None) for curve in ("x25519", "p256")),
+            *((f"{way} 100, {kind}", [way, kind, "100", f"{{keys/{kind}.pem}}"], None)
+              for way in ("sign", "verify") for kind in ("ed25519", "p256", "rsa")),
+            ("a missing key", ["sign", "rsa", "1", "missing.pem"], None),
+            ("a wrong use", ["agree", "p521", "1"], None),
+        ],
+        "measure": [
+            ("4 GB in pieces of 16 KB, AES-128-GCM", ["aead", "aes128", "16384", "4096"], None),
+            ("4 GB in pieces of 16 KB, AES-256-GCM", ["aead", "aes256", "16384", "4096"], None),
+            ("1 GB in pieces of 16 KB, ChaCha20-Poly1305", ["aead", "chacha20", "16384", "1024"], None),
+            ("256 MB in pieces of 64 bytes, AES-128-GCM", ["aead", "aes128", "64", "256"], None),
+            ("10,000 secrets of X25519", ["agree", "x25519", "10000"], None),
+            ("5,000 secrets of P-256", ["agree", "p256", "5000"], None),
+            ("50,000 signatures of Ed25519", ["sign", "ed25519", "50000", "{keys/ed25519.pem}"], None),
+            ("20,000 signatures of P-256", ["sign", "p256", "20000", "{keys/p256.pem}"], None),
+            ("2,000 signatures of RSA-2048", ["sign", "rsa", "2000", "{keys/rsa.pem}"], None),
+            ("50,000 signatures of Ed25519 checked", ["verify", "ed25519", "50000", "{keys/ed25519.pem}"], None),
+            ("10,000 signatures of P-256 checked", ["verify", "p256", "10000", "{keys/p256.pem}"], None),
+            ("50,000 signatures of RSA-2048 checked", ["verify", "rsa", "50000", "{keys/rsa.pem}"], None),
+        ],
+    },
+    "std/tls": {
+        "check": [
+            ("100 handshakes", ["handshakes", "{keys}", "100", "1"], None),
+            ("101 handshakes of 8 clients", ["handshakes", "{keys}", "101", "8"], None),
+            ("echo, 64 bytes", ["echo", "{keys}", "64", "8", "100"], None),
+            ("echo, 100 KB", ["echo", "{keys}", "100000", "2", "20"], None),
+            ("100 connections at once", ["echo", "{keys}", "64", "100", "10"], None),
+            ("4 MB in pieces of 4 KB", ["stream", "{keys}", "4", "4096"], None),
+            ("4 MB in pieces of 1 MB", ["stream", "{keys}", "4", "1048576"], None),
+            ("no certificates", ["echo", "missing", "64", "1", "1"], None),
+            ("a wrong use", ["echo", "{keys}", "0", "8", "100"], None),
+        ],
+        "measure": [
+            ("5,000 handshakes one after another", ["handshakes", "{keys}", "5000", "1"], None),
+            ("16,000 handshakes of 16 clients", ["handshakes", "{keys}", "16000", "16"], None),
+            ("echo, 64 bytes", ["echo", "{keys}", "64", "8", "20000"], None),
+            ("echo, 16 KB", ["echo", "{keys}", "16384", "8", "20000"], None),
+            ("1,000 connections at once", ["echo", "{keys}", "64", "1000", "100"], None),
+            ("4 GB in pieces of 16 KB", ["stream", "{keys}", "4096", "16384"], None),
+        ],
+    },
     "std/log": {
         "check": [
             ("1,000 lines", ["lines", "1000"], None, "log"),
@@ -1130,6 +1179,8 @@ TRIALS_CASES = {
 # Rust built once more with a feature: trial -> (name of the build, arguments of `cargo build`).
 RUST_FEATURES = {
     "std/compression": [("Rust zlib-rs", ["--features", "zlib-rs"])],
+    # The library of C and assembly rustls takes by itself, with `ring`'s calls (choice 4046).
+    "std/crypto": [("Rust aws-lc-rs", ["--no-default-features", "--features", "aws-lc-rs"])],
     # Its page names the feature for a program that makes many (choice 4044).
     "std/uuid": [("Rust fast-rng", ["--features", "fast-rng"])],
     "std/unicode": [("Rust unicode-normalization", ["--features", "unicode-normalization"])],
@@ -1213,13 +1264,15 @@ def build(trial, only_sg=False):
     if (folder / "go").exists():
         built["Go"] = out / f"{trial}-go"
         run(["go", "build", "-o", built["Go"], "."], cwd=folder / "go")
-    run(["cargo", "build", "--release", "--quiet", "--target-dir", out / "cargo"], cwd=folder / "rust")
+    # A script that builds a crate may read every variable of the environment as text, as `aws-lc-sys`'s
+    # does, and stop at `SG_TRIAL_BYTES`.
+    run(["cargo", "build", "--release", "--quiet", "--target-dir", out / "cargo"], cwd=folder / "rust", env=UTF8_ENVIRONMENT())
     built["Rust"] = out / f"{trial}-rust"
     fresh_copy(out / "cargo" / "release" / trial, built["Rust"])
     for name, features in RUST_FEATURES.get(full, []):
         tag = name.lower().replace(" ", "-")
         target = out / f"cargo-{tag}"
-        run(["cargo", "build", "--release", "--quiet", *features, "--target-dir", target], cwd=folder / "rust")
+        run(["cargo", "build", "--release", "--quiet", *features, "--target-dir", target], cwd=folder / "rust", env=UTF8_ENVIRONMENT())
         built[name] = out / f"{trial}-{tag}"
         fresh_copy(target / "release" / trial, built[name])
     zig = folder / "zig"
@@ -1316,11 +1369,35 @@ def expand(words, trial):
              for w in words]
     words = [str(OUT / "kv" / "store") + w[len("{kvdir}"):] if w.startswith("{kvdir}") else w for w in words]
     words = [str(kv_input(w.strip("{}"))) if w.startswith("{") and w.strip("{}") in KV_INPUTS else w for w in words]
+    words = [keys_word(w) if w.startswith("{keys") else w for w in words]
     words = [x for w in words for x in (hashsum_words(w) if w.startswith("{hs:") else [w])]
     words = [x for w in words for x in (giftool_words(w) if w.startswith("{gif") else [w])]
     words = [x for w in words for x in (lox_words(w) if w.startswith("{lox") else [w])]
     return [str(other_input(w.strip("{}"))) if w.startswith("{") and w.strip("{}") in OTHER_INPUTS else w
             for w in words]
+
+
+def keys_word(word):
+    """A file of `KEYS_DIR`, or the folder itself for `{keys}`: a key of each kind, and a root with the
+    chain and the key of `server.example.com` under it, all over P-256 (choice 4046)."""
+    if not (KEYS_DIR / "chain.pem").exists():
+        fresh = Path(tempfile.mkdtemp(dir=OUT))
+        def openssl(*words):
+            run(["openssl", *words], cwd=fresh)
+        curve = ["-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256"]
+        openssl("genpkey", "-algorithm", "ed25519", "-out", "ed25519.pem")
+        openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", "rsa.pem")
+        for name in ("p256", "root-key", "key"):
+            openssl("genpkey", *curve, "-out", f"{name}.pem")
+        openssl("req", "-x509", "-new", "-key", "root-key.pem", "-days", "3650", "-subj", "/CN=The root of a trial",
+                "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign", "-out", "root.pem")
+        openssl("req", "-new", "-key", "key.pem", "-subj", "/CN=server.example.com", "-out", "asked.pem")
+        (fresh / "extensions").write_text("subjectAltName=DNS:server.example.com\nbasicConstraints=critical,CA:FALSE\n"
+                                          "keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n")
+        openssl("x509", "-req", "-in", "asked.pem", "-CA", "root.pem", "-CAkey", "root-key.pem", "-CAcreateserial",
+                "-days", "3650", "-extfile", "extensions", "-out", "chain.pem")
+        fresh.rename(KEYS_DIR)
+    return str(KEYS_DIR / word.strip("{}").removeprefix("keys").lstrip("/"))
 
 
 def kv_prepare(kind):

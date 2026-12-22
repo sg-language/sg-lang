@@ -120,7 +120,7 @@ python3 bench/checks_left.py prog.sg  # the bounds checks left in its release bu
 python3 bench/checks_left.py --self-test
 ```
 
-From the repository's root, with Rust, Go 1.27, Zig 0.17, PCRE2 and a C compiler installed:
+From the repository's root, with Rust, Go 1.27, Zig 0.17, OpenSSL, PCRE2 and a C compiler installed:
 
 ```
 python3 trials/measure.py               # every trial: checked, then measured

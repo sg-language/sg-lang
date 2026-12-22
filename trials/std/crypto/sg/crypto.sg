@@ -1,0 +1,237 @@
+// `crypto`: the ciphers, the agreements and the signatures of `std.crypto` measured (choices 4042 to
+// 4046). Four ways of using it:
+//
+//     crypto aead CIPHER SIZE MEGABYTES   MEGABYTES megabytes sealed and opened again, SIZE bytes at
+//                                         a time; CIPHER is aes128, aes256 or chacha20
+//     crypto agree CURVE COUNT            COUNT secrets agreed on, each by two keys made for it;
+//                                         CURVE is x25519 or p256
+//     crypto sign KIND COUNT KEY          COUNT messages of 64 bytes signed by the key of the file
+//                                         KEY; KIND is ed25519, p256 or rsa
+//     crypto verify KIND COUNT KEY        COUNT signatures of 64 such messages checked, in turn
+//
+// `aead` prints how many pieces there were, a sum over their tags and one over what was opened;
+// `agree` how many secrets both sides had; `sign` whether the last signature is one, since those of
+// ECDSA and RSA differ from run to run; `verify` how many were good, and that a message changed is
+// not. A key that cannot be read is told on the standard error, with exit code 1; a wrong use, with 2.
+
+void usage() {
+    printError("usage: crypto aead aes128|aes256|chacha20 SIZE MEGABYTES | agree x25519|p256 COUNT | sign ed25519|p256|rsa COUNT KEY | verify ed25519|p256|rsa COUNT KEY")
+    exit(2)
+}
+
+void fail(read CryptoError e) {
+    printError($"crypto: {e}")
+    exit(1)
+}
+
+// The cipher of a run.
+union Cipher {
+    Aes128(Aes128Gcm key)
+    Aes256(Aes256Gcm key)
+    Chacha20(ChaCha20Poly1305 key)
+}
+
+void aead(read Cipher cipher, nint size, long megabytes) {
+    var plain = List<byte>.repeat(0, size)
+    for i in 0..size {
+        plain[i] = (byte)(i * 31 + 7 & 255)
+    }
+    var sealed = List<byte>.repeat(0, size + 16)
+    var opened = List<byte>.repeat(0, size)
+    var nonce = byte[12]
+    long pieces = megabytes * 1048576 / size
+    long tags = 0
+    long sum = 0
+    for i in 0..pieces {
+        var number = i.toBigEndian()
+        for at in 0..8 {
+            nonce[4 + at] = number[at]
+        }
+        var result = match read cipher {
+            Aes128(key) => {
+                key.seal(nonce, plain, "".asBytes(), ref sealed)
+                key.open(nonce, sealed, "".asBytes(), ref opened)
+            }
+            Aes256(key) => {
+                key.seal(nonce, plain, "".asBytes(), ref sealed)
+                key.open(nonce, sealed, "".asBytes(), ref opened)
+            }
+            Chacha20(key) => {
+                key.seal(nonce, plain, "".asBytes(), ref sealed)
+                key.open(nonce, sealed, "".asBytes(), ref opened)
+            }
+        }
+        if result is Error(e) {
+            fail(e)
+        }
+        tags += sealed[size + 15]
+        sum += opened[(nint)(i % size)]
+    }
+    print($"pieces {pieces}\ntags {tags}\nsum {sum}")
+}
+
+// Two sides that make a key each for one secret, as two ends of a connection do.
+void agreeX25519(long count) {
+    long same = 0
+    var secret = byte[32]
+    var here = byte[32]
+    var there = byte[32]
+    for _ in 0..count {
+        SecureRandom.fill(ref secret)
+        var mine = X25519.create(secret)
+        SecureRandom.fill(ref secret)
+        var theirs = X25519.create(secret)
+        var myValue = mine.publicValue()
+        var theirValue = theirs.publicValue()
+        if mine.agree(theirValue, ref here) is Error(e) {
+            fail(e)
+        }
+        if theirs.agree(myValue, ref there) is Error(e) {
+            fail(e)
+        }
+        if here == there {
+            same += 1
+        }
+    }
+    print($"secrets {count}\nthe same {same}")
+}
+
+// A key of P-256: a secret of random bytes, drawn again when it is past the order of the curve.
+P256 drawn() {
+    var secret = byte[32]
+    while true {
+        SecureRandom.fill(ref secret)
+        match P256.create(secret) {
+            Ok(key) => return key
+            Error(_) => {}
+        }
+    }
+}
+
+void agreeP256(long count) {
+    long same = 0
+    var here = byte[32]
+    var there = byte[32]
+    for _ in 0..count {
+        var mine = drawn()
+        var theirs = drawn()
+        var myValue = mine.publicValue()
+        var theirValue = theirs.publicValue()
+        if mine.agree(theirValue, ref here) is Error(e) {
+            fail(e)
+        }
+        if theirs.agree(myValue, ref there) is Error(e) {
+            fail(e)
+        }
+        if here == there {
+            same += 1
+        }
+    }
+    print($"secrets {count}\nthe same {same}")
+}
+
+// A message of 64 bytes, the first eight of them its number.
+byte[64] message(long number) {
+    var bytes = byte[64](7)
+    var first = number.toBigEndian()
+    for i in 0..8 {
+        bytes[i] = first[i]
+    }
+    return bytes
+}
+
+List<byte> signed(read PrivateKey key, Signature way, read byte[] text) {
+    return match key.sign(way, text) {
+        Ok(signature) => signature
+        Error(e) => {
+            fail(e)
+            panic("ended")
+        }
+    }
+}
+
+void sign(read PrivateKey key, Signature way, long count) {
+    var last = List<byte>()
+    for i in 0..count {
+        last = signed(key, way, message(i))
+    }
+    bool good = count == 0 || key.publicKey().verify(way, message(count - 1), last) is Ok
+    print($"signatures {count}\nthe last one good {good}")
+}
+
+void verify(read PrivateKey key, Signature way, long count) {
+    var open = key.publicKey()
+    var signatures = List<List<byte>>.withCapacity(64)
+    for i in 0..64 {
+        signatures.add(signed(key, way, message(i)))
+    }
+    long good = 0
+    for i in 0..count {
+        if open.verify(way, message(i % 64), signatures[(nint)(i % 64)]) is Ok {
+            good += 1
+        }
+    }
+    bool changed = open.verify(way, message(64), signatures[0]) is Ok
+    print($"signatures {count}\ngood {good}\nof another message {changed}")
+}
+
+void main(List<string> args) {
+    if args.length() == 4 && args[0] == "aead" {
+        long size = long.parse(args[2]) ?? -1
+        long megabytes = long.parse(args[3]) ?? -1
+        if size <= 0 || size > 1048576 || megabytes < 0 {
+            usage()
+        }
+        if args[1] == "aes128" {
+            aead(Cipher.Aes128(Aes128Gcm.create(byte[16](1))), (nint)size, megabytes)
+        } else if args[1] == "aes256" {
+            aead(Cipher.Aes256(Aes256Gcm.create(byte[32](1))), (nint)size, megabytes)
+        } else if args[1] == "chacha20" {
+            aead(Cipher.Chacha20(ChaCha20Poly1305.create(byte[32](1))), (nint)size, megabytes)
+        } else {
+            usage()
+        }
+        return
+    }
+    long count = args.length() > 2 ? long.parse(args[2]) ?? -1 : -1
+    if count < 0 {
+        usage()
+    }
+    if args.length() == 3 && args[0] == "agree" && args[1] == "x25519" {
+        agreeX25519(count)
+        return
+    }
+    if args.length() == 3 && args[0] == "agree" && args[1] == "p256" {
+        agreeP256(count)
+        return
+    }
+    if args.length() != 4 || (args[0] != "sign" && args[0] != "verify") {
+        usage()
+    }
+    var way = Signature.Ed25519
+    if args[1] == "p256" {
+        way = Signature.EcdsaP256Sha256
+    } else if args[1] == "rsa" {
+        way = Signature.RsaPssSha256
+    } else if args[1] != "ed25519" {
+        usage()
+    }
+    var pem = match File.readText(args[3]) {
+        Ok(text) => text
+        Error(e) => {
+            printError($"crypto: {args[3]}: {e}")
+            exit(1)
+            panic("ended")
+        }
+    }
+    match PrivateKey.fromPem(pem) {
+        Ok(key) => {
+            if args[0] == "sign" {
+                sign(key, way, count)
+            } else {
+                verify(key, way, count)
+            }
+        }
+        Error(e) => fail(e)
+    }
+}

@@ -44,6 +44,8 @@ and their tables are in [The library against Rust and Zig](../benchmarks/library
 | [std/url](std/url) | A million addresses read and taken apart, five million links put on the address of a page, five million addresses made from values; SG, Go and Rust | choice 4042 |
 | [std/decimal](std/decimal) | Ten million amounts read, a hundred million additions, twenty million lines of an invoice with their tax rounded, ten million divisions, twenty million written; SG, Go and Rust | choice 4042 |
 | [std/regex](std/regex) | Every match in a text of 100 MB, the groups of each of its lines, a replacement and a split in each, short texts held to a pattern, patterns compiled, a text made to be slow; SG, Go and Rust | choice 4042 |
+| [std/crypto](std/crypto) | Gigabytes sealed and opened with AES-GCM and ChaCha20-Poly1305 in pieces of 16 KB and of 64 bytes, secrets of X25519 and P-256 agreed on, signatures of Ed25519, P-256 and RSA made and checked; SG, Go and Rust | choice 4046 |
+| [std/tls](std/tls) | Whole handshakes of TLS 1.3 one after another and from 16 clients, echoes of 64 bytes and 16 KB, 1,000 connections at once, 4 GB one way; SG, Go and Rust | choice 4046 |
 | [std/net](std/net) | Echoes of 64 bytes to 64 KB, 1,000 connections at once, 50,000 one after another, 1 GB one way, 100 MB in lines, datagrams, ten million addresses read and written; async and blocking | 154 |
 
 Servers are measured in [server](server) (choices 1698-1707): a store that speaks a part of Redis's protocol,
@@ -67,7 +69,7 @@ not how fast they are, and Go and Rust are the languages of the server's lane.
   PCRE2 (with its JIT) through `build.zig` (1541), `std/unicode` ICU4C, Zig having no categories or
   normal forms (1659), and `std/time` the C library's `localtime_r`, Zig having no time zones; its
   calendar and its ISO 8601 are written by hand (1667). Go uses its standard library, and where that has
-  none the module its people use (`shopspring/decimal`), pinned in `go.sum`. SG uses only what comes with the language.
+  none the module its people use (`shopspring/decimal`, `x/crypto` for ChaCha20-Poly1305), pinned in `go.sum`. SG uses only what comes with the language.
 - The three give the same output, byte for byte, on the same input; their errors are worded each in its
   own language's way. `tests/cli.rs` (`the_trials`) runs the SG versions interpreted and compiled on a
   megabyte and holds them to what Rust and Zig print, and `grep` to the bytes of lines that are not
@@ -94,6 +96,8 @@ not how fast they are, and Go and Rust are the languages of the server's lane.
   into a file, and `measure.py` opens each one with Python and holds it to the input before anything is
   timed; the size each wrote is printed under its table. What is too large for the output and must be
   the same everywhere (Base64, a normal form) goes into a file too, held to what Python makes of the input.
+- The keys `std/crypto` signs with and the certificates `std/tls` serves with are made by `openssl` the first
+  time they are needed, into `trials/target/keys`, and kept nowhere else (choice 4046).
 - What a log writes on the standard error goes into a file; each line is held to its form and the
   messages, in the order of their text, must be the same everywhere. Where the numbers drawn differ
   (Zig's generator is another), the programs print only whether they look random (1669, 1670). Every
@@ -112,7 +116,7 @@ No measurement is made, chosen or reported so that it favours SG. The rules are 
 
 ## Measuring
 
-From the repository's root, with Rust, Go 1.27, Zig 0.17, PCRE2, ICU4C and a C compiler installed:
+From the repository's root, with Rust, Go 1.27, Zig 0.17, OpenSSL, PCRE2, ICU4C and a C compiler installed:
 
 ```
 python3 trials/measure.py               # every trial: checked, then measured

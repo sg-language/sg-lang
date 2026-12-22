@@ -83,6 +83,7 @@ updates:
       - /trials/std/checksum/rust
       - /trials/std/command_line/rust
       - /trials/std/compression/rust
+      - /trials/std/crypto/rust
       - /trials/std/decimal/rust
       - /trials/std/encoding/rust
       - /trials/std/hash/rust
@@ -92,6 +93,7 @@ updates:
       - /trials/std/random/rust
       - /trials/std/regex/rust
       - /trials/std/time/rust
+      - /trials/std/tls/rust
       - /trials/std/unicode/rust
       - /trials/std/url/rust
       - /trials/std/uuid/rust
@@ -107,6 +109,7 @@ updates:
         patterns: ["*"]
   - package-ecosystem: gomod
     directories:
+      - /trials/std/crypto/go
       - /trials/std/decimal/go
     schedule:
       interval: monthly
