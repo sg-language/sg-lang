@@ -1462,13 +1462,16 @@ static void sg_drop_writer_now(sg_writer* w) {
    `sg_closing_run`): the threads of the pool never write a file. */
 /* A value that ends with `disposeAsync` goes on the same list, in the order of what was dropped
    (`held`, with `start`, which starts its `dispose` as a task, and `rest`, which ends what it
-   holds and frees it); a writer has no `held`. */
+   holds and frees it); a writer has no `held`. So does a part of a value that ends after such a
+   one (choice 4084): nothing is started for it, `rest` ends it, and `align` is that of its block,
+   which the list frees. */
 typedef struct sg_closing {
     struct sg_closing* next;
     sg_writer w;
     void* held;
     struct sg_task* (*start)(void*);
     void (*rest)(void*);
+    size_t align;
 } sg_closing;
 /* `c` at the end of the list of the task. The end is kept beside the list, and is read only while
    the list holds something: what takes from its front leaves it. */
@@ -1487,6 +1490,25 @@ static void sg_closing_put(sg_writer* w) {
     w->fd = -1;
     w->buf = (sg_string){ (uint8_t*)"", 0, 0 };
 }
+/* What was on the list after a value that ends now, kept beside it meanwhile: what the value holds
+   goes on the list before that, also when a panic goes through its end. */
+typedef struct { sg_task* job; sg_closing* next; sg_closing* end; sg_closing one; } sg_closing_rest;
+static void sg_closing_back(sg_closing_rest* r) {
+    if (!r->one.start) {
+        if (r->one.align > 16) sg_aligned_free(r->one.held);
+        else free(r->one.held);
+    }
+    if (!r->next) return;
+    if (r->job->closing) ((sg_closing*)r->job->closing_end)->next = r->next;
+    else r->job->closing = r->next;
+    r->job->closing_end = r->end;
+}
+/* A value taken from the front of the list ends, with its `disposeAsync`, if any, behind it. */
+static void sg_closing_ends(sg_task* job, sg_closing one) {
+    sg_closing_rest left __attribute__((cleanup(sg_closing_back))) = { job, (sg_closing*)job->closing, (sg_closing*)job->closing_end, one };
+    job->closing = NULL;
+    one.rest(one.held);
+}
 /* Writers an async task dropped where its machine does not await their closing: closed here,
    as the task ends. The compiler puts that await after every place a writer can be dropped, so
    this is a net under it. */
@@ -1496,7 +1518,7 @@ static void sg_closing_left(sg_task* job) {
         sg_closing one = *c;
         job->closing = one.next;
         free(c);
-        if (one.held) one.rest(one.held);
+        if (one.held) sg_closing_ends(job, one);
         else sg_drop_writer_now(&one.w);
     }
 }
@@ -1522,6 +1544,22 @@ static void sg_end_put(void* held, struct sg_task* (*start)(void*), void (*rest)
     c->rest = rest;
     c->w.fd = -1;
     sg_closing_add(c);
+}
+/* Whether a value dropped before waits for its end, in a task that awaits it. */
+static inline bool sg_ends_wait(void) {
+#if SG_UNWIND
+    if (sg_panic_now == 2) return false;
+#endif
+    return sg_job_now && sg_job_now->closing;
+}
+/* The part `v` of a value being dropped, whose `dispose` comes after one that waits (choice
+   4084): it is moved behind that one on the list, and `rest` ends it there. */
+static void sg_end_later(const void* v, size_t size, size_t align, void (*rest)(void*)) {
+    void* held = sg_alloc(size, align);
+    if (!held) abort();
+    memcpy(held, v, size);
+    sg_end_put(held, NULL, rest);
+    ((sg_closing*)sg_job_now->closing_end)->align = align;
 }
 #endif
 static inline void sg_drop_writer(sg_writer* w) {

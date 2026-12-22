@@ -6,6 +6,6 @@ panic: the end of a slot
  9 |             panic("the end of a slot")
    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ending` started here:
-  --> panic_task_group_dispose_rest_returned.sg:296:21
- 296 |         await alone(ending(which))
-     |                     ^^^^^^^^^^^^^
+  --> panic_task_group_dispose_rest_returned.sg:296:19
+ 296 |         group.add(ending(which))
+     |                   ^^^^^^^^^^^^^

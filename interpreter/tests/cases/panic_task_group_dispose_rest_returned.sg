@@ -1,5 +1,5 @@
 // A `dispose` that panics in a task of a `TaskGroup` while a value is on its way out of a function
-// or an expression: the value ends too, before what is left, being the newest (choice 4083).
+// or an expression: the value ends too, before what is left, being the newest (choice 4082).
 struct Slot : IDisposable {
     string name
 
@@ -256,6 +256,7 @@ async void ending(int which) {
 }
 
 async void ofReturnedWaits() {
+    print("-- returned, in a function that waits")
     await Task.delay(1)
     var p = await givingAsync()
     print(p.a.name)
@@ -263,6 +264,7 @@ async void ofReturnedWaits() {
 }
 
 async void ofReturnedByNameWaits() {
+    print("-- returned by name, in a function that waits")
     await Task.delay(1)
     var p = await givingNamedAsync()
     print(p.a.name)
@@ -270,6 +272,7 @@ async void ofReturnedByNameWaits() {
 }
 
 async void ofLeftByTryWaits() {
+    print("-- left by try, in a function that waits")
     await Task.delay(1)
     match await tryingAsync() {
         Ok(p) => print(p.a.name)
@@ -279,29 +282,27 @@ async void ofLeftByTryWaits() {
 }
 
 async void ofReturnedWithOthersWaits() {
+    print("-- returned with others, in a function that waits")
     await Task.delay(1)
     var p = await givingWithOthersAsync()
     print(p.a.name)
     await Task.delay(1)
 }
 
-async void alone(Task<void> task) {
-    var group = TaskGroup()
-    group.add(task)
-    await group.whenAll()
-}
-
 async void main() {
+    var group = TaskGroup(1)
     for which in 0..12 {
-        await alone(ending(which))
+        await group.whenRoom()
+        group.add(ending(which))
     }
-    print("-- returned, in a function that waits")
-    await alone(ofReturnedWaits())
-    print("-- returned by name, in a function that waits")
-    await alone(ofReturnedByNameWaits())
-    print("-- left by try, in a function that waits")
-    await alone(ofLeftByTryWaits())
-    print("-- returned with others, in a function that waits")
-    await alone(ofReturnedWithOthersWaits())
-    print("after the groups")
+    await group.whenRoom()
+    group.add(ofReturnedWaits())
+    await group.whenRoom()
+    group.add(ofReturnedByNameWaits())
+    await group.whenRoom()
+    group.add(ofLeftByTryWaits())
+    await group.whenRoom()
+    group.add(ofReturnedWithOthersWaits())
+    await group.whenAll()
+    print("after the group")
 }

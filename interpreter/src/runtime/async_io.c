@@ -542,7 +542,7 @@ static void sg_closing_run(sg_io* io) {
 /* Where an async function awaits what its task dropped, in the order it was dropped: the
    writers at the head of the list are written and closed on a thread of input and output, and
    a value that ends with `disposeAsync` has it awaited, then what it holds ends, which may
-   put more on the list. In the frame of the function, from `sg_ends_begin`; `sg_ends_poll` is
+   put more on the front of the list. In the frame of the function, from `sg_ends_begin`; `sg_ends_poll` is
    false while it waits. */
 typedef struct { sg_closing_io cl; struct sg_task* t; sg_closing* value; } sg_ending;
 static inline void sg_ends_begin(sg_ending* e) {
@@ -566,7 +566,7 @@ static bool sg_ends_poll(sg_ending* e, const char* loc) {
             sg_closing one = *e->value;
             free(e->value);
             e->value = NULL;
-            one.rest(one.held);
+            sg_closing_ends(sg_job_now, one);
 #if SG_UNWIND
             /* Its `disposeAsync` panicked: who waits for it panics in turn, once what the value
                holds has ended. */
@@ -577,6 +577,12 @@ static bool sg_ends_poll(sg_ending* e, const char* loc) {
         if (!head) return true;
         if (head->held) {
             sg_job_now->closing = head->next;
+            if (!head->start) {
+                sg_closing one = *head;
+                free(head);
+                sg_closing_ends(sg_job_now, one);
+                continue;
+            }
             e->value = head;
             e->t = head->start(head->held);
             continue;

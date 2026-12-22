@@ -3,6 +3,6 @@ panic: the map stops at four
  26 |             panic($"the map stops at {entry.key}")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `asking` started here:
-  --> panic_task_group_table_remove_all.sg:62:17
- 62 |     await alone(asking(4))
-    |                 ^^^^^^^^^
+  --> panic_task_group_table_remove_all.sg:58:15
+ 58 |     group.add(asking(4))
+    |               ^^^^^^^^^

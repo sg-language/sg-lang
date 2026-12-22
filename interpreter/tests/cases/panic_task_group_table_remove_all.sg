@@ -52,19 +52,22 @@ async void listing(string second) {
     print($"{slots.length()} left")
 }
 
-async void alone(Task<void> task) {
-    var group = TaskGroup()
-    group.add(task)
-    await group.whenAll()
-}
-
 async void main() {
-    await alone(asking(4))
-    await alone(asking(8))
-    await alone(asking(100))
-    await alone(ending("two"))
-    await alone(ending("bad"))
-    await alone(listing("five"))
-    await alone(listing("bad"))
-    print("after the groups")
+    var group = TaskGroup(1)
+    await group.whenRoom()
+    group.add(asking(4))
+    await group.whenRoom()
+    group.add(asking(8))
+    await group.whenRoom()
+    group.add(asking(100))
+    await group.whenRoom()
+    group.add(ending("two"))
+    await group.whenRoom()
+    group.add(ending("bad"))
+    await group.whenRoom()
+    group.add(listing("five"))
+    await group.whenRoom()
+    group.add(listing("bad"))
+    await group.whenAll()
+    print("after the group")
 }
