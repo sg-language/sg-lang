@@ -87,14 +87,19 @@ and 19.
   read: a driver that keeps a value copies it (`value.clone()`).
 - `executeAsync` runs a command that gives no rows; `queryAsync` runs one that gives rows, read by `nextAsync`,
   `columns`, `name` and `value` until the next command, which lets go of the rows left unread. A command that gives
-  several results moves to the next by `nextResultAsync`, whose body gives `false` for a driver of one result.
+  several results moves to the next by `nextResultAsync`, which lets go of the rows left unread; its body reads them
+  and gives `false`, for a driver of one result.
 - `value(column)` lends a value until the next `nextAsync`, so a driver keeps the values of the row it stands at; it
   panics when there is no row or no such column.
 - A cancelled token gives `DbError.Cancelled`, and a failure of the database a `DbFailure` with its code, `Conflict`
   and `transient` where a second try may work, on which `transactionAsync` runs a transaction again. `std` gives
   the driver a token that `commandTimeout` cancels too, so a driver sets no time limit of its own.
 - `isValid()` says whether a connection can still be used, which a source asks before it gives one again; its body
-  gives `true`. `resetAsync` puts the session back as the connection opened it, before the first command of one a
+  gives `true`. `isAtRest()` says whether nothing of its commands goes on, no row or result left to read, no batch to
+  end and no transaction open, one begun by the text of a command among them: a source closes a connection that
+  comes back otherwise (choice 4024). It is `true` once `nextAsync` said that the rows of a command of one result
+  ended, and after an error of the database, so a driver reads the whole answer by then; its body gives `true`.
+  `queryAsync`, `queryFirstAsync` and `queryValueAsync` end their command before they return. `resetAsync` puts the session back as the connection opened it, before the first command of one a
   source gives again, so that what one owner set does not reach the next; its body does nothing, and the
   PostgreSQL of the example sends what `discard all` does but for letting go of the statements prepared, and
   then what it set as it opened, in one trip. A statement a driver prepared is no state of the session, and

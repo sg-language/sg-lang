@@ -683,3 +683,41 @@ test "a connection keeps the statements of its number and none at 0, and runs th
     try keptAtMost(1).wait()
     try keptAtMost(256).wait()
 }
+
+// A batch whose reader is left after its first result, on a connection given back to its source.
+async Result<void, DbError> leftBatch(read DbSource db) {
+    var conn = try await db.connectAsync(CancellationToken.None)
+    var rows = conn.batchReader(List<SqlText> { $"insert into t values (1)", $"insert into t values (2)", $"insert into t values (3)" })
+    _ = try await rows.nextAsync(CancellationToken.None)
+    return Ok()
+}
+
+// What a connection of a source leaves behind it, seen from another connection of the same file.
+async Result<void, DbError> leftBehind(string address) {
+    var token = CancellationToken.None
+    var db = try await DbSource.openAsync(List<IDriver*> { new SqliteDriver() }, address, DbSourceOptions {}, token)
+    var other = try await open(address)
+    _ = try await db.executeAsync($"create table t (id integer)", token)
+    // The batch ran whole, and its transaction holds the file no more.
+    try await leftBatch(db)
+    assert(try await other.queryValueAsync<long>($"select count(*) from t", token) == 3)
+    _ = try await other.executeAsync($"insert into t values (4)", token)
+    // Neither does the lock of a reader.
+    assert(try await db.queryFirstAsync<long>($"select id from t", token) == 1)
+    _ = try await other.executeAsync($"insert into t values (5)", token)
+    // What the next owner writes is kept.
+    if true {
+        var conn = try await db.connectAsync(token)
+        _ = try await conn.executeAsync($"begin immediate", token)
+        assert(await conn.executeAsync($"insert into nowhere values (1)", token) is Error(Statement(_)))
+    }
+    _ = try await db.executeAsync($"insert into t values (6)", token)
+    assert(try await other.queryValueAsync<long>($"select count(*) from t", token) == 6)
+    return Ok()
+}
+
+test "a connection given back to its source holds no lock and no transaction, and a batch left early ran whole" {
+    var folder = try Directory.createTemp()
+    try leftBehind($"sqlite:{Path.join(folder, "left.db")}".toString()).wait()
+    try Directory.deleteAll(folder)
+}

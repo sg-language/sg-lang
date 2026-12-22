@@ -1382,6 +1382,68 @@ test "a source gives its connection back, and a transaction an error ended leave
     try onEach(pooled).wait()
 }
 
+// A connection of `db`, a command run on it by its text, given back.
+async Result<void, DbError> ran(read DbSource db, read SqlText command) {
+    var conn = try await db.connectAsync(CancellationToken.None)
+    _ = try await conn.executeAsync(command, CancellationToken.None)
+    return Ok()
+}
+
+// A connection of `db` with a reader of three rows left after `count` of them, given back.
+async Result<void, DbError> readOf(read DbSource db, nint count) {
+    var conn = try await db.connectAsync(CancellationToken.None)
+    var rows = conn.reader($"select n from t")
+    for _ in 0..count {
+        _ = try await rows.nextAsync(CancellationToken.None)
+    }
+    return Ok()
+}
+
+async Result<void, DbError> atRest(string address) {
+    var token = CancellationToken.None
+    var drivers = List<IDriver*> { new SqliteDriver(), new MemoryDriver(), new WireDriver() }
+    var db = try await DbSource.openAsync(drivers, address, DbSourceOptions { max = 1 }, token)
+    _ = try await db.executeAsync($"create table t (n)", token)
+    for n in 1..4 {
+        _ = try await db.executeAsync($"insert into t values ({n})", token)
+    }
+    // A query of one row or of one value ends its command, whatever rows are left, and one whose row
+    // cannot be read does too: the connection stays.
+    assert(try await db.queryFirstAsync<long>($"select n from t", token) == 1)
+    assert(try await db.queryValueAsync<long>($"select n from t", token) == 1)
+    assert(await db.queryFirstAsync<string>($"select n from t", token) is Error(Read(_)))
+    assert(await db.queryValueAsync<string>($"select n from t", token) is Error(Read(_)))
+    assert(await db.queryAsync<string>($"select n from t", token) is Error(Read(_)))
+    // So does a reader read to its end, and a command the database refused.
+    try await readOf(db, 4)
+    assert(await db.queryAsync<long>($"select n from missing", token) is Error(Statement(_)))
+    assert(await db.executeBatchAsync(List<SqlText> { $"insert into t values ({4})", $"insert into missing values ({5})" }, token) is Error(Statement(_)))
+    assert(db.stats().closed == 0)
+    // A transaction the text of a command began goes to no other owner: its connection is closed.
+    try await ran(db, $"begin")
+    assert(db.stats().closed == 1)
+    try await ran(db, $"begin")
+    assert(db.stats().closed == 2)
+    // One the text ended leaves nothing open.
+    var conn = try await db.connectAsync(token)
+    _ = try await conn.executeAsync($"begin", token)
+    _ = try await conn.executeAsync($"create table t (n)", token)
+    _ = try await conn.executeAsync($"insert into t values ({1})", token)
+    _ = try await conn.executeAsync($"insert into t values ({2})", token)
+    _ = try await conn.executeAsync($"commit", token)
+    try await conn.closeAsync()
+    assert(db.stats().closed == 2)
+    // A reader left before its last row holds SQLite's lock, and its rows are on the wire: closed. The
+    // tables in memory gave a copy of the rows, which holds nothing.
+    try await readOf(db, 1)
+    assert(db.stats().closed == (address.startsWith("memory:") ? 2 : 3))
+    return Ok()
+}
+
+test "a connection with a command or a transaction that goes on is closed in place of given back" {
+    try onEach(atRest).wait()
+}
+
 // ---- batches
 
 async Result<void, DbError> batched(string address) {

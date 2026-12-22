@@ -216,7 +216,9 @@ tokio-postgres's commands sent without waiting, and not their default of TLS.
     locks, the temporary tables and the sequences of the session, as `discard all` does but for its statements
     prepared, which stay ([choice 3971](../../decisions/2026-12-21.md#statements-prepared-by-the-driver)), and sends
     again what it set as it opened, UTF-8, ISO and UTC where the server's differ (3944), all in one text: `set
-    role` of one request must not reach the next. `isValid()` is `false` once libpq says the connection is bad.
+    role` of one request must not reach the next. `isValid()` is `false` once libpq says the connection is bad,
+    and `isAtRest()` is `true` once the whole answer of the last command was read and the server says that no
+    transaction is open ([choice 4024](../../decisions/2026-12-22.md#what-a-connection-leaves-in-its-pool)).
 
 ## What only PostgreSQL has
 

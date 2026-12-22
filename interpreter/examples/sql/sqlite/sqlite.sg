@@ -681,9 +681,16 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
         return this.readWrite()
     }
 
-    // Closes the database and says whether SQLite could; the connection is let go of either way.
+    // At rest once no statement is read, which holds the lock of a reader, no batch goes on, and
+    // SQLite is out of a transaction, one a command of the program began among them (choice 4024).
+    public bool isAtRest(read this) {
+        return this.reading == null && !this.batching && unsafe sqlite3_get_autocommit(this.db) != 0
+    }
+
+    // Closes the database and says whether SQLite could; the connection is let go of either way. A
+    // batch left before its last result runs whole first, as it does before the next command.
     public async Result<void, DbError> closeAsync(this) {
-        this.finishReading()
+        this.leaveRows()
         this.letGo()
         var db = this.db
         this.db = null
@@ -717,7 +724,9 @@ struct SqliteConnection : IConnection, IDisposable, unsafe ISendable {
     }
 
     void dispose(ref this) {
-        _ = unsafe sqlite3_finalize(this.reading)
+        if this.db != null {
+            this.leaveRows()
+        }
         this.letGo()
         _ = unsafe sqlite3_close_v2(this.db)
     }

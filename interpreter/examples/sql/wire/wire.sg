@@ -14,7 +14,9 @@
 // query that gives several results sends `M` after the rows of each but the last, with the names of
 // the columns of the next, whose rows follow it: the results come one after another, as PostgreSQL
 // sends them. A batch is answered as a query of a result for each command, with a `K` after the rows of
-// each, how many rows its command changed.
+// each, how many rows its command changed. The frame that ends an answer, the `K` of an `X` or a `B`, a `D`
+// or an `E`, ends with a byte: 1 when the server's own connection is at rest, no transaction open on it, as
+// PostgreSQL says it when it is ready for the next command.
 
 public struct WireDriver : IDriver {
     public WireDriver create() {
@@ -68,17 +70,22 @@ struct WireConnection : IConnection {
     // the error of the next command, which came after it, given when its result is reached.
     long changes
     DbError? failure
+    // Whether the server's connection was at rest when it ended its last answer.
+    bool rests = true
 
     public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
         var out = Writing.frame(KindExecute)
         out.command(command)
         try await this.startAsync(out, token)
         var frame = try await this.answerAsync(token)
-        this.owed = Owed.Nothing
         var reading = Reading { bytes = frame.payload, at = 0 }
         match frame.kind {
-            KindChanged => return Ok(try reading.long())
-            KindFailed => return Error(try reading.error())
+            KindChanged => {
+                var changed = try reading.long()
+                try this.answered(ref reading)
+                return Ok(changed)
+            }
+            KindFailed => return Error(try this.refusal(ref reading))
             _ => return Error(lost("an answer that is not one of a command"))
         }
     }
@@ -90,11 +97,14 @@ struct WireConnection : IConnection {
         out.byte(options.readOnly ? 1 : 0)
         try await this.startAsync(out, token)
         var frame = try await this.answerAsync(token)
-        this.owed = Owed.Nothing
         var reading = Reading { bytes = frame.payload, at = 0 }
         match frame.kind {
-            KindChanged => return Ok()
-            KindFailed => return Error(try reading.error())
+            KindChanged => {
+                _ = try reading.long()
+                try this.answered(ref reading)
+                return Ok()
+            }
+            KindFailed => return Error(try this.refusal(ref reading))
             _ => return Error(lost("an answer that is not one of a begin"))
         }
     }
@@ -137,10 +147,7 @@ struct WireConnection : IConnection {
                 }
                 return Ok()
             }
-            KindFailed => {
-                this.owed = Owed.Nothing
-                return Error(try reading.error())
-            }
+            KindFailed => return Error(try this.refusal(ref reading))
             _ => return Error(lost("an answer that is not one of a query"))
         }
     }
@@ -162,9 +169,8 @@ struct WireConnection : IConnection {
             this.changes = try counted.long()
             frame = try await receiveAsync(ref this.wire, token)
             if frame.kind == KindFailed {
-                this.owed = Owed.Nothing
                 var failing = Reading { bytes = frame.payload, at = 0 }
-                this.failure = try failing.error()
+                this.failure = try this.refusal(ref failing)
                 return Ok(false)
             }
         }
@@ -179,7 +185,7 @@ struct WireConnection : IConnection {
                 return Ok(true)
             }
             KindDone => {
-                this.owed = Owed.Nothing
+                try this.answered(ref reading)
                 return Ok(false)
             }
             KindMore => {
@@ -191,10 +197,7 @@ struct WireConnection : IConnection {
                 }
                 return Ok(false)
             }
-            KindFailed => {
-                this.owed = Owed.Nothing
-                return Error(try reading.error())
-            }
+            KindFailed => return Error(try this.refusal(ref reading))
             _ => return Error(lost("an answer that is not a row"))
         }
     }
@@ -233,12 +236,31 @@ struct WireConnection : IConnection {
         return this.row[column]
     }
 
-    // Tells the server that no command comes: it closes the connection it runs the commands on.
     // A connection whose server closed it is not given again by a pool.
     public bool isValid(read this) {
         return !this.wire.gone
     }
 
+    // At rest once its answer was read to its end, and the server's connection is too.
+    public bool isAtRest(read this) {
+        return this.owed == Owed.Nothing && this.rests
+    }
+
+    // The end of an answer: nothing is owed, and whether the server's connection is at rest follows.
+    Result<void, DbError> answered(ref this, ref Reading reading) {
+        this.owed = Owed.Nothing
+        this.rests = try reading.byte() == 1
+        return Ok()
+    }
+
+    // The error of an `E`, which ends an answer.
+    Result<DbError, DbError> refusal(ref this, ref Reading reading) {
+        var error = try reading.error()
+        try this.answered(ref reading)
+        return Ok(error)
+    }
+
+    // Tells the server that no command comes: it closes the connection it runs the commands on.
     public async Result<void, DbError> closeAsync(this) {
         match this.wire.stream.closeSending() {
             Ok => return Ok()
@@ -357,15 +379,16 @@ async Result<void, DbError> answerAsync(ref Wire wire, ref IConnection connectio
     if frame.kind == KindBegin {
         var options = DbTransactionOptions { isolation = isolationOf(try reading.byte()), readOnly = try reading.byte() == 1 }
         if wait > 0 && try await cancelledWhileWaiting(ref wire, wait, stop) {
-            return await sendAsync(wire, failed(DbError.Cancelled), stop)
+            return await sendAsync(wire, failed(DbError.Cancelled, connection.isAtRest()), stop)
         }
         match await connection.beginAsync(options, stop) {
             Ok => {
                 var out = Writing.frame(KindChanged)
                 out.long(0)
+                out.byte(connection.isAtRest() ? 1 : 0)
                 return await sendAsync(wire, out.finish(), stop)
             }
-            Error(e) => return await sendAsync(wire, failed(e), stop)
+            Error(e) => return await sendAsync(wire, failed(e, connection.isAtRest()), stop)
         }
     }
     if frame.kind == KindBatch {
@@ -375,31 +398,32 @@ async Result<void, DbError> answerAsync(ref Wire wire, ref IConnection connectio
             commands.add(try reading.command())
         }
         if wait > 0 && try await cancelledWhileWaiting(ref wire, wait, stop) {
-            return await sendAsync(wire, failed(DbError.Cancelled), stop)
+            return await sendAsync(wire, failed(DbError.Cancelled, connection.isAtRest()), stop)
         }
         match await connection.batchAsync(commands, stop) {
             Ok(true) => return await rowsAsync(ref wire, ref connection, true, stop)
-            Ok(false) => return await sendAsync(wire, failed(DbError.Statement(DbFailure { message = "the driver behind the server sends no batch" })), stop)
-            Error(e) => return await sendAsync(wire, failed(e), stop)
+            Ok(false) => return await sendAsync(wire, failed(DbError.Statement(DbFailure { message = "the driver behind the server sends no batch" }), connection.isAtRest()), stop)
+            Error(e) => return await sendAsync(wire, failed(e, connection.isAtRest()), stop)
         }
     }
     var command = try reading.command()
     if wait > 0 && try await cancelledWhileWaiting(ref wire, wait, stop) {
-        return await sendAsync(wire, failed(DbError.Cancelled), stop)
+        return await sendAsync(wire, failed(DbError.Cancelled, connection.isAtRest()), stop)
     }
     if frame.kind == KindExecute {
         match await connection.executeAsync(command, stop) {
             Ok(changed) => {
                 var out = Writing.frame(KindChanged)
                 out.long(changed)
+                out.byte(connection.isAtRest() ? 1 : 0)
                 return await sendAsync(wire, out.finish(), stop)
             }
-            Error(e) => return await sendAsync(wire, failed(e), stop)
+            Error(e) => return await sendAsync(wire, failed(e, connection.isAtRest()), stop)
         }
     }
     match await connection.queryAsync(command, stop) {
         Ok => {}
-        Error(e) => return await sendAsync(wire, failed(e), stop)
+        Error(e) => return await sendAsync(wire, failed(e, connection.isAtRest()), stop)
     }
     return await rowsAsync(ref wire, ref connection, false, stop)
 }
@@ -443,17 +467,19 @@ async Result<void, DbError> rowsAsync(ref Wire wire, ref IConnection connection,
                         waiting.addAll(more.finish())
                     }
                     Ok(false) => {
-                        waiting.addAll(Writing.frame(KindDone).finish())
+                        var done = Writing.frame(KindDone)
+                        done.byte(connection.isAtRest() ? 1 : 0)
+                        waiting.addAll(done.finish())
                         break
                     }
                     Error(e) => {
-                        waiting.addAll(failed(e))
+                        waiting.addAll(failed(e, connection.isAtRest()))
                         break
                     }
                 }
             }
             Error(e) => {
-                waiting.addAll(failed(e))
+                waiting.addAll(failed(e, connection.isAtRest()))
                 break
             }
         }
@@ -461,10 +487,11 @@ async Result<void, DbError> rowsAsync(ref Wire wire, ref IConnection connection,
     return await sendAsync(wire, waiting, stop)
 }
 
-// The frame of an error.
-List<byte> failed(read DbError error) {
+// The frame of an error, and whether the server's connection is at rest after it.
+List<byte> failed(read DbError error, bool rests) {
     var out = Writing.frame(KindFailed)
     out.error(error)
+    out.byte(rests ? 1 : 0)
     return out.finish()
 }
 

@@ -98,7 +98,11 @@ setting, does not reach the next.
 
 A connection goes back to the pool when its owner ends, when it is clean. It is closed instead when a transaction
 of it is still owed a rollback, one whose rollback failed or one a panic left, when its driver says that it can no
-longer be used, or when it is older than `life`. A connection idle longer than `idle` is closed when the pool is
+longer be used or that something of its commands goes on, or when it is older than `life`. What goes on is a reader
+left before its last row, a batch left before its last result, a command cancelled before the database answered it,
+and a transaction begun by the text of a command: it would hold the locks of the database or reach the next owner.
+A reader that is to stop early lets go of its rows with `nextResultAsync`, called until it gives `false`, and the
+connection stays. A connection idle longer than `idle` is closed when the pool is
 next used, `min` of them kept: nothing runs in the background, and nothing is opened before it is asked for. The
 source ends when its owner ends: its idle connections are closed then, and those taken when they come back.
 
@@ -219,8 +223,8 @@ back to it then.
 | `async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token)` | Runs one command that gives no rows, and gives how many rows it changed |
 | `async Result<List<long>, DbError> executeBatchAsync(ref this, read List<SqlText> commands, read CancellationToken token)` | Runs the commands together, in one trip where the driver can ([below](#a-batch)), and gives how many rows each changed |
 | `async Result<List<T>, DbError> queryAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable` | The rows of the command, each read into a `T` ([below](#reading-a-value-as-a-type)): a struct by the names of its columns, any other type from the first column. Of a command that gives several results, the first |
-| `async Result<T?, DbError> queryFirstAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable` | The first row read into a `T`, or `null` when the command gives none; the rows after it are left |
-| `async Result<T, DbError> queryValueAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable` | The first column of the first row read as a `T`, a `count(*)`; a command that gives no row is a `Read` error |
+| `async Result<T?, DbError> queryFirstAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable` | The first row read into a `T`, or `null` when the command gives none. The command ends before this returns, the rows after the first let go of; a database on the network sends them all the same, so a command that may give many says `limit 1` |
+| `async Result<T, DbError> queryValueAsync<T>(ref this, read SqlText command, read CancellationToken token) where T : IDecodable, ISendable` | The first column of the first row read as a `T`, a `count(*)`; a command that gives no row is a `Read` error. The command ends before this returns, as that of `queryFirstAsync` |
 | `DbReader reader(ref this, SqlText command)` | A reader of the rows of the command, made without waiting: its first `nextAsync` sends the command. It lends the connection until it is last used |
 | `DbReader batchReader(ref this, List<SqlText> commands)` | A reader of the rows of the commands, a result for each, made without waiting: its first `nextAsync` sends them together ([below](#a-batch)) |
 | `DbTransaction begin(ref this, DbTransactionOptions options = DbTransactionOptions {})` | A transaction ([below](#dbtransaction)), made without waiting: its `BEGIN` goes with its first command. It lends the connection until it is ended |
@@ -666,7 +670,7 @@ What a value of a row could not be read as. `print` writes the message.
 | `async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token)` | Runs one command that gives no rows, and gives how many rows it changed |
 | `async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token)` | Runs a command that gives rows, read by the calls below until the next command |
 | `async Result<bool, DbError> nextAsync(ref this, read CancellationToken token)` | Goes to the next row of the query; `false` after the last one, at every call |
-| `async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token)` | Goes to the next result of a query that gives several, or of the next command of a batch; `false` when there is none. It has a body that gives `false`, so a driver whose commands give one result does not write it |
+| `async Result<bool, DbError> nextResultAsync(ref this, read CancellationToken token)` | Goes to the next result of a query that gives several, or of the next command of a batch; `false` when there is none, and the command has ended. The rows of the result before left unread are let go of. It has a body that reads them and gives `false`, so a driver whose commands give one result does not write it |
 | `async Result<bool, DbError> batchAsync(ref this, read List<SqlText> commands, read CancellationToken token)` | Sends the commands together, never none, and stands at the result of the first. Its body gives `false`, so a driver that cannot does not write it, and `std` runs them one at a time |
 | `long changed(read this)` | How many rows the command of the result read now changed, as `executeAsync` gives it, known once its rows are read. Its body gives 0 |
 | `nint columns(read this)`, `read string name(read this, nint column)` | The columns of the query |
@@ -675,6 +679,7 @@ What a value of a row could not be read as. `print` writes the message.
 | `async Result<void, DbError> commitAsync(ref this, read CancellationToken token)`, `rollbackAsync(...)` | End the transaction. Their bodies send `commit` and `rollback`; a rollback with no transaction open does nothing, so a driver whose database refuses it there writes its own |
 | `async Result<void, DbError> savepointAsync(ref this, read string name, read CancellationToken token)`, `rollbackToAsync(...)`, `releaseAsync(...)` | The savepoint of an inner transaction, named by `std`; their bodies send `savepoint`, `rollback to savepoint` and `release savepoint` |
 | `bool isValid(read this)` | Whether the connection can still be used: a source asks before it gives one again, and closes one that cannot. Its body gives `true`, so a driver that does not know does not write it |
+| `bool isAtRest(read this)` | Whether nothing of the commands it ran goes on, known without asking the database: no row or result left to read, no batch to end, no transaction open, one begun by the text of a command among them. A source asks when a connection comes back, and closes one that is not at rest. Its body gives `true`, for a driver whose connections always are |
 | `async Result<void, DbError> resetAsync(ref this, read CancellationToken token)` | Puts the session back as the connection opened it, before the first command of one a source gives again. Its body does nothing |
 | `async Result<void, DbError> closeAsync(this)` | Ends the connection, and says whether it ended cleanly |
 
@@ -813,6 +818,11 @@ What a driver keeps to:
   the example prepares each command with values, and each of a batch, in the same trip as its first run, by its
   text and the kinds of its values; one the server says changed with its table, or is gone, is prepared again,
   and out of a transaction its command sent again, once. The SQLite one keeps each text of one statement.
+- A connection says with `isAtRest` that nothing of its commands goes on, so that a source keeps it: once the rows
+  of a command of one result were read to their end, and after an error of the database. So a driver reads the
+  whole answer with the last row, and what is left of it after an error. The SQLite of the example says it when no
+  statement is read, no batch goes on and SQLite is out of a transaction; the PostgreSQL one when it owes no answer
+  and libpq says that no transaction is open.
 - A connection whose database is gone says so with `isValid`, so that a source does not give it again; one whose
   database keeps a session puts it back with `resetAsync`. A statement prepared is no state of the session, and
   stays: the PostgreSQL of the example lets go of what `discard all` does but for its statements, then sends

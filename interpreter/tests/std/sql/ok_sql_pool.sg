@@ -2,7 +2,8 @@
 // its source and its number: opened, put back as new, a command, closed. What shows: the first connection opened at once, the
 // one given back last taken first, a session put back before the first command of one taken again,
 // a transaction an error ended rolled back as it ends and its connection kept, one left broken or
-// with a rollback that failed closed, the times of the options, waiting, and what the source counts.
+// with a rollback that failed closed, one with rows or a transaction of a text left closed, a query of
+// one row that ends its command, the times of the options, waiting, and what the source counts.
 
 struct PoolDriver : IDriver {
     // How many connections were opened, which numbers each.
@@ -20,7 +21,7 @@ struct PoolDriver : IDriver {
         nint number = this.opened.fetchAdd(1) + 1
         var id = $"{address["pool:".length()..]}#{number}".toString()
         print($"  {id} opened")
-        return Ok(new Counted { id = id, broken = false, refusing = false, given = false, seven = DbValue.Integer(7) })
+        return Ok(new Counted { id = id, broken = false, refusing = false, begun = false, left = 0, reading = false, seven = DbValue.Integer(7) })
     }
 }
 
@@ -29,8 +30,11 @@ struct Counted : IConnection, IDisposable {
     // Whether it says it may not be used again, and whether its next rollback fails.
     bool broken
     bool refusing
-    // Whether the one row of a query was given, and its value.
-    bool given
+    // Whether a text of the program began a transaction.
+    bool begun
+    // The rows of the query not read yet, whether their end was not reached, and the value of each.
+    nint left
+    bool reading
     DbValue seven
 
     public async Result<long, DbError> executeAsync(ref this, read SqlText command, read CancellationToken token) {
@@ -41,6 +45,9 @@ struct Counted : IConnection, IDisposable {
         var text = command.pieces()[0]
         if text == "break" {
             this.broken = true
+        }
+        if text == "begin" || text == "commit" {
+            this.begun = text == "begin"
         }
         if text == "rollback" && this.refusing {
             this.refusing = false
@@ -66,17 +73,28 @@ struct Counted : IConnection, IDisposable {
         return Ok()
     }
 
-    // Every query gives one row of one column, 7.
+    // A query gives one row of one column, 7, or three of `three`. The database refuses the commit of
+    // `insert`, after its row.
     public async Result<void, DbError> queryAsync(ref this, read SqlText command, read CancellationToken token) {
         print($"  {this.id} > {command}")
-        this.given = false
+        var text = command.pieces()[0]
+        this.left = text == "select n from three" ? 3 : 1
+        this.reading = true
+        this.refusing = text == "insert into t values (1) returning n"
         return Ok()
     }
 
     public async Result<bool, DbError> nextAsync(ref this, read CancellationToken token) {
-        var next = !this.given
-        this.given = true
-        return Ok(next)
+        if this.left > 0 {
+            this.left -= 1
+            return Ok(true)
+        }
+        this.reading = false
+        if this.refusing {
+            this.refusing = false
+            return Error(DbError.Constraint(DbFailure { message = "duplicate key value violates unique constraint", code = "23505" }))
+        }
+        return Ok(false)
     }
 
     public nint columns(read this) {
@@ -93,6 +111,10 @@ struct Counted : IConnection, IDisposable {
 
     public bool isValid(read this) {
         return !this.broken
+    }
+
+    public bool isAtRest(read this) {
+        return !this.reading && !this.begun
     }
 
     public async Result<void, DbError> resetAsync(ref this, read CancellationToken token) {
@@ -205,6 +227,53 @@ async Result<void, DbError> taking(read CancellationToken token) {
     return Ok()
 }
 
+// Reads `count` rows of three, and leaves the others.
+async Result<void, DbError> readSome(read DbSource db, nint count, read CancellationToken token) {
+    var conn = try await db.connectAsync(token)
+    var rows = conn.reader($"select n from three")
+    for _ in 0..count {
+        _ = try await rows.nextAsync(token)
+    }
+    return Ok()
+}
+
+async Result<void, DbError> resting(read CancellationToken token) {
+    print("a query of one row or of one value ends its command, and so does one whose row cannot be read: the connection stays")
+    var db = try await open("i", DbSourceOptions {})
+    print($"  {(try await db.queryFirstAsync<long>($"select n from three", token)) ?? 0}")
+    print($"  {try await db.queryValueAsync<long>($"select n from three", token)}")
+    match await db.queryAsync<string>($"select n from three", token) {
+        Ok(_) => print("  read")
+        Error(e) => print($"  {e}")
+    }
+    match await db.queryFirstAsync<string>($"select n from three", token) {
+        Ok(_) => print("  read")
+        Error(e) => print($"  {e}")
+    }
+    print("what fails after the rows is the error of the query")
+    match await db.queryValueAsync<long>($"insert into t values (1) returning n", token) {
+        Ok(_) => print("  inserted")
+        Error(e) => print($"  {e}")
+    }
+    match await db.queryFirstAsync<long>($"insert into t values (1) returning n", token) {
+        Ok(_) => print("  inserted")
+        Error(e) => print($"  {e}")
+    }
+    print("a reader read to its end leaves nothing; one left before it has its connection closed")
+    try await readSome(db, 4, token)
+    print($"  {db.stats()}")
+    try await readSome(db, 1, token)
+    print($"  {db.stats()}")
+    print("so has one with a transaction begun by the text of a command, and not one the text ended")
+    try await once(db, $"begin", token)
+    var both = try await db.connectAsync(token)
+    _ = try await both.executeAsync($"begin", token)
+    _ = try await both.executeAsync($"commit", token)
+    try await both.closeAsync()
+    print($"  {db.stats()}")
+    return Ok()
+}
+
 async Result<void, DbError> times(read CancellationToken token) {
     print("a command longer than commandTimeout is cancelled")
     var db = try await open("c", DbSourceOptions { commandTimeout = 50 })
@@ -287,6 +356,7 @@ async Result<void, DbError> main() {
     var token = CancellationToken.None
     try await opening(token)
     try await taking(token)
+    try await resting(token)
     try await times(token)
     try await waits(token)
     return Ok()
