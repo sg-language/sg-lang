@@ -1,0 +1,124 @@
+// The set of Mandelbrot as a picture of one bit a point, told by its MD5. The steps are those of
+// ../rust/src/main.rs: eight points at once, which the Rust program keeps in arrays of eight numbers. The
+// standard library has no MD5, which nothing new should use, so it is written here; it takes a hundredth of
+// the time.
+
+const int Rounds = 50
+
+// The eight points from `cr` on the line `ci`, a bit for each that stays near.
+byte points(read double[8] cr, double ci) {
+    var zr = double[8]
+    var zi = double[8]
+    var tr = double[8]
+    var ti = double[8]
+    var size = double[8]
+    for _ in 0..Rounds / 5 {
+        for _ in 0..5 {
+            for i in 0..8 {
+                zi[i] = (zr[i] + zr[i]) * zi[i] + ci
+                zr[i] = tr[i] - ti[i] + cr[i]
+                tr[i] = zr[i] * zr[i]
+                ti[i] = zi[i] * zi[i]
+            }
+        }
+        bool allFar = true
+        for i in 0..8 {
+            size[i] = tr[i] + ti[i]
+            if size[i] <= 4.0 {
+                allFar = false
+            }
+        }
+        if allFar {
+            return 0
+        }
+    }
+    int bits = 0
+    for i in 0..8 {
+        if size[i] <= 4.0 {
+            bits |= 0x80 >> (int)i
+        }
+    }
+    return (byte)bits
+}
+
+void main(List<string> args) {
+    nint size = args.length() > 0 ? nint.parse(args[0]) ?? 200 : 200
+    size = (size + 7) / 8 * 8
+    double step = 2.0 / (double)size
+    var columns = List<double[8]>()
+    for i in 0..size / 8 {
+        var eight = double[8]
+        for j in 0..8 {
+            eight[j] = (double)(i * 8 + j) * step - 1.5
+        }
+        columns.add(eight)
+    }
+    print($"P4\n{size} {size}")
+    var picture = List<byte>.withCapacity(size * size / 8)
+    for y in 0..size {
+        double ci = (double)y * step - 1.0
+        for eight in read columns {
+            picture.add(points(eight, ci))
+        }
+    }
+    print(md5(picture))
+}
+
+// The MD5 of `data` in hexadecimal (RFC 1321).
+string md5(List<byte> data) {
+    ulong bits = (ulong)data.length() * 8
+    data.add(0x80)
+    while data.length() % 64 != 56 {
+        data.add(0)
+    }
+    for i in 0..8 {
+        data.add((byte)(bits >> (int)(8 * i) & 0xff))
+    }
+    var turns = int[4][4] { {7, 12, 17, 22}, {5, 9, 14, 20}, {4, 11, 16, 23}, {6, 10, 15, 21} }
+    var sines = uint[64]
+    for i in 0..64 {
+        sines[i] = (uint)(((double)i + 1.0).sin().abs() * 4294967296.0)
+    }
+    var state = uint[4] { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476 }
+    nint at = 0
+    while at < data.length() {
+        uint a = state[0]
+        uint b = state[1]
+        uint c = state[2]
+        uint d = state[3]
+        for i in 0..64 {
+            nint word = i
+            uint mixed = b & c | ~b & d
+            if i >= 48 {
+                word = 7 * i % 16
+                mixed = c ^ (b | ~d)
+            } else if i >= 32 {
+                word = (3 * i + 5) % 16
+                mixed = b ^ c ^ d
+            } else if i >= 16 {
+                word = (5 * i + 1) % 16
+                mixed = d & b | ~d & c
+            }
+            nint from = at + word * 4
+            uint read4 = (uint)data[from] | (uint)data[from + 1] << 8 | (uint)data[from + 2] << 16 | (uint)data[from + 3] << 24
+            uint sum = a.wrappingAdd(mixed).wrappingAdd(sines[i]).wrappingAdd(read4)
+            int turn = turns[i / 16][i % 4]
+            a = d
+            d = c
+            c = b
+            b = b.wrappingAdd(sum << turn | sum >> (32 - turn))
+        }
+        state[0] = state[0].wrappingAdd(a)
+        state[1] = state[1].wrappingAdd(b)
+        state[2] = state[2].wrappingAdd(c)
+        state[3] = state[3].wrappingAdd(d)
+        at += 64
+    }
+    var text = ""
+    for part in state {
+        for i in 0..4 {
+            text.write($"{(byte)(part >> (int)(8 * i) & 0xff):x2}")
+        }
+    }
+    return text
+}

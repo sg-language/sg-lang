@@ -21,6 +21,8 @@ that keep it fair, in [How it is measured](../benchmarks/method.md). This folder
 | [hashsum](hashsum) | The SHA-256 of each file from a pool of workers, written in the order given, byte for byte as GNU's `sha256sum` writes it; small files, large ones, one of 1 GB, a load that is not even, and the scaling with the workers (choices 1854-1860) | 176 |
 | [giftool](giftool) | A GIF read, changed and written again: LZW by hand, cropped, flipped, turned, drawn whole (`--unoptimize`) and cut to what changed (`-O1`, `-O2`); `--info` byte for byte as `gifsicle -I`; held to a model in Python and to gifsicle (choices 1874-1881) | 179 |
 | [lox](lox) | An interpreter of Lox after clox, the bytecode interpreter of *Crafting Interpreters*: compiler, machine, closures, classes and a collector over a heap of handles, NaN boxing; held byte for byte to clox on the book's 246 tests and 5,000 programs from a seed, and measured against it (choices 1883-1894); SG and clox only | 181 |
+| [core](core) | The ordinary operations of `List`, `HashMap`, `HashSet`, `string`, `sort` and `shared`, 36 of them, each alone, and two programs that use them together: a log of 1 GB summed up and CSV into HTML; why each is there is on [its page](core/README.md); SG, Go and Rust | choice 4059 |
+| [public](public) | Nine programs of a public benchmark, most of them from The Computer Language Benchmarks Game, the Go and Rust ones as they are published; which and why is on [its page](public/README.md); SG, Go and Rust | choice 4060 |
 | [depot](depot) | A store of items and files over HTTP: its server and its client in SG, Go and Rust, each client sending the requests of a scenario made from a seed to each server, every answer held to a model in Python (choices 3444-3450) | choice 3444 |
 
 The modules of `std` are measured the same way, each in `trials/std/<module>` (choices 1553, 1629-1637),
@@ -82,6 +84,10 @@ not how fast they are, and Go and Rust are the languages of the server's lane.
 - The trials are ruthless: each pushes the language as far as the world will (a text of 100 MB, ten
   million members, 10,000 levels and one more, bad UTF-8 of each kind, numbers past a `double`, a million
   calls deep, a file cut off), and no case is left out because SG is weak there (choice 1809).
+- The page of a trial says of each case why it was chosen, why its input is what it is, why the programs are written the way
+  they are and whom that favours, from `core` on (choice 4059).
+- The programs of `public` in Go and Rust are copied, and are not changed, also where they are not written the way
+  this list asks (choice 4060).
 - Each language is written its own way, as its programmers write it; what is a way of working, an
   algorithm, goes into all three or into none (choice 1819).
 - Nothing large is kept here: [`inputs/text.sg`](inputs/text.sg) makes lines of a log from a seed, the
@@ -91,7 +97,7 @@ not how fast they are, and Go and Rust are the languages of the server's lane.
   [`inputs/time.sg`](inputs/time.sg) the moments in RFC 3339 of `std/time`, and
   [`inputs/address.sg`](inputs/address.sg) the v4 and v6 addresses with their ports of `std/net`,
   [`inputs/url.sg`](inputs/url.sg) the addresses of `std/url`, and [`inputs/decimal.sg`](inputs/decimal.sg)
-  the amounts of `std/decimal`; the
+  the amounts of `std/decimal`, and [`inputs/core.sg`](inputs/core.sg) the CSV and the log with long paths of `core`; the
   inputs of `jq` that break things are written by `measure.py` itself.
   The gzip, the archives, the Base64 and the NFD that the programs read are made by Python's `gzip`,
   `zipfile`, `base64` and `unicodedata`, which none of the programs measured is.
@@ -125,6 +131,7 @@ From the repository's root, with Rust, Go 1.27, Zig 0.17, OpenSSL, PCRE2, ICU4C 
 python3 trials/measure.py               # every trial: checked, then measured
 python3 trials/measure.py grep          # one trial
 python3 trials/measure.py std/json      # one module of std
+python3 trials/measure.py core --closing # the second input of each case, run when a module is closed
 python3 trials/measure.py --check       # only that the outputs are the same
 python3 trials/measure.py --tables FILE # the tables again, from the numbers a run kept in trials/target/results
 SG_COMPILER=path python3 trials/measure.py --only sg grep   # another build of sg, only the builds of SG

@@ -1,0 +1,118 @@
+// The operations of a `List`, `rounds` times on `count` items.
+
+List<long> filled(long count) {
+    var items = List<long>()
+    for i in 0..count {
+        items.add(i)
+    }
+    return items
+}
+
+long listAdd(long count, long rounds) {
+    long sum = 0
+    for _ in 0..rounds {
+        var items = filled(count)
+        sum += items.length() + items[items.length() / 2]
+    }
+    return sum
+}
+
+// Filled, then taken off the end until it is empty.
+long listRemoveLast(long count, long rounds) {
+    long sum = 0
+    for _ in 0..rounds {
+        var items = filled(count)
+        while true {
+            var last = items.removeLast()
+            if last is null {
+                break
+            }
+            sum += last
+        }
+    }
+    return sum
+}
+
+// Each item put in at the middle.
+long listInsert(long count, long rounds) {
+    long sum = 0
+    for _ in 0..rounds {
+        var items = List<long>()
+        for i in 0..count {
+            items.insert(items.length() / 2, i)
+        }
+        sum += items[0] + items[items.length() / 3]
+    }
+    return sum
+}
+
+// Filled, then each item taken out of the middle.
+long listRemoveAt(long count, long rounds) {
+    long sum = 0
+    for round in 0..rounds {
+        var items = filled(count)
+        for i in 0..count {
+            sum += items.removeAt(items.length() / 2) * (i % 2 + round % 2)
+        }
+    }
+    return sum
+}
+
+// Read at the places another list holds, in no order.
+long listIndex(long count, long rounds) {
+    var items = filled(count)
+    var places = List<int>()
+    for i in 0..count {
+        places.add((int)below(i, count))
+    }
+    long sum = 0
+    for round in 0..rounds {
+        for place in read places {
+            sum += items[place] ^ round
+        }
+    }
+    return sum
+}
+
+long listLoop(long count, long rounds) {
+    var items = filled(count)
+    long sum = 0
+    for round in 0..rounds {
+        for item in read items {
+            sum += item ^ round
+        }
+    }
+    return sum
+}
+
+// Where an item is that stands in the last tenth.
+long listIndexOf(long count, long rounds) {
+    var items = filled(count)
+    long sum = 0
+    for round in 0..rounds {
+        sum += items.indexOf(count - 1 - round % (count / 10 + 1)) ?? -1
+    }
+    return sum
+}
+
+long listClone(long count, long rounds) {
+    var items = filled(count)
+    long sum = 0
+    for round in 0..rounds {
+        var copy = items.clone()
+        copy[0] = round
+        sum += copy[0] + copy[copy.length() / 2]
+    }
+    return sum
+}
+
+// A list of texts copied, each text with it.
+long listCloneTexts(long count, long rounds) {
+    var items = names(count)
+    long sum = 0
+    for round in 0..rounds {
+        var copy = items.clone()
+        sum += copy[(nint)(round % count)].length()
+    }
+    return sum
+}

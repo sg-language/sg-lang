@@ -7,7 +7,7 @@ once each in Zig and C, at N = 64, 256 and 512, and the best of five runs of eac
 - SG, `List<List<double>>`, a list of rows;
 - SG, one `List<double>` of N * N items, read at `i * N + j`;
 - Zig, `[N][N]f64`, global, built `-O ReleaseFast` (the rival, choice 2389);
-- C, `double[N][N]`, `static`, built `-O2 -ffp-contract=off` (the ceiling).
+- C, `double[N][N]`, `static`, built `-O3 -ffp-contract=off` (the ceiling).
 
 Every version does the same work, in the same order, and prints the same sum, which is compared.
 SG is built with `sg build --release`. Run from the `interpreter` folder:
@@ -259,7 +259,7 @@ def build(work, sg):
         elif source.suffix == ".zig":
             command = ["zig", "build-exe", str(source), "-O", "ReleaseFast", f"-femit-bin={out}"]
         elif source.suffix == ".c":
-            command = ["cc", "-std=c11", "-O2", "-ffp-contract=off", str(source), "-o", str(out)]
+            command = ["cc", "-std=c11", "-O3", "-ffp-contract=off", str(source), "-o", str(out)]
         else:
             continue
         subprocess.run(command, cwd=work, check=True, timeout=600, stdout=subprocess.DEVNULL)

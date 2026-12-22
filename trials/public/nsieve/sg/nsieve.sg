@@ -1,0 +1,24 @@
+// The primes up to a number, crossed out in a list of `bool`. The steps are those of ../rust/src/main.rs.
+
+void nsieve(nint n) {
+    long count = 0
+    var flags = List<bool>.repeat(true, n)
+    for i in 2..n {
+        if flags[i] {
+            count += 1
+            nint j = i << 1
+            while j < n {
+                flags[j] = false
+                j += i
+            }
+        }
+    }
+    print($"Primes up to {n,8} {count,8}")
+}
+
+void main(List<string> args) {
+    int n = args.length() > 0 ? int.parse(args[0]) ?? 4 : 4
+    for i in 0..3 {
+        nsieve((nint)10000 << (n - i))
+    }
+}

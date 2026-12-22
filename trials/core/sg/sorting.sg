@@ -1,0 +1,89 @@
+// `sort` and `sortByKey`, `rounds` times on `count` items.
+
+// Items `count / 9` places apart, so that every part of the order is held.
+long told(read List<long> items) {
+    long sum = 0
+    nint step = items.length() / 9 + 1
+    nint at = 0
+    while at < items.length() {
+        sum = sum.wrappingMultiply(31).wrappingAdd(items[at])
+        at += step
+    }
+    return sum
+}
+
+long sortNumbers(long count, long rounds) {
+    long sum = 0
+    for round in 0..rounds {
+        var items = List<long>()
+        for i in 0..count {
+            items.add(keyOf(round * count + i))
+        }
+        items.sort()
+        sum = sum.wrappingAdd(told(items))
+    }
+    return sum
+}
+
+// Numbers that are in order already.
+long sortSorted(long count, long rounds) {
+    var items = filled(count)
+    long sum = 0
+    for round in 0..rounds {
+        items[0] = -round
+        items.sort()
+        sum = sum.wrappingAdd(told(items))
+    }
+    return sum
+}
+
+long sortTexts(long count, long rounds) {
+    var from = names(count)
+    long sum = 0
+    for round in 0..rounds {
+        // Lent, not copied, so that what is measured is the sort.
+        var items = List<read string>()
+        for name in read from {
+            items.add(name)
+        }
+        items.sort()
+        sum += items[(nint)(round % count)].asBytes()[^1]
+        sum += items[(nint)(count / 2)].asBytes()[^1]
+    }
+    return sum
+}
+
+struct Record {
+    long key
+    double amount
+    int customer
+    int status
+}
+
+long sortRecords(long count, long rounds) {
+    long sum = 0
+    for round in 0..rounds {
+        var items = List<Record>()
+        for i in 0..count {
+            items.add(Record { key = keyOf(round * count + i), amount = 1.5, customer = (int)(i % 1000), status = 1 })
+        }
+        items.sortByKey(record => record.key)
+        sum += items[0].customer + items[(nint)(count / 2)].customer + items[^1].customer
+    }
+    return sum
+}
+
+// Records in order but for one in a hundred.
+long sortNearlySorted(long count, long rounds) {
+    long sum = 0
+    for round in 0..rounds {
+        var items = List<Record>()
+        for i in 0..count {
+            long key = i % 100 == 50 ? below(round * count + i, count) * 2 + 1 : i * 2
+            items.add(Record { key = key * 1000 + i % 1000, amount = 1.5, customer = (int)(i % 1000), status = 1 })
+        }
+        items.sortByKey(record => record.key)
+        sum += items[(nint)(count / 3)].customer + items[(nint)(count / 2)].customer + items[^1].customer
+    }
+    return sum
+}

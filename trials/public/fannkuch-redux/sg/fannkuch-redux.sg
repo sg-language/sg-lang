@@ -1,0 +1,84 @@
+// The most flips any order of `n` numbers takes until its first is 0. The steps are those of
+// ../rust/src/main.rs: an order is an array of 16, turned and flipped by moving each item to where a mask says.
+
+nint[16] shuffle(read nint[16] items, read nint[16] mask) {
+    var out = nint[16]
+    for i in 0..16 {
+        out[i] = items[mask[i]]
+    }
+    return out
+}
+
+nint[16] inOrder() {
+    var out = nint[16]
+    for i in 0..16 {
+        out[i] = i
+    }
+    return out
+}
+
+// Turns the first `n` around.
+nint[16] reverseMask(nint n) {
+    var mask = inOrder()
+    for i in 0..n {
+        mask[i] = n - i - 1
+    }
+    return mask
+}
+
+nint[16] nextOrderMask(nint n) {
+    var mask = inOrder()
+    for i in 2..n + 1 {
+        var turn = inOrder()
+        for j in 0..i {
+            turn[j] = (j + 1) % i
+        }
+        mask = shuffle(mask, turn)
+    }
+    return mask
+}
+
+int flips(read nint[16] order) {
+    int count = 0
+    var items = order
+    while items[0] != 0 {
+        items = shuffle(items, reverseMask(items[0] + 1))
+        count += 1
+    }
+    return count
+}
+
+void main(List<string> args) {
+    nint n = args.length() > 0 ? nint.parse(args[0]) ?? 6 : 6
+    var masks = nint[17][16]
+    for i in 0..17 {
+        masks[i] = nextOrderMask(i)
+    }
+    int most = 0
+    int checksum = 0
+    var order = inOrder()
+    var count = nint[16]
+    for i in 0..16 {
+        count[i] = i + 1
+    }
+    bool odd = false
+    while true {
+        int flipped = flips(order)
+        most = most.max(flipped)
+        checksum += odd ? -flipped : flipped
+        nint r = 0
+        while r < n && count[r] == 1 {
+            r += 1
+        }
+        if r == n {
+            break
+        }
+        order = shuffle(order, masks[r + 1])
+        count[r] -= 1
+        for i in 1..r {
+            count[i] = i + 1
+        }
+        odd = !odd
+    }
+    print($"{checksum}\nPfannkuchen({n}) = {most}")
+}

@@ -305,12 +305,12 @@ static int sg_fw_scan(sg_fw* w, const char* rel, int64_t rel_len, void (*on_item
         int64_t here = open++;
         levels[here] = (sg_fw_level){ folder, fd, 0, 0 };
         if (here >= SG_FW_OPEN && levels[here - SG_FW_OPEN].fd >= 0) {
-            sg_fw_level* far = &levels[here - SG_FW_OPEN];
+            sg_fw_level* outer = &levels[here - SG_FW_OPEN];
             struct stat info;
-            bool known = fstat(far->fd, &info) == 0;
-            far->dev = known ? info.st_dev : 0;
-            far->ino = known ? info.st_ino : 0;
-            sg_fw_shut(far);
+            bool known = fstat(outer->fd, &info) == 0;
+            outer->dev = known ? info.st_dev : 0;
+            outer->ino = known ? info.st_ino : 0;
+            sg_fw_shut(outer);
         }
         sg_fw_found* found = NULL;
         int64_t n = 0, cap = 0;

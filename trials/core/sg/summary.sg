@@ -1,0 +1,89 @@
+// A log told by its paths and its users: how often each path was asked for, how long it took in all, and
+// the 50th and 99th percentile of its times; the paths that took the most first, then the users.
+
+struct PathTimes {
+    long total
+    List<int> times
+}
+
+struct PathRow {
+    string path
+    long count
+    long total
+    int middle
+    int slow
+}
+
+struct UserRow {
+    string user
+    long count
+}
+
+struct LogLine<from line> {
+    read string user
+    read string path
+    int milliseconds
+}
+
+// `2026-11-20T08:14:03Z WARN  ada7@example.com GET /api/items/4417 in 312 ms: slow cache`; `null` for a
+// line that is not one.
+LogLine? readLogLine(read string line) from line {
+    var parts = line.splitWhitespace()
+    _ = try parts.next()
+    _ = try parts.next()
+    var user = try parts.next()
+    _ = try parts.next()
+    var path = try parts.next()
+    _ = try parts.next()
+    int milliseconds = int.parse(try parts.next()) ?? return null
+    return LogLine { user = user, path = path, milliseconds = milliseconds }
+}
+
+Result<void, IoError> summary(read string file) {
+    var paths = HashMap<string, PathTimes>()
+    var users = HashMap<string, long>()
+    long lines = 0
+    long wrong = 0
+    var reader = try File.open(file)
+    string line = ""
+    while try reader.readLine(ref line) {
+        lines += 1
+        var entry = readLogLine(line)
+        if entry is not null {
+            var path = paths.getOrAdd(entry.path, PathTimes { total = 0, times = List<int>() })
+            path.total += entry.milliseconds
+            path.times.add(entry.milliseconds)
+            var user = users.getOrAdd(entry.user, 0)
+            user += 1
+        } else {
+            wrong += 1
+        }
+    }
+    var rows = List<PathRow>.withCapacity(paths.length())
+    for entry in paths {
+        var times = entry.value.times
+        times.sort()
+        nint count = times.length()
+        rows.add(PathRow {
+            path = entry.key,
+            count = count,
+            total = entry.value.total,
+            middle = times[(count - 1) * 50 / 100],
+            slow = times[(count - 1) * 99 / 100],
+        })
+    }
+    rows.sortBy((a, b) => a.total == b.total ? a.path.compare(b.path) : b.total.compare(a.total))
+    var names = List<UserRow>.withCapacity(users.length())
+    for entry in users {
+        names.add(UserRow { user = entry.key, count = entry.value })
+    }
+    names.sortBy((a, b) => a.count == b.count ? a.user.compare(b.user) : b.count.compare(a.count))
+    print($"{lines} lines, {wrong} wrong, {rows.length()} paths, {names.length()} users")
+    for row in read rows {
+        print($"{row.path} {row.count} {row.total} {row.middle} {row.slow}")
+    }
+    for row in read names {
+        print($"{row.user} {row.count}")
+    }
+    return Ok()
+}

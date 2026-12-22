@@ -1,0 +1,113 @@
+// CSV written as a table of HTML: `id,name,city,cents,note`, a field in quotes when it holds a comma, a
+// quote (written twice) or a line's end, the text escaped as HTML asks and the cents as an amount.
+
+// Takes `record` apart into `fields`, whose texts keep their memory from one record to the next; whether
+// the record ends in the middle of quotes, so that the next line belongs to it.
+bool cut(read string record, ref List<string> fields, ref nint count) {
+    count = 0
+    nint at = 0
+    nint length = record.length()
+    while true {
+        if count == fields.length() {
+            fields.add("")
+        }
+        var field = ref fields[count]
+        field.clear()
+        count += 1
+        if at < length && record[at] == '"' {
+            at += 1
+            while true {
+                nint quote = record[at..].indexOf('"') ?? return true
+                field.write(record[at..at + quote])
+                at += quote + 1
+                if at < length && record[at] == '"' {
+                    field.write('"')
+                    at += 1
+                } else {
+                    break
+                }
+            }
+        } else {
+            nint comma = record[at..].indexOf(',') ?? length - at
+            field.write(record[at..at + comma])
+            at += comma
+        }
+        if at >= length {
+            return false
+        }
+        // The comma after the field.
+        at += 1
+    }
+}
+
+void writeEscaped(ref string out, read string text) {
+    nint from = 0
+    for i in 0..text.length() {
+        byte b = text[i]
+        if b != '&' && b != '<' && b != '>' && b != '"' && b != '\'' {
+            continue
+        }
+        out.write(text[from..i])
+        from = i + 1
+        if b == '&' {
+            out.write("&amp;")
+        } else if b == '<' {
+            out.write("&lt;")
+        } else if b == '>' {
+            out.write("&gt;")
+        } else if b == '"' {
+            out.write("&#34;")
+        } else {
+            out.write("&#39;")
+        }
+    }
+    out.write(text[from..])
+}
+
+long? parseCents(read string text) {
+    return long.parse(text) ?? return null
+}
+
+Result<void, IoError> page(read string file) {
+    var reader = try File.open(file)
+    string line = ""
+    string record = ""
+    var fields = List<string>()
+    nint count = 0
+    long rows = 0
+    long wrong = 0
+    long total = 0
+    var row = string.withCapacity(1024)
+    print("<table>")
+    while try reader.readLine(ref line) {
+        if line.isEmpty() {
+            continue
+        }
+        record.clear()
+        record.write(line)
+        while cut(record, ref fields, ref count) {
+            if !(try reader.readLine(ref line)) {
+                break
+            }
+            record.write($"\n{line}")
+        }
+        long? cents = count == 5 ? parseCents(fields[3]) : null
+        if cents is not null {
+            rows += 1
+            total += cents
+            row.clear()
+            row.write($"<tr id=\"{fields[0]}\"><td>")
+            writeEscaped(ref row, fields[1])
+            row.write("</td><td>")
+            writeEscaped(ref row, fields[2])
+            row.write($"</td><td>{cents / 100}.{cents % 100:D2}</td><td>")
+            writeEscaped(ref row, fields[4])
+            row.write("</td></tr>")
+            print(row)
+        } else {
+            wrong += 1
+        }
+    }
+    print($"</table>\n<p>{rows} rows, {wrong} wrong, {total / 100}.{total % 100:D2} in all</p>")
+    return Ok()
+}

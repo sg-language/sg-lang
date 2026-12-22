@@ -1,0 +1,99 @@
+// A cache of the values last used: a map from a key to its entry, and the entries linked from the one used
+// longest ago to the newest, as in ../rust/src/main.rs. There a link is a counted pointer; here it is the
+// place of the entry in a list, which needs no `weak` to come back from the next entry to the one before.
+
+const int None = -1
+
+struct Entry {
+    uint key
+    uint value
+    int older
+    int newer
+}
+
+struct Lru {
+    nint size
+    HashMap<uint, int> places
+    List<Entry> entries
+    int oldest
+    int newest
+
+    void moveToEnd(ref this, int place) {
+        if place == this.newest {
+            return
+        }
+        int older = this.entries[place].older
+        int newer = this.entries[place].newer
+        if older == None {
+            this.oldest = newer
+        } else {
+            this.entries[older].newer = newer
+        }
+        this.entries[newer].older = older
+        this.link(place)
+    }
+
+    void link(ref this, int place) {
+        this.entries[place].older = this.newest
+        this.entries[place].newer = None
+        if this.newest == None {
+            this.oldest = place
+        } else {
+            this.entries[this.newest].newer = place
+        }
+        this.newest = place
+    }
+
+    uint? get(ref this, uint key) {
+        int place = this.places.get(key) ?? return null
+        this.moveToEnd(place)
+        return this.entries[place].value
+    }
+
+    void put(ref this, uint key, uint value) {
+        int place = this.places.get(key) ?? None
+        if place != None {
+            this.entries[place].value = value
+            this.moveToEnd(place)
+        } else if this.entries.length() == this.size {
+            place = this.oldest
+            _ = this.places.remove(this.entries[place].key)
+            this.entries[place].key = key
+            this.entries[place].value = value
+            this.places.add(key, place)
+            this.moveToEnd(place)
+        } else {
+            place = (int)this.entries.length()
+            this.entries.add(Entry { key = key, value = value, older = None, newer = None })
+            this.places.add(key, place)
+            this.link(place)
+        }
+    }
+}
+
+// The next number of the two sequences the keys come from.
+uint next(ref uint seed) {
+    seed = seed.wrappingMultiply(1103515245).wrappingAdd(12345) % 0x80000000
+    return seed
+}
+
+void main(List<string> args) {
+    nint size = args.length() > 0 ? nint.parse(args[0]) ?? 100 : 100
+    long n = args.length() > 1 ? long.parse(args[1]) ?? 10000 : 10000
+    uint modulus = (uint)size * 10
+    uint first = 0
+    uint second = 1
+    var lru = Lru { size = size, places = HashMap<uint, int>(), entries = List<Entry>.withCapacity(size), oldest = None, newest = None }
+    long hit = 0
+    long missed = 0
+    for _ in 0..n {
+        uint key = next(ref first) % modulus
+        lru.put(key, key)
+        if lru.get(next(ref second) % modulus) is null {
+            missed += 1
+        } else {
+            hit += 1
+        }
+    }
+    print($"{hit}\n{missed}")
+}

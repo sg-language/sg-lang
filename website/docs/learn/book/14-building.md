@@ -28,7 +28,7 @@ is refused, and `-o` names another place.
 A **debug build** is compiled without optimisation (the C compiler's `-O0`) and checks what the interpreter
 checks: integer overflow, a cast that does not fit, a shift past the bits of the type, an item of raw memory
 at an address that is not aligned for its type, and, when `main` returns, any block of memory the program took and never gave back
-(`shared` values that hold each other up are named; raw memory is the program's own business). A **release build** is optimised (`-O2`) and leaves those
+(`shared` values that hold each other up are named; raw memory is the program's own business). A **release build** is optimised (`-O3`) and leaves those
 checks out: overflow wraps, as in Rust, a cast keeps the bits that fit, and nothing is counted.
 
 This program goes past the end of a `byte`. The interpreter stops it:
@@ -107,7 +107,7 @@ library in an `extern` block, the first line of the C says what to link (`/* sg-
 written wins:
 
 ```bash
-sg build main.sg --release -- -O3 -march=native -flto
+sg build main.sg --release -- -march=native -flto
 sg build main.sg -- -g -fsanitize=address
 ```
 
@@ -148,6 +148,13 @@ HACL\* its arithmetic is, under the MIT licence of HACL\*, and one that signs or
 fiat-crypto, under its MIT licence; a program that does not carries none of it. That C is the same in every
 program, so `sg build` compiles it once for each set of flags and keeps it in your cache (`SG_CACHE`, which
 holds the packages too); the C of `sg emit-c` carries it whole and builds alone.
+
+On macOS and Windows a release build takes the memory of its values from
+[mimalloc](https://github.com/microsoft/mimalloc), Microsoft's allocator, under the MIT licence, which is quicker there
+than the system's and gives back more of what it no longer needs. sg carries it, compiles it once as it does
+the C above, and adds it only to a program that takes memory for its values. On Linux a program has the allocator of
+its C library, and so has, on every system, a debug build, one with `-- -fsanitize=...`, a library, the C of
+`sg emit-c`, and raw memory (`Memory.allocate`).
 The parts, one file of C each, are listed in
 [`interpreter/src/runtime/`](https://github.com/sg-language/sg-lang/blob/main/interpreter/src/runtime/README.md).
 
@@ -155,17 +162,18 @@ What that comes to, built with `sg build --release` and stripped with `strip`:
 
 | Program | macOS | Linux |
 |---|---|---|
-| `puts("hello")` in C, `cc -O2` | 33.4 KB | 67.6 KB |
+| `puts("hello")` in C, `cc -O3` | 33.4 KB | 67.6 KB |
 | `print("hello")` | 51.8 KB | 67.9 KB |
-| `print` of the sum of two `Task.run` | 53.0 KB | 68.2 KB |
-| the first program of [Files and folders](../../library/files.md) | 69.0 KB | 68.0 KB |
-| the first program of [The network](../../library/network.md) | 69.8 KB | 68.1 KB |
-| the first program of [Programs and the system](../../library/process.md) | 87.8 KB | 68.4 KB |
+| `print` of the sum of two `Task.run` | 186.7 KB | 68.2 KB |
+| the first program of [Files and folders](../../library/files.md) | 186.5 KB | 68.0 KB |
+| the first program of [The network](../../library/network.md) | 203.7 KB | 68.1 KB |
+| the first program of [Programs and the system](../../library/process.md) | 221.5 KB | 68.4 KB |
 
 macOS 27 on an Apple M3 Max with Apple's clang 21; Linux on arm64 with GCC 14. A program is laid out in pages:
 of 16 KB on macOS, where SG's `print("hello")` is 18 KB larger than C's, 1.6 KB of code and one page of the
 runtime's data (the buffer of the output, 64 KB, takes room in memory once written, not in the file); of 64 KB on
-Linux on arm64, where every small program, C's too, is about 68 KB.
+Linux on arm64, where every small program, C's too, is about 68 KB. On macOS the allocator is 117 to 134 KB of each
+program but the first two, which take no memory for a value.
 
 ## Libraries of C: `-L`
 

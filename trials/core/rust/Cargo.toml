@@ -1,0 +1,20 @@
+[package]
+name = "core-trial"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "core"
+path = "src/main.rs"
+
+# The standard library's maps with its own hash and the system's allocator, as Rust comes; with the
+# feature `fast`, the hash `hashbrown` takes by itself and Microsoft's allocator, which people turn on
+# for speed.
+[features]
+fast = ["dep:foldhash", "dep:mimalloc"]
+
+[dependencies]
+csv = "1.4.0"
+foldhash = { version = "0.2.0", optional = true }
+mimalloc = { version = "0.1.52", optional = true }

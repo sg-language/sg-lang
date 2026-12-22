@@ -5,6 +5,8 @@ output, and measures them (choices 1418, 1525-1532, 1540-1542, 4042). The module
 
     python3 trials/measure.py               every trial: checked, then measured
     python3 trials/measure.py grep          only this one
+    python3 trials/measure.py core          the operations of lists, maps, texts, sorting and shared values
+    python3 trials/measure.py public/nbody  a program of a public benchmark; `public` alone runs all of them
     python3 trials/measure.py std/json      only the module of `std`
     python3 trials/measure.py std/compression std/zip
     python3 trials/measure.py std/hash std/checksum
@@ -17,6 +19,7 @@ output, and measures them (choices 1418, 1525-1532, 1540-1542, 4042). The module
     python3 trials/measure.py std/crypto std/tls
     python3 trials/measure.py std/json_typed std/date std/process
     python3 trials/measure.py --check       only checked, nothing measured (what Linux runs)
+    python3 trials/measure.py --closing     the second input of each case that has one, when a module is closed
     python3 trials/measure.py --runs 1      one round instead of ten
     python3 trials/measure.py --tables FILE the tables again from the numbers of a run, nothing measured
     python3 trials/measure.py --self-test   the arithmetic of the tables held to numbers worked out by hand
@@ -57,7 +60,7 @@ the highest beside it (choices 4045, 4053). Every run's numbers, the machine, th
 was built go into `trials/target/results/`, and the tables are made from that file alone. The last table
 holds SG to the best build of Go or Rust in each case, in time, processor and memory: more than 5% behind is
 behind (choice 4055). SG is built with `sg build --release`, and once more with its arithmetic checked:
-the C of `sg emit-c` compiled with `-O2` as `--release` compiles it (`sg build` alone compiles with
+the C of `sg emit-c` compiled with `-O3` as `--release` compiles it (`sg build` alone compiles with
 `-O0`, for a debugger); Rust with `cargo build --release`; Zig twice, `ReleaseFast` and `ReleaseSafe`
 (which keeps its checks of bounds and overflow), with `zig build` where the trial has a `build.zig` (a
 library of C to link) and `zig build-exe` where it has not; Go with `go build`. A trial is written in
@@ -183,6 +186,24 @@ KEYS_DIR = OUT / "keys"
 URL_SEED = 1
 DECIMAL_SEED = 1
 DOS_TIME = (2026, 11, 20, 13, 45, 30)
+# The files `core` reads: placeholder -> (the maker in `inputs/`, its arguments, file name). Those of seed 1
+# are measured, those of seed 2 are the second inputs (choice 4062), of another shape too. `dna-N` is what the
+# program `fasta` writes for N, which is the input the public benchmark gives `knucleotide`.
+CORE_INPUTS = {
+    "core-log": ("text", ["1000", "1"], "text-1000.log"),
+    "core-csv": ("core", ["csv", "6000000", "1"], "core-csv.csv"),
+    "core-paths": ("core", ["log", "1000", "2"], "core-paths.log"),
+    "core-notes": ("core", ["notes", "250000", "2"], "core-notes.csv"),
+    "small-core-csv": ("core", ["csv", "10000", "1"], "core-csv-small.csv"),
+    "small-core-paths": ("core", ["log", "2", "2"], "core-paths-small.log"),
+    "small-core-notes": ("core", ["notes", "1000", "2"], "core-notes-small.csv"),
+    "dna-25000": ("fasta", ["25000"], "dna-25000.txt"),
+    "dna-250000": ("fasta", ["250000"], "dna-250000.txt"),
+    "dna-2500000": ("fasta", ["2500000"], "dna-2500000.txt"),
+    # Rows with fields missing and too many, cents that are no number, an empty line, and a last line without its end.
+    "core-bad-csv": (None, b'1,a,b,5,c\n2,a,b\n3,a,b,5,c,d\n4,a,b,five,c\n5,a,b,,c\n\n6,"a ""b"", c","d\ne",7,\n7,a,b,'
+                     b'99999999999999999999,c\n8,"",b,10,"<&>\'"', "core-bad.csv"),
+}
 
 
 # The inputs of `kv` (choices 1844-1849), made here by Python from a seed: placeholder -> file name. A
@@ -554,6 +575,25 @@ def other_input(placeholder):
     return path
 
 
+def core_input(placeholder):
+    maker, words, name = CORE_INPUTS[placeholder]
+    path = OUT / name
+    if path.exists():
+        return path
+    if maker is None:
+        path.write_bytes(words)
+        return path
+    program = OUT / ("text" if maker == "text" else f"{maker}-input")
+    if maker != "text" and not program.exists():
+        source = TRIALS / "public" / "fasta" / "sg" / "fasta.sg" if maker == "fasta" else TRIALS / "inputs" / f"{maker}.sg"
+        run([SG, "build", source, "--release", "-o", program])
+    partial = path.with_name(path.name + ".part")
+    with open(partial, "wb") as f:
+        subprocess.run([program, *words], stdout=f, check=True)
+    partial.rename(path)
+    return path
+
+
 def jq_input(placeholder):
     """The bytes of a hostile input of `jq` (choice 1808)."""
     if placeholder == "jq-string":
@@ -608,10 +648,112 @@ def json_input(placeholder):
     return path
 
 
+# The operations of `core`: name -> (what the tables call it, how many items and how often: measured, and as the
+# second input). A million items are more than the caches near a core hold, a thousand lie in the nearest one; the
+# rounds are such that SG took about 0.4 s when the trial was written, and are never changed for a result.
+CORE_OPERATIONS = {
+    "list-add": ("a list, items added at the end", (1_000_000, 500), (1000, 500_000)),
+    "list-remove-last": ("a list, the last item taken off", (1_000_000, 500), (1000, 500_000)),
+    "list-insert": ("a list, items put in at the middle", (20_000, 40), (1000, 15_000)),
+    "list-remove-at": ("a list, items taken out of the middle", (20_000, 40), (1000, 15_000)),
+    "list-index": ("a list, items read by their place", (1_000_000, 500), (1000, 1_000_000)),
+    "list-loop": ("a list gone over", (1_000_000, 5000), (1000, 5_000_000)),
+    "list-index-of": ("a list, an item searched for", (1_000_000, 1500), (1000, 1_500_000)),
+    "list-clone": ("a list copied", (1_000_000, 2500), (1000, 2_500_000)),
+    "list-clone-texts": ("a list of texts copied", (1_000_000, 4), (1000, 25_000)),
+    "sort-numbers": ("numbers sorted", (1_000_000, 6), (1000, 15_000)),
+    "sort-sorted": ("numbers sorted that are in order", (1_000_000, 1500), (1000, 1_000_000)),
+    "sort-texts": ("texts sorted", (1_000_000, 1), (1000, 5000)),
+    "sort-records": ("records sorted by a field", (1_000_000, 5), (1000, 12_000)),
+    "sort-nearly-sorted": ("records sorted that are nearly in order", (1_000_000, 25), (1000, 90_000)),
+    "map-add": ("a map, keys added", (1_000_000, 40), (1000, 65_000)),
+    "map-find": ("a map, keys found", (1_000_000, 90), (1000, 150_000)),
+    "map-miss": ("a map, keys not found", (1_000_000, 120), (1000, 150_000)),
+    "map-remove": ("a map, keys taken out", (1_000_000, 20), (1000, 30_000)),
+    "map-loop": ("a map gone over", (1_000_000, 2000), (1000, 2_000_000)),
+    "map-count": ("a map, how often each key is met", (1_000_000, 35), (1000, 125_000)),
+    "map-add-texts": ("a map, texts added as keys", (1_000_000, 3), (1000, 10_000)),
+    "map-find-texts": ("a map, texts found", (1_000_000, 2), (1000, 35_000)),
+    "set-add": ("a set, items added, half of them there", (1_000_000, 40), (1000, 45_000)),
+    "text-write": ("a text put together of small ones", (1_000_000, 100), (1000, 100_000)),
+    "text-join": ("three texts made into a new one", (1_000_000, 4), (1000, 25_000)),
+    "text-find": ("a word searched for in a text", (1_000_000, 2500), (1000, 2_500_000)),
+    "text-split": ("a text split at its commas", (1_000_000, 50), (1000, 55_000)),
+    "text-replace": ("a word replaced in a text", (1_000_000, 80), (1000, 190_000)),
+    "text-upper": ("a text in upper case", (1_000_000, 110), (1000, 125_000)),
+    "text-characters": ("a text, its characters gone over", (1_000_000, 100), (1000, 140_000)),
+    "text-to-number": ("numbers read from texts", (1_000_000, 20), (1000, 20_000)),
+    "text-from-number": ("numbers written as texts", (1_000_000, 30), (1000, 55_000)),
+    "text-compare": ("texts compared", (1_000_000, 3), (1000, 90_000)),
+    "owner-new": ("values on the heap, one owner each", (1_000_000, 40), (1000, 50_000)),
+    "shared-new": ("values on the heap that may be shared", (1_000_000, 35), (1000, 40_000)),
+    "shared-share": ("a shared value given one more owner", (1_000_000, 250), (1000, 220_000)),
+}
+
+
+def core_cases(which):
+    return [(row[0], [operation, *map(str, row[which])], None) for operation, row in CORE_OPERATIONS.items()]
+
+
+# The programs of the public benchmark (choice 4060): name -> (the arguments it is checked with, those it is
+# measured with, the second ones). They are the site's own; its largest are measured, but where they run for
+# more than a few seconds or less than a tenth of one.
+PUBLIC_PROGRAMS = {
+    "binarytrees": (["6", "10"], ["18"], ["15"]),
+    "fannkuch-redux": (["7", "9"], ["10"], ["11"]),
+    "fasta": (["1000", "25000"], ["2500000"], ["250000"]),
+    "knucleotide": (["{dna-25000}"], ["{dna-2500000}"], ["{dna-250000}"]),
+    "lru": (["10 1000", "77 7777", "100 10000"], ["1000 3000000"], ["100 500000"]),
+    "mandelbrot": (["1", "200"], ["5000"], ["1000"]),
+    "nbody": (["1000", "10000"], ["5000000"], ["500000"]),
+    "nsieve": (["4", "5"], ["12"], ["10"]),
+    "spectral-norm": (["100"], ["4000"], ["2000"]),
+}
+
+
+def public_cases(program):
+    """Go may join a multiplication and the addition after it into one step, rounded once, where the processor has
+    it, as Arm's do: a few points of `mandelbrot` fall on the other side there, so its picture is not held."""
+    kind = ["fused"] if program == "mandelbrot" else []
+    return {part: [(words.strip("{}"), words.split(), None, *kind) for words in inputs]
+            for part, inputs in zip(("check", "measure", "closing"), PUBLIC_PROGRAMS[program])}
+
+
 # Each trial: the cases that are only checked (small, or the ways it fails), and those that are
 # also measured. A case is (name, arguments, file given as the input or None). `{text}` and
 # `{small}` stand for the inputs.
+# `closing`, where a trial has it, is the second input of each case that is measured, of another size or another
+# shape, run with `--closing` alone and not while SG is mended (choice 4062).
 TRIALS_CASES = {
+    "core": {
+        "check": [
+            *((f"{name}, {count} items, {rounds} times", [name, str(count), str(rounds)], None)
+              for name in CORE_OPERATIONS for count, rounds in ((2, 1), (1000, 3))),
+            ("a small log", ["summary", "{small}"], None),
+            ("a small log of long paths", ["summary", "{small-core-paths}"], None),
+            ("lines that are not of a log", ["summary", "{readme}"], None),
+            ("an empty log", ["summary", "{empty}"], None),
+            ("10,000 rows", ["page", "{small-core-csv}"], None),
+            ("1,000 rows of long notes", ["page", "{small-core-notes}"], None),
+            ("rows that are wrong", ["page", "{core-bad-csv}"], None),
+            ("no rows", ["page", "{empty}"], None),
+            ("a missing file", ["summary", "missing.log"], None),
+            ("an operation there is not", ["list-paint", "1000", "1"], None),
+            ("no items", ["list-add", "0", "1"], None),
+            ("no command", [], None),
+        ],
+        "measure": [
+            *core_cases(1),
+            ("a log of 1 GB summed up", ["summary", "{core-log}"], None),
+            ("6,000,000 rows of CSV into HTML", ["page", "{core-csv}"], None),
+        ],
+        "closing": [
+            *core_cases(2),
+            ("a log of 1 GB with 2,000,000 long paths", ["summary", "{core-paths}"], None),
+            ("250,000 rows of long notes into HTML", ["page", "{core-notes}"], None),
+        ],
+    },
+    **{f"public/{program}": public_cases(program) for program in PUBLIC_PROGRAMS},
     "wc": {
         "check": [
             ("two files and one missing", ["{small}", "missing.txt", "{readme}"], None),
@@ -1252,6 +1394,8 @@ TRIALS_CASES = {
 
 # Rust built once more with a feature: trial -> (name of the build, arguments of `cargo build`).
 RUST_FEATURES = {
+    # The hash of `hashbrown` and Microsoft's allocator, which people take together for speed (choice 4061).
+    "core": [("Rust fast", ["--features", "fast"])],
     "std/compression": [("Rust zlib-rs", ["--features", "zlib-rs"])],
     # The library of C and assembly rustls takes by itself, with `ring`'s calls (choice 4046).
     "std/crypto": [("Rust aws-lc-rs", ["--no-default-features", "--features", "aws-lc-rs"])],
@@ -1338,9 +1482,9 @@ def build(trial, only_sg=False, tuned=False):
     c_file = out / f"{trial}-checked.c"
     c_file.write_text(run([SG, "emit-c", sg_source]).stdout)
     hardening = ["-fstack-clash-protection"] if sys.platform.startswith("linux") else []
-    run([os.environ.get("CC") or "cc", "-std=c11", "-O2", "-ffp-contract=off", *hardening, c_file,
+    run([os.environ.get("CC") or "cc", "-std=c11", "-O3", "-ffp-contract=off", *hardening, c_file,
          "-o", built["SG checked"], "-lm", "-pthread"])
-    HOW["SG checked"] = " ".join(["sg emit-c, then cc -std=c11 -O2 -ffp-contract=off", *hardening])
+    HOW["SG checked"] = " ".join(["sg emit-c, then cc -std=c11 -O3 -ffp-contract=off", *hardening])
     for name, flags in BUILD_FLAGS.get(full, {}).items():
         built[name] = built["SG"]
         BUILD_ARGS[name] = flags
@@ -1462,6 +1606,7 @@ def expand(words, trial):
              for w in words]
     words = [str(OUT / "kv" / "store") + w[len("{kvdir}"):] if w.startswith("{kvdir}") else w for w in words]
     words = [str(kv_input(w.strip("{}"))) if w.startswith("{") and w.strip("{}") in KV_INPUTS else w for w in words]
+    words = [str(core_input(w.strip("{}"))) if w.startswith("{") and w.strip("{}") in CORE_INPUTS else w for w in words]
     words = [keys_word(w) if w.startswith("{keys") else w for w in words]
     words = [x for w in words for x in (hashsum_words(w) if w.startswith("{hs:") else [w])]
     words = [x for w in words for x in (giftool_words(w) if w.startswith("{gif") else [w])]
@@ -1678,6 +1823,9 @@ def check(trial, built, cases, notes):
                 # jq takes what the three refuse (its quirks, in `trials/jq/README.md`).
                 if build == "jq 1.8.2":
                     continue
+            elif kind == ["fused"]:
+                if build == "Go" and platform.machine() in ("arm64", "aarch64"):
+                    continue
             elif kind:
                 said, note = verify(kind[0], args, errors[0])
                 wrong = said.startswith(b"malformed") if kind[0] == "log" else \
@@ -1853,7 +2001,7 @@ def report(result):
         taken = middle(case, build)
         return show(taken) if taken else "fails" if build in case["fails"] else "—"
 
-    print(f"\n### {trial}")
+    print(f"\n### {trial}" + (", the second inputs" if result.get("closing") else ""))
     rounds = max((r["round"] for c in cases for r in c["runs"]), default=0)
     shown = (lambda t: f"{t['seconds']:.3f} s, {t['processor']:.3f} s, {t['peak'] / 1048576:.1f} MB") if timed else \
         (lambda t: f"{t['peak'] / 1048576:.2f} MB")
@@ -1890,7 +2038,7 @@ def keep(result):
     """The numbers of a run in a file of their own, never over those of another."""
     folder = OUT / "results"
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{result['trial'].replace('/', '-')}-{result['taken'].replace(':', '').replace('-', '')}.json"
+    path = folder / f"{result['trial'].replace('/', '-')}{'-closing' if result['closing'] else ''}-{result['taken'].replace(':', '').replace('-', '')}.json"
     path.write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"  every run is in {path.relative_to(ROOT)}", file=sys.stderr, flush=True)
 
@@ -1923,6 +2071,7 @@ def main():
     parser.add_argument("--seed", type=int, default=None, help="the seed the order of the builds is drawn from")
     parser.add_argument("--tables", nargs="+", metavar="FILE", help="the tables of runs kept, nothing measured")
     parser.add_argument("--self-test", action="store_true", help="only the arithmetic of the tables")
+    parser.add_argument("--closing", action="store_true", help="the second input of each case in place of the first")
     parser.add_argument("--only", choices=["sg"], help="only the builds of SG, to hold one compiler to another")
     a = parser.parse_args()
     if a.self_test:
@@ -1932,7 +2081,10 @@ def main():
             report(json.loads(Path(path).read_text(encoding="utf-8")))
         return
     seed = a.seed if a.seed is not None else random.SystemRandom().randrange(1 << 32)
-    trials = a.trials or list(TRIALS_CASES)
+    a.trials = [t for word in a.trials for t in (TRIALS_CASES if word == "public" else [word]) if word != "public" or t.startswith("public/")]
+    trials = a.trials or [t for t in TRIALS_CASES if not a.closing or "closing" in TRIALS_CASES[t]]
+    if a.closing and any("closing" not in TRIALS_CASES[t] for t in trials):
+        sys.exit("only these have a second input: " + ", ".join(t for t in TRIALS_CASES if "closing" in TRIALS_CASES[t]))
     os.environ["TZ"] = "Europe/Istanbul"
     for name in ("SG_LOG", "RUST_LOG", "SG_TRIAL_MISSING"):
         os.environ.pop(name, None)
@@ -1945,12 +2097,13 @@ def main():
         cases = TRIALS_CASES[trial]
         built = build(trial, a.only == "sg", tuned=not a.check)
         notes = {}
-        all_ok &= check(trial, built, cases["check"] + cases["measure"], notes)
+        measured_cases = cases["closing" if a.closing else "measure"]
+        all_ok &= check(trial, built, cases["check"] + measured_cases, notes)
         if all_ok and not a.check:
             taken = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-            measured = measure(trial, built, cases["measure"], a.runs, seed)
+            measured = measure(trial, built, measured_cases, a.runs, seed)
             counts = source_lines(trial, built)
-            result = {"trial": trial, "taken": taken, "seed": seed, **machine(), "builds": {
+            result = {"trial": trial, "closing": a.closing, "taken": taken, "seed": seed, **machine(), "builds": {
                 b: {"built": HOW.get(b), "size": None if b in REFERENCE_NAMES else stripped_size(path), "lines": counts.get(b)}
                 for b, path in built.items()}, "notes": notes, "cases": measured}
             keep(result)

@@ -259,16 +259,37 @@ fn a_line_is_stopped_on_once() {
 }
 
 /// An optimised build given `-g` (choice 1944): what is computed is folded and spread over the
-/// helpers it is inlined into, so a line of arithmetic may have no place of its own, as in any
-/// optimised C; a line that calls (`print`) keeps one, and the stack names it.
+/// helpers it is inlined into, so a line may have no place of its own, as in any optimised C:
+/// at `-O3` GCC leaves none even to a `print`, and moves a line that panics to a part of the
+/// function no breakpoint finds. Two things are left whatever it does: where the program panics
+/// the stack names the line it is on, and a line that decides what runs next has a place, though
+/// the way to it may be worked out before it, so that the program is not said to pass there.
 #[test]
 #[cfg(not(windows))]
 fn a_release_build_with_g_stops_on_lines_of_sg() {
-    let dir = written("release");
+    let main = "void main(List<string> args) {
+    var total = args.length()
+    for name in args {
+        total = total * 31 + name.length()
+    }
+    if total == 0 {
+        panic(\"no name was given\")
+    }
+    print(total)
+}
+";
+    let dir = written_as("release", main);
     let program = built(&dir, "prog", &["--release", "--", "-g"]);
-    let said = debugged(&program, &[place("main.sg", PRINT_LINE)], &[stack()]);
-    assert!(said.contains(&format!("main.sg:{PRINT_LINE}")), "no stop at main.sg:{PRINT_LINE}:\n{said}");
-    assert!(said.contains("print(shapes.area"), "the line of SG is not shown:\n{said}");
+    let mac = cfg!(target_os = "macos");
+    let panics = if mac { "breakpoint set --name sg_panic_said" } else { "break sg_panic_said" };
+    let decides = format!("{}{}", if mac { "breakpoint set --file " } else { "break " }, place("main.sg", 6));
+    let said = started(&program, false, true, &[panics.to_string()], &[], &[stack(), &decides]);
+    // The panic holds its place as a text too, which the frame of the runtime shows.
+    let named = said.lines().any(|line| line.contains("f_main") && line.contains("main.sg:7"));
+    assert!(named, "the stack does not name main.sg:7:\n{said}");
+    // One place, or several.
+    let found = said.contains("main.sg, line 6") || said.lines().any(|line| line.starts_with("Breakpoint 2") && line.contains("main.sg:6"));
+    assert!(found, "main.sg:6 has no place:\n{said}");
 }
 
 #[test]

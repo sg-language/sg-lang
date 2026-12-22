@@ -24,6 +24,10 @@ No measurement is made, chosen or reported so that it favours SG. In particular:
 - **SG as it ships.** SG is measured in its release build with every check of safety it has by default, and
   once more with its arithmetic checked. Nothing is turned off, and nothing is tuned for a measurement alone (1543):
   a change counts only where it serves every program.
+- **Time, processor and memory together.** No measurement is written down by its time alone: beside it stand the time
+  of the processor and the most memory the program held, for every language, in a table, in a page that sums one up and in
+  a note of a change. A program that is quicker because it keeps ten times the memory, or works on every core, has not
+  won, and a reader has to see it (choice 4068).
 - **Said plainly.** The machine, the compilers and their versions, the build flags, how time, memory and
   size are taken, and what is left out (a shared library Zig loads) are written beside every table, and a
   difference that comes from the tools rather than the language (another C compiler, another LLVM) is
@@ -54,11 +58,15 @@ Tables with Zig in them are of the dates written beside them, and are not run ag
 
 What keeps "mended until it holds the line" from becoming "fitted to the test" (choice 4057):
 
-1. The cases, their inputs and the line are in this repository before the first number of a module is taken. A case
+1. The cases, their inputs and the line are in this repository before the first number of a module is taken, and the page of
+   the trial says of each case why it was chosen, why its input is what it is, why the programs are written the way they
+   are, and whom that favours ([the core](../trials/core/README.md) is the first; choice 4059). A case
    added, changed or taken out after that is said beside the table, with why.
+   Beside our own cases stand [programs of a public benchmark](../trials/public/README.md), whose Go and Rust are not ours
+   and not changed (choice 4060).
 2. A change made to win counts only where it serves every program, never the case alone.
-3. Each case has a second input, of another seed and another shape, that is not run while SG is being mended. The
-   module is closed on both, and both are published.
+3. Each case has a second input, of another seed and another shape, that is not run while SG is being mended (`--closing`
+   runs it). The module is closed on both, and both are published.
 4. **A faster program of Go or Rust is welcome.** Whoever knows a faster ordinary way to write or build one of them
    can open an issue or a pull request: it is taken, and everything is measured again, also when SG loses by it.
 
@@ -86,9 +94,11 @@ was run).
 - **What is kept.** Every run's numbers, the seed, the machine, the versions of the tools and the command that built
   each program go into one file, and the tables are made from that file alone: `--tables FILE` makes them again.
 - **How each is built.** SG with `sg build --release`, and once more with its arithmetic checked (the C of `sg emit-c`
-  at `-O2`), which is shown and not held to the line; Go with `go build`; Rust with `cargo build --release`, and once
+  at `-O3`), which is shown and not held to the line; Go with `go build`, with no profile (PGO), which was tried and
+  changed nothing that could be told (choice 4063); Rust with `cargo build --release`, and once
   more tuned, with fat LTO and one codegen unit (choice 4054). Where people turn on a feature for speed (`flate2`
-  with `zlib-rs`, `json/v2` in Go), that is a build of its own. No build is made for the one processor it runs on.
+  with `zlib-rs`, `json/v2` in Go, another hash and another allocator in Rust for the core), that is a build of its own. No
+  build is made for the one processor it runs on.
 - **The size** is that of the program stripped, and the lines those that are neither blank nor only a comment.
 
 The tables taken before 22 December 2026 show the best of five runs, with no time of the processor and no tuned build;
@@ -143,6 +153,7 @@ From the repository's root, with Rust, Go 1.27, Zig 0.17, OpenSSL, PCRE2 and a C
 python3 trials/measure.py               # every trial: checked, then measured
 python3 trials/measure.py grep          # one trial
 python3 trials/measure.py std/json      # one module of std
+python3 trials/measure.py core --closing # the second input of each case
 python3 trials/measure.py --check       # only that the outputs are the same
 python3 trials/measure.py --tables FILE # the tables again, from the numbers of a run
 ```

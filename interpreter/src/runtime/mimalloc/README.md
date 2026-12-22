@@ -1,0 +1,41 @@
+# The allocator of release builds
+
+The files of [mimalloc](https://github.com/microsoft/mimalloc), Microsoft's allocator, that a program built with
+`sg build --release` takes the blocks of its values from on macOS and Windows ([choice
+4067](../../../../design/decisions/2026-12-22.md#the-allocator-of-a-release-build)). On Linux a program keeps the
+allocator of its C library.
+
+**The version:** 3.7.2, commit `d152301e379fd5040408a9a1f60b4b0db9811ab4` (1 December 2026). Every file here is the
+file of that commit, byte for byte, at the path it has there:
+
+- `include/` and `src/`: the C and its headers, without what other systems and other compilers need (Emscripten,
+  WASI, the operators `new` and `delete` of C++, the events of Windows' tracing).
+- `LICENSE`: the MIT licence the files are under, which goes for the copy in a program too.
+- `SHA256SUMS`: the SHA-256 of each file, as `shasum -a 256` writes it, in the order of the bytes of the paths.
+
+Nothing here is edited. A test of `src/mimalloc.rs` holds every file to its line of `SHA256SUMS`, and fails for a
+file that is not listed or a line with no file.
+
+## How a program gets it
+
+`src/cc.rs` (`allocator`) writes the files out, compiles `src/static.c`, which takes in the others, and keeps the
+library in the user's cache, once for each compiler and its flags. The program is compiled with `-DSG_MIMALLOC`, by
+which `core.c` names mimalloc's functions where it would name C's, and linked with the library: the linker takes it
+in only where the program calls it.
+
+It is compiled for release (`-O2`), without its profiler, and with `MI_NO_GETENV`, so that no variable of the
+environment (`MIMALLOC_...`) changes how a program of SG takes memory. On Windows it is compiled as C++, as its own
+build does there. Microsoft's headers are told to take a clang older than the one they were tested with
+(`_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH`), which they refuse otherwise.
+
+What does not go through it: `Memory.allocate` and `Memory.free`, and the C files and C libraries of a program, which
+give blocks to each other and stay with C's functions; a debug build, which counts its blocks; a program built with a
+sanitizer (`-- -fsanitize=...`), which watches the system's allocator; and a library (`--library`, `--shared`), which
+leaves the allocator to the program it goes into.
+
+## A new version
+
+Download the version by its tag, copy the files listed in `SHA256SUMS` over these (and any new one `src/static.c`
+takes in on macOS or Windows), hold each to the hash git has for it in that commit, write `SHA256SUMS` again with
+`shasum -a 256`, and change the version here and in the test of `src/mimalloc.rs`. Then run the tests, and
+`trials/core` against the version before.

@@ -1,7 +1,9 @@
 // A plain text is found where it first lies (choice 1549): compiled code looks for its two rarest
 // bytes sixteen starts at a time, so texts of every length up to past 64 bytes are searched, with
 // the text found at the start, in the middle, across the end of each block of sixteen and at the
-// end, and texts that are not there; each answer is held to a search byte by byte.
+// end, and texts that are not there; each answer is held to a search byte by byte. A text from
+// 16 KB on is looked at after its first 4 KB for a byte that it does not hold, and that one alone is
+// looked for until it turns up often.
 
 // Where `needle` first lies in `text`, compared byte by byte.
 nint? slowFind(read string text, read string needle) {
@@ -89,4 +91,24 @@ void main() {
     for part in many.split("tim") {
         print(part.length())
     }
+
+    // Long texts of four letters, with `z` from some place on: seldom, often, or never.
+    for size in (List<int> { 16380, 16384, 16400, 40000 }) {
+        for places in (List<(int, int)> { (0, 7), (3000, 40), (5000, 900), (9000, 3), (50000, 1) }) {
+            var (first, step) = places
+            string text = ""
+            for i in 0..size {
+                bool z = i >= first && (i - first) % step == 0
+                text.write(z ? 'z' : "abcd"[(nint)(next(ref seed) % 4)])
+            }
+            for at in (List<int> { 0, 4090, 4096, 12000, size - 9 }) {
+                var needle = text[at..at + 9].clone()
+                assert((text.indexOf(needle) ?? -1) == (slowFind(text, needle) ?? -1))
+            }
+            for needle in (List<string> { "zabcdabcd", "abzz", "zzzzzz", "qz", "dz", "azb" }) {
+                assert((text.indexOf(needle) ?? -1) == (slowFind(text, needle) ?? -1))
+            }
+        }
+    }
+    print("long texts right")
 }

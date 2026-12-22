@@ -3308,6 +3308,89 @@ fn the_trial_of_random() {
     assert_eq!(compiled(&["numbers", "many"]).0, 2, "a wrong use");
 }
 
+/// The trial of `core` (choice 4059), run small, interpreted and compiled: each operation, 60 items twice, gives the
+/// number its versions in Go and in Rust give, and the two programs print what theirs print.
+#[test]
+fn the_trial_of_core() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_trial_of_core");
+    std::fs::write(dir.join("t.log"), "2026-11-01T00:00:02Z INFO  ada39@example.com PUT /api/items/710 in 762 ms: lock Größe\r\n2026-11-01T00:00:03Z TRACE alan46@example.com GET /login3497 in 809 ms: fetched 日本\nnot a line of a log\n2026-11-01T00:00:03Z INFO  ada39@example.com GET /api/items/710 in 12 ms:\n").unwrap();
+    std::fs::write(dir.join("rows.csv"), "1,ada,Köln,5,late & paid\n2,a,b\n3,\"a \"\"b\"\", c\",\"d\ne\",1234567,<b>\n\n4,a,b,five,c\n5,'x',b,10,\"\"").unwrap();
+    let operations = [
+        ("list-add", "180"), ("list-remove-last", "3540"), ("list-insert", "84"), ("list-remove-at", "2640"),
+        ("list-index", "3952"), ("list-loop", "3540"), ("list-index-of", "117"), ("list-clone", "61"), ("list-clone-texts", "30"),
+        ("sort-numbers", "-103113318269789656"), ("sort-sorted", "-441608026057"), ("sort-texts", "214"), ("sort-records", "181"),
+        ("sort-nearly-sorted", "218"), ("map-add", "121"), ("map-find", "3540"), ("map-miss", "120"), ("map-remove", "3540"),
+        ("map-loop", "3540"), ("map-count", "60"), ("map-add-texts", "121"), ("map-find-texts", "3540"), ("set-add", "50"),
+        ("text-write", "746"), ("text-join", "3528"), ("text-find", "690"), ("text-split", "568"), ("text-replace", "714"),
+        ("text-upper", "834"), ("text-characters", "66359"), ("text-to-number", "4226557040169281084"),
+        ("text-from-number", "1296"), ("text-compare", "121"), ("owner-new", "3540"), ("shared-new", "3540"),
+        ("shared-share", "864"),
+    ];
+    let mut cases: Vec<(Vec<&str>, i32, String)> = operations.iter().map(|&(name, answer)| (vec![name, "60", "2"], 0, format!("{answer}\n"))).collect();
+    let programs: [(&[&str], i32, &str); 6] = [
+        (&["summary", "t.log"], 0, "4 lines, 1 wrong, 2 paths, 2 users\n/login3497 1 809 809 809\n/api/items/710 2 774 12 12\nada39@example.com 2\nalan46@example.com 1\n"),
+        (&["page", "rows.csv"], 0, "<table>\n<tr id=\"1\"><td>ada</td><td>Köln</td><td>0.05</td><td>late &amp; paid</td></tr>\n<tr id=\"3\"><td>a &#34;b&#34;, c</td><td>d\ne</td><td>12345.67</td><td>&lt;b&gt;</td></tr>\n<tr id=\"5\"><td>&#39;x&#39;</td><td>b</td><td>0.10</td><td></td></tr>\n</table>\n<p>3 rows, 2 wrong, 12345.82 in all</p>\n"),
+        (&["summary", "missing.log"], 1, ""),
+        (&["list-paint", "60", "2"], 2, ""),
+        (&["list-add", "0", "1"], 2, ""),
+        (&[], 2, ""),
+    ];
+    cases.extend(programs.iter().map(|&(words, code, answer)| (words.to_vec(), code, answer.to_string())));
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("trials").join("core").join("sg");
+    run_both_ways(&dir, &source, "core", &cases);
+}
+
+/// The programs of the public benchmark (choice 4060), run small, interpreted and compiled: each prints what the
+/// benchmark's own programs in Rust and, where the processor rounds as Rust does, in Go print.
+#[test]
+fn the_trials_of_the_public_benchmark() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_trials_of_the_public_benchmark");
+    let cases: [(&str, &[&str], &str); 8] = [
+        ("binarytrees", &["6"], "stretch tree of depth 7\t check: 255\n64\t trees of depth 4\t check: 1984\n16\t trees of depth 6\t check: 2032\nlong lived tree of depth 6\t check: 127\n"),
+        ("fannkuch-redux", &["6"], "49\nPfannkuchen(6) = 10\n"),
+        ("fasta", &["20"], ">ONE Homo sapiens alu\nGGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTT\n>TWO IUB ambiguity codes\ncttBtatcatatgctaKggNcataaaSatgtaaaDcDRtBggDtctttataattcBgtcg\n>THREE Homo sapiens frequency\ntacgtgtagcctagtgtttgtgttgcgttatagtctatttgtggacacagtatggtcaaa\ntgacgtcttttgatctgacggcgttaacaaagatactctg\n"),
+        ("lru", &["10", "1000"], "74\n926\n"),
+        ("mandelbrot", &["40"], "P4\n40 40\na10be2c76747003f3fafdd0dbeb3d5bc\n"),
+        ("nbody", &["1000"], "-0.169075164\n-0.169087605\n"),
+        ("nsieve", &["2"], "Primes up to    40000     4203\nPrimes up to    20000     2262\nPrimes up to    10000     1229\n"),
+        ("spectral-norm", &["30"], "1.274118144\n"),
+    ];
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("trials").join("public");
+    let source = |program: &str| folder.join(program).join("sg").join(format!("{program}.sg"));
+    for (program, words, answer) in cases {
+        run_both_ways(&dir, &source(program), program, &[(words.to_vec(), 0, answer.to_string())]);
+    }
+    // What `fasta` writes is what `knucleotide` reads.
+    let dna = ran(&Command::new(program(&dir, "fasta")).arg("200").current_dir(&dir).stdin(Stdio::null()).finished());
+    std::fs::write(dir.join("dna.txt"), dna.1).unwrap();
+    let counted = "T 31.200\nA 30.000\nC 19.500\nG 19.300\n\nTA 10.310\nTT 9.409\nAT 9.209\nAA 8.108\nAC 7.207\nTG 7.007\nGT 6.807\nCA 6.006\nCT 5.806\nGA 5.606\nAG 5.506\nTC 4.404\nGC 4.004\nCG 3.904\nCC 3.804\nGG 2.903\n\n8\tGGT\n2\tGGTA\n0\tGGTATT\n0\tGGTATTTTAATT\n0\tGGTATTTTAATTTATAGT\n";
+    run_both_ways(&dir, &source("knucleotide"), "knucleotide", &[(vec!["dna.txt"], 0, counted.to_string())]);
+}
+
+/// Builds the program `source` as `name` and runs each case (its words, its exit code, what it prints) with the
+/// interpreter and with the program built; one that ends with 0 says nothing on the standard error.
+fn run_both_ways(dir: &Path, source: &Path, name: &str, cases: &[(Vec<&str>, i32, String)]) {
+    let source = source.to_string_lossy().into_owned();
+    let built = program(dir, name).to_string_lossy().into_owned();
+    assert_eq!(ran(&sg(dir, &["build", &source, "--release", "-o", &built])), (0, String::new(), String::new()), "{name}");
+    for (args, code, expected) in cases {
+        let mut words = vec![source.as_str()];
+        words.extend_from_slice(args);
+        let interpreted = ran(&sg(dir, &words));
+        let compiled = ran(&Command::new(&built).args(args).current_dir(dir).stdin(Stdio::null()).finished());
+        for (way, (exit, printed, error)) in [("interpreted", interpreted), ("compiled", compiled)] {
+            assert_eq!((exit, error.is_empty()), (*code, *code == 0), "{name} {args:?}, {way}: {error}");
+            assert_eq!(&printed, expected, "{name} {args:?}, {way}");
+        }
+    }
+}
+
 /// The trials of `Uuid`, `Url`, `decimal` and `Regex` (choices 4042 to 4044), run small, interpreted
 /// and compiled: each prints what its versions in Go and in Rust print.
 #[test]
@@ -6433,8 +6516,102 @@ fn tells_the_mistake_of_each_body() {
 /// A program carries only the parts of the runtime it uses (choice 2588): the C of `print("hello")`
 /// holds `core.c` and the text of no other file of `src/runtime/`, in a debug build and a release
 /// one; and, built for release and stripped, it is at most 24 KB larger than the same program
-/// written in C and built by the same compiler with `-O2`. On macOS the difference was 18.4 KB on
+/// written in C and built by the same compiler with `-O3`. On macOS the difference was 18.4 KB on
 /// 2 December 2026 (51,800 bytes against 33,432). On Windows only the first half is tried.
+/// A release build on macOS and Windows takes the blocks of values from the allocator `sg` carries
+/// (choice 4067), and one on Linux from the system's: a program that takes memory in several
+/// tasks, gives it back in others, grows its texts and lists and keeps values aligned beyond 16
+/// bytes writes what a debug build writes. A program that takes none does not carry it, nor does
+/// one with a sanitizer, a debug build, or a library; and no variable of the environment
+/// reaches it.
+#[test]
+fn a_release_build_brings_its_allocator() {
+    let dir = work("a_release_build_brings_its_allocator");
+    let program = "\
+align(64) struct Wide {
+    long[8] items
+}
+
+struct Named {
+    string name
+    List<long> places
+    Wide wide
+}
+
+List<Named> made(long from) {
+    var out = List<Named>()
+    for i in from..from + 300 {
+        var places = List<long>()
+        for j in 0..i % 97 {
+            places.add(i * j)
+        }
+        var wide = Wide { items = long[8] }
+        wide.items[7] = i
+        out.add(Named { name = $\"name {i}\".toString(), places = places, wide = wide })
+    }
+    return out
+}
+
+async void main() {
+    long sum = 0
+    for round in 0..20 {
+        var tasks = List<Task<List<Named>>>()
+        for t in 0..8 {
+            long from = (long)(round * 8 + t)
+            tasks.add(Task.run(made, from))
+        }
+        // Given back here, by another thread than the one that took them.
+        var names = HashMap<string, long>()
+        for part in await Task.whenAll(tasks) {
+            for named in read part {
+                var met = names.getOrAdd(named.name.clone(), 0)
+                met += named.places.sum() + named.wide.items[7]
+            }
+        }
+        for entry in read names {
+            sum += entry.value + entry.key.length()
+        }
+    }
+    print(sum)
+}
+";
+    write(&dir, "blocks.sg", program);
+    write(&dir, "hello.sg", "void main() {\n    print(\"hello\")\n}\n");
+    std::fs::create_dir(dir.join("lib")).unwrap();
+    write(&dir, "lib/lib.sg", "export long summed(long count) {\n    var list = List<long>()\n    for i in 0..count {\n        list.add(i)\n    }\n    return list.sum()\n}\n");
+    let carries = |name: &str| std::fs::read(dir.join(name)).unwrap().windows(9).any(|bytes| bytes == b"mimalloc:");
+    let build = |words: &[&str]| {
+        let (code, _, err) = ran(&sg(&dir, words));
+        assert_eq!((code, err.as_str()), (0, ""), "{words:?}");
+    };
+    let file = |name: &str| sg::cc::program_file(name);
+    build(&["build", "blocks.sg", "-o", "debug"]);
+    build(&["build", "blocks.sg", "--release", "-o", "release"]);
+    build(&["build", "hello.sg", "--release", "-o", "hello"]);
+    build(&["build", "lib", "--library", "--release", "-o", "blocks.a"]);
+    assert_eq!(carries(&file("release")), sg::mimalloc::CARRIED);
+    for name in [file("debug"), file("hello"), "blocks.a".to_string()] {
+        assert!(!carries(&name), "{name} carries the allocator");
+    }
+    let run = |name: &str, shown: bool| {
+        let mut command = Command::new(dir.join(file(name)));
+        if shown {
+            command.envs([("MIMALLOC_VERBOSE", "1"), ("MIMALLOC_SHOW_STATS", "1")]);
+        }
+        ran(&command.current_dir(&dir).stdin(Stdio::null()).finished())
+    };
+    let said = run("debug", false);
+    assert_eq!((said.0, said.2.as_str()), (0, ""));
+    assert_eq!(run("release", false), said);
+    assert_eq!(run("release", true), said, "a variable of the environment reached the allocator");
+    // Windows has no address sanitizer for the C library SG links there.
+    if !cfg!(windows) {
+        build(&["build", "blocks.sg", "--release", "-o", "watched", "--", "-fsanitize=address"]);
+        assert!(!carries("watched"), "a build with a sanitizer carries the allocator");
+        assert_eq!(run("watched", false), said);
+    }
+}
+
 /// Choice 2595: a function whose lines of `print` call more than 256 pieces calls the twins of
 /// them that the C compiler does not put in place, in a program and in a test, and writes what
 /// the interpreter writes, in a debug build and a release one; a function with a few lines keeps
@@ -6527,7 +6704,7 @@ fn a_small_program_carries_a_small_runtime() {
         assert_eq!(code, 0, "{err}");
         write(&dir, "hello.c", "#include <stdio.h>\nint main(void) {\n    puts(\"hello\");\n    return 0;\n}\n");
         let cc = sg::cc::compiler().unwrap();
-        let built = Command::new(&cc).args(["-O2", "hello.c", "-o", "hello-c"]).current_dir(&dir).stdin(Stdio::null()).finished();
+        let built = Command::new(&cc).args(["-O3", "hello.c", "-o", "hello-c"]).current_dir(&dir).stdin(Stdio::null()).finished();
         assert!(built.status.success(), "{cc}: {}", text(&built.stderr));
         let (sg_size, c_size) = (stripped(&dir.join("hello-sg")), stripped(&dir.join("hello-c")));
         assert!(sg_size <= c_size + 24 * 1024, "hello is {sg_size} bytes in SG and {c_size} in C: SG adds {} bytes, more than 24 KB", sg_size - c_size);
@@ -7115,7 +7292,8 @@ fn the_c_of_std_is_compiled_once_for_its_flags() {
     assert_eq!(objects_in(&cache), first);
     assert_eq!(ran(&build(&["--release", "-o", "three"])), (0, String::new(), String::new()));
     assert_eq!(runs("three"), (0, AGREED.to_string(), String::new()));
-    assert_eq!(objects_in(&cache).len(), 2);
+    // On Windows the allocator of a release build is an object there too (choice 4067).
+    assert_eq!(objects_in(&cache).len(), if cfg!(windows) { 3 } else { 2 });
     // The C of `emit-c`, given to the C compiler as it is.
     let emitted = sg(&dir, &["emit-c", "agree.sg"]);
     assert!(emitted.status.success(), "{}", text(&emitted.stderr));

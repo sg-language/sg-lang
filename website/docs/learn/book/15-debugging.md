@@ -423,10 +423,9 @@ the editor show a value as the formatters do, under the names of the C, as above
 ## An optimised build
 
 `sg build --release -- -g` debugs a program as it runs at full speed, with what that costs in any language
-compiled by an optimiser: a value may be *optimised out*, a function may be inlined into its caller, and a line
-that only computes may have no place of its own, its work folded into the next or done once before a loop. A
-line that calls, such as a `print`, keeps its place. When a line cannot be stopped on, the debug build is the
-one to use.
+compiled by an optimiser: a value may be *optimised out*, a function may be inlined into its caller, and a
+line may have no place of its own: its work is folded into the next or done once before a loop, or, for a
+`print`, inlined whole. When a line cannot be stopped on, the debug build is the one to use.
 
 ## What it keeps of your machine
 

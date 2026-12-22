@@ -2,7 +2,7 @@
 //! the interpreter runs it (the `sg` program, in a process of its own, choice 1368), and so does
 //! its C, compiled as a debug build under the address and undefined-behaviour sanitizers. The
 //! two must print the same, a panic's message and the code included. When the program does not
-//! panic, its release build (`-O2`, under the undefined-behaviour sanitizer) must print what the
+//! panic, its release build (`-O3`, under the undefined-behaviour sanitizer) must print what the
 //! debug build printed (choice 1364).
 //!
 //!     sg-difference gen <seed>                 the program of a seed
@@ -277,7 +277,7 @@ fn build(work: &Path, release: bool) -> Result<PathBuf, (&'static str, String)> 
     let mut compile = Command::new(cc());
     compile.args(["-std=c11", "-ffp-contract=off", "-g"]);
     match release {
-        true => compile.args(["-O2", "-fsanitize=undefined", "-fno-sanitize-recover=all"]),
+        true => compile.args(["-O3", "-fsanitize=undefined", "-fno-sanitize-recover=all"]),
         false => compile.args(["-O1", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]),
     };
     if cfg!(target_os = "linux") {
@@ -435,7 +435,7 @@ fn run(out: &Path, time: Duration, jobs: usize, first: u64) {
 fn preflight(work: &Path) -> Result<(), String> {
     std::fs::create_dir_all(work).map_err(|error| error.to_string())?;
     std::fs::write(work.join("t.c"), "int main(void) { return 0; }\n").map_err(|error| error.to_string())?;
-    for flags in [&["-O1", "-fsanitize=address,undefined"][..], &["-O2", "-fsanitize=undefined"][..]] {
+    for flags in [&["-O1", "-fsanitize=address,undefined"][..], &["-O3", "-fsanitize=undefined"][..]] {
         let ran = run_limited(Command::new(cc()).args(flags).arg("-o").arg(work.join("t")).arg(work.join("t.c")));
         if ran.code != Some(0) {
             return Err(shown(&ran));

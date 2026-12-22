@@ -134,7 +134,7 @@ the image or the program built with `sg build`.
 whose only output is `print`; the same seed gives the same program on every machine. Each program
 is run by the interpreter (the `sg` program, in a process of its own) and compiled as a debug build
 under the address and undefined-behaviour sanitizers, and the two must print the same, a panic's
-message and its code included; when it does not panic, its release build (`-O2`, under the
+message and its code included; when it does not panic, its release build (`-O3`, under the
 undefined-behaviour sanitizer) must print what the debug build printed.
 
     cargo run --release -- gen 42           # the program of a seed

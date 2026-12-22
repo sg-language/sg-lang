@@ -939,6 +939,20 @@ static bool sg_log_blocks_left(const char* ended, int64_t before);
 #endif
 #else
 #define SG_KEPT(n) ((void)0)
+#ifdef SG_MIMALLOC
+/* The blocks of values come from mimalloc, which `sg build --release` links on macOS and Windows.
+   Raw memory and the C files of the program stay with C's own functions, as in a debug build. */
+void* mi_malloc(size_t size) __attribute__((malloc));
+void* mi_calloc(size_t count, size_t size) __attribute__((malloc));
+void* mi_aligned_alloc(size_t align, size_t size) __attribute__((malloc));
+void* mi_realloc(void* old, size_t size);
+void mi_free(void* p);
+#define malloc(size) mi_malloc(size)
+#define calloc(count, size) mi_calloc(count, size)
+#define aligned_alloc(align, size) mi_aligned_alloc(align, size)
+#define realloc(old, size) mi_realloc(old, size)
+#define free(p) mi_free(p)
+#endif
 #endif
 #if defined(_WIN32) && !SG_FREESTANDING
 /* Text of UTF-8 as UTF-16 ended by a zero, in a block of `malloc`, and the units it has.
@@ -2575,6 +2589,38 @@ static inline sg_str sg_slices(sg_str s, int64_t from, int64_t to, const sg_sum*
 #define SG_BE32(v) __builtin_bswap32(v)
 #define SG_BE64(v) __builtin_bswap64(v)
 #endif
+/* `int.parse` and the others for a number written in tens, of at most 19 digits, which 64 bits hold whatever they
+   are: read once, eight digits at a time where there are so many. `below` is how far under zero
+   the type goes, and `above` its largest number; `out` is given the number in two's complement.
+   What is anything else is read by `sg_read_whole`. */
+static int64_t sg_read_decimal(const uint8_t* p, int64_t n, uint64_t below, uint64_t above, uint64_t* out) {
+    bool negative = n > 0 && p[0] == '-';
+    int64_t start = negative || (n > 0 && p[0] == '+'), at = start;
+    uint64_t v = 0;
+    while (n - at >= 8) {
+        uint64_t eight;
+        memcpy(&eight, p + at, 8);
+        eight = SG_LE64(eight);
+        /* Each byte from 0x30 to 0x39. */
+        if (((eight & 0xF0F0F0F0F0F0F0F0ULL) | ((eight + 0x0606060606060606ULL) & 0xF0F0F0F0F0F0F0F0ULL) >> 4) != 0x3333333333333333ULL) break;
+        /* Pairs of digits, then fours, then all eight. */
+        eight = (eight & 0x0F0F0F0F0F0F0F0FULL) * 2561 >> 8;
+        eight = (eight & 0x00FF00FF00FF00FFULL) * 6553601 >> 16;
+        eight = (eight & 0x0000FFFF0000FFFFULL) * 42949672960001ULL >> 32;
+        v = v * 100000000 + eight;
+        at += 8;
+    }
+    for (; at < n && (uint8_t)(p[at] - '0') < 10; at++) v = v * 10 + (uint8_t)(p[at] - '0');
+    if (__builtin_expect(at < n || at == start || at - start > 19 || (negative && below == 0), 0)) {
+        __int128 whole = 0;
+        at = sg_read_whole(p, n, 10, -(__int128)below, (__int128)above, &whole);
+        *out = (uint64_t)whole;
+        return at;
+    }
+    if (v > (negative ? below : above)) return -2;
+    *out = negative ? 0 - v : v;
+    return -1;
+}
 SG_COLD static _Noreturn void sg_bytes_fail(const char* what, int64_t want, int64_t len, const char* loc) {
     SG_PANIC_START();
     fprintf(stderr, "panic: `%s` reads %lld bytes, and it was given %lld\n", what, (long long)want, (long long)len);
@@ -3986,6 +4032,10 @@ static inline int64_t sg_find_hits(sg_str h, sg_str n, int64_t s, const uint64_t
    not to put in its caller, whose loop it would otherwise no longer put in its own (`fields` took 1.2
    times as long). Where the two bytes are found so often that comparing costs more than its budget,
    the rest is searched by Two-Way. */
+#if (defined(__SSE2__) || defined(__ARM_NEON)) && (defined(__GNUC__) || defined(__clang__))
+#define SG_FIND_VECTORS 1
+typedef uint8_t sg_v16 __attribute__((vector_size(16)));
+#endif
 __attribute__((noinline)) static int64_t sg_find_long(sg_str h, sg_str n) {
     int64_t i1 = 0, i2 = 1;
     if (sg_byte_rank[n.ptr[1]] < sg_byte_rank[n.ptr[0]]) { i1 = 1; i2 = 0; }
@@ -3996,9 +4046,8 @@ __attribute__((noinline)) static int64_t sg_find_long(sg_str h, sg_str n) {
     }
     uint8_t b1 = n.ptr[i1], b2 = n.ptr[i2];
     int64_t starts = h.len - n.len + 1, s = 0, spent = 0;
-#if (defined(__SSE2__) || defined(__ARM_NEON)) && (defined(__GNUC__) || defined(__clang__))
+#if SG_FIND_VECTORS
     if (starts >= 16) {
-        typedef uint8_t sg_v16 __attribute__((vector_size(16)));
         sg_v16 v1 = (sg_v16){0} + b1, v2 = (sg_v16){0} + b2;
         const uint8_t* p1 = h.ptr + i1;
         const uint8_t* p2 = h.ptr + i2;
@@ -4046,6 +4095,91 @@ __attribute__((noinline)) static int64_t sg_find_long(sg_str h, sg_str n) {
     }
     return -1;
 }
+/* A text from four times this on is searched by `sg_find_far`. */
+#define SG_FIND_LOOK 4096
+#if SG_FIND_VECTORS
+/* The same in a long text: once `SG_FIND_LOOK` starts are passed, the two bytes are chosen again by
+   how often each is in the first bytes of the text itself; and while one that was not there at all
+   goes on being rare, it alone is looked for, sixty-four starts at a time, which reads half as
+   much. */
+__attribute__((noinline)) static int64_t sg_find_far(sg_str h, sg_str n) {
+    int64_t s = SG_FIND_LOOK, spent = 0, early = sg_find_long((sg_str){ h.ptr, s + n.len - 1 }, n);
+    if (early >= 0) return early;
+    uint16_t many[256] = { 0 };
+    for (int64_t i = 0; i < SG_FIND_LOOK / 4; i++) many[h.ptr[i]]++;
+#define SG_RARITY(i) ((uint32_t)many[n.ptr[i]] << 8 | sg_byte_rank[n.ptr[i]])
+    int64_t i1 = 0, i2 = 1;
+    if (SG_RARITY(1) < SG_RARITY(0)) { i1 = 1; i2 = 0; }
+    for (int64_t i = 2; i < n.len; i++) {
+        uint32_t r = SG_RARITY(i);
+        if (r < SG_RARITY(i1)) { i2 = i1; i1 = i; }
+        else if (r < SG_RARITY(i2) && n.ptr[i] != n.ptr[i1]) i2 = i;
+    }
+#undef SG_RARITY
+    int64_t starts = h.len - n.len + 1;
+    sg_v16 v1 = (sg_v16){0} + n.ptr[i1], v2 = (sg_v16){0} + n.ptr[i2];
+    const uint8_t* p1 = h.ptr + i1;
+    const uint8_t* p2 = h.ptr + i2;
+    uint64_t w[2];
+    if (many[n.ptr[i1]] == 0) {
+        /* Until it was found in more than one of sixteen steps. */
+        int64_t found = 0;
+        for (; s + 64 <= starts; s += 64) {
+            sg_v16 x0, x1, x2, x3;
+            memcpy(&x0, p1 + s, 16);
+            memcpy(&x1, p1 + s + 16, 16);
+            memcpy(&x2, p1 + s + 32, 16);
+            memcpy(&x3, p1 + s + 48, 16);
+            sg_v16 any = (x0 == v1) | (x1 == v1) | (x2 == v1) | (x3 == v1);
+            memcpy(w, &any, 16);
+            if (!(w[0] | w[1])) continue;
+            found += 16 * 64;
+            if (found > s) break;
+            for (int64_t part = s; part < s + 64; part += 16) {
+                sg_v16 x, y;
+                memcpy(&x, p1 + part, 16);
+                memcpy(&y, p2 + part, 16);
+                sg_v16 m = (x == v1) & (y == v2);
+                memcpy(w, &m, 16);
+                int64_t at = sg_find_hits(h, n, part, w, &spent);
+                if (at != -1) return at >= 0 ? at : sg_find_rest(h, n, -2 - at);
+            }
+        }
+    }
+    for (; s + 32 <= starts; s += 32) {
+        sg_v16 x, y, x2, y2;
+        memcpy(&x, p1 + s, 16);
+        memcpy(&y, p2 + s, 16);
+        memcpy(&x2, p1 + s + 16, 16);
+        memcpy(&y2, p2 + s + 16, 16);
+        sg_v16 m = (x == v1) & (y == v2), m2 = (x2 == v1) & (y2 == v2), any = m | m2;
+        memcpy(w, &any, 16);
+        if (w[0] | w[1]) {
+            memcpy(w, &m, 16);
+            int64_t at = sg_find_hits(h, n, s, w, &spent);
+            if (at == -1) {
+                memcpy(w, &m2, 16);
+                at = sg_find_hits(h, n, s + 16, w, &spent);
+            }
+            if (at != -1) return at >= 0 ? at : sg_find_rest(h, n, -2 - at);
+        }
+    }
+    while (s < starts) {
+        if (s + 16 > starts) s = starts - 16;
+        sg_v16 x, y;
+        memcpy(&x, p1 + s, 16);
+        memcpy(&y, p2 + s, 16);
+        sg_v16 m = (x == v1) & (y == v2);
+        memcpy(w, &m, 16);
+        if (w[0] | w[1]) {
+            int64_t at = sg_find_hits(h, n, s, w, &spent);
+            if (at != -1) return at >= 0 ? at : sg_find_rest(h, n, -2 - at);
+        }
+        s += 16;
+    }
+    return -1;
+}
+#endif
 static inline int64_t sg_find(sg_str h, sg_str n) {
     if (n.len == 0) return 0;
     if (n.len > h.len) return -1;
@@ -4053,6 +4187,9 @@ static inline int64_t sg_find(sg_str h, sg_str n) {
         const uint8_t* p = memchr(h.ptr, n.ptr[0], (size_t)h.len);
         return p ? p - h.ptr : -1;
     }
+#if SG_FIND_VECTORS
+    if (h.len >= 4 * SG_FIND_LOOK && n.len <= SG_FIND_LOOK) return sg_find_far(h, n);
+#endif
     return sg_find_long(h, n);
 }
 /* Where `n` last lies in `h`: compared where its first byte is, and by Two-Way, from the end, past
@@ -4184,7 +4321,12 @@ static bool sg_words_next(sg_iter* it, sg_str* out) {
     int n;
     while (at < len && sg_is_space(sg_decode(p + at, &n))) at += n;
     int64_t start = at;
-    while (at < len && !sg_is_space(sg_decode(p + at, &n))) at += n;
+    for (; at < len; at += n) {
+        /* No byte from `!` to 0xC1 starts white space: they are the rest of ASCII, and the bytes that
+           go on with a character. */
+        while (at < len && (uint8_t)(p[at] - 0x21) <= 0xC1 - 0x21) at++;
+        if (at >= len || sg_is_space(sg_decode(p + at, &n))) break;
+    }
     it->at = at;
     if (start == at) return false;
     *out = (sg_str){ p + start, at - start };
@@ -4234,93 +4376,6 @@ SG_COLD static _Noreturn void sg_assert_fail_v(const char* text, sg_str value, c
     fprintf(stderr, "panic: assert failed: %s\n", text);
     sg_etold("  value: %.*s\n", value.len, (const char*)value.ptr);
     sg_die(loc);
-}
-/* Puts the items in order and keeps equal items in the order they had: a merge sort of the runs
-   the items already make, as Rust's and Python's sorts are. A run in order is taken as it is, one in
-   strictly the reverse order is turned round (no two of its items are equal, so none changes
-   places with its equal), and a short one is made 32 long by putting each next item in its place;
-   then the runs are merged two by two, and two that are already in order are only copied. Items in
-   order, or in the reverse order, are read once. `by` is given to `compare` as it is: the
-   function of `sortBy` when it is a value, NULL otherwise. */
-#define SG_SORT_RUN 32
-/* What a sort holds, let go of where it ends: at its end, and where a `compare` that panics in a
-   task of a group or in a test unwinds through it. Whenever `compare` runs, `from` holds every
-   item once (the runs are made in place between comparisons, and a merge only reads it), so its
-   items are put back where the items are, and the room the sort took is given back. */
-typedef struct {
-    uint8_t* items;
-    uint8_t** from;
-    uint8_t* room;
-    int64_t* bounds;
-    int64_t count;
-    size_t size, align;
-} sg_sort_held;
-static void sg_sort_end(sg_sort_held* held) {
-    if (*held->from != held->items) memcpy(held->items, *held->from, (size_t)held->count * held->size);
-    free(held->bounds);
-    if (held->align > 16) sg_aligned_free(held->room);
-    else free(held->room);
-}
-static void sg_sort(void* items, int64_t count, size_t size, int (*compare)(const void*, const void*, const void*), const void* by) {
-    if (count < 2) return;
-    uint8_t* from = items;
-    /* The size of an item is a multiple of its alignment. */
-    size_t align = size & -size;
-    if (align > 4096) align = 4096;
-    uint8_t* to = sg_alloc((size_t)count * size, align);
-    int64_t* bounds = malloc((size_t)(count / SG_SORT_RUN + 2) * sizeof(int64_t));
-    if (!to || !bounds) abort();
-    sg_sort_held kept __attribute__((cleanup(sg_sort_end))) = { items, &from, to, bounds, count, size, align };
-    /* `to` is free until the merging starts: its first item holds the one being moved. */
-    uint8_t* held = to;
-    int64_t runs = 0;
-    for (int64_t start = 0; start < count;) {
-        int64_t end = start + 1;
-        if (end < count && compare(from + end * size, from + start * size, by) < 0) {
-            while (end < count && compare(from + end * size, from + (end - 1) * size, by) < 0) end++;
-            for (int64_t i = start, j = end - 1; i < j; i++, j--) {
-                memcpy(held, from + i * size, size);
-                memcpy(from + i * size, from + j * size, size);
-                memcpy(from + j * size, held, size);
-            }
-        } else {
-            while (end < count && compare(from + end * size, from + (end - 1) * size, by) >= 0) end++;
-        }
-        int64_t want = start + SG_SORT_RUN < count ? start + SG_SORT_RUN : count;
-        for (; end < want; end++) {
-            int64_t place = end;
-            while (place > start && compare(from + end * size, from + (place - 1) * size, by) < 0) place--;
-            if (place == end) continue;
-            memcpy(held, from + end * size, size);
-            memmove(from + (place + 1) * size, from + place * size, (size_t)(end - place) * size);
-            memcpy(from + place * size, held, size);
-        }
-        bounds[runs++] = start;
-        start = end;
-    }
-    bounds[runs] = count;
-    while (runs > 1) {
-        int64_t merged = 0;
-        for (int64_t r = 0; r < runs; r += 2) {
-            int64_t low = bounds[r], middle = bounds[r + 1 < runs ? r + 1 : runs], high = bounds[r + 2 < runs ? r + 2 : runs];
-            bounds[merged++] = low;
-            if (middle == high || compare(from + middle * size, from + (middle - 1) * size, by) >= 0) {
-                memcpy(to + low * size, from + low * size, (size_t)(high - low) * size);
-                continue;
-            }
-            int64_t i = low, j = middle, k = low;
-            while (i < middle && j < high) {
-                if (compare(from + j * size, from + i * size, by) < 0) { memcpy(to + k * size, from + j * size, size); j++; }
-                else { memcpy(to + k * size, from + i * size, size); i++; }
-                k++;
-            }
-            if (i < middle) memcpy(to + k * size, from + i * size, (size_t)(middle - i) * size);
-            if (j < high) memcpy(to + k * size, from + j * size, (size_t)(high - j) * size);
-        }
-        bounds[merged] = count;
-        runs = merged;
-        uint8_t* swap = from; from = to; to = swap;
-    }
 }
 SG_COLD static _Noreturn void sg_assert_fail_s(const char* text, sg_str l, sg_str r, const char* loc) {
     SG_PANIC_START();

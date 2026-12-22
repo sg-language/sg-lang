@@ -49,6 +49,34 @@ fn main() {
     std_names(&root);
     system_names(&root);
     hacl_files(&root);
+    mimalloc_files(&root);
+}
+
+/// The C files of mimalloc in `src/runtime/mimalloc/` (choice 4067), each by its path from there
+/// and its text, for `src/mimalloc.rs`, in the order of the bytes of the paths.
+fn mimalloc_files(root: &str) {
+    println!("cargo:rerun-if-changed=src/runtime/mimalloc");
+    let top = Path::new(root).join("src").join("runtime").join("mimalloc");
+    let mut files: Vec<(String, String)> = Vec::new();
+    let mut folders = vec![(top, String::new())];
+    while let Some((folder, prefix)) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = format!("{prefix}{}", path.file_name().unwrap().to_str().unwrap());
+            if path.is_dir() {
+                folders.push((path, format!("{name}/")));
+            } else if name.ends_with(".c") || name.ends_with(".h") {
+                files.push((name, path.to_str().unwrap().to_string()));
+            }
+        }
+    }
+    files.sort();
+    let mut code = String::from("/// The C files of mimalloc, by their paths in `src/runtime/mimalloc/`.\npub(crate) static FILES: &[(&str, &str)] = &[\n");
+    for (name, path) in &files {
+        code.push_str(&format!("    ({name:?}, include_str!({path:?})),\n"));
+    }
+    code.push_str("];\n");
+    std::fs::write(Path::new(&std::env::var("OUT_DIR").unwrap()).join("mimalloc_files.rs"), code).unwrap();
 }
 
 /// The files of HACL\* in `src/runtime/hacl/` (choice 3311), each by its path from there and its

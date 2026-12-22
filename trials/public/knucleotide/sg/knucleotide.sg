@@ -1,0 +1,89 @@
+// How often short pieces of DNA stand in a long one, counted in maps whose key is the piece, two bits for a
+// letter. The steps are those of ../rust/src/main.rs.
+
+ulong encode(byte letter) {
+    return (ulong)(letter >> 1) & 3
+}
+
+ulong codeOf(read string piece) {
+    ulong code = 0
+    for letter in piece.asBytes() {
+        code = code << 2 | encode(letter)
+    }
+    return code
+}
+
+string pieceOf(ulong code, int length) {
+    var letters = "ACTG"
+    var piece = ""
+    int at = length - 1
+    while at >= 0 {
+        piece.write((char)letters.asBytes()[(nint)(code >> (2 * at) & 3)])
+        at -= 1
+    }
+    return piece
+}
+
+HashMap<ulong, uint> countPieces(read List<byte> input, nint length) {
+    var counts = HashMap<ulong, uint>()
+    ulong mask = ((ulong)1 << (int)(2 * length)) - 1
+    ulong code = 0
+    for i in 0..length - 1 {
+        code = (code << 2 | input[i]) & mask
+    }
+    for i in length - 1..input.length() {
+        code = (code << 2 | input[i]) & mask
+        var count = counts.getOrAdd(code, 0)
+        count += 1
+    }
+    return counts
+}
+
+struct Counted {
+    uint count
+    ulong code
+}
+
+void printShares(read List<byte> input, int length) {
+    var rows = List<Counted>()
+    uint total = 0
+    for entry in countPieces(input, length) {
+        rows.add(Counted { count = entry.value, code = entry.key })
+        total += entry.value
+    }
+    rows.sortBy((a, b) => a.count == b.count ? b.code.compare(a.code) : b.count.compare(a.count))
+    for row in read rows {
+        print($"{pieceOf(row.code, length)} {(float)row.count * 100.0 / (float)total:F3}")
+    }
+    print("")
+}
+
+Result<List<byte>, IoError> readInput(read string file) {
+    var reader = try File.open(file)
+    string line = ""
+    while try reader.readLine(ref line) {
+        if line.startsWith(">THREE") {
+            break
+        }
+    }
+    var input = List<byte>()
+    while try reader.readLine(ref line) {
+        for letter in line.asBytes() {
+            input.add((byte)encode(letter))
+        }
+    }
+    return Ok(input)
+}
+
+Result<void, IoError> main(List<string> args) {
+    var file = args.length() > 0 ? args[0].clone() : "25000_in"
+    var input = try readInput(file)
+    printShares(input, 1)
+    printShares(input, 2)
+    var pieces = List<string> { "GGT", "GGTA", "GGTATT", "GGTATTTTAATT", "GGTATTTTAATTTATAGT" }
+    for piece in read pieces {
+        var counts = countPieces(input, piece.length())
+        print($"{counts.get(codeOf(piece)) ?? 0}\t{piece}")
+    }
+    return Ok()
+}

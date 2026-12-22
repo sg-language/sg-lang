@@ -113,7 +113,7 @@
 //! allocated for it. A slice (`read T[]`, `ref T[]`) is a window: a pointer to the first item
 //! and a count, whatever the items are kept in. A range `xs[a..b]` checks its two ends once and
 //! gives such a window; an index into a window is checked against the count. `sort` and
-//! `reverse` on a window move the items where they are, with the list's merge sort.
+//! `reverse` on a window move the items where they are, with the list's sort.
 //!
 //! A value of an interface of the program's own (choices 2915-2929): `read IShape`, `ref IShape`
 //! and `IShape*` are one C type, two words passed by value as a window is: where the value lies
@@ -236,7 +236,7 @@ const C_LIBRARY: &[&str] = &[
 
 /// The runtime's C, every part of it, as `c_names_taken` reads it.
 const RUNTIME_PARTS: &[&str] = &[
-    FREESTANDING_PRELUDE, FREESTANDING_RUNTIME, FREESTANDING_DIVISION, RUNTIME, RAW_RUNTIME, CLOCK_RUNTIME, FFI_RUNTIME, TABLE,
+    FREESTANDING_PRELUDE, FREESTANDING_RUNTIME, FREESTANDING_DIVISION, RUNTIME, SORT_RUNTIME, RAW_RUNTIME, CLOCK_RUNTIME, FFI_RUNTIME, TABLE,
     STATIC_RUNTIME, TEST_SUPPORT, SHARED_RUNTIME, TASK_RUNTIME, WHEN_TOLD_RUNTIME, CHAN_RUNTIME, SELECT_RUNTIME, NET_RUNTIME, UDP_RUNTIME, SIGNALS_RUNTIME,
     UDP_ASYNC_RUNTIME, SOCKET_WAIT_RUNTIME, NET_ASYNC_RUNTIME, PROCESS_PIPES_RUNTIME, PROCESS_ASYNC_RUNTIME, PROCESS_RUNTIME, FILES_RUNTIME, ROOT_RUNTIME, IO_RUNTIME, LOG_RUNTIME, LOG_FEED_RUNTIME,
     ASYNC_IO_RUNTIME, TRUST_RUNTIME, TEST_RUNNER, LEAKS,
@@ -346,6 +346,16 @@ const RUNTIME: &str = include_str!("runtime/core.c");
 /// inside `unsafe` (the interpreter checks reads and writes against its blocks, compiled code
 /// leaves them to the sanitizers).
 const RAW_RUNTIME: &str = concat!("\n", include_str!("runtime/raw.c"));
+
+/// The sort of a list, an array or a slice (`sort`, `sortBy`, `sortByKey`), written once for items
+/// of any size and any order and put in place for each type (`sort_call`). Equal items keep the
+/// order they had. The runs the items already make are kept where they are long; what lies between
+/// them is put in order by a quicksort that is stable, since it parts the items into the room
+/// beside them, and hands few items to a merge sort of fours; then the runs are merged two by two.
+/// It is the plan of Rust's sort (driftsort, by Orson Peters and Lukas Bergdoll), and like it takes
+/// no branch on what a comparison gives where items are parted and merged: a branch the processor
+/// cannot foresee costs more than the comparison.
+const SORT_RUNTIME: &str = concat!("\n", include_str!("runtime/sort.c"));
 
 /// `Task.processorCount()` (1856): how many processors the program may run on, at least 1, as
 /// Rust's `available_parallelism` counts them so the interpreter gives the same. On Linux the
@@ -1267,7 +1277,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     }
     if prog.freestanding {
         let heap = prog.funcs.iter().any(|func| func.name == "allocate" && func.foreign.is_none());
-        let runtime = [RUNTIME, crate::unicode::c_runtime(), RAW_RUNTIME, FFI_RUNTIME, SHARED_RUNTIME, &emitter.glue, &emitter.types, &emitter.late_types];
+        let runtime = [RUNTIME, SORT_RUNTIME, crate::unicode::c_runtime(), RAW_RUNTIME, FFI_RUNTIME, SHARED_RUNTIME, &emitter.glue, &emitter.types, &emitter.late_types];
         freestanding_heap(heap, &runtime, emitter.written_stmts.as_deref().unwrap_or_default(), &emitter.func_bodies)?;
         let _ = writeln!(out, "#define SG_FREESTANDING 1\n#define SG_HEAP {}", u8::from(heap));
         out.push_str(&stopping(FREESTANDING_PRELUDE, checked));
@@ -1275,6 +1285,9 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     out.push_str(&stopping(RUNTIME, checked));
     if emitter.made.contains("unicode") {
         out.push_str(crate::unicode::c_runtime());
+    }
+    if emitter.made.contains("sort") {
+        out.push_str(SORT_RUNTIME);
     }
     if emitter.made.contains("raw") {
         out.push_str(RAW_RUNTIME);
@@ -1457,7 +1470,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
     out.push_str(&start);
     // The C files last, so that what they define touches none of the program.
     if !c_files.is_empty() {
-        out.push_str("\n/* The C files of the program, which take and give back with C's own functions. */\n#ifdef SG_SELF_QUIET\n#pragma GCC diagnostic pop\n#endif\n#ifdef SG_NAN_QUIET\n#pragma clang diagnostic pop\n#endif\n#if SG_COUNT\n#undef malloc\n#undef calloc\n#undef aligned_alloc\n#undef realloc\n#undef free\n#endif\n");
+        out.push_str("\n/* The C files of the program, which take and give back with C's own functions. */\n#ifdef SG_SELF_QUIET\n#pragma GCC diagnostic pop\n#endif\n#ifdef SG_NAN_QUIET\n#pragma clang diagnostic pop\n#endif\n#if SG_COUNT || defined(SG_MIMALLOC)\n#undef malloc\n#undef calloc\n#undef aligned_alloc\n#undef realloc\n#undef free\n#endif\n");
         let (own, std): (Vec<&String>, Vec<&String>) = c_files.iter().partition(|file| !file.starts_with(crate::hacl::BUILT_IN));
         for file in own {
             out.push_str(&crate::ffi::include_line(file));
@@ -7026,10 +7039,11 @@ impl<'a> Emitter<'a> {
                 self.sigs.insert(helper.clone(), vec![key]);
             }
             // The items in order where they are, in the list or the array that the window
-            // looks at; the same merge sort as a list's.
+            // looks at; the same sort as a list's.
             "sort" => {
                 let compare = self.item_compare(item, slice, span)?;
-                let _ = writeln!(self.glue, "static void {helper}({window} v) {{ sg_sort(v.ptr, v.len, sizeof({held}), {compare}, NULL); }}");
+                let sort = self.sort_call(&held, "v.", Some(item), &compare, "NULL");
+                let _ = writeln!(self.glue, "static void {helper}({window} v) {{ {sort} }}");
                 self.sigs.insert(helper.clone(), Vec::new());
             }
             "reverse" => {
@@ -7563,10 +7577,8 @@ impl<'a> Emitter<'a> {
             }
             "sort" => {
                 let compare = self.item_compare(item, list, span)?;
-                let _ = writeln!(
-                    self.glue,
-                    "static void {helper}({list_c}* v) {{ sg_sort(v->ptr, v->len, sizeof({held}), {compare}, NULL); }}"
-                );
+                let sort = self.sort_call(&held, "v->", Some(item), &compare, "NULL");
+                let _ = writeln!(self.glue, "static void {helper}({list_c}* v) {{ {sort} }}");
                 self.sigs.insert(helper.clone(), Vec::new());
             }
             // The items are `ICopyable`, so a copy of their bytes is a copy of them; the checker
@@ -7589,7 +7601,6 @@ impl<'a> Emitter<'a> {
         Ok(helper)
     }
 
-    /// The function `sg_sort` compares two items of this type with, written once.
     /// What `find`, `minByKey` and `maxByKey` give of the item at `i` of a window `v`, and of
     /// none: `returned` as `item_func_helper` has it, `ret_c` its type in C.
     fn found_item(&mut self, returned: &Ty, item: &Ty, ret_c: &str, span: Span) -> Res<(String, String)> {
@@ -7611,6 +7622,25 @@ impl<'a> Emitter<'a> {
         })
     }
 
+    /// The body of a function that sorts the items of `v` (a window for `v.`, a list for `v->`),
+    /// each `held` in C, by the function `compare`, which is given `by`. The room for a few items
+    /// and for the pivot of the quicksort is on the stack, where the C compiler knows their type.
+    /// Integers and characters in their own order (`plain`, the type of the items where `compare`
+    /// is theirs) may be put in order with no comparison.
+    fn sort_call(&mut self, held: &str, v: &str, plain: Option<&Ty>, compare: &str, by: &str) -> String {
+        let number = match plain {
+            Some(Ty::Int(int)) if int.signed() => -1,
+            Some(Ty::Int(_) | Ty::Char) => 1,
+            _ => 0,
+        };
+        self.made.insert("sort".to_string());
+        format!(
+            "{held} sg_few[sizeof({held}) <= 64 ? SG_SORT_FEW : 1]; {held} sg_pivot; \
+             sg_sort({v}ptr, {v}len, sizeof({held}) <= 64 ? (uint8_t*)sg_few : NULL, (uint8_t*)&sg_pivot, sizeof({held}), {number}, {compare}, {by});"
+        )
+    }
+
+    /// The function `sg_sort` compares two items of this type with, written once.
     fn item_compare(&mut self, item: &Ty, holder: &Ty, span: Span) -> Res<String> {
         let name = mangle(item).ok_or_else(|| not_yet(span, &format!("putting the items of a `{holder}` in order")))?;
         let helper = format!("sg_order_{name}");
@@ -7683,10 +7713,12 @@ impl<'a> Emitter<'a> {
         if self.made.insert(helper.clone()) {
             match named {
                 Some(_) => {
-                    let _ = writeln!(self.glue, "static void {helper}({window} v) {{ sg_sort(v.ptr, v.len, sizeof({held}), {compare}, NULL); }}");
+                    let sort = self.sort_call(&held, "v.", None, &compare, "NULL");
+                    let _ = writeln!(self.glue, "static void {helper}({window} v) {{ {sort} }}");
                 }
                 None => {
-                    let _ = writeln!(self.glue, "static void {helper}({window} v, {func_c} f) {{ sg_sort(v.ptr, v.len, sizeof({held}), {compare}, &f); }}");
+                    let sort = self.sort_call(&held, "v.", None, &compare, "&f");
+                    let _ = writeln!(self.glue, "static void {helper}({window} v, {func_c} f) {{ {sort} }}");
                 }
             }
         }
@@ -7963,10 +7995,11 @@ impl<'a> Emitter<'a> {
                     (true, false) => (String::new(), format!("{} {} ", self.drop_of(ret, "ka"), self.drop_of(ret, "kb"))),
                 };
                 let compare = format!("sg_lent_key_{window_name}_{}", called.key);
+                let sort = self.sort_call(&held, "v.", None, &compare, by);
                 format!(
                     "static int {compare}(const void* a, const void* b, const void* by) {{ (void)by; {key_c} ka{cleanup} = {key_of_a}; {key_c} kb{cleanup} = {key_of_b}; \
                      int c = {order}(&ka, &kb, NULL); {dropped}return c; }}\n\
-                     static void {helper}({window} v{extra}) {{ sg_sort(v.ptr, v.len, sizeof({held}), {compare}, {by}); }}"
+                     static void {helper}({window} v{extra}) {{ {sort} }}"
                 )
             }
             // The order of a lambda or a function value, which the sort reaches through `by`.
@@ -7979,9 +8012,10 @@ impl<'a> Emitter<'a> {
                     None => (format!("(*(const {}*)by)({a}, {b})", given.ctype), "&f"),
                 };
                 let compare = format!("sg_lent_by_{window_name}_{}", called.key);
+                let sort = self.sort_call(&held, "v.", None, &compare, by);
                 format!(
                     "static int {compare}(const void* a, const void* b, const void* by) {{ return {compared}; }}\n\
-                     static void {helper}({window} v{extra}) {{ sg_sort(v.ptr, v.len, sizeof({held}), {compare}, {by}); }}"
+                     static void {helper}({window} v{extra}) {{ {sort} }}"
                 )
             }
         };
@@ -19028,11 +19062,18 @@ impl<'a> Emitter<'a> {
                     let (fname, read) = match &**ty {
                         Ty::Int(ty) => (
                             format!("sg_parse{}_{}", if *radix == 16 { "_hex" } else { "" }, int_name(*ty)),
-                            format!(
-                                "__int128 v = 0; int64_t at = sg_read_whole(text.ptr, text.len, {radix}, (__int128){}, (__int128){}, &v);",
-                                int_literal(ty.min(), if ty.signed() { IntTy::Long } else { IntTy::Ulong }),
-                                int_literal(ty.max(), if ty.signed() { IntTy::Long } else { IntTy::Ulong }),
-                            ),
+                            match radix {
+                                10 => format!(
+                                    "uint64_t v = 0; int64_t at = sg_read_decimal(text.ptr, text.len, {}ULL, {}ULL, &v);",
+                                    ty.min().unsigned_abs(),
+                                    ty.max()
+                                ),
+                                _ => format!(
+                                    "__int128 v = 0; int64_t at = sg_read_whole(text.ptr, text.len, {radix}, (__int128){}, (__int128){}, &v);",
+                                    int_literal(ty.min(), if ty.signed() { IntTy::Long } else { IntTy::Ulong }),
+                                    int_literal(ty.max(), if ty.signed() { IntTy::Long } else { IntTy::Ulong }),
+                                ),
+                            },
                         ),
                         Ty::Float(ty) => {
                             // A `double` asks Eisel and Lemire's way, which brings its table.
@@ -20370,6 +20411,51 @@ fn lets_go_of_borrow(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{far_output, hoisted, nodebug_temps, Kept, FAR_OUTPUT};
+
+    /// The headers of Windows define these words as macros, `near` and `far` as nothing at all, so a
+    /// variable of the runtime named so breaks every program there and none elsewhere.
+    #[test]
+    fn no_name_of_the_runtime_is_a_macro_of_windows() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("runtime");
+        let mut wrong = Vec::new();
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|extension| extension != "c") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            // What a comment or a text in quotes says is no name.
+            let mut code = String::new();
+            let mut rest = text.as_str();
+            while let Some(at) = rest.find(['"', '\'', '/']) {
+                code.push_str(&rest[..at]);
+                rest = &rest[at..];
+                let length = if rest.starts_with("/*") {
+                    rest.find("*/").map_or(rest.len(), |end| end + 2)
+                } else if rest.starts_with("//") {
+                    rest.find('\n').unwrap_or(rest.len())
+                } else if rest.starts_with('/') {
+                    1
+                } else {
+                    let quote = rest.as_bytes()[0];
+                    let mut end = 1;
+                    while end < rest.len() && rest.as_bytes()[end] != quote {
+                        end += if rest.as_bytes()[end] == b'\\' { 2 } else { 1 };
+                    }
+                    (end + 1).min(rest.len())
+                };
+                code.push(' ');
+                rest = &rest[length..];
+            }
+            code.push_str(rest);
+            for word in code.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
+                if ["near", "far", "pascal", "cdecl"].contains(&word) {
+                    wrong.push(format!("{}: {word}", path.file_name().unwrap().to_string_lossy()));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:?}");
+    }
 
     /// Choice 3049: a number that no place to come back to lies across is a variable of C; one
     /// that one lies across is too, and the frame keeps it while the function waits; what is not

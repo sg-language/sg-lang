@@ -1,0 +1,124 @@
+// The files the trial of `core` reads, made from a seed: the same seed gives the same bytes on every
+// machine, so nothing large is kept in the repository.
+//
+//     core csv ROWS SEED          `id,name,city,cents,note`, one note in four in quotes, with commas,
+//                                 quotes and lines' ends in it
+//     core notes ROWS SEED        the same columns, the notes up to 2,000 bytes long and nearly all of them
+//                                 in quotes, with a character HTML escapes in every few
+//     core log MEGABYTES SEED     lines of a log as `text.sg` writes them, of two million paths of 60 to
+//                                 200 bytes
+
+List<string> firstNames() {
+    return List<string> {
+        "ada", "grace", "linus", "ken", "barbara", "dennis", "margaret", "alan", "ayşe", "mehmet", "zoë", "björk",
+        "frances", "edsger", "radia", "niklaus", "adele", "donald", "hedy", "claude", "katherine", "tony",
+    }
+}
+
+List<string> lastNames() {
+    return List<string> {
+        "lovelace", "hopper", "torvalds", "thompson", "liskov", "ritchie", "hamilton", "turing", "yılmaz", "öztürk",
+        "allen", "dijkstra", "perlman", "wirth", "goldberg", "knuth", "lamarr", "shannon", "johnson", "hoare",
+    }
+}
+
+List<string> cities() {
+    return List<string> {
+        "İstanbul", "Zürich", "São Paulo", "Köln", "Ankara", "New York", "Kraków", "東京", "Århus", "London", "Δελφοί",
+        "Washington, D.C.",
+    }
+}
+
+List<string> words() {
+    return List<string> {
+        "order", "late", "gift", "fragile", "call", "before", "leave", "at", "the", "door", "paid", "twice", "size",
+        "blue", "return", "missing", "box", "second", "floor", "neighbour", "café", "straße", "again", "signed",
+    }
+}
+
+// Writes a field, in quotes when it holds what a field cannot hold bare.
+void field(ref string line, read string text) {
+    if text.contains(',') || text.contains('"') || text.contains('\n') {
+        line.write($"\"{text.replaceAll("\"", "\"\"")}\"")
+    } else {
+        line.write(text)
+    }
+}
+
+void table(long rows, bool wide, ref Random random) {
+    var first = firstNames()
+    var last = lastNames()
+    var cities = cities()
+    var words = words()
+    var marks = List<string> { "&", "<", ">", "\"", "'", "<b>", "\"no\"" }
+    string line = ""
+    string note = ""
+    for i in 0..rows {
+        note.clear()
+        int count = wide ? random.nextInt(20, 300) : random.nextInt(0, 14)
+        bool marked = wide || random.nextInt(0, 4) == 0
+        for at in 0..count {
+            if at > 0 {
+                note.write(marked && random.nextInt(0, 6) == 0 ? ", " : " ")
+            }
+            note.write(words[random.nextInt(0, (int)words.length())])
+            if marked && random.nextInt(0, wide ? 3 : 8) == 0 {
+                note.write(marks[random.nextInt(0, (int)marks.length())])
+            }
+            if marked && random.nextInt(0, 20) == 0 {
+                note.write('\n')
+            }
+        }
+        line.clear()
+        line.write($"{i + 1},")
+        field(ref line, $"{first[random.nextInt(0, (int)first.length())]} {last[random.nextInt(0, (int)last.length())]}".toString())
+        line.write(',')
+        field(ref line, cities[random.nextInt(0, (int)cities.length())])
+        line.write($",{random.nextInt(1, 10_000_000)},")
+        field(ref line, note)
+        print(line)
+    }
+}
+
+void log(long megabytes, ref Random random) {
+    var first = firstNames()
+    var words = words()
+    long written = 0
+    long second = 0
+    string line = ""
+    while written < megabytes * 1_000_000 {
+        second += random.nextInt(0, 3)
+        long number = random.nextInt(0, 2_000_000)
+        line.clear()
+        line.write($"2026-11-{1 + second / 86400 % 28:D2}T{second / 3600 % 24:D2}:{second / 60 % 60:D2}:{second % 60:D2}Z ")
+        line.write($"INFO  {first[random.nextInt(0, (int)first.length())]}{random.nextInt(0, 5000)}@example.com GET /shop")
+        // The parts of a path follow from its number: 60 to 200 bytes.
+        long part = number
+        for _ in 0..4 + number % 14 {
+            part = (part * 31 + 17) % 1_000_003
+            line.write($"/{words[(nint)(part % words.length())]}-{part % 1000}")
+        }
+        line.write($"/{number} in {random.nextInt(1, 30_000)} ms: sent")
+        print(line)
+        written += line.length() + 1
+    }
+}
+
+void main(List<string> args) {
+    var kind = args.get(0) ?? ""
+    long count = long.parse(args.get(1) ?? "") ?? 0
+    long seed = long.parse(args.get(2) ?? "") ?? 0
+    if args.length() != 3 || count < 1 {
+        printError("usage: core csv|notes|log COUNT SEED")
+        exit(2)
+    }
+    var random = Random.fromSeed(seed)
+    if kind == "csv" || kind == "notes" {
+        table(count, kind == "notes", ref random)
+    } else if kind == "log" {
+        log(count, ref random)
+    } else {
+        printError($"core: {kind} is not a kind of input")
+        exit(2)
+    }
+}

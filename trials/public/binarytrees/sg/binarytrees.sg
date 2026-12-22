@@ -1,0 +1,48 @@
+// Trees built and walked, each node a value of its own on the heap. The steps are those of ../rust/src/main.rs.
+
+struct TreeNode {
+    TreeNode*? left
+    TreeNode*? right
+}
+
+int check(read TreeNode node) {
+    int sum = 1
+    var left = read node.left
+    if left is not null {
+        sum += check(left)
+    }
+    var right = read node.right
+    if right is not null {
+        sum += check(right)
+    }
+    return sum
+}
+
+TreeNode* create(int depth) {
+    if depth > 0 {
+        return new TreeNode { left = create(depth - 1), right = create(depth - 1) }
+    }
+    return new TreeNode { left = null, right = null }
+}
+
+const int MinDepth = 4
+
+void main(List<string> args) {
+    int n = args.length() > 0 ? int.parse(args[0]) ?? 10 : 10
+    int maxDepth = n.max(MinDepth + 2)
+    // Let go before the next one is built.
+    print($"stretch tree of depth {maxDepth + 1}\t check: {check(create(maxDepth + 1))}")
+    var longLived = create(maxDepth)
+    int depth = MinDepth
+    while depth <= maxDepth {
+        int iterations = 1 << (maxDepth - depth + MinDepth)
+        int sum = 0
+        for _ in 0..iterations {
+            var tree = create(depth)
+            sum += check(tree)
+        }
+        print($"{iterations}\t trees of depth {depth}\t check: {sum}")
+        depth += 2
+    }
+    print($"long lived tree of depth {maxDepth}\t check: {check(longLived)}")
+}

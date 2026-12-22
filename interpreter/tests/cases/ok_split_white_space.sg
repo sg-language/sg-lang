@@ -1,0 +1,44 @@
+// `splitWhitespace` parts a text at every character Unicode calls white space and at no other: each of
+// them between two words, alone, at both ends and many together; and the characters beside them, and
+// those whose first byte is that of one of them, which stay in the word.
+
+int[25] spaces() {
+    return int[25] {
+        0x9, 0xA, 0xB, 0xC, 0xD, 0x20, 0x85, 0xA0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004,
+        0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000,
+    }
+}
+
+int[34] others() {
+    return int[34] {
+        0x8, 0xE, 0x1F, 0x21, 0x7E, 0x7F, 0x80, 0x84, 0x86, 0x9F, 0xA1, 0xB5, 0xC0, 0x7FF, 0x800,
+        0x167F, 0x1681, 0x180E, 0x1FFF, 0x200B, 0x2010, 0x2027, 0x202A, 0x202E, 0x2030, 0x205E,
+        0x2060, 0x2FFF, 0x3001, 0xFEFF, 0xFFFD, 0x10000, 0x1F600, 0x10FFFF,
+    }
+}
+
+// The bytes of each part, as `[2][3]`.
+string parts(string text) {
+    var told = ""
+    for part in text.splitWhitespace() {
+        told.write($"[{part.length()}]")
+    }
+    return told
+}
+
+void main() {
+    for code in spaces() {
+        char space = (char)code
+        print($"{code}: {parts($"ab{space}çd".toString())}")
+        print($"    {parts($"{space}{space}x{space} {space}日本{space}".toString())}, alone {parts($"{space}".toString()).length()}")
+    }
+    for code in others() {
+        char other = (char)code
+        print($"{code}: {parts($"ab{other}cd".toString())}")
+        print($"    {parts($" {other}x{other} ".toString())}, alone {parts($"{other}".toString()).length()}")
+    }
+    var texts = string[4] { "", "   ", "one", "ünlü harf\tİĞÜŞ\r\nson" }
+    for text in texts {
+        print($"'{parts(text)}'")
+    }
+}

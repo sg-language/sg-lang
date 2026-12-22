@@ -71,11 +71,16 @@ updates:
         patterns: ["*"]
   - package-ecosystem: cargo
     directories:
+      - /trials/core/rust
       - /trials/depot/rust
       - /trials/grep/rust
       - /trials/hashsum/rust
       - /trials/jq/rust
       - /trials/kv/rust
+      - /trials/public/knucleotide/rust
+      - /trials/public/lru/rust
+      - /trials/public/mandelbrot/rust
+      - /trials/public/spectral-norm/rust
       - /trials/server/files/rust
       - /trials/server/http/rust
       - /trials/server/http/conformance/hyper

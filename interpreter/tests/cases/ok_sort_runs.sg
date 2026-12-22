@@ -1,6 +1,6 @@
-// `sort` finds the runs the items already make (in order, or strictly in the reverse order) and
+// `sort` keeps the long runs the items already make (in order, or strictly in the reverse order) and
 // merges them; it stays stable. Each pattern is checked here to be in order with equal keys in
-// the order they had, and the interpreter, which sorts with Rust's sort, prints the same.
+// the order they had, and the interpreter prints the same.
 
 struct Item : IComparable {
     int key
