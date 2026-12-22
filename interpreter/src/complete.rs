@@ -1476,6 +1476,11 @@ fn member(offer: &mut Offer, file: usize, end: usize, text: &str) {
         "Stdout" | "Stderr" => return offer.of_value(&Ty::Writer),
         _ => {}
     }
+    // A type the language's own module declares has its functions there: `decimal.` at the start of
+    // a line the check could not read, where no capital letter tells the parser of a type.
+    if let Some(id) = index.globals.get(&format!("{}.{word}", crate::source::STD_MODULE)) {
+        return offer.of_type(*id);
+    }
     if crate::check::is_language_type(word) {
         let owner = match Ty::from_name(word) {
             Some(ty) if ty.is_number() => "number".to_string(),
