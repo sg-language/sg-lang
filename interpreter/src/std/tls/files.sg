@@ -1,0 +1,160 @@
+// Certificates kept in files and read again when the files change (choices 4034 to 4036): a
+// certificate renewed every sixty days is taken by a server that goes on running. An
+// `ICertificateSource` like any a program writes, with nothing of the handshake for it alone.
+
+static Logger TlsLog = Log.of("std.tls")
+
+// Two files, and what was last read from them.
+struct TlsFilePair {
+    string chainPath
+    string keyPath
+    // What the files were when they were last read; each stamp taken before its file is read, so
+    // that a write meanwhile is seen at the next look.
+    Stamp chainStamp
+    Stamp keyStamp
+    shared TlsCertificate certificate
+    // Why the files as they are now were not taken; empty when they were.
+    string refusal
+}
+
+struct TlsFilesKept {
+    List<TlsFilePair> pairs
+    Instant looked
+}
+
+// The certificates of a server in files of PEM, each a chain and its key, read again when either
+// file changes, for `TlsServerOptions.source`:
+//
+//     var files = try await TlsCertificateFiles.openAsync("chain.pem", "key.pem")
+//     var options = TlsServerOptions { source = new files }
+//
+// The files are looked at as a client comes, once in `lookEvery` at most, by the time they were
+// written and their size. New ones are taken for that client and those after it; connections that
+// are open keep what they have. Files that would have been refused at the start (a key that is not
+// the chain's, a file that is not there) leave the certificate before them in its place, are said
+// in the log once, and are tried again at each look.
+//
+// A client gets the pair of the name it asks for: the name written whole, then a wildcard, then
+// the first pair, also for a client that names none. So there is one for every client, and
+// `TlsServerOptions.certificates` is not looked in.
+public struct TlsCertificateFiles : ICertificateSource {
+    // The least time between two looks at the files, in milliseconds: a minute. With 0 they are
+    // looked at for every client.
+    public int lookEvery = 60000
+    shared locked TlsFilesKept kept
+
+    // Reads the chain in `chainPath` and its key in `keyPath`, as `TlsCertificate.fromPemFilesAsync`
+    // reads and checks them.
+    public async Result<TlsCertificateFiles, TlsError> openAsync(read string chainPath, read string keyPath, read CancellationToken token = CancellationToken.None) {
+        var pairs = List<TlsFilePair> { try await readPairAsync(chainPath, keyPath, token) }
+        return Ok(TlsCertificateFiles { kept = new shared locked TlsFilesKept { pairs = pairs, looked = Instant.now() } })
+    }
+
+    // Another chain and its key, for the names of its first certificate.
+    public async Result<void, TlsError> addAsync(read this, read string chainPath, read string keyPath, read CancellationToken token = CancellationToken.None) {
+        var pair = try await readPairAsync(chainPath, keyPath, token)
+        lock this.kept as kept {
+            kept.pairs.add(pair)
+        }
+        return Ok()
+    }
+
+    public async Result<shared TlsCertificate?, TlsError> certificateAsync(read this, read TlsHello hello, read CancellationToken token) {
+        // One client looks and the others go on with what there is. The time is set before the look:
+        // one that is given up with its handshake leaves nothing behind it, and another follows.
+        nint looks = 0
+        lock this.kept as kept {
+            if kept.looked.elapsed().milliseconds() >= this.lookEvery {
+                kept.looked = Instant.now()
+                looks = kept.pairs.length()
+            }
+        }
+        for i in 0..looks {
+            await this.lookAsync(i, token)
+        }
+        lock this.kept as kept {
+            return Ok(share kept.pairs[pairFor(kept.pairs, hello.name)].certificate)
+        }
+    }
+
+    // Reads the files of the pair `i` again when they are not what they were, or were not taken.
+    async void lookAsync(read this, nint i, read CancellationToken token) {
+        string chainPath = ""
+        string keyPath = ""
+        string refusal = ""
+        var chainStamp = Stamp { modified = DateTime.fromUnixSeconds(0), size = -1 }
+        var keyStamp = chainStamp
+        lock this.kept as kept {
+            var pair = read kept.pairs[i]
+            chainPath = pair.chainPath.clone()
+            keyPath = pair.keyPath.clone()
+            refusal = pair.refusal.clone()
+            chainStamp = pair.chainStamp
+            keyStamp = pair.keyStamp
+        }
+        var chainNow = await stampAsync(chainPath, token)
+        var keyNow = await stampAsync(keyPath, token)
+        bool same = chainNow == chainStamp && keyNow == keyStamp
+        if same && refusal.length() == 0 {
+            return
+        }
+        // Files that were refused are tried again though they look the same: what a file may be read
+        // by changes with no write.
+        shared TlsCertificate? taken = null
+        string cause = ""
+        match await TlsCertificate.fromPemFilesAsync(chainPath, keyPath, token) {
+            Ok(certificate) => taken = new shared certificate
+            Error(e) => cause = $"{e}".toString()
+        }
+        if taken is null && token.isCancelled() {
+            return
+        }
+        lock this.kept as kept {
+            var pair = ref kept.pairs[i]
+            pair.chainStamp = chainNow
+            pair.keyStamp = keyNow
+            pair.refusal = cause.clone()
+            if taken is not null {
+                pair.certificate = share taken
+            }
+        }
+        if taken is not null {
+            TlsLog.info($"the certificate of {chainPath} and {keyPath} was read again, and new clients get it")
+        } else if !same || cause != refusal {
+            TlsLog.error($"the certificate of {chainPath} and {keyPath} was not taken, and the one before it stays: {cause}")
+        }
+    }
+}
+
+async Result<TlsFilePair, TlsError> readPairAsync(read string chainPath, read string keyPath, read CancellationToken token) {
+    var chainStamp = await stampAsync(chainPath, token)
+    var keyStamp = await stampAsync(keyPath, token)
+    var certificate = try await TlsCertificate.fromPemFilesAsync(chainPath, keyPath, token)
+    return Ok(TlsFilePair { chainPath = chainPath.clone(), keyPath = keyPath.clone(), chainStamp = chainStamp, keyStamp = keyStamp, certificate = new shared certificate, refusal = "" })
+}
+
+// The place of the pair for a client that asks for `name`: one that holds the name written whole,
+// then one whose wildcard stands for it, then the first (choice 3499).
+nint pairFor(read List<TlsFilePair> pairs, read string? name) {
+    match read name {
+        null => return 0
+        var asked => {
+            match referenceOf(asked) {
+                Ok(reference) => {
+                    nint? standsFor = null
+                    for i in 0..pairs.length() {
+                        var leaf = read pairs[i].certificate.certificates[0]
+                        if !reference.isAddress && leaf.dnsNames.contains(reference.name) {
+                            return i
+                        }
+                        if standsFor is null && matches(leaf, reference) {
+                            standsFor = i
+                        }
+                    }
+                    return standsFor ?? 0
+                }
+                Error(_) => return 0
+            }
+        }
+    }
+}

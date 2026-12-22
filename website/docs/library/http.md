@@ -273,22 +273,25 @@ struct Hello : IHttpApplication {
 }
 
 async Result<void, IoError> main() {
-    var certificate = match await TlsCertificate.fromPemFilesAsync("chain.pem", "key.pem") {
-        Ok(loaded) => loaded
+    // Read again when they change, so a renewed certificate is taken while the server runs.
+    var files = match await TlsCertificateFiles.openAsync("chain.pem", "key.pem") {
+        Ok(opened) => opened
         Error(e) => {
             print($"the certificate: {e}")
             return Ok()
         }
     }
     var server = HttpServer(Hello {})
-    try server.listen(":8443", ListenOptions { tls = TlsServerOptions { certificates = List<TlsCertificate> { certificate } } })
+    try server.listen(":8443", ListenOptions { tls = TlsServerOptions { source = new files } })
     try server.listen(":8080")
     return await server.runAsync(CancellationToken.None)
 }
 ```
 
 Given `chain.pem` and `key.pem` for `localhost`, `curl https://localhost:8443/` reads
-`hello over Tls13, the name localhost`, and `curl http://localhost:8080/` reads `hello over plain HTTP`.
+`hello over Tls13, the name localhost`, and `curl http://localhost:8080/` reads `hello over plain HTTP`. A tool that
+renews the two files needs no restart of the server ([certificates that are
+renewed](./tls.md#certificates-that-are-renewed)).
 
 ## HTTP/2
 

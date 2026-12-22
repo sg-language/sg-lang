@@ -93,7 +93,7 @@ $ SG_LOG=verbose ./server
 `Log.of("shop.orders")` gives a `Logger` whose lines name the category, and `with` gives one whose lines all
 carry a field more, read when it is made. A `Logger` may be a static, and is given to tasks; nothing else
 carries fields from one function to another. The lines of the language's own modules have the categories
-`std.http` and `std.sql`.
+`std.http`, `std.sql` and `std.tls`.
 
 ```sg
 static Logger Orders = Log.of("shop.orders")

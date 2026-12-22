@@ -1,0 +1,195 @@
+// Certificates in files that a server of TLS takes again as they change (`TlsCertificateFiles`,
+// choices 4034 to 4036), against the client of `std`. A chain and its key written one after the
+// other, as a renewal writes them: with the new chain alone the key is another's, so the certificate
+// before it stays, said once in the log for the two clients that come meanwhile, and the new key
+// brings the new one, for that client too. Files that go away or stop being PEM leave it in place as
+// well. Then a second and a third pair, each chosen by name, a name none holds and no name given the
+// first; a file changed within `lookEvery`, which no client looks at yet; files refused at the
+// start, which are errors; and clients at once while the files change under them, each given one of
+// the two. The certificates and keys are those of `p384.sh`.
+
+// The lines of the log, without the folder, which has another name each time.
+struct Told : ILogOutput {
+    string folder
+    shared locked List<string> lines
+
+    public async Result<void, LogOutputError> writeAsync(ref this, read LogBatch batch, read CancellationToken token) {
+        for record in read batch {
+            lock this.lines as lines {
+                lines.add($"{record.level()} {record.category() ?? "-"}: {record.message().replaceAll(this.folder, "").replaceAll("\\", "/")}".toString())
+            }
+        }
+        return Ok()
+    }
+}
+
+string keyIn(read HashMap<string, string> pems, read string name) {
+    return pems[$"{name} key".toString()].replaceAll("TESTING KEY", "PRIVATE KEY")
+}
+
+async void write(read string path, read string text) {
+    if (await File.writeTextAsync(path, text)) is Error(e) {
+        panic($"writing {path}: {e}")
+    }
+}
+
+async string serve(TcpListener listener, shared TlsServerOptions options) {
+    var tcp = await listener.acceptAsync() ?? panic("a connection")
+    match await TlsStream.acceptAsync(tcp, options) {
+        Ok(tls) => {
+            var signed = $"{tls.signature()}".toString()
+            _ = await tls.closeAsync()
+            return signed
+        }
+        Error(e) => return $"{e}".toString()
+    }
+}
+
+// One handshake for `host`: the names of the certificate the client was given and what signed it.
+async string meet(shared TlsServerOptions options, string host, shared string roots) {
+    var listener = TcpListener.bind("127.0.0.1:0") ?? panic("a port")
+    var tcp = await TcpStream.connectAsync($"127.0.0.1:{listener.port()}".toString()) ?? panic("a connection")
+    var serving = serve(listener, options)
+    var asks = TlsClientOptions { roots = Roots.fromPem(roots) ?? panic("the roots") }
+    var got = ""
+    match await TlsStream.connectAsync(tcp, host, asks) {
+        Ok(tls) => {
+            got = $"{tls.peerCertificates()[0].names()[0]} by {tls.signature()}".toString()
+            _ = await tls.closeAsync()
+        }
+        Error(e) => got = $"refused, {e}".toString()
+    }
+    _ = await serving
+    return got
+}
+
+void opened(read string what, Result<TlsCertificateFiles, TlsError> made, read string folder) {
+    match made {
+        Ok(files) => print($"{what}: opened, a look every {files.lookEvery} ms")
+        Error(e) => print($"{what}: {$"{e}".toString().replaceAll(folder, "").replaceAll("\\", "/")}")
+    }
+}
+
+async Result<void, IoError> main() {
+    var pems = HashMap<string, string>()
+    string line = ""
+    string name = ""
+    var pem = ""
+    while try await Stdin.readLineAsync(ref line) {
+        if line.startsWith("== ") {
+            if name.length() > 0 {
+                pems.add(name, pem)
+            }
+            name = line[3..].clone()
+            pem = ""
+            continue
+        }
+        pem.write(line)
+        pem.write("\n")
+    }
+    pems.add(name, pem)
+    var roots = new shared $"{pems["root"]}{pems["namesRoot"]}".toString()
+
+    var folder = try await Directory.createTempAsync()
+    var chain = Path.join(folder, "chain.pem")
+    var key = Path.join(folder, "key.pem")
+    var lines = new shared locked List<string>()
+    Log.setConsoleLevel(LogLevel.Off)
+
+    if true {
+        var feed = Log.sendTo(Told { folder = folder.clone(), lines = share lines })
+        await write(chain, pems["p256"])
+        await write(key, keyIn(pems, "p256"))
+        var files = await TlsCertificateFiles.openAsync(chain, key) ?? panic("the files")
+        files.lookEvery = 0
+        var options = new shared TlsServerOptions { source = new files }
+        print($"at the start: {await meet(share options, "server.example.com", share roots)}")
+        print($"nothing changed: {await meet(share options, "server.example.com", share roots)}")
+        await write(chain, pems["rsa"])
+        print($"a new chain alone: {await meet(share options, "server.example.com", share roots)}")
+        print($"and again: {await meet(share options, "server.example.com", share roots)}")
+        await write(key, keyIn(pems, "rsa"))
+        print($"and its key: {await meet(share options, "server.example.com", share roots)}")
+        _ = await File.deleteAsync(key)
+        print($"no key: {await meet(share options, "server.example.com", share roots)}")
+        await write(chain, "not a certificate")
+        await write(key, keyIn(pems, "rsa"))
+        print($"the key again, and a chain that is none: {await meet(share options, "server.example.com", share roots)}")
+        await write(chain, pems["ed25519"])
+        await write(key, keyIn(pems, "ed25519"))
+        print($"both written: {await meet(share options, "server.example.com", share roots)}")
+    }
+    if true {
+        var feed = Log.sendTo(Told { folder = folder.clone(), lines = share lines })
+        await write(chain, pems["p256"])
+        await write(key, keyIn(pems, "p256"))
+        var wildChain = Path.join(folder, "wild.pem")
+        var wildKey = Path.join(folder, "wild.key")
+        await write(wildChain, pems["wild"])
+        await write(wildKey, keyIn(pems, "wild"))
+        var exactChain = Path.join(folder, "exact.pem")
+        var exactKey = Path.join(folder, "exact.key")
+        await write(exactChain, pems["exact"])
+        await write(exactKey, keyIn(pems, "exact"))
+        var files = await TlsCertificateFiles.openAsync(chain, key) ?? panic("the files")
+        if (await files.addAsync(wildChain, wildKey)) is Error(e) {
+            panic($"the second pair: {e}")
+        }
+        if (await files.addAsync(exactChain, exactKey)) is Error(e) {
+            panic($"the third pair: {e}")
+        }
+        match await files.addAsync(exactChain, wildKey) {
+            Ok => print("a pair that does not fit: added")
+            Error(e) => print($"a pair that does not fit: {e}")
+        }
+        // The list is not looked in: the files have a certificate for every client.
+        var other = await TlsCertificate.fromPemFilesAsync(exactChain, exactKey) ?? panic("a certificate")
+        var options = new shared TlsServerOptions { certificates = List<TlsCertificate> { other }, source = new files }
+        print($"by its name: {await meet(share options, "server.example.com", share roots)}")
+        print($"by a wildcard: {await meet(share options, "shop.example.net", share roots)}")
+        print($"by a name before a wildcard: {await meet(share options, "www.example.net", share roots)}")
+        print($"by no name: {await meet(share options, "127.0.0.1", share roots)}")
+        print($"by a name none holds: {await meet(share options, "other.example.com", share roots)}")
+        await write(chain, pems["rsa"])
+        await write(key, keyIn(pems, "rsa"))
+        print($"changed within the minute: {await meet(share options, "server.example.com", share roots)}")
+
+        opened("the changed files opened", await TlsCertificateFiles.openAsync(chain, key), folder)
+        opened("a key of another chain", await TlsCertificateFiles.openAsync(chain, wildKey), folder)
+        opened("no such file", await TlsCertificateFiles.openAsync(chain, Path.join(folder, "none.pem")), folder)
+        var gone = CancellationSource()
+        gone.cancel()
+        opened("cancelled", await TlsCertificateFiles.openAsync(chain, key, gone.token()), folder)
+    }
+    print("the log")
+    lock lines as all {
+        for told in read all {
+            print($"  {told}")
+        }
+    }
+
+    // Clients at once, while the files change.
+    var files = await TlsCertificateFiles.openAsync(chain, key) ?? panic("the files")
+    files.lookEvery = 0
+    var options = new shared TlsServerOptions { source = new files }
+    int whole = 0
+    for round in 0..4 {
+        var meetings = List<Task<string>>()
+        for _ in 0..6 {
+            meetings.add(meet(share options, "server.example.com", share roots))
+        }
+        var next = round % 2 == 0 ? "p256" : "rsa"
+        await write(chain, pems[next])
+        await write(key, keyIn(pems, next))
+        for got in await Task.whenAll(meetings) {
+            if got == "server.example.com by EcdsaP256Sha256" || got == "server.example.com by RsaPssSha256" {
+                whole += 1
+            } else {
+                print(got)
+            }
+        }
+    }
+    print($"clients at once: {whole} of 24 were given a certificate, the last {await meet(share options, "server.example.com", share roots)}")
+    _ = await Directory.deleteAllAsync(folder)
+    return Ok()
+}

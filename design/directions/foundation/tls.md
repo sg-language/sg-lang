@@ -138,7 +138,11 @@ roots where it has not.
 
    *Built in part ([choice 3498](../../decisions/2026-12-15.md#tls-the-server-of-tls-13)):* `TlsCertificate.fromPemFiles(chain, key)`, its twin that waits
    `fromPemFilesAsync`, and `TlsCertificate.create(chain, key)` check that the key is that of the first certificate
-   and that the chain reads, else a `TlsError`. Taking them again without stopping comes after the preview.
+   and that the chain reads, else a `TlsError`.
+
+   *Taken again ([choices 4034 to 4036](../../decisions/2026-12-22.md#certificates-in-files-taken-again)):*
+   `TlsCertificateFiles`, an `ICertificateSource` of `std`, looks at its files as a client comes, once a minute at most.
+   What is checked is what `fromPemFiles` checks; that a name of the old certificate is in the new one is not.
 
 10. **A certificate for each name:** the server chooses by SNI, an exact name before a wildcard; a name it has none
     for gets the default certificate when one is named, else the handshake ends. `ISigner` of
@@ -271,7 +275,7 @@ roots where it has not.
   certificates in their own ways; the system's check counts what the system knows.
 - **Encrypted Client Hello:** few servers offer it yet; waits for a program that asks.
 - **Getting certificates from an ACME authority** (Caddy's, Go's `autocert`): a tool beside the program renews the
-  files, and proposal 9 takes them; a package may get them as clients ask, by an `ICertificateSource`
+  files, and proposal 9 takes them ([built](../../decisions/2026-12-22.md#certificates-in-files-taken-again)); a package may get them as clients ask, by an `ICertificateSource`
   ([choice 4030](../../decisions/2026-12-22.md#a-certificate-and-a-key-from-elsewhere)).
 - **Compressed certificates** (RFC 8879): after [part 16](compression.md), measured.
 - **QUIC and HTTP/3.**

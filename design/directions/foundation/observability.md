@@ -105,7 +105,8 @@ SG takes .NET's templates whose values become fields, slog's two formats, OpenTe
    Serilog does; either may be called at any time, and a framework calls them from its settings. `SG_LOG` takes
    the same, `SG_LOG=info,shop.orders=debug,std.http=warn`, as Rust's `RUST_LOG` ([choice
    3996](../../decisions/2026-12-21.md#lines-with-fields-loggers-and-json)). An output may
-   raise the level for itself, never lower it. The lines of `std` have the categories `std.http` and `std.sql`.
+   raise the level for itself, never lower it. The lines of `std` have the categories `std.http`, `std.sql` and
+   `std.tls`.
 
 4. **What is never written.** *Decided before the part started ([choice
    3144](../../decisions/2026-12-08.md#what-the-log-writes-of-a-value-and-of-a-request)).* A line writes the values

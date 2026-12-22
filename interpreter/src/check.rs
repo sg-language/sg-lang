@@ -1311,6 +1311,7 @@ fn std_makers(short: &str) -> &'static str {
         "Roots" => "`Roots.fromPem(pem)`",
         "TlsStream" => "`TlsStream.connectAsync(tcp, host, options)` over a stream that is open, or `TlsStream.acceptAsync(tcp, options)` over one a listener took",
         "TlsCertificate" => "`TlsCertificate.fromPemFiles(chainPath, keyPath)`, `TlsCertificate.create(chain, key)`, or `TlsCertificate.signedBy(chain, signer)`, which give a `Result`",
+        "TlsCertificateFiles" => "`await TlsCertificateFiles.openAsync(chainPath, keyPath)`, which gives a `Result`",
         "TlsHello" => "a server of TLS makes it, for the `ICertificateSource` of its options",
         "TlsInfo" => "`tls.info()`, or `ctx.connection.tls()` over HTTPS",
         "Url" => "`Url url = $\"https://example.com/users/{id}\"`, each value encoded for its place; or `Url.parse(text)` for a text made while the program runs",
