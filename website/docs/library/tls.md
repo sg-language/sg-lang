@@ -210,12 +210,13 @@ names `tls` ([HTTPS](./http.md#https)).
 
 | Signature | What it does |
 |---|---|
-| `async Result<TlsStream<S>, TlsError> TlsStream.acceptAsync(S stream, read TlsServerOptions options, read CancellationToken token)` | Answers the client over the stream with the certificate for the name it asks for; within 10 seconds when no token is given. Options with no certificate are `Io(InvalidInput)`. A handshake that fails closes the stream and says why |
+| `async Result<TlsStream<S>, TlsError> TlsStream.acceptAsync(S stream, read TlsServerOptions options, read CancellationToken token)` | Answers the client over the stream with the certificate for the name it asks for; within 10 seconds when no token is given. Options with no certificate and no source of them are `Io(InvalidInput)`. A handshake that fails closes the stream and says why |
 | `read string? tls.serverName()` | The name the client asked for (SNI), in small letters, or `null` when it sent none; `null` on the client's side |
 | `TlsInfo tls.info()` | What was agreed, kept apart from the stream: `version()`, `cipher()`, `protocol()` and `serverName()` |
 | `Result<TlsCertificate, TlsError> TlsCertificate.fromPemFiles(read string chainPath, read string keyPath)` | Reads a chain from the PEM file `chainPath`, the server's certificate first, and its key from `keyPath` (PKCS #8, SEC 1 or PKCS #1), and checks that the key is the first certificate's |
 | `async Result<TlsCertificate, TlsError> TlsCertificate.fromPemFilesAsync(read string chainPath, read string keyPath, read CancellationToken token)` | The same, waiting on the loop and not the thread |
 | `Result<TlsCertificate, TlsError> TlsCertificate.create(List<Certificate> chain, PrivateKey key)` | The same, from a chain and a key a program has |
+| `Result<TlsCertificate, TlsError> TlsCertificate.signedBy(List<Certificate> chain, ISigner* signer)` | The same, for a key the program does not hold: [`signer`](./signatures.md#a-key-that-is-not-in-the-program) signs each handshake |
 | `read List<Certificate> certificate.chain()` | The chain, its first certificate the server's |
 
 `TlsInfo` is what a request of HTTPS reads of its connection:
@@ -237,6 +238,7 @@ with.
 | Field | What it says |
 |---|---|
 | `List<TlsCertificate> certificates` | The certificates the server answers with. The one for the name the client asks for: its exact name, then a wildcard or an address; a name none holds, or no name, gets the first. Among those for a name, the first whose key signs by a scheme the client offers |
+| `ICertificateSource*? source` | Gives the [certificate of a name](#a-certificate-as-its-name-is-asked-for) as its client asks for it, before `certificates` is looked in; `null` by default |
 | `List<string> protocols` | The protocols spoken by ALPN, the one preferred first. A client that offers some, none of them these, is refused with the alert `NoApplicationProtocol`; with none here, ALPN is passed over |
 | `TlsVersion lowest` | The oldest version spoken: `Tls12`, by default, or `Tls13` for TLS 1.3 alone. TLS 1.3 is chosen whenever the client offers it |
 
@@ -300,6 +302,61 @@ Tls13, the name localhost
 ```
 
 The options are made once and lent to each connection.
+
+### A certificate as its name is asked for
+
+An `ICertificateSource` finds a certificate while its client waits: in a table of a database with a name for each
+customer, or from an authority at the first client of a name. The server asks it once in each handshake, with what
+the client asks for:
+
+| Signature | What it does |
+|---|---|
+| `async Result<shared TlsCertificate?, TlsError> source.certificateAsync(read this, read TlsHello hello, read CancellationToken token)` | The certificate for the client of `hello`. `null` for a name it has none for: the server looks in `certificates`, and with none there the client is refused with the alert `UnrecognizedName`. An error ends the handshake. `token` is cancelled when the time of the handshake is over |
+| `string? hello.name` | The name the client asks for (SNI), in small letters, or `null` when it sent none |
+| `bool hello.offers(read string protocol)` | Whether the client offers `protocol` by ALPN: `acme-tls/1`, by which an authority sees that a name is the server's, is one the server lists in `protocols` too |
+
+It is one value for every client, lent `read`, so what it keeps between them is `locked`. This one reads the files of
+a name the first time a client asks for it:
+
+```sg nocheck
+struct Kept {
+    HashMap<string, shared TlsCertificate> certificates = HashMap<string, shared TlsCertificate>()
+}
+
+struct Customers : ICertificateSource {
+    HashSet<string> names
+    shared locked Kept kept
+
+    public async Result<shared TlsCertificate?, TlsError> certificateAsync(read this, read TlsHello hello, read CancellationToken token) {
+        var name = read hello.name
+        if name is null || !this.names.contains(name) {
+            return Ok(null)
+        }
+        lock this.kept as kept {
+            var had = read kept.certificates.get(name)
+            if had is not null {
+                return Ok(share had)
+            }
+        }
+        var chain = $"certificates/{name}.pem".toString()
+        var key = $"certificates/{name}.key".toString()
+        var made = new shared try await TlsCertificate.fromPemFilesAsync(chain, key, token)
+        lock this.kept as kept {
+            // Another client may have asked for the name meanwhile.
+            if !kept.certificates.contains(name) {
+                kept.certificates.add(name.clone(), share made)
+            }
+        }
+        return Ok(made)
+    }
+}
+```
+
+Anybody can ask a server for any name: a source looks whether a name is one of its own before it opens a file, asks
+a database or goes out to an authority for it.
+
+What a source or a signer fails with is told to the server and not to the client, which hears `InternalError`:
+`acceptAsync` gives `TlsError.Other` with its words, and an `HttpServer` writes them in the log.
 
 ### What the server speaks
 

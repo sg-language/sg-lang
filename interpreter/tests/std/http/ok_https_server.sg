@@ -6,7 +6,9 @@
 // the listener names no protocol and `HttpClient` offers both, the name asked for) and `null` over HTTP,
 // and `ctx.request.scheme()` `https` over TLS, HTTP/2 too; a client that offers `h2` alone is given HTTP/2, which a listener of TLS speaks by default; a
 // client of plain HTTP on the port of HTTPS hears an alert, and the server goes on; options with
-// no certificate are refused at `listen`. Behind a balancer, the PROXY header comes before TLS.
+// no certificate and no source of them are refused at `listen`. A listener with a source of
+// certificates alone (choice 4030) serves the name it knows, and writes in the log what the source
+// failed with for another, which no client is told (choice 4033). Behind a balancer, the PROXY header comes before TLS.
 
 struct Shop : IHttpApplication {
     public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
@@ -149,15 +151,28 @@ async Result<string, IoError> h2Alone(int port, read string root) {
     }
 }
 
-async void clients(int secure, int plain, int behind, string root, CancellationSource stop) {
-    match await talk(secure, plain, behind, root) {
+// Knows one name, and fails for the others.
+struct Table : ICertificateSource {
+    shared TlsCertificate certificate
+
+    public async Result<shared TlsCertificate?, TlsError> certificateAsync(read this, read TlsHello hello, read CancellationToken token) {
+        _ = await Task.delay(1, token)
+        if ((read hello.name) ?? "") == "server.example.com" {
+            return Ok(share this.certificate)
+        }
+        return Error(TlsError.Other("the table is away"))
+    }
+}
+
+async void clients(int secure, int plain, int behind, int sourced, string root, CancellationSource stop) {
+    match await talk(secure, plain, behind, sourced, root) {
         Ok() => {}
         Error(e) => print($"the client failed: {e}")
     }
     stop.cancel()
 }
 
-async Result<void, IoError> talk(int secure, int plain, int behind, string root) {
+async Result<void, IoError> talk(int secure, int plain, int behind, int sourced, string root) {
     // The client of HTTP, which offers `h2` and `http/1.1` and reaches an address: no name.
     var options = HttpClientOptions { addresses = AddressPolicy.Any, decompress = false }
     options.tls.roots = Roots.fromPem(root) ?? panic("the roots")
@@ -176,6 +191,8 @@ async Result<void, IoError> talk(int secure, int plain, int behind, string root)
     print($"HTTP to the port of HTTPS: {try await plainToSecure(secure)}")
     print($"after it: {try await ask(secure, true, "server.example.com", "/", root)}")
     print($"behind a balancer: {try await proxied(behind, root)}")
+    print($"by a source: {try await ask(sourced, true, "server.example.com", "/", root)}")
+    print($"by a source that fails: {try await ask(sourced, true, "127.0.0.1", "/", root)}")
     return Ok()
 }
 
@@ -214,10 +231,15 @@ async Result<void, IoError> main() {
         Error(e) => panic($"{e}")
     }
     try server.listen("127.0.0.1:0", ListenOptions { tls = TlsServerOptions { certificates = List<TlsCertificate> { again } }, proxyProtocol = true })
+    var last = match TlsCertificate.create(Certificate.fromPem(pems["p256"]) ?? panic("the chain"), keyOf(pems["p256 key"])) {
+        Ok(made) => made
+        Error(e) => panic($"{e}")
+    }
+    try server.listen("127.0.0.1:0", ListenOptions { tls = TlsServerOptions { source = new Table { certificate = new shared last } } })
     var ports = server.ports()
     var stop = CancellationSource()
     var token = stop.token()
-    var asking = clients(ports[0], ports[1], ports[2], pems["root"].clone(), stop)
+    var asking = clients(ports[0], ports[1], ports[2], ports[3], pems["root"].clone(), stop)
     try await server.runAsync(token)
     await asking
     print("stopped")

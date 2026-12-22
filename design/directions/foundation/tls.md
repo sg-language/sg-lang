@@ -146,8 +146,12 @@ roots where it has not.
 
     *Built ([choice 3499](../../decisions/2026-12-15.md#tls-the-server-of-tls-13)):* the exact name, then a wildcard or an address; a name none holds, or no
     name, gets the first certificate of the list, as Go gives it, so no handshake ends for its name alone. Among
-    the certificates for a name, the first whose key signs by a scheme the client offers. No signer of a program's
-    own until a program asks for one.
+    the certificates for a name, the first whose key signs by a scheme the client offers.
+
+    *The program's own ([choices 4030 to 4033](../../decisions/2026-12-22.md#a-certificate-and-a-key-from-elsewhere)):* an `ICertificateSource` in
+    `TlsServerOptions.source` is asked for the certificate of a name as its client asks for it, before the list is
+    looked in, and `TlsCertificate.signedBy(chain, signer)` takes a key held elsewhere. Both are waited for within the
+    time of the handshake.
 
 11. **Certificates of clients** (mutual TLS): asked for or required by a listener, checked against the roots the
     program names, never the system's. The certificate checked is given to the request as part of its connection,
@@ -267,7 +271,8 @@ roots where it has not.
   certificates in their own ways; the system's check counts what the system knows.
 - **Encrypted Client Hello:** few servers offer it yet; waits for a program that asks.
 - **Getting certificates from an ACME authority** (Caddy's, Go's `autocert`): a tool beside the program renews the
-  files, and proposal 9 takes them; a later part may write it.
+  files, and proposal 9 takes them; a package may get them as clients ask, by an `ICertificateSource`
+  ([choice 4030](../../decisions/2026-12-22.md#a-certificate-and-a-key-from-elsewhere)).
 - **Compressed certificates** (RFC 8879): after [part 16](compression.md), measured.
 - **QUIC and HTTP/3.**
 

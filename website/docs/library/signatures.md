@@ -20,6 +20,7 @@ checked on [its own page](certificates.md).
 | `Result<PrivateKey, CryptoError> PrivateKey.ecdsaP384(read byte[48] secret)` | The same over P-384, from 48 bytes |
 | `PublicKey key.publicKey()` | The public key of a private key |
 | `Result<List<byte>, CryptoError> key.sign(Signature algorithm, read byte[] message)` | The signature of `message`; `Invalid` when the key does not sign by `algorithm` |
+| `bool key.signs(Signature algorithm)` | Whether `algorithm` is one of the key's kind |
 | `Result<PublicKey, CryptoError> PublicKey.ed25519(read byte[32] key)` | A public key of Ed25519, from its 32 bytes; `Invalid` when they are not a point of the curve |
 | `Result<PublicKey, CryptoError> PublicKey.ecdsaP256(read byte[65] point)` | A public key of ECDSA over P-256, from its point uncompressed (`0x04`, then x and y); `Invalid` when it is not a point of the curve |
 | `Result<PublicKey, CryptoError> PublicKey.ecdsaP384(read byte[97] point)` | The same over P-384, x and y of 48 bytes each |
@@ -224,12 +225,69 @@ of the curve gives `Invalid`, so a value made to lie on another curve learns not
 bytes are a public value of `X25519`, but a few have a small order and would give the same shared bytes for every
 secret, all zeros: those are `Invalid` too.
 
+## A key that is not in the program
+
+A key may stay in a service of a cloud or in a module of hardware, which signs and never gives it. `ISigner` is what
+signs with it, and `PrivateKey` is one too, so what takes an `ISigner*` takes both: a server of TLS signs its
+handshakes by one with [`TlsCertificate.signedBy`](./tls.md#the-servers-side).
+
+| Signature | What it does |
+|---|---|
+| `PublicKey signer.publicKey(read this)` | The public key that checks what it signs, known without waiting |
+| `bool signer.signs(read this, Signature algorithm)` | Whether it signs by an algorithm of its kind of key. A signer that signs by all of them leaves it out |
+| `async Result<List<byte>, CryptoError> signer.signAsync(read this, Signature algorithm, read byte[] message, read CancellationToken token)` | The signature of `message`, the whole of it and not its hash, in the form of [the algorithm](#the-algorithms). What it could not do is `CryptoError.Other`, in its words |
+
+The program signs through one that counts what it signs, as a service that bills for each signature does:
+
+```sg
+struct Bill {
+    atomic int signatures
+}
+
+struct Counted : ISigner {
+    PrivateKey key
+    shared Bill bill
+
+    public PublicKey publicKey(read this) {
+        return this.key.publicKey()
+    }
+
+    public async Result<List<byte>, CryptoError> signAsync(read this, Signature algorithm, read byte[] message, read CancellationToken token) {
+        _ = this.bill.signatures.fetchAdd(1)
+        return await this.key.signAsync(algorithm, message, token)
+    }
+}
+
+async Result<void, CryptoError> sign(ISigner* signer) {
+    var message = "a message".asBytes()
+    var signature = try await signer.signAsync(Signature.Ed25519, message, CancellationToken.None)
+    try signer.publicKey().verify(Signature.Ed25519, message, signature)
+    print("signed, and checked")
+    return Ok()
+}
+
+async Result<void, CryptoError> main() {
+    var seed = byte[32]
+    SecureRandom.fill(ref seed)
+    var bill = new shared Bill { signatures = atomic 0 }
+    try await sign(new Counted { key = PrivateKey.ed25519(seed), bill = share bill })
+    Memory.zeroSecurely(ref seed)
+    print($"{bill.signatures.load()} signature")
+    return Ok()
+}
+```
+
+```text
+signed, and checked
+1 signature
+```
+
 ## The keys
 
 A private key and a secret of an exchange are not copied and not compared, are written as `***`, and are wiped
 where they end. Their bytes lie in one place in memory, which the key takes with it when it moves. The bytes
 a key is made from are the program's own to wipe, with `Memory.zeroSecurely`, as the examples do. A public key
-is not compared or written either: it is used to check.
+is copied with `clone()`, and not compared or written: it is used to check.
 
 A message of Ed25519 holds at most 4,294,967,295 bytes; a longer one is a panic. ECDSA hashes the message first
 and takes any length.

@@ -254,6 +254,10 @@ taken from code that is proven correct, as Python takes HACL*'s and Go fiat-cryp
     3351](../../decisions/2026-12-11.md#keys-in-files-pem-pkcs-8-sec-1-and-spki)):* a key in a cloud's service
     signs over the network, so whether `sign` waits (`async`) is decided where it is called.
 
+    *Built ([choices 4031 and 4032](../../decisions/2026-12-22.md#a-certificate-and-a-key-from-elsewhere)):* `ISigner` with `publicKey`,
+    `signs(algorithm)` and `signAsync(algorithm, message, token)`; `PrivateKey` is one, and keeps its `sign`, which
+    does not wait. A server of TLS takes one by `TlsCertificate.signedBy(chain, signer)`.
+
 11. **RSA keys are read, never made.** *Decided before the part started ([choice
     3117](../../decisions/2026-12-08.md#where-the-arithmetic-of-secrets-comes-from)).* A modulus has 2,048 to 8,192
     bits, the largest Go's TLS takes since 2023, since checking a larger one costs a server its time. Signing uses

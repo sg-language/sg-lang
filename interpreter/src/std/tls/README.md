@@ -14,7 +14,7 @@ Then the server of TLS 1.3, which `HttpServer` speaks over as a listener of HTTP
 ([choices 3505 to 3508](../../../../design/decisions/2026-12-15.md#tls-the-server-of-tls-12-and-bogo)).
 
 Types: `Certificate`, `CertificateError`, `Roots`, `TlsStream`, `TlsClientOptions`, `TlsServerOptions`,
-`TlsCertificate`, `TlsInfo`, `TlsVersion`, `TlsCipher`, `TlsGroup`, `TlsError`, `TlsAlert`. Every
+`TlsCertificate`, `ICertificateSource`, `TlsHello`, `TlsInfo`, `TlsVersion`, `TlsCipher`, `TlsGroup`, `TlsError`, `TlsAlert`. Every
 function, with a program that runs: [Certificates](https://sg-lang.org/library/certificates) and
 [TLS](https://sg-lang.org/library/tls) on the site.
 
@@ -66,7 +66,7 @@ The types are seen from every file of a program, with no `require` line and no `
   limits (64 KB a message, 10 certificates, 16 empty records, key updates for each gigabyte) are its constants.
   What it is to send waits in its block until the stream sends it. After the other side's `CloseNotify` a side
   reads nothing more, and writes on until it sends its own (RFC 8446, section 6.1).
-- `server.sg`: `TlsServerOptions`, `TlsCertificate` and the server of TLS 1.3 and 1.2 without its stream. A
+- `server.sg`: `TlsServerOptions`, `ICertificateSource` and `TlsHello`, `TlsCertificate` and the server of TLS 1.3 and 1.2 without its stream. A
   certificate is a chain and its key, loaded once: the key checked against the first certificate, the chain
   written once as the server sends it. The client's hello is read whole (64 KB at most), each extension once and
   `pre_shared_key` last, and says the version: 1.3 when `supported_versions` offers it, else 1.2 (unless `lowest`
@@ -81,7 +81,9 @@ The types are seen from every file of a program, with no `require` line and no `
   server's hello (its random saying 1.3 was not taken), its certificates, its share of ECDHE signed and the end of
   its hellos go in one write; the client's share, its change of cipher spec and its Finished are read, then the
   server's change of cipher spec and Finished are sent. A request to renegotiate is answered with the warning
-  `NoRenegotiation`.
+  `NoRenegotiation`. The handshake waits in two places: for the source of certificates, asked once by the name of the
+  first hello (a second hello for another name is refused), and for the signer of the certificate, a `PrivateKey`
+  or a type of the program's own.
 - `stream.sg`: `TlsClientOptions` and `TlsStream<S>`, which moves the bytes between the stream and the client:
   the handshake within 10 seconds when no token is given, then `IStream`'s calls; `closeSending` sends the
   `CloseNotify` and reads on until the server's (choice 3463). `TlsStream.acceptAsync` answers a client over a
@@ -113,6 +115,8 @@ The types are seen from every file of a program, with no `require` line and no `
   each of the six suites, each group, certificates of P-256, P-384, RSA and Ed25519 chosen by the suites, the
   groups and the name, a request to renegotiate, and the client breaking the protocol in each place a server of
   1.2 checks. Its certificates are those of `ok_tls_server` and the one of P-384 that `p384.sh` makes.
+- `tests/std/tls/ok_tls_sources`: a source of certificates and signers of the program's own against the client of
+  `std`, which wait, refuse, fail and sleep past the time of the handshake; the two servers above meet them too.
 - `tests/std/tls/ok_mozilla_roots`: `Roots.mozilla()` checking the chain of www.mozilla.org at a fixed time.
 - `tools/https_live/run.sh`: `HttpClient` of `std.http` over this client, against Go's net/http on the machine.
 - `tools/tls_server_live/run.sh`: the server, as the listener of HTTPS of `HttpServer`, interpreted and built,

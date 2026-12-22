@@ -53,7 +53,9 @@ struct Customers : ICertificateSource {
         var made = new shared certificateOf(this.pems, row)
         lock this.kept as kept {
             kept.looked += 1
-            kept.certificates.add(name.clone(), share made)
+            if !kept.certificates.contains(name) {
+                kept.certificates.add(name.clone(), share made)
+            }
         }
         return Ok(made)
     }
