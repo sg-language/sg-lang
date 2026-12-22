@@ -36,7 +36,9 @@ DESCRIPTION
      library that the runtime uses (strlen, qsort, atoi), or a name a header
      the code SG writes includes declares on Linux, macOS or Windows (sleep,
      link, CreateFileA), so that a library written on one system builds on all
-     three. It is not a method, not async and not main.
+     three. It is not a method, not async and not main. A parameter may be
+     named as a word of C or of C++ (long, class): the header writes it with _
+     after it (class_).
 
      It takes and gives what C has: integers, float, double, bool, raw
      pointers, CFunc values and structs of plain data by value. A text from C

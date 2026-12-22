@@ -1139,6 +1139,21 @@ fn a_header_renames_a_parameter_named_as_a_word_of_windows() {
     assert!(header.contains("CLIP_API double span(double near_, double far_, int32_t long_);"), "{header}");
 }
 
+/// A header says `extern "C"` to C++, so a parameter named as a word of C++, or of C23, is
+/// written with `_` after it too: the header is read as C and as C++.
+#[test]
+fn a_header_renames_a_parameter_named_as_a_word_of_cpp() {
+    let dir = work("a_header_renames_a_parameter_named_as_a_word_of_cpp");
+    write(&dir, "kit.sg", "export int sum(int class, int template, int nullptr, int alignas) {\n    return class + template + nullptr + alignas\n}\n");
+    if !has_compiler() {
+        return;
+    }
+    let (code, _, err) = ran(&sg(&dir, &["build", "kit.sg", "--library"]));
+    assert_eq!((code, err.as_str()), (0, ""));
+    let header = std::fs::read_to_string(dir.join("kit.h")).unwrap();
+    assert!(header.contains("KIT_API int32_t sum(int32_t class_, int32_t template_, int32_t nullptr_, int32_t alignas_);"), "{header}");
+}
+
 /// The runtime checks UTF-8 in vectors where the processor has them (choices 2421-2426), and one
 /// byte at a time where it has not, in a program without an operating system, or with
 /// `-DSG_UTF8_SCALAR`: the golden case that breaks text at every place gives the same answers
