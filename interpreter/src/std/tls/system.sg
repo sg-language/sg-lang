@@ -38,10 +38,10 @@ struct SystemRoots {
     string folderVariable
     List<string> sources
     List<Stamp> stamps
-    Roots roots
+    shared Roots roots
 }
 
-static locked SystemRoots TlsSystemRoots = SystemRoots { fileVariable = "", folderVariable = "", sources = List<string>(), stamps = List<Stamp>(), roots = Roots.none() }
+static locked SystemRoots TlsSystemRoots = SystemRoots { fileVariable = "", folderVariable = "", sources = List<string>(), stamps = List<Stamp>(), roots = new shared Roots.none() }
 
 // Reads the roots of the system, unless those read last still stand: the variables
 // `SSL_CERT_FILE` (a file) and `SSL_CERT_DIR` (folders, apart by `:`) say the same, and each file
@@ -123,7 +123,7 @@ async Result<void, IoError> systemRootsAsync(read CancellationToken token) {
         kept.folderVariable = folder
         kept.sources = sources
         kept.stamps = stamps
-        kept.roots = roots
+        kept.roots = new shared roots
     }
     return Ok()
 }
@@ -152,10 +152,16 @@ async Stamp stampAsync(read string path, read CancellationToken token) {
     }
 }
 
-// SG's check of `chain` for `host` against the roots of the system as last read.
+// SG's check of `chain` for `host` against the roots of the system as last read; they are not held
+// from other checks meanwhile.
 Result<void, CertificateError> checkBySystemRoots(read List<Certificate> chain, read string host) {
+    return systemRootsRead().check(chain, host, DateTime.now())
+}
+
+// The roots of the system as last read.
+shared Roots systemRootsRead() {
     lock TlsSystemRoots as kept {
-        return kept.roots.check(chain, host, DateTime.now())
+        return share kept.roots
     }
 }
 

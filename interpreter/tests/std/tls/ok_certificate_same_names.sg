@@ -1,0 +1,43 @@
+// Chains whose CAs all have one name (`same_names.sh` made them), so that each may have issued each
+// and only the signatures tell: the paths come to the same certificates again by another way. The
+// one path to the root is found behind the ends without one; with that path left out the reason is
+// a signature, and so it is when a chain holds more paths than a check looks at.
+
+Result<void, IoError> main() {
+    var pems = HashMap<string, string>()
+    string line = ""
+    string name = ""
+    while try Stdin.readLine(ref line) {
+        if line.startsWith("== ") {
+            name = line[3..].clone()
+            continue
+        }
+        pems.getOrAdd(name, "").write($"{line}\n")
+    }
+
+    var roots = Roots.fromPem(pems["root"]) ?? panic("the root is not read")
+    var at = DateTime.fromUnixSeconds(1811808000)
+    var chains = List<string> {
+        "leaf a b1 b2 c1 c2 c3 b3",
+        "leaf b3 c3 c2 c1 b2 b1 a",
+        "leaf a b3",
+        "leaf a b1 b2 c1 c2 c3",
+        "leaf a b1 c3",
+        "leaf b3",
+        "leaf",
+        "leaf a b1 b1 b1 b1 c1 c1 c1 c1 b3",
+        "leaf b1 b1 b1 b1 c3 c3 c3 c3 a b3"
+    }
+    for names in read chains {
+        var text = ""
+        for one in names.split(" ") {
+            text.write(pems[one])
+        }
+        var chain = Certificate.fromPem(text) ?? panic($"{names}: not read")
+        match roots.check(chain, "api.example.com", at) {
+            Ok() => print($"{names}: taken")
+            Error(e) => print($"{names}: {e}")
+        }
+    }
+    return Ok()
+}

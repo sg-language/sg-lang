@@ -627,7 +627,7 @@ int digits(read byte[] der, nint at, nint count) {
 // The extensions whose SEQUENCE `list` holds, into `certificate`. One that comes twice is not read
 // (RFC 5280 section 4.2).
 Result<void, CertificateError> readExtensions(read byte[] der, DerReader list, ref Certificate certificate) {
-    var seen = List<Piece>()
+    var seen = HashSet<List<byte>>()
     while !list.isEmpty() {
         var extension = list
         var id = list
@@ -636,13 +636,11 @@ Result<void, CertificateError> readExtensions(read byte[] der, DerReader list, r
         if !list.next(der, TagSequence, ref extension) || !extension.next(der, TagObjectId, ref id) {
             return Error(CertificateError.Unreadable("an extension is not a SEQUENCE that starts with its OBJECT IDENTIFIER"))
         }
-        var named = Piece { at = id.start(), length = id.length() }
-        for earlier in read seen {
-            if samePiece(der, earlier, named) {
-                return Error(CertificateError.Unreadable("the certificate has an extension twice"))
-            }
+        var named = List<byte>()
+        named.addAll(der[id.start()..id.start() + id.length()])
+        if !seen.add(named) {
+            return Error(CertificateError.Unreadable("the certificate has an extension twice"))
         }
-        seen.add(named)
         bool critical = false
         if extension.next(der, TagBoolean, ref flag) {
             // DER leaves out a value that is the default, so `critical` is only ever written TRUE.

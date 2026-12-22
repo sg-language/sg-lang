@@ -1,0 +1,9 @@
+leaf a b1 b2 c1 c2 c3 b3: taken
+leaf b3 c3 c2 c1 b2 b1 a: taken
+leaf a b3: taken
+leaf a b1 b2 c1 c2 c3: BadSignature
+leaf a b1 c3: BadSignature
+leaf b3: BadSignature
+leaf: BadSignature
+leaf a b1 b1 b1 b1 c1 c1 c1 c1 b3: BadSignature
+leaf b1 b1 b1 b1 c3 c3 c3 c3 a b3: BadSignature
