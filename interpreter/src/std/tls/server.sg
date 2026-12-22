@@ -10,7 +10,8 @@
 //   for a client that names none. Among those, the first whose key signs by a scheme the client
 //   takes. At least one, unless there is a `source`.
 // - `source`: gives the certificate of a name as its client asks (choice 4030), before the list is
-//   looked in; what it has none for is the list's.
+//   looked in; what it has none for is the list's. `TlsCertificateFiles` is one, for files that are
+//   renewed while the server runs.
 // - `protocols`: the protocols of ALPN (RFC 7301) the server speaks, as `h2` and `http/1.1`, the
 //   one preferred first; the server chooses the first of them the client offers. A client that
 //   offers protocols and none of these is refused with `NoApplicationProtocol`; one that offers

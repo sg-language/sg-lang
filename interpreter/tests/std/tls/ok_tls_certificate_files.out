@@ -1,0 +1,26 @@
+at the start: server.example.com by EcdsaP256Sha256
+nothing changed: server.example.com by EcdsaP256Sha256
+a new chain alone: server.example.com by EcdsaP256Sha256
+and again: server.example.com by EcdsaP256Sha256
+and its key: server.example.com by RsaPssSha256
+no key: server.example.com by RsaPssSha256
+the key again, and a chain that is none: server.example.com by RsaPssSha256
+both written: server.example.com by Ed25519
+a pair that does not fit: the key cannot be used: it is not the key of the first certificate
+by its name: server.example.com by EcdsaP256Sha256
+by a wildcard: *.example.net by EcdsaP256Sha256
+by a name before a wildcard: www.example.net by EcdsaP256Sha256
+by no name: server.example.com by EcdsaP256Sha256
+by a name none holds: refused, NotForName
+changed within the minute: server.example.com by EcdsaP256Sha256
+the changed files opened: opened, a look every 60000 ms
+a key of another chain: the key cannot be used: it is not the key of the first certificate
+no such file: a read or a write failed: /none.pem: not found
+cancelled: a read or a write failed: cancelled
+the log
+  Error std.tls: the certificate of /chain.pem and /key.pem was not taken, and the one before it stays: the key cannot be used: it is not the key of the first certificate
+  Info std.tls: the certificate of /chain.pem and /key.pem was read again, and new clients get it
+  Error std.tls: the certificate of /chain.pem and /key.pem was not taken, and the one before it stays: a read or a write failed: /key.pem: not found
+  Error std.tls: the certificate of /chain.pem and /key.pem was not taken, and the one before it stays: the certificate cannot be read: the text is not PEM: it has no line `-----BEGIN <label>-----`
+  Info std.tls: the certificate of /chain.pem and /key.pem was read again, and new clients get it
+clients at once: 24 of 24 were given a certificate, the last server.example.com by RsaPssSha256

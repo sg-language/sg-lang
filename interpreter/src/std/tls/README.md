@@ -14,7 +14,7 @@ Then the server of TLS 1.3, which `HttpServer` speaks over as a listener of HTTP
 ([choices 3505 to 3508](../../../../design/decisions/2026-12-15.md#tls-the-server-of-tls-12-and-bogo)).
 
 Types: `Certificate`, `CertificateError`, `Roots`, `TlsStream`, `TlsClientOptions`, `TlsServerOptions`,
-`TlsCertificate`, `ICertificateSource`, `TlsHello`, `TlsInfo`, `TlsVersion`, `TlsCipher`, `TlsGroup`, `TlsError`, `TlsAlert`. Every
+`TlsCertificate`, `TlsCertificateFiles`, `ICertificateSource`, `TlsHello`, `TlsInfo`, `TlsVersion`, `TlsCipher`, `TlsGroup`, `TlsError`, `TlsAlert`. Every
 function, with a program that runs: [Certificates](https://sg-lang.org/library/certificates) and
 [TLS](https://sg-lang.org/library/tls) on the site.
 
@@ -84,6 +84,11 @@ The types are seen from every file of a program, with no `require` line and no `
   `NoRenegotiation`. The handshake waits in two places: for the source of certificates, asked once by the name of the
   first hello (a second hello for another name is refused), and for the signer of the certificate, a `PrivateKey`
   or a type of the program's own.
+- `files.sg`: `TlsCertificateFiles`, an `ICertificateSource` over pairs of files, each a chain and its key. A client
+  that comes `lookEvery` after the last look or later compares each file's time and size with those it was last read
+  at, on the loop, and reads what changed; the clients beside it go on with what there is. The time of the look is
+  set before it, so one given up with its handshake holds up nothing. Files that do not fit leave the certificate
+  before them, with one line in the log (`std.tls`).
 - `stream.sg`: `TlsClientOptions` and `TlsStream<S>`, which moves the bytes between the stream and the client:
   the handshake within 10 seconds when no token is given, then `IStream`'s calls; `closeSending` sends the
   `CloseNotify` and reads on until the server's (choice 3463). `TlsStream.acceptAsync` answers a client over a
@@ -117,6 +122,8 @@ The types are seen from every file of a program, with no `require` line and no `
   1.2 checks. Its certificates are those of `ok_tls_server` and the one of P-384 that `p384.sh` makes.
 - `tests/std/tls/ok_tls_sources`: a source of certificates and signers of the program's own against the client of
   `std`, which wait, refuse, fail and sleep past the time of the handshake; the two servers above meet them too.
+- `tests/std/tls/ok_tls_certificate_files`: files that change under a server: a chain before its key, a file gone or
+  not PEM, both written, pairs chosen by name, a change within `lookEvery`, and clients at once while they change.
 - `tests/std/tls/ok_mozilla_roots`: `Roots.mozilla()` checking the chain of www.mozilla.org at a fixed time.
 - `tools/https_live/run.sh`: `HttpClient` of `std.http` over this client, against Go's net/http on the machine.
 - `tools/tls_server_live/run.sh`: the server, as the listener of HTTPS of `HttpServer`, interpreted and built,

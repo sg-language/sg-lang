@@ -1,6 +1,6 @@
 ---
 title: TLS
-description: TlsStream, TlsClientOptions and TlsServerOptions, a client's connection of TLS 1.3 or 1.2 over any stream, the server checked by the system, by the roots a program trusts or by a key it pins, a server of TLS 1.3 or 1.2 with a certificate for each name, and TlsError and TlsAlert.
+description: TlsStream, TlsClientOptions and TlsServerOptions, a client's connection of TLS 1.3 or 1.2 over any stream, the server checked by the system, by the roots a program trusts or by a key it pins, a server of TLS 1.3 or 1.2 with a certificate for each name, taken again when its files change, and TlsError and TlsAlert.
 sidebar_position: 11.9
 ---
 
@@ -238,7 +238,7 @@ with.
 | Field | What it says |
 |---|---|
 | `List<TlsCertificate> certificates` | The certificates the server answers with. The one for the name the client asks for: its exact name, then a wildcard or an address; a name none holds, or no name, gets the first. Among those for a name, the first whose key signs by a scheme the client offers |
-| `ICertificateSource*? source` | Gives the [certificate of a name](#a-certificate-as-its-name-is-asked-for) as its client asks for it, before `certificates` is looked in; `null` by default |
+| `ICertificateSource*? source` | Gives the certificate of a name as its client asks for it, before `certificates` is looked in: [files that are read again](#certificates-that-are-renewed), or [a type of the program's own](#a-certificate-as-its-name-is-asked-for); `null` by default |
 | `List<string> protocols` | The protocols spoken by ALPN, the one preferred first. A client that offers some, none of them these, is refused with the alert `NoApplicationProtocol`; with none here, ALPN is passed over |
 | `TlsVersion lowest` | The oldest version spoken: `Tls12`, by default, or `Tls13` for TLS 1.3 alone. TLS 1.3 is chosen whenever the client offers it |
 
@@ -302,6 +302,38 @@ Tls13, the name localhost
 ```
 
 The options are made once and lent to each connection.
+
+### Certificates that are renewed
+
+A certificate lasts some weeks, and the tool that renews it writes its files anew. `TlsCertificateFiles` reads them
+again when they change, so the server goes on running:
+
+```sg nocheck
+var files = try await TlsCertificateFiles.openAsync("chain.pem", "key.pem")
+try await files.addAsync("shop.pem", "shop.key")
+var options = TlsServerOptions { source = new files }
+```
+
+| Signature | What it does |
+|---|---|
+| `async Result<TlsCertificateFiles, TlsError> TlsCertificateFiles.openAsync(read string chainPath, read string keyPath, read CancellationToken token)` | Reads a chain and its key and checks them, as `TlsCertificate.fromPemFilesAsync` does |
+| `async Result<void, TlsError> files.addAsync(read string chainPath, read string keyPath, read CancellationToken token)` | Adds another chain and its key, for the names of its first certificate |
+| `int files.lookEvery` | The least time between two looks at the files, in milliseconds: 60,000 by default. With 0 they are looked at for every client |
+
+- **When.** The files are looked at as a client comes, once in `lookEvery` at most: when they were written, and their
+  size. A link is followed, so a link that is given another file is a change too. New files are taken for that client
+  and those after it, and connections that are open keep the certificate they began with.
+- **Files that do not fit** are never served. A chain written before its key, a file that is gone or one that is
+  not PEM leaves the certificate before it in its place, writes one line of the level `Error` in the
+  [log](./log.md#categories) under `std.tls`, and is tried again at each look. A line of the level `Info` says that new
+  files were taken.
+- **Which.** The pair whose certificate holds the name the client asks for, then one whose wildcard or address stands
+  for it, then the first, also for a client that names none. Every client gets one, so `certificates` is not looked
+  in. Two pairs for one name, a key of ECDSA and one of RSA, are for `certificates`: a source gives a name one
+  certificate.
+
+A type of the program's own that gives some names another way can hold a `TlsCertificateFiles` and ask its
+`certificateAsync` for the rest.
 
 ### A certificate as its name is asked for
 

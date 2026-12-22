@@ -1424,6 +1424,11 @@ A server of TLS takes a certificate and a key from elsewhere ([choices 4030 to
 `ICertificateSource`, gives the certificate of a name as its client asks for it, and `TlsCertificate.signedBy` takes an
 `ISigner`, whose key stays in a service or in hardware. The handshake waits for both.
 
+A server takes a renewed certificate while it runs ([choices 4034 to
+4036](../../design/decisions/2026-12-22.md#certificates-in-files-taken-again)): `TlsCertificateFiles`, an
+`ICertificateSource` over files of PEM, looks at them as a client comes, once a minute at most, and keeps the pair it
+has when the new files do not fit.
+
 HTTP/2 starts ([choices 3509 to 3518](../../design/decisions/2026-12-15.md#http2)), in three pull requests, of which
 the first is built: the frames of HTTP/2 and HPACK, inside `std.http` with nothing public yet. A block of headers is
 decoded into one block of bytes, within the limits of a request counted as it is decoded, so that a few bytes that
