@@ -1,8 +1,7 @@
 // Copies the pages the site takes from the repository's own documents, so they stay as each slice
 // leaves them (the rule of keeping everything in step): `design/06-rust-to-sg.md` becomes
-// `docs/learn/for-rust.md`, and the pages of `benchmarks/` become the section Benchmarks. A link to
-// another page copied here stays a link on the site; any other link into the repository is made a link
-// to it on GitHub. Run by `npm run build` in `plain/`, before the pages are made.
+// `docs/learn/for-rust.md`. A link to another page copied here stays a link on the site; any other link
+// into the repository is made a link to it on GitHub. Run by `npm run build` in `plain/`, before the pages are made.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, normalize, posix, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,14 +10,6 @@ const site = join(dirname(fileURLToPath(import.meta.url)), '..');
 const repo = join(site, '..');
 const github = 'https://github.com/sg-language/sg-lang/blob/main';
 
-const benchmark = (from, to, title, description, position) => ({
-  from: `benchmarks/${from}`,
-  to: `docs/benchmarks/${to}`,
-  title,
-  description,
-  position,
-});
-
 const pages = [
   {
     from: 'design/06-rust-to-sg.md',
@@ -26,15 +17,6 @@ const pages = [
     title: 'SG for Rust programmers',
     description: 'What a Rust programmer writes, and what SG writes for it.',
   },
-  benchmark('README.md', 'index.md', 'Benchmarks', 'How fast SG is against C, Rust and Zig, and how it is measured.', 0),
-  benchmark('against-c.md', 'against-c.md', 'SG against C', 'Sixty programs written in SG and in C by hand, built by the same C compiler.', 1),
-  benchmark('against-c-windows.md', 'against-c-windows.md', 'SG against C on Windows', 'The same programs on Windows 11 on Arm.', 2),
-  benchmark('programs.md', 'programs.md', 'Programs against Rust and Zig', 'wc, grep and jq written in SG, Rust and Zig.', 3),
-  benchmark('library.md', 'library.md', 'The library against Rust and Zig', 'The modules of std against Rust crates and the Zig library.', 4),
-  benchmark('arrays.md', 'arrays.md', 'Arrays of arrays against Zig and C', 'A product of matrices and a stencil in an array of arrays, a list of rows and one flat list.', 5),
-  benchmark('server.md', 'server.md', 'Servers against Rust, Zig and C', 'A store that speaks Redis\'s protocol and an HTTP server, on Linux, under load and idle, and where they break.', 6),
-  benchmark('robustness.md', 'robustness.md', 'What the servers stand', 'The servers against clients that reset, close half, trickle, do not read, send garbage, and SIGTERM.', 7),
-  benchmark('method.md', 'method.md', 'How it is measured', 'The rules of fairness, the machines, and how to run it all again.', 8),
 ];
 
 // The site holds what a developer using SG needs; the documents copied here are also the repository's record,

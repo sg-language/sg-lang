@@ -48,11 +48,8 @@ cbf43926
 
 `cbf43926` is the check value of the standard: every CRC-32 gives it for the nine digits.
 
-## How fast
-
 A compiled program uses the processor's own CRC instructions where it has them; the CRC-32 is the same either
-way. Four gigabytes take 0.08 seconds on an Apple M3 Max, less than zlib's `crc32` there (0.11 seconds), and
-100 MB take 0.024 seconds through `Adler32` ([the tables](../benchmarks/library.md#checksum)).
+way.
 
 ## Adler-32
 

@@ -48,6 +48,4 @@ false
 
 The tables are those of Unicode 17.0, the version of the language's own (`char.isLetter`, `c.category()`).
 
-Compiled, each line of 100 MB of text in many writings goes into NFC in 0.83 seconds on an Apple M3 Max, a little
-faster than Rust's ICU4X ([the tables](../benchmarks/library.md#unicode)). Run by the interpreter,
-`sg program.sg`, the forms take far longer than compiled.
+Run by the interpreter, `sg program.sg`, the forms take far longer than compiled.

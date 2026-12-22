@@ -437,8 +437,4 @@ program uses the types, so a reading always comes with its meaning.
 To wait, an async function awaits `Task.delay(ms)`, and a deadline is `CancellationSource.after(ms)`: see
 [Tasks](./tasks.md). Neither a `const` nor the condition of `lock ... when` may read the clock.
 
-## How fast
-
-On an Apple M3 Max, ten million moments are written in ISO 8601 in 0.49 seconds, the time of Rust's `chrono`.
-A moment seen in a time zone costs more, since the C library is asked each time: a million take 0.20 seconds
-([the tables](../benchmarks/library.md#time)).
+A moment seen in a time zone costs more than one in UTC, since the C library is asked each time.

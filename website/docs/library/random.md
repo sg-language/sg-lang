@@ -169,9 +169,3 @@ keeps although nothing reads the bytes again.
 A token for a link or a file name is `SecureRandom.hexString(32)`; a key is `SecureRandom.fill` into a
 `byte[32]`; a password to show once is a few `SecureRandom.nextInt` draws into an alphabet. A `Random`, even
 one from `Random.fromSystem()`, is never any of those.
-
-## How fast
-
-On an Apple M3 Max a hundred million numbers of 64 bits take 0.10 seconds, the time of Rust's `rand` with
-the same generator, and a million tokens of 64 hex digits from the system's bytes take 0.24 seconds
-([the tables](../benchmarks/library.md#random)).

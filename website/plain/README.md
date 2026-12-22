@@ -17,9 +17,9 @@ What it makes, and from what:
 
 - **Pages.** What goes on them is what a developer using SG needs ([the rule](../README.md)). Every Markdown page
   of `../docs/` becomes a page, with the pages of its part (Learn, Library,
-  Benchmarks, About) beside it and its headings on the right. A link to another `.md` page becomes a link to its
+  About) beside it and its headings on the right. A link to another `.md` page becomes a link to its
   page; `build.mjs` fails on a link to a page, or to a place on a page, that is not there. Every part has its
-  place in the menu at the top, About too, in the middle of the bar (on a narrow screen, on a line of its own),
+  place in the menu at the top, About too, and Benchmarks there leads to the repository, in the middle of the bar (on a narrow screen, on a line of its own),
   with the small logo on its left and the search and a moon or a sun for the theme on its right; the foot of each page, centred, has the
   license and four links.
 - **The reference beside its pages.** The pages of the words stand in groups by what they are for, each a
@@ -31,7 +31,7 @@ What it makes, and from what:
   each program over what it prints or what the compiler says of it, the text set flush on both sides.
 - **Titles.** What a browser writes on a page's tab is the page, then the part of the site it is in, named as a
   work of SG: `match - SG Reference`, `sg-build(1) - SG Manual`, `Collections - SG Library`,
-  `Getting started - The SG Book`, `Install - Learn SG`, `SG against C - SG Benchmarks`, `Community - About SG`.
+  `Getting started - The SG Book`, `Install - Learn SG`, `Community - About SG`.
   The first page of a part has the part's name alone (`SG Manual`), and so has the front page, whose part is the
   site: `SG Programming Language`, which is also the part of a page in no section
   (`Status - SG Programming Language`). The page comes first, because a narrow tab cuts the end. The names are in
