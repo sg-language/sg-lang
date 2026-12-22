@@ -271,6 +271,9 @@ roots where it has not.
 - **SSL 3.0, TLS 1.0 and 1.1, renegotiation, compression,** suites without ECDHE or without AEAD, RSA's key
   exchange.
 - **Turning the check of a certificate off:** proposal 15.
+- **A check of the server's certificate by the program,** as Go's `VerifyPeerCertificate`: `roots` and `pinnedKey`
+  serve what it is needed for ([choice
+  4041](../../decisions/2026-12-22.md#no-check-of-a-certificate-by-the-program)).
 - **OCSP and its stapling:** Let's Encrypt stopped answering OCSP in 2025, and browsers learn of revoked
   certificates in their own ways; the system's check counts what the system knows.
 - **Encrypted Client Hello:** few servers offer it yet; waits for a program that asks.

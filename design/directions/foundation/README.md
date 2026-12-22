@@ -256,7 +256,8 @@ built of the framework, routing and the middleware leaves `std` for packages, ke
    certificates read again from their files ([4034 to
    4036](../../decisions/2026-12-22.md#certificates-in-files-taken-again)); for `compression`, an answer over a stream,
    with which a handler of the client opens any coding; `net`, `hash` and `time` get none ([4037 to
-   4040](../../decisions/2026-12-22.md#an-answer-over-a-stream-and-the-doors-not-opened)).
+   4040](../../decisions/2026-12-22.md#an-answer-over-a-stream-and-the-doors-not-opened)), and `tls` no check of a
+   certificate by the program ([4041](../../decisions/2026-12-22.md#no-check-of-a-certificate-by-the-program)).
 
 Then each module of the library is measured ([choice
 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), the server's memory of a connection,
