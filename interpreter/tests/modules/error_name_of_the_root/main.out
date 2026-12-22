@@ -1,0 +1,154 @@
+error: there is no function named `secret`
+  the root files of the program declare a `secret`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:2:12
+ 2 |     return secret(1)
+   |            ^^^^^^
+
+error: there is no function named `open`
+  the root files of the program declare an `open`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:6:12
+ 6 |     return open(1)
+   |            ^^^^
+
+error: there is no function named `given`
+  the root files of the program declare a `given`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:10:12
+ 10 |     return given(1)
+    |            ^^^^^
+
+error: there is no function named `main`
+  the root files of the program declare a `main`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:14:5
+ 14 |     main()
+    |     ^^^^
+
+error: there is no function named `double`
+  the root files of the program declare a `double`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:20:12
+ 20 |     return double(1)
+    |            ^^^^^^
+
+error: there is no variable named `double`
+  the root files of the program declare a `double`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:24:27
+ 24 |     Func<int, double> f = double
+    |                           ^^^^^^
+
+error: there is no variable named `secret`
+  the root files of the program declare a `secret`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:29:24
+ 29 |     Func<int, int> f = secret
+    |                        ^^^^^^
+
+error: there is no function named `secret`
+  the root files of the program declare a `secret`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:38:25
+ 38 |     return applied(a => secret(a))
+    |                         ^^^^^^
+
+error: there is no variable named `secret`
+  the root files of the program declare a `secret`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:42:20
+ 42 |     return applied(secret)
+    |                    ^^^^^^
+
+error: there is no function named `abs`
+  the root files of the program declare an `abs`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:46:19
+ 46 |     return unsafe abs(1)
+    |                   ^^^
+
+error: there is no variable named `opterr`
+  the root files of the program declare an `opterr`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:50:19
+ 50 |     return unsafe opterr
+    |                   ^^^^^^
+
+error: there is no variable named `shown`
+  the root files of the program declare a `shown`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:54:25
+ 54 |     CFunc<int, int> f = shown
+    |                         ^^^^^
+
+error: there is no function named `Point`
+  the root files of the program declare a `Point`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:59:12
+ 59 |     return Point(1).x
+    |            ^^^^^
+
+error: there is no struct named `Point`
+  the root files of the program declare a `Point`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:63:12
+ 63 |     return Point { x = 1 }.x
+    |            ^^^^^
+
+error: there is no function named `Node`
+  the root files of the program declare a `Node`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:67:20
+ 67 |     var node = new Node(1)
+    |                    ^^^^
+
+error: there is no struct named `Box`
+  the root files of the program declare a `Box`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:72:12
+ 72 |     return Box { item = 1 }.item
+    |            ^^^
+
+error: there is no variable or type named `Point`
+  the root files of the program declare a `Point`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:76:12
+ 76 |     return Point.create(1).x
+    |            ^^^^^
+
+error: there is no variable or type named `Color`
+  the root files of the program declare a `Color`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:80:17
+ 80 |     var color = Color.Red
+    |                 ^^^^^
+
+error: there is no variable or type named `Shape`
+  the root files of the program declare a `Shape`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:85:17
+ 85 |     var shape = Shape.Circle(3)
+    |                 ^^^^^
+
+error: a value is cast to a number type or to `char`, and `Big` is neither
+  the root files of the program declare a `Big`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:90:12
+ 90 |     return (Big)count
+    |            ^^^^^
+
+error: a value is cast to a number type or to `char`, and `Cents` is neither
+  the root files of the program declare a `Cents`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:94:18
+ 94 |     return (long)(Cents)count
+    |                  ^^^^^^^
+
+error: there is no variable or type named `Big`
+  the root files of the program declare a `Big`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:98:12
+ 98 |     return Big.MaxValue
+    |            ^^^
+
+error: there is no variable named `Limit`
+  the root files of the program declare a `Limit`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:102:12
+ 102 |     return Limit
+     |            ^^^^^
+
+error: there is no variable named `Counter`
+  the root files of the program declare a `Counter`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:106:12
+ 106 |     return Counter
+     |            ^^^^^^^
+
+error: there is no variable named `Counter`
+  the root files of the program declare a `Counter`, which only they see: what a module uses is in the module, or in one it names with `use`
+  --> error_name_of_the_root/kit/names.sg:110:5
+ 110 |     Counter = 2
+     |     ^^^^^^^
+
+error: there is no function named `sercet`
+  --> error_name_of_the_root/kit/names.sg:115:12
+ 115 |     return sercet(1)
+     |            ^^^^^^

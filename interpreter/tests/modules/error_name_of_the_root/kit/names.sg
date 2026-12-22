@@ -1,0 +1,116 @@
+public int called() {
+    return secret(1)
+}
+
+int calledPublic() {
+    return open(1)
+}
+
+int calledGeneric() {
+    return given(1)
+}
+
+int calledMain() {
+    main()
+    return 1
+}
+
+// A function of the root with the name of a word of the language.
+double calledWord() {
+    return double(1)
+}
+
+double wordAsValue() {
+    Func<int, double> f = double
+    return f(1)
+}
+
+int asValue() {
+    Func<int, int> f = secret
+    return f(1)
+}
+
+int applied(read Func<int, int> f) {
+    return f(1)
+}
+
+int inLambda() {
+    return applied(a => secret(a))
+}
+
+int asArgument() {
+    return applied(secret)
+}
+
+int calledC() {
+    return unsafe abs(1)
+}
+
+int readC() {
+    return unsafe opterr
+}
+
+int exported() {
+    CFunc<int, int> f = shown
+    return unsafe f(1)
+}
+
+int built() {
+    return Point(1).x
+}
+
+int builtByFields() {
+    return Point { x = 1 }.x
+}
+
+int builtBehind() {
+    var node = new Node(1)
+    return node.x
+}
+
+int builtGeneric() {
+    return Box { item = 1 }.item
+}
+
+int functionOfType() {
+    return Point.create(1).x
+}
+
+bool variant() {
+    var color = Color.Red
+    return color is Red
+}
+
+bool variantWithValue() {
+    var shape = Shape.Circle(3)
+    return shape is Empty
+}
+
+long cast(int count) {
+    return (Big)count
+}
+
+long castDistinct(int count) {
+    return (long)(Cents)count
+}
+
+long member() {
+    return Big.MaxValue
+}
+
+int readConst() {
+    return Limit
+}
+
+int readStatic() {
+    return Counter
+}
+
+void written() {
+    Counter = 2
+}
+
+// Close to a name of the root, which is not suggested.
+int mistyped() {
+    return sercet(1)
+}

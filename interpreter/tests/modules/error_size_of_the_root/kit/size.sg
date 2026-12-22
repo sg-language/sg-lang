@@ -1,0 +1,4 @@
+public nint items() {
+    int[Limit] all = int[Limit]
+    return all.length()
+}

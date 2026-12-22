@@ -1,0 +1,67 @@
+// What the root files declare is seen in them alone, `public` or not (choice 4028): the root has
+// no name, so a module can neither `use` it nor name what it holds. A name of the root is no name
+// in a module, whatever it is of, and none is suggested there.
+use kit
+
+public interface IShown {
+    string shown(read this)
+}
+
+public struct Point {
+    public int x
+
+    public Point create(int x) {
+        return Point { x = x }
+    }
+}
+
+struct Box<T> {
+    T item
+}
+
+enum Color {
+    Red
+    Green
+}
+
+union Shape {
+    Circle(int radius)
+    Empty
+}
+
+alias Big = long
+alias Node = shared Point
+distinct Cents = long
+
+const int Limit = 5
+static int Counter = 0
+
+int secret(int a) {
+    return a + 1
+}
+
+double double(int a) {
+    return a * 2.0
+}
+
+public int open(int a) {
+    return a + 1
+}
+
+T given<T>(T value) {
+    return value
+}
+
+extern {
+    int opterr
+    struct sqlite9
+    int abs(int value)
+}
+
+export int shown(int a) {
+    return a
+}
+
+void main() {
+    print(called())
+}

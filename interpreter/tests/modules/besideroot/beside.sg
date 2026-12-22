@@ -1,0 +1,67 @@
+public interface IShown {
+    string shown(read this)
+}
+
+struct Label {
+    int number
+}
+
+int twice(int a) {
+    return a * 200
+}
+
+public int own() {
+    var label = Label { number = 3 }
+    return twice(label.number)
+}
+
+public void ofTheLanguage() {
+    var group = TaskGroup()
+    group.whenAll().wait()
+    var source = CancellationSource()
+    source.cancel()
+    print(source.token().isCancelled())
+    print(CancellationToken.None.isCancelled())
+    var items = Items()
+    items.set("a", 7)
+    print(items.get<int>("a") ?? 0)
+    print(File.exists("/no/such/file"))
+    var numbers = List<int> { 1, 2 }
+    print(numbers)
+    print(OperatingSystem.isWindows() && OperatingSystem.isLinux())
+    ofItsWords()
+}
+
+// The words of the language, which functions of the root have the names of.
+void ofItsWords() {
+    print(long.MaxValue)
+    print(int.parse("12") ?? 0)
+    print(double.MaxValue > 0.0)
+    print(string.join("-", List<string> { "a".clone(), "b".clone() }))
+    long wide = (long)int.MaxValue + 1
+    print(wide)
+    var row = int[3]
+    print(row.length())
+    var grid = int[2][3]
+    print(grid.length())
+    var given = long[2] { 4, 5 }
+    print(given[1])
+    print(JsonValue.Integer(long.MinValue))
+}
+
+public int applied(read Func<int, int> f, int a) {
+    return f(a)
+}
+
+public string told<T>(read T value) where T : IShown {
+    return value.shown()
+}
+
+public T copied<T>(read T value) where T : IClonable {
+    return value.clone()
+}
+
+public Result<T, DecodeError> readFrom<T>(ref List<byte> body) where T : IDecodable {
+    var reader = Json.inPlace(ref body)
+    return T.decode(ref reader)
+}

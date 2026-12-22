@@ -31,9 +31,10 @@ DESCRIPTION
      A module is a folder, and it is named by its path from the root of the
      program, also from inside another module: use units.wind, even in a file
      of units/. The root is the file given to sg, with the folders beside it
-     as its modules, or every file of the folder given. A module is read only
-     when a file names it, with use or with a full name, so a folder nobody
-     names is not looked at.
+     as its modules, or every file of the folder given. The root has no name,
+     so no use brings its names into a module: what the root files declare is
+     seen in them alone. A module is read only when a file names it, with use
+     or with a full name, so a folder nobody names is not looked at.
 
      A full name, units.format, works with or without use. When two modules
      named with use have the same name, the bare name is an error where it is

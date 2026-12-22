@@ -1,0 +1,101 @@
+// A module is what it is whatever the root files declare (choice 4028): a name of the language
+// is the language's there, also where the root has a type of that name, and a name of the
+// module's own is its own. What the root gives the module by a call it takes: a function as a
+// value, a type in the place of a type parameter.
+use besideroot
+
+struct TaskGroup {
+    int size
+}
+
+struct CancellationSource {
+    int size
+}
+
+struct CancellationToken {
+    int size
+}
+
+struct Items {
+    int size
+}
+
+struct File {
+    string path
+}
+
+struct List {
+    int size
+}
+
+struct OperatingSystem {
+    string name
+}
+
+struct Label : IClonable, IShown {
+    string text
+
+    public string shown(read this) {
+        return $"label {this.text}".toString()
+    }
+}
+
+// A module's type parameter of this name is its own.
+struct T {
+    int own
+}
+
+struct Point : IDecodable {
+    public int x
+}
+
+int twice(int a) {
+    return a * 2
+}
+
+// A function may have the name of a word of the language, and hides no type.
+long long(int a) {
+    return a
+}
+
+double double(int a) {
+    return a * 2.0
+}
+
+string string(int a) {
+    return a.toString()
+}
+
+int int(int a) {
+    return a
+}
+
+void main() {
+    print(string(int(3)))
+    print(double(4))
+    print(long(5))
+    ofTheLanguage()
+    print(own())
+    print(applied(twice, 4))
+    print(applied(a => twice(a) + 1, 4))
+    print(told(Label { text = "one" }))
+    print(copied(Label { text = "two" }).text)
+    var body = std.List<byte>()
+    body.addAll("{\"x\":4}".asBytes())
+    match readFrom<Point>(ref body) {
+        Ok(point) => print(point.x)
+        Error(e) => print(e)
+    }
+    print(T { own = 6 }.own)
+    var group = TaskGroup { size = 1 }
+    var source = CancellationSource { size = group.size + 1 }
+    var token = CancellationToken { size = source.size + 1 }
+    var items = Items { size = token.size + 1 }
+    print(items.size)
+    // Beside the program's own, the language's are written with `std.` in front (choice 2251).
+    print(std.CancellationToken.None.isCancelled())
+    print(std.CancellationSource().token().isCancelled())
+    var held = std.Items()
+    held.set("a", 5)
+    print(held.get<int>("a") ?? 0)
+}

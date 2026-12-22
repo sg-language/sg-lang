@@ -1,0 +1,6 @@
+error: there is no type named `Point`
+  the root files of the program declare a `Point`, which only they see: what a module uses is in the module, or in one it names with `use`
+  a type is one of the language, such as `int`, `string`, `List<T>` or `Duration`, one of the program, or a `public` one of a module named with `use`
+  --> error_type_of_the_root/kit/types.sg:1:16
+ 1 | public int xOf(Point? point) {
+   |                ^^^^^^

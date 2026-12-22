@@ -1,7 +1,7 @@
 // A type of the program may take the name of a type of the language (`List`, `File`, `IoError`,
-// `StreamReader`, `TaskGroup`, `Memory`): the program's comes first, and the language's is
-// written with its module, `std.List<int>`. Only `Result`, `Task` and `Func`, and the words of
-// the language (`int`, `string`, ...), keep their names.
+// `StreamReader`, `TaskGroup`, `CancellationToken`, `Items`, `Memory`): the program's comes
+// first, and the language's is written with its module, `std.List<int>`. Only `Result`, `Task`
+// and `Func`, and the words of the language (`int`, `string`, ...), keep their names.
 struct List {
     int count
 }
@@ -40,6 +40,14 @@ struct StreamReader {
 }
 
 struct TaskGroup {
+    int size
+}
+
+struct CancellationToken {
+    int size
+}
+
+struct Items {
     int size
 }
 
@@ -101,6 +109,14 @@ void main() {
     print(g.size)
     var group = std.TaskGroup()
     group.whenAll().wait()
+    var token = CancellationToken { size = 6 }
+    print(token.size)
+    print(std.CancellationToken.None.isCancelled())
+    var items = Items { size = 7 }
+    print(items.size)
+    var held = std.Items()
+    held.set("size", items.size + 1)
+    print(held.get<int>("size") ?? 0)
     print(Channel(1))
     print(HashMap)
     var counts = std.HashMap<string, int>()

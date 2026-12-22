@@ -1,0 +1,11 @@
+// A package sees nothing of the program it is in, its functions neither (choice 4028), and is
+// told nothing of what the program declares.
+use nosy
+
+public int secret(int a) {
+    return a + 1
+}
+
+void main() {
+    print(count())
+}
