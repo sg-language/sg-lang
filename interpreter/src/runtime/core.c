@@ -4321,7 +4321,12 @@ static bool sg_words_next(sg_iter* it, sg_str* out) {
     int n;
     while (at < len && sg_is_space(sg_decode(p + at, &n))) at += n;
     int64_t start = at;
-    while (at < len && !sg_is_space(sg_decode(p + at, &n))) at += n;
+    for (; at < len; at += n) {
+        /* No byte from `!` to 0xC1 starts white space: they are the rest of ASCII, and the bytes that
+           go on with a character. */
+        while (at < len && (uint8_t)(p[at] - 0x21) <= 0xC1 - 0x21) at++;
+        if (at >= len || sg_is_space(sg_decode(p + at, &n))) break;
+    }
     it->at = at;
     if (start == at) return false;
     *out = (sg_str){ p + start, at - start };
