@@ -4363,8 +4363,8 @@ static bool sg_split_next(sg_iter* it, sg_str* out) {
     int64_t end;
     /* Most parts are short: a separator of one byte is looked for in the next eight with no call. The
        first of the bytes `sg_ctrl_tag` names is always one, whichever byte is sought. */
-    uint64_t near = sep.len == 1 && rest.len >= 8 ? sg_ctrl_tag(sg_ctrl_at(rest.ptr), sep.ptr[0]) : 0;
-    if (near) end = sg_ctrl_first(near);
+    uint64_t marked = sep.len == 1 && rest.len >= 8 ? sg_ctrl_tag(sg_ctrl_at(rest.ptr), sep.ptr[0]) : 0;
+    if (marked) end = sg_ctrl_first(marked);
     else end = sg_find(rest, sep);
     if (end < 0) { it->done = true; *out = rest; return true; }
     *out = (sg_str){ rest.ptr, end };
