@@ -1,0 +1,17 @@
+[package]
+name = "crypto"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# `ring`, and once more `aws-lc-rs`, which has `ring`'s calls over AWS's library of C and assembly:
+# the two rustls takes its arithmetic from.
+[features]
+default = ["ring"]
+ring = ["dep:ring"]
+aws-lc-rs = ["dep:aws-lc-rs"]
+
+[dependencies]
+ring = { version = "0.17.14", optional = true }
+aws-lc-rs = { version = "1.20.0", optional = true }
+rustls-pki-types = { version = "1", features = ["std"] }

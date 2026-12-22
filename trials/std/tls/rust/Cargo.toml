@@ -1,0 +1,11 @@
+[package]
+name = "tls"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# `rustls` through `tokio-rustls`, with its arithmetic from `aws-lc-rs`, which it takes when nothing
+# is said; it calls the one of `ring` deprecated.
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws-lc-rs"] }

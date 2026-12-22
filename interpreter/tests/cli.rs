@@ -3370,6 +3370,60 @@ fn the_trials_of_uuid_url_decimal_and_regex() {
     }
 }
 
+/// The trials of `std.crypto` and `std.tls` (choices 4042 and 4046), run small, compiled, and the
+/// quick ones interpreted: each prints what its versions in Go and in Rust print. The keys and the
+/// certificates are those of `ok_tls_cut_write`.
+#[test]
+fn the_trials_of_crypto_and_tls() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_trials_of_crypto_and_tls");
+    let held = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/std/tls/ok_tls_cut_write.in")).unwrap();
+    let part = |name: &str| {
+        let after = held.split(&format!("== {name}\n")).nth(1).unwrap();
+        after.split("\n== ").next().unwrap().replace("TESTING KEY", "PRIVATE KEY")
+    };
+    for (file, name) in [("root.pem", "root"), ("chain.pem", "p256"), ("key.pem", "p256 key")] {
+        std::fs::write(dir.join(file), part(name)).unwrap();
+    }
+    let agreed = "TLS 1.3, AES-128-GCM, X25519 true\n";
+    let echoed = format!("bytes 5120\nsum 360\n{agreed}");
+    let opened = format!("bytes 9\nsum 0\n{agreed}");
+    let streamed = format!("bytes 1048576\nsum 1687552\n{agreed}");
+    // The trial, its arguments, whether it is interpreted too, its exit code and what it prints.
+    let cases: [(&str, &[&str], bool, i32, &str); 11] = [
+        ("crypto", &["aead", "aes128", "65536", "1"], true, 0, "pieces 16\ntags 1816\nsum 2040\n"),
+        ("crypto", &["aead", "aes256", "65536", "1"], false, 0, "pieces 16\ntags 1946\nsum 2040\n"),
+        ("crypto", &["aead", "chacha20", "65536", "1"], true, 0, "pieces 16\ntags 2156\nsum 2040\n"),
+        ("crypto", &["agree", "x25519", "3"], true, 0, "secrets 3\nthe same 3\n"),
+        ("crypto", &["agree", "p256", "3"], true, 0, "secrets 3\nthe same 3\n"),
+        ("crypto", &["sign", "p256", "3", "key.pem"], true, 0, "signatures 3\nthe last one good true\n"),
+        ("crypto", &["verify", "p256", "3", "key.pem"], true, 0, "signatures 3\ngood 3\nof another message false\n"),
+        ("crypto", &["sign", "rsa", "1", "none.pem"], true, 1, ""),
+        ("tls", &["handshakes", ".", "9", "4"], true, 0, &opened),
+        ("tls", &["echo", ".", "64", "8", "10"], false, 0, &echoed),
+        ("tls", &["stream", ".", "1", "4096"], false, 0, &streamed),
+    ];
+    let trials: Vec<(&str, (String, String))> = std::thread::scope(|s| {
+        let built: Vec<_> = ["crypto", "tls"].into_iter().map(|m| (m, s.spawn(|| std_trial(&dir, m)))).collect();
+        built.into_iter().map(|(m, b)| (m, b.join().unwrap())).collect()
+    });
+    for (trial, args, both, code, expected) in cases {
+        let (source, built) = &trials.iter().find(|(name, _)| *name == trial).unwrap().1;
+        let mut runs = vec![("compiled", ran(&Command::new(built).args(args).current_dir(&dir).stdin(Stdio::null()).finished()))];
+        if both {
+            let mut words = vec![source.as_str()];
+            words.extend_from_slice(args);
+            runs.push(("interpreted", ran(&sg(&dir, &words))));
+        }
+        for (way, (exit, printed, error)) in runs {
+            assert_eq!((exit, printed.as_str()), (code, expected), "{trial} {args:?}, {way}: {error}");
+            assert_eq!(error.is_empty(), code == 0, "{trial} {args:?}, {way}: {error}");
+        }
+    }
+}
+
 /// A way of running a program: the exit code, the output and the standard error.
 type Run<'a> = dyn Fn(&[&str]) -> (i32, String, String) + 'a;
 
