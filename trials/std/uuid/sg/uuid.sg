@@ -1,0 +1,153 @@
+// `uuid`: `Uuid` measured (choices 4042 to 4045). Five ways of using it:
+//
+//     uuid v4 COUNT      COUNT ids of version 4 made
+//     uuid v7 COUNT      COUNT ids of version 7 made
+//     uuid write COUNT   COUNT ids written as text into a buffer kept from one to the next
+//     uuid read COUNT    COUNT texts read, 1,024 of them in turn
+//     uuid sort COUNT    COUNT ids of version 4 put in order
+//
+// The random bits of an id made are not the same in each language, so `v4` and `v7` print whether
+// they look random, the bits set lying within six standard deviations of half, whether each id
+// names its version and variant, and for `v7` whether none is of a time before the run. Go and
+// Rust make each id of version 7 greater than the one before, Go by running ahead of the clock and
+// Rust by a counter in the last 8 bytes, which SG does not promise: `v7` looks at the bits of the
+// last 4 bytes, random in all three. The ids of the others are made by SplitMix64 from the seed 1, and what is
+// printed is a sum over them. A wrong use is told on the standard error, with exit code 2.
+
+struct SplitMix {
+    ulong state
+
+    ulong next(ref this) {
+        this.state = this.state.wrappingAdd(0x9E3779B97F4A7C15)
+        ulong z = this.state
+        z = (z ^ (z >> 30)).wrappingMultiply(0xBF58476D1CE4E5B9)
+        z = (z ^ (z >> 27)).wrappingMultiply(0x94D049BB133111EB)
+        return z ^ (z >> 31)
+    }
+}
+
+// An id of version 4 whose random bits are those of `random`.
+Uuid drawn(ref SplitMix random) {
+    var high = random.next().toBigEndian()
+    var low = random.next().toBigEndian()
+    var bytes = byte[16]
+    for i in 0..8 {
+        bytes[i] = high[i]
+        bytes[8 + i] = low[i]
+    }
+    bytes[6] = bytes[6] & 0x0F | 0x40
+    bytes[8] = bytes[8] & 0x3F | 0x80
+    return Uuid.fromBytes(bytes)
+}
+
+void v4(long count) {
+    long ones = 0
+    bool named = true
+    for _ in 0..count {
+        var bytes = Uuid.newV4().bytes()
+        ones += ulong.fromBigEndian(bytes[0..8]).countOnes() + ulong.fromBigEndian(bytes[8..16]).countOnes()
+        if bytes[6] >> 4 != 4 || bytes[8] >> 6 != 2 {
+            named = false
+        }
+    }
+    // The bits set: 1 of the version, 1 of the variant and half of the 122 others, with a variance
+    // of 122 / 4.
+    long off = ones - 63 * count
+    print($"ids {count}\nnamed {named}\nbits near half {off * off <= 36 * 61 * count / 2}")
+}
+
+void v7(long count) {
+    long ones = 0
+    bool named = true
+    bool inTime = true
+    long start = DateTime.now().unixMilliseconds()
+    for _ in 0..count {
+        var bytes = Uuid.newV7().bytes()
+        ones += uint.fromBigEndian(bytes[12..16]).countOnes()
+        if bytes[6] >> 4 != 7 || bytes[8] >> 6 != 2 {
+            named = false
+        }
+        if (long)(ulong.fromBigEndian(bytes[0..8]) >> 16) < start {
+            inTime = false
+        }
+    }
+    // Half of the 32 bits, with a variance of 32 / 4.
+    long off = ones - 16 * count
+    print($"ids {count}\nnamed {named}\nin time {inTime}\nbits near half {off * off <= 36 * 8 * count}")
+}
+
+void write(long count) {
+    var random = SplitMix { state = 1 }
+    var text = string.withCapacity(36)
+    long characters = 0
+    long sum = 0
+    for i in 0..count {
+        text.clear()
+        text.write($"{drawn(ref random)}")
+        characters += text.length()
+        sum += text.asBytes()[(nint)(i % 36)]
+    }
+    print($"ids {count}\ncharacters {characters}\nsum {sum}")
+}
+
+void parse(long count) {
+    var random = SplitMix { state = 1 }
+    var texts = List<string>.withCapacity(1024)
+    for _ in 0..1024 {
+        texts.add($"{drawn(ref random)}".toString())
+    }
+    long sum = 0
+    for i in 0..count {
+        match Uuid.parse(texts[(nint)(i % 1024)]) {
+            Ok(id) => {
+                var bytes = id.bytes()
+                sum += bytes[(nint)(i % 16)]
+            }
+            Error(e) => {
+                printError($"uuid: {e}")
+                exit(1)
+            }
+        }
+    }
+    print($"ids {count}\nsum {sum}")
+}
+
+void sort(long count) {
+    var random = SplitMix { state = 1 }
+    var ids = List<Uuid>.withCapacity((nint)count)
+    for _ in 0..count {
+        ids.add(drawn(ref random))
+    }
+    ids.sort()
+    print($"ids {count}")
+    for tenth in 0..10 {
+        nint at = ids.length() * tenth / 10
+        if at < ids.length() {
+            print($"{ids[at]}")
+        }
+    }
+}
+
+void main(List<string> args) {
+    bool known = args.length() == 2 &&
+        (args[0] == "v4" || args[0] == "v7" || args[0] == "write" || args[0] == "read" || args[0] == "sort")
+    long count = -1
+    if known {
+        count = long.parse(args[1]) ?? -1
+    }
+    if count < 0 {
+        printError("usage: uuid v4 COUNT | v7 COUNT | write COUNT | read COUNT | sort COUNT")
+        exit(2)
+    }
+    if args[0] == "v4" {
+        v4(count)
+    } else if args[0] == "v7" {
+        v7(count)
+    } else if args[0] == "write" {
+        write(count)
+    } else if args[0] == "read" {
+        parse(count)
+    } else {
+        sort(count)
+    }
+}

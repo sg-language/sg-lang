@@ -3,7 +3,8 @@
 Programs that people write, written in SG, in Rust and in Zig, the same algorithm each time and written
 plainly, then measured against each other (choices 1418, 1540). Rust and Zig are the languages in SG's
 lane: compiled ahead of time, no collector, memory held and freed by the program; Go, measured in the first
-trial, was left for them. Each difference found is a numbered choice in
+trial, was left for them, and is back beside Rust, in place of Zig, for the modules of `std` measured from 22
+December 2026 on (choice 4042). Each difference found is a numbered choice in
 the [choices of each slice](../design/decisions/README.md), fixed and measured again.
 
 **The numbers are in [`benchmarks/`](../benchmarks/README.md)**: the trials in
@@ -39,6 +40,10 @@ and their tables are in [The library against Rust and Zig](../benchmarks/library
 | [std/time](std/time) | Ten million moments written in ISO 8601, 100 MB of RFC 3339 read, a million moments in a time zone, the clock read ten million times | 153 |
 | [std/random](std/random) | A hundred million numbers, a hundred million in a range, 100 MB of bytes, a million tokens of the system's bytes | 153 |
 | [std/log](std/log) | A million lines, a hundred million that are off, a million from four tasks | 153 |
+| [std/uuid](std/uuid) | Ten million ids of version 4 and of version 7 made, fifty million written and fifty million read, five million put in order; SG, Go and Rust | choice 4042 |
+| [std/url](std/url) | A million addresses read and taken apart, five million links put on the address of a page, five million addresses made from values; SG, Go and Rust | choice 4042 |
+| [std/decimal](std/decimal) | Ten million amounts read, a hundred million additions, twenty million lines of an invoice with their tax rounded, ten million divisions, twenty million written; SG, Go and Rust | choice 4042 |
+| [std/regex](std/regex) | Every match in a text of 100 MB, the groups of each of its lines, a replacement and a split in each, short texts held to a pattern, patterns compiled, a text made to be slow; SG, Go and Rust | choice 4042 |
 | [std/net](std/net) | Echoes of 64 bytes to 64 KB, 1,000 connections at once, 50,000 one after another, 1 GB one way, 100 MB in lines, datagrams, ten million addresses read and written; async and blocking | 154 |
 
 Servers are measured in [server](server) (choices 1698-1707): a store that speaks a part of Redis's protocol,
@@ -48,19 +53,21 @@ C, under one load written in C, on Linux, with their tables in
 
 From slice 180 on a new trial is written in SG alone and measured against the C program it mirrors (`lox`
 against clox), not written again in Rust and Zig: three versions of every program took more time than the
-language could spare. The trials before it keep theirs. [`depot`](depot), the trial of HTTP's two sides, is
+language could spare. The trials before it keep theirs. A module of `std` that had not been measured by
+22 December 2026 is written in SG, Go and Rust, and not in Zig (choice 4042): its folder has `go/` in place of `zig/`. [`depot`](depot), the trial of HTTP's two sides, is
 written in SG, Go and Rust (choice 3445): what it holds them to is how they behave, nine pairs and one model,
 not how fast they are, and Go and Rust are the languages of the server's lane.
 
 ## How they are written (1525-1532)
 
-- Each trial has a folder with `sg/`, `rust/` and `zig/`. Rust uses its standard library and the crates
+- Each trial has a folder with `sg/`, `rust/` and `zig/`, or with `sg/`, `go/` and `rust/` (choice 4042). Rust uses its standard library and the crates
   people use for the job (`regex`), pinned in `Cargo.lock`, and threads rather than an async runtime,
   except where SG's async functions are measured: `std/net` uses `tokio` for its async cases (1678). Zig
   uses its standard library, and a library of C where Zig has none, as Zig programs do: `grep` links
   PCRE2 (with its JIT) through `build.zig` (1541), `std/unicode` ICU4C, Zig having no categories or
   normal forms (1659), and `std/time` the C library's `localtime_r`, Zig having no time zones; its
-  calendar and its ISO 8601 are written by hand (1667). SG uses only what comes with the language.
+  calendar and its ISO 8601 are written by hand (1667). Go uses its standard library, and where that has
+  none the module its people use (`shopspring/decimal`), pinned in `go.sum`. SG uses only what comes with the language.
 - The three give the same output, byte for byte, on the same input; their errors are worded each in its
   own language's way. `tests/cli.rs` (`the_trials`) runs the SG versions interpreted and compiled on a
   megabyte and holds them to what Rust and Zig print, and `grep` to the bytes of lines that are not
@@ -77,7 +84,9 @@ not how fast they are, and Go and Rust are the languages of the server's lane.
   [`inputs/bytes.sg`](inputs/bytes.sg) the bytes that do not compress of `std/compression` and
   `std/encoding`, [`inputs/unicode.sg`](inputs/unicode.sg) the text in many writings of `std/unicode`,
   [`inputs/time.sg`](inputs/time.sg) the moments in RFC 3339 of `std/time`, and
-  [`inputs/address.sg`](inputs/address.sg) the v4 and v6 addresses with their ports of `std/net`; the
+  [`inputs/address.sg`](inputs/address.sg) the v4 and v6 addresses with their ports of `std/net`,
+  [`inputs/url.sg`](inputs/url.sg) the addresses of `std/url`, and [`inputs/decimal.sg`](inputs/decimal.sg)
+  the amounts of `std/decimal`; the
   inputs of `jq` that break things are written by `measure.py` itself.
   The gzip, the archives, the Base64 and the NFD that the programs read are made by Python's `gzip`,
   `zipfile`, `base64` and `unicodedata`, which none of the programs measured is.
@@ -103,7 +112,7 @@ No measurement is made, chosen or reported so that it favours SG. The rules are 
 
 ## Measuring
 
-From the repository's root, with Rust, Zig 0.17, PCRE2, ICU4C and a C compiler installed:
+From the repository's root, with Rust, Go 1.27, Zig 0.17, PCRE2, ICU4C and a C compiler installed:
 
 ```
 python3 trials/measure.py               # every trial: checked, then measured

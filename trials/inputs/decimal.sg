@@ -1,0 +1,46 @@
+// Amounts of money for the trial `std/decimal`: `decimal COUNT SEED` writes COUNT of them, one a
+// line, made by SplitMix64 from SEED (choice 4043): up to a million, one in eight below zero, with
+// two digits after the point on half of the lines and none to four, each as likely, on the others:
+// `48210.55`, `-7`, `913.4075`.
+
+struct SplitMix {
+    ulong state
+
+    ulong next(ref this) {
+        this.state = this.state.wrappingAdd(0x9E3779B97F4A7C15)
+        ulong z = this.state
+        z = (z ^ (z >> 30)).wrappingMultiply(0xBF58476D1CE4E5B9)
+        z = (z ^ (z >> 27)).wrappingMultiply(0x94D049BB133111EB)
+        return z ^ (z >> 31)
+    }
+}
+
+void main(List<string> args) {
+    long count = -1
+    long seed = -1
+    if args.length() == 2 {
+        count = long.parse(args[0]) ?? -1
+        seed = long.parse(args[1]) ?? -1
+    }
+    if count < 0 || seed < 0 {
+        printError("usage: decimal COUNT SEED")
+        exit(2)
+    }
+    var random = SplitMix { state = seed.wrappingToUlong() }
+    var line = string.withCapacity(32)
+    for _ in 0..count {
+        line.clear()
+        if random.next() % 8 == 0 {
+            line.write('-')
+        }
+        line.write($"{1 + random.next() % 999999}")
+        ulong digits = random.next() % 2 == 0 ? 2 : random.next() % 5
+        if digits > 0 {
+            line.write('.')
+            for _ in 0..digits {
+                line.write((char)('0' + (int)(random.next() % 10)))
+            }
+        }
+        print(line)
+    }
+}

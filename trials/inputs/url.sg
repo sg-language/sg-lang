@@ -1,0 +1,77 @@
+// Addresses for the trial `std/url`: `url COUNT SEED` writes COUNT of them, one a line, made by
+// SplitMix64 from SEED (choice 4043). Each is `https`, one in four `http`, a host of a name or, one
+// in sixteen, of an IPv4 address, a port on one in four, a path of 0 to 6 segments, some with
+// letters written `%C5%9F`, a query of 0 to 5 pairs, and on one in eight a fragment. They are
+// written as each of the languages writes them again, so that none of them has more to change:
+// `https://api.example.com:8443/orders/4711/caf%C3%A9?page=3&sort=price#top`.
+
+struct SplitMix {
+    ulong state
+
+    ulong next(ref this) {
+        this.state = this.state.wrappingAdd(0x9E3779B97F4A7C15)
+        ulong z = this.state
+        z = (z ^ (z >> 30)).wrappingMultiply(0xBF58476D1CE4E5B9)
+        z = (z ^ (z >> 27)).wrappingMultiply(0x94D049BB133111EB)
+        return z ^ (z >> 31)
+    }
+
+    // A number from 0 up to `count`, without it.
+    ulong below(ref this, ulong count) {
+        return this.next() % count
+    }
+}
+
+void main(List<string> args) {
+    long count = -1
+    long seed = -1
+    if args.length() == 2 {
+        count = long.parse(args[0]) ?? -1
+        seed = long.parse(args[1]) ?? -1
+    }
+    if count < 0 || seed < 0 {
+        printError("usage: url COUNT SEED")
+        exit(2)
+    }
+    var hosts = List<string> { "example.com", "api.example.com", "shop.example.org", "cdn.static.example.net", "www.example.com.tr", "a.io", "news-of-the-day.example.co.uk", "localhost" }
+    var words = List<string> { "orders", "users", "caf%C3%A9", "images", "2026", "report-final.pdf", "a", "g%C3%BCn%20ayd%C4%B1n", "search", "v1", "index.html", "b%2Fc" }
+    var names = List<string> { "page", "sort", "q", "lang", "utm_source", "id", "from", "filter" }
+    var values = List<string> { "1", "price", "x%26y", "tr", "newsletter-2026-12", "7f3a9c", "2026-12-22", "%C5%9Feker" }
+    var random = SplitMix { state = seed.wrappingToUlong() }
+    var line = string.withCapacity(512)
+    for _ in 0..count {
+        line.clear()
+        line.write(random.below(4) == 0 ? "http://" : "https://")
+        if random.below(16) == 0 {
+            line.write($"10.{random.below(256)}.{random.below(256)}.{random.below(256)}")
+        } else {
+            line.write(hosts[(nint)random.below(8)])
+        }
+        if random.below(4) == 0 {
+            line.write($":{1024 + random.below(60000)}")
+        }
+        var segments = random.below(7)
+        if segments == 0 {
+            line.write('/')
+        }
+        for _ in 0..segments {
+            line.write('/')
+            if random.below(3) == 0 {
+                line.write($"{random.below(1000000)}")
+            } else {
+                line.write(words[(nint)random.below(12)])
+            }
+        }
+        var pairs = random.below(6)
+        for i in 0..pairs {
+            line.write(i == 0 ? '?' : '&')
+            line.write(names[(nint)random.below(8)])
+            line.write('=')
+            line.write(values[(nint)random.below(8)])
+        }
+        if random.below(8) == 0 {
+            line.write("#top")
+        }
+        print(line)
+    }
+}

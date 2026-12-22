@@ -83,14 +83,18 @@ updates:
       - /trials/std/checksum/rust
       - /trials/std/command_line/rust
       - /trials/std/compression/rust
+      - /trials/std/decimal/rust
       - /trials/std/encoding/rust
       - /trials/std/hash/rust
       - /trials/std/json/rust
       - /trials/std/log/rust
       - /trials/std/net/rust
       - /trials/std/random/rust
+      - /trials/std/regex/rust
       - /trials/std/time/rust
       - /trials/std/unicode/rust
+      - /trials/std/url/rust
+      - /trials/std/uuid/rust
       - /trials/std/zip/rust
       - /trials/wc/rust
       - /interpreter/tests/std/regex/regex-suite/differ/rust
@@ -98,6 +102,14 @@ updates:
       interval: monthly
     # A pull request for each folder with something to update, at most five open at once.
     open-pull-requests-limit: 5
+    groups:
+      all:
+        patterns: ["*"]
+  - package-ecosystem: gomod
+    directories:
+      - /trials/std/decimal/go
+    schedule:
+      interval: monthly
     groups:
       all:
         patterns: ["*"]

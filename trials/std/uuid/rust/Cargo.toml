@@ -1,0 +1,18 @@
+[package]
+name = "uuid-trial"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "uuid"
+path = "src/main.rs"
+
+# `uuid` as people use it, its random bytes the system's, a call for each id; with the feature
+# `fast-rng`, which its page names for making many, they come from `rand`'s generator, kept by each
+# thread and seeded by the system.
+[features]
+fast-rng = ["uuid/fast-rng"]
+
+[dependencies]
+uuid = { version = "1.29.3", features = ["v4", "v7"] }

@@ -3308,6 +3308,68 @@ fn the_trial_of_random() {
     assert_eq!(compiled(&["numbers", "many"]).0, 2, "a wrong use");
 }
 
+/// The trials of `Uuid`, `Url`, `decimal` and `Regex` (choices 4042 to 4044), run small, interpreted
+/// and compiled: each prints what its versions in Go and in Rust print.
+#[test]
+fn the_trials_of_uuid_url_decimal_and_regex() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_trials_of_uuid_url_decimal_and_regex");
+    std::fs::write(dir.join("urls.txt"), "https://example.com/a%20b?x=1#top\nhttp://10.1.2.3:8080/\nhttps://a.io/\n").unwrap();
+    std::fs::write(dir.join("bad-urls.txt"), "https://exa mple.com/\n").unwrap();
+    std::fs::write(dir.join("amounts.txt"), "12.50\n-7\n0.0375\n1000000\n").unwrap();
+    std::fs::write(dir.join("bad-amounts.txt"), "1.2.3\n").unwrap();
+    let log = "2026-11-01T00:00:02Z INFO  ada39@example.com PUT /api/items/710 in 762 ms: lock Größe\r\n\
+               2026-11-01T00:00:03Z TRACE alan46@example.com GET /login3497 in 809 ms: fetched 日本\n";
+    std::fs::write(dir.join("t.log"), log).unwrap();
+    let cases: [(&str, &[&str], i32, &str); 26] = [
+        ("uuid", &["v4", "1000"], 0, "ids 1000\nnamed true\nbits near half true\n"),
+        ("uuid", &["v7", "1000"], 0, "ids 1000\nnamed true\nin time true\nbits near half true\n"),
+        ("uuid", &["write", "1000"], 0, "ids 1000\ncharacters 36000\nsum 67449\n"),
+        ("uuid", &["read", "1000"], 0, "ids 1000\nsum 127420\n"),
+        ("uuid", &["sort", "1"], 0, "ids 1\nSORTED"),
+        ("uuid", &["v5", "1"], 2, ""),
+        ("url", &["parse", "urls.txt"], 0, "addresses 3\nhosts 23\nports 8966\npaths 8\nqueries 3\nfragments 3\n"),
+        ("url", &["parse", "bad-urls.txt"], 1, ""),
+        ("url", &["resolve", "8"], 0, "addresses 8\nbytes 356\nsum 715\n"),
+        ("url", &["build", "64"], 0, "addresses 64\nbytes 4382\nsum 5734\n"),
+        ("url", &["build", "many"], 2, ""),
+        ("decimal", &["parse", "amounts.txt"], 0, "amounts 4\ntotal 1000005.5375\n"),
+        ("decimal", &["parse", "bad-amounts.txt"], 1, ""),
+        ("decimal", &["add", "1000"], 0, "amounts 1000\ntotal 5066224.58\n"),
+        ("decimal", &["invoice", "1000"], 0, "lines 1000\nnet 253450418.86\ntax 26531647.14\ntotal 279982066.00\n"),
+        ("decimal", &["divide", "1000"], 0, "amounts 1000\ntotal 261020.2634\n"),
+        ("decimal", &["write", "1000"], 0, "amounts 1000\nbytes 6887\nsum 51431\n"),
+        ("regex", &["find", "[a-z]+[0-9]+@example\\.com", "t.log"], 0, "matches 2\nstarts 143\nbytes 35\n"),
+        ("regex", &["find", "a(", "t.log"], 2, ""),
+        ("regex", &["fields", "t.log"], 0, "lines 2\npeople 35\nmilliseconds 1571\nmessages 26\n"),
+        ("regex", &["fields", "urls.txt"], 1, ""),
+        ("regex", &["replace", "t.log"], 0, "lines 2\nbytes 159\n"),
+        ("regex", &["split", "t.log"], 0, "lines 2\npieces 20\nlast 13\n"),
+        ("regex", &["check", "80"], 0, "texts 80\nmatched 40\n"),
+        ("regex", &["compile", "8"], 0, "patterns 8\ngroups 7\n"),
+        ("regex", &["hostile", "1000"], 0, "letters 1000\nmatched true\nwith another at its end false\n"),
+    ];
+    let sorted = "910a2dec-8902-4cc1-beeb-8da1658eec67\n".repeat(10);
+    let trials: Vec<(&str, (String, String))> = std::thread::scope(|s| {
+        let built: Vec<_> = ["uuid", "url", "decimal", "regex"].into_iter().map(|m| (m, s.spawn(|| std_trial(&dir, m)))).collect();
+        built.into_iter().map(|(m, b)| (m, b.join().unwrap())).collect()
+    });
+    for (trial, args, code, expected) in cases {
+        let (source, built) = &trials.iter().find(|(name, _)| *name == trial).unwrap().1;
+        let expected = expected.replace("SORTED", &sorted);
+        let mut words = vec![source.as_str()];
+        words.extend_from_slice(args);
+        let interpreted = ran(&sg(&dir, &words));
+        let compiled = ran(&Command::new(built).args(args).current_dir(&dir).stdin(Stdio::null()).finished());
+        for (way, (exit, printed, error)) in [("interpreted", interpreted), ("compiled", compiled)] {
+            assert_eq!((exit, &printed), (code, &expected), "{trial} {args:?}, {way}: {error}");
+            assert_eq!(error.is_empty(), code == 0, "{trial} {args:?}, {way}: {error}");
+        }
+    }
+}
+
 /// A way of running a program: the exit code, the output and the standard error.
 type Run<'a> = dyn Fn(&[&str]) -> (i32, String, String) + 'a;
 

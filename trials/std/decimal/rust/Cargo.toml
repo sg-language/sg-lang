@@ -1,0 +1,10 @@
+[package]
+name = "decimal"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# `rust_decimal`, the decimal Rust's people keep money in: 96 bits of digits, a sign and up to 28
+# places, as SG's `decimal` is.
+[dependencies]
+rust_decimal = "1.43.0"
