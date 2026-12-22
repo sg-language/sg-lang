@@ -153,7 +153,10 @@ open: a bound on connections and on their life, a time on every call, and trying
    `std` gives the handlers of trying again, of time, of a breaker, of a limit on rate, of the log, and of
    decompression; [`observability.md`](observability.md) adds `traceparent` to every call. A test gives the client
    a handler that answers in memory, or the server in memory of [part 6](http-framework.md#the-server-in-memory),
-   and no socket is opened.
+   and no socket is opened. *Built ([choices 4037 to
+   4039](../../decisions/2026-12-22.md#an-answer-over-a-stream-and-the-doors-not-opened)):* a handler gives an answer
+   over a stream with `HttpAnswer.reading`, over the one it got too, which is how a package opens a coding `std` does
+   not.
 
 ## Trying again
 

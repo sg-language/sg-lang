@@ -71,7 +71,9 @@ memory it holds; and the speed of the libraries of C that the rivals call.
    BREACH reads a secret from the size of a compressed answer that also holds what an attacker sent).
 
 5. **A client asks for all four** and decompresses what comes, within the bounds of proposal 6; a server takes a
-   request's body in them when the route allows it ([part 8](http-middleware.md#limits)).
+   request's body in them when the route allows it ([part 8](http-middleware.md#limits)). Until then, and for any other
+   coding, a handler of the client opens it with `HttpAnswer.reading` ([choice
+   4037](../../decisions/2026-12-22.md#an-answer-over-a-stream-and-the-doors-not-opened)).
 
 ## Bounds
 

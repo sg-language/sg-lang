@@ -1,0 +1,79 @@
+read whole:
+  200 /text, connection 1, asked x-pairs, content-encoding -, content-length -
+  10 bytes: aaaabbbcd
+  200 /text, connection 1, asked x-pairs, content-encoding -, content-length -
+  10 bytes: aaaabbbcd
+  200 /plain, connection 1, asked x-pairs, content-encoding -, content-length 10
+  10 bytes: as it came
+in pieces:
+  [aaa][abb][bcd][], an empty buffer 0, after the end 0
+as JSON:
+  7777 xxxx
+  the remote answered 404
+closed unread, near its end:
+  200 /text, connection 1, asked x-pairs, content-encoding -, content-length -
+  10 bytes: aaaabbbcd
+past maxBodyBytes, then another connection:
+  200 /large, connection 1, asked x-pairs, content-encoding -, content-length -
+  the body: the answer is larger than the limit
+  200 /text, connection 2, asked x-pairs, content-encoding -, content-length -
+  10 bytes: aaaabbbcd
+closed far from its end, then another connection:
+  200 /text, connection 3, asked x-pairs, content-encoding -, content-length -
+  10 bytes: aaaabbbcd
+one that does not open:
+  200 /cut, connection 3, asked x-pairs, content-encoding -, content-length -
+  the body: a read or a write failed: invalid data
+  200 /text, connection 3, asked x-pairs, content-encoding -, content-length -
+  10 bytes: aaaabbbcd
+waiting on the thread:
+  200 /text, connection 4, asked x-pairs, content-encoding -, content-length -
+  aaaabbbcd
+  10 bytes, an empty buffer 0, after the end 0
+  200 /large, connection 4, asked x-pairs, content-encoding -, content-length -
+  the body: the answer is larger than the limit
+  the body: a read or a write failed: invalid data
+a stream of the program's own:
+  203 /own, connection -, asked -, content-encoding -, content-length -
+  14 bytes: of the program
+  longer than the client's maxBodyBytes:
+  203 /own, connection -, asked -, content-encoding -, content-length -
+  the body: the answer is larger than the limit
+  exactly so long:
+  203 /own, connection -, asked -, content-encoding -, content-length -
+  14 bytes: of the program
+  failing:
+  203 /own, connection -, asked -, content-encoding -, content-length -
+  the body: a read or a write failed: connection reset
+  never ending, past the time of the call:
+  203 /own, connection -, asked -, content-encoding -, content-length -
+  the body: the remote was silent past the time limit
+  never ending, the caller's token cancelled:
+  the body: the call was cancelled
+handlers around one another:
+  200 /canned, connection -, asked -, content-encoding -, content-length -
+  9 bytes: IN MEMORY
+  200 /text, connection 6, asked x-pairs, content-encoding -, content-length -
+  10 bytes: AAAABBBCD
+  200 /plain, connection 6, asked x-pairs, content-encoding -, content-length 10
+  10 bytes: AS IT CAME
+no client:
+  alone
+  https://a.example/b
+  5
+  connection reset
+  connection reset
+  5
+  connection reset
+  connection reset
+  5
+  0
+  0
+over HTTP/2:
+  200 /text, connection 1, asked -, content-encoding -, content-length -
+  10 bytes: aaaabbbcd
+  [aaa][abb][bcd][], an empty buffer 0, after the end 0
+  200 /large, connection 1, asked -, content-encoding -, content-length -
+  the body: the answer is larger than the limit
+  200 /text, connection 1, asked -, content-encoding -, content-length -
+  10 bytes: aaaabbbcd

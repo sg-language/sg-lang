@@ -251,6 +251,12 @@ built of the framework, routing and the middleware leaves `std` for packages, ke
    output given the lines in batches on a task of its own, ended by the `LogFeed` that `Log.sendTo` gives, at a
    `try` too (built, [4011 to 4017](../../decisions/2026-12-21.md#the-outputs-of-the-log)); in four pull requests,
    proven by an output into a table of SQLite and one over TCP.
+   The rest were gone over on 22 December 2026 and are built: `tls` and `crypto`, the certificate of a name and a key
+   held elsewhere ([4030 to 4033](../../decisions/2026-12-22.md#a-certificate-and-a-key-from-elsewhere)), and
+   certificates read again from their files ([4034 to
+   4036](../../decisions/2026-12-22.md#certificates-in-files-taken-again)); for `compression`, an answer over a stream,
+   with which a handler of the client opens any coding; `net`, `hash` and `time` get none ([4037 to
+   4040](../../decisions/2026-12-22.md#an-answer-over-a-stream-and-the-doors-not-opened)).
 
 Then each module of the library is measured ([choice
 3310](../../decisions/2026-12-11.md#the-start-of-the-part-of-cryptography)), the server's memory of a connection,

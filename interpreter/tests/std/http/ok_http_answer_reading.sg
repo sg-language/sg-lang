@@ -1,0 +1,516 @@
+// An answer whose body is read from a stream (choices 4037 to 4039), as a package gives one that
+// opens a coding `std` does not know: `HttpAnswer.reading` over the answer a handler got, against a
+// server over TCP that says which connection answered. The body read whole, in small pieces, as
+// JSON and by the twins that wait; the address after a redirect kept; the connection back in the
+// pool once the body is read to its end or closed near it, and closed when it is let go of far from
+// its end; one that does not open; what it opens into held to the client's `maxBodyBytes`; a stream
+// of the program's own ended by the call's time and by the caller's token, its failure given, its
+// end told again; one over another; one no client gave; and the same over HTTP/2.
+
+// Opens `x-pairs`: a count and a byte in turn, each byte repeated so many times. It owns the answer
+// it reads, and never closes it.
+struct Pairs : IHttpBodyStream {
+    HttpAnswer inner
+    List<byte> packed
+    nint at
+    nint filled
+    // What is left to give of the pair read last.
+    int left
+    byte value
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        nint n = 0
+        while n < buffer.length() {
+            if this.left > 0 {
+                buffer[n] = this.value
+                this.left -= 1
+                n += 1
+                continue
+            }
+            if this.filled - this.at < 2 {
+                if n > 0 {
+                    break
+                }
+                var kept = this.filled - this.at
+                if kept == 1 {
+                    this.packed[0] = this.packed[this.at]
+                }
+                this.at = 0
+                var got = try await this.inner.readBytesAsync(ref this.packed[kept..], token)
+                this.filled = kept + got
+                if got == 0 {
+                    if kept > 0 {
+                        return Error(IoError.InvalidData)
+                    }
+                    return Ok(0)
+                }
+                continue
+            }
+            this.left = (int)this.packed[this.at]
+            this.value = this.packed[this.at + 1]
+            this.at += 2
+            if this.left == 0 {
+                return Error(IoError.InvalidData)
+            }
+        }
+        return Ok(n)
+    }
+}
+
+// Asks for `x-pairs` and opens it: what a package of brotli writes.
+struct OpensPairs : IHttpClientHandler {
+    public async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next, read CancellationToken token) {
+        _ = request.headers.set("accept-encoding", "x-pairs")
+        var answer = try await next.sendAsync(ref request, token)
+        if (answer.headers().get("content-encoding") ?? "") != "x-pairs" {
+            return Ok(answer)
+        }
+        var status = answer.status()
+        var url = answer.url().clone()
+        var headers = answer.headers().clone()
+        _ = headers.remove("content-encoding")
+        _ = headers.remove("content-length")
+        var body = new Pairs { inner = answer, packed = List<byte>.repeat(0, 1000), at = 0, filled = 0, left = 0, value = 0 }
+        return Ok(HttpAnswer.reading(status, headers, body, url))
+    }
+}
+
+// Gives `text` once, then ends, waits for ever, or fails.
+enum After : ICopyable, IEquatable {
+    End
+    Wait
+    Fail
+}
+
+struct Said : IHttpBodyStream {
+    string text
+    bool said
+    After after
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        if !this.said {
+            this.said = true
+            var bytes = this.text.asBytes()
+            buffer[..bytes.length()].copyFrom(bytes)
+            return Ok(bytes.length())
+        }
+        if this.after == After.Wait {
+            if await Task.delay(60000, token) is Error(e) {
+                return Error(IoError.Cancelled(e))
+            }
+        }
+        if this.after == After.Fail {
+            return Error(IoError.ConnectionReset)
+        }
+        return Ok(0)
+    }
+}
+
+// Answers itself, over a stream of its own.
+struct Own : IHttpClientHandler {
+    After after
+
+    public async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next, read CancellationToken token) {
+        _ = next
+        _ = token
+        var headers = HttpHeaders()
+        _ = headers.add("x-path", request.url.path())
+        return Ok(HttpAnswer.reading(203, headers, new Said { text = "of the program", said = false, after = this.after }))
+    }
+}
+
+// Gives the body of any answer on as it comes, its small letters as capitals: over an answer that
+// came, over one that another handler made in memory, and over one it opened.
+struct Capitals : IHttpBodyStream {
+    HttpAnswer inner
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        var n = try await this.inner.readBytesAsync(ref buffer, token)
+        for i in 0..n {
+            if buffer[i] >= 97 && buffer[i] <= 122 {
+                buffer[i] -= 32
+            }
+        }
+        return Ok(n)
+    }
+}
+
+struct Shouts : IHttpClientHandler {
+    public async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next, read CancellationToken token) {
+        var answer = try await next.sendAsync(ref request, token)
+        var status = answer.status()
+        var headers = answer.headers().clone()
+        var url = answer.url().clone()
+        return Ok(HttpAnswer.reading(status, headers, new Capitals { inner = answer }, url))
+    }
+}
+
+struct Canned : IHttpClientHandler {
+    public async Result<HttpAnswer, HttpClientError> sendAsync(read this, ref HttpRequestMessage request, read NextHandler next, read CancellationToken token) {
+        if request.url.path() != "/canned" {
+            return await next.sendAsync(ref request, token)
+        }
+        var body = List<byte>()
+        body.addAll("in memory".asBytes())
+        return Ok(HttpAnswer(200, HttpHeaders(), body))
+    }
+}
+
+List<byte> pairs(read byte[] text) {
+    var packed = List<byte>()
+    nint i = 0
+    while i < text.length() {
+        nint end = i + 1
+        while end < text.length() && text[end] == text[i] && end - i < 255 {
+            end += 1
+        }
+        packed.add((byte)(end - i))
+        packed.add(text[i])
+        i = end
+    }
+    return packed
+}
+
+async Result<void, IoError> serve(TcpStream stream, int id) {
+    var conn = HttpConnection(stream)
+    while try await conn.receiveHeadAsync() {
+        var target = conn.request().target().clone()
+        var asked = (string.fromUtf8(conn.request().header("accept-encoding") ?? "-".asBytes()) ?? "?").clone()
+        try conn.addHeader("x-asked", asked)
+        try conn.addHeader("x-connection", $"{id}".toString())
+        if target == "/moved" {
+            try conn.addHeader("location", "/text")
+            try await conn.respondAsync(302, "text/plain", "moved".asBytes())
+            continue
+        }
+        if target == "/plain" {
+            try await conn.respondAsync(200, "text/plain", "as it came".asBytes())
+            continue
+        }
+        var packed = pairs("aaaabbbcd\n".asBytes())
+        if target == "/json" {
+            packed = pairs("{\"id\":7777,\"name\":\"xxxx\"}".asBytes())
+        } else if target == "/large" {
+            // 200 KB as it goes, 25 MB opened.
+            packed = List<byte>()
+            for _ in 0..100000 {
+                packed.add(255)
+                packed.add(65)
+            }
+        } else if target == "/cut" {
+            packed.add(9)
+        }
+        try conn.addHeader("content-encoding", "x-pairs")
+        try await conn.respondAsync(target == "/missing" ? 404 : 200, "text/plain", packed)
+    }
+    try await conn.closeAsync()
+    return Ok()
+}
+
+async Result<void, IoError> serveAll(TcpListener listener, CancellationToken stop) {
+    var tasks = List<Task<Result<void, IoError>>>()
+    var id = 0
+    while true {
+        match await listener.acceptAsync(stop) {
+            Ok(stream) => {
+                id += 1
+                tasks.add(serve(stream, id))
+            }
+            Error(_) => break
+        }
+    }
+    while tasks.length() > 0 {
+        _ = await Task.whenAny(ref tasks)
+    }
+    return Ok()
+}
+
+Url at(read Url base, read string path) {
+    var to = Url.parse(path) ?? panic("not an address")
+    return base.resolve(to)
+}
+
+HttpRequestMessage get(read Url base, read string path) {
+    return HttpRequestMessage(HttpMethod.Get, at(base, path))
+}
+
+// The answer to a request that does not fail.
+async HttpAnswer sent(read HttpClient api, HttpRequestMessage request) {
+    match await api.sendAsync(request, CancellationToken.None) {
+        Ok(answer) => return answer
+        Error(e) => panic($"{e}")
+    }
+}
+
+string told(Result<nint, IoError> got) {
+    match got {
+        Ok(n) => return $"{n}".toString()
+        Error(e) => return $"{e}".toString()
+    }
+}
+
+string headersOf(read HttpAnswer answer) {
+    var headers = answer.headers()
+    return $"{answer.status()} {answer.url().path()}, connection {headers.get("x-connection") ?? "-"}, asked {headers.get("x-asked") ?? "-"}, content-encoding {headers.get("content-encoding") ?? "-"}, content-length {headers.get("content-length") ?? "-"}".toString()
+}
+
+HttpClient client(IHttpClientHandler* handler, long maxBodyBytes, int timeout) {
+    var handlers = List<IHttpClientHandler*>()
+    handlers.add(handler)
+    return HttpClient(HttpClientOptions {
+        addresses = AddressPolicy.Any, handlers = handlers, timeout = timeout, connection = HttpClientConnectionOptions { maxBodyBytes = maxBodyBytes }
+    })
+}
+
+async void whole(read HttpClient api, read Url base, read string path) {
+    match await api.sendAsync(get(base, path), CancellationToken.None) {
+        Ok(answer) => {
+            print($"  {headersOf(answer)}")
+            match await answer.readAllBytesAsync(CancellationToken.None) {
+                Ok(body) => print($"  {body.length()} bytes: {(string.fromUtf8(body[..body.length().min(40)]) ?? "?").trim()}")
+                Error(e) => print($"  the body: {e}")
+            }
+        }
+        Error(e) => print($"  {path}: {e}")
+    }
+}
+
+// Reads three bytes at a time to the end, then once more.
+async Result<void, IoError> pieces(read HttpClient api, read Url base, read string path) {
+    match await api.sendAsync(get(base, path), CancellationToken.None) {
+        Ok(answer) => {
+            var buffer = byte[3](0)
+            var said = string.withCapacity(60)
+            var nothing = told(await answer.readBytesAsync(ref buffer[..0]))
+            while true {
+                var n = try await answer.readBytesAsync(ref buffer[..])
+                if n == 0 {
+                    break
+                }
+                said.write($"[{(string.fromUtf8(buffer[..n]) ?? "?").trim()}]")
+            }
+            var again = told(await answer.readBytesAsync(ref buffer[..]))
+            print($"  {said}, an empty buffer {nothing}, after the end {again}")
+            try await answer.closeAsync()
+        }
+        Error(e) => print($"  {path}: {e}")
+    }
+    return Ok()
+}
+
+struct Named : IDecodable {
+    int id
+    string name
+}
+
+async Result<void, IoError> opened(Url base) {
+    var api = client(new OpensPairs {}, 100000, 30000)
+    print("read whole:")
+    await whole(api, base, "/text")
+    await whole(api, base, "/moved")
+    await whole(api, base, "/plain")
+    print("in pieces:")
+    try await pieces(api, base, "/text")
+    print("as JSON:")
+    match await api.getJsonAsync<Named>(at(base, "/json"), CancellationToken.None) {
+        Ok(value) => print($"  {value.id} {value.name}")
+        Error(e) => print($"  {e}")
+    }
+    match await api.getJsonAsync<Named>(at(base, "/missing"), CancellationToken.None) {
+        Ok(value) => print($"  {value.id} {value.name}")
+        Error(e) => print($"  {e}")
+    }
+    print("closed unread, near its end:")
+    var near = await sent(api, get(base, "/text"))
+    try await near.closeAsync()
+    await whole(api, base, "/text")
+    print("past maxBodyBytes, then another connection:")
+    await whole(api, base, "/large")
+    await whole(api, base, "/text")
+    print("closed far from its end, then another connection:")
+    var far = await sent(api, get(base, "/large"))
+    try await far.closeAsync()
+    await whole(api, base, "/text")
+    print("one that does not open:")
+    await whole(api, base, "/cut")
+    await whole(api, base, "/text")
+    return Ok()
+}
+
+// The twins that wait on the thread.
+Result<void, IoError> waited(Url base) {
+    var api = client(new OpensPairs {}, 100000, 30000)
+    match api.send(get(base, "/text"), CancellationToken.None) {
+        Ok(answer) => {
+            print($"  {headersOf(answer)}")
+            match answer.readAllText() {
+                Ok(text) => print($"  {text.trim()}")
+                Error(e) => print($"  the body: {e}")
+            }
+        }
+        Error(e) => print($"  {e}")
+    }
+    match api.send(get(base, "/text"), CancellationToken.None) {
+        Ok(answer) => {
+            var buffer = byte[4](0)
+            var nothing = told(answer.readBytes(ref buffer[..0]))
+            var total = 0
+            while true {
+                var n = try answer.readBytes(ref buffer[..])
+                if n == 0 {
+                    break
+                }
+                total += (int)n
+            }
+            print($"  {total} bytes, an empty buffer {nothing}, after the end {told(answer.readBytes(ref buffer[..]))}")
+            try answer.close()
+        }
+        Error(e) => print($"  {e}")
+    }
+    match api.send(get(base, "/text"), CancellationToken.None) {
+        Ok(answer) => try answer.close()
+        Error(e) => print($"  {e}")
+    }
+    match api.send(get(base, "/large"), CancellationToken.None) {
+        Ok(answer) => {
+            print($"  {headersOf(answer)}")
+            match answer.readAllBytes() {
+                Ok(body) => print($"  {body.length()} bytes")
+                Error(e) => print($"  the body: {e}")
+            }
+        }
+        Error(e) => print($"  {e}")
+    }
+    match api.send(get(base, "/cut"), CancellationToken.None) {
+        Ok(answer) => {
+            match answer.readAllBytes() {
+                Ok(body) => print($"  {body.length()} bytes")
+                Error(e) => print($"  the body: {e}")
+            }
+        }
+        Error(e) => print($"  {e}")
+    }
+    return Ok()
+}
+
+async void own(Url base) {
+    await whole(client(new Own { after = After.End }, 100000, 30000), base, "/own")
+    print("  longer than the client's maxBodyBytes:")
+    await whole(client(new Own { after = After.End }, 13, 30000), base, "/own")
+    print("  exactly so long:")
+    await whole(client(new Own { after = After.End }, 14, 30000), base, "/own")
+    print("  failing:")
+    await whole(client(new Own { after = After.Fail }, 100000, 30000), base, "/own")
+    print("  never ending, past the time of the call:")
+    await whole(client(new Own { after = After.Wait }, 100000, 100), base, "/own")
+    print("  never ending, the caller's token cancelled:")
+    var api = client(new Own { after = After.Wait }, 100000, 30000)
+    var limit = CancellationSource.after(100)
+    var answer = await sent(api, get(base, "/own"))
+    match await answer.readAllTextAsync(limit.token()) {
+        Ok(text) => print($"  {text}")
+        Error(e) => print($"  the body: {e}")
+    }
+}
+
+// Handlers around one another: one over what the next opened, or made in memory.
+async void around(Url base) {
+    var handlers = List<IHttpClientHandler*>()
+    handlers.add(new Shouts {})
+    handlers.add(new Canned {})
+    handlers.add(new OpensPairs {})
+    var api = HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, handlers = handlers })
+    await whole(api, base, "/canned")
+    await whole(api, base, "/moved")
+    await whole(api, base, "/plain")
+}
+
+// An answer no client gave, as a test of a handler reads one.
+async Result<void, IoError> alone() {
+    var made = HttpAnswer.reading(200, HttpHeaders(), new Said { text = "alone", said = false, after = After.End })
+    match await made.readAllTextAsync(CancellationToken.None) {
+        Ok(text) => print($"  {text}")
+        Error(e) => print($"  {e}")
+    }
+    var failing = HttpAnswer.reading(200, HttpHeaders(), new Said { text = "alone", said = false, after = After.Fail }, Url.parse("https://a.example/b") ?? panic("not an address"))
+    var buffer = byte[16](0)
+    print($"  {failing.url()}")
+    print($"  {told(await failing.readBytesAsync(ref buffer[..]))}")
+    print($"  {told(await failing.readBytesAsync(ref buffer[..]))}")
+    print($"  {told(await failing.readBytesAsync(ref buffer[..]))}")
+    try await failing.closeAsync()
+    return Ok()
+}
+
+Result<void, IoError> aloneWaited() {
+    var failing = HttpAnswer.reading(200, HttpHeaders(), new Said { text = "alone", said = false, after = After.Fail })
+    var buffer = byte[16](0)
+    print($"  {told(failing.readBytes(ref buffer[..]))}")
+    print($"  {told(failing.readBytes(ref buffer[..]))}")
+    print($"  {told(failing.readBytes(ref buffer[..]))}")
+    try failing.close()
+    var ended = HttpAnswer.reading(200, HttpHeaders(), new Said { text = "alone", said = false, after = After.End })
+    print($"  {told(ended.readBytes(ref buffer[..]))}")
+    print($"  {told(ended.readBytes(ref buffer[..]))}")
+    print($"  {told(ended.readBytes(ref buffer[..]))}")
+    try ended.close()
+    return Ok()
+}
+
+// Over HTTP/2, where the streams of one connection carry the answers.
+struct Page : IHttpApplication {
+    public async Result<void, IoError> handleAsync(read this, ref HttpContext ctx) {
+        _ = ctx.response.headers.add("content-encoding", "x-pairs")
+        _ = ctx.response.headers.add("x-connection", $"{ctx.connection.id()}".toString())
+        var large = List<byte>()
+        if ctx.request.path() == "/large" {
+            large = List<byte>.repeat(200, 200000)
+        } else {
+            large = pairs("aaaabbbcd\n".asBytes())
+        }
+        return await ctx.response.respondAsync(200, "text/plain", large)
+    }
+}
+
+async void overHttp2(Url base, CancellationSource stop) {
+    var handlers = List<IHttpClientHandler*>()
+    handlers.add(new OpensPairs {})
+    var api = HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, handlers = handlers, protocols = HttpProtocols.Http2 })
+    await whole(api, base, "/text")
+    if await pieces(api, base, "/text") is Error(e) {
+        print($"  {e}")
+    }
+    var far = await sent(api, get(base, "/large"))
+    _ = await far.closeAsync()
+    await whole(api, base, "/large")
+    await whole(api, base, "/text")
+    stop.cancel()
+}
+
+async Result<void, IoError> main() {
+    var listener = try TcpListener.bind("127.0.0.1:0")
+    var base = Url.parse($"http://127.0.0.1:{listener.port()}/".toString()) ?? panic("not an address")
+    var stop = CancellationSource()
+    var server = serveAll(listener, stop.token())
+    try await opened(base.clone())
+    print("waiting on the thread:")
+    try await Task.run(waited, base.clone())
+    print("a stream of the program's own:")
+    await own(base.clone())
+    print("handlers around one another:")
+    await around(base.clone())
+    print("no client:")
+    try await alone()
+    try await Task.run(aloneWaited)
+    stop.cancel()
+    try await server
+    print("over HTTP/2:")
+    var second = HttpServer(Page {}, HttpServerOptions { stopOnSignals = false })
+    try second.listen("127.0.0.1:0", ListenOptions { protocols = HttpProtocols.Http2 })
+    var ended = CancellationSource()
+    var token = ended.token()
+    var asking = overHttp2(Url.parse($"http://127.0.0.1:{second.ports()[0]}/".toString()) ?? panic("not an address"), ended)
+    try await second.runAsync(token)
+    await asking
+    return Ok()
+}

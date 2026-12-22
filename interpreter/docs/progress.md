@@ -1429,6 +1429,11 @@ A server takes a renewed certificate while it runs ([choices 4034 to
 `ICertificateSource` over files of PEM, looks at them as a client comes, once a minute at most, and keeps the pair it
 has when the new files do not fit.
 
+A handler of the client gives an answer over a stream ([choices 4037 to
+4039](../../design/decisions/2026-12-22.md#an-answer-over-a-stream-and-the-doors-not-opened)): `HttpAnswer.reading`
+reads its body from an `IHttpBodyStream`, which may own the answer that came, so that a package opens a coding `std`
+does not. The read that finds the end of a body gives its connection back to the pool.
+
 HTTP/2 starts ([choices 3509 to 3518](../../design/decisions/2026-12-15.md#http2)), in three pull requests, of which
 the first is built: the frames of HTTP/2 and HPACK, inside `std.http` with nothing public yet. A block of headers is
 decoded into one block of bytes, within the limits of a request counted as it is decoded, so that a few bytes that
