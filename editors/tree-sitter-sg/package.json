@@ -18,6 +18,6 @@
     "check": "node verify-cli.js && tree-sitter generate && tree-sitter test && node check-corpus.js && node check-words.js"
   },
   "devDependencies": {
-    "tree-sitter-cli": "0.27.2"
+    "tree-sitter-cli": "0.27.3"
   }
 }
