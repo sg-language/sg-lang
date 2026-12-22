@@ -1,0 +1,10 @@
+case 0
+panic: boom
+  --> panic_task_group_values_unnamed.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_unnamed.sg:240:19
+ 240 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a

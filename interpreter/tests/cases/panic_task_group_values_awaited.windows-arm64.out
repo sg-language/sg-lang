@@ -1,0 +1,10 @@
+case 0
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~a

@@ -1,0 +1,243 @@
+// A value with no name that a panic finds in the middle of a line, in a task of a `TaskGroup`, is
+// dropped as the panic unwinds, as one with a name is: an argument already computed, a receiver, a
+// part of a struct, a list, a text, a condition, the right side of an assignment. Each case runs
+// in a group of its own, and no memory is left when the program ends.
+struct Slot : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        printError($"  ~{this.name}")
+    }
+
+    int size(read this, int n) {
+        return (int)this.name.length() + n
+    }
+
+    int end(this, int n) {
+        return (int)this.name.length() + n
+    }
+
+    bool ok(read this, int n) {
+        return this.name.length() > n
+    }
+
+    Slot next(this, int n) {
+        return Slot { name = $"{this.name}{n}".toString() }
+    }
+}
+
+struct Pair {
+    Slot slot
+    string text
+    int n
+}
+
+union Kind {
+    One(Slot slot, int n)
+    Two(string text)
+}
+
+Slot open(string name) {
+    return Slot { name = name }
+}
+
+string text(string s) {
+    return $"{s}{s}".toString()
+}
+
+int boom(int n) {
+    if n >= 0 {
+        panic("boom")
+    }
+    return n
+}
+
+string boomText(int n) {
+    return $"{boom(n)}".toString()
+}
+
+Slot? maybe(string name) {
+    return open(name)
+}
+
+Result<Slot, string> asked(string name) {
+    return Ok(open(name))
+}
+
+int three(Slot a, string b, int c) {
+    return a.size(c) + (int)b.length()
+}
+
+int both(string a, string b) {
+    return (int)(a.length() + b.length())
+}
+
+int look(read Slot a, read string b, int c) {
+    return a.size(c) + (int)b.length()
+}
+
+int apply(Slot a, read Func<int, int> f) {
+    return f(a.size(1))
+}
+
+Pair pair(string name) {
+    return Pair { slot = open(name.clone()), text = text(name), n = 1 }
+}
+
+Result<int, string> tried(int n) {
+    var x = three(open("t1"), try giveText(n), boom(n))
+    return Ok(x)
+}
+
+Result<string, string> giveText(int n) {
+    return n > 100 ? Error("no") : Ok(text("g"))
+}
+
+void run(int which, int n) {
+    match which {
+        0 => print(three(open("a"), text("b"), boom(n)))
+        1 => print(open("a").size(boom(n)))
+        2 => print(open("a").end(boom(n)))
+        3 => print(open("a").next(1).next(boom(n)).name)
+        4 => print($"{open("a").name} {text("b")} {boom(n)}")
+        5 => print($"{open("a").name} {text("b")} {boom(n)}".toString())
+        6 => print(look(open("a"), text("b"), boom(n)))
+        7 => print(both(text("a"), boomText(n)))
+        8 => print(text("a") == boomText(n))
+        9 => {
+            if open("a").ok(boom(n)) {
+                print("yes")
+            }
+        }
+        10 => {
+            while open("a").ok(boom(n)) {
+                print("yes")
+            }
+        }
+        11 => {
+            for i in 0..open("a").size(boom(n)) {
+                print(i)
+            }
+        }
+        12 => {
+            var ab = text("ab")
+            for _ in ab.split("b") {
+                print(boom(n))
+            }
+        }
+        13 => {
+            for s in (List<Slot> { open("a"), open("b") }) {
+                print(s.size(boom(n)))
+            }
+        }
+        14 => {
+            match maybe("a") {
+                null => print("none")
+                var s => print(s.size(boom(n)))
+            }
+        }
+        15 => {
+            match asked("a") {
+                Ok(s) => print(s.end(boom(n)))
+                Error(e) => print(e)
+            }
+        }
+        16 => print(match asked("a") {
+            Ok(s) => s.size(boom(n))
+            Error(_) => 1
+        })
+        17 => {
+            var p = pair("a")
+            p.slot = open($"b{boom(n)}".toString())
+            print(p.n)
+        }
+        18 => {
+            var l = List<Slot> { open("a") }
+            l[boom(n) + 1] = open("b")
+            print(l.length())
+        }
+        19 => {
+            var l = List<Slot> { open("a") }
+            l[n + 5] = open("b")
+            print(l.length())
+        }
+        20 => {
+            var p = pair("a") with { text = text("c"), n = boom(n) }
+            print(p.n)
+        }
+        21 => print(apply(open("a"), x => boom(x)))
+        22 => print(tried(n) ?? 0)
+        23 => {
+            var m = HashMap<string, Slot> { {text("k"), open("v")}, {text("k2"), open(boomText(n))} }
+            print(m.length())
+        }
+        24 => {
+            var k = new shared checked Pair { slot = open("a"), text = boomText(n), n = 1 }
+            print(k.n)
+        }
+        25 => {
+            var k = Kind.One(open("a"), boom(n))
+            print(k is One(_, _))
+        }
+        26 => {
+            var x = maybe("a") ?? open(boomText(n))
+            print(x.name)
+            print(maybe("b")?.size(boom(n)) ?? 0)
+        }
+        27 => {
+            var l = List<string> { text("a"), text("b") }
+            print(l.map(s => boom((int)s.length())).length())
+        }
+        28 => {
+            var l = List<string> { text("a"), text("b") }
+            l.add(boomText(n))
+            print(l.length())
+        }
+        29 => {
+            var l = List<Pair>()
+            l.add(Pair { slot = open("a"), text = text("t"), n = boom(n) })
+            print(l.length())
+        }
+        30 => {
+            var t = text("a")
+            print(t.replace(boomText(n)))
+        }
+        31 => {
+            var t = (open("a"), text("b"), boom(n))
+            print(t.2)
+        }
+        32 => {
+            var arr = Slot[2] { open("a"), open(boomText(n)) }
+            print(arr[0].name)
+        }
+        33 => print(text("abc")[..boom(n)])
+        34 => print(text("abc")[n + 100])
+        35 => print(List<string> { text("a") }[n + 5])
+        36 => print(open("a").name.length() + boomText(n).length())
+        37 => print(open("a").ok(-5) && open("b").ok(boom(n)))
+        38 => {
+            if asked("a") is Ok(s) && s.ok(boom(n)) {
+                print("yes")
+            }
+        }
+        39 => {
+            var s = n == 0 ? open($"x{boom(n)}".toString()) : open("y")
+            print(s.name)
+        }
+        _ => print("done")
+    }
+}
+
+async void serve(int which) {
+    await Task.delay(0)
+    run(which, 0)
+}
+
+async void main() {
+    for i in 0..41 {
+        printError($"case {i}")
+        var group = TaskGroup()
+        group.add(serve(i))
+        await group.whenAll()
+    }
+}

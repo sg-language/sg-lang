@@ -1,0 +1,97 @@
+2
+2
+case 0
+index 0
+panic: index 5 is out of range: the length is 1
+  --> panic_task_group_index_order.sg:42:14
+ 42 |         0 => grid[told(0) + 5][told(1)] = 2
+    |              ^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_index_order.sg:65:19
+ 65 |         group.add(serve(n))
+    |                   ^^^^^^^^
+  hint: `.get(i)` reads with `null` instead; before a write, compare the index with `.length()`
+case 1
+panic: index 5 is out of range: the length is 1
+  --> panic_task_group_index_order.sg:43:14
+ 43 |         1 => grid[5][told(1)] = 2
+    |              ^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_index_order.sg:65:19
+ 65 |         group.add(serve(n))
+    |                   ^^^^^^^^
+  hint: `.get(i)` reads with `null` instead; before a write, compare the index with `.length()`
+case 2
+panic: index 5 is out of range: the length is 1
+  --> panic_task_group_index_order.sg:44:20
+ 44 |         2 => print(grid[5][told(1)])
+    |                    ^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_index_order.sg:65:19
+ 65 |         group.add(serve(n))
+    |                   ^^^^^^^^
+  hint: `.get(i)` reads with `null` instead; before a write, compare the index with `.length()`
+case 3
+panic: key "none" is not in the map
+  `map.get(key)` gives `null` for a missing key; `map.add(key, value)` puts one in
+  --> panic_task_group_index_order.sg:45:20
+ 45 |         3 => print(names["none"][name("y")])
+    |                    ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_index_order.sg:65:19
+ 65 |         group.add(serve(n))
+    |                   ^^^^^^^^
+case 4
+panic: key "none" is not in the map
+  `map.get(key)` gives `null` for a missing key; `map.add(key, value)` puts one in
+  --> panic_task_group_index_order.sg:46:14
+ 46 |         4 => names["none"][name("y")] = 3
+    |              ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_index_order.sg:65:19
+ 65 |         group.add(serve(n))
+    |                   ^^^^^^^^
+case 5
+panic: this `Own` is being read, so it cannot be changed here
+  a `shared checked` value is lent to one that changes it or to any number that read it, not both at once
+  --> panic_task_group_index_order.sg:23:5
+ 23 |     own.rows.clear()
+    |     ^^^
+  it is being read from here:
+  --> panic_task_group_index_order.sg:47:14
+ 47 |         5 => own.rows[change(share own)].cells[0] = 7
+    |              ^^^
+case 6
+panic: this `Own` is being read, so it cannot be changed here
+  a `shared checked` value is lent to one that changes it or to any number that read it, not both at once
+  --> panic_task_group_index_order.sg:23:5
+ 23 |     own.rows.clear()
+    |     ^^^
+  it is being read from here:
+  --> panic_task_group_index_order.sg:48:20
+ 48 |         6 => print(own.rows[change(share own)].cells[0])
+    |                    ^^^
+case 7
+panic: this `Own` is being read, so it cannot be changed here
+  a `shared checked` value is lent to one that changes it or to any number that read it, not both at once
+  --> panic_task_group_index_order.sg:29:5
+ 29 |     own.named.clear()
+    |     ^^^
+  it is being read from here:
+  --> panic_task_group_index_order.sg:49:14
+ 49 |         7 => own.named[changeNamed(share own)][0] = 7
+    |              ^^^
+case 8
+panic: this `Own` is being read, so it cannot be changed here
+  a `shared checked` value is lent to one that changes it or to any number that read it, not both at once
+  --> panic_task_group_index_order.sg:23:5
+ 23 |     own.rows.clear()
+    |     ^^^
+  it is being read from here:
+  --> panic_task_group_index_order.sg:50:20
+ 50 |         8 => print(own.named["a"][change(share own)])
+    |                    ^^^
+case 9
+key y
+index 0
+index 0

@@ -98,7 +98,7 @@ static void sg_take_@N(sg_@N* m, int64_t entry) {
     m->len = last;
 }
 SG_COLD static _Noreturn void sg_fail_@N(@P key, bool missing, const char* loc) {
-    sg_string text = SG_LIT("", 0);
+    SG_OWNED(string) sg_string text = SG_LIT("", 0);
     sg_kshow_@N(&text, key, loc);
     if (missing) sg_panic_line(loc, "key %.*s is not in the map\n  `map.get(key)` gives `null` for a missing key; `map.add(key, value)` puts one in", text.len, (const char*)text.ptr);
     sg_panic_line(loc, "key %.*s is already in the map\n  to change what is kept under a key, write `map[key] = value`", text.len, (const char*)text.ptr);
@@ -123,7 +123,12 @@ static void sg_clear_@N(sg_@N* m) {
     for (int64_t i = 0; i < held; i++) { @DROPE(m->entries[i]) }
 }@V{
 static inline void sg_add_@N(sg_@N* m, @K key, @W value, const char* loc) {
-    if (__builtin_expect(sg_find_@N(m, sg_kof_@N(&key)) >= 0, 0)) sg_fail_@N(sg_kof_@N(&key), false, loc);
+    if (__builtin_expect(sg_find_@N(m, sg_kof_@N(&key)) >= 0, 0)) {
+        @OWNK@K own = key;
+        @OWNW@W lost = value;
+        (void)lost;
+        sg_fail_@N(sg_kof_@N(&own), false, loc);
+    }
     sg_put_@N(m, key, value);
 }
 static inline @W* sg_at_@N(const sg_@N* m, @P key, const char* loc) {

@@ -2485,6 +2485,16 @@ impl<V> Table<V> {
     }
 }
 
+/// Values computed for a call or a value that is not made yet: when it is not to be, they end
+/// newest first.
+struct Unplaced(Vec<Value>);
+
+impl Drop for Unplaced {
+    fn drop(&mut self) {
+        while self.0.pop().is_some() {}
+    }
+}
+
 /// A key of a `HashMap` or an item of a `HashSet`: an integer, a `bool`, text, or a struct
 /// or an enum made of such parts (an enum starts with the position of its variant).
 ///
@@ -7110,10 +7120,11 @@ impl<'a, 'e> Interp<'a, 'e> {
                 (None, false) => item.borrow().clone(),
             };
             frame.scopes[depth].start_round(var, bound);
-            let flow = loop_flow(self.block(body, frame))?;
+            let flow = loop_flow(self.block(body, frame));
+            // The names of the round end before the items left in the collection, on a panic too.
             frame.scopes.truncate(depth + 1);
             frame.scopes[depth].end_round();
-            match round(flow, label.as_ref()) {
+            match round(flow?, label.as_ref()) {
                 Round::Next => self.round_done()?,
                 Round::Stop => break,
                 Round::Leave(flow) => {
@@ -7523,11 +7534,8 @@ impl<'a, 'e> Interp<'a, 'e> {
             ExprKind::StructLit { .. } => self.struct_lit_value(expr, frame),
             // `(a, b)`: a struct with no name whose fields are the items, in their order.
             ExprKind::Tuple(items) => {
-                let mut cells = Vec::with_capacity(items.len());
-                for item in items {
-                    cells.push(cell(self.expr(item, frame)?));
-                }
-                Ok(Value::Struct(TUPLE.into(), Fields::plain(cells)))
+                let values = self.each_value(items.iter(), frame)?;
+                Ok(Value::Struct(TUPLE.into(), Fields::plain(values.into_iter().map(cell).collect())))
             }
             // The value of `base`, owned here, with the fields written given anew: what they
             // held is dropped as each is replaced.
@@ -7789,10 +7797,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         let ExprKind::Collection { ty, items, .. } = &expr.kind else { unreachable!() };
         let given = items.iter().flatten();
         if ty.name == "List" {
-            let mut values = Vec::new();
-            for item in given {
-                values.push(self.expr(&item.values[0], frame)?);
-            }
+            let values = self.each_value(given.map(|item| &item.values[0]), frame)?;
             // An empty list of numbers keeps the bytes of what is added to it.
             if values.is_empty() {
                 if let Some(empty) = items_in(&expr.ty).and_then(|item| Items::empty(item, 0)) {
@@ -7803,18 +7808,22 @@ impl<'a, 'e> Interp<'a, 'e> {
         }
         if ty.name == "HashSet" {
             let mut set = Table::new();
-            for item in given {
-                let value = strip(self.expr(&item.values[0], frame)?);
+            for value in self.each_value(given.map(|item| &item.values[0]), frame)? {
+                let value = strip(value);
                 set.insert(key_of(&value), value);
             }
             return Ok(Value::Set(Rc::new(RefCell::new(set))));
         }
         let mut entries = Entries::new();
+        // Every key and value is computed before the first is added.
+        let mut values = self.each_value(given.clone().flat_map(|item| &item.values), frame)?.into_iter();
         for item in given {
-            let key = strip(self.expr(&item.values[0], frame)?);
-            let value = self.expr(&item.values[1], frame)?;
-            if let Err(key) = map_add(&mut entries, key, value) {
+            let (Some(key), Some(value)) = (values.next(), values.next()) else { unreachable!("an entry has a key and a value") };
+            if let Err(key) = map_add(&mut entries, strip(key), value) {
                 let shown = self.show(&key, true, item.span)?;
+                // The map made so far ends, then the entries after this one, the newest first.
+                drop(entries);
+                drop(Unplaced(values.collect()));
                 return Err(already_in_map(&shown, item.span).into());
             }
         }
@@ -7962,11 +7971,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         // a panic, as in compiled code, not an abort.
         let no_memory = || Unwind::from(Diag::panic(expr.span, format!("there is no memory for an array of {length} items")));
         if let Some(items) = items {
-            let mut values = Vec::new();
-            for given in items {
-                values.push(self.expr(given, frame)?);
-            }
-            return Ok(Value::Array(Items::of_values(values)));
+            return Ok(Value::Array(Items::of_values(self.each_value(items.iter(), frame)?)));
         }
         let value = match args.first() {
             Some(value) => Some(strip(self.expr(value, frame)?)),
@@ -8137,9 +8142,9 @@ impl<'a, 'e> Interp<'a, 'e> {
     #[inline(never)]
     fn struct_lit_value(&mut self, expr: &'a Expr, frame: &mut Frame) -> Res<Value> {
         let ExprKind::StructLit { name, fields, .. } = &expr.kind else { unreachable!() };
+        let values = self.each_value(fields.iter().map(|init| &init.value), frame)?;
         let mut cells: Vec<Option<Cell>> = vec![None; fields.len()];
-        for init in fields {
-            let value = self.expr(&init.value, frame)?;
+        for (init, value) in fields.iter().zip(values) {
             if let Some(width) = self.plain.get(name.as_str()).and_then(|plain| plain.bits[init.index]) {
                 fits_bits(&value, width, init.value.span)?;
             }
@@ -8156,7 +8161,9 @@ impl<'a, 'e> Interp<'a, 'e> {
     #[inline(never)]
     fn with_value(&mut self, expr: &'a Expr, frame: &mut Frame) -> Res<Value> {
         let ExprKind::With { base, fields } = &expr.kind else { unreachable!() };
-        let Value::Struct(name, old) = self.expr(base, frame)? else { unreachable!("the checker gives `with` a struct") };
+        // The value with every field that is written, before any is replaced.
+        let mut given = self.each_value(std::iter::once(&**base).chain(fields.iter().map(|init| &init.value)), frame)?.into_iter();
+        let Some(Value::Struct(name, old)) = given.next() else { unreachable!("the checker gives `with` a struct") };
         let mut values: Vec<Value> = match Rc::try_unwrap(old) {
             // Moved here: the value is this one, so it is not disposed of.
             Ok(mut whole) => {
@@ -8165,8 +8172,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             }
             Err(copied) => copied.cells.iter().map(|field| field.borrow().clone()).collect(),
         };
-        for init in fields {
-            let value = self.expr(&init.value, frame)?;
+        for (init, value) in fields.iter().zip(given) {
             if let Some(width) = self.plain.get(&*name).and_then(|plain| plain.bits[init.index]) {
                 fits_bits(&value, width, init.value.span)?;
             }
@@ -10023,11 +10029,17 @@ impl<'a, 'e> Interp<'a, 'e> {
     }
 
     fn values(&mut self, args: &'a [Expr], frame: &mut Frame) -> Res<Vec<Value>> {
-        let mut values = Vec::new();
-        for arg in args {
-            values.push(self.expr(arg, frame)?);
+        self.each_value(args.iter(), frame)
+    }
+
+    /// The values of the parts of one value or call, from left to right. When one of them
+    /// panics, or leaves by `try`, those before it end, the newest first, as in compiled code.
+    fn each_value(&mut self, parts: impl Iterator<Item = &'a Expr>, frame: &mut Frame) -> Res<Vec<Value>> {
+        let mut values = Unplaced(Vec::with_capacity(parts.size_hint().0));
+        for part in parts {
+            values.0.push(self.expr(part, frame)?);
         }
-        Ok(values)
+        Ok(std::mem::take(&mut values.0))
     }
 
     #[inline(never)]

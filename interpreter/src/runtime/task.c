@@ -1871,10 +1871,8 @@ static void sg_tgroup_add(sg_tgroup* g, sg_task* t) {
 }
 /* `System.taskLeave(task)`: a task kept outside every function that nobody will wait for, as the
    `LogFeed` that kept it ended in a panic: it is freed when it ends, as a group frees its tasks. */
-__attribute__((unused)) static void sg_task_leave(sg_task* t) {
-    static sg_tgroup left = { .m = SG_MTX_INIT, .c = SG_CND_INIT };
-    sg_tgroup_add(&left, t);
-}
+static sg_tgroup sg_tasks_left = { .m = SG_MTX_INIT, .c = SG_CND_INIT };
+__attribute__((unused)) static void sg_task_leave(sg_task* t) { sg_tgroup_add(&sg_tasks_left, t); }
 /* `group.count()`. */
 static int64_t sg_tgroup_count(sg_tgroup* g) {
     sg_mtx_lock(&g->m);

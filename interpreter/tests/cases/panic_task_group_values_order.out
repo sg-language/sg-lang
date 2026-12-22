@@ -1,0 +1,269 @@
+c
+done
+case 0
+panic: boom
+  --> panic_task_group_values_order.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~b
+  ~a
+case 1
+panic: boom
+  --> panic_task_group_values_order.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~b
+  ~a
+case 2
+panic: boom
+  --> panic_task_group_values_order.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~b
+  ~a
+case 3
+panic: boom
+  --> panic_task_group_values_order.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~b
+  ~a
+case 4
+panic: boom
+  --> panic_task_group_values_order.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~b
+  ~a
+case 5
+panic: boom
+  --> panic_task_group_values_order.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~b
+  ~a
+case 6
+panic: boom
+  --> panic_task_group_values_order.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~c
+  holder h1 h2
+  ~h1
+  ~h2
+case 7
+  ~h1
+  ~h2
+  holder c d
+  ~c
+  ~d
+case 8
+panic: key "kk" is already in the map
+  to change what is kept under a key, write `map[key] = value`
+  --> panic_task_group_values_order.sg:90:69
+ 90 |             var m = HashMap<string, Slot> { {text("k"), open("a")}, {text("k"), open("b")}, {text("q"), open("c")} }
+    |                                                                     ^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~b
+  ~a
+  ~c
+case 9
+panic: key "kk" is already in the map
+  to change what is kept under a key, write `map[key] = value`
+  --> panic_task_group_values_order.sg:95:13
+ 95 |             m.add(text("k"), open("b"))
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~b
+  ~a
+case 10
+panic: index 9 is out of range: the length is 2
+  --> panic_task_group_values_order.sg:100:13
+ 100 |             l.insert(n + 9, open("c"))
+     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~c
+  ~a
+  ~b
+case 11
+panic: index 7 is out of range: the length is 2
+  --> panic_task_group_values_order.sg:105:32
+ 105 |             swap(ref l[0], ref l[n + 7])
+     |                                ^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  hint: `.get(i)` reads with `null` instead; before a write, compare the index with `.length()`
+  ~a
+  ~b
+case 12
+panic: index 7 is out of range: the length is 2
+  --> panic_task_group_values_order.sg:110:19
+ 110 |             print(l.removeAt(n + 7).name)
+     |                   ^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+  ~b
+case 13
+panic: boom
+  --> panic_task_group_values_order.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+  ~b
+  ~c
+case 14
+panic: boom
+  --> panic_task_group_values_order.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~aa
+  ~bb
+  ~a
+  ~b
+  ~c
+case 15
+panic: boom
+  --> panic_task_group_values_order.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+  ~b
+  ~c
+case 16
+panic: boom
+  --> panic_task_group_values_order.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+case 17
+panic: boom
+  --> panic_task_group_values_order.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~b
+  ~a
+case 18
+panic: boom
+  --> panic_task_group_values_order.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~b
+  ~a
+case 19
+panic: index 3 is out of range: the length is 1
+  --> panic_task_group_values_order.sg:143:13
+ 143 |             l[n + 3] = n == 0 ? open("b") : open("c")
+     |             ^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  hint: `.get(i)` reads with `null` instead; before a write, compare the index with `.length()`
+  ~b
+  ~a
+case 20
+panic: boom
+  --> panic_task_group_values_order.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+case 21
+panic: boom
+  --> panic_task_group_values_order.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+case 22
+panic: boom
+  --> panic_task_group_values_order.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+  ~b
+case 23
+panic: boom
+  --> panic_task_group_values_order.sg:50:9
+ 50 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_values_order.sg:178:19
+ 178 |         group.add(serve(i))
+     |                   ^^^^^^^^
+  ~a
+  ~b
+case 24

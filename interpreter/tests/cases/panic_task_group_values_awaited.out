@@ -1,0 +1,294 @@
+i1
+done
+case 0
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~a
+case 1
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~a
+case 2
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~a
+case 3
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~a
+case 4
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~a
+case 5
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~a
+case 6
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~a
+case 7
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~a
+case 8
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  slow s
+  ~s
+case 9
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  slow s
+  ~s
+case 10
+  ~i1
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+case 11
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~w
+  ~i1
+case 12
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~w
+  ~i1
+case 13
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~t1
+case 14
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~a
+case 15
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~b
+  ~a
+case 16
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~b
+  ~a
+case 17
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~a
+  ~b
+  ~c
+case 18
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~a
+case 19
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~a
+case 20
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~v
+case 21
+panic: key "kk" is not in the map
+  `map.get(key)` gives `null` for a missing key; `map.add(key, value)` puts one in
+  --> panic_task_group_values_awaited.sg:153:13
+ 153 |             m[text("k")] = open("v")
+     |             ^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~v
+case 22
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~a
+case 23
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~a
+case 24
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~a
+case 25
+panic: index 9 is out of range: the length is 1
+  --> panic_task_group_values_awaited.sg:177:13
+ 177 |             l.insert(n + 9, open("b"))
+     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~b
+  ~a
+case 26
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  slow in
+  ~in
+case 27
+panic: boom
+  --> panic_task_group_values_awaited.sg:41:9
+ 41 |         panic("boom")
+    |         ^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_values_awaited.sg:198:19
+ 198 |         group.add(run(i, 0))
+     |                   ^^^^^^^^^
+  ~a
+case 28

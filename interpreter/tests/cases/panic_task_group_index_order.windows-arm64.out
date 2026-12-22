@@ -1,0 +1,11 @@
+case 0
+index 0
+panic: index 5 is out of range: the length is 1
+  --> panic_task_group_index_order.sg:42:14
+ 42 |         0 => grid[told(0) + 5][told(1)] = 2
+    |              ^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_index_order.sg:65:19
+ 65 |         group.add(serve(n))
+    |                   ^^^^^^^^
+  hint: `.get(i)` reads with `null` instead; before a write, compare the index with `.length()`
