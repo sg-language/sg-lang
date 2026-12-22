@@ -260,29 +260,27 @@ fn a_line_is_stopped_on_once() {
 
 /// An optimised build given `-g` (choice 1944): what is computed is folded and spread over the
 /// helpers it is inlined into, so a line may have no place of its own, as in any optimised C:
-/// at `-O3` GCC leaves none even to a `print`. A line with work left after that has one, and here
-/// that is the second of the lines on which a function calls itself, which no compiler turns into
-/// a loop or a number: the program stops there, and the stack names it.
+/// at `-O3` GCC leaves none even to a `print`. A line that ends the program keeps its call, since
+/// nothing is gained by inlining it: the program stops there, and the stack names it.
 #[test]
 #[cfg(not(windows))]
 fn a_release_build_with_g_stops_on_lines_of_sg() {
-    let main = "int rabbits(int months) {
-    if months < 2 {
-        return months
+    let main = "void main(List<string> args) {
+    var total = args.length()
+    for name in args {
+        total = total * 31 + name.length()
     }
-    var before = rabbits(months - 1)
-    return before + rabbits(months - 2)
-}
-
-void main(List<string> args) {
-    print(rabbits((int)args.length() + 20))
+    if total == 0 {
+        panic(\"no name was given\")
+    }
+    print(total)
 }
 ";
     let dir = written_as("release", main);
     let program = built(&dir, "prog", &["--release", "--", "-g"]);
-    let said = debugged(&program, &[place("main.sg", 6)], &[stack()]);
-    assert!(said.contains("main.sg:6"), "no stop at main.sg:6:\n{said}");
-    assert!(said.contains("return before + rabbits(months - 2)"), "the line of SG is not shown:\n{said}");
+    let said = debugged(&program, &[place("main.sg", 7)], &[stack()]);
+    assert!(said.contains("main.sg:7"), "no stop at main.sg:7:\n{said}");
+    assert!(said.contains("panic(\"no name was given\")"), "the line of SG is not shown:\n{said}");
 }
 
 #[test]

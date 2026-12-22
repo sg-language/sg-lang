@@ -124,7 +124,8 @@ SG_SORT_PART int64_t sg_sort_pivot(const uint8_t* items, int64_t count, size_t s
 }
 /* Parts the items into those before the pivot (with `equal`, those not after it) and the others, each
    in the order they had, and gives how many the first are. The first are gathered from the start
-   of `room`, the others from its end. */
+   of `room`, the others from its end; which of the two an item goes to is worked out and not chosen
+   by a branch, which would be guessed wrong every other time (GCC makes one of `?:` at `-O3`). */
 SG_SORT_PART int64_t sg_sort_split(uint8_t* items, int64_t count, uint8_t* room, const uint8_t* pivot, const bool equal, size_t size, sg_order compare, const void* by) {
     int64_t first = 0;
     uint8_t* back = SG_AT(room, count);
@@ -132,7 +133,7 @@ SG_SORT_PART int64_t sg_sort_split(uint8_t* items, int64_t count, uint8_t* room,
 #define SG_SPLIT_ONE do { \
         back -= size; \
         int64_t less = equal ? !SG_LESS(pivot, item) : SG_LESS(item, pivot); \
-        memcpy(SG_AT(less ? room : back, first), item, size); \
+        memcpy(SG_AT(back + ((room - back) & -less), first), item, size); \
         first += less; \
         item += size; \
     } while (0)

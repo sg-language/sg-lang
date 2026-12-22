@@ -7292,7 +7292,8 @@ fn the_c_of_std_is_compiled_once_for_its_flags() {
     assert_eq!(objects_in(&cache), first);
     assert_eq!(ran(&build(&["--release", "-o", "three"])), (0, String::new(), String::new()));
     assert_eq!(runs("three"), (0, AGREED.to_string(), String::new()));
-    assert_eq!(objects_in(&cache).len(), 2);
+    // On Windows the allocator of a release build is an object there too (choice 4067).
+    assert_eq!(objects_in(&cache).len(), if cfg!(windows) { 3 } else { 2 });
     // The C of `emit-c`, given to the C compiler as it is.
     let emitted = sg(&dir, &["emit-c", "agree.sg"]);
     assert!(emitted.status.success(), "{}", text(&emitted.stderr));
