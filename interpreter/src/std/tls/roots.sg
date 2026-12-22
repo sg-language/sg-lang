@@ -104,7 +104,7 @@ public struct Roots {
         long now = at.unixSeconds()
         try ownChecks(chain[0], now, false)
         try leafChecks(chain[0])
-        var search = Search { steps = 0, comparisons = 0, best = CertificateError.NoPathToRoot, rank = 0, exhausted = false }
+        var search = Search { best = CertificateError.NoPathToRoot }
         var path = List<nint>()
         path.add(0)
         if !this.extend(chain, ref path, now, ref search) {
@@ -120,23 +120,27 @@ public struct Roots {
     // issued its last certificate first, then a certificate of `chain` that did, tried in turn.
     bool extend(read this, read List<Certificate> chain, ref List<nint> path, long now, ref Search search) {
         nint last = path[path.length() - 1]
+        // The number of each root among the issuers of the search: those of `chain` come first.
+        nint number = chain.length() - 1
         for root in read this.held {
+            number += 1
             if !issued(root, chain[last]) {
                 continue
             }
-            match tryRoot(root, chain, path, now, ref search) {
+            match tryRoot(root, number, chain, path, now, ref search) {
                 Taken => return true
                 Stop => return false
                 Next => {}
             }
         }
         for kept in read this.unread {
+            number += 1
             if !sameIn(kept.der[..], kept.subject, chain[last].der[..], chain[last].issuer) {
                 continue
             }
             match certificateOf(kept.der.clone()) {
                 Ok(root) => {
-                    match tryRoot(root, chain, path, now, ref search) {
+                    match tryRoot(root, number, chain, path, now, ref search) {
                         Taken => return true
                         Stop => return false
                         Next => {}
@@ -162,12 +166,8 @@ public struct Roots {
                     continue
                 }
             }
-            match signatureOf(chain[last], chain[i]) {
-                Ok() => {}
-                Error(e) => {
-                    search.note(e, 1)
-                    continue
-                }
+            if !search.signed(chain[last], last, chain[i], i) {
+                continue
             }
             path.add(i)
             if this.extend(chain, ref path, now, ref search) {
@@ -197,8 +197,9 @@ enum RootSaid : ICopyable, IEquatable {
 }
 
 // Whether `root`, which issued the last certificate of `path`, takes the path: it is held to what
-// a CA is, its key made the signature, and the whole path keeps the constraints.
-RootSaid tryRoot(read Certificate root, read List<Certificate> chain, read List<nint> path, long now, ref Search search) {
+// a CA is, its key made the signature, and the whole path keeps the constraints. `number` is that
+// of the root among the issuers of the search.
+RootSaid tryRoot(read Certificate root, nint number, read List<Certificate> chain, read List<nint> path, long now, ref Search search) {
     if !search.step() {
         return RootSaid.Stop
     }
@@ -209,12 +210,9 @@ RootSaid tryRoot(read Certificate root, read List<Certificate> chain, read List<
             return RootSaid.Next
         }
     }
-    match signatureOf(chain[path[path.length() - 1]], root) {
-        Ok() => {}
-        Error(e) => {
-            search.note(e, 1)
-            return RootSaid.Next
-        }
+    nint last = path[path.length() - 1]
+    if !search.signed(chain[last], last, root, number) {
+        return RootSaid.Next
     }
     match pathChecks(chain, path, root, ref search) {
         Ok() => return RootSaid.Taken
@@ -268,12 +266,57 @@ Result<void, CertificateError> pathChecks(read List<Certificate> chain, read Lis
 // How far a search for a path went: the steps it took, and the reason the path that came
 // closest failed for, ranked by how close: a signature (1), a certificate of the chain (2), a
 // whole path to a root (3).
+//
+// Paths of a chain made to make a client work come to the same two certificates again and again:
+// each signature is checked once, and the key of each issuer read once, which for a long key of RSA
+// costs more than a signature by it.
 struct Search {
     int steps
     int comparisons
     CertificateError best
     int rank
     bool exhausted
+    // Whether the key of an issuer made the signature of a certificate, by the numbers of the two.
+    HashMap<(nint, nint), bool> signatures
+    HashMap<nint, PublicKey> keys
+
+    // Whether the key of `issuer` made the signature of `subject`; what is wrong is noted if not.
+    // `at` and `by` are the numbers of the two in this search: a certificate's place in the
+    // chain, and past those a root's.
+    bool signed(ref this, read Certificate subject, nint at, read Certificate issuer, nint by) {
+        var known = this.signatures.get((at, by))
+        if known is not null {
+            return known
+        }
+        bool right = true
+        match this.signatureOf(subject, issuer, by) {
+            Ok() => {}
+            Error(e) => {
+                this.note(e, 1)
+                right = false
+            }
+        }
+        this.signatures.add((at, by), right)
+        return right
+    }
+
+    // Checks that the key of `issuer` made the signature of `subject`.
+    Result<void, CertificateError> signatureOf(ref this, read Certificate subject, read Certificate issuer, nint by) {
+        var spki = issuer.der[issuer.key.at..issuer.key.at + issuer.key.length]
+        Signature? algorithm = algorithmOf(subject.algorithm, keyOf(spki))
+        if algorithm is null {
+            return Error(CertificateError.AlgorithmRefused)
+        }
+        if !this.keys.contains(by) {
+            this.keys.add(by, try issuer.publicKey())
+        }
+        var signed = subject.der[subject.signed.at..subject.signed.at + subject.signed.length]
+        var signature = subject.der[subject.signature.at..subject.signature.at + subject.signature.length]
+        match this.keys[by].verify(algorithm, signed, signature) {
+            Ok() => return Ok()
+            Error(_) => return Error(CertificateError.BadSignature)
+        }
+    }
 
     bool step(ref this) {
         this.steps += 1
@@ -413,22 +456,6 @@ Signature? algorithmOf(SignedBy by, KeyOf key) {
         RsaPssSha384 => return key == KeyOf.Rsa ? Signature.RsaPssSha384 : null
         RsaPssSha512 => return key == KeyOf.Rsa ? Signature.RsaPssSha512 : null
         Refused => return null
-    }
-}
-
-// Checks that the key of `issuer` made the signature of `subject`.
-Result<void, CertificateError> signatureOf(read Certificate subject, read Certificate issuer) {
-    var spki = issuer.der[issuer.key.at..issuer.key.at + issuer.key.length]
-    Signature? algorithm = algorithmOf(subject.algorithm, keyOf(spki))
-    if algorithm is null {
-        return Error(CertificateError.AlgorithmRefused)
-    }
-    PublicKey key = try issuer.publicKey()
-    var signed = subject.der[subject.signed.at..subject.signed.at + subject.signed.length]
-    var signature = subject.der[subject.signature.at..subject.signature.at + subject.signature.length]
-    match key.verify(algorithm, signed, signature) {
-        Ok() => return Ok()
-        Error(_) => return Error(CertificateError.BadSignature)
     }
 }
 
