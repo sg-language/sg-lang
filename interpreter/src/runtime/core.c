@@ -363,20 +363,20 @@ static void sg_guard_thread(void) {
    ends here with what it was to end with, the streams written out and their locks whole. The
    linker puts this pointer in the list C's library walks once every function of `atexit` has run,
    the destructors of C++ among them, and before it takes itself apart. The first status counts. */
-static int sg_ends_with = -1;
-static void sg_ends_here(void) {
-    int status = __atomic_load_n(&sg_ends_with, __ATOMIC_ACQUIRE);
+static int sg_leave_status = -1;
+static void sg_leave_now(void) {
+    int status = __atomic_load_n(&sg_leave_status, __ATOMIC_ACQUIRE);
     if (status < 0) return;
     fflush(NULL);
     _exit(status);
 }
-__attribute__((section(".CRT$XPB"), used)) static void (*const sg_ends_listed)(void) = sg_ends_here;
-static int sg_ending(int status) {
+__attribute__((section(".CRT$XPB"), used)) static void (*const sg_leave_listed)(void) = sg_leave_now;
+static int sg_leaves_with(int status) {
     int none = -1;
-    __atomic_compare_exchange_n(&sg_ends_with, &none, status, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    __atomic_compare_exchange_n(&sg_leave_status, &none, status, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
     return status;
 }
-__attribute__((unused)) static _Noreturn void sg_end(int status) { exit(sg_ending(status)); }
+__attribute__((unused)) static _Noreturn void sg_leave(int status) { exit(sg_leaves_with(status)); }
 static void sg_start(int* argc, char*** argv) {
     sg_guard_thread();
     AddVectoredExceptionHandler(1, sg_on_overflow);
@@ -505,8 +505,8 @@ static void sg_start(int* argc, char*** argv) {
 #define sg_start(argc, argv) ((void)0)
 #endif
 #if !defined(_WIN32) || SG_FREESTANDING
-#define sg_ending(status) (status)
-#define sg_end(status) exit(status)
+#define sg_leaves_with(status) (status)
+#define sg_leave(status) exit(status)
 #endif
 /* `System.stackLow()` (choice 1833): whether no more than an eighth of this thread's stack is left,
    where `std.json` goes on with a list of its own what it walked by calling itself (2970). */
@@ -542,10 +542,10 @@ static unsigned __stdcall sg_main_thread(void* given) {
 __attribute__((unused)) static int sg_main_on_stack(sg_main_fn f, int argc, char** argv) {
     sg_main_call c = { f, argc, argv, 0 };
     uintptr_t h = _beginthreadex(NULL, (unsigned)SG_MAIN_STACK, sg_main_thread, &c, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (!h) return sg_ending(f(argc, argv));
+    if (!h) return sg_leaves_with(f(argc, argv));
     WaitForSingleObject((HANDLE)h, INFINITE);
     CloseHandle((HANDLE)h);
-    return sg_ending(c.code);
+    return sg_leaves_with(c.code);
 }
 #else
 #include <sys/resource.h>
@@ -722,7 +722,7 @@ __attribute__((cold, noinline)) static _Noreturn void sg_out_failed(int code, bo
     abort();
 #else
     if (at_exit) _exit(status);
-    sg_end(status);
+    sg_leave(status);
 #endif
 }
 /* The block into C's `stdout`, under the lock. */
@@ -1243,7 +1243,7 @@ static _Noreturn void sg_panic_end(void);
 #elif SG_LIBRARY
 #define SG_PANIC_END() abort()
 #else
-#define SG_PANIC_END() sg_end(1)
+#define SG_PANIC_END() sg_leave(1)
 #endif
 /* An `export` function: seen from outside a shared library, whose other names are hidden. Without
    an operating system there is no DLL to export from. */
@@ -2086,7 +2086,7 @@ static _Noreturn void sg_panic_end(void) {
 #if SG_LIBRARY
     abort();
 #else
-    sg_end(1);
+    sg_leave(1);
 #endif
 }
 /* A drop in an async function: the place is left as after a move, so that a panic later in the
@@ -3608,7 +3608,7 @@ static bool sg_in_tests = false;
 static _Noreturn void sg_exit(uint8_t code, const char* loc) {
     if (sg_in_tests) sg_panicf(loc, "`exit(%d)` in a test: a test cannot end the program", (int)code);
     sg_out_flush();
-    sg_end(code);
+    sg_leave(code);
 }
 SG_COLD static _Noreturn void sg_panicf(const char* loc, const char* format, ...) {
     va_list args;
