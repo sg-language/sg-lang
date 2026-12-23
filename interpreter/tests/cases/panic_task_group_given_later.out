@@ -46,8 +46,8 @@ panic: the end of a session
  11 |             panic("the end of a session")
     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   in the task `ends` started here:
-  --> panic_task_group_given_later.sg:129:36
- 129 |     await one("an end that waits", ends(gate.clone()), open)
+  --> panic_task_group_given_later.sg:131:36
+ 131 |     await one("an end that waits", ends(gate.clone()), open)
      |                                    ^^^^^^^^^^^^^^^^^^
 panic: the end of a session
   --> panic_task_group_given_later.sg:11:13
@@ -66,13 +66,13 @@ panic: in the first of many
  77 |     tasks.add(fails("the first of many", gate))
     |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 panic: while it runs
-  --> panic_task_group_given_later.sg:95:5
- 95 |     panic("while it runs")
+  --> panic_task_group_given_later.sg:97:5
+ 97 |     panic("while it runs")
     |     ^^^^^^^^^^^^^^^^^^^^^^
   in the task `runs` started here:
-  --> panic_task_group_given_later.sg:107:19
- 107 |     var running = runs(share step)
-     |                   ^^^^^^^^^^^^^^^^
+  --> panic_task_group_given_later.sg:108:19
+ 108 |     var running = runs(share step, gate)
+     |                   ^^^^^^^^^^^^^^^^^^^^^^
 panic: in the child
   --> panic_task_group_given_later.sg:27:5
  27 |     panic($"in {slot.name}")
