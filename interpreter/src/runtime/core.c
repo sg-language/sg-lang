@@ -930,9 +930,11 @@ static int64_t sg_blocks;
 extern void __sanitizer_symbolize_pc(void* call, const char* format, char* out, size_t most);
 /* The calls that took a block, the last first, and how many they are. */
 #ifdef SG_LEFT_BY_THREAD
-extern int __tsan_get_alloc_stack(void* p, void** calls, size_t most, int* thread, int* os_thread);
+/* The system's number of a thread is written as eight bytes, on Linux too. */
+extern int __tsan_get_alloc_stack(void* p, void** calls, size_t most, int* thread, uint64_t* os_thread);
 static int sg_block_calls(void* p, void** calls, size_t most) {
-    int thread = 0, os_thread = 0;
+    int thread = 0;
+    uint64_t os_thread = 0;
     return __tsan_get_alloc_stack(p, calls, most, &thread, &os_thread);
 }
 #else
