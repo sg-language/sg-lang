@@ -1,0 +1,9 @@
+the program waits
+panic: the output
+  --> panic_task_group_log_output_given_later.sg:7:9
+ 7 |         panic("the output")
+   |         ^^^^^^^^^^^^^^^^^^^
+  in the task `logFeedAsync<Fails>` started here:
+  --> <built-in>/std/log.sg:147:37
+ 147 |         long work = System.taskKeep(logFeedAsync(output, options, id, closing.token()))
+     |                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

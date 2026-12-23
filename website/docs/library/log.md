@@ -449,7 +449,9 @@ and how many lines it never took if its feed ends first:
 
 `token` is cancelled when `closeTime` is over; an output gives it to what it waits for. What an output logs
 itself goes to the standard error or the file alone. After a panic that ends the program, an output is given
-nothing more.
+nothing more. A panic in an output ends the program too, unless the task that called `Log.sendTo` was under a
+[`TaskGroup`](tasks.md#taskgroup) by then: it then ends the output's task alone, and the task that holds the `LogFeed`
+panics in turn where the feed ends.
 
 ### `LogBatch`, `LogRecord` and `LogValue`
 

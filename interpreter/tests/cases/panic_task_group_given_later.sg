@@ -1,0 +1,137 @@
+// A task given to a group after it was started is under it with all it had started before (choice
+// 4086), however deep, as when the call is written inside `add`: a panic there ends that task, not
+// the program. Each case waits at a gate that opens once its task is given.
+struct Session : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"session {this.name}")
+        if this.name.startsWith("bad") {
+            panic("the end of a session")
+        }
+    }
+}
+
+struct Slot : IDisposable {
+    string name
+
+    public void dispose(ref this) {
+        print($"slot {this.name}")
+    }
+}
+
+async void fails(string name, Channel<bool> gate) {
+    var slot = Slot { name = name.clone() }
+    _ = await gate.receiveAsync()
+    panic($"in {slot.name}")
+}
+
+int failsInThread(Channel<bool> gate) {
+    _ = gate.receive()
+    panic("in a thread")
+}
+
+// A task it started before its first wait.
+async void child(Channel<bool> gate) {
+    var slot = Slot { name = "of the parent" }
+    var task = fails("the child", gate)
+    await task
+    print($"not reached {slot.name}")
+}
+
+// The task of the task of its task.
+async void deep(int left, Channel<bool> gate) {
+    if left == 0 {
+        await fails("the deepest", gate)
+        return
+    }
+    var task = deep(left - 1, gate)
+    await task
+    print("not reached")
+}
+
+// A thread.
+async void thread(Channel<bool> gate) {
+    var task = Task.run(failsInThread, gate)
+    print(await task)
+}
+
+// The end of a value that waits, which is a task of its own.
+async void ends(Channel<bool> gate) {
+    var session = Session { name = "bad" }
+    _ = await gate.receiveAsync()
+    print(session.name)
+}
+
+// The same in a task it started.
+async void endsInChild(Channel<bool> gate) {
+    var task = ends(gate)
+    await task
+    print("not reached")
+}
+
+// One of a list, beside one that ends well.
+async void many(Channel<bool> gate) {
+    var tasks = List<Task<void>>()
+    tasks.add(fails("the first of many", gate))
+    tasks.add(Task.delay(1))
+    await Task.whenAll(tasks)
+    print("not reached")
+}
+
+// Not given itself: the group is of a task it started, and holds one started there before.
+async void inner(Channel<bool> gate, Sender<bool> open) {
+    var early = child(gate)
+    await one("a group in a task", early, open)
+}
+
+// It runs, and does not wait, while it is given.
+async void runs(shared atomic int step) {
+    await Task.run(reaches, share step, 0)
+    step.store(1)
+    while step.load() == 1 {
+    }
+    panic("while it runs")
+}
+
+// Ends once `step` is no less than `least`.
+void reaches(shared atomic int step, int least) {
+    while step.load() < least {
+    }
+}
+
+async void givenAsItRuns() {
+    print("-- while it runs")
+    var step = new shared atomic 0
+    var running = runs(share step)
+    await Task.run(reaches, share step, 1)
+    var group = TaskGroup()
+    group.add(running)
+    step.store(2)
+    await group.whenAll()
+}
+
+async void one(string title, Task<void> task, read Sender<bool> open) {
+    print($"-- {title}")
+    var group = TaskGroup()
+    group.add(task)
+    _ = await open.sendAsync(true)
+    await group.whenAll()
+}
+
+async void main() {
+    var gate = Channel<bool>(1)
+    var open = gate.sender()
+    await one("a child", child(gate.clone()), open)
+    await one("four deep", deep(3, gate.clone()), open)
+    await one("a thread", thread(gate.clone()), open)
+    await one("an end that waits", ends(gate.clone()), open)
+    await one("an end that waits, in a child", endsInChild(gate.clone()), open)
+    await one("a list", many(gate.clone()), open)
+    await givenAsItRuns()
+    var group = TaskGroup()
+    group.add(inner(gate.clone(), open.clone()))
+    await group.whenAll()
+    print("the end")
+}

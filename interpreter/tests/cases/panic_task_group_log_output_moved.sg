@@ -1,0 +1,32 @@
+// The feed of an output goes to another task, and the one that started it has ended when the
+// output panics: the output keeps no look at that one (choice 4086). It is under a group if the
+// task that called `Log.sendTo` was then; here it was, since the one that started it had been given
+// to its group.
+struct Fails : ILogOutput {
+    public async Result<void, LogOutputError> writeAsync(ref this, read LogBatch batch, read CancellationToken token) {
+        panic("the output")
+    }
+}
+
+async LogFeed makes(Channel<bool> gate) {
+    _ = await gate.receiveAsync()
+    return Log.sendTo(Fails {}, LogOutputOptions { batchTime = 0 })
+}
+
+async void holds(Channel<bool> gate) {
+    var making = makes(gate)
+    var feed = await making
+    Log.info($"given to the output")
+}
+
+async void main() {
+    Log.setConsoleLevel(LogLevel.Off)
+    var gate = Channel<bool>(1)
+    var open = gate.sender()
+    var early = holds(gate)
+    var group = TaskGroup()
+    group.add(early)
+    _ = await open.sendAsync(true)
+    await group.whenAll()
+    print("the end")
+}

@@ -382,5 +382,14 @@ static bool sg_log_wait_ready(sg_log_wait* x) {
     }
     return true;
 }
-/* `System.logOutputTask()`: this task writes to an output, and what it logs is the console's alone. */
-static void sg_log_output_task(void) { if (sg_task_now) sg_task_now->quiet = true; }
+/* `System.logOutputTask()`: this task writes to an output, and what it logs is the console's alone.
+   Its `LogFeed` may go to another task and outlive the one that started it (`System.taskKeep`), so
+   it keeps no look at that one: it is under a group if that one is now (choice 4086). */
+static void sg_log_output_task(void) {
+    if (!sg_task_now) return;
+    sg_task_now->quiet = true;
+#if SG_UNWIND
+    __atomic_store_n(&sg_task_now->bounded, sg_under_group(sg_task_now), __ATOMIC_RELAXED);
+    sg_task_now->starter = NULL;
+#endif
+}

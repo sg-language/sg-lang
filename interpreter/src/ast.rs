@@ -1549,7 +1549,9 @@ pub enum SystemCall {
     /// `System.logTemplate(number)`: the template `logFeedTake` gave as that number.
     LogTemplate,
     /// `System.taskKeep(task)`: the task is kept outside every function, as a number, until
-    /// `taskKept` gives it back; a `LogFeed` holds the one of its output so (choice 3987).
+    /// `taskKept` gives it back; a `LogFeed` holds the one of its output so (choice 3987). A task
+    /// kept so may outlive the one that started it, and lets go of it before its first wait
+    /// (`System.logOutputTask`, choice 4086).
     TaskKeep,
     /// `System.taskKept(number)`: the task `taskKeep` kept, given back once.
     TaskKept,

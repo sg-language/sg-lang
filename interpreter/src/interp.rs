@@ -845,9 +845,11 @@ pub struct Task {
     /// The fiber of an async task: an exit with an error that lets the task go ends the waits
     /// in it that can say so (1691). A task of `Task.run` is not let go, as a thread is not.
     fiber: Option<usize>,
-    /// Under a `TaskGroup`: given to one as it starts, or started by a task that is, or given to
-    /// one later (choice 2632). A panic in it ends it alone (see `isolates_now`).
+    /// Given to a `TaskGroup`, as it starts or later, or started by a task that was by then
+    /// (choice 2632). A panic in it ends it alone (see `isolates_now`).
     bounded: bool,
+    /// The task that started it, which may be given to a group after (choice 4086, `under_group`).
+    starter: std::rc::Weak<RefCell<Task>>,
 }
 
 #[derive(Debug)]
@@ -1756,12 +1758,32 @@ type FiberTask = (std::rc::Weak<RefCell<Task>>, Span, Rc<str>);
 /// Whether a panic now ends this fiber's task alone: one under a group, outside a `lock` block,
 /// and not while another panic unwinds it.
 fn isolates_now() -> bool {
-    crate::emit_c::PANIC_ISOLATES && !UNWINDING.with(Flag::get) && LOCKS.with(Flag::get) == 0 && bounded_now()
+    crate::emit_c::PANIC_ISOLATES && !UNWINDING.with(Flag::get) && LOCKS.with(Flag::get) == 0 && under_group()
 }
 
-/// Whether the task of this fiber is under a group, so that the tasks it starts are too.
+/// The task of this fiber, as what it starts looks at it.
+fn task_now() -> std::rc::Weak<RefCell<Task>> {
+    FIBER_TASK.with(|task| task.borrow().as_ref().map_or_else(std::rc::Weak::new, |(task, _, _)| task.clone()))
+}
+
+/// Whether the task of this fiber was given to a group, or started by one that was by then: the
+/// tasks it starts are under that group from their start.
 fn bounded_now() -> bool {
-    FIBER_TASK.with(|task| task.borrow().as_ref().and_then(|(task, _, _)| task.upgrade()).is_some_and(|task| task.try_borrow().is_ok_and(|task| task.bounded)))
+    task_now().upgrade().is_some_and(|task| task.try_borrow().is_ok_and(|task| task.bounded))
+}
+
+/// Whether the task of this fiber is under a group: it, or one of those that started it, one after
+/// the other, was given to one, as compiled code asks when a task panics (choice 4086).
+fn under_group() -> bool {
+    let mut next = task_now().upgrade();
+    while let Some(task) = next {
+        let Ok(task) = task.try_borrow() else { return false };
+        if task.bounded {
+            return true;
+        }
+        next = task.starter.upgrade();
+    }
+    false
 }
 
 /// A panic of this fiber with the place its task was started, unless it shows a second place already:
@@ -5557,7 +5579,7 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// first waits, then this fiber goes on, as in C#.
     fn start_async(&mut self, func: &'a Func, this: Option<Value>, args: Vec<Value>, at: Span) -> Res<Value> {
         let bounded = bounded_now() || self.grouping == Some(at);
-        let task = Rc::new(RefCell::new(Task { state: TaskState::Running, started: at, waiters: Vec::new(), fiber: None, bounded }));
+        let task = Rc::new(RefCell::new(Task { state: TaskState::Running, started: at, waiters: Vec::new(), fiber: None, bounded, starter: task_now() }));
         self.started.push(task.clone());
         let fiber = self.start_fiber(&task, func, this, args, true)?;
         task.borrow_mut().fiber = Some(fiber);
@@ -5572,7 +5594,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             let token = if told.is_some() { ", token" } else { "" };
             return Err(Diag::panic(at, format!("`Task.delay({ms}{token})`: a delay is not negative")).into());
         }
-        let task = Rc::new(RefCell::new(Task { state: TaskState::Running, started: at, waiters: Vec::new(), fiber: None, bounded: false }));
+        let task = Rc::new(RefCell::new(Task { state: TaskState::Running, started: at, waiters: Vec::new(), fiber: None, bounded: false, starter: std::rc::Weak::new() }));
         self.started.push(task.clone());
         let source = told.clone().flatten();
         if source.as_ref().is_some_and(|source| source.borrow().cancelled) || (told.is_some() && self.cut_now()) {
@@ -8879,7 +8901,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 let Value::Func(name) = strip(self.expr(&args[0], frame)?) else { unreachable!("the checker lets `Task.run` start only a function") };
                 let values = self.values(&args[1..], frame)?;
                 let bounded = bounded_now() || self.grouping == Some(expr.span);
-                let task = Rc::new(RefCell::new(Task { state: TaskState::Lazy(name, values), started: expr.span, waiters: Vec::new(), fiber: None, bounded }));
+                let task = Rc::new(RefCell::new(Task { state: TaskState::Lazy(name, values), started: expr.span, waiters: Vec::new(), fiber: None, bounded, starter: task_now() }));
                 self.started.push(task.clone());
                 let mut state = self.io.sched.lock();
                 // Those that have run, or are gone, are let go of now and then.
@@ -11076,7 +11098,7 @@ impl<'a, 'e> Interp<'a, 'e> {
 
     /// A task that has ended with `value`, to be awaited.
     fn ended_task(&mut self, value: Value, at: Span) -> Value {
-        let task = Rc::new(RefCell::new(Task { state: TaskState::Done(Some(value)), started: at, waiters: Vec::new(), fiber: None, bounded: false }));
+        let task = Rc::new(RefCell::new(Task { state: TaskState::Done(Some(value)), started: at, waiters: Vec::new(), fiber: None, bounded: false, starter: std::rc::Weak::new() }));
         self.started.push(task.clone());
         Value::Task(task)
     }
@@ -11391,6 +11413,14 @@ impl<'a, 'e> Interp<'a, 'e> {
             }
             SystemCall::LogOutputTask => {
                 self.quiet = true;
+                // Its `LogFeed` may go to another task: it is under a group if the one that started
+                // it is now, as in compiled code (`sg_log_output_task`).
+                if let Some(task) = task_now().upgrade() {
+                    let bounded = under_group();
+                    let mut task = task.borrow_mut();
+                    task.bounded = bounded;
+                    task.starter = std::rc::Weak::new();
+                }
                 Value::Void
             }
             SystemCall::LogFeedOpen => long(feeds.borrow_mut().open(number(0) as u8, number(1) as usize, number(2) as i64, record(3), record(4))),
