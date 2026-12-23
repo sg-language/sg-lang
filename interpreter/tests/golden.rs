@@ -2163,6 +2163,53 @@ fn compiled_make_unique_with_the_count_held() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The lock and the condition of the runtime on their own (`tests/runtime/lock.c`), after the C of
+/// a small program with tasks: a lock freed as soon as the last thread gave it back, a queue with
+/// waits that have an end, locks held for long, and one thread that takes a lock again at once, all
+/// the time. Also with `-O2` and `-O3`, where a compiler that took a lock for a call that leaves a
+/// `static` as it was would keep it in a register (GCC did, where glibc shows its `syscall`), and with no wait awake, as on one core.
+#[test]
+fn compiled_locks_alone() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if let Err(error) = sg::cc::compiler() {
+        panic!("{error}: the back end cannot be tested");
+    }
+    let work = root.join("target").join("compiled-locks");
+    std::fs::create_dir_all(&work).unwrap();
+    let program = "int one() {\n    return 1\n}\n\nvoid main() {\n    print(Task.run(one).wait())\n}\n";
+    let runtime = sg::emit_c(program, "lock.sg", true).unwrap();
+    let own = std::fs::read_to_string(root.join("tests/runtime/lock.c")).unwrap();
+    let c_file = work.join("lock.c");
+    std::fs::write(&c_file, format!("#define main sg_program_main\n{runtime}\n{own}")).unwrap();
+    let flags = |words: &[&str]| words.iter().map(|word| word.to_string()).collect::<Vec<_>>();
+    // (the label, the flags)
+    let mut builds: Vec<(&str, Vec<String>)> = vec![
+        ("plain", [flags(&["-O1"]), warnings("lock")].concat()),
+        ("fast", flags(&["-O2", "-D_GNU_SOURCE"])),
+        ("faster", flags(&["-O3", "-D_GNU_SOURCE"])),
+        ("one-core", flags(&["-O2", "-DSG_LOOKS=0"])),
+    ];
+    if std::env::var_os("SG_NO_SANITIZERS").is_none() {
+        builds.push(("address", [flags(&["-O1"]), sanitizer_flags(&work)].concat()));
+        if !cfg!(windows) {
+            builds.push(("thread", flags(&["-O1", "-fsanitize=thread", BLOCK_SITES])));
+        }
+    }
+    let failures: Vec<String> = in_parallel(&builds, |(label, flags)| {
+        let binary = program_at(&work, &format!("lock-{label}"));
+        let mut cc = c_command();
+        let built = cc.args(["-std=c11", "-g"]).args(flags).arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
+        assert!(built.status.success(), "the C compiler rejected lock.c ({label}):\n{}", String::from_utf8_lossy(&built.stderr));
+        let run = output_within(&mut std::process::Command::new(&binary), &format!("lock-{label}"));
+        let actual = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+        (actual.trim_end() != "ok" || !run.status.success()).then(|| format!("--- the lock of the runtime ({label}), {}\n{actual}", exit_line(run.status.code())))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// The code that does without the instructions of the processor, compiled: AES and GHASH without
 /// tables, and the sums of SHA-256, SHA-512 and CRC-32 worked out bit by bit and word by word. A
 /// machine that has the instructions runs none of it (on x86-64 the interpreter too goes through

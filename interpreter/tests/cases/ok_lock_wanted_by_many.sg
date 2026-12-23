@@ -1,0 +1,113 @@
+// Many threads want one lock at the same moment: held for a few steps, so that those that wait stay awake, and for long
+// enough that they sleep and are woken. What a `static` holds is read again each time its lock is taken, and the last
+// thread that lets go of a channel or of a value frees it, with its lock, while others have only just let go of it.
+
+const int Tasks = 12
+const int Rounds = 400
+
+static locked long Total = 0
+static locked List<int> Kept = List<int>()
+
+int steps(int from, int count) {
+    int x = from
+    for _ in 0..count {
+        x = x.wrappingMultiply(1103515245).wrappingAdd(12345)
+    }
+    return x & 1
+}
+
+// Holds the lock for `count` steps, each time.
+void adds(shared locked long own, int which, int count) {
+    for i in 0..Rounds {
+        lock own as o {
+            o += 1 + steps(i, count) * 0
+        }
+        lock Total as t {
+            t += which
+        }
+    }
+}
+
+// Puts one in and takes one out, and waits for the list to have room and to have something.
+void passes(int which) {
+    for i in 0..Rounds / 4 {
+        lock Kept as k when k.length() < 3 {
+            k.add(which + i)
+        }
+        lock Kept as k when k.length() > 0 {
+            _ = k.removeLast()
+        }
+    }
+}
+
+void sends(Sender<int> to, shared locked int count) {
+    for i in 0..5 {
+        if to.send(i) {
+            lock count as c {
+                c += 1
+            }
+        }
+    }
+}
+
+long takesAll(Channel<int> from) {
+    long sum = 0
+    while true {
+        var got = from.receive()
+        if got is null {
+            return sum
+        }
+        sum += got
+    }
+}
+
+// The channel is let go of by whoever comes last, the one that takes or one of those that send.
+async long oneChannel(shared locked int count) {
+    var sending = TaskGroup()
+    var numbers = Channel<int>(2)
+    var out = numbers.sender()
+    for _ in 1..Tasks {
+        sending.add(Task.run(sends, out.clone(), share count))
+    }
+    sending.add(Task.run(sends, out, share count))
+    long sum = await Task.run(takesAll, numbers)
+    await sending.whenAll()
+    return sum
+}
+
+async void main() {
+    long zero = 0
+    for turn in 0..2 {
+        int count = turn * 2000
+        var own = new shared locked zero
+        var tasks = TaskGroup()
+        for which in 0..Tasks {
+            tasks.add(Task.run(adds, share own, which, count))
+        }
+        await tasks.whenAll()
+        lock own as o {
+            print($"held for {count} steps: {o}")
+        }
+    }
+    lock Total as t {
+        print($"in the static: {t}")
+    }
+
+    var passing = TaskGroup()
+    for which in 0..Tasks {
+        passing.add(Task.run(passes, which))
+    }
+    await passing.whenAll()
+    lock Kept as k {
+        print($"left in the list: {k.length()}")
+    }
+
+    var count = new shared locked 0
+    long sum = 0
+    for _ in 0..40 {
+        sum += await oneChannel(share count)
+    }
+    lock count as c {
+        print($"through channels: {c}, {sum}")
+    }
+}

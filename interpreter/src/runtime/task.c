@@ -182,8 +182,6 @@ SG_COLD static _Noreturn void sg_refused(int code, const char* what, const char*
     sg_die(at);
 }
 
-/* A thread asleep until a task ends. */
-typedef struct { sg_mtx m; sg_cnd c; bool ended; bool counted; } sg_parked;
 /* The group of a list of tasks (`List<Task<R>>`): each task in the list tells it when it ends,
    and the group keeps them in the order they ended until `Task.whenAny` takes one out, or
    `Task.whenAll` all of them. Whoever waits there is woken: an async task (`job`), or threads
@@ -229,12 +227,7 @@ static void sg_task_ended(sg_task* t) {
     } else if (((uintptr_t)w & 3) == SG_GROUP) {
         sg_group_told((sg_group*)((uintptr_t)w - SG_GROUP), t);
     } else if ((uintptr_t)w & 1) {
-        sg_parked* p = (sg_parked*)((uintptr_t)w - 1);
-        sg_mtx_lock(&p->m);
-        p->ended = true;
-        sg_live_tell(&p->counted);
-        sg_cnd_signal(&p->c);
-        sg_mtx_unlock(&p->m);
+        sg_sleeper_tell((sg_sleeper*)((uintptr_t)w - 1));
     } else {
         SG_WAKE_PAUSE();
         sg_wake((sg_task*)w);
@@ -252,24 +245,15 @@ static inline void* sg_ended_settle(sg_task* t, void* w) {
 /* Code that is not async waits for an async task or a delay: its thread sleeps until it ends. */
 static void sg_park(sg_task* t, const char* loc) {
     if (sg_ended_settle(t, __atomic_load_n(&t->waiter, __ATOMIC_ACQUIRE)) == SG_ENDED) return;
-    sg_parked p;
-    sg_mtx_init(&p.m);
-    sg_cnd_init(&p.c);
-    p.ended = false;
-    p.counted = false;
+    sg_sleeper p;
+    sg_sleeper_init(&p);
     void* none = NULL;
     if (__atomic_compare_exchange_n(&t->waiter, &none, (void*)((uintptr_t)&p + 1), false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-        sg_mtx_lock(&p.m);
-        if (!p.ended) {
-            p.counted = sg_live_sleep(loc);
-            while (!p.ended) sg_cnd_wait(&p.c, &p.m);
-        }
-        sg_mtx_unlock(&p.m);
+        sg_sleeper_wait(&p, loc);
     } else {
         (void)sg_ended_settle(t, none);
     }
-    sg_mtx_destroy(&p.m);
-    sg_cnd_destroy(&p.c);
+    sg_sleeper_end(&p);
 }
 /* `await t`: whether the task has ended. If not, the async task running now is woken when it
    does; it is the only one that can wait for it, since a task is waited for once. */
@@ -570,13 +554,6 @@ static const char* sg_job_run(sg_task* job);
 static SG_THREAD_MAIN(sg_worker_main, self);
 static void sg_watch_wake(void);
 static inline void sg_watch_slot(sg_worker* w);
-static inline void sg_pool_pause(void) {
-#if defined(__x86_64__) || defined(__i386__)
-    __builtin_ia32_pause();
-#elif defined(__aarch64__) || defined(__arm__)
-    __asm__ __volatile__("yield");
-#endif
-}
 /* Under the lock: the threads the pool may have, the number of cores. */
 static void sg_pool_size(void) {
     if (sg_workers) return;
@@ -824,7 +801,7 @@ static bool sg_pool_park(sg_worker* w, bool searching) {
             SG_LINGER();
             /* The clock's thread may be in a short round of this loop (it read the thread awake
                before it slept): it is soon done. */
-            while (!sg_pool_round(w, true)) sg_pool_pause();
+            while (!sg_pool_round(w, true)) sg_pause();
             bool up = sg_drive_up;
             sg_drive_up = false;
             sg_mtx_lock(&sg_pool_lock);

@@ -16,8 +16,6 @@ typedef struct sg_chan {
     sg_chan_wait* to_receive_last;
     unsigned char* items;
 } sg_chan;
-/* A thread asleep until it is woken. */
-typedef struct { sg_mtx m; sg_cnd c; bool woken; bool counted; } sg_chan_sleeper;
 /* One that waits on a channel: a thread (`thread`) or the async task of `d.job`. `d` is what a
    token's cancel ends, on the list of the token while `d.token` is set. `item` is what is sent,
    or where what is received goes; `gave` says how it went: 1 the item went in or came out, 0
@@ -26,7 +24,7 @@ struct sg_chan_wait {
     sg_delay d;
     sg_chan_wait* prev;
     sg_chan_wait* next;
-    sg_chan_sleeper* thread;
+    sg_sleeper* thread;
     sg_chan* chan;
     sg_cancel* token;
     void* item;
@@ -101,11 +99,7 @@ static void sg_chan_wake(sg_chan* c, bool sends, bool all) {
         if (!w) return;
         sg_chan_unlist(c, w);
         if (w->thread) {
-            sg_mtx_lock(&w->thread->m);
-            w->thread->woken = true;
-            sg_live_tell(&w->thread->counted);
-            sg_cnd_signal(&w->thread->c);
-            sg_mtx_unlock(&w->thread->m);
+            sg_sleeper_tell(w->thread);
         } else {
             SG_WAKE_PAUSE();
             sg_wake(w->d.job);
@@ -188,17 +182,13 @@ static void sg_chan_cut(sg_delay* d) {
     d->token = NULL;
     __atomic_store_n(&w->cut, 1, __ATOMIC_RELEASE);
     if (w->thread) {
-        sg_mtx_lock(&w->thread->m);
-        w->thread->woken = true;
-        sg_live_tell(&w->thread->counted);
-        sg_cnd_signal(&w->thread->c);
-        sg_mtx_unlock(&w->thread->m);
+        sg_sleeper_tell(w->thread);
     } else {
         SG_WAKE_PAUSE();
         sg_wake(d->job);
     }
 }
-static void sg_chan_wait_init(sg_chan_wait* w, sg_chan* c, bool sends, void* item, sg_cancel* token, sg_chan_sleeper* thread) {
+static void sg_chan_wait_init(sg_chan_wait* w, sg_chan* c, bool sends, void* item, sg_cancel* token, sg_sleeper* thread) {
     memset(w, 0, sizeof *w);
     w->d.job = thread ? NULL : sg_job_now;
     w->d.over = sg_chan_cut;
@@ -257,7 +247,7 @@ static void sg_chan_done(sg_chan_wait* w) {
    first. A channel that lets the wait go on is not left for a cancel. A sent item the channel
    does not take is dropped. */
 static int sg_chan_block(sg_chan* c, bool sends, void* item, sg_cancel* token, const char* loc) {
-    sg_chan_sleeper s;
+    sg_sleeper s;
     sg_chan_wait w;
     sg_chan_wait_init(&w, c, sends, item, token, &s);
     bool slept = false;
@@ -269,36 +259,25 @@ static int sg_chan_block(sg_chan* c, bool sends, void* item, sg_cancel* token, c
             break;
         }
         if (!slept) {
-            sg_mtx_init(&s.m);
-            sg_cnd_init(&s.c);
-            s.counted = false;
+            sg_sleeper_init(&s);
             slept = true;
         }
-        /* From the second round on the wait is on its token's list: a cancel that comes from here
-           on finds `woken` cleared and sets it, and one that came before is seen by `sg_chan_park`. */
-        sg_mtx_lock(&s.m);
-        s.woken = false;
-        sg_mtx_unlock(&s.m);
+        /* From the second round on the wait is on its token's list: a cancel that comes before this
+           thread waits again tells the sleeper, which then does not wait, and `sg_chan_park` sees it. */
         if (sg_chan_park(c, &w)) {
             result = -1;
             w.dropped = sends ? item : NULL;
             break;
         }
         sg_mtx_unlock(&c->m);
-        sg_mtx_lock(&s.m);
-        if (!s.woken) {
-            s.counted = sg_live_sleep(loc);
-            while (!s.woken) sg_cnd_wait(&s.c, &s.m);
-        }
-        sg_mtx_unlock(&s.m);
+        sg_sleeper_wait(&s, loc);
         sg_mtx_lock(&c->m);
         if (w.listed) sg_chan_unlist(c, &w);
     }
     sg_mtx_unlock(&c->m);
     sg_chan_done(&w);
     if (slept) {
-        sg_mtx_destroy(&s.m);
-        sg_cnd_destroy(&s.c);
+        sg_sleeper_end(&s);
     }
     return result;
 }

@@ -2,17 +2,13 @@
    cancel wakes it to look at its condition once more and then give up. A thread links it for each
    sleep; an async task once, in its frame, until the wait is over (`sg_when_told_done`). A token
    that is `CancellationToken.None` is NULL: the wait is the one without a token. */
-typedef struct { sg_delay d; sg_cancel* token; sg_when* thread; bool linked; } sg_when_told;
+typedef struct { sg_delay d; sg_cancel* token; sg_sleeper* thread; bool linked; } sg_when_told;
 /* A cancel, under the clock's lock: the token has taken the wait off its list already. */
 static void sg_when_cut(sg_delay* d) {
     sg_when_told* t = (sg_when_told*)d;
     d->token = NULL;
     if (t->thread) {
-        sg_mtx_lock(&t->thread->m);
-        t->thread->woken = true;
-        sg_live_tell(&t->thread->counted);
-        sg_cnd_signal(&t->thread->c);
-        sg_mtx_unlock(&t->thread->m);
+        sg_sleeper_tell(t->thread);
     } else {
         SG_WAKE_PAUSE();
         sg_wake(d->job);
@@ -67,30 +63,21 @@ static bool sg_when_sleep_told(sg_when_link* links, void** values, int count, bo
         return false;
     }
     if (__atomic_load_n(&t->token->cancelled, __ATOMIC_ACQUIRE)) return true;
-    sg_when w;
-    sg_mtx_init(&w.m);
-    sg_cnd_init(&w.c);
-    w.woken = false;
-    w.counted = false;
+    sg_sleeper w;
+    sg_sleeper_init(&w);
     t->thread = &w;
     bool cancelled = sg_when_told_link(t);
     if (!cancelled) {
         sg_when_on(links, values, count, &w, false, what, hint, loc);
         SG_HELD(-count);
         for (int i = 0; i < count; i++) sg_mtx_unlock(&sg_mutex_of(values[i])->m);
-        sg_mtx_lock(&w.m);
-        if (!w.woken) {
-            w.counted = sg_live_sleep(at);
-            while (!w.woken) sg_cnd_wait(&w.c, &w.m);
-        }
-        sg_mtx_unlock(&w.m);
+        sg_sleeper_wait(&w, at);
         sg_when_take(values, count);
         sg_when_off(links, values, count);
     }
     sg_when_told_done(t);
     t->thread = NULL;
-    sg_mtx_destroy(&w.m);
-    sg_cnd_destroy(&w.c);
+    sg_sleeper_end(&w);
     return cancelled;
 }
 /* The same in an async task: true, with the values still locked, when the token is cancelled or

@@ -51,12 +51,11 @@ static inline sg_lock* sg_lock_of(void* p) { return (sg_lock*)sg_rc_of(p) - 1; }
 static inline sg_mutex* sg_mutex_of(void* p) { return (sg_mutex*)sg_rc_of(p) - 1; }
 #if SG_WHEN
 /* `lock ... when`: who waits for a value is in a list in front of it, with a link of its own for
-   each value it waits for; a thread waits on its own condition (`sg_when`), an async task is woken
+   each value it waits for; a thread waits on its own condition (`sg_sleeper`), an async task is woken
    to run again. The lowest bit of `waiters` is a lock of the list alone, held only inside these
    functions and never while code of the program runs, so that an owner that lets go can wake
    the waiters, also while its own task holds the value in a `lock` block. */
-typedef struct { sg_mtx m; sg_cnd c; bool woken; bool counted; } sg_when;
-typedef struct sg_when_link { struct sg_when_link* next; sg_when* thread; sg_task* job; } sg_when_link;
+typedef struct sg_when_link { struct sg_when_link* next; sg_sleeper* thread; sg_task* job; } sg_when_link;
 static inline sg_when_link* sg_when_hold(sg_mutex* mx) {
     for (;;) {
         uintptr_t list = __atomic_load_n(&mx->waiters, __ATOMIC_RELAXED);
@@ -70,15 +69,8 @@ static inline void sg_when_let(sg_mutex* mx, sg_when_link* list) { __atomic_stor
 static void sg_when_wake(sg_when_link* l) {
     while (l) {
         sg_when_link* next = l->next;
-        if (l->job) {
-            sg_wake(l->job);
-        } else {
-            sg_mtx_lock(&l->thread->m);
-            l->thread->woken = true;
-            sg_live_tell(&l->thread->counted);
-            sg_cnd_signal(&l->thread->c);
-            sg_mtx_unlock(&l->thread->m);
-        }
+        if (l->job) sg_wake(l->job);
+        else sg_sleeper_tell(l->thread);
         l = next;
     }
 }
@@ -373,7 +365,7 @@ SG_COLD static _Noreturn void sg_when_alone(const char* what, const char* hint, 
    (`counted`: none is a static), with nothing that looks at them, waits for what no other task
    could change: a panic. Seen under the list, as an owner that lets go changes the count, so
    either this sees it gone or it sees this waiter and wakes it. */
-static void sg_when_on(sg_when_link* links, void** values, int count, sg_when* thread, bool counted, const char* what, const char* hint, const char* loc) {
+static void sg_when_on(sg_when_link* links, void** values, int count, sg_sleeper* thread, bool counted, const char* what, const char* hint, const char* loc) {
     bool alone = counted;
     for (int i = 0; i < count; i++) {
         sg_mutex* mx = sg_mutex_of(values[i]);
@@ -400,24 +392,15 @@ static void sg_when_off(sg_when_link* links, void** values, int count) {
 /* `lock ... when` on a thread: the locks are let go and the thread sleeps until a waker tells it,
    then takes them again. */
 static void sg_when_sleep(sg_when_link* links, void** values, int count, bool counted, const char* what, const char* hint, const char* loc, const char* at) {
-    sg_when w;
-    sg_mtx_init(&w.m);
-    sg_cnd_init(&w.c);
-    w.woken = false;
-    w.counted = false;
+    sg_sleeper w;
+    sg_sleeper_init(&w);
     sg_when_on(links, values, count, &w, counted, what, hint, loc);
     SG_HELD(-count);
     for (int i = 0; i < count; i++) sg_mtx_unlock(&sg_mutex_of(values[i])->m);
-    sg_mtx_lock(&w.m);
-    if (!w.woken) {
-        w.counted = sg_live_sleep(at);
-        while (!w.woken) sg_cnd_wait(&w.c, &w.m);
-    }
-    sg_mtx_unlock(&w.m);
+    sg_sleeper_wait(&w, at);
     sg_when_take(values, count);
     sg_when_off(links, values, count);
-    sg_mtx_destroy(&w.m);
-    sg_cnd_destroy(&w.c);
+    sg_sleeper_end(&w);
 }
 /* `await lock ... when` in an async task: the locks are let go and the machine returns to wait;
    woken, it takes them again where it stopped (`sg_when_off` after). */

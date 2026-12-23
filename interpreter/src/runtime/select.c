@@ -3,7 +3,7 @@ typedef struct {
     int* order;
     int n;
     /* On a thread: its sleeper, made when a wait first goes in a list. */
-    sg_chan_sleeper* sleeper;
+    sg_sleeper* sleeper;
     bool slept;
     /* The wait of the arm chosen; -1: every channel has ended; -2: the token was cancelled. */
     int chosen;
@@ -123,10 +123,7 @@ static int sg_sel_round(sg_sel* s) {
         int r = sg_sel_try(w->chan, w);
         if (r == 0) {
             if (s->sleeper && !s->slept) {
-                sg_mtx_init(&s->sleeper->m);
-                sg_cnd_init(&s->sleeper->c);
-                s->sleeper->woken = false;
-                s->sleeper->counted = false;
+                sg_sleeper_init(s->sleeper);
                 for (int j = 0; j < n; j++) s->waits[j].thread = s->sleeper;
                 s->slept = true;
             }
@@ -157,25 +154,18 @@ static int sg_sel_round(sg_sel* s) {
    before a round puts the waits in their lists, under its own lock, since a cancel may wake it
    at any time. */
 static int sg_select(sg_sel* s) {
-    sg_chan_sleeper z;
+    sg_sleeper z;
     s->sleeper = &z;
     s->slept = false;
     int r;
     for (;;) {
         r = sg_sel_round(s);
         if (r != SG_SEL_WAIT) break;
-        sg_mtx_lock(&z.m);
-        if (!z.woken) {
-            z.counted = sg_live_sleep(s->loc);
-            while (!z.woken) sg_cnd_wait(&z.c, &z.m);
-        }
-        z.woken = false;
-        sg_mtx_unlock(&z.m);
+        sg_sleeper_wait(&z, s->loc);
     }
     sg_chan_done(&s->waits[0]);
     if (s->slept) {
-        sg_mtx_destroy(&z.m);
-        sg_cnd_destroy(&z.c);
+        sg_sleeper_end(&z);
     }
     return r;
 }
