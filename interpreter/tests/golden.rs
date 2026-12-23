@@ -2211,9 +2211,9 @@ fn compiled_locks_alone() {
 }
 
 /// The threads of `Task.run` that wait for the next task (choice 4099) on their own (`tests/runtime/spare.c`), after the C
-/// of a small program with tasks: one thread for tasks one after another, one for each of those that run at once, the
-/// ones that end when no task comes or their stack was used deep, and a child of `fork`. With a time of a fifth of a
-/// millisecond the threads end just as they are given a task; the pauses of `-DSG_PAUSE_WAKES` part the steps of an end.
+/// of a small program with tasks: one thread for tasks one after another, one for each of those that run at once, as many
+/// asleep as there are cores, the ones that end when no task comes or their stack was used deep, and a child of `fork`
+/// made while many run. With a time of a fifth of a millisecond the threads end just as they are given a task.
 #[test]
 fn compiled_spare_threads() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

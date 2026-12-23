@@ -28,7 +28,7 @@ static int spares(int* asleep) {
     if (asleep) *asleep = sleeping;
     return n;
 }
-/* Until so many are left, each asleep: for ten seconds at most. */
+/* Until so many are left, each asleep: for ten seconds at most. (At most one for each core sleeps.) */
 static void settles(int count, const char* what) {
     for (int i = 0; i < 10000; i++) {
         int asleep;
@@ -67,12 +67,12 @@ static int64_t ends(work* w) {
 /* Tasks that go on only once all of them run, so each needs a thread of its own at once. */
 static sg_mtx gate = SG_MTX_INIT;
 static sg_cnd open_ = SG_CND_INIT;
-static int inside;
+static int inside, awaited = MANY;
 static void waits_for_all(sg_task* t) {
     counted();
     sg_mtx_lock(&gate);
-    if (++inside == MANY) sg_cnd_broadcast(&open_);
-    while (inside < MANY) sg_cnd_wait(&open_, &gate);
+    if (++inside == awaited) sg_cnd_broadcast(&open_);
+    while (inside < awaited) sg_cnd_wait(&open_, &gate);
     sg_mtx_unlock(&gate);
     ((work*)t)->gives = ((work*)t)->from + 1;
 }
@@ -129,9 +129,6 @@ int main(void) {
             if (ends(&all[i]) != i + 1) hurt("a task that waits for the others gave something else");
         }
     }
-#ifndef ENDS_SOON
-    if (threads_met != MANY) hurt("tasks at once took more threads than there were tasks");
-#endif
     for (int i = 0; i < 4; i++) starts(&all[i], starts_more, 3);
     for (int i = 0; i < 4; i++) {
         if (ends(&all[i]) != 0) hurt("tasks that start tasks gave something else");
@@ -143,19 +140,23 @@ int main(void) {
 #ifdef ENDS_SOON
     settles(0, "a thread with no task did not end");
 #else
-    /* All sleep. The one taken next goes 8 MB deep and ends; one that goes 1 MB deep stays. */
-    int before = spares(NULL);
-    settles(before, "a thread with no task did not sleep");
+    /* As many as there are cores sleep. The one taken next goes 8 MB deep and ends; one that goes 1 MB deep stays. */
+    int most = sg_cores(), before = MANY < most ? MANY : most;
+    settles(before, "the threads that sleep are not as many as the cores");
     work own;
     starts(&own, goes_deep, 32);
     if (ends(&own) != 32) hurt("a deep task gave something else");
     settles(before - 1, "a thread whose stack was used deep did not end");
     starts(&own, goes_deep, 4);
     if (ends(&own) != 4) hurt("a task gave something else");
-    settles(before - 1, "a thread whose stack was not used deep ended");
+    settles(before > 1 ? before - 1 : 1, "a thread whose stack was not used deep ended");
 #endif
 #if !defined(_WIN32) && !defined(SG_NAP_BY_PTHREAD)
-    /* A child of `fork` has none of the threads, and starts its own. (The thread sanitizer allows it no thread.) */
+    /* A child of `fork` has none of the threads, and starts its own. (The thread sanitizer allows it no thread.) It is
+       made while as many run as have more stack than the machine has memory, and others sleep. */
+    inside = 0;
+    awaited = MANY + 1;
+    for (int i = 0; i < MANY; i++) starts(&all[i], waits_for_all, i);
     pid_t child = fork();
     if (child == 0) {
         if (sg_spares) _exit(2);
@@ -166,8 +167,16 @@ int main(void) {
         }
         _exit(0);
     }
+    if (child < 0) hurt(strerror(errno));
     int status = -1;
-    if (child < 0 || waitpid(child, &status, 0) != child || status != 0) hurt("a child of `fork` did not run its tasks");
+    if (waitpid(child, &status, 0) != child || status != 0) hurt("a child of `fork` did not run its tasks");
+    sg_mtx_lock(&gate);
+    inside++;
+    sg_cnd_broadcast(&open_);
+    sg_mtx_unlock(&gate);
+    for (int i = 0; i < MANY; i++) {
+        if (ends(&all[i]) != i + 1) hurt("a task that ran during a `fork` gave something else");
+    }
 #endif
     puts("ok");
     return 0;

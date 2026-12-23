@@ -435,6 +435,15 @@ static void sg_guard_thread(void) {
     if (sigaltstack(&alt, NULL) == 0) sg_alt_stack = alt.ss_sp;
     else munmap(alt.ss_sp, alt.ss_size);
 }
+/* A thread that was started here closes the lowest page of its stack. Stacks lie one after another, and
+   since version 2.42 the C library of GNU parts them by nothing that Linux sees (`MADV_GUARD_INSTALL`),
+   so they were one piece of memory to it, and `fork` is refused to a process with a piece larger than
+   the memory of the machine: on one of 8 GB with ten threads, asleep or not (`Command.foreground`). */
+static void sg_stack_apart(void) {
+#if !defined(__APPLE__)
+    if (sg_stack_low) (void)mprotect((void*)sg_stack_low, 1, PROT_NONE);
+#endif
+}
 /* The end of a thread: the stack for signals it was given here is let go. */
 static void sg_unguard_thread(void) {
     if (!sg_alt_stack) return;
@@ -524,6 +533,8 @@ static size_t sg_few_addresses(void) {
     return (size_t)most.rlim_cur;
 }
 static void* sg_main_thread(void* given) {
+    sg_guard_thread();
+    sg_stack_apart();
     sg_main_call* c = (sg_main_call*)given;
     c->code = c->f(c->argc, c->argv);
     sg_thread_let_go();
@@ -1808,6 +1819,7 @@ static void* sg_thread_guarded(void* given) {
     (free)(given);
 #if !SG_FREESTANDING
     sg_guard_thread();
+    sg_stack_apart();
 #endif
     void* out = begin.body(begin.arg);
 #if SG_LOG
