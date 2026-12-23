@@ -1839,12 +1839,61 @@ async Result<void, IoError> main() {
     return Ok()
 }
 "#;
+    ends_on_two_threads(PROGRAM, "long-task-leaves-its-loop", "heard 6 bytes while a task held its thread with 3\n", "the sockets of a thread busy with one task were not looked at");
+}
+
+/// A task that wakes another and then computes does not keep it waiting: the woken task goes in the
+/// slot of its thread, which wakes nobody, and the clock's thread, which looks at the slots, wakes
+/// another thread to take it (choice 4091). `tells` runs alone on its thread, since the delay left
+/// the other thread time to sleep; it wakes `hears` and then keeps its thread until `hears` has run,
+/// so the program would never end were nobody to look. A pool of two threads.
+#[test]
+fn compiled_long_task_leaves_its_slot() {
+    const PROGRAM: &str = r#"
+struct Flag {
+    atomic bool heard
+}
+
+async void hears(Channel<int> told, shared Flag flag) {
+    int sum = 0
+    for _ in 0..20 {
+        sum += await told.receiveAsync() ?? 0
+        flag.heard.store(true, MemoryOrder.Release)
+    }
+    print($"heard {sum}")
+}
+
+async void tells(Sender<int> tell, shared Flag flag) {
+    for i in 0..20 {
+        await Task.delay(20)
+        flag.heard.store(false, MemoryOrder.Release)
+        _ = await tell.sendAsync(i)
+        while !flag.heard.load(MemoryOrder.Acquire) {
+            Atomic.spinLoop()
+        }
+    }
+}
+
+async void main() {
+    var flag = new shared Flag { heard = atomic false }
+    var told = Channel<int>(1)
+    var tell = told.sender()
+    var hearing = hears(told, share flag)
+    await tells(tell, share flag)
+    await hearing
+}
+"#;
+    ends_on_two_threads(PROGRAM, "long-task-leaves-its-slot", "heard 190\n", "the task that one busy with another had woken was not taken from it");
+}
+
+/// A program compiled as `stem` with a pool of two threads, held to what it prints and to ending
+/// within 20 seconds; `why` says what went wrong when it does not.
+fn ends_on_two_threads(program: &str, stem: &str, prints: &str, why: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let work = root.join("target").join("compiled");
     std::fs::create_dir_all(&work).unwrap();
-    let stem = "long-task-leaves-its-loop";
     let (c_file, binary) = (work.join(format!("{stem}.c")), program_at(&work, stem));
-    std::fs::write(&c_file, sg::emit_c(PROGRAM, &format!("{stem}.sg"), true).unwrap()).unwrap();
+    std::fs::write(&c_file, sg::emit_c(program, &format!("{stem}.sg"), true).unwrap()).unwrap();
     let cc = c_command().args(["-std=c11", "-O1", "-DSG_POOL_MOST=2"]).args(warnings("")).arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
     assert!(cc.status.success(), "the C compiler rejected {stem}:\n{}", String::from_utf8_lossy(&cc.stderr));
     let mut child = std::process::Command::new(&binary).stdout(std::process::Stdio::piped()).spawn().unwrap();
@@ -1855,14 +1904,14 @@ async Result<void, IoError> main() {
         }
         if started.elapsed() > std::time::Duration::from_secs(20) {
             let _ = child.kill();
-            panic!("{stem} still ran after 20 seconds: the sockets of a thread busy with one task were not looked at");
+            panic!("{stem} still ran after 20 seconds: {why}");
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
     let mut out = String::new();
     std::io::Read::read_to_string(&mut child.stdout.take().unwrap(), &mut out).unwrap();
     assert!(status.success(), "{stem} failed: {out}");
-    assert_eq!(out, "heard 6 bytes while a task held its thread with 3\n");
+    assert_eq!(out, prints);
 }
 
 fn build_compiled(source: &str, stem: &str) -> PathBuf {

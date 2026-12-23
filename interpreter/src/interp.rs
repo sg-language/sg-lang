@@ -1099,10 +1099,9 @@ impl Sched {
         (state.clock + Duration::from_millis(at)).max(earliest)
     }
 
-    /// The fiber that gets the turn: the first that is ready. When none is, the time of the
-    /// first timer comes. When there is no timer either, nothing could end a wait, and the
-    /// run stops with a panic.
-    fn next(state: &mut State, at: Span) -> usize {
+    /// The fibers whose wait what the fiber that had the turn did has ended, though nothing told
+    /// them, are made ready: seen where the turn changes hands.
+    fn ready_now(state: &mut State) {
         // A fiber of `lock ... when` that is left the only owner of what it waits for looks
         // again, and stops the run when the condition still fails.
         if state.lock_waits.iter().any(LockWait::alone) {
@@ -1110,13 +1109,20 @@ impl Sched {
             state.lock_waits = waiting;
             state.ready.extend(alone.iter().map(|wait| wait.fiber));
         }
-        // A fiber that waits on a channel goes on once the channel lets it: what the fiber
-        // that had the turn did there is seen here, when the turn changes hands.
+        // A fiber that waits on a channel goes on once the channel lets it: what was done
+        // there is seen here.
         if state.chan_waits.iter().any(ChanWait::ready) {
             let (woken, waiting): (Vec<ChanWait>, Vec<ChanWait>) = std::mem::take(&mut state.chan_waits).into_iter().partition(ChanWait::ready);
             state.chan_waits = waiting;
             state.ready.extend(woken.iter().map(|wait| wait.fiber));
         }
+    }
+
+    /// The fiber that gets the turn: the first that is ready. When none is, the time of the
+    /// first timer comes. When there is no timer either, nothing could end a wait, and the
+    /// run stops with a panic.
+    fn next(state: &mut State, at: Span) -> usize {
+        Self::ready_now(state);
         loop {
             if let Some(fiber) = state.ready.pop_front() {
                 return fiber;
@@ -1150,12 +1156,12 @@ impl Sched {
         }
     }
 
-    /// The timers whose time has come by the clock, each ended as `next` ends one. The sockets
-    /// and threads done by then are seen first, so that what has come is read before a time
-    /// runs out on it.
-    fn fire_due(state: &mut State) {
+    /// The timers whose time came `late` ago by the clock, each ended as `next` ends one. The
+    /// sockets and threads done by then are seen first, so that what has come is read before a
+    /// time runs out on it.
+    fn fire_due(state: &mut State, late: Duration) {
         let now = Instant::now();
-        let due = state.timers.iter().next().is_some_and(|(key, (earliest, _))| Self::due(state, key.0, *earliest) <= now);
+        let due = state.timers.iter().next().is_some_and(|(key, (earliest, _))| Self::due(state, key.0, *earliest) + late <= now);
         if !due {
             return;
         }
@@ -1163,7 +1169,7 @@ impl Sched {
             Self::wait_outside(state, Some(Duration::ZERO));
         }
         while let Some((&key, &(earliest, _))) = state.timers.iter().next() {
-            if Self::due(state, key.0, earliest) > now {
+            if Self::due(state, key.0, earliest) + late > now {
                 return;
             }
             let (_, timer) = state.timers.remove(&key).expect("just seen");
@@ -4806,6 +4812,9 @@ const SOCKET_SLICE: Duration = Duration::from_millis(10);
 /// had the turn, in a run that has called the network (see `Interp::round_done`).
 const ROUNDS_PER_LOOK: u32 = 128;
 
+/// How late a timer ends while fibers that only give their turns away are ready (see `pass_turn`).
+const TIMER_LATE: Duration = Duration::from_millis(10);
+
 /// The functions `call_expr` makes itself; every other plain call is of a function of the
 /// program.
 const BUILT_IN_CALLS: [&str; 8] = ["print", "printError", "panic", "notImplemented", "exit", "assert", "same", "swap"];
@@ -6000,13 +6009,18 @@ impl<'a, 'e> Interp<'a, 'e> {
 
     /// Where an atomic operation lets the other tasks run: the turn goes to the next fiber that
     /// is ready, the tasks of `Task.run` not started yet start, and this fiber is ready again
-    /// after them. A fiber alone, or one inside a `lock` block, keeps the turn.
+    /// after them. A fiber alone, or one inside a `lock` block, keeps the turn. A fiber that waits
+    /// on a channel is ready once the channel lets it, and one that waits for a timer once its time
+    /// came `TIMER_LATE` ago: a loop that gives its turn until such a fiber has done something must
+    /// end, while a program that gives a few turns prints the same on every run.
     fn pass_turn(&mut self) -> Res<()> {
         if self.locking > 0 {
             return Ok(());
         }
         {
-            let state = self.io.sched.lock();
+            let mut state = self.io.sched.lock();
+            Sched::ready_now(&mut state);
+            Sched::fire_due(&mut state, TIMER_LATE);
             let lazy = state.lazy.iter().any(|task| task.upgrade().is_some_and(|task| matches!(task.borrow().state, TaskState::Lazy(..))));
             if state.ready.is_empty() && state.outside.is_empty() && !lazy {
                 return Ok(());
@@ -6030,7 +6044,7 @@ impl<'a, 'e> Interp<'a, 'e> {
     fn socket_done(&mut self) -> Res<()> {
         let mut state = self.io.sched.lock();
         if state.turn_at.elapsed() >= SOCKET_SLICE {
-            Sched::fire_due(&mut state);
+            Sched::fire_due(&mut state, Duration::ZERO);
             drop(state);
             self.pass_turn()?;
             self.io.sched.lock().turn_at = Instant::now();

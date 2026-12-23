@@ -491,6 +491,12 @@ SG_COLD static _Noreturn void sg_when_any_empty(const char* loc) {
    woken to take some only when more than `SG_SHARE_AT` wait there. A thread busy with one long task
    does not look at its loop: the clock's thread looks at the loops (`sg_pool_watch`), and takes
    what is ready on one that nobody has looked at for a while; another thread then runs it (1711).
+   It looks at the slots and the rings the same way, in a program without the network too (4091): a
+   task put in the slot wakes nobody, since the task that woke it mostly waits a moment later and
+   its thread goes on with it, but one that computes on would keep it waiting to its end, however
+   many threads sleep. What a thread still holds when it has been in one task from one look to the
+   next goes to another thread. Told of each task put in a slot, as Go does, a thread was woken
+   for nothing nearly every time: a sieve of 2,000 tasks in a chain took over three times as long.
    Threads are woken by Tokio's rule: while there is work, one thread at most is woken to look for
    it (it searches), the one that finds it wakes the next, and half the threads at most search at
    once. With one queue under one lock for every thread, an echo over eight connections made a
@@ -524,6 +530,9 @@ typedef struct sg_worker {
     int64_t sockets;
     /* Where the last task this thread ran began to wait (see `sg_me_t`); this thread's alone. */
     const char* wait_at;
+    /* The tasks it has run, and how many it had when the watch looked last. */
+    uint32_t ran;
+    uint32_t ran_seen;
 } sg_worker;
 static sg_mtx sg_pool_lock = SG_MTX_INIT;
 /* The queue the threads share, and its length, read without the lock. */
@@ -560,6 +569,7 @@ static _Thread_local bool sg_driving_now = false;
 static const char* sg_job_run(sg_task* job);
 static SG_THREAD_MAIN(sg_worker_main, self);
 static void sg_watch_wake(void);
+static inline void sg_watch_slot(sg_worker* w);
 static inline void sg_pool_pause(void) {
 #if defined(__x86_64__) || defined(__i386__)
     __builtin_ia32_pause();
@@ -592,7 +602,7 @@ static uint32_t sg_ring_len(sg_worker* w) {
     return __atomic_load_n(&w->tail, __ATOMIC_ACQUIRE) - head;
 }
 static bool sg_worker_has(sg_worker* w) {
-    return sg_ring_len(w) > 0 || __atomic_load_n(&w->slot, __ATOMIC_ACQUIRE) != NULL;
+    return sg_ring_len(w) > 0 || __atomic_load_n(&w->slot, __ATOMIC_SEQ_CST) != NULL;
 }
 /* This thread puts a task on the back of its ring, which has room. */
 static void sg_ring_put(sg_worker* w, uint32_t tail, sg_task* job) {
@@ -857,6 +867,7 @@ static sg_task* sg_pool_next(sg_worker* w, uint32_t tick) {
 static void sg_pool_run(sg_worker* w, sg_task* job) {
     for (int polls = 0;;) {
         __atomic_store_n(&job->state, SG_RUNNING, __ATOMIC_SEQ_CST);
+        __atomic_store_n(&w->ran, w->ran + 1, __ATOMIC_RELAXED);
         const char* waits = sg_job_run(job);
         if (waits) w->wait_at = waits;
         job = __atomic_load_n(&w->slot, __ATOMIC_ACQUIRE) ? __atomic_exchange_n(&w->slot, NULL, __ATOMIC_ACQ_REL) : NULL;
@@ -914,8 +925,11 @@ static void sg_pool_put(sg_task* job) {
     if (w) {
         if (!sg_driving_now) {
             if (sg_lifo_on) {
-                job = __atomic_exchange_n(&w->slot, job, __ATOMIC_ACQ_REL);
-                if (!job) return;
+                job = __atomic_exchange_n(&w->slot, job, __ATOMIC_SEQ_CST);
+                if (!job) {
+                    sg_watch_slot(w);
+                    return;
+                }
             }
             const char* at = job->at;
             sg_ring_push(w, job);
@@ -950,7 +964,7 @@ static void sg_pool_drive(void (*poll)(int i, bool wait), void (*kick)(int i), c
     sg_mtx_lock(&sg_pool_lock);
     sg_pool_size();
     __atomic_store_n(&sg_pool_kick, kick, __ATOMIC_RELEASE);
-    __atomic_store_n(&sg_pool_poll, poll, __ATOMIC_RELEASE);
+    __atomic_store_n(&sg_pool_poll, poll, __ATOMIC_SEQ_CST);
     for (sg_worker* w = sg_pool_asleep; w; w = w->next_asleep) sg_cnd_signal(&w->wake);
     while (sg_pool_threads < sg_pool_most) {
         __atomic_add_fetch(&sg_pool_state, SG_SEARCHING + 1, __ATOMIC_SEQ_CST);
@@ -978,16 +992,25 @@ static int sg_pool_place(void) {
     return best;
 }
 static void sg_pool_unplace(int i) { __atomic_sub_fetch(&sg_workers[i].sockets, 1, __ATOMIC_RELAXED); }
-/* The watch, on the clock's thread (1711): the loop of a thread that is awake and has had no
-   round since the watch looked last, busy with one task for long, is looked at without waiting,
-   and the tasks it wakes go on the shared queue, for another thread. Whether any thread was awake;
-   the clock's thread looks again soon if one was, later and later if none was. */
+/* The watch, on the clock's thread (1711, 4091): a thread that has begun no task since the watch
+   looked last, and holds others in its slot or its ring, has one more thread woken to take them;
+   and the loop of one that is awake and has had no round since is looked at without waiting, and
+   the tasks it wakes go on the shared queue, for another thread. Whether any thread was awake, or
+   in a program without the network whether any held a task that waits: the clock's thread looks
+   again soon if so, later and later if not. */
 static bool sg_pool_watch(void) {
-    if (!__atomic_load_n(&sg_pool_poll, __ATOMIC_ACQUIRE)) return false;
+    bool driven = __atomic_load_n(&sg_pool_poll, __ATOMIC_SEQ_CST) != NULL;
     int n = __atomic_load_n(&sg_pool_threads, __ATOMIC_ACQUIRE);
     bool awake = false;
     for (int i = 0; i < n; i++) {
         sg_worker* w = &sg_workers[i];
+        uint32_t ran = __atomic_load_n(&w->ran, __ATOMIC_RELAXED);
+        if (sg_worker_has(w)) {
+            awake = true;
+            if (ran == __atomic_load_n(&w->ran_seen, __ATOMIC_RELAXED)) sg_pool_notify(NULL);
+        }
+        __atomic_store_n(&w->ran_seen, ran, __ATOMIC_RELAXED);
+        if (!driven) continue;
         uint32_t rounds = __atomic_load_n(&w->rounds, __ATOMIC_ACQUIRE);
         if (!__atomic_load_n(&w->asleep, __ATOMIC_SEQ_CST)) {
             awake = true;
@@ -1228,8 +1251,14 @@ SG_COLD static _Noreturn void sg_refused_timer(const char* at) {
 }
 #else
 static sg_cnd sg_clock_wait;
+/* Whether the clock was told to look, under `sg_clock_door`. */
+static bool sg_clock_told = false;
 #endif
 static bool sg_clock_started = false;
+/* The lock the clock's thread sleeps under and is started under: taken last, and nothing is taken
+   while it is held, so the clock can be told whatever lock a thread holds. A task is woken with the
+   clock's lock held (a cancel) or a channel's, and may then have to tell it (`sg_watch_slot`). */
+static sg_mtx sg_clock_door = SG_MTX_INIT;
 static sg_delay** sg_heap = NULL;
 static int64_t sg_heap_len = 0;
 static int64_t sg_heap_cap = 0;
@@ -1332,7 +1361,7 @@ static void sg_delay_end(sg_delay* d, int how) {
 /* The clock's lock is held, and let go while it sleeps: for `ns`, or until it is told of a
    sooner delay (`ns` below zero: only that). On Windows a timer of high resolution keeps the
    time, and an event tells it; the time of a condition variable is counted there in ticks of the
-   system's timer, about 16 ms. */
+   system's timer, about 16 ms. What it was told before it sleeps is not lost: it does not sleep. */
 static void sg_clock_sleep(int64_t ns) {
 #if defined(_WIN32)
     HANDLE both[2] = { sg_clock_told, sg_clock_timer };
@@ -1346,29 +1375,44 @@ static void sg_clock_sleep(int64_t ns) {
     WaitForMultipleObjects(count, both, FALSE, count == 2 ? INFINITE : (ns >= 0 ? (DWORD)(ns / 1000000 + 1) : INFINITE));
     sg_mtx_lock(&sg_clock_lock);
 #else
-    if (ns < 0) sg_cnd_wait(&sg_clock_wait, &sg_clock_lock);
-    else (void)sg_cnd_wait_ns(&sg_clock_wait, &sg_clock_lock, ns);
+    sg_mtx_unlock(&sg_clock_lock);
+    sg_mtx_lock(&sg_clock_door);
+    if (ns < 0) {
+        while (!sg_clock_told) sg_cnd_wait(&sg_clock_wait, &sg_clock_door);
+    } else if (!sg_clock_told) {
+        (void)sg_cnd_wait_ns(&sg_clock_wait, &sg_clock_door, ns);
+    }
+    sg_clock_told = false;
+    sg_mtx_unlock(&sg_clock_door);
+    sg_mtx_lock(&sg_clock_lock);
 #endif
 }
-/* The clock's lock is held: the clock is told of a delay sooner than the one it sleeps for. */
+/* The clock is told to look: of a delay sooner than the one it sleeps for, or of the watch. */
 static inline void sg_clock_poke(void) {
 #if defined(_WIN32)
     SetEvent(sg_clock_told);
 #else
+    sg_mtx_lock(&sg_clock_door);
+    sg_clock_told = true;
     sg_cnd_signal(&sg_clock_wait);
+    sg_mtx_unlock(&sg_clock_door);
 #endif
 }
-/* The watch of the loops of the network (see `sg_pool_watch`), under the clock's lock: when it
-   looks next (-1: not until a thread of the pool wakes, `sg_watch_idle`), how often, and how long
-   no thread has been awake. It looks every millisecond while a thread is awake, then every 2, 4,
-   up to 10 ms, and stops after a second with no thread awake, as Go's `sysmon` slows down. */
+/* The watch of the pool (see `sg_pool_watch`), under the clock's lock: when it looks next (-1: not
+   until it is asked to, `sg_watch_idle`), how often, and how long no thread has been awake. With
+   the network it looks every millisecond while a thread is awake, then every 2, 4, up to 10 ms, and
+   stops after a second with no thread awake, as Go's `sysmon` slows down. Without the network it
+   stops at the first look that finds no task waiting behind another; the next one put in a slot
+   asks for it again, so a program whose tasks wake none pays nothing. */
 #define SG_WATCH_FIRST 1000000
 #define SG_WATCH_MOST 10000000
 #define SG_WATCH_QUIET 1000000000
 static int64_t sg_watch_at = -1;
 static int64_t sg_watch_every = SG_WATCH_FIRST;
 static int64_t sg_watch_quiet = 0;
-static bool sg_watch_idle = false;
+static bool sg_watch_idle = true;
+/* The watch is asked to look again: read by the clock's thread when it wakes. */
+static bool sg_watch_asked = false;
 /* A look of the watch, the clock's lock held (and let go meanwhile). */
 static void sg_watch_look(void) {
     sg_mtx_unlock(&sg_clock_lock);
@@ -1381,9 +1425,9 @@ static void sg_watch_look(void) {
         sg_watch_quiet += sg_watch_every;
         sg_watch_every = sg_watch_every * 2 > SG_WATCH_MOST ? SG_WATCH_MOST : sg_watch_every * 2;
     }
-    if (!awake && sg_watch_quiet >= SG_WATCH_QUIET) {
-        /* A thread that wakes after this is seen by the look below, or sees the watch idle and
-           sets the next look itself, once this thread lets go of the lock. */
+    if (!awake && (sg_watch_quiet >= SG_WATCH_QUIET || !__atomic_load_n(&sg_pool_poll, __ATOMIC_ACQUIRE))) {
+        /* A thread that wakes, or puts a task in its slot, after this is seen by the look below,
+           or sees the watch idle and asks for it. */
         __atomic_store_n(&sg_watch_idle, true, __ATOMIC_SEQ_CST);
         sg_mtx_unlock(&sg_clock_lock);
         awake = sg_pool_watch();
@@ -1398,21 +1442,34 @@ static void sg_watch_look(void) {
     }
     sg_watch_at = sg_now() + sg_watch_every;
 }
-/* A thread of the pool woke while the watch was idle: the watch looks again. */
+static void sg_clock_start(const char* loc);
+/* The watch looks again if it was idle: a thread of the pool woke, or put a task in its slot. Any
+   lock may be held here. */
 static void sg_watch_wake(void) {
     if (!__atomic_load_n(&sg_watch_idle, __ATOMIC_SEQ_CST) || !__atomic_exchange_n(&sg_watch_idle, false, __ATOMIC_SEQ_CST)) return;
-    sg_mtx_lock(&sg_clock_lock);
-    sg_watch_every = SG_WATCH_FIRST;
-    sg_watch_quiet = 0;
-    sg_watch_at = sg_now() + sg_watch_every;
+    sg_clock_start("");
+    __atomic_store_n(&sg_watch_asked, true, __ATOMIC_SEQ_CST);
     sg_clock_poke();
-    sg_mtx_unlock(&sg_clock_lock);
+}
+/* This thread put a task in its slot, and may go on for long with the one it runs: the watch looks
+   whether it still holds it a millisecond later. Not where every thread is awake: each looks at the
+   slots before it sleeps. */
+static inline void sg_watch_slot(sg_worker* w) {
+    if (!__atomic_load_n(&sg_watch_idle, __ATOMIC_SEQ_CST)) return;
+    if ((uint32_t)__atomic_load_n(&sg_pool_state, __ATOMIC_SEQ_CST) >= (uint32_t)__atomic_load_n(&sg_pool_most, __ATOMIC_ACQUIRE)) return;
+    __atomic_store_n(&w->ran_seen, w->ran, __ATOMIC_RELAXED);
+    sg_watch_wake();
 }
 static SG_THREAD_MAIN(sg_clock_main, unused) {
     (void)unused;
     sg_mtx_lock(&sg_clock_lock);
     for (;;) {
         int64_t now = sg_now();
+        if (__atomic_load_n(&sg_watch_asked, __ATOMIC_SEQ_CST) && __atomic_exchange_n(&sg_watch_asked, false, __ATOMIC_SEQ_CST)) {
+            sg_watch_every = SG_WATCH_FIRST;
+            sg_watch_quiet = 0;
+            sg_watch_at = now + sg_watch_every;
+        }
         if (sg_watch_at >= 0 && sg_watch_at <= now) {
             sg_watch_look();
             continue;
@@ -1434,10 +1491,14 @@ static SG_THREAD_MAIN(sg_clock_main, unused) {
     }
     return SG_THREAD_END;
 }
-/* Puts a delay of `ms` on the clock; the clock's lock is held. */
-/* The clock's thread starts, the clock's lock held. */
+/* The clock's thread starts, unless it has. */
 static void sg_clock_start(const char* loc) {
-    if (sg_clock_started) return;
+    if (__atomic_load_n(&sg_clock_started, __ATOMIC_ACQUIRE)) return;
+    sg_mtx_lock(&sg_clock_door);
+    if (sg_clock_started) {
+        sg_mtx_unlock(&sg_clock_door);
+        return;
+    }
 #if defined(_WIN32)
     sg_clock_timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     sg_clock_told = CreateEventW(NULL, FALSE, FALSE, NULL);
@@ -1448,15 +1509,13 @@ static void sg_clock_start(const char* loc) {
     sg_thread thread;
     int code = sg_thread_start(&thread, sg_clock_main, NULL, true);
     if (code != 0) sg_refused(code, "the clock of delays", loc);
-    sg_clock_started = true;
+    __atomic_store_n(&sg_clock_started, true, __ATOMIC_RELEASE);
+    sg_mtx_unlock(&sg_clock_door);
 }
-/* The loops of the network are open: the clock's thread starts, and watches them. */
+/* The loops of the network are open (`sg_pool_drive`): the clock's thread starts, and watches them. */
 static void sg_watch_start(const char* loc) {
-    sg_mtx_lock(&sg_clock_lock);
     sg_clock_start(loc);
-    sg_watch_at = sg_now() + SG_WATCH_FIRST;
-    sg_clock_poke();
-    sg_mtx_unlock(&sg_clock_lock);
+    sg_watch_wake();
 }
 /* Puts a delay on the clock for the moment `due` of `sg_now`; the clock's lock is held. */
 static void sg_clock_put_at(sg_delay* d, int64_t due, const char* loc) {
