@@ -3984,6 +3984,21 @@ static inline void sg_scratch_back(int64_t to) {
 #endif
     }
 }
+/* The scratch block, taken out while the helper of a type writes a value into it, and put back
+   after, by a panic too. What runs meanwhile has a block of its own, let go of here. */
+static inline sg_string sg_scratch_lent(void) {
+    sg_string lent = sg_scratch;
+    sg_scratch = (sg_string){ (uint8_t*)"", 0, 0 };
+    return lent;
+}
+static inline void sg_scratch_home(sg_string* lent) {
+    if (sg_scratch.cap > 0) free(sg_scratch.ptr);
+    sg_scratch = *lent;
+#if SG_COUNT
+    if (sg_scratch.cap == 0 && sg_scratch_kept) { sg_scratch_kept = false; SG_KEPT(-1); }
+#endif
+}
+#define SG_SCRATCH_SHOW(show, ...) do { __attribute__((cleanup(sg_scratch_home))) sg_string sg_lent = sg_scratch_lent(); show(&sg_lent, __VA_ARGS__); } while (0)
 /* Text inside another value is written in quotes, so that the parts can be told apart. */
 static void sg_put_quoted(sg_string* out, sg_str s) { sg_quoted_to(sg_sink_text, out, s); }
 /* A character as the bytes UTF-8 gives it: one to four, written into `out`. */

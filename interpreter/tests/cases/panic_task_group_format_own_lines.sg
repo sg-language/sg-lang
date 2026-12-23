@@ -1,0 +1,34 @@
+// A `format` that panics in a task of a group, in the middle of a line with lines of its own: what the
+// other tasks write after it is whole, and nothing of it is kept.
+
+struct Item : IFormattable {
+    string name
+    List<int> numbers
+    int at
+
+    void format(read this, ref Formatter f) {
+        f.write($"{$"{this.name}:",8}")
+        var line = $"{this.name} {this.numbers[this.at]}"
+        f.write($"{line,12}")
+        f.write($"{$"{this.numbers[this.at]}",4}|{$"{this.numbers}",12}")
+    }
+}
+
+Item item(string name, int at) {
+    return Item { name = name.repeat(200), numbers = List<int> { 4, 5, 6 }, at = at }
+}
+
+async void tells(int at) {
+    await Task.delay(1)
+    var short = Item { name = "a".clone(), numbers = List<int> { 4, 5, 6 }, at = at }
+    printError($"{$"{short}",30}|{short}|{$"{item("long", at)}".toString().length()}")
+}
+
+async void main() {
+    for at in (List<int> { 1, 7, 0, 7, 2 }) {
+        var group = TaskGroup()
+        group.add(tells(at))
+        await group.whenAll()
+    }
+    printError("the end")
+}
