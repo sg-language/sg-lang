@@ -1,0 +1,99 @@
+// A `format` may keep lines of its own while it writes into `f`: one with a width, one kept in a
+// variable, a text of another value, a call that writes too. What it wrote before stays, in its
+// place, however long.
+
+struct Digit : IFormattable {
+    int n
+
+    void format(read this, ref Formatter f) {
+        f.write($"i{$"{this.n}",3}i")
+    }
+}
+
+struct Padded : IFormattable {
+    string text
+
+    void format(read this, ref Formatter f) {
+        f.write($"{$"{this.text}-",8}|{1}")
+    }
+}
+
+struct Kept : IFormattable {
+    string text
+    Digit digit
+
+    void format(read this, ref Formatter f) {
+        f.write("<")
+        var line = $"{this.text}-{this.digit}"
+        f.write($"{line,-14}|{line}")
+        f.write(">")
+    }
+}
+
+int wrote(ref Formatter f, int n) {
+    f.write($"w{$"{n}",2}")
+    return n
+}
+
+void both(ref Formatter f, read string text) {
+    f.write($"({$"{text}!",7})")
+}
+
+void twice(read Func<int, int> todo) {
+    _ = todo(1) + todo(2)
+}
+
+struct Called : IFormattable {
+    string text
+
+    void format(read this, ref Formatter f) {
+        twice(n => {
+            f.write($"{$"{this.text}{n}",5}")
+            return n
+        })
+    }
+}
+
+struct Whole : IFormattable {
+    Padded padded
+    Kept kept
+    List<Digit> digits
+
+    void format(read this, ref Formatter f) {
+        both(ref f, $"{this.kept.digit,6}".toString())
+        for i in 0..2 {
+            f.write($"{$"{i}{this.digits}",16};")
+        }
+        if wrote(ref f, 3) == 3 {
+            f.write($"{$"{this.kept.digit}{4}",9}")
+        }
+        f.write($"{this.padded}{this.kept,30}{this.digits}")
+    }
+}
+
+Whole whole(int times) {
+    return Whole {
+        padded = Padded { text = "ab".repeat(times) },
+        kept = Kept { text = "ü".repeat(times), digit = Digit { n = 7 } },
+        digits = List<Digit> { Digit { n = 1 }, Digit { n = 22 } },
+    }
+}
+
+void main() {
+    var short = whole(2)
+    print(short)
+    print($"{Called { text = "ab" }}|{Called { text = "c" },12}|")
+    print($"{short.padded}")
+    print($"{short} and {short.padded,20}|{$"{short.kept}",40}|")
+    var text = $"{short.kept}/{short.padded}".toString()
+    print(text)
+    text.write($"{text.length()}:{short.padded}:{$"{short.kept}",-30}|")
+    print(text)
+    // Longer than the block is at first, and than the one that is kept.
+    for times in (List<int> { 100, 5000, 40000 }) {
+        var long = whole(times)
+        var written = $"{long}{long.padded}".toString()
+        print($"{written.length()} {written.startsWith("(")} {written.endsWith("-|1")}")
+    }
+    print($"{short.padded}")
+}

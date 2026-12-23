@@ -1,0 +1,10 @@
+      a:         a 5   5|   [4, 5, 6]|      a:         a 5   5|   [4, 5, 6]|1620
+panic: index 7 is out of range: the length is 3
+  --> panic_task_group_format_own_lines.sg:11:35
+ 11 |         var line = $"{this.name} {this.numbers[this.at]}"
+    |                                   ^^^^^^^^^^^^^^^^^^^^^
+  in the task `tells` started here:
+  --> panic_task_group_format_own_lines.sg:30:19
+ 30 |         group.add(tells(at))
+    |                   ^^^^^^^^^
+  hint: `.get(i)` reads with `null` instead; before a write, compare the index with `.length()`
