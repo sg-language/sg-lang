@@ -518,7 +518,6 @@ static sg_spare sg_main_spare;
 static void sg_main_runs(void) {
     sg_main_spare.me = &sg_me;
     sg_me.spare = &sg_main_spare;
-    sg_main_spare.keen = false;
     sg_main_spare.begun = true;
     sg_used_begin(&sg_main_spare.of);
     sg_main_spare.above = NULL;
@@ -546,6 +545,8 @@ static void sg_tasks_forked(void) {
     sg_me.last = NULL;
     sg_tasks_watched = false;
     sg_awake = (int64_t)(uint32_t)sg_awake + (sg_me.counts > 1 ? SG_A_CORE : 0);
+    /* (The system gives the thread the priority of any other.) */
+    if (sg_me.spare) sg_me.spare->keen = sg_me.spare->beside = false;
     if (sg_me.order < 0) sg_main_runs();
     sg_mes_lock = (sg_core_mtx)SG_CORE_MTX_INIT;
     sg_mes.next = sg_mes.prev = sg_me.counts ? &sg_me : &sg_mes;
@@ -569,7 +570,7 @@ static void sg_spare_out(sg_spare** list, sg_spare* s) {
    for; one that slept until it was told, as it wakes; and one of the pool that sleeps (`sg_pool_keen`). What they
    do next mostly takes some microseconds, and those they would wait behind take as long as they like. The look
    of the clock's thread ends it for one that computes for long, and for all of them, ten looks long, when together they
-   took more than half of the processor: a thread that computes runs only where no keen one wants to.
+   took more than half of the processor (choice 4107): a thread that computes runs only where no keen one wants to.
    Under `sg_spares_lock`, so that whoever gives a thread its task finds it as it is. */
 #if defined(__APPLE__)
 static int sg_keen_off = 0;
@@ -1001,8 +1002,11 @@ __attribute__((noinline)) static void sg_task_wait(sg_task* task) {
    up to 1.5 s on eight cores of Linux where ten more came at each look, and 0.05 s this way. So as
    many as there are cores go beside, and past that one more at a time, ever more seldom. Half of the
    places go to the newest of the tasks that wait, one after another as they end: a short one that nobody
-   is seen to wait for comes to its turn too. (Tasks that wait awake for one that has not started soon
-   have so little of a core each that they do not count as computing, and the rest start.) */
+   is seen to wait for comes to its turn too.
+   A thread that wants a core and had none since the last look computes too (choice 4105). Taken for one that
+   sleeps, it had another start in its place, which then had less of a core still: of a thousand tasks
+   that compute 940 ran at once on sixteen cores, and 35 this way. So tasks that wait awake, in a loop, for
+   one that has not started have it start at this pace, and no sooner. */
 #ifndef SG_TASKS_LOOK
 #define SG_TASKS_LOOK 10000000
 #endif

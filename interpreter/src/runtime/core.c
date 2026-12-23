@@ -1862,7 +1862,9 @@ static inline int sg_cores(void) {
     return cores;
 }
 /* A keen thread mostly sleeps, and what it does once it is woken takes microseconds (choice 4106): the
-   thread of the clock, those of the pool, and on macOS one with a task of `Task.run` that somebody waits for.
+   thread of the clock and those of the pool, and on macOS one with a task of `Task.run` that somebody waits for
+   and one that slept until it was told, the last three only while more threads want to compute than there
+   are cores (`sg_spare_keen`).
    Where every core has a thread that computes, the system lets one that wakes wait for the end of a
    turn, up to 10 ms on macOS and 4 on Linux, and one request sleeps and wakes four times. macOS runs a
    thread at once whose priority is a single step above that of the others. (It does not for a higher class of
