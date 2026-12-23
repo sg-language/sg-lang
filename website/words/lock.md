@@ -46,7 +46,8 @@ the lock is let go and the `cancelled` block runs, where the names of the `lock`
 a token of `CancellationSource.after(ms)`.
 
 In the interpreter one task runs at a time, so the output is the same on every run. Compiled code runs the
-tasks at the same time, and `lock` takes a mutex of the system.
+tasks at the same time. A task that finds the lock taken waits awake for some microseconds, then its thread
+sleeps until the lock is given back. Which of those that wait gets it next is not promised.
 
 ## Examples
 
