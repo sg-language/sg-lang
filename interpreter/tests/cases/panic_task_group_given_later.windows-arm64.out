@@ -1,0 +1,9 @@
+-- a child
+panic: in the child
+  --> panic_task_group_given_later.sg:27:5
+ 27 |     panic($"in {slot.name}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `fails` started here:
+  --> panic_task_group_given_later.sg:38:16
+ 38 |     var task = fails("the child", gate)
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^

@@ -169,7 +169,9 @@ to be done with it, its error among it. A group is lent to a function with `read
 or given to one that waits for it, but it never goes to another task.
 
 A panic in a task of a group ends that task alone, from the moment it is given to the group, and so does one
-in a task that such a task started. The message is written at once, with the line that started the task.
+in a task that such a task started, before it was given or after. `var early = work()` with `group.add(early)`
+on a later line is so the same as `group.add(work())`, except that a panic between the two lines ends the
+program. The message is written at once, with the line that started the task.
 The task unwinds as a `return` would: what its functions hold is dropped and `dispose` runs, and the tasks it
 started and did not wait for are cut and waited for. When it is a `dispose` that panics, the rest of the value
 it ended is let go of as well: its other fields, the other items of its list. Whoever waits for the task

@@ -1471,8 +1471,9 @@ typedef struct sg_task {
        logs goes to the console alone (choice 3978). */
     bool quiet;
 #endif
-    /* The task is under a `TaskGroup`: given to one where it is started, or started by a task
-       that is (choice 2632). A panic in it ends it alone, and `panicked` says so. */
+    /* The task was given to a `TaskGroup`, or started by one that was by then (choice 2632). A
+       panic in it, or in one it started before it was given (`starter`), ends that one alone, and
+       `panicked` says so (`sg_under_group`). */
 #if SG_UNWIND
     bool bounded;
     bool panicked;
@@ -1491,13 +1492,18 @@ typedef struct sg_task {
     /* What it still held of other tasks when it panicked (choice 2633): they are let go, and it
        ends once they have (`sg_left_poll`). */
     struct sg_left* left;
+    /* The task that started it (choice 4086); NULL outside every task. It is there as long as this
+       one runs: a task is waited for by the one that started it and by no other, and lives on
+       after it only in a group, where `bounded` is asked first. */
+    struct sg_task* starter;
 #endif
 } sg_task;
 static _Thread_local sg_task* sg_task_now = NULL;
 #if SG_UNWIND
-/* A panic under a `TaskGroup` (choices 2619, 2621 to 2634). The task of the group, and every
-   task it starts, runs behind a bound (`sg_bound`): in `sg_job_run` for an async task, in
-   `sg_task_main` for a thread. A panic there is told as any other, then the frames above the bound
+/* A panic under a `TaskGroup` (choices 2619, 2621 to 2634, 4086). In a program with a group every
+   task runs behind a bound (`sg_bound`), since any may be given to one while it runs: in
+   `sg_job_run` for an async task, in `sg_task_main` for a thread. A panic in the task of a group,
+   or in a task it started, however deep, is told as any other, then the frames above the bound
    are unwound, each dropping what it holds (the C compiler's `cleanup`, with `-fexceptions`),
    and the task ends as panicked; whoever waits for it panics in turn where it waits, without a
    second message, and a group goes on. A panic that is not under a group, one in a `lock` block,
@@ -1526,8 +1532,17 @@ static _Thread_local int sg_hold_now = 0;
 /* 0, 1 while a panic that unwinds is told, 2 while it unwinds. */
 static _Thread_local int sg_panic_now = 0;
 static bool sg_some_panicked = false;
+/* Whether the task is under a group: it, or one of those that started it, one after the other, was
+   given to one (choice 4086). Asked as it panics: a task may be given to a group after it started
+   others, and while it runs. */
+static bool sg_under_group(const sg_task* t) {
+    for (; t; t = t->starter) {
+        if (__atomic_load_n(&t->bounded, __ATOMIC_RELAXED)) return true;
+    }
+    return false;
+}
 static inline bool sg_isolates(void) {
-    return sg_bound_now && sg_bound_now->task == sg_task_now && __atomic_load_n(&sg_task_now->bounded, __ATOMIC_RELAXED) && !sg_hold_now && !sg_panic_now;
+    return sg_bound_now && sg_bound_now->task == sg_task_now && !sg_hold_now && !sg_panic_now && sg_under_group(sg_task_now);
 }
 #define SG_HELD(n) (sg_hold_now += (n))
 #else

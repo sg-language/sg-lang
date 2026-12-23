@@ -1,0 +1,83 @@
+-- a child
+slot the child
+slot of the parent
+-- four deep
+slot the deepest
+-- a thread
+-- an end that waits
+bad
+session bad
+-- an end that waits, in a child
+bad
+session bad
+-- a list
+slot the first of many
+-- while it runs
+-- a group in a task
+slot the child
+slot of the parent
+the end
+panic: in the child
+  --> panic_task_group_given_later.sg:27:5
+ 27 |     panic($"in {slot.name}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `fails` started here:
+  --> panic_task_group_given_later.sg:38:16
+ 38 |     var task = fails("the child", gate)
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^
+panic: in the deepest
+  --> panic_task_group_given_later.sg:27:5
+ 27 |     panic($"in {slot.name}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `deep` started here:
+  --> panic_task_group_given_later.sg:49:16
+ 49 |     var task = deep(left - 1, gate)
+    |                ^^^^^^^^^^^^^^^^^^^^
+panic: in a thread
+  --> panic_task_group_given_later.sg:32:5
+ 32 |     panic("in a thread")
+    |     ^^^^^^^^^^^^^^^^^^^^
+  in the task `failsInThread` started here:
+  --> panic_task_group_given_later.sg:56:16
+ 56 |     var task = Task.run(failsInThread, gate)
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+panic: the end of a session
+  --> panic_task_group_given_later.sg:11:13
+ 11 |             panic("the end of a session")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ends` started here:
+  --> panic_task_group_given_later.sg:129:36
+ 129 |     await one("an end that waits", ends(gate.clone()), open)
+     |                                    ^^^^^^^^^^^^^^^^^^
+panic: the end of a session
+  --> panic_task_group_given_later.sg:11:13
+ 11 |             panic("the end of a session")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `ends` started here:
+  --> panic_task_group_given_later.sg:69:16
+ 69 |     var task = ends(gate)
+    |                ^^^^^^^^^^
+panic: in the first of many
+  --> panic_task_group_given_later.sg:27:5
+ 27 |     panic($"in {slot.name}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `fails` started here:
+  --> panic_task_group_given_later.sg:77:15
+ 77 |     tasks.add(fails("the first of many", gate))
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+panic: while it runs
+  --> panic_task_group_given_later.sg:95:5
+ 95 |     panic("while it runs")
+    |     ^^^^^^^^^^^^^^^^^^^^^^
+  in the task `runs` started here:
+  --> panic_task_group_given_later.sg:107:19
+ 107 |     var running = runs(share step)
+     |                   ^^^^^^^^^^^^^^^^
+panic: in the child
+  --> panic_task_group_given_later.sg:27:5
+ 27 |     panic($"in {slot.name}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `fails` started here:
+  --> panic_task_group_given_later.sg:38:16
+ 38 |     var task = fails("the child", gate)
+    |                ^^^^^^^^^^^^^^^^^^^^^^^^

@@ -342,11 +342,14 @@ static SG_THREAD_MAIN(sg_task_main, p) {
     sg_live_down(NULL);
     return SG_THREAD_END;
 }
-/* Whether a task started now is under a group (choice 2632): given to one as it starts, or
-   started by a task that is. */
 #if SG_UNWIND
-static inline bool sg_task_bounded(bool grouped) {
-    return grouped || (sg_task_now && __atomic_load_n(&sg_task_now->bounded, __ATOMIC_RELAXED));
+/* What a task started now is to a group (choice 2632): given to one as it starts, or started by a
+   task that was; one given later is found through `starter` (see `sg_under_group`). */
+static inline void sg_task_under(sg_task* task, bool grouped) {
+    task->bounded = grouped || (sg_task_now && __atomic_load_n(&sg_task_now->bounded, __ATOMIC_RELAXED));
+    task->starter = sg_task_now;
+    task->panicked = false;
+    task->left = NULL;
 }
 #endif
 static void sg_task_start(sg_task* task, void (*run)(sg_task*), const char* name, const char* at SG_GROUPED_PARAM) {
@@ -360,9 +363,7 @@ static void sg_task_start(sg_task* task, void (*run)(sg_task*), const char* name
     task->quiet = sg_task_now && sg_task_now->quiet;
 #endif
 #if SG_UNWIND
-    task->bounded = sg_task_bounded(grouped);
-    task->panicked = false;
-    task->left = NULL;
+    sg_task_under(task, grouped);
 #endif
     task->waiter = NULL;
     task->order = __atomic_add_fetch(&sg_mes_started, 1, __ATOMIC_RELAXED);
@@ -1120,7 +1121,8 @@ static const char* sg_job_run(sg_task* job) {
         sg_job_now = job;
         sg_task_now = job;
 #if SG_UNWIND
-        bool ended = __atomic_load_n(&job->bounded, __ATOMIC_RELAXED) ? sg_bounded_poll(job) : job->poll(job);
+        /* It may be given to a group while it runs: asked when it panics (`sg_isolates`). */
+        bool ended = sg_bounded_poll(job);
 #else
         bool ended = job->poll(job);
 #endif
@@ -1161,9 +1163,7 @@ static void sg_job_start(sg_task* job, bool (*poll)(sg_task*), const char* name,
     job->quiet = sg_task_now && sg_task_now->quiet;
 #endif
 #if SG_UNWIND
-    job->bounded = sg_task_bounded(grouped);
-    job->panicked = false;
-    job->left = NULL;
+    sg_task_under(job, grouped);
 #endif
     job->waiter = NULL;
     job->closing = NULL;
@@ -1544,6 +1544,7 @@ static sg_task* sg_delay_task_new(int32_t ms, const char* loc) {
     t->head.bounded = false;
     t->head.panicked = false;
     t->head.left = NULL;
+    t->head.starter = NULL;
 #endif
     t->head.name = NULL;
     t->head.at = NULL;
@@ -1855,7 +1856,8 @@ static void sg_tgroup_told(sg_tgroup* g, sg_task* t) {
    has ended already is freed now. A thread of `Task.run` is not joined: it goes on by itself. */
 static void sg_tgroup_add(sg_tgroup* g, sg_task* t) {
 #if SG_UNWIND
-    /* A task started before it was given is under the group from now on (choice 2632). */
+    /* A task started before it was given is under the group from now on (choice 2632), and so is
+       all it had started, which finds it through `starter` (choice 4086). */
     __atomic_store_n(&t->bounded, true, __ATOMIC_RELAXED);
 #endif
     sg_mtx_lock(&g->m);
