@@ -204,7 +204,7 @@ the start: 0.2 MB more than Rust on macOS and 2.1 MB more on Linux, before there
 - **While nothing is asked** no program took time of the processor, and SG and Rust gave no memory back: an allocator does
   so only when it is called. Go gave some back after one of the turns on Linux.
 
-**Taken** on 23 December 2026 on the Mac of the tables above, SG at `602944ff`, five rounds, medians; Linux in a virtual
+**Taken** on 23 December 2026 on the Mac of the tables above, SG at `1c46f031`, five rounds, medians; Linux in a virtual
 machine on it, Fedora's kernel 7.1.3 for 64-bit Arm, Debian's GCC 14.2.0. The builds live side by side and work one at a time.
 
 ### What the first run of it showed
