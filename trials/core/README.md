@@ -125,8 +125,9 @@ python3 trials/memory.py                  # the service that lives long; --linux
 
 ## Changed since
 
-All on 22 December 2026, the first three after the first numbers had been seen and SG had been mended (choice 4069), the
-next after the second inputs had been run (choice 4075), the last after the first numbers of `sessions` (choice 4080):
+All on 22 December 2026 but the last, the first three after the first numbers had been seen and SG had been mended (choice 4069), the
+next after the second inputs had been run (choice 4075), then one after the first numbers of `sessions` (choice 4080),
+and the last on 23 December, after `sessions` had been measured on both systems with both inputs (choice 4087):
 
 - **`text-find`** searched for one word in every round. At `-O3` the C compiler saw that the answer is the same each time
   and searched once, so SG took 0.012 s for no work. It now searches for eight words in turn, in all three languages, a
@@ -142,3 +143,6 @@ next after the second inputs had been run (choice 4075), the last after the firs
 - **`sessions` in SG** copied the tokens of the sessions to go into a list and took them out of the map one by one, since a map
   had no call for it. `HashMap.removeAll` was built then, and the program calls it: `expire` went from 75 ms to 13 ms on the
   Mac, and what the program holds from 198 MB to 150 MB.
+- **`sessions` stayed as it was, and SG changed**: a line such as `$"item {id} of {user}".toString()` is taken apart by the
+  compiler, where its format was read while the program ran. The work of the service went from 7.2 s to 3.0 s on Linux, and
+  what it holds stayed the same. The [numbers](../../benchmarks/core.md#what-the-first-run-of-it-showed) show both.

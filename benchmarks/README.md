@@ -11,7 +11,7 @@ wins ([the rules](method.md#fairness)).
 
 | Page | What it holds |
 |---|---|
-| [The core against Go and Rust](core.md) | Lists, maps, sets, texts, sorting and `shared` values, two programs that use them together, and nine programs of a public benchmark: time, time of the processor and memory, with two inputs each |
+| [The core against Go and Rust](core.md) | Lists, maps, sets, texts, sorting and `shared` values, two programs that use them together, and nine programs of a public benchmark: time, time of the processor and memory, with two inputs each; and what a service that lives long holds of memory, on macOS and Linux |
 | [SG against C](against-c.md) | 61 small programs, each written in SG and in C by hand, on macOS |
 | [SG against C on Windows](against-c-windows.md) | The same programs on Windows 11 on Arm |
 | [Programs against Rust and Zig](programs.md) | `wc`, `grep`, `jq`, `kv`, `hashsum` and `giftool`, written in SG, Rust and Zig; `lox` against clox; gifsicle in SG against gifsicle |
@@ -39,6 +39,7 @@ cases SG is within 5% or faster in 34, and in 37 in time of the processor and 24
 | A list of texts copied (Go shares the texts) | 3.17 | 1.67 | 1.10 |
 | A log of 1 GB summed up | 1.18 | 1.18 | 1.03 |
 | 6,000,000 rows of CSV written as HTML | 0.86 | 0.86 | 0.99 |
+| A service with a million sessions, three rushes with a quiet time after each (not among the 47) | 0.38 | 0.38 | 0.69 |
 
 ## At a glance: against C
 

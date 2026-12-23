@@ -2,7 +2,7 @@
 
 Lists, maps, sets, texts, sorting and values with one owner or several: the 36 ordinary operations and two programs of
 [`trials/core`](../trials/core/README.md), and nine programs of [a public benchmark](../trials/public/README.md) whose Go
-and Rust are not ours. Those two pages say of each case why it is there, what it calls in each language and whom that
+and Rust are not ours; and what [a service that lives long](#a-service-that-lives-long) holds of memory. Those two pages say of each case why it is there, what it calls in each language and whom that
 favours; [How it is measured](method.md) has the rules.
 
 | Cases on [the line](method.md#the-rival-and-the-yardstick), of 47 | Time | Processor | Memory |
@@ -17,8 +17,8 @@ most: programs of 2 MB, of which SG's allocator takes a few hundred KB more.
 **Taken** on 22 December 2026 on an Apple M3 Max with 48 GB, macOS 27.2.1, on mains power, an editor and an idle virtual machine
 open and nothing heavy at work: Apple clang version 21.0.0, Go 1.27.4, Rust 1.99.1, SG at `87d5ee9c`. One round to warm up and ten that count, the builds in an order drawn anew for each round;
 the median is shown. Every build printed the same, byte for byte, before anything was timed. The ten runs of SG lay
-further apart than 10% of their median in 7 cases with the first input and in 4 with the second. Linux and Windows are not
-measured yet: this page is taken again, there too, when every module has been through.
+further apart than 10% of their median in 7 cases with the first input and in 4 with the second. Linux, but for the service that
+lives long, and Windows are not measured yet: this page is taken again, there too, when every module has been through.
 
 Each cell is **seconds · seconds of the processor · MB at most**. `Rust` is the quicker of `cargo build --release` and the
 same tuned, `Rust fast` the quicker of the two with `foldhash` and `mimalloc`; the programs of the public benchmark have no
@@ -141,6 +141,87 @@ top keep the program as it was, and both inputs were measured again beside them:
 | 6,000,000 rows of CSV into HTML | 1.237 · 1.236 · 2.5 | 1.479 · 1.505 · 11.5 | 1.447 · 1.445 · 2.5 | 1.482 · 1.481 · 3.0 | 0.86 | 0.85 | 0.99 |
 | 250,000 rows of long notes into HTML | 0.744 · 0.742 · 2.6 | 0.770 · 0.785 · 11.9 | 0.772 · 0.770 · 2.7 | 0.770 · 0.768 · 3.2 | 0.97 | 0.97 | 1.01 |
 
+## A service that lives long
+
+What a service holds of memory after a rush, and whether it grows with every rush, told in
+[why it is measured](../trials/core/README.md#a-service-that-lives-long): sessions begin, a million requests are answered,
+nine of ten sessions are let go of, nothing is asked for ten seconds; three times over.
+
+SG holds the least memory of all at the height of every turn, but for one case where Rust holds as much, and none of its
+turns holds more than 3% above the one before. It takes less than half the time of the best Rust. What is past the line is
+the start: 0.2 MB more than Rust on macOS and 2.1 MB more on Linux, before there is a session.
+
+### macOS, the first input: 1,000,000 sessions, those that stay lie anywhere
+
+| | SG | Go | Rust | Rust tuned | Rust fast | Rust fast tuned | SG / best |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| At the start, MB | 1.5 | 3.1 | 1.3 | 1.3 | 1.7 | 1.7 | **1.17** |
+| Most while turn 1 works, MB | 148 | 343 | 327 | 325 | 291 | 291 | 0.51 |
+| Most while turn 2 works, MB | 148 | 400 | 327 | 327 | 210 | 210 | 0.70 |
+| Most while turn 3 works, MB | 146 | 400 | 327 | 327 | 210 | 210 | 0.69 |
+| Ten seconds after turn 3, MB | 146 | 396 | 268 | 268 | 210 | 210 | 0.69 |
+| Three turns, seconds | 3.07 | 9.61 | 11.64 | 10.97 | 8.61 | 8.16 | 0.38 |
+| Three turns, seconds of the processor | 3.07 | 39.84 | 11.64 | 10.97 | 8.60 | 8.16 | 0.38 |
+
+### macOS, the second input: 2,000,000 sessions, those that stay lie side by side
+
+| | SG | Go | Rust | Rust tuned | Rust fast | Rust fast tuned | SG / best |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| At the start, MB | 1.5 | 3.1 | 1.3 | 1.3 | 1.7 | 1.7 | **1.17** |
+| Most while turn 1 works, MB | 308 | 647 | 648 | 648 | 582 | 582 | 0.53 |
+| Most while turn 2 works, MB | 311 | 652 | 340 | 340 | 402 | 402 | 0.92 |
+| Most while turn 3 works, MB | 300 | 665 | 300 | 300 | 407 | 407 | 1.00 |
+| Ten seconds after turn 3, MB | 300 | 659 | 300 | 300 | 402 | 402 | 1.00 |
+| Three turns, seconds | 3.39 | 10.55 | 12.06 | 11.47 | 8.83 | 8.43 | 0.40 |
+| Three turns, seconds of the processor | 3.39 | 40.59 | 12.06 | 11.47 | 8.83 | 8.43 | 0.40 |
+
+### Linux, the first input
+
+| | SG | Go | Rust | Rust tuned | Rust fast | Rust fast tuned | SG / best |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| At the start, MB | 3.8 | 2.3 | 1.7 | 1.7 | 5.9 | 5.8 | **2.29** |
+| Most while turn 1 works, MB | 145 | 412 | 281 | 281 | 296 | 296 | 0.52 |
+| Most while turn 2 works, MB | 145 | 464 | 227 | 227 | 209 | 208 | 0.70 |
+| Most while turn 3 works, MB | 145 | 493 | 227 | 227 | 208 | 208 | 0.69 |
+| Ten seconds after turn 3, MB | 145 | 490 | 227 | 227 | 208 | 208 | 0.69 |
+| Three turns, seconds | 3.02 | 10.76 | 9.65 | 8.69 | 7.19 | 6.69 | 0.45 |
+| Three turns, seconds of the processor | 3.01 | 34.49 | 9.63 | 8.67 | 7.17 | 6.68 | 0.45 |
+
+### Linux, the second input
+
+| | SG | Go | Rust | Rust tuned | Rust fast | Rust fast tuned | SG / best |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| At the start, MB | 3.8 | 2.3 | 1.7 | 1.7 | 5.9 | 5.8 | **2.30** |
+| Most while turn 1 works, MB | 306 | 815 | 560 | 560 | 585 | 586 | 0.55 |
+| Most while turn 2 works, MB | 315 | 824 | 449 | 448 | 403 | 403 | 0.78 |
+| Most while turn 3 works, MB | 304 | 825 | 449 | 448 | 404 | 406 | 0.75 |
+| Ten seconds after turn 3, MB | 304 | 818 | 449 | 448 | 398 | 398 | 0.76 |
+| Three turns, seconds | 3.51 | 12.00 | 11.19 | 10.23 | 8.10 | 7.60 | 0.46 |
+| Three turns, seconds of the processor | 3.50 | 36.62 | 11.16 | 10.20 | 8.08 | 7.58 | 0.46 |
+
+- **Go** works on several cores while it collects, so its time of the processor is some four times that on the clock, and
+  it is let hold about twice what lives.
+- **While nothing is asked** no program took time of the processor, and SG and Rust gave no memory back: an allocator does
+  so only when it is called. Go gave some back after one of the turns on Linux.
+
+**Taken** on 23 December 2026 on the Mac of the tables above, SG at `602944ff`, five rounds, medians; Linux in a virtual
+machine on it, Fedora's kernel 7.1.3 for 64-bit Arm, Debian's GCC 14.2.0. The builds live side by side and work one at a time.
+
+### What the first run of it showed
+
+These are the second numbers. In the first, taken the same morning with both inputs, SG held as much memory as here but
+was 7% and 6% behind the best Rust in time on Linux: about half of its time went into lines such as
+`$"item {id} of {user}".toString()`, whose format was read anew each time while the program ran. The compiler takes such a line apart now
+([choice 4087](../design/decisions/2026-12-23.md)), for every program and not only for this one. So the second input is not
+one that SG had never seen, as it is for the operations above.
+
+| Three turns, seconds of the processor | SG before | SG after | The best Rust beside it, before | after |
+|---|---:|---:|---:|---:|
+| macOS, first input | 6.73 | 3.07 | 8.12 | 8.16 |
+| macOS, second input | 7.24 | 3.39 | 8.42 | 8.43 |
+| Linux, first input | 7.21 | 3.01 | 6.75 | 6.68 |
+| Linux, second input | 8.12 | 3.50 | 7.67 | 7.58 |
+
 ## Where SG is past the line
 
 | Case | Why | What is done about it |
@@ -155,7 +236,7 @@ top keep the program as it was, and both inputs were measured again beside them:
 | `text-write`, `text-replace`, `text-split` | Small: 6 to 15% | Left |
 | `mandelbrot` | Not found; 10% | Open |
 | `fannkuch-redux`, `knucleotide` in time | Go's programs work on several cores, as the site has them; the time of the processor is the one to compare | Tasks are a module of their own |
-| Memory of lists that grow and texts put together (18 MB for 12, 16 for 9.5) | The allocator keeps the blocks a list left as it grew | Looked at next, with memory under load |
+| Memory of lists that grow and texts put together (18 MB for 12, 16 for 9.5) | The allocator keeps the blocks a list left as it grew | Left: in [a service that lives long](#a-service-that-lives-long), where such blocks are used again, SG holds the least |
 
 What was slow and could be mended was mended before these runs, and is told with its numbers in
 [the decisions of that day](../design/decisions/2026-12-22.md), 4064 to 4074. The cases still open are in
@@ -166,4 +247,5 @@ What was slow and could be mended was mended before these runs, and is told with
 ```sh
 python3 trials/measure.py public core            # some 50 minutes
 python3 trials/measure.py --closing public core  # the second inputs, some 40
+python3 trials/memory.py                         # the service that lives long, some 6; --linux, --closing
 ```
