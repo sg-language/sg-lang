@@ -1482,7 +1482,9 @@ static inline void sg_yield(void) { sched_yield(); }
    whether it was told. It lies on the stack of the thread that sleeps, which goes on as soon as it
    is told, so the one that tells it touches nothing of it after. On Linux the sleep is the
    kernel's own (`futex`): a wake that comes after the place is gone wakes at most one that looks
-   again. Elsewhere it is a mutex and a condition of pthread. */
+   again. Elsewhere it is a mutex and a condition of pthread, and so it is under the thread sanitizer:
+   that one puts off a signal until the thread makes a call it knows, `syscall` is none, and a thread
+   asleep there never ran the handler that was to wake it. */
 static inline int64_t sg_nap_now(void) {
 #if defined(__APPLE__)
     return (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
@@ -1492,7 +1494,14 @@ static inline int64_t sg_nap_now(void) {
     return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 #endif
 }
-#if defined(__linux__)
+#if defined(__SANITIZE_THREAD__)
+#define SG_NAP_BY_PTHREAD 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define SG_NAP_BY_PTHREAD 1
+#endif
+#endif
+#if defined(__linux__) && !defined(SG_NAP_BY_PTHREAD)
 #include <sys/syscall.h>
 /* `syscall`, under a name of its own: glibc declares it a `leaf`, which calls nothing of the program
    back, and GCC then holds that a lock which waits by it changes none of the program's static
@@ -2279,10 +2288,13 @@ static inline sg_aw_slot* sg_aw_slot_of(const void* p) {
     uintptr_t a = (uintptr_t)p;
     return &sg_aw_slots[((a >> 3) ^ (a >> 11)) & 255];
 }
-/* Sleeps while the value is `old`, read with the order `o`; one asleep is counted with the
-   threads that wait (`sg_live_sleep`), so a program whose every task waits panics. */
+/* Sleeps while the value is `old`, read with the order `o`, after it has looked for some microseconds
+   awake, as a `sg_sleeper` does; one asleep is counted with the threads that wait (`sg_live_sleep`),
+   so a program whose every task waits panics. */
 #define sg_atomic_wait(p, old, o, loc) ({ \
     __typeof__(*(p)) sg_w_old_ = (old); \
+    for (int sg_l_ = 0, sg_most_ = sg_looks() - 2; sg_l_ < sg_most_ && __atomic_load_n(p, __ATOMIC_RELAXED) == sg_w_old_; sg_l_++) \
+        sg_pause_for(sg_l_); \
     if (__atomic_load_n(p, o) == sg_w_old_) { \
         sg_aw_slot* sg_k_ = sg_aw_slot_of(p); \
         sg_mtx_lock(&sg_k_->m); \
