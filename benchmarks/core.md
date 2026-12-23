@@ -242,6 +242,10 @@ What was slow and could be mended was mended before these runs, and is told with
 [the decisions of that day](../design/decisions/2026-12-22.md), 4064 to 4074. The cases still open are in
 [Slower than C](slower-than-c.md#the-core).
 
+**The core is closed** with these cases past the line, on 23 December 2026
+([choice 4090](../design/decisions/2026-12-23.md#the-core-is-closed)): no more is mended for this page alone, the cases marked
+open stay open, and every case is run again, with both inputs, when the last module has been through.
+
 ## Running it again
 
 ```sh
