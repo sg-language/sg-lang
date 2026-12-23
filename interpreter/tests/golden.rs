@@ -2265,6 +2265,47 @@ fn compiled_spare_threads() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The end of a program while other threads want the lock of C's `stdout`, as a panic in another task does: by the end of
+/// `main` and by `exit(3)`. C's library of Windows deletes that lock as it ends, and one run in six died there with an
+/// access violation in place of its own status (choice 4104).
+#[test]
+fn compiled_end_while_others_write() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if let Err(error) = sg::cc::compiler() {
+        panic!("{error}: the back end cannot be tested");
+    }
+    let work = root.join("target").join("compiled-ends");
+    std::fs::create_dir_all(&work).unwrap();
+    let wants = r#"
+#if defined(_WIN32)
+static DWORD WINAPI wants(void* unused) { (void)unused; for (;;) { _lock_file(stdout); _unlock_file(stdout); } }
+__attribute__((constructor)) static void others_begin(void) { for (int i = 0; i < 6; i++) CreateThread(NULL, 0, wants, NULL, 0, NULL); }
+#else
+#include <pthread.h>
+static void* wants(void* unused) { (void)unused; for (;;) { flockfile(stdout); funlockfile(stdout); } return NULL; }
+__attribute__((constructor)) static void others_begin(void) { for (int i = 0; i < 6; i++) { pthread_t other; pthread_create(&other, NULL, wants, NULL); } }
+#endif
+"#;
+    // (the label, the program, the status it ends with)
+    let programs = [("main", "void main() {\n    print(\"one\")\n}\n", 0), ("exit", "void main() {\n    print(\"one\")\n    exit(3)\n}\n", 3)];
+    let failures: Vec<String> = in_parallel(&programs, |&(label, program, status)| {
+        let c_file = work.join(format!("{label}.c"));
+        std::fs::write(&c_file, format!("{}\n{wants}", sg::emit_c(program, "ends.sg", false).unwrap())).unwrap();
+        let binary = program_at(&work, &format!("ends-{label}"));
+        let built = c_command().args(["-std=c11", "-O1"]).arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
+        assert!(built.status.success(), "the C compiler rejected {label}.c:\n{}", String::from_utf8_lossy(&built.stderr));
+        (0..60).find_map(|run| {
+            let ended = output_within(&mut std::process::Command::new(&binary), &format!("ends-{label}"));
+            let said = String::from_utf8_lossy(&ended.stdout).replace("\r\n", "\n");
+            (ended.status.code() != Some(status) || said != "one\n").then(|| format!("--- the end by `{label}`, run {run}: {}, wrote {said:?}\n{}", exit_line(ended.status.code()), String::from_utf8_lossy(&ended.stderr)))
+        })
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// The code that does without the instructions of the processor, compiled: AES and GHASH without
 /// tables, and the sums of SHA-256, SHA-512 and CRC-32 worked out bit by bit and word by word. A
 /// machine that has the instructions runs none of it (on x86-64 the interpreter too goes through
