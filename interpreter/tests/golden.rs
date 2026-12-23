@@ -3535,9 +3535,10 @@ fn block_count_sees_a_leak() {
 
 /// Where the blocks left at the end were taken, as `BLOCK_SITES` has it told, tried on a program made
 /// to leave two: one never given back, and one a thread gives back a moment after the end, which is
-/// no leak and is told apart. Windows has no calls to ask the sanitizers for. The stack is guarded, as
-/// GCC does by itself on Ubuntu alone: a call declared with a number of four bytes that writes eight
-/// was seen only there.
+/// no leak and is told apart. That thread waits until the list of the blocks has been read, not for a
+/// time: on a busy machine the reading took longer than the 0.1 s it once slept. Windows has no calls
+/// to ask the sanitizers for. The stack is guarded, as GCC does by itself on Ubuntu alone: a call
+/// declared with a number of four bytes that writes eight was seen only there.
 #[test]
 #[cfg(not(windows))]
 fn block_sites_tell_where() {
@@ -3549,11 +3550,15 @@ fn block_sites_tell_where() {
     std::fs::create_dir_all(&work).unwrap();
     let code = sg::emit_c("void main() {\n    print(\"one\")\n}\n", "left.sg", true).unwrap();
     let (check, main) = ("#if SG_COUNT\n    if (SG_BLOCKS_LEFT(\"the program\", 0)) return 1;", "\nstatic int sg_main(");
-    assert!(code.contains(check) && code.contains(main), "the place to leak at is not in the C");
-    let later = "\n#include <pthread.h>\n#include <time.h>\nstatic void* gives_back_later(void* p) { nanosleep(&(struct timespec){ 0, 100000000 }, NULL); free(p); return NULL; }\n\
+    let (tell, read) = ("static void sg_left_tell(void) {", "    nanosleep(&(struct timespec){ 0, 300000000 }, NULL);\n");
+    assert!([check, main, tell, read].iter().all(|place| code.matches(place).count() == 1), "the places to leak at and to wait at are not in the C");
+    let later = "\n#include <pthread.h>\n#include <time.h>\nstatic int was_read, was_given;\nstatic void wait_for(int* door) { while (!__atomic_load_n(door, __ATOMIC_ACQUIRE)) nanosleep(&(struct timespec){ 0, 1000000 }, NULL); }\n\
+                 static void* gives_back_later(void* p) { wait_for(&was_read); free(p); __atomic_store_n(&was_given, 1, __ATOMIC_RELEASE); return NULL; }\n\
+                 void the_list_was_read(void) { __atomic_store_n(&was_read, 1, __ATOMIC_RELEASE); wait_for(&was_given); }\n\
                  __attribute__((noinline)) static void* taken_for_good(void) { return malloc(24); }\n__attribute__((noinline)) static void* taken_for_a_moment(void) { return malloc(24); }\n\
                  static void leaves_two(void) { pthread_t thread; (void)taken_for_good(); pthread_create(&thread, NULL, gives_back_later, taken_for_a_moment()); pthread_detach(thread); }\nstatic int sg_main(";
     let c_file = work.join("left.c");
+    let code = code.replacen(tell, &format!("void the_list_was_read(void);\n{tell}"), 1).replacen(read, "    the_list_was_read();\n", 1);
     std::fs::write(&c_file, code.replacen(main, later, 1).replacen(check, &format!("    leaves_two();\n{check}"), 1)).unwrap();
     for flags in [&["-fsanitize=address", BLOCK_SITES][..], &["-fsanitize=thread", BLOCK_SITES][..], &["-fsanitize=thread"][..]] {
         let binary = program_at(&work, &flags.concat().replace(['-', '='], ""));
@@ -3564,7 +3569,6 @@ fn block_sites_tell_where() {
         let said = String::from_utf8_lossy(&run.stderr);
         assert!(!run.status.success() && said.contains("leak: the program ended with 2 blocks of memory never given back"), "{flags:?}: {said}");
         // The calls of a block follow the line that says how many were taken there.
-        let told = |function: &str| said.split("\n  ").find(|part| part.contains(function)).map(str::to_string);
         let before = |function: &str| {
             let at = said.find(function)?;
             said[..at].lines().rfind(|line| line.contains(" taken here, ")).map(str::trim)
@@ -3572,7 +3576,9 @@ fn block_sites_tell_where() {
         if flags.contains(&BLOCK_SITES) {
             assert_eq!(before("taken_for_good"), Some("1 taken here, 0 of them given back within 0.3 s of the end:"), "{flags:?}: {said}");
             assert_eq!(before("taken_for_a_moment"), Some("1 taken here, 1 of them given back within 0.3 s of the end:"), "{flags:?}: {said}");
-            assert!(told("leaves_two").is_some_and(|line| line.contains("left.c:")), "{flags:?}: {said}");
+            // Both blocks were taken from calls of `leaves_two`, and each is told with its line.
+            let calls: Vec<&str> = said.lines().filter(|line| line.contains(" leaves_two ")).collect();
+            assert!(calls.len() == 2 && calls.iter().all(|line| line.contains("left.c:")), "{flags:?}: {said}");
         } else {
             assert!(!said.contains("taken here"), "{flags:?}: {said}");
         }

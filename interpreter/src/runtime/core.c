@@ -989,7 +989,7 @@ static void sg_left_tell(void) {
     static void* calls[MOST][DEEP];
     static int deep[MOST];
     int count = 0;
-    int64_t more = 0;
+    int64_t more = 0, there = __atomic_load_n(&sg_blocks, __ATOMIC_RELAXED);
     for (size_t i = 0; i < SG_LEFT_PLACES; i++) {
         void* p = __atomic_load_n(&sg_left_at[i], __ATOMIC_RELAXED);
         if (!p) continue;
@@ -998,9 +998,10 @@ static void sg_left_tell(void) {
         int n = sg_block_calls(p, calls[count], DEEP);
         deep[count++] = n < 0 ? 0 : n;
     }
+    int64_t gone = there - __atomic_load_n(&sg_blocks, __ATOMIC_RELAXED);
     nanosleep(&(struct timespec){ 0, 300000000 }, NULL);
-    fprintf(stderr, "  the blocks there were, with those the runtime keeps, and the calls that took them (%lld not shown, %lld not in the list):\n", (long long)more,
-        (long long)__atomic_load_n(&sg_left_missed, __ATOMIC_RELAXED));
+    fprintf(stderr, "  the blocks there were, with those the runtime keeps, and the calls that took them (%lld not shown, %lld not in the list, %lld given back while it was read):\n",
+        (long long)more, (long long)__atomic_load_n(&sg_left_missed, __ATOMIC_RELAXED), (long long)gone);
     for (int i = 0; i < count; i++) {
         if (!blocks[i]) continue;
         int same = 0, late = 0;
@@ -1013,7 +1014,8 @@ static void sg_left_tell(void) {
         fprintf(stderr, "  %d taken here, %d of them given back within 0.3 s of the end:\n", same, late);
         for (int c = 0; c < deep[i]; c++) {
             char told[1024] = { 0 };
-            __sanitizer_symbolize_pc((char*)calls[i][c] - 1, "%f %L", told, sizeof told - 1);
+            /* Given the place a call goes back to, it tells of the call. */
+            __sanitizer_symbolize_pc(calls[i][c], "%f %L", told, sizeof told - 1);
             fprintf(stderr, "      %s\n", told);
         }
     }
