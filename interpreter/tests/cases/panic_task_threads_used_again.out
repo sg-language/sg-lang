@@ -1,0 +1,33 @@
+one after another: 374750
+awaited: 374750
+awaited by many: 23600
+letters: 34800
+deep: 100000, and after it 10
+spread: 64
+after the group: 16
+20
+panic: the task 3 with 3 items
+  --> :45:9
+ 45 |         panic($"the task {place} with {held.length()} items")
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `fails` started here:
+  --> :90:19
+ 90 |         group.add(Task.run(fails, i, numbers(i)))
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+panic: the task 6 with 6 items
+  --> :45:9
+ 45 |         panic($"the task {place} with {held.length()} items")
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `fails` started here:
+  --> :90:19
+ 90 |         group.add(Task.run(fails, i, numbers(i)))
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+panic: division by zero: 100 / 0
+  --> panic_task_threads_used_again.sg:50:12
+ 50 |     return 100 / by
+    |            ^^^^^^^^
+  in the task `divides` started here:
+  --> panic_task_threads_used_again.sg:95:11
+ 95 |     print(Task.run(divides, 0).wait())
+    |           ^^^^^^^^^^^^^^^^^^^^
+  hint: `tryDivide` gives `null` instead

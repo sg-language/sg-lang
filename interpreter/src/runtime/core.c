@@ -495,14 +495,14 @@ static inline bool sg_stack_short(void) {
 #endif
 typedef int (*sg_main_fn)(int, char**);
 typedef struct { sg_main_fn f; int argc; char** argv; int code; } sg_main_call;
-/* The end of the thread `main` ran on: what a task lets go of when it ends (`sg_main_thread_end`). */
-static void sg_main_thread_end(void);
+/* What a thread that ran `main`, or a task, lets go of when that ends. */
+static void sg_thread_let_go(void);
 #if defined(_WIN32)
 #include <process.h>
 static unsigned __stdcall sg_main_thread(void* given) {
     sg_main_call* c = (sg_main_call*)given;
     c->code = c->f(c->argc, c->argv);
-    sg_main_thread_end();
+    sg_thread_let_go();
     return 0;
 }
 __attribute__((unused)) static int sg_main_on_stack(sg_main_fn f, int argc, char** argv) {
@@ -526,7 +526,7 @@ static size_t sg_few_addresses(void) {
 static void* sg_main_thread(void* given) {
     sg_main_call* c = (sg_main_call*)given;
     c->code = c->f(c->argc, c->argv);
-    sg_main_thread_end();
+    sg_thread_let_go();
     return NULL;
 }
 __attribute__((unused)) static int sg_main_on_stack(sg_main_fn f, int argc, char** argv) {
@@ -1864,7 +1864,14 @@ static inline void sg_thread_detach(sg_thread thread) {
    second bit set), the `TaskGroup` it was given to (both bits set), or `SG_ENDED`. */
 #if SG_THREADS
 typedef struct sg_task {
+    /* A task on a thread of its own: when it was started among them (see `sg_me_t`). It is here, not
+       last, since what an async task uses then lies as far from the start of its block as it is
+       quickest: a million of them took 5% longer with every field 8 bytes nearer. */
+    int64_t order;
+#if SG_LIBRARY
+    /* A task on a thread of its own, which ends with it (see `sg_spare`). */
     sg_thread thread;
+#endif
     const char* name;
     const char* at;
     void (*run)(struct sg_task*);
@@ -1902,8 +1909,6 @@ typedef struct sg_task {
     /* An exit with an error let the task go (choice 1691): every wait in it that can say so
        ends with `Cancelled`, now and from then on. Set once, never cleared. */
     int cut;
-    /* A task on a thread of its own: when it was started among them (see `sg_me_t`). */
-    int64_t order;
     /* An async task: where it waits now, written by itself as it begins to wait (`sg_job_at`). */
     const char* wait_at;
     /* An async task: the stack of the frames of the async methods it awaits through an interface,
@@ -4447,7 +4452,7 @@ static void sg_put_float(sg_string* out, float value) {
 }
 /* Where a struct, an enum or a collection is written before it is printed. One block for the
    whole program, or for each thread where several run (a task gives its block back when it
-   ends, see `sg_task_main`): a statement writes above what is there and gives the room back
+   ends, see `sg_thread_let_go`): a statement writes above what is there and gives the room back
    when it is done, so printing allocates only when a line is longer than every line before
    it. A block that one long line made larger than SG_SCRATCH_KEPT is freed as soon as nothing
    is written in it, so the program does not hold that memory until it ends. */
@@ -4468,7 +4473,7 @@ static bool sg_scratch_kept = false;
 /* `main` runs on a thread of its own (choice 1821), whose block for printing is let go when it ends,
    as a task's is (`sg_task_main`); on the first thread it was kept until the process ended. */
 #if !SG_FREESTANDING
-static void sg_main_thread_end(void) {
+static void sg_thread_let_go(void) {
 #if SG_LOG
     sg_log_thread_end();
 #endif
