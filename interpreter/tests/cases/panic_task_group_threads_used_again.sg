@@ -1,0 +1,96 @@
+// A thread whose task has ended takes the next one: nothing of the first is left on it. Tasks one after another, tasks
+// that start tasks, one whose calls go deep, lines that are printed and texts that are kept, a panic under a group, after
+// which the thread goes on, and at the end a panic that names the task that runs, not one the thread had before.
+
+long small(long place) {
+    return place * 3 + 1
+}
+
+// Makes a long line, whose room the thread lets go of when the task ends.
+string line(int place) {
+    var text = ""
+    for i in 0..place * 40 {
+        text.write($"{(i + place) % 10}")
+    }
+    return text
+}
+
+long depth(long left) {
+    if left == 0 {
+        return 0
+    }
+    return depth(left - 1) + 1
+}
+
+// Starts two tasks, each of which starts two, `left` deep.
+long spreads(int left) {
+    if left == 0 {
+        return 1
+    }
+    var first = Task.run(spreads, left - 1)
+    var second = Task.run(spreads, left - 1)
+    return first.wait() + second.wait()
+}
+
+List<int> numbers(int count) {
+    var all = List<int>()
+    for i in 0..count {
+        all.add(i)
+    }
+    return all
+}
+
+void fails(int place, List<int> held) {
+    if place % 3 == 0 {
+        panic($"the task {place} with {held.length()} items")
+    }
+}
+
+int divides(int by) {
+    return 100 / by
+}
+
+async long awaits(long count) {
+    long sum = 0
+    for i in 0..count {
+        sum += await Task.run(small, i)
+    }
+    return sum
+}
+
+void main() {
+    long sum = 0
+    for i in 0..500 {
+        sum += Task.run(small, (long)i).wait()
+    }
+    print($"one after another: {sum}")
+    print($"awaited: {awaits(500).wait()}")
+
+    var many = List<Task<long>>()
+    for _ in 0..40 {
+        many.add(awaits(20))
+    }
+    long all = 0
+    for got in Task.whenAll(many).wait() {
+        all += got
+    }
+    print($"awaited by many: {all}")
+
+    long letters = 0
+    for i in 0..60 {
+        string made = Task.run(line, i % 30).wait()
+        letters += made.length()
+    }
+    print($"letters: {letters}")
+    print($"deep: {Task.run(depth, 20000).wait()}, and after it {Task.run(depth, 10).wait()}")
+    print($"spread: {Task.run(spreads, 6).wait()}")
+
+    for i in 1..8 {
+        var group = TaskGroup()
+        group.add(Task.run(fails, i, numbers(i)))
+        group.whenAll().wait()
+    }
+    print($"after the group: {Task.run(small, 5).wait()}")
+    print(Task.run(divides, 5).wait())
+    print(Task.run(divides, 0).wait())
+}

@@ -596,8 +596,8 @@ static void sg_log_dropped_made(void) {
     sg_log_made.len = 0;
     sg_log_made.over = 0;
 }
-/* The end of a thread the runtime started: its block is let go, and its ring goes to another
-   thread once its lines are out. */
+/* The end of a thread the runtime started, or of a task on one that goes on to the next: its block is
+   let go, and its ring goes to another thread once its lines are out. */
 static void sg_log_thread_end(void) {
     sg_log_block* b = &sg_log_made;
     if (b->ring) __atomic_store_n(&b->ring->ended, 1, __ATOMIC_RELEASE);

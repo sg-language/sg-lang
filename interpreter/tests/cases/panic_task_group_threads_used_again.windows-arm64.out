@@ -1,0 +1,14 @@
+one after another: 374750
+awaited: 374750
+awaited by many: 23600
+letters: 34800
+deep: 20000, and after it 10
+spread: 64
+panic: the task 3 with 3 items
+  --> panic_task_group_threads_used_again.sg:45:9
+ 45 |         panic($"the task {place} with {held.length()} items")
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `fails` started here:
+  --> panic_task_group_threads_used_again.sg:90:19
+ 90 |         group.add(Task.run(fails, i, numbers(i)))
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
