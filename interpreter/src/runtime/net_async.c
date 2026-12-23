@@ -409,8 +409,8 @@ static void sg_loop_open(const char* loc) {
     sg_mtx_unlock(&sg_loop_lock);
     /* Outside the loops' lock, which a cancel takes under the clock's (see `sg_proc_cut`). */
     if (opened) {
-        sg_watch_start(loc);
         sg_pool_drive(sg_loop_round, sg_loop_kick, loc);
+        sg_watch_start(loc);
     }
 }
 /* A handle of the driver, on loop `i`: 0, or the code of the system. Its answers do not set the
@@ -619,8 +619,8 @@ static void sg_loop_open(const char* loc) {
     sg_mtx_unlock(&sg_loop_lock);
     /* Outside the loops' lock, which a cancel takes under the clock's (see `sg_proc_cut`). */
     if (opened) {
-        sg_watch_start(loc);
         sg_pool_drive(sg_loop_round, sg_loop_kick, loc);
+        sg_watch_start(loc);
     }
 }
 #endif

@@ -1,0 +1,40 @@
+// A task that waits for others in a loop, giving its turn away with `Atomic.spinLoop()`, lets
+// those run that wait on a channel which has something for them, or for a time that has come. The
+// interpreter, where one task runs at a time, gave the turn only to those already told, and the
+// loop never ended.
+
+struct Flags {
+    atomic bool heard
+    atomic bool slept
+}
+
+async void hears(Channel<int> told, shared Flags flags) {
+    print($"heard {await told.receiveAsync() ?? 0}")
+    flags.heard.store(true, MemoryOrder.Release)
+}
+
+async void sleeps(shared Flags flags) {
+    await Task.delay(5)
+    print("slept")
+    flags.slept.store(true, MemoryOrder.Release)
+}
+
+async void main() {
+    var flags = new shared Flags { heard = atomic false, slept = atomic false }
+    var told = Channel<int>(1)
+    var tell = told.sender()
+    var hearing = hears(told, share flags)
+    _ = await tell.sendAsync(7)
+    while !flags.heard.load(MemoryOrder.Acquire) {
+        Atomic.spinLoop()
+    }
+    print("after the one that waited on the channel")
+
+    var sleeping = sleeps(share flags)
+    while !flags.slept.load(MemoryOrder.Acquire) {
+        Atomic.spinLoop()
+    }
+    print("after the one that slept")
+    await hearing
+    await sleeping
+}

@@ -28,7 +28,9 @@ page is built into the language, but `MemoryOrder`, which `std` defines.
 | `nint Task.processorCount()` | How many processors the program may run on, at least 1: on Linux those of its affinity, no more than its cgroup's quota; on macOS those on line; on Windows those of its affinity. The number of workers a pool takes by default |
 
 An `async` function gives a `Task<R>` when it is called, as in C#: `async int count(string path)` is called as
-`var t = count(path)`, and the task runs until it first waits. A list of tasks has only `add` and `length`, and
+`var t = count(path)`, and the task runs until it first waits. What is left of it runs on a pool of threads, one
+for each processor, and a task that computes for long does not hold up another it has woken: a free thread
+takes that one about a millisecond later. A list of tasks has only `add` and `length`, and
 is given to `Task.whenAll` or emptied by a loop `while tasks.length() > 0`.
 
 A task kept in a variable is waited for on every path, so no error is lost and no work cut off:
