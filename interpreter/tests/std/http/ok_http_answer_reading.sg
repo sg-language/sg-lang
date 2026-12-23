@@ -475,7 +475,11 @@ struct Page : IHttpApplication {
 async void overHttp2(Url base, CancellationSource stop) {
     var handlers = List<IHttpClientHandler*>()
     handlers.add(new OpensPairs {})
-    var api = HttpClient(HttpClientOptions { addresses = AddressPolicy.Any, handlers = handlers, protocols = HttpProtocols.Http2 })
+    // A bound of its own: to open 4 MB, the client's, keeps a slow interpreter so long that the server, which has more to
+    // send, takes the client for one that is gone.
+    var api = HttpClient(HttpClientOptions {
+        addresses = AddressPolicy.Any, handlers = handlers, protocols = HttpProtocols.Http2, connection = HttpClientConnectionOptions { maxBodyBytes = 100000 }
+    })
     await whole(api, base, "/text")
     if await pieces(api, base, "/text") is Error(e) {
         print($"  {e}")

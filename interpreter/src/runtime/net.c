@@ -30,7 +30,7 @@ static void sg_wsa_start(void) {
     if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
         SG_PANIC_START();
         fprintf(stderr, "panic: the system refused to start its sockets (os error %d)\n", WSAGetLastError());
-        exit(1);
+        sg_leave(1);
     }
     __atomic_store_n(&sg_wsa_started, 1, __ATOMIC_RELEASE);
 }

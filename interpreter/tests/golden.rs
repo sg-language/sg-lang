@@ -2214,8 +2214,8 @@ fn compiled_locks_alone() {
 /// wait for the next task (choice 4099): one thread for tasks one after another, one for each of those that wait at once, as
 /// many asleep as there are cores, the ones that end when no task comes or their stack was used deep, and a child of `fork`
 /// made while many run. And the tasks that wait for a core (choice 4100): no more compute at once than there are cores, one
-/// goes on where those before it wait, seen by the runtime or not, or never end, and the count of the cores is even after
-/// each. With a time of a fifth of a millisecond the threads end just as they are given a task, and cores are taken away
+/// goes on where those before it wait, seen by the runtime or not, or never end, one that somebody waits for starts at once
+/// while the others stay in line (choice 4101), and the count of the cores is even after each. With a time of a fifth of a millisecond the threads end just as they are given a task, and cores are taken away
 /// just as their threads sleep and end.
 #[test]
 fn compiled_spare_threads() {
@@ -2258,6 +2258,47 @@ fn compiled_spare_threads() {
         let run = output_within(&mut std::process::Command::new(&binary), &format!("spare-{label}"));
         let actual = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
         (actual.trim_end() != "ok" || !run.status.success()).then(|| format!("--- the spare threads of the runtime ({label}), {}\n{actual}", exit_line(run.status.code())))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The end of a program while other threads want the lock of C's `stdout`, as a panic in another task does: by the end of
+/// `main` and by `exit(3)`. C's library of Windows deletes that lock as it ends, and one run in six died there with an
+/// access violation in place of its own status (choice 4104).
+#[test]
+fn compiled_end_while_others_write() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if let Err(error) = sg::cc::compiler() {
+        panic!("{error}: the back end cannot be tested");
+    }
+    let work = root.join("target").join("compiled-ends");
+    std::fs::create_dir_all(&work).unwrap();
+    let wants = r#"
+#if defined(_WIN32)
+static DWORD WINAPI wants(void* unused) { (void)unused; for (;;) { _lock_file(stdout); _unlock_file(stdout); } }
+__attribute__((constructor)) static void others_begin(void) { for (int i = 0; i < 6; i++) CreateThread(NULL, 0, wants, NULL, 0, NULL); }
+#else
+#include <pthread.h>
+static void* wants(void* unused) { (void)unused; for (;;) { flockfile(stdout); funlockfile(stdout); } return NULL; }
+__attribute__((constructor)) static void others_begin(void) { for (int i = 0; i < 6; i++) { pthread_t other; pthread_create(&other, NULL, wants, NULL); } }
+#endif
+"#;
+    // (the label, the program, the status it ends with)
+    let programs = [("main", "void main() {\n    print(\"one\")\n}\n", 0), ("exit", "void main() {\n    print(\"one\")\n    exit(3)\n}\n", 3)];
+    let failures: Vec<String> = in_parallel(&programs, |&(label, program, status)| {
+        let c_file = work.join(format!("{label}.c"));
+        std::fs::write(&c_file, format!("{}\n{wants}", sg::emit_c(program, "ends.sg", false).unwrap())).unwrap();
+        let binary = program_at(&work, &format!("ends-{label}"));
+        let built = c_command().args(["-std=c11", "-O1"]).arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
+        assert!(built.status.success(), "the C compiler rejected {label}.c:\n{}", String::from_utf8_lossy(&built.stderr));
+        (0..60).find_map(|run| {
+            let ended = output_within(&mut std::process::Command::new(&binary), &format!("ends-{label}"));
+            let said = String::from_utf8_lossy(&ended.stdout).replace("\r\n", "\n");
+            (ended.status.code() != Some(status) || said != "one\n").then(|| format!("--- the end by `{label}`, run {run}: {}, wrote {said:?}\n{}", exit_line(ended.status.code()), String::from_utf8_lossy(&ended.stderr)))
+        })
     })
     .into_iter()
     .flatten()

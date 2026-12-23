@@ -4211,7 +4211,7 @@ impl<'a> Emitter<'a> {
         };
         let _ = writeln!(
             self.glue,
-            "static void sg_drop_from_{name}({list}* v, int64_t from) {{ if (from < v->len) sg_cut_tasks((void* const*)v->ptr + from, v->len - from); if (v->group) sg_group_park_all(v->group, v->len, NULL); {ended} }}"
+            "static void sg_drop_from_{name}({list}* v, int64_t from) {{ if (from < v->len) sg_cut_tasks((void* const*)v->ptr + from, v->len - from); if (v->group) sg_group_park_all(v->group, (void* const*)v->ptr, v->len, NULL); {ended} }}"
         );
         let _ = writeln!(self.glue, "static inline void sg_drop_{name}({list}* v) {{ sg_drop_from_{name}(v, 0); }}");
         let _ = writeln!(self.glue, "static inline {list} sg_move_{name}({list}* v) {{ {list} out = *v; *v = ({list}){{ 0 }}; return out; }}");
@@ -9548,7 +9548,7 @@ impl<'a> Emitter<'a> {
             ),
             _ => (
                 format!("sg_{held}* v = place; sg_cut_tasks((void* const*)v->ptr, v->len);"),
-                format!("sg_{held}* v = place; if (!sg_group_all(v->group, v->len, NULL)) return false; sg_drop_{held}(v); return true;"),
+                format!("sg_{held}* v = place; if (!sg_group_all(v->group, (void* const*)v->ptr, v->len, NULL)) return false; sg_drop_{held}(v); return true;"),
             ),
         };
         let _ = writeln!(self.glue_protos, "static void sg_left_cut_{held}(void* place);\nstatic bool sg_left_done_{held}(void* place);");
@@ -10028,7 +10028,7 @@ impl<'a> Emitter<'a> {
                     None if !local.gone && is_task_list(&local.ty) && self.awaits.is_some() => {
                         let list = &local.cname;
                         lines.push(format!(
-                            "sg_cut_tasks((void* const*){list}.ptr, {list}.len); SG_RESUME(0); if (!sg_group_all({list}.group, {list}.len, NULL)) {{ return false; }} {}",
+                            "sg_cut_tasks((void* const*){list}.ptr, {list}.len); SG_RESUME(0); if (!sg_group_all({list}.group, (void* const*){list}.ptr, {list}.len, NULL)) {{ return false; }} {}",
                             self.drop_of(&local.ty, list)
                         ));
                     }
@@ -15761,7 +15761,7 @@ impl<'a> Emitter<'a> {
                 // A task let go lets the tasks it waits for go (1691).
                 self.pre.push(format!("if (sg_job_cut()) {{ sg_cut_tasks((void* const*){list}.ptr, {list}.len); }}"));
                 let loc = self.loc(inner.span);
-                self.pre.push(format!("if (!sg_group_all({list}.group, {list}.len, {loc})) return false;"));
+                self.pre.push(format!("if (!sg_group_all({list}.group, (void* const*){list}.ptr, {list}.len, {loc})) return false;"));
                 result(self, format!("sg_all_{name}(&{list})"))
             }
             // `await Task.whenAny(ref tasks)`: the first task the group says has ended is taken
@@ -15773,7 +15773,7 @@ impl<'a> Emitter<'a> {
                 self.pre.push(format!("{ctype} {list} = {value}; if ({list}->len == 0) sg_when_any_empty({loc}); sg_task* {task} = NULL;"));
                 self.resume_point(expr.span);
                 self.pre.push(format!("if (sg_job_cut()) {{ sg_cut_tasks((void* const*){list}->ptr, {list}->len); }}"));
-                self.pre.push(format!("if (!({task} = sg_group_any({list}->group, {loc}))) return false;"));
+                self.pre.push(format!("if (!({task} = sg_group_any({list}->group, (void* const*){list}->ptr, {list}->len, {loc}))) return false;"));
                 result(self, format!("sg_any_{name}({list}, {task})"))
             }
             _ => {
@@ -18693,12 +18693,12 @@ impl<'a> Emitter<'a> {
                     let (ctype, list) = (self.ctype(&given[0].ty, given[0].span)?, self.temp());
                     if *when == Callee::WhenAll {
                         let loc = self.loc(recv.span);
-                        self.pre.push(format!("{ctype} {list} = {value}; sg_group_park_all({list}.group, {list}.len, {loc});"));
+                        self.pre.push(format!("{ctype} {list} = {value}; sg_group_park_all({list}.group, (void* const*){list}.ptr, {list}.len, {loc});"));
                         return Ok(format!("sg_all_{name}(&{list})"));
                     }
                     let loc = self.loc(recv.span);
                     self.pre.push(format!("{ctype} {list} = {value}; if ({list}->len == 0) sg_when_any_empty({loc});"));
-                    Ok(format!("sg_any_{name}({list}, sg_group_park_any({list}->group, {loc}))"))
+                    Ok(format!("sg_any_{name}({list}, sg_group_park_any({list}->group, (void* const*){list}->ptr, {list}->len, {loc}))"))
                 }
                 Callee::WhenAll | Callee::WhenAny => unreachable!("the checker has them awaited or waited for where they are written"),
                 // `handler.name()` (choice 3773): the name its record keeps.
