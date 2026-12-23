@@ -447,9 +447,12 @@ the best build of either.
   and 21.6 µs against 19.9 µs for C on `futex` in a Linux virtual machine (1.09 times). `lock ... when` takes
   about as long as `wait` (3.53 and 21.8 µs). A wait sleeps in one of 256 places chosen by its address, each a
   mutex and a condition of the system, where C sleeps on the address itself; the C has no count of sleeping
-  threads, which the panic of every task waiting needs. A candidate: the system's wait for a value of 4 bytes
-  (Linux) or of 4 and 8 (macOS, Windows), with a count of sleepers kept beside it for that panic. The next
-  measurement is against Zig. **Why:** our library.
+  threads, which the panic of every task waiting needs. Since 23 December (choice 4098) a wait looks for some
+  microseconds before it sleeps, and two tasks on two cores that answer each other at once seldom sleep: a round
+  takes about 0.1 µs on macOS (0.021 s for 200,000, 0.716 s just before) and 0.17 µs on Linux (0.033 s, 4.402 s
+  before), where C that sleeps each time was at 2.64 and 19.9 µs. What is left of the difference is in waits that
+  do sleep. A candidate for them: the system's wait for a value of 4 bytes (Linux) or of 4 and 8 (macOS,
+  Windows), with a count of sleepers kept beside it for that panic. **Why:** our library.
 
 - **The count of waiting tasks, where a consumer of a `select` sleeps often** (choices 2002-2010, slice 193,
   macOS, against SG before the slice, the median of fifteen runs): two producers on threads and a consumer that

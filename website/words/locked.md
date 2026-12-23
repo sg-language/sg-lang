@@ -32,8 +32,8 @@ gives one more owner, not a copy.
 `locked` is written after `shared` or `weak`, or in a `static`. What it holds follows the rule of what goes to
 another task: it owns all it holds, so no borrow, no `shared checked` value and no `Task` is inside.
 
-The cost is a mutex of the system in front of the value, 64 bytes on macOS and 48 on Linux, taken and let go
-by each `lock`. A number or a `bool` that tasks change one step at a time is cheaper as an `atomic`. A value that one task changes through several owners is a `shared checked T`. Work handed from task
+The cost is a lock in front of the value, 16 bytes, or 32 in a program with `lock ... when`, taken and let go
+by each `lock`, which is a few nanoseconds where no other task wants it. A number or a `bool` that tasks change one step at a time is cheaper as an `atomic`. A value that one task changes through several owners is a `shared checked T`. Work handed from task
 to task, rather than kept in one place, goes through a `Channel`.
 
 ## Examples

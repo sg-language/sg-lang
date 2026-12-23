@@ -1368,6 +1368,39 @@ __attribute__((always_inline, unused)) static inline void sg_probe_stack(size_t 
 #define SG_THREAD_STACK (((size_t)1 << 30) - ((size_t)1 << 20))
 #endif
 #define SG_THREAD_STACK_SMALL ((size_t)8 << 20)
+/* One that waits for another thread first stays awake for about as long as a sleep and a wake take,
+   and looks less and less often: after 2, 4, 8 ... pauses, `sg_looks()` times at most, which is
+   none where the program has one core, since the other cannot run meanwhile. A pause of x86-64
+   takes as long as four and more of the others. */
+#if defined(SG_LOOKS)
+/* Given by a test: 0 is a program with one core. */
+#elif defined(__x86_64__) || defined(__i386__)
+#define SG_LOOKS 8
+#else
+#define SG_LOOKS 10
+#endif
+static inline void sg_pause(void) {
+#if defined(__x86_64__) || defined(__i386__)
+    __builtin_ia32_pause();
+#elif defined(__aarch64__)
+    __asm__ __volatile__("isb");
+#elif defined(__arm__)
+    __asm__ __volatile__("yield");
+#endif
+}
+static inline int sg_cores(void);
+static int sg_looks_found = -1;
+static int sg_looks(void) {
+    int looks = __atomic_load_n(&sg_looks_found, __ATOMIC_RELAXED);
+    if (looks < 0) {
+        looks = sg_cores() > 1 ? SG_LOOKS : 0;
+        __atomic_store_n(&sg_looks_found, looks, __ATOMIC_RELAXED);
+    }
+    return looks;
+}
+static inline void sg_pause_for(int look) {
+    for (int i = 0; i < 2 << look; i++) sg_pause();
+}
 #if defined(_WIN32)
 #include <process.h>
 typedef SRWLOCK sg_mtx;
@@ -1440,49 +1473,305 @@ static inline void sg_thread_detach(sg_thread thread) { CloseHandle(thread); }
 #include <sched.h>
 #include <time.h>
 #include <unistd.h>
-typedef pthread_mutex_t sg_mtx;
-typedef pthread_cond_t sg_cnd;
 typedef pthread_t sg_thread;
-#define SG_MTX_INIT PTHREAD_MUTEX_INITIALIZER
-#define SG_CND_INIT PTHREAD_COND_INITIALIZER
 #define SG_THREAD_MAIN(name, arg) void* name(void* arg)
 #define SG_THREAD_END NULL
 typedef void* (*sg_thread_body)(void*);
-static inline void sg_mtx_init(sg_mtx* m) { if (pthread_mutex_init(m, NULL) != 0) abort(); }
-static inline void sg_mtx_destroy(sg_mtx* m) { pthread_mutex_destroy(m); }
-static inline void sg_mtx_lock(sg_mtx* m) { pthread_mutex_lock(m); }
-static inline void sg_mtx_unlock(sg_mtx* m) { pthread_mutex_unlock(m); }
-static inline bool sg_mtx_trylock(sg_mtx* m) { return pthread_mutex_trylock(m) == 0; }
-static inline void sg_cnd_init(sg_cnd* c) { pthread_cond_init(c, NULL); }
-static inline void sg_cnd_init_timed(sg_cnd* c) {
+static inline void sg_yield(void) { sched_yield(); }
+/* The sleep of one thread until another tells it, or for `ns` nanoseconds (-1: with no end):
+   whether it was told. It lies on the stack of the thread that sleeps, which goes on as soon as it
+   is told, so the one that tells it touches nothing of it after. On Linux the sleep is the
+   kernel's own (`futex`): a wake that comes after the place is gone wakes at most one that looks
+   again. Elsewhere it is a mutex and a condition of pthread, and so it is under the thread sanitizer:
+   that one puts off a signal until the thread makes a call it knows, `syscall` is none, and a thread
+   asleep there never ran the handler that was to wake it. */
+static inline int64_t sg_nap_now(void) {
+#if defined(__APPLE__)
+    return (int64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#else
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+#endif
+}
+#if defined(__SANITIZE_THREAD__)
+#define SG_NAP_BY_PTHREAD 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define SG_NAP_BY_PTHREAD 1
+#endif
+#endif
+#if defined(__linux__) && !defined(SG_NAP_BY_PTHREAD)
+#include <sys/syscall.h>
+/* `syscall`, under a name of its own: glibc declares it a `leaf`, which calls nothing of the program
+   back, and GCC then holds that a lock which waits by it changes none of the program's static
+   variables, and keeps their values of before the lock (seen in GCC 14; glibc leaves the attribute out of
+   `pthread_mutex_lock` for this). A lock has to reach a call the compiler knows nothing of. */
+extern long sg_syscall(long number, ...) __asm__("syscall");
+typedef struct { uint32_t told; } sg_nap;
+static inline void sg_nap_init(sg_nap* n) { n->told = 0; }
+static inline void sg_nap_end(sg_nap* n) { (void)n; }
+static bool sg_nap_sleep(sg_nap* n, int64_t ns) {
+    int64_t from = ns < 0 ? 0 : sg_nap_now();
+    while (!__atomic_load_n(&n->told, __ATOMIC_ACQUIRE)) {
+        struct timespec t;
+        if (ns >= 0) {
+            int64_t left = ns - (sg_nap_now() - from);
+            if (left <= 0) return false;
+            t.tv_sec = (time_t)(left / 1000000000);
+            t.tv_nsec = (long)(left % 1000000000);
+        }
+        (void)sg_syscall(SYS_futex, &n->told, 128 /* FUTEX_WAIT_PRIVATE */, 0, ns < 0 ? NULL : &t, NULL, 0);
+    }
+    return true;
+}
+static void sg_nap_tell(sg_nap* n) {
+    __atomic_store_n(&n->told, 1, __ATOMIC_RELEASE);
+    (void)sg_syscall(SYS_futex, &n->told, 129 /* FUTEX_WAKE_PRIVATE */, 1, NULL, NULL, 0);
+}
+#else
+typedef struct { pthread_mutex_t m; pthread_cond_t c; bool told; } sg_nap;
+static void sg_nap_init(sg_nap* n) {
+    if (pthread_mutex_init(&n->m, NULL) != 0) abort();
     pthread_condattr_t attr;
     pthread_condattr_init(&attr);
 #if !defined(__APPLE__)
     pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
 #endif
-    pthread_cond_init(c, &attr);
+    pthread_cond_init(&n->c, &attr);
     pthread_condattr_destroy(&attr);
+    n->told = false;
 }
-static inline void sg_cnd_destroy(sg_cnd* c) { pthread_cond_destroy(c); }
-static inline void sg_cnd_wait(sg_cnd* c, sg_mtx* m) { pthread_cond_wait(c, m); }
-/* Whether the condition was told (or woke on its own) before `ns` were over. */
-static inline bool sg_cnd_wait_ns(sg_cnd* c, sg_mtx* m, int64_t ns) {
-    struct timespec t;
+static void sg_nap_end(sg_nap* n) {
+    pthread_mutex_destroy(&n->m);
+    pthread_cond_destroy(&n->c);
+}
+static bool sg_nap_sleep(sg_nap* n, int64_t ns) {
+    int64_t from = ns < 0 ? 0 : sg_nap_now();
+    pthread_mutex_lock(&n->m);
+    while (!n->told) {
+        if (ns < 0) {
+            pthread_cond_wait(&n->c, &n->m);
+            continue;
+        }
+        int64_t left = ns - (sg_nap_now() - from);
+        if (left <= 0) break;
+        struct timespec t;
 #if defined(__APPLE__)
-    t.tv_sec = (time_t)(ns / 1000000000);
-    t.tv_nsec = (long)(ns % 1000000000);
-    return pthread_cond_timedwait_relative_np(c, m, &t) != ETIMEDOUT;
+        t.tv_sec = (time_t)(left / 1000000000);
+        t.tv_nsec = (long)(left % 1000000000);
+        pthread_cond_timedwait_relative_np(&n->c, &n->m, &t);
 #else
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    int64_t at = (int64_t)t.tv_nsec + ns % 1000000000;
-    t.tv_sec += (time_t)(ns / 1000000000 + at / 1000000000);
-    t.tv_nsec = (long)(at % 1000000000);
-    return pthread_cond_timedwait(c, m, &t) != ETIMEDOUT;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        int64_t at = (int64_t)t.tv_nsec + left % 1000000000;
+        t.tv_sec += (time_t)(left / 1000000000 + at / 1000000000);
+        t.tv_nsec = (long)(at % 1000000000);
+        pthread_cond_timedwait(&n->c, &n->m, &t);
 #endif
+    }
+    bool told = n->told;
+    pthread_mutex_unlock(&n->m);
+    return told;
 }
-static inline void sg_cnd_signal(sg_cnd* c) { pthread_cond_signal(c); }
-static inline void sg_cnd_broadcast(sg_cnd* c) { pthread_cond_broadcast(c); }
-static inline void sg_yield(void) { sched_yield(); }
+static void sg_nap_tell(sg_nap* n) {
+    pthread_mutex_lock(&n->m);
+    n->told = true;
+    pthread_cond_signal(&n->c);
+    pthread_mutex_unlock(&n->m);
+}
+#endif
+/* The lock (choice 4097). `word` is 0 while nobody has it and nobody waits, and 1 while one has it
+   and nobody waits: taking it then, and giving it back, is one exchange. The other bits: 2, the
+   list of those asleep is held, for a few instructions; 4, who has it hands it to the first asleep;
+   8 to 56, how many wait awake; and above them the address of the first asleep, whose `last` is the
+   last. One that waits stays awake for a while (`sg_looks`), and looks less and less often, so that
+   whoever has the lock has it in its own cache. One that gives the lock back takes the first out of
+   the list and wakes it, but not while another waits awake: that one goes on without a call of the
+   system, and many threads that want one lock take turns by two or three while the others sleep. So
+   that none sleeps on for ever, the lock is handed to the first asleep once in a millisecond
+   (`turn`, read and written by who has the lock), and to one that was woken, came too late and has
+   waited for longer than that. */
+#define SG_MTX_TAKEN ((uintptr_t)1)
+#define SG_MTX_LIST ((uintptr_t)2)
+#define SG_MTX_HAND ((uintptr_t)4)
+#define SG_MTX_ONE ((uintptr_t)8)
+#define SG_MTX_AWAKE ((uintptr_t)56)
+#define SG_MTX_TURN 1000000
+typedef struct { uintptr_t word; int64_t turn; } sg_mtx;
+#define SG_MTX_INIT { 0, 0 }
+typedef struct sg_mtx_wait { _Alignas(64) struct sg_mtx_wait* next; struct sg_mtx_wait* last; bool given; sg_nap nap; } sg_mtx_wait;
+static inline sg_mtx_wait* sg_mtx_first(uintptr_t w) { return (sg_mtx_wait*)(w & ~(uintptr_t)63); }
+/* The lock is taken by another, and the list is held by this thread, `awake` of which is counted in
+   the word: it sleeps until it is woken. 1 if the lock was handed to it, 0 if it is to look again,
+   and 1 without a sleep where the lock was given back meanwhile and is taken. */
+__attribute__((noinline)) static bool sg_mtx_sleep(sg_mtx* m, uintptr_t awake, bool again, bool late) {
+    sg_mtx_wait me;
+    uintptr_t w = __atomic_load_n(&m->word, __ATOMIC_RELAXED);
+    sg_mtx_wait* first = sg_mtx_first(w);
+    me.given = false;
+    /* One that slept before goes to the front, where it was. */
+    me.next = again ? first : NULL;
+    me.last = again && first ? first->last : &me;
+    sg_mtx_wait* now = again || !first ? &me : first;
+    uintptr_t hand = late ? SG_MTX_HAND : 0;
+    sg_nap_init(&me.nap);
+    if (now != &me) {
+        first->last->next = &me;
+        me.last = first->last;
+        first->last = &me;
+    }
+    for (;;) {
+        if (!(w & SG_MTX_TAKEN)) {
+            if (now != &me) {
+                first->last = me.last;
+                me.last->next = NULL;
+            }
+            while (!(w & SG_MTX_TAKEN)) {
+                if (__atomic_compare_exchange_n(&m->word, &w, (w - awake - SG_MTX_LIST) | SG_MTX_TAKEN, true, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+                    sg_nap_end(&me.nap);
+                    return true;
+                }
+            }
+            if (now != &me) {
+                me.last->next = &me;
+                first->last = &me;
+            }
+        }
+        uintptr_t flags = w & (SG_MTX_TAKEN | SG_MTX_HAND | SG_MTX_AWAKE);
+        if (__atomic_compare_exchange_n(&m->word, &w, (uintptr_t)now | ((flags - awake) | hand), true, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) break;
+    }
+    (void)sg_nap_sleep(&me.nap, -1);
+    sg_nap_end(&me.nap);
+    return me.given;
+}
+/* The lock was taken in the slow way, with some asleep: whether the first of them is due. */
+static inline void sg_mtx_turn(sg_mtx* m, uintptr_t w) {
+    if (!sg_mtx_first(w)) return;
+    int64_t now = sg_nap_now();
+    if (now - m->turn < SG_MTX_TURN) return;
+    m->turn = now;
+    (void)__atomic_fetch_or(&m->word, SG_MTX_HAND, __ATOMIC_RELAXED);
+}
+__attribute__((noinline)) static void sg_mtx_wait_for(sg_mtx* m) {
+    uintptr_t awake = 0;
+    int looks = 0, most = sg_looks();
+    int64_t since = 0;
+    bool again = false;
+    uintptr_t w = __atomic_load_n(&m->word, __ATOMIC_RELAXED);
+    for (;;) {
+        if (!(w & SG_MTX_TAKEN)) {
+            if (!__atomic_compare_exchange_n(&m->word, &w, (w | SG_MTX_TAKEN) - awake, true, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) continue;
+            sg_mtx_turn(m, w);
+            return;
+        }
+        if (!awake && (w & SG_MTX_AWAKE) != SG_MTX_AWAKE) {
+            if (!__atomic_compare_exchange_n(&m->word, &w, w + SG_MTX_ONE, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) continue;
+            awake = SG_MTX_ONE;
+        }
+        if (awake && looks < most) {
+            sg_pause_for(looks++);
+            w = __atomic_load_n(&m->word, __ATOMIC_RELAXED);
+            continue;
+        }
+        if (w & SG_MTX_LIST) {
+            sg_pause();
+            w = __atomic_load_n(&m->word, __ATOMIC_RELAXED);
+            continue;
+        }
+        if (!__atomic_compare_exchange_n(&m->word, &w, w | SG_MTX_LIST, true, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) continue;
+        int64_t now = sg_nap_now();
+        if (!again) since = now;
+        if (sg_mtx_sleep(m, awake, again, again && now - since > SG_MTX_TURN)) return;
+        /* The one that woke it counted it. */
+        awake = SG_MTX_ONE;
+        looks = 0;
+        again = true;
+        w = __atomic_load_n(&m->word, __ATOMIC_RELAXED);
+    }
+}
+/* The ways of a lock that others want too, apart from the two exchanges of one that nobody does. */
+__attribute__((noinline)) static void sg_mtx_lock_wanted(sg_mtx* m) {
+    if (__atomic_fetch_or(&m->word, SG_MTX_TAKEN, __ATOMIC_ACQUIRE) & SG_MTX_TAKEN) sg_mtx_wait_for(m);
+}
+/* The exchange that gives the lock back is the last touch of it: another may free what it is in. */
+__attribute__((noinline)) static void sg_mtx_unlock_wanted(sg_mtx* m) {
+    uintptr_t w = __atomic_load_n(&m->word, __ATOMIC_RELAXED);
+    for (;;) {
+        sg_mtx_wait* first = sg_mtx_first(w);
+        uintptr_t hand = w & SG_MTX_HAND;
+        if (!first || (!hand && (w & SG_MTX_AWAKE))) {
+            if (__atomic_compare_exchange_n(&m->word, &w, w & ~(SG_MTX_TAKEN | SG_MTX_HAND), true, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) return;
+            continue;
+        }
+        if (w & SG_MTX_LIST) {
+            sg_pause();
+            w = __atomic_load_n(&m->word, __ATOMIC_RELAXED);
+            continue;
+        }
+        /* The first is taken out: the lock stays taken, now by it, or it is counted awake. */
+        if (!__atomic_compare_exchange_n(&m->word, &w, (w | SG_MTX_LIST) + (hand ? 0 : SG_MTX_ONE), true, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) continue;
+        sg_mtx_wait* next = first->next;
+        if (next) next->last = first->last;
+        first->given = hand != 0;
+        w = __atomic_load_n(&m->word, __ATOMIC_RELAXED);
+        while (!__atomic_compare_exchange_n(&m->word, &w, (uintptr_t)next | (w & SG_MTX_AWAKE) | (hand ? SG_MTX_TAKEN : 0), true, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {}
+        sg_nap_tell(&first->nap);
+        return;
+    }
+}
+static inline void sg_mtx_init(sg_mtx* m) { *m = (sg_mtx)SG_MTX_INIT; }
+static inline void sg_mtx_destroy(sg_mtx* m) { (void)m; }
+/* The word is looked at before the exchange, which costs many times as much where it fails. */
+static inline void sg_mtx_lock(sg_mtx* m) {
+    uintptr_t none = 0;
+    if (__builtin_expect(__atomic_load_n(&m->word, __ATOMIC_RELAXED) != 0 || !__atomic_compare_exchange_n(&m->word, &none, SG_MTX_TAKEN, true, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED), 0)) sg_mtx_lock_wanted(m);
+}
+static inline void sg_mtx_unlock(sg_mtx* m) {
+    uintptr_t taken = SG_MTX_TAKEN;
+    if (__builtin_expect(__atomic_load_n(&m->word, __ATOMIC_RELAXED) != SG_MTX_TAKEN || !__atomic_compare_exchange_n(&m->word, &taken, 0, true, __ATOMIC_RELEASE, __ATOMIC_RELAXED), 0)) sg_mtx_unlock_wanted(m);
+}
+static inline bool sg_mtx_trylock(sg_mtx* m) {
+    return !(__atomic_load_n(&m->word, __ATOMIC_RELAXED) & SG_MTX_TAKEN) && !(__atomic_fetch_or(&m->word, SG_MTX_TAKEN, __ATOMIC_ACQUIRE) & SG_MTX_TAKEN);
+}
+/* A condition: those that wait for it, in a list its mutex guards. It is told with the mutex held. */
+typedef struct sg_cnd_wait_ { struct sg_cnd_wait_* next; bool listed; sg_nap nap; } sg_cnd_waiter;
+typedef struct { sg_cnd_waiter* first; sg_cnd_waiter* last; } sg_cnd;
+#define SG_CND_INIT { NULL, NULL }
+static inline void sg_cnd_init(sg_cnd* c) { *c = (sg_cnd)SG_CND_INIT; }
+static inline void sg_cnd_init_timed(sg_cnd* c) { sg_cnd_init(c); }
+static inline void sg_cnd_destroy(sg_cnd* c) { (void)c; }
+/* Whether the condition was told before `ns` (-1: with no end) were over. */
+static bool sg_cnd_wait_ns(sg_cnd* c, sg_mtx* m, int64_t ns) {
+    sg_cnd_waiter me = { .next = NULL, .listed = true };
+    sg_nap_init(&me.nap);
+    if (c->last) c->last->next = &me;
+    else c->first = &me;
+    c->last = &me;
+    sg_mtx_unlock(m);
+    (void)sg_nap_sleep(&me.nap, ns < -1 ? 0 : ns);
+    sg_mtx_lock(m);
+    if (me.listed) {
+        sg_cnd_waiter* before = NULL;
+        for (sg_cnd_waiter* at = c->first; at != &me; at = at->next) before = at;
+        if (before) before->next = me.next;
+        else c->first = me.next;
+        if (c->last == &me) c->last = before;
+    }
+    sg_nap_end(&me.nap);
+    return !me.listed;
+}
+static inline void sg_cnd_wait(sg_cnd* c, sg_mtx* m) { (void)sg_cnd_wait_ns(c, m, -1); }
+static void sg_cnd_signal(sg_cnd* c) {
+    sg_cnd_waiter* first = c->first;
+    if (!first) return;
+    c->first = first->next;
+    if (!c->first) c->last = NULL;
+    first->listed = false;
+    sg_nap_tell(&first->nap);
+}
+static void sg_cnd_broadcast(sg_cnd* c) {
+    while (c->first) sg_cnd_signal(c);
+}
 #if defined(__linux__) && !defined(_GNU_SOURCE)
 /* glibc and musl have it whether or not the header shows it. */
 extern int sched_getaffinity(pid_t pid, size_t size, void* mask);
@@ -1932,6 +2221,39 @@ static inline void sg_live_tell(bool* counted) {
         sg_live_up();
     }
 }
+/* A thread that waits to be told by a task, which it may be before it sleeps. It first looks for some
+   microseconds whether it was, awake, since the one it waits for is often at work on another core,
+   and a sleep and a wake take longer than that; then it sleeps, counted (`sg_live_sleep`). The one
+   that tells it touches nothing of it once it has let go of the lock. */
+typedef struct { sg_mtx m; sg_cnd c; bool told; bool counted; } sg_sleeper;
+__attribute__((unused)) static void sg_sleeper_init(sg_sleeper* s) {
+    sg_mtx_init(&s->m);
+    sg_cnd_init(&s->c);
+    s->told = false;
+    s->counted = false;
+}
+__attribute__((unused)) static void sg_sleeper_end(sg_sleeper* s) {
+    sg_mtx_destroy(&s->m);
+    sg_cnd_destroy(&s->c);
+}
+__attribute__((unused)) static void sg_sleeper_tell(sg_sleeper* s) {
+    sg_mtx_lock(&s->m);
+    __atomic_store_n(&s->told, true, __ATOMIC_RELAXED);
+    sg_live_tell(&s->counted);
+    sg_cnd_signal(&s->c);
+    sg_mtx_unlock(&s->m);
+}
+/* Until it is told, once: it may wait again after. */
+__attribute__((unused)) static void sg_sleeper_wait(sg_sleeper* s, const char* loc) {
+    for (int look = 0, most = sg_looks() - 2; look < most && !__atomic_load_n(&s->told, __ATOMIC_RELAXED); look++) sg_pause_for(look);
+    sg_mtx_lock(&s->m);
+    if (!s->told) {
+        s->counted = sg_live_sleep(loc);
+        while (!s->told) sg_cnd_wait(&s->c, &s->m);
+    }
+    s->told = false;
+    sg_mtx_unlock(&s->m);
+}
 /* The threads asleep on a condition that is broadcast, under its lock: the count of a broadcast
    (`told`), which a sleeper waits to see change, so that a thread woken by the system alone sleeps
    on without being counted twice; and how many of them were counted. */
@@ -1966,10 +2288,13 @@ static inline sg_aw_slot* sg_aw_slot_of(const void* p) {
     uintptr_t a = (uintptr_t)p;
     return &sg_aw_slots[((a >> 3) ^ (a >> 11)) & 255];
 }
-/* Sleeps while the value is `old`, read with the order `o`; one asleep is counted with the
-   threads that wait (`sg_live_sleep`), so a program whose every task waits panics. */
+/* Sleeps while the value is `old`, read with the order `o`, after it has looked for some microseconds
+   awake, as a `sg_sleeper` does; one asleep is counted with the threads that wait (`sg_live_sleep`),
+   so a program whose every task waits panics. */
 #define sg_atomic_wait(p, old, o, loc) ({ \
     __typeof__(*(p)) sg_w_old_ = (old); \
+    for (int sg_l_ = 0, sg_most_ = sg_looks() - 2; sg_l_ < sg_most_ && __atomic_load_n(p, __ATOMIC_RELAXED) == sg_w_old_; sg_l_++) \
+        sg_pause_for(sg_l_); \
     if (__atomic_load_n(p, o) == sg_w_old_) { \
         sg_aw_slot* sg_k_ = sg_aw_slot_of(p); \
         sg_mtx_lock(&sg_k_->m); \
