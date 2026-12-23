@@ -2210,10 +2210,13 @@ fn compiled_locks_alone() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The threads of `Task.run` that wait for the next task (choice 4099) on their own (`tests/runtime/spare.c`), after the C
-/// of a small program with tasks: one thread for tasks one after another, one for each of those that run at once, as many
-/// asleep as there are cores, the ones that end when no task comes or their stack was used deep, and a child of `fork`
-/// made while many run. With a time of a fifth of a millisecond the threads end just as they are given a task.
+/// The threads of `Task.run` on their own (`tests/runtime/spare.c`), after the C of a small program with tasks. Those that
+/// wait for the next task (choice 4099): one thread for tasks one after another, one for each of those that wait at once, as
+/// many asleep as there are cores, the ones that end when no task comes or their stack was used deep, and a child of `fork`
+/// made while many run. And the tasks that wait for a core (choice 4100): no more compute at once than there are cores, one
+/// goes on where those before it wait, seen by the runtime or not, or never end, and the count of the cores is even after
+/// each. With a time of a fifth of a millisecond the threads end just as they are given a task, and cores are taken away
+/// just as their threads sleep and end.
 #[test]
 fn compiled_spare_threads() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -2235,6 +2238,8 @@ fn compiled_spare_threads() {
         ("short", [flags(&["-O2"]), flags(&short)].concat()),
         ("one-core", flags(&["-O2", "-DSG_LOOKS=0"])),
         ("short-one-core", [flags(&["-O2", "-DSG_LOOKS=0"]), flags(&short)].concat()),
+        ("no-look", flags(&["-O2", "-DNO_LOOK=1", "-DSG_TASKS_LOOK=3600000000000"])),
+        ("looks", [flags(&["-O2", "-DSG_TASKS_LOOK=200000"]), flags(&short)].concat()),
     ];
     if std::env::var_os("SG_NO_SANITIZERS").is_none() {
         builds.push(("address", [flags(&["-O1"]), sanitizer_flags(&work)].concat()));
@@ -2242,6 +2247,7 @@ fn compiled_spare_threads() {
         if !cfg!(windows) {
             builds.push(("thread", flags(&["-O1", "-fsanitize=thread", BLOCK_SITES])));
             builds.push(("short-thread", [flags(&["-O1", "-fsanitize=thread", BLOCK_SITES]), flags(&short)].concat()));
+            builds.push(("looks-thread", [flags(&["-O1", "-fsanitize=thread", "-DSG_TASKS_LOOK=200000", BLOCK_SITES]), flags(&short)].concat()));
         }
     }
     let failures: Vec<String> = in_parallel(&builds, |(label, flags)| {

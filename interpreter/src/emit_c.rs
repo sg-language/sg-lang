@@ -511,10 +511,11 @@ const MAIN_ON_STACK: &str = "int main(int argc, char** argv) {\n    return sg_ma
 const SHARED_RUNTIME: &str = concat!("\n", include_str!("runtime/shared.c"));
 
 /// What a program that starts tasks needs (the type `sg_task` is in `RUNTIME`, where a panic
-/// reads it). A task of `Task.run` runs on a thread of its own, whose stack is 8 MB on every
-/// system, as `main`'s is; a system that refuses the thread is a panic at the line that starts
-/// the task. The thread knows its task (`sg_task_now`), so that a panic in it names that line,
-/// and has a block of its own to write printed values in (`sg_scratch`). `wait` joins the thread.
+/// reads it). A task of `Task.run` runs on a thread of its own, as many at once as there are
+/// cores and the rest once one is free or its task waits; a system that refuses the thread is a
+/// panic at the line that starts the task. The thread knows its task (`sg_task_now`), so that a
+/// panic in it names that line, and has a block of its own to write printed values in
+/// (`sg_scratch`). `wait` joins the thread.
 ///
 /// An async function is a machine (its frame and its `poll` function, see `Emitter::async_func`).
 /// Called without `await`, it becomes a task: one block, its frame inside, that runs on the
@@ -1246,6 +1247,8 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         false => String::new(),
     };
     let _ = writeln!(out, "#define SG_THREADS {}", u8::from(threads));
+    // Whether the runtime of the tasks is there (`TASK_RUNTIME`), not `locked` values alone.
+    let _ = writeln!(out, "#define SG_TASKS {}", u8::from(emitter.made.contains("tasks")));
     if emitter.unwinds {
         out.push_str("#define SG_UNWIND 1\n");
         // Without optimization GCC stops with an error of its own (`internal compiler error: in

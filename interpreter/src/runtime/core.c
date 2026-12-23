@@ -2143,18 +2143,26 @@ SG_COLD static _Noreturn void sg_die_hint(const char* loc, const char* hint) {
    one back for it first; a wait for something outside holds one until it has woken what waits.
    The thread that takes the last one sees every task wait with nothing left that could end a
    wait: the panic the interpreter gives. Only `main`, the threads of tasks and those of the pool
-   are counted (`sg_me.mine`); one is held for good where the program is a library, since the
+   are counted (`sg_me.counts`); one is held for good where the program is a library, since the
    program that loaded it may still send. The tasks of the pool are not counted, only its threads,
-   so a task that goes on without a wait, or waits and is woken, never touches the count. */
+   so a task that goes on without a wait, or waits and is woken, never touches the count. A task of
+   `Task.run` that waits for a core is counted: it will run.
+   The upper half counts the cores that the tasks of `Task.run` have (choice 4100, see `sg_tasks_go`):
+   a thread that sleeps gives its own back, and is given one as it is told, in the same step. */
 static int64_t sg_awake = 1;
+#define SG_A_CORE ((int64_t)1 << 32)
 /* The threads that are counted, each with the place of its last wait (`at`): `main` (order -1), the threads
    of the pool (0; the place of the last wait of a task each ran) and the threads of tasks, in
    the order they were started. The panic shows the wait of the task started last, then a thread
    of the pool, then `main`: the place the interpreter shows, which runs `main` until it waits
    and a task until it waits, one after another, so that the task started last waits last. Every
-   counted thread sleeps when the panic comes, and no thread starts or ends: the list is still. */
-typedef struct sg_me_t { struct sg_me_t* prev; struct sg_me_t* next; const char* at; int64_t order; const char* const* also; bool mine; } sg_me_t;
-static sg_me_t sg_mes = { &sg_mes, &sg_mes, NULL, 0, NULL, false };
+   counted thread sleeps when the panic comes, and no thread starts or ends: the list is still.
+   `counts` is what the thread has in `sg_awake`: 1, and a core if it runs a task of `Task.run`; 0 if
+   it is not counted. The core is taken out of it by exchange, by the thread as it sleeps or by the
+   look at those that keep theirs for long (`sg_tasks_look`), so it is given back once. `turns` goes
+   up as the thread begins a task, and as it goes on after a sleep. */
+typedef struct sg_me_t { struct sg_me_t* prev; struct sg_me_t* next; const char* at; int64_t order; const char* const* also; int64_t counts; uint32_t turns; } sg_me_t;
+static sg_me_t sg_mes = { &sg_mes, &sg_mes, NULL, 0, NULL, 0, 0 };
 static sg_mtx sg_mes_lock = SG_MTX_INIT;
 static int64_t sg_mes_started __attribute__((unused)) = 0;
 static _Thread_local sg_me_t sg_me;
@@ -2168,7 +2176,7 @@ __attribute__((unused)) static void sg_me_join(int64_t order) {
     sg_mes.prev->next = &sg_me;
     sg_mes.prev = &sg_me;
     sg_mtx_unlock(&sg_mes_lock);
-    sg_me.mine = true;
+    __atomic_store_n(&sg_me.counts, order > 0 ? SG_A_CORE + 1 : 1, __ATOMIC_RELAXED);
 }
 __attribute__((unused)) static void sg_me_leave(void) {
     sg_mtx_lock(&sg_mes_lock);
@@ -2198,46 +2206,64 @@ SG_COLD static _Noreturn void sg_deadlock(const char* loc) {
     SG_PANIC_END();
 }
 static inline void sg_live_up(void) { __atomic_add_fetch(&sg_awake, 1, __ATOMIC_SEQ_CST); }
-static inline void sg_live_down(const char* loc) {
-    if (__atomic_sub_fetch(&sg_awake, 1, __ATOMIC_SEQ_CST) == 0) sg_deadlock(loc);
+#if SG_TASKS
+static struct sg_task* sg_tasks_first = NULL;
+static void sg_tasks_go(void);
+#endif
+/* `n` is 1, or 1 and a core, which goes to the first task that waits for one. */
+static inline void sg_live_off(int64_t n, const char* loc) {
+    if ((uint32_t)__atomic_sub_fetch(&sg_awake, n, __ATOMIC_SEQ_CST) == 0) sg_deadlock(loc);
+#if SG_TASKS
+    if (n >= SG_A_CORE && __atomic_load_n(&sg_tasks_first, __ATOMIC_SEQ_CST)) sg_tasks_go();
+#endif
 }
+static inline void sg_live_down(const char* loc) { sg_live_off(1, loc); }
 /* The async task `job` begins to wait at `loc`: the place is kept in it, without a look at the
    thread (a variable of a thread costs a call on macOS), and the thread of the pool that ran it
    takes it when the task stops (`sg_pool_run`). */
 static inline void sg_job_at(struct sg_task* job, const char* loc) {
     if (loc) job->wait_at = loc;
 }
-/* A thread is to sleep at `loc` until a task tells it, under the lock its teller takes: whether
-   it was counted, which the teller reads there. A wait with no place of its own keeps the place
+/* A thread is to sleep at `loc` until a task tells it, under the lock its teller takes: what it
+   had in the count, which the teller reads there and puts back. A wait with no place of its own keeps the place
    of the thread's last wait: `main` that waits for an async `main` keeps where that task waited
    while it ran on this thread. */
-static inline bool sg_live_sleep(const char* loc) {
+static inline int64_t sg_live_sleep(const char* loc) {
     /* One look at the thread's variables: on macOS each costs a call. */
     sg_me_t* me = &sg_me;
-    if (!me->mine) return false;
+    int64_t counts = __atomic_load_n(&me->counts, __ATOMIC_RELAXED);
+    if (!counts) return 0;
+    if (counts > 1) counts = __atomic_exchange_n(&me->counts, 1, __ATOMIC_RELAXED);
     if (loc) me->at = loc;
-    sg_live_down(me->at);
-    return true;
+    sg_live_off(counts, me->at);
+    return counts;
+}
+/* It was told, and `counts` put back for it. */
+static inline void sg_live_woke(int64_t counts) {
+    if (counts <= 1) return;
+    sg_me_t* me = &sg_me;
+    __atomic_store_n(&me->turns, me->turns + 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&me->counts, counts, __ATOMIC_RELEASE);
 }
 /* The thread of the pool that is to sleep: its place is that of the last wait of a task it ran. */
 static inline void sg_live_idle(void) { sg_live_down(sg_me.also && *sg_me.also ? *sg_me.also : sg_me.at); }
-/* Under the same lock: the teller of a sleeper that was counted puts one back for it. */
-static inline void sg_live_tell(bool* counted) {
+/* Under the same lock: the teller of a sleeper puts back what it had in the count. */
+static inline void sg_live_tell(int64_t* counted) {
     if (*counted) {
-        *counted = false;
-        sg_live_up();
+        __atomic_add_fetch(&sg_awake, *counted, __ATOMIC_SEQ_CST);
+        *counted = 0;
     }
 }
 /* A thread that waits to be told by a task, which it may be before it sleeps. It first looks for some
    microseconds whether it was, awake, since the one it waits for is often at work on another core,
    and a sleep and a wake take longer than that; then it sleeps, counted (`sg_live_sleep`). The one
    that tells it touches nothing of it once it has let go of the lock. */
-typedef struct { sg_mtx m; sg_cnd c; bool told; bool counted; } sg_sleeper;
+typedef struct { sg_mtx m; sg_cnd c; bool told; int64_t counted; } sg_sleeper;
 __attribute__((unused)) static void sg_sleeper_init(sg_sleeper* s) {
     sg_mtx_init(&s->m);
     sg_cnd_init(&s->c);
     s->told = false;
-    s->counted = false;
+    s->counted = 0;
 }
 __attribute__((unused)) static void sg_sleeper_end(sg_sleeper* s) {
     sg_mtx_destroy(&s->m);
@@ -2255,20 +2281,24 @@ __attribute__((unused)) static void sg_sleeper_wait(sg_sleeper* s, const char* l
     for (int look = 0, most = sg_looks() - 2; look < most && !__atomic_load_n(&s->told, __ATOMIC_RELAXED); look++) sg_pause_for(look);
     sg_mtx_lock(&s->m);
     if (!s->told) {
-        s->counted = sg_live_sleep(loc);
+        int64_t counts = sg_live_sleep(loc);
+        s->counted = counts;
         while (!s->told) sg_cnd_wait(&s->c, &s->m);
+        sg_live_woke(counts);
     }
     s->told = false;
     sg_mtx_unlock(&s->m);
 }
 /* The threads asleep on a condition that is broadcast, under its lock: the count of a broadcast
    (`told`), which a sleeper waits to see change, so that a thread woken by the system alone sleeps
-   on without being counted twice; and how many of them were counted. */
+   on without being counted twice; and what they had in the count. */
 typedef struct { uint64_t told; int64_t counted; } sg_sleepers;
 __attribute__((unused)) static void sg_sleepers_wait(sg_sleepers* s, sg_cnd* c, sg_mtx* m, const char* loc) {
     uint64_t told = s->told;
-    if (sg_live_sleep(loc)) s->counted++;
+    int64_t counts = sg_live_sleep(loc);
+    s->counted += counts;
     do sg_cnd_wait(c, m); while (s->told == told);
+    sg_live_woke(counts);
 }
 __attribute__((unused)) static void sg_sleepers_tell(sg_sleepers* s, sg_cnd* c) {
     s->told++;

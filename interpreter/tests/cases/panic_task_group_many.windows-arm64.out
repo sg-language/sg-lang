@@ -1,0 +1,8 @@
+panic: one of the group gives up
+  --> panic_task_group_many.sg:5:9
+ 5 |         panic("one of the group gives up")
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `tells` started here:
+  --> panic_task_group_many.sg:15:19
+ 15 |         group.add(Task.run(tells, i, last.clone()))
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
