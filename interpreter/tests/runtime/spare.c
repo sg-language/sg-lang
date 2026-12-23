@@ -43,10 +43,10 @@ static void settles(int count, const char* what) {
     hurt(what);
 }
 
-/* Once every task has ended no core is taken, none waits for one, and the count of what is awake is what it was. */
+/* Once every task has ended only `main` is awake (its core may have been taken from it), none waits for one, and the count of what is awake is what it was. */
 static void balanced(const char* what) {
     for (int i = 0; i < 10000; i++) {
-        if (__atomic_load_n(&sg_awake, __ATOMIC_SEQ_CST) == 1 && !__atomic_load_n(&sg_tasks_first, __ATOMIC_SEQ_CST)) return;
+        if (__atomic_load_n(&sg_awake, __ATOMIC_SEQ_CST) == __atomic_load_n(&sg_me.counts, __ATOMIC_SEQ_CST) && !__atomic_load_n(&sg_tasks_waiting, __ATOMIC_SEQ_CST)) return;
         rest(1000000);
     }
     fprintf(stderr, "%lld cores, %lld awake\n", (long long)(sg_awake >> 32), (long long)(uint32_t)sg_awake);
@@ -159,7 +159,113 @@ __attribute__((noinline)) static int64_t deeper(int64_t left) {
 }
 static void goes_deep(sg_task* t) { ((work*)t)->gives = deeper(((work*)t)->from); }
 
+/* A task that somebody waits for starts at once, also while every core has a task without an end and the clock's
+   thread takes none away (`NO_LOOK`), and nothing that nobody waits for starts with it. */
+#if NO_LOOK
+enum { FEW = 10 };
+static int64_t told_of;
+static sg_sleeper listener;
+static void tells(sg_task* t) {
+    ((work*)t)->gives = ((work*)t)->from + 1;
+    __atomic_add_fetch(&told_of, 1, __ATOMIC_SEQ_CST);
+    sg_sleeper_tell(&listener);
+}
+static void adds_up(sg_task* t) { __atomic_add_fetch(&told_of, ((work*)t)->from, __ATOMIC_SEQ_CST); }
+/* A task that waits for others in each of the ways, on a thread of `Task.run`. */
+static void waits_every_way(sg_task* t);
+static void every_way(void) {
+    work own[FEW];
+    for (int i = 0; i < 100; i++) {
+        starts(&own[0], adds_one, i);
+        if (ends(&own[0]) != i + 1) hurt("a task asked for gave something else");
+    }
+    /* The first of several, while the others wait in the line. */
+    for (int i = 0; i < FEW; i++) starts(&own[i], adds_one, i);
+    for (int i = 0; i < FEW; i++) {
+        if (ends(&own[i]) != i + 1) hurt("a task asked for before others gave something else");
+    }
+    /* `Task.whenAll` and `Task.whenAny`. */
+    for (int any = 0; any < 2; any++) {
+        sg_group* group = NULL;
+        void* list[FEW];
+        int64_t sum = 0;
+        for (int i = 0; i < FEW; i++) {
+            starts(&own[i], adds_one, i);
+            list[i] = &own[i].head;
+            sg_group_add(&group, &own[i].head);
+        }
+        if (!any) sg_group_park_all(group, list, FEW, "spare.c\n");
+        for (int left = FEW; any && left > 0; left--) {
+            sg_task* ended = sg_group_park_any(group, list, left, "spare.c\n");
+            int at = 0;
+            while (list[at] != ended) at++;
+            memmove(&list[at], &list[at + 1], (size_t)(left - at - 1) * sizeof list[0]);
+        }
+        for (int i = 0; i < FEW; i++) sum += ends(&own[i]);
+        if (sum != FEW * (FEW + 1) / 2) hurt("the tasks of a list gave something else");
+        sg_group_free(group);
+    }
+}
+static void waits_every_way(sg_task* t) {
+    every_way();
+    ((work*)t)->gives = ((work*)t)->from + 1;
+}
+static void asked_for(void) {
+    int cores = sg_cores();
+    work* holds = calloc((size_t)cores, sizeof *holds);
+    work* behind = calloc(MANY, sizeof *behind);
+    if (!holds || !behind) hurt("no memory");
+    __atomic_store_n(&said, 0, __ATOMIC_RELAXED);
+    for (int i = 0; i < cores; i++) starts(&holds[i], turns_round, i);
+    for (int i = 0; i < MANY; i++) starts(&behind[i], adds_one, i);
+    every_way();
+    work own[FEW];
+    starts(&own[0], waits_every_way, 1);
+    if (ends(&own[0]) != 2) hurt("a task that waits in every way gave something else");
+    /* A `TaskGroup`, which frees its tasks. */
+    told_of = 0;
+    sg_tgroup* group = sg_tgroup_new(false, 0, "spare.c\n");
+    for (int i = 0; i < FEW; i++) {
+        work* w = malloc(sizeof *w);
+        if (!w) hurt("no memory");
+        w->head.aligned = false;
+        starts(w, adds_up, i);
+        sg_tgroup_add(group, &w->head);
+    }
+    (void)sg_tgroup_block(group, true, false, NULL, "spare.c\n");
+    if (told_of != FEW * (FEW - 1) / 2) hurt("the tasks of a group did something else");
+    sg_tgroup_free(group);
+    sg_mtx_lock(&sg_spares_lock);
+    int still = 0;
+    for (sg_task* t = sg_line_all.first; t; t = t->next) still += t->run == adds_one;
+    if (still != MANY || sg_line_asked.first) hurt("tasks nobody waited for did not wait their turn");
+    sg_mtx_unlock(&sg_spares_lock);
+    /* Whoever waits for something other than a task gives its place to those it started, the last one first; it may sleep
+       once more while the last of these ends, and ask for one of the others too. */
+    told_of = 0;
+    sg_sleeper_init(&listener);
+    for (int i = 0; i < FEW; i++) starts(&own[i], tells, i);
+    while (__atomic_load_n(&told_of, __ATOMIC_SEQ_CST) < FEW) sg_sleeper_wait(&listener, "spare.c\n");
+    for (int i = 0; i < FEW; i++) {
+        if (ends(&own[i]) != i + 1) hurt("a task that tells gave something else");
+    }
+    sg_sleeper_end(&listener);
+    __atomic_store_n(&said, 1, __ATOMIC_RELAXED);
+    for (int i = 0; i < cores; i++) {
+        if (ends(&holds[i]) != i + 1) hurt("a task that held a core gave something else");
+    }
+    for (int i = 0; i < MANY; i++) {
+        if (ends(&behind[i]) != i + 1) hurt("a task that waited its turn gave something else");
+    }
+    free(holds);
+    free(behind);
+    balanced("the count is off after tasks asked for");
+    if (sg_tasks_ahead) hurt("a task still counts as ahead of its turn");
+}
+#endif
+
 int main(void) {
+    SG_LIVE_MAIN();
     static work all[MANY];
     for (int i = 0; i < 2000; i++) {
         work own;
@@ -186,7 +292,9 @@ int main(void) {
     }
     balanced("the count is off after tasks that compute");
 #if NO_LOOK
-    if (most_at_once > sg_cores()) hurt("more tasks computed at once than there are cores");
+    /* One more in the place of `main`, which waits. */
+    if (most_at_once > sg_cores() + 1) hurt("more tasks computed at once than there are cores");
+    for (int round = 0; round < 5; round++) asked_for();
 #else
     int turning = sg_cores() + 1 < MANY ? sg_cores() + 1 : MANY;
     for (int i = 0; i < turning; i++) starts(&all[i], turns_round, i);
@@ -229,7 +337,7 @@ int main(void) {
     for (int i = 0; i < MANY; i++) starts(&all[i], NO_LOOK ? sees_all : waits_for_all, i);
     pid_t child = fork();
     if (child == 0) {
-        if (sg_spares || sg_runners || sg_tasks_first || sg_cores_taken() != 0) _exit(2);
+        if (sg_spares || sg_runners != &sg_main_spare || sg_main_spare.below || sg_tasks_waiting || sg_line_all.first || sg_awake >> 32 != sg_me.counts >> 32) _exit(2);
         for (int i = 0; i < 100; i++) {
             work mine;
             starts(&mine, adds_one, i);

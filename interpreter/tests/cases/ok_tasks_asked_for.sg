@@ -1,0 +1,193 @@
+// Short tasks started behind more long ones than any machine here has cores, and waited for in every way there is. In
+// compiled code a task that somebody waits for does not stand behind the others (choice 4101): it runs in the place of
+// the one that waits, so each of these ways hands a core, or a place beside those that have one, on to it and back.
+extern {
+    int usleep(uint microseconds)
+    void Sleep(uint milliseconds)
+}
+
+const int Long = 150
+
+// Waits in C: `usleep` on Linux and macOS, `Sleep` on Windows.
+void pause(uint ms) {
+    if OperatingSystem.isWindows() {
+        unsafe Sleep(ms)
+    } else {
+        _ = unsafe usleep(ms * 1000)
+    }
+}
+
+int naps(int i) {
+    pause(10)
+    return i
+}
+
+int one(int i) {
+    return i + 1
+}
+
+void sends(int i, Sender<int> to) {
+    _ = to.send(i + 1)
+}
+
+void adds(int i, shared locked int sum) {
+    lock sum as s {
+        s += i + 1
+    }
+}
+
+// A task that waits for one of its own.
+int asksToo(int i) {
+    return Task.run(one, i).wait()
+}
+
+async int asks(int i) {
+    return await Task.run(one, i)
+}
+
+async int asksAll(int count) {
+    var tasks = List<Task<int>>()
+    for i in 0..count {
+        tasks.add(Task.run(one, i))
+    }
+    int sum = 0
+    for n in await Task.whenAll(tasks) {
+        sum += n
+    }
+    return sum
+}
+
+async int asksAny(int count) {
+    var tasks = List<Task<int>>()
+    for i in 0..count {
+        tasks.add(Task.run(one, i))
+    }
+    int sum = 0
+    while tasks.length() > 0 {
+        sum += await Task.whenAny(ref tasks)
+    }
+    return sum
+}
+
+async int asksGroup(int count) {
+    var sum = new shared locked 0
+    var group = TaskGroup(3)
+    for i in 0..count {
+        await group.whenRoom()
+        group.add(Task.run(adds, i, share sum))
+    }
+    await group.whenAll()
+    lock sum as s {
+        return s
+    }
+}
+
+async int asksChannel(int count) {
+    var results = Channel<int>(1)
+    var group = TaskGroup()
+    for i in 0..count {
+        group.add(Task.run(sends, i, results.sender()))
+    }
+    int sum = 0
+    for _ in 0..count {
+        sum += await results.receiveAsync() ?? 0
+    }
+    await group.whenAll()
+    return sum
+}
+
+void inEveryWay() {
+    int sum = 0
+    for i in 0..20 {
+        sum += Task.run(one, i).wait()
+    }
+    print($"one after another {sum}")
+
+    var first = Task.run(one, 1)
+    var second = Task.run(one, 2)
+    print($"the first of two {first.wait()}, then {second.wait()}")
+    print($"from a task {Task.run(asksToo, 3).wait()}")
+
+    var tasks = List<Task<int>>()
+    for i in 0..20 {
+        tasks.add(Task.run(one, i))
+    }
+    sum = 0
+    for n in Task.whenAll(tasks).wait() {
+        sum += n
+    }
+    print($"all of a list {sum}")
+
+    var others = List<Task<int>>()
+    for i in 0..20 {
+        others.add(Task.run(one, i))
+    }
+    sum = 0
+    while others.length() > 0 {
+        sum += Task.whenAny(ref others).wait()
+    }
+    print($"any of a list {sum}")
+
+    var added = new shared locked 0
+    var group = TaskGroup()
+    for i in 0..20 {
+        group.add(Task.run(adds, i, share added))
+    }
+    group.whenAll().wait()
+    lock added as s {
+        print($"a group {s}")
+    }
+
+    // The last tasks started are the ones that make the condition true.
+    var counted = new shared locked 0
+    var counts = List<Task<void>>()
+    for i in 0..20 {
+        counts.add(Task.run(adds, i, share counted))
+    }
+    lock counted as s when s == 210 {
+        print($"under a lock {s}")
+    }
+    Task.whenAll(counts).wait()
+
+    var results = Channel<int>(1)
+    var senders = List<Task<void>>()
+    for i in 0..20 {
+        senders.add(Task.run(sends, i, results.sender()))
+    }
+    sum = 0
+    for _ in 0..20 {
+        sum += results.receive() ?? 0
+    }
+    Task.whenAll(senders).wait()
+    print($"through a channel {sum}")
+
+    // More async tasks than run ahead of their turn at once.
+    var asked = List<Task<int>>()
+    for i in 0..200 {
+        asked.add(asks(i))
+    }
+    sum = 0
+    for n in Task.whenAll(asked).wait() {
+        sum += n
+    }
+    print($"async, one each {sum}")
+    print($"async, all {asksAll(20).wait()}")
+    print($"async, any {asksAny(20).wait()}")
+    print($"async, a group {asksGroup(20).wait()}")
+    print($"async, a channel {asksChannel(20).wait()}")
+}
+
+void main() {
+    for _ in 0..3 {
+        var tasks = List<Task<int>>()
+        for i in 0..Long {
+            tasks.add(Task.run(naps, i))
+        }
+        inEveryWay()
+        int sum = 0
+        for i in Task.whenAll(tasks).wait() {
+            sum += i
+        }
+        print($"and those before them {sum}")
+    }
+}

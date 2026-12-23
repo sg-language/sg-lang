@@ -302,7 +302,7 @@ static bool sg_chan_ready(sg_chan_wait* w) {
     }
     sg_mtx_unlock(&c->m);
     if (done) sg_chan_done(w);
-    else sg_job_at(w->d.job, w->loc);
+    else sg_job_waits(w->d.job, w->loc);
     return done;
 }
 static inline void sg_chan_start(sg_chan_wait* w, sg_chan* c, bool sends, void* item, bool told, sg_cancel* token, const char* loc) {

@@ -1877,14 +1877,16 @@ typedef struct sg_task {
     const char* name;
     const char* at;
     void (*run)(struct sg_task*);
-    bool (*poll)(struct sg_task*);
+    /* An async task: its machine. A task of `Task.run` that waits for a core: the one the same thread
+       started after it, while both wait (`sg_me_t.last`), and `own_prior` the one before. */
+    union { bool (*poll)(struct sg_task*); struct sg_task* own_next; };
     struct sg_task* next;
     /* The task that ended after it in the group of its list; in a `TaskGroup`, the task after it
        among those that run, and `before` the one before. */
     struct sg_task* later;
     struct sg_task* before;
     void* waiter;
-    void* closing;
+    union { void* closing; struct sg_task* own_prior; };
 #if SG_CLOSING
     /* The last of `closing`, while it holds something. */
     void* closing_end;
@@ -1911,11 +1913,13 @@ typedef struct sg_task {
     /* An exit with an error let the task go (choice 1691): every wait in it that can say so
        ends with `Cancelled`, now and from then on. Set once, never cleared. */
     int cut;
-    /* An async task: where it waits now, written by itself as it begins to wait (`sg_job_at`). */
-    const char* wait_at;
+    /* An async task: where it waits now, written by itself as it begins to wait (`sg_job_at`). A task of
+       `Task.run` that waits for a core: the thread that started it, or NULL if that has gone on. */
+    union { const char* wait_at; struct sg_me_t* by; };
     /* An async task: the stack of the frames of the async methods it awaits through an interface,
-       by the block on top (`sg_ichunk` in the runtime of the tasks); none until the first. */
-    void* frames;
+       by the block on top (`sg_ichunk` in the runtime of the tasks); none until the first. A task of
+       `Task.run` that waits for a core: the one before it in its line (`sg_line`). */
+    union { void* frames; struct sg_task* prior; };
 #if SG_UNWIND
     /* What it still held of other tasks when it panicked (choice 2633): they are let go, and it
        ends once they have (`sg_left_poll`). */
@@ -2147,7 +2151,7 @@ SG_COLD static _Noreturn void sg_die_hint(const char* loc, const char* hint) {
    program that loaded it may still send. The tasks of the pool are not counted, only its threads,
    so a task that goes on without a wait, or waits and is woken, never touches the count. A task of
    `Task.run` that waits for a core is counted: it will run.
-   The upper half counts the cores that the tasks of `Task.run` have (choice 4100, see `sg_tasks_go`):
+   The upper half counts the cores that `main` and the tasks of `Task.run` have (choice 4100, see `sg_tasks_go`):
    a thread that sleeps gives its own back, and is given one as it is told, in the same step. */
 static int64_t sg_awake = 1;
 #define SG_A_CORE ((int64_t)1 << 32)
@@ -2157,16 +2161,17 @@ static int64_t sg_awake = 1;
    of the pool, then `main`: the place the interpreter shows, which runs `main` until it waits
    and a task until it waits, one after another, so that the task started last waits last. Every
    counted thread sleeps when the panic comes, and no thread starts or ends: the list is still.
-   `counts` is what the thread has in `sg_awake`: 1, and a core if it runs a task of `Task.run`; 0 if
-   it is not counted. The core is taken out of it by exchange, by the thread as it sleeps or by the
+   `counts` is what the thread has in `sg_awake`: 1, and a core if it is `main` or runs a task of
+   `Task.run`; 0 if it is not counted. The core is taken out of it by exchange, by the thread as it sleeps or by the
    look at those that keep theirs for long (`sg_tasks_look`), so it is given back once. `turns` goes
-   up as the thread begins a task, and as it goes on after a sleep. */
-typedef struct sg_me_t { struct sg_me_t* prev; struct sg_me_t* next; const char* at; int64_t order; const char* const* also; int64_t counts; uint32_t turns; } sg_me_t;
-static sg_me_t sg_mes = { &sg_mes, &sg_mes, NULL, 0, NULL, 0, 0 };
+   up as the thread begins a task, and as it goes on after a sleep. `last` is the last
+   of the tasks of `Task.run` it started that wait for a core: written under `sg_spares_lock`. */
+typedef struct sg_me_t { struct sg_me_t* prev; struct sg_me_t* next; const char* at; int64_t order; const char* const* also; int64_t counts; uint32_t turns; bool lent; struct sg_task* last; } sg_me_t;
+static sg_me_t sg_mes = { &sg_mes, &sg_mes, NULL, 0, NULL, 0, 0, false, NULL };
 static sg_mtx sg_mes_lock = SG_MTX_INIT;
 static int64_t sg_mes_started __attribute__((unused)) = 0;
 static _Thread_local sg_me_t sg_me;
-__attribute__((unused)) static void sg_me_join(int64_t order) {
+__attribute__((unused)) static void sg_me_join(int64_t order, int64_t counts) {
     sg_me.at = NULL;
     sg_me.order = order;
     sg_me.also = NULL;
@@ -2176,7 +2181,7 @@ __attribute__((unused)) static void sg_me_join(int64_t order) {
     sg_mes.prev->next = &sg_me;
     sg_mes.prev = &sg_me;
     sg_mtx_unlock(&sg_mes_lock);
-    __atomic_store_n(&sg_me.counts, order > 0 ? SG_A_CORE + 1 : 1, __ATOMIC_RELAXED);
+    __atomic_store_n(&sg_me.counts, counts, __ATOMIC_RELAXED);
 }
 __attribute__((unused)) static void sg_me_leave(void) {
     sg_mtx_lock(&sg_mes_lock);
@@ -2207,14 +2212,17 @@ SG_COLD static _Noreturn void sg_deadlock(const char* loc) {
 }
 static inline void sg_live_up(void) { __atomic_add_fetch(&sg_awake, 1, __ATOMIC_SEQ_CST); }
 #if SG_TASKS
-static struct sg_task* sg_tasks_first = NULL;
+/* How many tasks of `Task.run` wait for a core: written under `sg_spares_lock`. */
+static int64_t sg_tasks_waiting = 0;
 static void sg_tasks_go(void);
+static void sg_tasks_own(void);
+static bool sg_core_if_free(void);
 #endif
 /* `n` is 1, or 1 and a core, which goes to the first task that waits for one. */
 static inline void sg_live_off(int64_t n, const char* loc) {
     if ((uint32_t)__atomic_sub_fetch(&sg_awake, n, __ATOMIC_SEQ_CST) == 0) sg_deadlock(loc);
 #if SG_TASKS
-    if (n >= SG_A_CORE && __atomic_load_n(&sg_tasks_first, __ATOMIC_SEQ_CST)) sg_tasks_go();
+    if (n >= SG_A_CORE && __atomic_load_n(&sg_tasks_waiting, __ATOMIC_SEQ_CST)) sg_tasks_go();
 #endif
 }
 static inline void sg_live_down(const char* loc) { sg_live_off(1, loc); }
@@ -2224,10 +2232,26 @@ static inline void sg_live_down(const char* loc) { sg_live_off(1, loc); }
 static inline void sg_job_at(struct sg_task* job, const char* loc) {
     if (loc) job->wait_at = loc;
 }
+/* Whoever calls is to wait for something a task will tell it, and not for the end of one: a channel, the
+   condition of a `lock`, the change of an atomic value. A task it started itself, which may be the one
+   that tells it, need not wait for a core while it does (`sg_tasks_own`). */
+static inline void sg_tasks_lend(void) {
+#if SG_TASKS
+    if (__atomic_load_n(&sg_tasks_waiting, __ATOMIC_RELAXED)) sg_tasks_own();
+#endif
+}
+/* The same for the async task `job`, which begins to wait at `loc`. */
+static inline void sg_job_waits(struct sg_task* job, const char* loc) {
+    sg_job_at(job, loc);
+    sg_tasks_lend();
+}
 /* A thread is to sleep at `loc` until a task tells it, under the lock its teller takes: what it
-   had in the count, which the teller reads there and puts back. A wait with no place of its own keeps the place
-   of the thread's last wait: `main` that waits for an async `main` keeps where that task waited
-   while it ran on this thread. */
+   has in the count when it is told, which the teller reads there and puts back. A task of `Task.run`
+   has a core then, also if the look of the clock's thread had taken it. `main` has the one it lent to a
+   task it waits for, and else one that is free (`sg_live_woke`): it mostly collects what tasks send, and
+   were a core its own each time, the thread that told it would have none for its next task. A wait with no
+   place of its own keeps the place of the thread's last wait: `main` that waits for an async `main` keeps
+   where that task waited while it ran on this thread. */
 static inline int64_t sg_live_sleep(const char* loc) {
     /* One look at the thread's variables: on macOS each costs a call. */
     sg_me_t* me = &sg_me;
@@ -2236,12 +2260,21 @@ static inline int64_t sg_live_sleep(const char* loc) {
     if (counts > 1) counts = __atomic_exchange_n(&me->counts, 1, __ATOMIC_RELAXED);
     if (loc) me->at = loc;
     sg_live_off(counts, me->at);
+#if SG_TASKS
+    if (me->order > 0 || me->lent) counts = SG_A_CORE + 1;
+    else if (me->order < 0) counts = 1;
+    me->lent = false;
+#endif
     return counts;
 }
 /* It was told, and `counts` put back for it. */
 static inline void sg_live_woke(int64_t counts) {
-    if (counts <= 1) return;
+    if (!counts) return;
     sg_me_t* me = &sg_me;
+#if SG_TASKS
+    if (counts == 1 && me->order < 0 && sg_core_if_free()) counts += SG_A_CORE;
+#endif
+    if (counts == 1) return;
     __atomic_store_n(&me->turns, me->turns + 1, __ATOMIC_RELAXED);
     __atomic_store_n(&me->counts, counts, __ATOMIC_RELEASE);
 }
@@ -2276,9 +2309,11 @@ __attribute__((unused)) static void sg_sleeper_tell(sg_sleeper* s) {
     sg_cnd_signal(&s->c);
     sg_mtx_unlock(&s->m);
 }
-/* Until it is told, once: it may wait again after. */
-__attribute__((unused)) static void sg_sleeper_wait(sg_sleeper* s, const char* loc) {
+/* Until it is told, once: it may wait again after. `lends`: by something other than the end of a task
+   (`sg_tasks_lend`). */
+__attribute__((unused)) static void sg_sleeper_sleep(sg_sleeper* s, bool lends, const char* loc) {
     for (int look = 0, most = sg_looks() - 2; look < most && !__atomic_load_n(&s->told, __ATOMIC_RELAXED); look++) sg_pause_for(look);
+    if (lends && !__atomic_load_n(&s->told, __ATOMIC_RELAXED)) sg_tasks_lend();
     sg_mtx_lock(&s->m);
     if (!s->told) {
         int64_t counts = sg_live_sleep(loc);
@@ -2289,6 +2324,7 @@ __attribute__((unused)) static void sg_sleeper_wait(sg_sleeper* s, const char* l
     s->told = false;
     sg_mtx_unlock(&s->m);
 }
+__attribute__((unused)) static void sg_sleeper_wait(sg_sleeper* s, const char* loc) { sg_sleeper_sleep(s, true, loc); }
 /* The threads asleep on a condition that is broadcast, under its lock: the count of a broadcast
    (`told`), which a sleeper waits to see change, so that a thread woken by the system alone sleeps
    on without being counted twice; and what they had in the count. */
@@ -2337,7 +2373,10 @@ static inline sg_aw_slot* sg_aw_slot_of(const void* p) {
         sg_mtx_lock(&sg_k_->m); \
         __atomic_add_fetch(&sg_k_->waiters, 1, __ATOMIC_SEQ_CST); \
         __atomic_thread_fence(__ATOMIC_SEQ_CST); \
-        while (__atomic_load_n(p, o) == sg_w_old_) sg_sleepers_wait(&sg_k_->s, &sg_k_->c, &sg_k_->m, loc); \
+        while (__atomic_load_n(p, o) == sg_w_old_) { \
+            sg_tasks_lend(); \
+            sg_sleepers_wait(&sg_k_->s, &sg_k_->c, &sg_k_->m, loc); \
+        } \
         __atomic_sub_fetch(&sg_k_->waiters, 1, __ATOMIC_RELAXED); \
         sg_mtx_unlock(&sg_k_->m); \
     } \
@@ -2351,7 +2390,12 @@ static inline void sg_atomic_notify(const void* p) {
     sg_mtx_unlock(&k->m);
 }
 #endif
-#define SG_LIVE_MAIN() (SG_LIBRARY ? (void)0 : sg_me_join(-1))
+#if SG_TASKS
+static void sg_main_joins(void);
+#define SG_LIVE_MAIN() (SG_LIBRARY ? (void)0 : sg_main_joins())
+#else
+#define SG_LIVE_MAIN() (SG_LIBRARY ? (void)0 : sg_me_join(-1, 1))
+#endif
 #else
 #define SG_LIVE_MAIN() ((void)0)
 #endif

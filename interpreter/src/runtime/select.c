@@ -175,7 +175,7 @@ static bool sg_sel_ready(sg_sel* s) {
     if (s->state != SG_WAITING) return true;
     int r = sg_sel_round(s);
     if (r == SG_SEL_WAIT) {
-        sg_job_at(s->waits[0].d.job, s->loc);
+        sg_job_waits(s->waits[0].d.job, s->loc);
         return false;
     }
     s->chosen = r;
