@@ -3486,7 +3486,9 @@ fn block_count_sees_a_leak() {
 
 /// Where the blocks left at the end were taken, as `BLOCK_SITES` has it told, tried on a program made
 /// to leave two: one never given back, and one a thread gives back a moment after the end, which is
-/// no leak and is told apart. Windows has no calls to ask the sanitizers for.
+/// no leak and is told apart. Windows has no calls to ask the sanitizers for. The stack is guarded, as
+/// GCC does by itself on Ubuntu alone: a call declared with a number of four bytes that writes eight
+/// was seen only there.
 #[test]
 #[cfg(not(windows))]
 fn block_sites_tell_where() {
@@ -3506,7 +3508,7 @@ fn block_sites_tell_where() {
     std::fs::write(&c_file, code.replacen(main, later, 1).replacen(check, &format!("    leaves_two();\n{check}"), 1)).unwrap();
     for flags in [&["-fsanitize=address", BLOCK_SITES][..], &["-fsanitize=thread", BLOCK_SITES][..], &["-fsanitize=thread"][..]] {
         let binary = program_at(&work, &flags.concat().replace(['-', '='], ""));
-        let cc = c_command().args(["-std=c11", "-O0", "-g", "-pthread"]).args(flags).arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
+        let cc = c_command().args(["-std=c11", "-O0", "-g", "-pthread", "-fstack-protector-strong"]).args(flags).arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
         assert!(cc.status.success(), "{flags:?}: {}", String::from_utf8_lossy(&cc.stderr));
         // LeakSanitizer would tell of the first block too, in words of its own.
         let run = std::process::Command::new(&binary).env("ASAN_OPTIONS", "detect_leaks=0").output().unwrap();
