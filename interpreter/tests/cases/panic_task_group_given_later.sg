@@ -86,26 +86,28 @@ async void inner(Channel<bool> gate, Sender<bool> open) {
     await one("a group in a task", early, open)
 }
 
-// It runs, and does not wait, while it is given.
-async void runs(shared atomic int step) {
-    await Task.run(reaches, share step, 0)
+// It runs, and does not wait, while it is given. The gate opens only after the call that starts it:
+// a task runs on its caller until it first waits, and the caller is who ends the loop.
+async void runs(shared atomic int step, Channel<bool> gate) {
+    _ = await gate.receiveAsync()
     step.store(1)
+    step.notifyAll()
     while step.load() == 1 {
     }
     panic("while it runs")
 }
 
-// Ends once `step` is no less than `least`.
-void reaches(shared atomic int step, int least) {
-    while step.load() < least {
-    }
+// Ends once `step` is no longer 0.
+void started(shared atomic int step) {
+    step.wait(0)
 }
 
-async void givenAsItRuns() {
+async void givenAsItRuns(Channel<bool> gate, read Sender<bool> open) {
     print("-- while it runs")
     var step = new shared atomic 0
-    var running = runs(share step)
-    await Task.run(reaches, share step, 1)
+    var running = runs(share step, gate)
+    _ = await open.sendAsync(true)
+    await Task.run(started, share step)
     var group = TaskGroup()
     group.add(running)
     step.store(2)
@@ -129,7 +131,7 @@ async void main() {
     await one("an end that waits", ends(gate.clone()), open)
     await one("an end that waits, in a child", endsInChild(gate.clone()), open)
     await one("a list", many(gate.clone()), open)
-    await givenAsItRuns()
+    await givenAsItRuns(gate.clone(), open)
     var group = TaskGroup()
     group.add(inner(gate.clone(), open.clone()))
     await group.whenAll()
