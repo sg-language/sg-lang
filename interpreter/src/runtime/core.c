@@ -3949,21 +3949,31 @@ static inline uint8_t* sg_at_put(uint8_t* at, const void* bytes, int64_t count) 
     return at + count;
 }
 static inline uint8_t* sg_at_uint(uint8_t* at, unsigned long long value, int count) {
-    uint8_t* end = at + count;
-    uint8_t* first = sg_digits_back(end, value);
-    while (first > at) *--first = '0';
-    return end;
+    sg_digits_back(at + count, value);
+    return at + count;
 }
 static inline uint8_t* sg_at_int(uint8_t* at, long long value, int count) {
-    if (value >= 0) return sg_at_uint(at, (unsigned long long)value, count);
-    *at = '-';
-    return sg_at_uint(at + 1, 0ULL - (unsigned long long)value, count - 1);
+    if (value < 0) *at = '-';
+    sg_digits_back(at + count, value < 0 ? 0ULL - (unsigned long long)value : (unsigned long long)value);
+    return at + count;
+}
+/* The same with zeros before the digits, up to the count there is to be (`{n:D4}`). */
+static inline uint8_t* sg_at_uint_least(uint8_t* at, unsigned long long value, int count) {
+    memset(at, '0', (size_t)count);
+    return sg_at_uint(at, value, count);
+}
+static inline uint8_t* sg_at_int_least(uint8_t* at, long long value, int count) {
+    memset(at, '0', (size_t)count);
+    return sg_at_int(at, value, count);
 }
 static inline uint8_t* sg_at_hex(uint8_t* at, unsigned long long value, int count, bool upper) {
     const char* figures = upper ? "0123456789ABCDEF" : "0123456789abcdef";
     for (int i = count - 1; i >= 0; i--) { at[i] = (uint8_t)figures[value & 15]; value >>= 4; }
     return at + count;
 }
+/* What the compiler cannot see and may count on: a line takes at least the bytes that are written in
+   the program. Without it GCC warns of a line written into the empty text a new one starts as. */
+#define SG_SURE(is) do { if (!(is)) __builtin_unreachable(); } while (0)
 /* A text of its own with room for `n` bytes, at least one, all of which are written next. */
 static inline sg_string sg_text_of(int64_t n) {
     uint8_t* bytes = malloc((size_t)n);

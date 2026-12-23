@@ -16907,8 +16907,8 @@ impl<'a> Emitter<'a> {
                     continue;
                 }
                 Step::Word(word) => (format!("const char* {temp} = {word}"), format!("(int64_t)strlen({temp})"), format!("sg_at_put({at}, {temp}, {temp}n)")),
-                Step::Int(value, least) => (format!("long long {temp} = {value}"), format!("sg_int_size({temp}, {least})"), format!("sg_at_int({at}, {temp}, (int){temp}n)")),
-                Step::Uint(value, least) => (format!("unsigned long long {temp} = {value}"), format!("sg_uint_size({temp}, {least})"), format!("sg_at_uint({at}, {temp}, (int){temp}n)")),
+                Step::Int(value, least) => (format!("long long {temp} = {value}"), format!("sg_int_size({temp}, {least})"), format!("sg_at_int{}({at}, {temp}, (int){temp}n)", if least > 1 { "_least" } else { "" })),
+                Step::Uint(value, least) => (format!("unsigned long long {temp} = {value}"), format!("sg_uint_size({temp}, {least})"), format!("sg_at_uint{}({at}, {temp}, (int){temp}n)", if least > 1 { "_least" } else { "" })),
                 Step::Hex(value, least, upper) => (format!("unsigned long long {temp} = {value}"), format!("sg_hex_size({temp}, {least})"), format!("sg_at_hex({at}, {temp}, (int){temp}n, {upper})")),
             };
             let _ = write!(lets, "{value}; int64_t {temp}n = {size}; ");
@@ -16954,8 +16954,9 @@ impl<'a> Emitter<'a> {
                     // is made once, for the whole line (choice 4087).
                     Some(steps) => {
                         let temp = self.temp();
+                        let fixed: usize = steps.iter().map(|step| if let Step::Bytes(text) = step { text.len() } else { 0 }).sum();
                         let (lets, size, writes) = self.laid_out(&format!("{temp}at"), steps);
-                        format!("({{ {lets}int64_t {temp} = {size}; sg_room({out}, {temp}); uint8_t* {temp}at = ({out})->ptr + ({out})->len; {writes}({out})->len += {temp}; }})")
+                        format!("({{ {lets}int64_t {temp} = {size}; SG_SURE({temp} >= {fixed}); sg_room({out}, {temp}); uint8_t* {temp}at = ({out})->ptr + ({out})->len; {writes}({out})->len += {temp}; }})")
                     }
                     None => format!("sg_putf({out}, {}{})", c_string(&format), values.iter().map(|value| format!(", {value}")).collect::<String>()),
                 },
