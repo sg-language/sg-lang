@@ -2214,8 +2214,8 @@ fn compiled_locks_alone() {
 /// wait for the next task (choice 4099): one thread for tasks one after another, one for each of those that wait at once, as
 /// many asleep as there are cores, the ones that end when no task comes or their stack was used deep, and a child of `fork`
 /// made while many run. And the tasks that wait for a core (choice 4100): no more compute at once than there are cores, one
-/// goes on where those before it wait, seen by the runtime or not, or never end, and the count of the cores is even after
-/// each. With a time of a fifth of a millisecond the threads end just as they are given a task, and cores are taken away
+/// goes on where those before it wait, seen by the runtime or not, or never end, one that somebody waits for starts at once
+/// while the others stay in line (choice 4101), and the count of the cores is even after each. With a time of a fifth of a millisecond the threads end just as they are given a task, and cores are taken away
 /// just as their threads sleep and end.
 #[test]
 fn compiled_spare_threads() {
