@@ -1246,6 +1246,8 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         false => String::new(),
     };
     let _ = writeln!(out, "#define SG_THREADS {}", u8::from(threads));
+    // Whether the runtime of the tasks is there (`TASK_RUNTIME`), not `locked` values alone.
+    let _ = writeln!(out, "#define SG_TASKS {}", u8::from(emitter.made.contains("tasks")));
     if emitter.unwinds {
         out.push_str("#define SG_UNWIND 1\n");
         // Without optimization GCC stops with an error of its own (`internal compiler error: in

@@ -315,34 +315,103 @@ __attribute__((noinline)) static void sg_bounded_run(sg_task* task) {
 #endif
 }
 #endif
-/* The threads of `Task.run` that have no task now (choice 4099). A thread whose task has ended stays
-   for the next one: it looks for a task awake for some microseconds, then sleeps, and ends when none
-   came for `SG_SPARE_NS`. To start a thread takes the system four times as long as to wake one, and
+/* As many tasks of `Task.run` compute at once as there are cores (choice 4100). One that is started
+   while each of them has a core waits for one, in the order they were started (`sg_tasks_first`), and a
+   thread whose task has ended takes the first: a thousand that compute then need sixteen threads and
+   not a thousand. The cores taken are counted in `sg_awake`. A task that waits must not stop those it
+   waits for, so a core is given on, and a thread with it, in two ways. A thread that sleeps until
+   another task tells it gives its core back as it falls asleep (`sg_live_sleep`), and has one again as it
+   is told, whether one is free or not. And while a task waits for a core, the clock's thread looks every
+   10 ms at those that have one (`sg_tasks_look`): each that is still in the task it was in lets go of
+   its core, and goes on beside the others as the system lets it. It may wait for something the runtime
+   does not see (a file, a call of C), or have no end; and a short task behind long ones waits for some
+   10 ms, not for their end. Only many tasks that each take longer than that have many threads.
+   The threads of `Task.run` that have no task now are kept (choice 4099). A thread whose task has ended
+   stays for the next one: it looks for a task awake for some microseconds, then sleeps, and ends when
+   none came for `SG_SPARE_NS`. To start a thread takes the system four times as long as to wake one, and
    fifty times as long as one that is awake takes to see its task (M3 Max). The one that came last is
    taken first: its stack and its memory are in the cache, and those below it, which are too many,
-   end. As many sleep as there are cores, and another ends in place of sleeping. A task never waits for a thread: with none spare, one is started. */
+   end. As many sleep as there are cores, and another ends in place of sleeping. */
 #ifndef SG_SPARE_NS
 #define SG_SPARE_NS ((int64_t)10 * 1000000000)
+#endif
+/* The time of the processor a thread has used, read by another: nanoseconds, and on Windows, where
+   that time moves on every 15.6 ms, cycles. `SG_USED_LITTLE` is less than a thread that computes
+   uses in 10 ms, also where it has the core for a tenth of the time. */
+#if defined(_WIN32)
+#define SG_USED_LITTLE 1000000
+typedef HANDLE sg_used_of;
+static void sg_used_begin(sg_used_of* of) { *of = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentThreadId()); }
+static void sg_used_end(sg_used_of* of) { if (*of) CloseHandle(*of); }
+static int64_t sg_used(sg_used_of of) {
+    ULONG64 cycles = 0;
+    return of && QueryThreadCycleTime(of, &cycles) ? (int64_t)cycles : 0;
+}
+#elif defined(__APPLE__)
+#define SG_USED_LITTLE 500000
+/* As `mach/thread_act.h` and `mach/thread_info.h` declare them, whose other names a program may use. */
+extern int sg_thread_info(unsigned thread, unsigned what, int* out, unsigned* count) __asm__("_thread_info");
+typedef unsigned sg_used_of;
+static void sg_used_begin(sg_used_of* of) { *of = pthread_mach_thread_np(pthread_self()); }
+static void sg_used_end(sg_used_of* of) { (void)of; }
+static int64_t sg_used(sg_used_of of) {
+    /* Seconds and microseconds in the program, and in the system. */
+    int out[10];
+    unsigned count = 10;
+    if (sg_thread_info(of, 3 /* THREAD_BASIC_INFO */, out, &count) != 0) return 0;
+    return ((int64_t)out[0] + out[2]) * 1000000000 + ((int64_t)out[1] + out[3]) * 1000;
+}
+#else
+#define SG_USED_LITTLE 500000
+typedef struct { clockid_t clock; bool there; } sg_used_of;
+static void sg_used_begin(sg_used_of* of) { of->there = pthread_getcpuclockid(pthread_self(), &of->clock) == 0; }
+static void sg_used_end(sg_used_of* of) { (void)of; }
+static int64_t sg_used(sg_used_of of) {
+    struct timespec t;
+    return of.there && clock_gettime(of.clock, &t) == 0 ? (int64_t)t.tv_sec * 1000000000 + t.tv_nsec : 0;
+}
 #endif
 typedef struct sg_spare {
     struct sg_spare* above;
     struct sg_spare* below;
     /* The task it is given: written once it is out of the list. */
     sg_task* task;
-    /* Under `sg_spares_lock`: it is in the list; it is asleep, or about to be, on `c`. */
+    /* Under `sg_spares_lock`: it is in the list of the spare ones, and not in that of those that have a
+       task; it is asleep, or about to be, on `c`. */
     bool listed;
     bool asleep;
+    /* For the look at those that keep a core for long: the thread, and what was seen last (its turn,
+       and the time of the processor it had used). */
+    sg_me_t* me;
+    sg_used_of of;
+    uint32_t turn;
+    int64_t used;
     sg_mtx m;
     sg_cnd c;
 } sg_spare;
 static sg_mtx sg_spares_lock = SG_MTX_INIT;
 /* The one that came last; read without the lock too, to see whether there is any. */
 static sg_spare* sg_spares = NULL;
-/* How many of them are asleep, and how many may be: one for each core. More of them, woken at once by
-   as many tasks, ran in each other's way: a hundred that each made 2 MB of texts took 1.28 s on eight
-   cores of Linux, and 0.93 s with eight asleep and the rest started. */
+/* How many of them are asleep: one for each core at most. More of them, woken at once by as many
+   tasks, ran in each other's way: a hundred that each made 2 MB of texts took 1.28 s on eight cores of
+   Linux, and 0.93 s with eight asleep and the rest started. */
 static int sg_spares_asleep = 0;
-static int sg_spares_most = 0;
+/* The threads that have a task, and those of the tasks that wait for a core: the first of them
+   (`sg_tasks_first`, read without the lock too, to see whether there is any) and the last, and whether
+   the clock's thread looks after them. All under `sg_spares_lock`. */
+static sg_spare* sg_runners = NULL;
+static sg_task* sg_tasks_last = NULL;
+static bool sg_tasks_watched = false;
+static int sg_cores_there(void) {
+    static int found = 0;
+    int cores = __atomic_load_n(&found, __ATOMIC_RELAXED);
+    if (!cores) {
+        cores = sg_cores();
+        __atomic_store_n(&found, cores, __ATOMIC_RELAXED);
+    }
+    return cores;
+}
+static inline int sg_cores_taken(void) { return (int)(__atomic_load_n(&sg_awake, __ATOMIC_SEQ_CST) >> 32); }
 /* What the last tasks of a thread left in the allocator goes to the threads that run while it is
    asleep; before its next task it is a thread of the allocator again. */
 #if defined(SG_MIMALLOC)
@@ -355,41 +424,71 @@ void mi_thread_init(void);
 #define SG_SPARE_WAKES() ((void)0)
 #endif
 #if !defined(_WIN32)
-/* A child of `fork` has the thread that called it and no other: the spare ones are not there, nor
-   what lay on their stacks. */
-static void sg_spares_forked(void) {
+static void sg_clock_forked(void);
+/* A child of `fork` has the thread that called it and no other: the others are not there, nor what lay
+   on their stacks, nor is there anyone to wait for the tasks that waited for a core. */
+static void sg_tasks_forked(void) {
     sg_mtx_init(&sg_spares_lock);
-    sg_spares = NULL;
+    sg_spares = sg_runners = NULL;
     sg_spares_asleep = 0;
+    sg_tasks_first = sg_tasks_last = NULL;
+    sg_tasks_watched = false;
+    sg_awake = (int64_t)(uint32_t)sg_awake + (sg_me.counts > 1 ? SG_A_CORE : 0);
     sg_mtx_init(&sg_mes_lock);
-    sg_mes.next = sg_mes.prev = sg_me.mine ? &sg_me : &sg_mes;
+    sg_mes.next = sg_mes.prev = sg_me.counts ? &sg_me : &sg_mes;
     sg_me.next = sg_me.prev = &sg_mes;
+    sg_clock_forked();
 }
 #endif
-static void sg_spare_out(sg_spare* s) {
+static void sg_spare_put(sg_spare** list, sg_spare* s) {
+    s->above = NULL;
+    s->below = *list;
+    if (s->below) s->below->above = s;
+    __atomic_store_n(list, s, __ATOMIC_RELAXED);
+}
+static void sg_spare_out(sg_spare** list, sg_spare* s) {
     if (s->above) s->above->below = s->below;
-    else __atomic_store_n(&sg_spares, s->below, __ATOMIC_RELAXED);
+    else __atomic_store_n(list, s->below, __ATOMIC_RELAXED);
     if (s->below) s->below->above = s->above;
+}
+/* A thread is no more spare: it has a task, or ends. */
+static void sg_spare_taken(sg_spare* s) {
+    sg_spare_out(&sg_spares, s);
     if (s->asleep) sg_spares_asleep--;
     s->listed = false;
 }
-static void sg_spare_add(sg_spare* s) {
-    s->task = NULL;
-    s->asleep = false;
-    s->above = NULL;
+/* The first of the tasks that wait for a core has one now. */
+static sg_task* sg_tasks_pop(void) {
+    sg_task* task = sg_tasks_first;
+    if (!task->next) sg_tasks_last = NULL;
+    __atomic_store_n(&sg_tasks_first, task->next, __ATOMIC_SEQ_CST);
+    return task;
+}
+/* The task of this thread has ended: the next one that waits for a core, which this thread keeps, or
+   NULL, and then it is spare. One that let go of its core, or was told while every core was taken,
+   takes none where that would be one too many. */
+static sg_task* sg_task_after(sg_spare* s) {
     sg_mtx_lock(&sg_spares_lock);
-#if !defined(_WIN32)
-    static bool asked = false;
-    if (!asked) {
-        asked = true;
-        (void)pthread_atfork(NULL, NULL, sg_spares_forked);
+    sg_task* task = NULL;
+    if (sg_tasks_first) {
+        bool has = __atomic_load_n(&s->me->counts, __ATOMIC_RELAXED) > 1;
+        if (sg_cores_taken() < sg_cores_there() + (has ? 1 : 0)) {
+            task = sg_tasks_pop();
+            if (!has) {
+                __atomic_add_fetch(&sg_awake, SG_A_CORE, __ATOMIC_SEQ_CST);
+                __atomic_store_n(&s->me->counts, SG_A_CORE + 1, __ATOMIC_RELAXED);
+            }
+        }
     }
-#endif
-    s->listed = true;
-    s->below = sg_spares;
-    if (s->below) s->below->above = s;
-    __atomic_store_n(&sg_spares, s, __ATOMIC_RELAXED);
+    if (!task) {
+        s->task = NULL;
+        s->asleep = false;
+        s->listed = true;
+        sg_spare_out(&sg_runners, s);
+        sg_spare_put(&sg_spares, s);
+    }
     sg_mtx_unlock(&sg_spares_lock);
+    return task;
 }
 /* Whether a thread was there for the task. */
 static bool sg_spare_take(sg_task* task) {
@@ -398,7 +497,8 @@ static bool sg_spare_take(sg_task* task) {
     sg_spare* s = sg_spares;
     bool asleep = s && s->asleep;
     if (s) {
-        sg_spare_out(s);
+        sg_spare_taken(s);
+        sg_spare_put(&sg_runners, s);
         /* One that is awake goes on as it sees the task, and is not touched after. */
         if (!asleep) __atomic_store_n(&s->task, task, __ATOMIC_RELEASE);
     }
@@ -444,10 +544,9 @@ static sg_task* sg_spare_next(sg_spare* s) {
         sg_mtx_unlock(&sg_spares_lock);
         return __atomic_load_n(&s->task, __ATOMIC_ACQUIRE);
     }
-    if (!sg_spares_most) sg_spares_most = sg_cores();
-    bool ends = deep || sg_spares_asleep >= sg_spares_most;
+    bool ends = deep || sg_spares_asleep >= sg_cores_there();
     if (ends) {
-        sg_spare_out(s);
+        sg_spare_taken(s);
     } else {
         s->asleep = true;
         sg_spares_asleep++;
@@ -464,7 +563,7 @@ static sg_task* sg_spare_next(sg_spare* s) {
             sg_mtx_unlock(&s->m);
             sg_mtx_lock(&sg_spares_lock);
             ends = s->listed;
-            if (ends) sg_spare_out(s);
+            if (ends) sg_spare_taken(s);
             sg_mtx_unlock(&sg_spares_lock);
             if (ends) return NULL;
             /* Taken out of the list as its time ended: the task is on its way. */
@@ -480,10 +579,26 @@ static SG_THREAD_MAIN(sg_task_main, p) {
     sg_task* task = p;
     sg_me_join(task->order);
     sg_spare me;
+    me.me = &sg_me;
+    me.turn = 0;
+    me.used = 0;
+    me.listed = false;
     sg_mtx_init(&me.m);
     sg_cnd_init(&me.c);
-    do {
+    sg_used_begin(&me.of);
+    sg_mtx_lock(&sg_spares_lock);
+#if !defined(_WIN32)
+    static bool asked = false;
+    if (!asked) {
+        asked = true;
+        (void)pthread_atfork(NULL, NULL, sg_tasks_forked);
+    }
+#endif
+    sg_spare_put(&sg_runners, &me);
+    sg_mtx_unlock(&sg_spares_lock);
+    while (task) {
         sg_task_now = task;
+        __atomic_store_n(&me.me->turns, me.me->turns + 1, __ATOMIC_RELAXED);
 #if SG_UNWIND
         /* A thread starts at once, and may be given to a group after: whether its panic ends it alone
            is asked when it panics (`sg_isolates`). */
@@ -494,20 +609,108 @@ static SG_THREAD_MAIN(sg_task_main, p) {
         /* Before its end is told: then the program may end, and its blocks be counted. */
         sg_thread_let_go();
         sg_task_now = NULL;
-        sg_me.at = NULL;
+        me.me->at = NULL;
         /* It is spare before its end is told, so that a program which starts a task, waits for it and
            starts another needs one thread: that one waits until the end is told, a few steps. */
-        sg_spare_add(&me);
+        sg_task* next = sg_task_after(&me);
         sg_task_ended(task);
         /* After whoever waits for it was told, and counted awake. */
-        sg_live_down(NULL);
-        task = sg_spare_next(&me);
-        if (task) sg_me.order = task->order;
-    } while (task);
+        if (next) {
+            sg_live_down(NULL);
+        } else {
+            sg_live_off(__atomic_exchange_n(&me.me->counts, 1, __ATOMIC_RELAXED), NULL);
+            next = sg_spare_next(&me);
+            if (next) __atomic_store_n(&me.me->counts, SG_A_CORE + 1, __ATOMIC_RELEASE);
+        }
+        task = next;
+        if (task) me.me->order = task->order;
+    }
     sg_me_leave();
+    sg_used_end(&me.of);
     sg_cnd_destroy(&me.c);
     sg_mtx_destroy(&me.m);
     return SG_THREAD_END;
+}
+/* The task has a core, and is given a thread. */
+static void sg_task_give(sg_task* task) {
+    if (sg_spare_take(task)) return;
+    const char* at = task->at;
+    sg_thread thread;
+    int code = sg_thread_start(&thread, sg_task_main, task, true);
+    if (code == 0) return;
+    (void)__atomic_sub_fetch(&sg_awake, SG_A_CORE, __ATOMIC_SEQ_CST);
+    sg_refused(code, "this task", at);
+}
+/* A core may be free: it goes to the first of the tasks that wait for one. Whoever gives a core back
+   looks for a task after, and whoever makes a task wait looks for a core after, so one of the two sees
+   the other. A system that refuses the thread ends the process: the task is another's. */
+static void sg_tasks_go(void) {
+    while (__atomic_load_n(&sg_tasks_first, __ATOMIC_SEQ_CST) && sg_cores_taken() < sg_cores_there()) {
+        sg_task* task = NULL;
+        sg_mtx_lock(&sg_spares_lock);
+        if (sg_tasks_first && sg_cores_taken() < sg_cores_there()) {
+            __atomic_add_fetch(&sg_awake, SG_A_CORE, __ATOMIC_SEQ_CST);
+            task = sg_tasks_pop();
+        }
+        sg_mtx_unlock(&sg_spares_lock);
+        if (!task) return;
+        SG_HELD(1);
+        sg_task_give(task);
+        SG_HELD(-1);
+    }
+}
+static void sg_tasks_watch(void);
+/* Every core has a task: this one waits. */
+__attribute__((noinline)) static void sg_task_wait(sg_task* task) {
+    task->next = NULL;
+    sg_mtx_lock(&sg_spares_lock);
+    if (sg_tasks_last) sg_tasks_last->next = task;
+    else __atomic_store_n(&sg_tasks_first, task, __ATOMIC_SEQ_CST);
+    sg_tasks_last = task;
+    bool watched = sg_tasks_watched;
+    sg_tasks_watched = true;
+    sg_mtx_unlock(&sg_spares_lock);
+    if (!watched) sg_tasks_watch();
+    sg_tasks_go();
+}
+/* The look at the tasks that have a core while others wait for one, on the clock's thread: how long
+   until the next, 0 for none. One that was in the same task at the look before lets go of its core.
+   Where all of them only waited, those that come in their place mostly do the same (a thousand calls of
+   C that sleep), so it looks every millisecond then, and one that used no time of the processor since
+   lets go, until one computes. */
+#ifndef SG_TASKS_LOOK
+#define SG_TASKS_LOOK 10000000
+#endif
+static int64_t sg_tasks_look(void) {
+    static bool soon = false;
+    int64_t back = 0, little = soon ? SG_USED_LITTLE / 10 : SG_USED_LITTLE;
+    bool computes = false;
+    sg_mtx_lock(&sg_spares_lock);
+    if (!sg_tasks_first) {
+        sg_tasks_watched = false;
+        sg_mtx_unlock(&sg_spares_lock);
+        soon = false;
+        return 0;
+    }
+    for (sg_spare* s = sg_runners; s; s = s->below) {
+        if (__atomic_load_n(&s->me->counts, __ATOMIC_ACQUIRE) <= 1) continue;
+        uint32_t turn = __atomic_load_n(&s->me->turns, __ATOMIC_RELAXED);
+        int64_t used = sg_used(s->of);
+        if (turn == s->turn) {
+            bool waits = used - s->used < little;
+            if (waits || !soon) back += __atomic_exchange_n(&s->me->counts, 1, __ATOMIC_RELAXED) - 1;
+            if (!waits) computes = true;
+        }
+        s->turn = turn;
+        s->used = used;
+    }
+    sg_mtx_unlock(&sg_spares_lock);
+    soon = !computes && (back || soon);
+    if (back) {
+        (void)__atomic_sub_fetch(&sg_awake, back, __ATOMIC_SEQ_CST);
+        sg_tasks_go();
+    }
+    return soon ? SG_TASKS_LOOK / 10 : SG_TASKS_LOOK;
 }
 #if SG_UNWIND
 /* What a task started now is to a group (choice 2632): given to one as it starts, or started by a
@@ -534,11 +737,13 @@ static void sg_task_start(sg_task* task, void (*run)(sg_task*), const char* name
 #endif
     task->waiter = NULL;
     task->order = __atomic_add_fetch(&sg_mes_started, 1, __ATOMIC_RELAXED);
-    sg_live_up();
-    if (sg_spare_take(task)) return;
-    sg_thread thread;
-    int code = sg_thread_start(&thread, sg_task_main, task, true);
-    if (code != 0) sg_refused(code, "this task", at);
+    if (sg_cores_taken() >= sg_cores_there() || __atomic_load_n(&sg_tasks_first, __ATOMIC_RELAXED)) {
+        sg_live_up();
+        sg_task_wait(task);
+        return;
+    }
+    __atomic_add_fetch(&sg_awake, SG_A_CORE + 1, __ATOMIC_SEQ_CST);
+    sg_task_give(task);
 }
 /* The block of a task given back, as it was taken: on Windows one aligned beyond 16 bytes goes
    back through `_aligned_free`. */
@@ -1484,6 +1689,8 @@ static void sg_heap_down(int64_t i) {
 static void sg_heap_take(sg_delay* d) {
     int64_t i = d->at;
     d->at = -1;
+    /* A delay from before a `fork`, in the child, is on no clock. */
+    if (i >= sg_heap_len || sg_heap[i] != d) return;
     sg_heap_len--;
     if (i == sg_heap_len) return;
     sg_delay* moved = sg_heap[sg_heap_len];
@@ -1573,6 +1780,16 @@ static int64_t sg_watch_quiet = 0;
 static bool sg_watch_idle = true;
 /* The watch is asked to look again: read by the clock's thread when it wakes. */
 static bool sg_watch_asked = false;
+/* The look at the tasks that wait for a core (`sg_tasks_look`), under the clock's lock: when it is due
+   (-1: not until it is asked for), and whether it is. */
+static int64_t sg_tasks_at = -1;
+static bool sg_tasks_asked = false;
+static void sg_clock_start(const char* loc);
+static void sg_tasks_watch(void) {
+    sg_clock_start("");
+    __atomic_store_n(&sg_tasks_asked, true, __ATOMIC_SEQ_CST);
+    sg_clock_poke();
+}
 /* A look of the watch, the clock's lock held (and let go meanwhile). */
 static void sg_watch_look(void) {
     sg_mtx_unlock(&sg_clock_lock);
@@ -1602,7 +1819,6 @@ static void sg_watch_look(void) {
     }
     sg_watch_at = sg_now() + sg_watch_every;
 }
-static void sg_clock_start(const char* loc);
 /* The watch looks again if it was idle: a thread of the pool woke, or put a task in its slot. Any
    lock may be held here. */
 static void sg_watch_wake(void) {
@@ -1634,8 +1850,19 @@ static SG_THREAD_MAIN(sg_clock_main, unused) {
             sg_watch_look();
             continue;
         }
+        if (__atomic_load_n(&sg_tasks_asked, __ATOMIC_SEQ_CST) && __atomic_exchange_n(&sg_tasks_asked, false, __ATOMIC_SEQ_CST)) {
+            sg_tasks_at = now + SG_TASKS_LOOK;
+        }
+        if (sg_tasks_at >= 0 && sg_tasks_at <= now) {
+            sg_mtx_unlock(&sg_clock_lock);
+            int64_t next = sg_tasks_look();
+            sg_mtx_lock(&sg_clock_lock);
+            sg_tasks_at = next ? sg_now() + next : -1;
+            continue;
+        }
+        int64_t look = sg_watch_at < 0 || (sg_tasks_at >= 0 && sg_tasks_at < sg_watch_at) ? sg_tasks_at : sg_watch_at;
         if (sg_heap_len == 0) {
-            sg_clock_sleep(sg_watch_at < 0 ? -1 : sg_watch_at - now);
+            sg_clock_sleep(look < 0 ? -1 : look - now);
             continue;
         }
         sg_delay* first = sg_heap[0];
@@ -1644,13 +1871,24 @@ static SG_THREAD_MAIN(sg_clock_main, unused) {
             sg_delay_end(first, SG_OVER);
             sg_outside_end();
         } else {
-            int64_t until = first->due;
-            if (sg_watch_at >= 0 && sg_watch_at < until) until = sg_watch_at;
-            sg_clock_sleep(until - now);
+            sg_clock_sleep((look >= 0 && look < first->due ? look : first->due) - now);
         }
     }
     return SG_THREAD_END;
 }
+#if !defined(_WIN32)
+/* A child of `fork` has no thread of the clock: it starts its own, and what the tasks of the other
+   threads waited for is not on it. Its list is made anew: another thread may have been changing it. */
+static void sg_clock_forked(void) {
+    sg_heap = NULL;
+    sg_heap_len = sg_heap_cap = 0;
+    sg_mtx_init(&sg_clock_lock);
+    sg_mtx_init(&sg_clock_door);
+    sg_clock_told = sg_clock_started = false;
+    sg_tasks_at = sg_watch_at = -1;
+    sg_watch_idle = true;
+}
+#endif
 /* The clock's thread starts, unless it has. */
 static void sg_clock_start(const char* loc) {
     if (__atomic_load_n(&sg_clock_started, __ATOMIC_ACQUIRE)) return;

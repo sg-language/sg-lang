@@ -1,0 +1,25 @@
+// More tasks of `Task.run` in a group than any machine here has cores: those that panic end alone, also one that waited
+// for a core and runs on a thread that had a task before, and the ones that wait behind them go on (choice 4100).
+void tells(int i, Sender<int> done) {
+    if i % 50 == 7 {
+        panic("one of the group gives up")
+    }
+    _ = done.send(i)
+}
+
+async void main() {
+    var done = Channel<int>(4)
+    var group = TaskGroup()
+    var last = done.sender()
+    for i in 0..150 {
+        group.add(Task.run(tells, i, last.clone()))
+    }
+    int told = 0
+    int sum = 0
+    for _ in 0..147 {
+        sum += await done.receiveAsync() ?? 0
+        told += 1
+    }
+    await group.whenAll()
+    print($"{told} told their number, {sum} in all")
+}

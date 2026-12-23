@@ -1,8 +1,13 @@
-/* The threads of `Task.run` that wait for the next task, `sg_spare`, on their own. `compiled_spare_threads` puts this after
-   the C of a small program, whose `main` it renames. Built with a short `SG_SPARE_NS` (`ENDS_SOON`) the threads end all the
-   time, just as a task is given to them; built without it none ends, so how many there are is known. */
+/* The threads of `Task.run`, `sg_spare`, on their own: those that wait for the next task, and the tasks that wait for a
+   core. `compiled_spare_threads` puts this after the C of a small program, whose `main` it renames. Built with a short
+   `SG_SPARE_NS` (`ENDS_SOON`) the threads end all the time, just as a task is given to them; built without it none ends, so
+   how many there are is known. With `NO_LOOK` the clock's thread never looks at the tasks that keep a core, so all that
+   lets others on is a sleep the runtime sees; with a very short `SG_TASKS_LOOK` it takes cores away all the time. */
 #undef main
 enum { MANY = 40, ROUNDS = 25 };
+#ifndef NO_LOOK
+#define NO_LOOK 0
+#endif
 static _Noreturn void hurt(const char* what) {
     fprintf(stderr, "%s\n", what);
     exit(1);
@@ -38,6 +43,16 @@ static void settles(int count, const char* what) {
     hurt(what);
 }
 
+/* Once every task has ended no core is taken, none waits for one, and the count of what is awake is what it was. */
+static void balanced(const char* what) {
+    for (int i = 0; i < 10000; i++) {
+        if (__atomic_load_n(&sg_awake, __ATOMIC_SEQ_CST) == 1 && !__atomic_load_n(&sg_tasks_first, __ATOMIC_SEQ_CST)) return;
+        rest(1000000);
+    }
+    fprintf(stderr, "%lld cores, %lld awake\n", (long long)(sg_awake >> 32), (long long)(uint32_t)sg_awake);
+    hurt(what);
+}
+
 /* A task that counts the threads there were: each says once that it is new. */
 typedef struct { sg_task head; int64_t from; int64_t gives; } work;
 static int64_t threads_met;
@@ -64,9 +79,11 @@ static int64_t ends(work* w) {
     return gave;
 }
 
-/* Tasks that go on only once all of them run, so each needs a thread of its own at once. */
+/* Tasks that go on only once all of them run, so each needs a thread of its own at once. The runtime sees the sleep of
+   `sees_all`, and that of `waits_for_all` only by the time of the processor its thread does not use. */
 static sg_mtx gate = SG_MTX_INIT;
 static sg_cnd open_ = SG_CND_INIT;
+static sg_sleepers sleepers;
 static int inside, awaited = MANY;
 static void waits_for_all(sg_task* t) {
     counted();
@@ -74,6 +91,36 @@ static void waits_for_all(sg_task* t) {
     if (++inside == awaited) sg_cnd_broadcast(&open_);
     while (inside < awaited) sg_cnd_wait(&open_, &gate);
     sg_mtx_unlock(&gate);
+    ((work*)t)->gives = ((work*)t)->from + 1;
+}
+static void sees_all(sg_task* t) {
+    counted();
+    sg_mtx_lock(&gate);
+    if (++inside == awaited) sg_sleepers_tell(&sleepers, &open_);
+    while (inside < awaited) sg_sleepers_wait(&sleepers, &open_, &gate, "spare.c\n");
+    sg_mtx_unlock(&gate);
+    ((work*)t)->gives = ((work*)t)->from + 1;
+}
+
+/* Tasks that compute, and count how many of them do at once. */
+static int at_once, most_at_once;
+static void computes(sg_task* t) {
+    counted();
+    int now = __atomic_add_fetch(&at_once, 1, __ATOMIC_SEQ_CST), most = __atomic_load_n(&most_at_once, __ATOMIC_SEQ_CST);
+    while (now > most && !__atomic_compare_exchange_n(&most_at_once, &most, now, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {}
+    uint64_t x = (uint64_t)((work*)t)->from;
+    for (int i = 0; i < 20000; i++) x = x * 6364136223846793005u + 1442695040888963407u;
+    __atomic_sub_fetch(&at_once, 1, __ATOMIC_SEQ_CST);
+    ((work*)t)->gives = ((work*)t)->from + 1 + (int64_t)(x == 1);
+}
+/* Tasks that turn round and round until `said`, which the last one started sets. */
+static int said;
+static void turns_round(sg_task* t) {
+    while (!__atomic_load_n(&said, __ATOMIC_RELAXED)) sg_pause();
+    ((work*)t)->gives = ((work*)t)->from + 1;
+}
+static void says(sg_task* t) {
+    __atomic_store_n(&said, 1, __ATOMIC_RELAXED);
     ((work*)t)->gives = ((work*)t)->from + 1;
 }
 
@@ -122,13 +169,35 @@ int main(void) {
 #ifndef ENDS_SOON
     if (threads_met != 1) hurt("one task after another took more than one thread");
 #endif
+    balanced("the count is off after one task after another");
     for (int round = 0; round < ROUNDS; round++) {
         inside = 0;
-        for (int i = 0; i < MANY; i++) starts(&all[i], waits_for_all, i);
+        for (int i = 0; i < MANY; i++) starts(&all[i], NO_LOOK || round % 2 ? sees_all : waits_for_all, i);
         for (int i = 0; i < MANY; i++) {
             if (ends(&all[i]) != i + 1) hurt("a task that waits for the others gave something else");
         }
     }
+    balanced("the count is off after tasks that wait for each other");
+    for (int round = 0; round < ROUNDS; round++) {
+        for (int i = 0; i < MANY; i++) starts(&all[i], computes, i);
+        for (int i = 0; i < MANY; i++) {
+            if (ends(&all[i]) != i + 1) hurt("a task that computes gave something else");
+        }
+    }
+    balanced("the count is off after tasks that compute");
+#if NO_LOOK
+    if (most_at_once > sg_cores()) hurt("more tasks computed at once than there are cores");
+#else
+    int turning = sg_cores() + 1 < MANY ? sg_cores() + 1 : MANY;
+    for (int i = 0; i < turning; i++) starts(&all[i], turns_round, i);
+    work last;
+    starts(&last, says, 0);
+    if (ends(&last) != 1) hurt("a task behind those without an end gave something else");
+    for (int i = 0; i < turning; i++) {
+        if (ends(&all[i]) != i + 1) hurt("a task that turns round gave something else");
+    }
+    balanced("the count is off after tasks without an end");
+#endif
     for (int i = 0; i < 4; i++) starts(&all[i], starts_more, 3);
     for (int i = 0; i < 4; i++) {
         if (ends(&all[i]) != 0) hurt("tasks that start tasks gave something else");
@@ -137,6 +206,7 @@ int main(void) {
     for (int i = 0; i < 8; i++) {
         if (ends(&all[i]) != 300) hurt("tasks one after another gave something else");
     }
+    balanced("the count is off after tasks that start tasks");
 #ifdef ENDS_SOON
     settles(0, "a thread with no task did not end");
 #else
@@ -156,14 +226,25 @@ int main(void) {
        made while as many run as have more stack than the machine has memory, and others sleep. */
     inside = 0;
     awaited = MANY + 1;
-    for (int i = 0; i < MANY; i++) starts(&all[i], waits_for_all, i);
+    for (int i = 0; i < MANY; i++) starts(&all[i], NO_LOOK ? sees_all : waits_for_all, i);
     pid_t child = fork();
     if (child == 0) {
-        if (sg_spares) _exit(2);
+        if (sg_spares || sg_runners || sg_tasks_first || sg_cores_taken() != 0) _exit(2);
         for (int i = 0; i < 100; i++) {
             work mine;
             starts(&mine, adds_one, i);
             if (ends(&mine) != i + 1) _exit(3);
+        }
+        /* The clock of the child looks at those that wait, as the parent's does. */
+        static work more[MANY];
+        sg_mtx_init(&gate);
+        sg_cnd_init(&open_);
+        sleepers = (sg_sleepers){ 0, 0 };
+        inside = 0;
+        awaited = MANY;
+        for (int i = 0; i < MANY; i++) starts(&more[i], NO_LOOK ? sees_all : waits_for_all, i);
+        for (int i = 0; i < MANY; i++) {
+            if (ends(&more[i]) != i + 1) _exit(4);
         }
         _exit(0);
     }
@@ -172,11 +253,12 @@ int main(void) {
     if (waitpid(child, &status, 0) != child || status != 0) hurt("a child of `fork` did not run its tasks");
     sg_mtx_lock(&gate);
     inside++;
-    sg_cnd_broadcast(&open_);
+    sg_sleepers_tell(&sleepers, &open_);
     sg_mtx_unlock(&gate);
     for (int i = 0; i < MANY; i++) {
         if (ends(&all[i]) != i + 1) hurt("a task that ran during a `fork` gave something else");
     }
+    balanced("the count is off after a `fork`");
 #endif
     puts("ok");
     return 0;
