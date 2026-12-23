@@ -1,0 +1,153 @@
+// The log of `core summary` (../../core/sg/summary.sg), told in the same words by every processor together: one
+// task reads pieces of four megabytes that end where a line does, one task for each processor counts the
+// lines of the pieces it takes from a channel into maps of its own, and the maps are put together at the end.
+
+const nint PieceBytes = 4 * 1024 * 1024
+
+struct PathTimes {
+    long total
+    List<int> times
+}
+
+struct PathRow {
+    string path
+    long count
+    long total
+    int middle
+    int slow
+}
+
+struct UserRow {
+    string user
+    long count
+}
+
+struct Counts {
+    HashMap<string, PathTimes> paths
+    HashMap<string, long> users
+    long lines
+    long wrong
+}
+
+struct LogLine<from line> {
+    read string user
+    read string path
+    int milliseconds
+}
+
+// `2026-11-20T08:14:03Z WARN  ada7@example.com GET /api/items/4417 in 312 ms: slow cache`; `null` for a
+// line that is not one.
+LogLine? readLogLine(read string line) from line {
+    var parts = line.splitWhitespace()
+    _ = try parts.next()
+    _ = try parts.next()
+    var user = try parts.next()
+    _ = try parts.next()
+    var path = try parts.next()
+    _ = try parts.next()
+    int milliseconds = int.parse(try parts.next()) ?? return null
+    return LogLine { user = user, path = path, milliseconds = milliseconds }
+}
+
+Counts noCounts() {
+    return Counts { paths = HashMap<string, PathTimes>(), users = HashMap<string, long>(), lines = 0, wrong = 0 }
+}
+
+Result<Counts, IoError> countsPieces(Channel<List<byte>> pieces) {
+    var counts = noCounts()
+    for piece in pieces {
+        var text = match string.fromUtf8(piece) {
+            Ok(text) => text
+            Error(cause) => return Error(IoError.InvalidText(cause.position))
+        }
+        for line in text.lines() {
+            counts.lines += 1
+            var entry = readLogLine(line)
+            if entry is not null {
+                var path = counts.paths.getOrAdd(entry.path, PathTimes { total = 0, times = List<int>() })
+                path.total += entry.milliseconds
+                path.times.add(entry.milliseconds)
+                var user = counts.users.getOrAdd(entry.user, 0)
+                user += 1
+            } else {
+                counts.wrong += 1
+            }
+        }
+    }
+    return Ok(counts)
+}
+
+Result<void, IoError> readsPieces(string file, Sender<List<byte>> pieces) {
+    var reader = try File.open(file)
+    var buffer = List<byte>.repeat(0, PieceBytes)
+    var rest = List<byte>()
+    while true {
+        nint got = try reader.readBytes(ref buffer)
+        if got == 0 {
+            return Ok()
+        }
+        var piece = List<byte>.withCapacity(PieceBytes + 1024)
+        piece.addAll(buffer[0..got])
+        if try reader.readLineBytes(ref rest) {
+            piece.addAll(rest)
+            piece.add((byte)'\n')
+        }
+        _ = pieces.send(piece)
+    }
+}
+
+void puts(ref Counts all, Counts part) {
+    all.lines += part.lines
+    all.wrong += part.wrong
+    for entry in part.paths {
+        var path = all.paths.getOrAdd(entry.key, PathTimes { total = 0, times = List<int>() })
+        path.total += entry.value.total
+        path.times.addAll(entry.value.times)
+    }
+    for entry in part.users {
+        var user = all.users.getOrAdd(entry.key, 0)
+        user += entry.value
+    }
+}
+
+async Result<void, IoError> summary(string file) {
+    var pieces = Channel<List<byte>>(Task.processorCount())
+    var reading = Task.run(readsPieces, file, pieces.sender())
+    var counting = List<Task<Result<Counts, IoError>>>()
+    for _ in 1..Task.processorCount() {
+        counting.add(Task.run(countsPieces, pieces.clone()))
+    }
+    counting.add(Task.run(countsPieces, pieces))
+    var all = noCounts()
+    for part in await Task.whenAll(counting) {
+        puts(ref all, try part)
+    }
+    try await reading
+    var rows = List<PathRow>.withCapacity(all.paths.length())
+    for entry in all.paths {
+        var times = entry.value.times
+        times.sort()
+        nint count = times.length()
+        rows.add(PathRow {
+            path = entry.key,
+            count = count,
+            total = entry.value.total,
+            middle = times[(count - 1) * 50 / 100],
+            slow = times[(count - 1) * 99 / 100],
+        })
+    }
+    rows.sortBy((a, b) => a.total == b.total ? a.path.compare(b.path) : b.total.compare(a.total))
+    var names = List<UserRow>.withCapacity(all.users.length())
+    for entry in all.users {
+        names.add(UserRow { user = entry.key, count = entry.value })
+    }
+    names.sortBy((a, b) => a.count == b.count ? a.user.compare(b.user) : b.count.compare(a.count))
+    print($"{all.lines} lines, {all.wrong} wrong, {rows.length()} paths, {names.length()} users")
+    for row in read rows {
+        print($"{row.path} {row.count} {row.total} {row.middle} {row.slow}")
+    }
+    for row in read names {
+        print($"{row.user} {row.count}")
+    }
+    return Ok()
+}

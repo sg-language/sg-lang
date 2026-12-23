@@ -1,0 +1,23 @@
+[package]
+name = "tasks-trial"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "tasks"
+path = "src/main.rs"
+
+# Tokio with the standard library's locks and maps and the system's allocator; with the feature `fast`, the locks of
+# `parking_lot`, the hash `hashbrown` takes by itself and Microsoft's allocator, which people turn on for speed.
+[features]
+fast = ["dep:foldhash", "dep:mimalloc", "dep:parking_lot"]
+
+[dependencies]
+async-channel = "2.5.0"
+foldhash = { version = "0.2.0", optional = true }
+mimalloc = { version = "0.1.52", optional = true }
+parking_lot = { version = "0.13.0", optional = true }
+rayon = "1.12.0"
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio-util = "0.7.20"

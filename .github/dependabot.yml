@@ -77,6 +77,7 @@ updates:
       - /trials/hashsum/rust
       - /trials/jq/rust
       - /trials/kv/rust
+      - /trials/public/coro-prime-sieve/rust
       - /trials/public/knucleotide/rust
       - /trials/public/lru/rust
       - /trials/public/mandelbrot/rust

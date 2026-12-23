@@ -1,0 +1,168 @@
+// Starting tasks and waiting for them.
+
+// A small piece of work: a number from 0 to 1023 for a place.
+long small(long place) {
+    return (long)(mixed((ulong)place) & 1023)
+}
+
+// A long one: so many steps, each of which needs the one before.
+long computed(long place, long steps) {
+    ulong x = (ulong)place
+    for _ in 0..steps {
+        x = mixed(x)
+    }
+    return (long)(x & 1023)
+}
+
+// `run`: a function given to another thread and waited for, one after another.
+async long runEach(long count, long rounds) {
+    long sum = 0
+    for i in 0..count * rounds {
+        sum += await Task.run(small, i)
+    }
+    return sum
+}
+
+// `run-all`: COUNT pieces of about a millisecond each, all started at once.
+const long PieceSteps = 300_000
+
+async long runAll(long count, long rounds) {
+    long sum = 0
+    for round in 0..rounds {
+        var tasks = List<Task<long>>()
+        for i in 0..count {
+            tasks.add(Task.run(computed, round * count + i, PieceSteps))
+        }
+        for got in await Task.whenAll(tasks) {
+            sum += got
+        }
+    }
+    return sum
+}
+
+// Waits for one item of a channel that many tasks receive from.
+async long takes(Channel<long> items) {
+    return small(await items.receiveAsync() ?? 0)
+}
+
+// `start-many`: COUNT tasks alive at once, each waiting for its item, which come when all have started.
+async long startMany(long count, long rounds) {
+    long sum = 0
+    for _ in 0..rounds {
+        var items = Channel<long>(100)
+        var sends = items.sender()
+        var tasks = List<Task<long>>()
+        for _ in 0..count {
+            tasks.add(takes(items.clone()))
+        }
+        for i in 0..count {
+            _ = await sends.sendAsync(i)
+        }
+        for got in await Task.whenAll(tasks) {
+            sum += got
+        }
+    }
+    return sum
+}
+
+// `tree`: a task starts ten, each of which starts ten, down to COUNT leaves, a power of ten (the "skynet" of
+// https://github.com/atemerev/skynet).
+async long tree(long first, long leaves) {
+    if leaves == 1 {
+        return first
+    }
+    var tasks = List<Task<long>>()
+    for i in 0..10 {
+        tasks.add(tree(first + i * (leaves / 10), leaves / 10))
+    }
+    long sum = 0
+    for got in await Task.whenAll(tasks) {
+        sum += got
+    }
+    return sum
+}
+
+async long trees(long count, long rounds) {
+    long sum = 0
+    for _ in 0..rounds {
+        sum += await tree(0, count)
+    }
+    return sum
+}
+
+// `call`: an async function that never waits, awaited as part of the task that calls it.
+async ulong step(ulong x, long i) {
+    return x.wrappingMultiply(6_364_136_223_846_793_005).wrappingAdd((ulong)i)
+}
+
+async long calls(long count, long rounds) {
+    ulong x = 1
+    for i in 0..count * rounds {
+        x = await step(x, i)
+    }
+    return (long)(x >> 1)
+}
+
+// `group`: COUNT tasks, of which a thousand run at once at most, each of which hands on its answer.
+const int MostAtOnce = 1000
+
+async void handles(long place, Sender<long> answers) {
+    _ = await answers.sendAsync(small(place))
+}
+
+async void asksInGroup(long count, Sender<long> answers) {
+    var group = TaskGroup(MostAtOnce)
+    for i in 0..count {
+        await group.whenRoom()
+        group.add(handles(i, answers.clone()))
+    }
+    await group.whenAll()
+}
+
+// All that comes through a channel, added up.
+async long sums(Channel<long> numbers) {
+    long sum = 0
+    while true {
+        var number = await numbers.receiveAsync()
+        if number is null {
+            return sum
+        }
+        sum += number
+    }
+}
+
+async long groups(long count, long rounds) {
+    long sum = 0
+    for _ in 0..rounds {
+        var answers = Channel<long>(100)
+        var asking = asksInGroup(count, answers.sender())
+        sum += await sums(answers)
+        await asking
+    }
+    return sum
+}
+
+// `when-any`: COUNT tasks that end one after another, the first to end taken each time.
+async void feeds(Sender<long> items, long count) {
+    for i in 0..count {
+        _ = await items.sendAsync(i)
+    }
+}
+
+async long firstOfAll(long count, long rounds) {
+    long sum = 0
+    for _ in 0..rounds {
+        var items = Channel<long>(1)
+        var sends = items.sender()
+        var tasks = List<Task<long>>()
+        for _ in 0..count {
+            tasks.add(takes(items.clone()))
+        }
+        var feeding = feeds(sends, count)
+        while tasks.length() > 0 {
+            sum += await Task.whenAny(ref tasks)
+        }
+        await feeding
+    }
+    return sum
+}

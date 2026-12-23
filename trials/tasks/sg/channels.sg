@@ -1,0 +1,127 @@
+// Channels between tasks.
+
+async void answers(Channel<long> asked, Sender<long> given) {
+    while true {
+        var x = await asked.receiveAsync()
+        if x is null {
+            return
+        }
+        _ = await given.sendAsync(x + 1)
+    }
+}
+
+async long asks(Sender<long> ask, Channel<long> given, long first, long rounds) {
+    long x = first
+    for _ in 0..rounds {
+        _ = await ask.sendAsync(x)
+        x = await given.receiveAsync() ?? -1
+    }
+    return x
+}
+
+// `ping-pong`: COUNT pairs of tasks, of which one asks the other ROUNDS times.
+async long pingPong(long count, long rounds) {
+    var asking = List<Task<long>>()
+    var answering = TaskGroup()
+    for i in 0..count {
+        var asked = Channel<long>(1)
+        var given = Channel<long>(1)
+        var ask = asked.sender()
+        answering.add(answers(asked, given.sender()))
+        asking.add(asks(ask, given, i, rounds))
+    }
+    long sum = 0
+    for last in await Task.whenAll(asking) {
+        sum += last
+    }
+    await answering.whenAll()
+    return sum
+}
+
+async void sends(Sender<long> out, long from, long to) {
+    for i in from..to {
+        if !await out.sendAsync(i) {
+            return
+        }
+    }
+}
+
+// `stream`: one task sends ROUNDS numbers to another, through a channel with room for COUNT.
+async long stream(long count, long rounds) {
+    var numbers = Channel<long>((nint)count)
+    var sending = sends(numbers.sender(), 0, rounds)
+    long sum = await sums(numbers)
+    await sending
+    return sum
+}
+
+// `many-senders`: COUNT tasks send ROUNDS numbers each to one.
+async long manySenders(long count, long rounds) {
+    var numbers = Channel<long>(100)
+    var group = TaskGroup()
+    var out = numbers.sender()
+    for i in 0..count - 1 {
+        group.add(sends(out.clone(), i * rounds, (i + 1) * rounds))
+    }
+    group.add(sends(out, (count - 1) * rounds, count * rounds))
+    long sum = await sums(numbers)
+    await group.whenAll()
+    return sum
+}
+
+async long works(Channel<long> jobs) {
+    long sum = 0
+    while true {
+        var job = await jobs.receiveAsync()
+        if job is null {
+            return sum
+        }
+        sum += small(job)
+    }
+}
+
+// `workers`: one task sends ROUNDS jobs, which COUNT tasks take from one channel.
+async long workers(long count, long rounds) {
+    var jobs = Channel<long>(100)
+    var out = jobs.sender()
+    var tasks = List<Task<long>>()
+    for _ in 0..count {
+        tasks.add(works(jobs.clone()))
+    }
+    await sends(out, 0, rounds)
+    out = Channel<long>(1).sender()
+    long sum = 0
+    for got in await Task.whenAll(tasks) {
+        sum += got
+    }
+    return sum
+}
+
+async long receivesBoth(Channel<long> left, Channel<long> right) {
+    long sum = 0
+    while true {
+        await select {
+            left.receive() as x => {
+                sum += x
+            }
+            right.receive() as x => {
+                sum += 2 * x
+            }
+            ended => {
+                return sum
+            }
+        }
+    }
+}
+
+// `select`: one task receives from two channels at once, each with room for COUNT and a sender of ROUNDS numbers.
+async long selects(long count, long rounds) {
+    var left = Channel<long>((nint)count)
+    var right = Channel<long>((nint)count)
+    var first = sends(left.sender(), 0, rounds)
+    var second = sends(right.sender(), 0, rounds)
+    long sum = await receivesBoth(left, right)
+    await first
+    await second
+    return sum
+}

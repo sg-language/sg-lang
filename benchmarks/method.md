@@ -60,7 +60,7 @@ What keeps "mended until it holds the line" from becoming "fitted to the test" (
 
 1. The cases, their inputs and the line are in this repository before the first number of a module is taken, and the page of
    the trial says of each case why it was chosen, why its input is what it is, why the programs are written the way they
-   are, and whom that favours ([the core](../trials/core/README.md) is the first; choice 4059). A case
+   are, and whom that favours ([the core](../trials/core/README.md) is the first, [tasks](../trials/tasks/README.md) the second; choices 4059, 4093). A case
    added, changed or taken out after that is said beside the table, with why.
    Beside our own cases stand [programs of a public benchmark](../trials/public/README.md), whose Go and Rust are not ours
    and not changed (choice 4060).
@@ -106,6 +106,13 @@ its input what to do, looks at it from outside while it works, the moment its wo
 times over, and checks that every build answers the same. On macOS it reads the footprint of the process, on Linux its
 resident set without the pages it gave back; five rounds count, and the tables show the median. The builds of a round live side by side and
 work one at a time. Its [page](../trials/core/README.md#a-service-that-lives-long) says what is asked and why.
+
+**How long a service lets its users wait** is measured by `trials/service.py` (choice 4095): requests come at a steady rate, whether
+the ones before are answered or not, and each answer is timed from the moment its request should have come, so that a program
+that falls behind cannot hide it. The tables show the middle answer, the one 99 of 100 are quicker than, the one 999 of 1000 are
+and the longest, with the time of the processor and the memory; five rounds count, each build serving alone, and the
+tables show the median. The time on the clock is given by the rate and is not shown. Its [page](../trials/tasks/README.md#the-two-programs)
+says at which rates and why.
 
 The tables taken before 22 December 2026 show the best of five runs, with no time of the processor and no tuned build;
 those with Zig in them have it built twice, `ReleaseFast` and `ReleaseSafe`, which keeps its checks of bounds and
@@ -163,4 +170,5 @@ python3 trials/measure.py core --closing # the second input of each case
 python3 trials/measure.py --check       # only that the outputs are the same
 python3 trials/measure.py --tables FILE # the tables again, from the numbers of a run
 python3 trials/memory.py                # what a service that lives long holds of memory; --linux for Linux
+python3 trials/service.py               # how long a service lets its users wait, asked at a steady rate
 ```

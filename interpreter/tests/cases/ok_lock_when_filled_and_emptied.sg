@@ -1,0 +1,69 @@
+// Two threads pass numbers on through a list with room for a few, each waiting for the other in `lock ... when`. The
+// first to wait starts the other in the interpreter, which fills the list before the first waits: it has to look again.
+
+struct Room {
+    List<long> items
+    nint most
+}
+
+void putsIn(shared locked Room room, long rounds) {
+    for i in 0..rounds {
+        lock room as r when r.items.length() < r.most {
+            r.items.add(i)
+        }
+    }
+}
+
+long takesOut(shared locked Room room, long rounds) {
+    long sum = 0
+    for _ in 0..rounds {
+        lock room as r when r.items.length() > 0 {
+            sum += r.items.removeLast() ?? 0
+        }
+    }
+    return sum
+}
+
+void sets(shared locked bool ready) {
+    lock ready as r {
+        r = true
+    }
+}
+
+// Sets it, and then waits for what the one that started it does.
+void setsAndWaits(shared locked bool ready, shared locked bool seen) {
+    sets(share ready)
+    lock seen as s when s {
+        print("seen")
+    }
+}
+
+void main() {
+    for most in 1..4 {
+        var room = new shared locked Room { items = List<long>(), most = most }
+        var putting = Task.run(putsIn, share room, 100)
+        long sum = Task.run(takesOut, share room, 100).wait()
+        putting.wait()
+        print($"room for {most}: {sum}")
+    }
+    var ready = new shared locked false
+    var seen = new shared locked false
+    var setting = Task.run(setsAndWaits, share ready, share seen)
+    lock ready as r when r {
+        print("ready")
+    }
+    sets(share seen)
+    setting.wait()
+    // The wait can be cancelled, and is not.
+    var again = new shared locked false
+    var other = new shared locked false
+    var source = CancellationSource()
+    var settingAgain = Task.run(setsAndWaits, share again, share other)
+    lock (source.token()) again as r when r {
+        print("ready again")
+    } cancelled {
+        print("cancelled")
+    }
+    sets(share other)
+    settingAgain.wait()
+}
