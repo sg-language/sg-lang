@@ -1,0 +1,89 @@
+// A service asked at a steady rate. RATE requests a second come for a number of seconds, whether the ones before
+// have been answered or not. Each is a task: it finds its session in a map under a lock, waits a millisecond for a
+// store that is not there, with a limit of a second on the wait, and answers. Some have more to compute: in `long`
+// each tenth computes about 5 ms, which it gives to another thread, as a program that means to stay quick does; in
+// `short` every one computes about 0.2 ms where it runs.
+//
+// How long an answer took is counted from the moment its request should have come, so one that had to wait to
+// be started has that wait counted too.
+
+const long LongSteps = 1_500_000
+const long ShortSteps = 60_000
+
+struct Asked {
+    long place
+    bool heavy
+    Instant due
+}
+
+struct Answered {
+    long value
+    long nanoseconds
+}
+
+async void answersOne(Asked asked, shared locked HashMap<long, Session> sessions, Sender<Answered> answered) {
+    long key = keyOf(below(asked.place, Sessions))
+    long value = 0
+    lock sessions as all {
+        var session = ref all[key]
+        session.asked += 1
+        value = session.user
+    }
+    var limit = CancellationSource.after(1000)
+    if await Task.delay(1, limit.token()) is Error(_) {
+        value = -1
+    }
+    if asked.heavy {
+        if asked.place % 10 == 0 {
+            value += await Task.run(computed, asked.place, LongSteps)
+        }
+    } else {
+        value += computed(asked.place, ShortSteps)
+    }
+    _ = await answered.sendAsync(Answered { value = value, nanoseconds = asked.due.elapsed().nanoseconds() })
+}
+
+async List<Answered> collects(Channel<Answered> answered) {
+    var all = List<Answered>()
+    while true {
+        var one = await answered.receiveAsync()
+        if one is null {
+            return all
+        }
+        all.add(one)
+    }
+}
+
+async void asksSteadily(long rate, long count, bool heavy, Sender<Answered> answered) {
+    var sessions = new shared locked manySessions()
+    var group = TaskGroup()
+    var start = Instant.now()
+    long asked = 0
+    while asked < count {
+        long gone = start.elapsed().nanoseconds()
+        while asked < count && asked * 1_000_000_000 / rate <= gone {
+            var due = start.plus(Duration.fromNanoseconds(asked * 1_000_000_000 / rate))
+            group.add(answersOne(Asked { place = asked, heavy = heavy, due = due }, share sessions, answered.clone()))
+            asked += 1
+        }
+        await Task.delay(1)
+    }
+    await group.whenAll()
+}
+
+async void service(long rate, long count, bool heavy) {
+    var answered = Channel<Answered>(1000)
+    var asking = asksSteadily(rate, count, heavy, answered.sender())
+    var all = await collects(answered)
+    await asking
+    long sum = 0
+    var took = List<long>.withCapacity(all.length())
+    for one in read all {
+        sum += one.value
+        took.add(one.nanoseconds)
+    }
+    took.sort()
+    print($"{all.length()} answers, {sum}")
+    nint last = took.length() - 1
+    printError($"microseconds: middle {took[last / 2] / 1000}, 99% {took[last * 99 / 100] / 1000}, 99.9% {took[last * 999 / 1000] / 1000}, most {took[last] / 1000}")
+}

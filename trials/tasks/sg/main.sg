@@ -1,0 +1,71 @@
+// `tasks`: the ordinary operations of tasks, channels, the clock and values shared between tasks, each alone, and
+// two programs that use them together. What each is and why it is here is in ../README.md.
+//
+//     tasks OPERATION COUNT ROUNDS         the operation; prints a number that follows from it
+//     tasks summary FILE                   a log told by its paths and its users, on every processor
+//     tasks service RATE SECONDS long|short    a service asked at a steady rate; how long its answers took is told
+//                                          on the standard error
+//
+// A wrong use is told on the standard error, with exit code 2; a file that cannot be read, with 1.
+
+void wrongUse() {
+    printError("usage: tasks OPERATION COUNT ROUNDS | summary FILE | service RATE SECONDS long|short")
+    exit(2)
+}
+
+// What an operation gives; `null` for a name that is none.
+async long? run(string operation, long count, long rounds) {
+    return match operation {
+        "run" => await runEach(count, rounds)
+        "run-all" => await runAll(count, rounds)
+        "start-many" => await startMany(count, rounds)
+        "tree" => await trees(count, rounds)
+        "call" => await calls(count, rounds)
+        "group" => await groups(count, rounds)
+        "when-any" => await firstOfAll(count, rounds)
+        "ping-pong" => await pingPong(count, rounds)
+        "stream" => await stream(count, rounds)
+        "many-senders" => await manySenders(count, rounds)
+        "workers" => await workers(count, rounds)
+        "select" => await selects(count, rounds)
+        "delay-many" => await delayMany(count, rounds)
+        "delay-short" => await delayShort(count, rounds)
+        "timeout" => await timeouts(count, rounds)
+        "cancel" => await cancels(count, rounds)
+        "lock-alone" => lockAlone(count, rounds)
+        "lock-shared" => await lockShared(count, rounds)
+        "lock-map" => await lockMap(count, rounds)
+        "atomic-shared" => await atomicShared(count, rounds)
+        "lock-when" => await lockWhen(count, rounds)
+        _ => null
+    }
+}
+
+async void main(List<string> args) {
+    if args.length() == 2 && args[0] == "summary" {
+        if await summary(args[1].clone()) is Error(cause) {
+            printError($"tasks: {args[1]}: {cause}")
+            exit(1)
+        }
+        return
+    }
+    if args.length() == 4 && args[0] == "service" && (args[3] == "long" || args[3] == "short") {
+        long rate = long.parse(args[1]) ?? 0
+        long seconds = long.parse(args[2]) ?? 0
+        if rate < 1 || seconds < 1 {
+            wrongUse()
+        }
+        await service(rate, rate * seconds, args[3] == "long")
+        return
+    }
+    long count = args.length() == 3 ? long.parse(args[1]) ?? 0 : 0
+    long rounds = args.length() == 3 ? long.parse(args[2]) ?? 0 : 0
+    if count < 1 || rounds < 1 {
+        wrongUse()
+    }
+    var answer = await run(args[0].clone(), count, rounds)
+    if answer is null {
+        wrongUse()
+    }
+    print(answer ?? 0)
+}

@@ -1,0 +1,99 @@
+// The clock: delays, limits of time, and what is cancelled.
+
+// `delay-many`: COUNT tasks that wait two seconds, all at the same time.
+async long sleeps(long place) {
+    await Task.delay(2000)
+    return small(place)
+}
+
+async long delayMany(long count, long rounds) {
+    long sum = 0
+    for _ in 0..rounds {
+        var tasks = List<Task<long>>()
+        for i in 0..count {
+            tasks.add(sleeps(i))
+        }
+        for got in await Task.whenAll(tasks) {
+            sum += got
+        }
+    }
+    return sum
+}
+
+// `delay-short`: COUNT tasks that each wait a millisecond ROUNDS times.
+async long ticks(long rounds) {
+    long ticked = 0
+    for _ in 0..rounds {
+        await Task.delay(1)
+        ticked += 1
+    }
+    return ticked
+}
+
+async long delayShort(long count, long rounds) {
+    var tasks = List<Task<long>>()
+    for _ in 0..count {
+        tasks.add(ticks(rounds))
+    }
+    long sum = 0
+    for got in await Task.whenAll(tasks) {
+        sum += got
+    }
+    return sum
+}
+
+// `timeout`: `ping-pong`, each answer waited for a second at most, which none takes.
+async long asksWithLimit(Sender<long> ask, Channel<long> given, long first, long rounds) {
+    long x = first
+    for _ in 0..rounds {
+        _ = await ask.sendAsync(x)
+        var limit = CancellationSource.after(1000)
+        match await given.receiveAsync(limit.token()) {
+            Ok(got) => x = got ?? -1
+            Error(_) => return -1
+        }
+    }
+    return x
+}
+
+async long timeouts(long count, long rounds) {
+    var asking = List<Task<long>>()
+    var answering = TaskGroup()
+    for i in 0..count {
+        var asked = Channel<long>(1)
+        var given = Channel<long>(1)
+        var ask = asked.sender()
+        answering.add(answers(asked, given.sender()))
+        asking.add(asksWithLimit(ask, given, i, rounds))
+    }
+    long sum = 0
+    for last in await Task.whenAll(asking) {
+        sum += last
+    }
+    await answering.whenAll()
+    return sum
+}
+
+// `cancel`: COUNT tasks that would wait an hour, cancelled together.
+async long waitsAnHour(CancellationToken token, long place) {
+    if await Task.delay(3_600_000, token) is Error(_) {
+        return small(place)
+    }
+    return -1
+}
+
+async long cancels(long count, long rounds) {
+    long sum = 0
+    for _ in 0..rounds {
+        var source = CancellationSource()
+        var tasks = List<Task<long>>()
+        for i in 0..count {
+            tasks.add(waitsAnHour(source.token(), i))
+        }
+        source.cancel()
+        for got in await Task.whenAll(tasks) {
+            sum += got
+        }
+    }
+    return sum
+}

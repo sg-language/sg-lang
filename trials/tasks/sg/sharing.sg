@@ -1,0 +1,138 @@
+// Values several tasks share: under a lock, and atomic.
+
+// `lock-alone`: a lock nobody else wants.
+long lockAlone(long count, long rounds) {
+    ulong zero = 0
+    var total = new shared locked zero
+    for i in 0..count * rounds {
+        lock total as t {
+            t = t.wrappingMultiply(3).wrappingAdd((ulong)i)
+        }
+    }
+    lock total as t {
+        return (long)(t >> 1)
+    }
+}
+
+void addsLocked(shared locked long total, long from, long to) {
+    for i in from..to {
+        lock total as t {
+            t += i & 1023
+        }
+    }
+}
+
+// `lock-shared`: COUNT tasks add ROUNDS numbers each to one total.
+async long lockShared(long count, long rounds) {
+    long zero = 0
+    var total = new shared locked zero
+    var tasks = TaskGroup()
+    for i in 0..count {
+        tasks.add(Task.run(addsLocked, share total, i * rounds, (i + 1) * rounds))
+    }
+    await tasks.whenAll()
+    lock total as t {
+        return t
+    }
+}
+
+// `lock-map`: COUNT tasks look sessions up in one map of 100,000, ROUNDS times each; every tenth time one is changed.
+const long Sessions = 100_000
+
+struct Session {
+    long user
+    long asked
+}
+
+long looksUp(shared locked HashMap<long, Session> sessions, long from, long to) {
+    long sum = 0
+    for i in from..to {
+        long key = keyOf(below(i, Sessions))
+        lock sessions as all {
+            if i % 10 == 0 {
+                var session = ref all[key]
+                session.asked += 1
+            } else {
+                sum += all[key].user
+            }
+        }
+    }
+    return sum
+}
+
+HashMap<long, Session> manySessions() {
+    var sessions = HashMap<long, Session>()
+    for i in 0..Sessions {
+        sessions.add(keyOf(i), Session { user = i, asked = 0 })
+    }
+    return sessions
+}
+
+async long lockMap(long count, long rounds) {
+    var sessions = new shared locked manySessions()
+    var tasks = List<Task<long>>()
+    for i in 0..count {
+        tasks.add(Task.run(looksUp, share sessions, i * rounds, (i + 1) * rounds))
+    }
+    long sum = 0
+    for got in await Task.whenAll(tasks) {
+        sum += got
+    }
+    lock sessions as all {
+        for entry in read all {
+            sum += entry.value.asked
+        }
+    }
+    return sum
+}
+
+void addsAtomic(shared atomic long total, long rounds) {
+    for _ in 0..rounds {
+        _ = total.fetchAdd(1)
+    }
+}
+
+// `atomic-shared`: COUNT tasks add to one number ROUNDS times each.
+async long atomicShared(long count, long rounds) {
+    long zero = 0
+    var total = new shared atomic zero
+    var tasks = TaskGroup()
+    for _ in 0..count {
+        tasks.add(Task.run(addsAtomic, share total, rounds))
+    }
+    await tasks.whenAll()
+    return total.load()
+}
+
+// `lock-when`: a list with room for COUNT under a lock; one task puts ROUNDS numbers in and waits while it is full,
+// the other takes them out and waits while it is empty.
+struct Room {
+    List<long> items
+    nint most
+}
+
+void putsIn(shared locked Room room, long rounds) {
+    for i in 0..rounds {
+        lock room as r when r.items.length() < r.most {
+            r.items.add(i)
+        }
+    }
+}
+
+long takesOut(shared locked Room room, long rounds) {
+    long sum = 0
+    for _ in 0..rounds {
+        lock room as r when r.items.length() > 0 {
+            sum += r.items.removeLast() ?? 0
+        }
+    }
+    return sum
+}
+
+async long lockWhen(long count, long rounds) {
+    var room = new shared locked Room { items = List<long>(), most = (nint)count }
+    var putting = Task.run(putsIn, share room, rounds)
+    long sum = await Task.run(takesOut, share room, rounds)
+    await putting
+    return sum
+}
