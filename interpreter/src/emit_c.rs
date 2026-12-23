@@ -16886,6 +16886,41 @@ impl<'a> Emitter<'a> {
         Ok(temp)
     }
 
+    /// The C that writes the pieces of a line where room was made for all of them (choice 4087):
+    /// the lines that compute each value and the bytes it takes, from left to right; the sum of
+    /// those bytes; and the lines that write each piece at `at`, which they move on.
+    fn laid_out(&mut self, at: &str, steps: Vec<Step>) -> (String, String, String) {
+        let (mut lets, mut writes) = (String::new(), String::new());
+        let (mut fixed, mut sizes) = (0, Vec::new());
+        for step in steps {
+            let temp = self.temp();
+            let (value, size, write) = match step {
+                Step::Bytes(text) => {
+                    fixed += text.len();
+                    let _ = write!(writes, "memcpy({at}, {}, {len}); {at} += {len}; ", c_string(&text), len = text.len());
+                    continue;
+                }
+                Step::Text(len, ptr) => {
+                    let _ = write!(lets, "int64_t {temp}n = {len}; const char* {temp} = {ptr}; ");
+                    let _ = write!(writes, "{at} = sg_at_put({at}, {temp}, {temp}n); ");
+                    sizes.push(format!("{temp}n"));
+                    continue;
+                }
+                Step::Word(word) => (format!("const char* {temp} = {word}"), format!("(int64_t)strlen({temp})"), format!("sg_at_put({at}, {temp}, {temp}n)")),
+                Step::Int(value, least) => (format!("long long {temp} = {value}"), format!("sg_int_size({temp}, {least})"), format!("sg_at_int({at}, {temp}, (int){temp}n)")),
+                Step::Uint(value, least) => (format!("unsigned long long {temp} = {value}"), format!("sg_uint_size({temp}, {least})"), format!("sg_at_uint({at}, {temp}, (int){temp}n)")),
+                Step::Hex(value, least, upper) => (format!("unsigned long long {temp} = {value}"), format!("sg_hex_size({temp}, {least})"), format!("sg_at_hex({at}, {temp}, (int){temp}n, {upper})")),
+            };
+            let _ = write!(lets, "{value}; int64_t {temp}n = {size}; ");
+            let _ = write!(writes, "{at} = {write}; ");
+            sizes.push(format!("{temp}n"));
+        }
+        if fixed > 0 || sizes.is_empty() {
+            sizes.insert(0, fixed.to_string());
+        }
+        (lets, sizes.join(" + "), writes)
+    }
+
     /// What `f.write(x)` and `text.write(x)` become: each piece of `x` added at the end of the
     /// text that `out` points to.
     fn write_into(&mut self, out: &str, arg: &'a Expr) -> Res<String> {
@@ -16903,56 +16938,24 @@ impl<'a> Emitter<'a> {
                     format!("sg_put({out}, {}, {})", c_string(&text), text.len())
                 }
                 Piece::Text(format, values) => match steps(&format, &values) {
+                    // One value alone, handed to the helper of its kind.
+                    Some(steps) if steps.len() == 1 => match &steps[0] {
+                        Step::Bytes(text) => format!("sg_put({out}, {}, {})", c_string(text), text.len()),
+                        Step::Text(len, ptr) => format!("sg_put({out}, {ptr}, {len})"),
+                        Step::Word(word) => format!("sg_puts({out}, {word})"),
+                        Step::Int(value, 1) => format!("sg_put_int({out}, {value})"),
+                        Step::Uint(value, 1) => format!("sg_put_uint({out}, {value})"),
+                        Step::Int(value, least) => format!("sg_put_int_least({out}, {value}, {least})"),
+                        Step::Uint(value, least) => format!("sg_put_uint_least({out}, {value}, {least})"),
+                        Step::Hex(value, least, upper) => format!("sg_put_hex({out}, {value}, {least}, {upper})"),
+                    },
                     // Each value is computed first, from left to right, as `sg_putf` has them
-                    // all before it writes: a value that reads the text sees it as it was.
+                    // all before it writes: a value that reads the text sees it as it was. Room
+                    // is made once, for the whole line (choice 4087).
                     Some(steps) => {
-                        let mut line = String::new();
-                        let mut calls = Vec::new();
-                        for step in steps {
-                            calls.push(match step {
-                                Step::Bytes(text) => format!("sg_put({out}, {}, {})", c_string(&text), text.len()),
-                                Step::Text(len, ptr) => {
-                                    let temp = self.temp();
-                                    let _ = write!(line, "int64_t {temp}n = {len}; const char* {temp} = {ptr}; ");
-                                    format!("sg_put({out}, {temp}, {temp}n)")
-                                }
-                                Step::Word(word) => {
-                                    let temp = self.temp();
-                                    let _ = write!(line, "const char* {temp} = {word}; ");
-                                    format!("sg_puts({out}, {temp})")
-                                }
-                                Step::Int(value, 1) => {
-                                    let temp = self.temp();
-                                    let _ = write!(line, "long long {temp} = {value}; ");
-                                    format!("sg_put_int({out}, {temp})")
-                                }
-                                Step::Uint(value, 1) => {
-                                    let temp = self.temp();
-                                    let _ = write!(line, "unsigned long long {temp} = {value}; ");
-                                    format!("sg_put_uint({out}, {temp})")
-                                }
-                                Step::Int(value, least) => {
-                                    let temp = self.temp();
-                                    let _ = write!(line, "long long {temp} = {value}; ");
-                                    format!("sg_put_int_least({out}, {temp}, {least})")
-                                }
-                                Step::Uint(value, least) => {
-                                    let temp = self.temp();
-                                    let _ = write!(line, "unsigned long long {temp} = {value}; ");
-                                    format!("sg_put_uint_least({out}, {temp}, {least})")
-                                }
-                                Step::Hex(value, least, upper) => {
-                                    let temp = self.temp();
-                                    let _ = write!(line, "unsigned long long {temp} = {value}; ");
-                                    format!("sg_put_hex({out}, {temp}, {least}, {upper})")
-                                }
-                            });
-                        }
-                        if line.is_empty() && calls.len() == 1 {
-                            calls.pop().unwrap_or_default()
-                        } else {
-                            format!("({{ {line}{}; }})", calls.join("; "))
-                        }
+                        let temp = self.temp();
+                        let (lets, size, writes) = self.laid_out(&format!("{temp}at"), steps);
+                        format!("({{ {lets}int64_t {temp} = {size}; sg_room({out}, {temp}); uint8_t* {temp}at = ({out})->ptr + ({out})->len; {writes}({out})->len += {temp}; }})")
                     }
                     None => format!("sg_putf({out}, {}{})", c_string(&format), values.iter().map(|value| format!(", {value}")).collect::<String>()),
                 },
@@ -20134,6 +20137,12 @@ impl<'a> Emitter<'a> {
                     let (format, values) = self.format_values(recv)?;
                     if let Some(parts) = concatenated(&format, &values) {
                         return Ok(format!("sg_concat({}, (sg_str[]){{ {} }})", parts.len(), parts.join(", ")));
+                    }
+                    // A number or a word is among them, so the text has a byte at least.
+                    if let Some(steps) = steps(&format, &values).filter(|steps| !steps.is_empty()) {
+                        let temp = self.temp();
+                        let (lets, size, writes) = self.laid_out(&format!("{temp}at"), steps);
+                        return Ok(format!("({{ {lets}sg_string {temp} = sg_text_of({size}); uint8_t* {temp}at = {temp}.ptr; {writes}{temp}; }})"));
                     }
                     Ok(format!("sg_format({}{})", c_string(&format), values.iter().map(|value| format!(", {value}")).collect::<String>()))
                 }

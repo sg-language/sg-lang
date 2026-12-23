@@ -3384,10 +3384,13 @@ static void sg_vlines(sg_sink put, void* to, const char* format, va_list args) {
             } else {
                 u = va_arg(args, unsigned long long);
             }
-            unsigned base = f[2] == 'x' || f[2] == 'X' ? 16 : 10;
-            const char* figures = f[2] == 'X' ? "0123456789ABCDEF" : "0123456789abcdef";
             char* at = digits + sizeof digits;
-            do { *--at = figures[u % base]; u /= base; } while (u);
+            if (f[2] == 'x' || f[2] == 'X') {
+                const char* figures = f[2] == 'X' ? "0123456789ABCDEF" : "0123456789abcdef";
+                do { *--at = figures[u & 15]; u >>= 4; } while (u);
+            } else {
+                at = (char*)sg_digits_back((uint8_t*)at, u);
+            }
             text = at;
             len = digits + sizeof digits - at;
             least = least > len ? least - len : 0;
@@ -3924,6 +3927,48 @@ static int sg_hex_digits(char* at, unsigned long long value, int least, bool upp
 static void sg_put_hex(sg_string* out, unsigned long long value, int least, bool upper) {
     char digits[20];
     sg_put(out, digits, sg_hex_digits(digits, value, least, upper));
+}
+/* A line of `$"..."` whose pieces have no width, written with no format to read (choice 4087): the
+   bytes each piece takes are counted first, room is made for all of them at once, and each is
+   written at `at`, which moves on. A count of digits has the sign in it. */
+static inline int sg_uint_size(unsigned long long value, int least) {
+    int count = sg_digit_count(value);
+    return count < least ? least : count;
+}
+static inline int sg_int_size(long long value, int least) {
+    return value < 0 ? 1 + sg_uint_size(0ULL - (unsigned long long)value, least) : sg_uint_size((unsigned long long)value, least);
+}
+static inline int sg_hex_size(unsigned long long value, int least) {
+    int count = 1;
+    for (value >>= 4; value; value >>= 4) count++;
+    return count < least ? least : count;
+}
+static inline uint8_t* sg_at_put(uint8_t* at, const void* bytes, int64_t count) {
+    if (count <= 0) return at;
+    memcpy(at, bytes, (size_t)count);
+    return at + count;
+}
+static inline uint8_t* sg_at_uint(uint8_t* at, unsigned long long value, int count) {
+    uint8_t* end = at + count;
+    uint8_t* first = sg_digits_back(end, value);
+    while (first > at) *--first = '0';
+    return end;
+}
+static inline uint8_t* sg_at_int(uint8_t* at, long long value, int count) {
+    if (value >= 0) return sg_at_uint(at, (unsigned long long)value, count);
+    *at = '-';
+    return sg_at_uint(at + 1, 0ULL - (unsigned long long)value, count - 1);
+}
+static inline uint8_t* sg_at_hex(uint8_t* at, unsigned long long value, int count, bool upper) {
+    const char* figures = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+    for (int i = count - 1; i >= 0; i--) { at[i] = (uint8_t)figures[value & 15]; value >>= 4; }
+    return at + count;
+}
+/* A text of its own with room for `n` bytes, at least one, all of which are written next. */
+static inline sg_string sg_text_of(int64_t n) {
+    uint8_t* bytes = malloc((size_t)n);
+    if (!bytes) abort();
+    return (sg_string){ bytes, n, n };
 }
 static void sg_put_double(sg_string* out, double value) {
     char text[40];

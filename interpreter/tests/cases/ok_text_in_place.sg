@@ -1,0 +1,71 @@
+// A `$"..."` made into a text, or written at the end of one, has each of its pieces in its place
+// and is as long as what it holds (choice 4087).
+
+struct Point : IFormattable {
+    int x
+    int y
+
+    void format(read this, ref Formatter f) {
+        f.write($"<{this.x};{this.y:D3}>")
+    }
+}
+
+int next(ref int n) {
+    n += 1
+    return n
+}
+
+void show(string text) {
+    print($"{text.length()} {text}")
+}
+
+void main() {
+    long least = -9223372036854775807 - 1
+    ulong most = 18446744073709551615
+    sbyte small = -128
+    byte full = 255
+    var name = "Zürich"
+    var empty = ""
+    bool yes = true
+    bool no = false
+    char letter = 'ü'
+    double half = -0.5
+    var point = Point { x = -4, y = 7 }
+
+    show($"{least}|{most}|{small}|{full}|0{0}0".toString())
+    show($"{name}{1}{empty}{letter}{yes}{no}{half}".toString())
+    show($"{full:x}|{full:X4}|{least:x}|{0:x}|{0:X3}".toString())
+    show($"{7:D4}|{-7:D4}|{least:D19}|{most:D20}|{12345:D2}".toString())
+    show($"{9}{10}{99}{100}{999}{1000}{9999}{10000}{99999999}{100000000}".toString())
+    show($"100% {{{1}}} \"\\ %d %s {2}\n".toString())
+    show($"{empty}{0}{empty}".toString())
+    show($"{empty}{empty}".toString())
+    show($"{point} {point.x}{yes}".toString())
+    show($"{name,8}|{5,3}|{-5,-4}|{255,6:x}|{-7,7:D3}".toString())
+    show(least.toString())
+    show(yes.toString())
+
+    var count = 0
+    show($"{next(ref count)}{next(ref count)}{count}{empty}{next(ref count)}".toString())
+
+    var text = "".clone()
+    text.write($"{empty}{0}")
+    text.write($"{text.length()}:{name}:{text.length()}")
+    text.write($"{point}{least}{no}")
+    for i in 0..3 {
+        text.write($", {i} {i * -1000:D5} {i + 9:x}")
+    }
+    show(text.clone())
+    // Written over the room a text has, and into one that has just enough.
+    var tight = string.withCapacity(5)
+    tight.write($"{12}{345}")
+    show(tight.clone())
+    tight.write($"{6}")
+    show(tight.clone())
+    long total = 0
+    for i in 0..3000 {
+        text.write($"{i}/{total};")
+        total += text.length()
+    }
+    print($"{text.length()} {total}")
+}
