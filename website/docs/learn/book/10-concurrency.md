@@ -481,7 +481,8 @@ this check. Tasks that wait for each other while other tasks still run are not s
 
 ## Async functions
 
-A task started with `Task.run` has a thread of its own. An `async` function is lighter: a call gives a
+A task started with `Task.run` has a thread of its own while it runs. As many of them compute at once as the
+machine has cores and the others wait for their turn, so a thousand may be started at once. An `async` function is lighter: a call gives a
 `Task<R>` that has started and runs until it first waits, then the caller goes on. `await t` waits for it
 without holding the thread, so a few threads run many such tasks. `Task.delay(ms)` is a task that ends after so
 many milliseconds, and `main` may be async too.
