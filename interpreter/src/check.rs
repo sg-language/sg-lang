@@ -32189,7 +32189,7 @@ fn after_name(text: &str) -> &str {
 
 /// Whether control never reaches the end of the block: it ends in `return` or `panic` on
 /// every path, or, with `in_loop`, in `break` or `continue`.
-fn leaves(block: &Block, in_loop: bool) -> bool {
+pub fn leaves(block: &Block, in_loop: bool) -> bool {
     block.last().is_some_and(|last| stmt_leaves(last, in_loop))
 }
 

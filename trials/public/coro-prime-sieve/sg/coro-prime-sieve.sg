@@ -1,0 +1,45 @@
+// The first N primes (1000), sifted by a chain of tasks: one gives 2, 3, 4 and on, and one for each prime passes on what
+// it does not divide.
+
+async void gives(Sender<long> out) {
+    long i = 2
+    while await out.sendAsync(i) {
+        i += 1
+    }
+}
+
+async void sifts(Channel<long> numbers, Sender<long> out, long prime) {
+    while true {
+        var i = await numbers.receiveAsync()
+        if i is null {
+            return
+        }
+        if i % prime != 0 {
+            if !await out.sendAsync(i) {
+                return
+            }
+        }
+    }
+}
+
+// Each prime is what the chain so far lets through first; a task that sifts it out is added at the end. The last
+// channel goes with the function, and the chain ends from there: each task finds that nobody receives any more.
+async void prints(read TaskGroup tasks, nint n) {
+    var numbers = Channel<long>(1)
+    tasks.add(gives(numbers.sender()))
+    for _ in 0..n {
+        long prime = await numbers.receiveAsync() ?? 0
+        print(prime)
+        var next = Channel<long>(1)
+        var out = next.sender()
+        tasks.add(sifts(numbers, out, prime))
+        numbers = next
+    }
+}
+
+async void main(List<string> args) {
+    nint n = args.length() > 0 ? nint.parse(args[0]) ?? 1000 : 1000
+    var tasks = TaskGroup()
+    await prints(tasks, n)
+    await tasks.whenAll()
+}

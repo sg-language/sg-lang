@@ -5950,11 +5950,11 @@ impl<'a, 'e> Interp<'a, 'e> {
                     .hint(lonely_hint(&self.src[items[0].value.span.start..items[0].value.span.end], &items[0].name, &items[0].value.ty))
                     .into());
             }
-            // What a task of `Task.run` that has not started yet does may end the wait: a change
-            // of the value waits for the lock this fiber holds, but a cancel does not.
-            self.start_lazy()?;
-            if source.is_some_and(|source| source.borrow().cancelled) || (told && self.cut_now()) {
-                return Ok(true);
+            // What a task of `Task.run` that has not started yet does may end the wait. It runs
+            // until it waits itself, and tells nobody of what it changed, since this fiber does not
+            // wait yet: so this one looks again.
+            if self.start_lazy()? {
+                continue;
             }
             self.io.sched.lock().lock_waits.push(wait);
             if let Some(source) = source {

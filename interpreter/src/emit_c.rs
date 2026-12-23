@@ -20227,9 +20227,12 @@ fn sequence(names: &str, value: String) -> String {
     if names.is_empty() { value } else { format!("({{ {names}{value}; }})") }
 }
 
-/// Whether the block ends with a statement that leaves it: what follows would never run.
+/// Whether the block ends with a statement that leaves it on every path, also from inside a
+/// `lock` or an `if` with its `else`: what follows would never run. Lines of an async function
+/// after such an end are not only waste: a wait in them has a label the compiler of C takes for
+/// a way in, and it tells of a function that ends without a value.
 fn ends_by_leaving(block: &Block) -> bool {
-    matches!(block.last().map(|stmt| &stmt.kind), Some(StmtKind::Return(_) | StmtKind::Break(_) | StmtKind::Continue(_)))
+    crate::check::leaves(block, true)
 }
 
 /// The names of a pattern, each with the C line that declares it.

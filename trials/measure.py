@@ -697,11 +697,46 @@ def core_cases(which):
     return [(row[0], [operation, *map(str, row[which])], None) for operation, row in CORE_OPERATIONS.items()]
 
 
+# The operations of `tasks`: name -> (what the tables call it, COUNT and ROUNDS measured, those of the second input, and
+# those it is checked with). What COUNT is differs, and is said above each operation in `trials/tasks/sg`: how many
+# tasks, how much room in a channel. The second input is the other end of the same thing: few tasks in place of many, or
+# many in place of few. The rounds are such that SG took about 0.4 s when the trial was written (choice 4094), and are
+# never changed for a result.
+TASKS_OPERATIONS = {
+    "run": ("work given to another thread and waited for", (1, 20_000), (1000, 20), [(50, 2)]),
+    "run-all": ("pieces of a millisecond on every core", (1000, 5), (100, 45), [(4, 2)]),
+    "start-many": ("tasks alive at once", (1_000_000, 1), (1000, 800), [(1000, 2)]),
+    "tree": ("tasks that start ten tasks each", (1_000_000, 9), (1000, 8500), [(1, 1), (1000, 2)]),
+    "call": ("an async function that never waits", (1_000_000, 450), (1000, 450_000), [(100, 3)]),
+    "group": ("tasks of which a thousand run at once", (1_000_000, 2), (1000, 650), [(5000, 2)]),
+    "when-any": ("the first of many tasks to end", (1000, 850), (10, 150_000), [(100, 2)]),
+    "ping-pong": ("two tasks that ask and answer", (1, 2_500_000), (1000, 10_000), [(1, 1000), (10, 100)]),
+    "stream": ("numbers through a channel", (100, 10_000_000), (1, 3_000_000), [(100, 10_000), (1, 1000)]),
+    "many-senders": ("many tasks that send to one", (16, 150_000), (1000, 500), [(16, 1000)]),
+    "workers": ("tasks that take work from one channel", (16, 2_500_000), (1000, 500_000), [(16, 10_000)]),
+    "select": ("the first of two channels to have something", (100, 2_500_000), (1, 550_000), [(100, 10_000), (1, 1000)]),
+    "delay-many": ("tasks that wait two seconds at once", (1_000_000, 1), (10_000, 1), [(1000, 1)]),
+    "delay-short": ("a millisecond waited, again and again", (1, 300), (1000, 250), [(10, 20)]),
+    "timeout": ("answers waited for with a limit of time", (1, 850_000), (1000, 800), [(3, 200)]),
+    "cancel": ("tasks that wait an hour, cancelled", (100_000, 20), (100, 15_000), [(1000, 2)]),
+    "lock-alone": ("a lock nobody else wants", (1000, 85_000), (1, 85_000_000), [(100, 7)]),
+    "lock-shared": ("a lock many tasks want", (16, 2_500_000), (2, 30_000_000), [(16, 1000)]),
+    "lock-map": ("a map under a lock, many tasks", (16, 650_000), (2, 9_500_000), [(16, 1000)]),
+    "atomic-shared": ("an atomic number many tasks add to", (16, 550_000), (2, 60_000_000), [(16, 1000)]),
+    "lock-when": ("a queue under a lock, waited for", (100, 10_000_000), (1, 95_000), [(100, 10_000), (1, 1000)]),
+}
+
+
+def tasks_cases(which):
+    return [(row[0], [operation, *map(str, row[which])], None) for operation, row in TASKS_OPERATIONS.items()]
+
+
 # The programs of the public benchmark (choice 4060): name -> (the arguments it is checked with, those it is
 # measured with, the second ones). They are the site's own; its largest are measured, but where they run for
 # more than a few seconds or less than a tenth of one.
 PUBLIC_PROGRAMS = {
     "binarytrees": (["6", "10"], ["18"], ["15"]),
+    "coro-prime-sieve": (["1", "100"], ["4000"], ["1000"]),
     "fannkuch-redux": (["7", "9"], ["10"], ["11"]),
     "fasta": (["1000", "25000"], ["2500000"], ["250000"]),
     "knucleotide": (["{dna-25000}"], ["{dna-2500000}"], ["{dna-250000}"]),
@@ -753,6 +788,32 @@ TRIALS_CASES = {
             *core_cases(2),
             ("a log of 1 GB with 2,000,000 long paths", ["summary", "{core-paths}"], None),
             ("250,000 rows of long notes into HTML", ["page", "{core-notes}"], None),
+        ],
+    },
+    # The service asked at a steady rate is measured by `service.py`, since what is asked of it is how long its answers take.
+    "tasks": {
+        "check": [
+            *((f"{name}, {count}, {rounds} times", [name, str(count), str(rounds)], None)
+              for name, row in TASKS_OPERATIONS.items() for count, rounds in row[3]),
+            ("a small log", ["summary", "{small}"], None),
+            ("a small log of long paths", ["summary", "{small-core-paths}"], None),
+            ("lines that are not of a log", ["summary", "{readme}"], None),
+            ("an empty log", ["summary", "{empty}"], None),
+            ("a missing file", ["summary", "missing.log"], None),
+            ("a service that gives its work away", ["service", "500", "1", "long"], None),
+            ("a service that works where it runs", ["service", "500", "1", "short"], None),
+            ("an operation there is not", ["paint", "1000", "1"], None),
+            ("no tasks", ["run", "0", "1"], None),
+            ("a service nobody asks", ["service", "0", "1", "long"], None),
+            ("no command", [], None),
+        ],
+        "measure": [
+            *tasks_cases(1),
+            ("a log of 1 GB summed up on every core", ["summary", "{core-log}"], None),
+        ],
+        "closing": [
+            *tasks_cases(2),
+            ("a log of 1 GB with 2,000,000 long paths, on every core", ["summary", "{core-paths}"], None),
         ],
     },
     **{f"public/{program}": public_cases(program) for program in PUBLIC_PROGRAMS},
@@ -1398,6 +1459,8 @@ TRIALS_CASES = {
 RUST_FEATURES = {
     # The hash of `hashbrown` and Microsoft's allocator, which people take together for speed (choice 4061).
     "core": [("Rust fast", ["--features", "fast"])],
+    # The same, and the locks of `parking_lot` (choice 4094).
+    "tasks": [("Rust fast", ["--features", "fast"])],
     "std/compression": [("Rust zlib-rs", ["--features", "zlib-rs"])],
     # The library of C and assembly rustls takes by itself, with `ring`'s calls (choice 4046).
     "std/crypto": [("Rust aws-lc-rs", ["--no-default-features", "--features", "aws-lc-rs"])],
@@ -1822,12 +1885,12 @@ def verify(kind, args, error):
 
 def check(trial, built, cases, notes):
     """Every build must give the output and the exit code of the first. What a case's check
-    notes of each build goes into `notes`: case -> build -> note. The cases of the core and of the public
-    benchmark only read their inputs and write to their output, so several are checked at once; they are measured
+    notes of each build goes into `notes`: case -> build -> note. The cases of the core, of the tasks and of the
+    public benchmark only read their inputs and write to their output, so several are checked at once; they are measured
     one after another, as every other is."""
     # The inputs are made here, before anything is run, so that no two cases make one at the same time.
     ready = [(name, expand(words, trial), expand([stdin], trial)[0] if stdin else None, kind) for name, words, stdin, *kind in cases]
-    at_once = min(6, max(1, (os.cpu_count() or 1) // 2)) if trial == "core" or trial.startswith("public/") else 1
+    at_once = min(6, max(1, (os.cpu_count() or 1) // 2)) if trial in ("core", "tasks") or trial.startswith("public/") else 1
     with concurrent.futures.ThreadPoolExecutor(at_once) as pool:
         ok = all(list(pool.map(lambda case: check_case(trial, built, notes, *case), ready)))
     print(f"  {trial}: {len(cases)} cases, {'the same output from every build' if ok else 'NOT the same'}")

@@ -1,0 +1,95 @@
+// The end of an async function no path reaches, while a group of tasks is held: nothing is
+// written for it, or the compiler of C tells of a function that ends without a value.
+
+void one(long n) {
+    _ = n + 1
+}
+
+async long byLock(long n) {
+    long zero = 0
+    var total = new shared locked zero
+    var tasks = TaskGroup()
+    tasks.add(Task.run(one, n))
+    await tasks.whenAll()
+    lock total as t {
+        t += n
+        return t
+    }
+}
+
+async long byBranches(long n) {
+    var tasks = TaskGroup()
+    tasks.add(Task.run(one, n))
+    await tasks.whenAll()
+    if n > 1 {
+        return n
+    } else {
+        return 0 - n
+    }
+}
+
+async string byMatch(long n) {
+    var tasks = TaskGroup()
+    tasks.add(Task.run(one, n))
+    await tasks.whenAll()
+    match n {
+        1 => { return "one" }
+        2 => { return "two" }
+        _ => { return $"{n}".toString() }
+    }
+}
+
+async long byLoop(long n) {
+    var tasks = TaskGroup()
+    tasks.add(Task.run(one, n))
+    long at = 0
+    while true {
+        at += 1
+        await Task.delay(0)
+        if at == n {
+            await tasks.whenAll()
+            return at * 10
+        }
+    }
+}
+
+async long byRound(long n) {
+    long sum = 0
+    for i in 0..n {
+        var tasks = TaskGroup()
+        tasks.add(Task.run(one, i))
+        await tasks.whenAll()
+        if i == 2 {
+            sum += 100
+            break
+        } else {
+            sum += i
+            continue
+        }
+    }
+    return sum
+}
+
+async long byPanic(long n) {
+    var tasks = TaskGroup()
+    tasks.add(Task.run(one, n))
+    await tasks.whenAll()
+    if n > 0 {
+        return n * 2
+    } else {
+        panic("no number")
+    }
+}
+
+async void main() {
+    print(await byLock(5))
+    print(await byBranches(1))
+    print(await byBranches(7))
+    print(await byMatch(1))
+    print(await byMatch(2))
+    print(await byMatch(3))
+    print(await byLoop(4))
+    print(await byRound(2))
+    print(await byRound(9))
+    print(await byPanic(6))
+}

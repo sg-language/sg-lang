@@ -3376,6 +3376,45 @@ fn the_trial_of_a_service_that_lives_long() {
     }
 }
 
+/// The trial of `tasks` (choice 4093), run small, interpreted and compiled: each operation, given a number of tasks and of
+/// rounds, gives the number its versions in Go and in Rust give, and so does the log summed up on every core.
+#[test]
+fn the_trial_of_tasks() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_trial_of_tasks");
+    std::fs::write(dir.join("t.log"), "2026-11-01T00:00:02Z INFO  ada39@example.com PUT /api/items/710 in 762 ms: lock Größe\r\n2026-11-01T00:00:03Z TRACE alan46@example.com GET /login3497 in 809 ms: fetched 日本\nnot a line of a log\n2026-11-01T00:00:03Z INFO  ada39@example.com GET /api/items/710 in 12 ms:\n").unwrap();
+    let operations = [
+        ("run", "5", "2", "5056"), ("run-all", "2", "1", "1258"), ("start-many", "100", "2", "101232"), ("tree", "100", "2", "9900"),
+        ("call", "50", "2", "9105818511958399379"), ("group", "1500", "1", "763841"), ("when-any", "20", "2", "20632"),
+        ("ping-pong", "3", "20", "63"), ("stream", "5", "500", "124750"), ("many-senders", "4", "100", "79800"),
+        ("workers", "4", "200", "102613"), ("select", "5", "200", "59700"), ("delay-many", "20", "1", "10316"),
+        ("delay-short", "3", "5", "15"), ("timeout", "3", "20", "63"), ("cancel", "50", "2", "48758"),
+        ("lock-alone", "50", "2", "4238608162735194721"), ("lock-shared", "4", "200", "319600"), ("lock-map", "4", "200", "36038545"),
+        ("atomic-shared", "4", "200", "800"), ("lock-when", "5", "200", "19900"),
+    ];
+    let mut cases: Vec<(Vec<&str>, i32, String)> = operations.iter().map(|&(name, count, rounds, answer)| (vec![name, count, rounds], 0, format!("{answer}\n"))).collect();
+    let programs: [(&[&str], i32, &str); 6] = [
+        (&["summary", "t.log"], 0, "4 lines, 1 wrong, 2 paths, 2 users\n/login3497 1 809 809 809\n/api/items/710 2 774 12 12\nada39@example.com 2\nalan46@example.com 1\n"),
+        (&["summary", "missing.log"], 1, ""),
+        (&["paint", "60", "2"], 2, ""),
+        (&["run", "0", "1"], 2, ""),
+        (&["service", "0", "1", "long"], 2, ""),
+        (&[], 2, ""),
+    ];
+    cases.extend(programs.iter().map(|&(words, code, answer)| (words.to_vec(), code, answer.to_string())));
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("trials").join("tasks").join("sg");
+    run_both_ways(&dir, &source, "tasks", &cases);
+    // The service tells how long its answers took on the standard error (choice 4095), which `trials/service.py` reads.
+    for (kind, answers) in [("long", "50 answers, 2750320\n"), ("short", "50 answers, 2774752\n")] {
+        let (exit, printed, error) = ran(&Command::new(program(&dir, "tasks")).args(["service", "50", "1", kind]).current_dir(&dir).stdin(Stdio::null()).finished());
+        assert_eq!((exit, printed.as_str()), (0, answers), "{kind}: {error}");
+        let numbers: Vec<u64> = error.split([' ', ',', '\n']).filter_map(|word| word.parse().ok()).collect();
+        assert!(error.starts_with("microseconds: middle ") && numbers.len() == 4 && numbers.is_sorted(), "{kind}: {error}");
+    }
+}
+
 /// The programs of the public benchmark (choice 4060), run small, interpreted and compiled: each prints what the
 /// benchmark's own programs in Rust and, where the processor rounds as Rust does, in Go print.
 #[test]
@@ -3384,8 +3423,9 @@ fn the_trials_of_the_public_benchmark() {
         return;
     }
     let dir = work("the_trials_of_the_public_benchmark");
-    let cases: [(&str, &[&str], &str); 8] = [
+    let cases: [(&str, &[&str], &str); 9] = [
         ("binarytrees", &["6"], "stretch tree of depth 7\t check: 255\n64\t trees of depth 4\t check: 1984\n16\t trees of depth 6\t check: 2032\nlong lived tree of depth 6\t check: 127\n"),
+        ("coro-prime-sieve", &["12"], "2\n3\n5\n7\n11\n13\n17\n19\n23\n29\n31\n37\n"),
         ("fannkuch-redux", &["6"], "49\nPfannkuchen(6) = 10\n"),
         ("fasta", &["20"], ">ONE Homo sapiens alu\nGGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTT\n>TWO IUB ambiguity codes\ncttBtatcatatgctaKggNcataaaSatgtaaaDcDRtBggDtctttataattcBgtcg\n>THREE Homo sapiens frequency\ntacgtgtagcctagtgtttgtgttgcgttatagtctatttgtggacacagtatggtcaaa\ntgacgtcttttgatctgacggcgttaacaaagatactctg\n"),
         ("lru", &["10", "1000"], "74\n926\n"),

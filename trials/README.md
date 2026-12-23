@@ -22,7 +22,8 @@ that keep it fair, in [How it is measured](../benchmarks/method.md). This folder
 | [giftool](giftool) | A GIF read, changed and written again: LZW by hand, cropped, flipped, turned, drawn whole (`--unoptimize`) and cut to what changed (`-O1`, `-O2`); `--info` byte for byte as `gifsicle -I`; held to a model in Python and to gifsicle (choices 1874-1881) | 179 |
 | [lox](lox) | An interpreter of Lox after clox, the bytecode interpreter of *Crafting Interpreters*: compiler, machine, closures, classes and a collector over a heap of handles, NaN boxing; held byte for byte to clox on the book's 246 tests and 5,000 programs from a seed, and measured against it (choices 1883-1894); SG and clox only | 181 |
 | [core](core) | The ordinary operations of `List`, `HashMap`, `HashSet`, `string`, `sort` and `shared`, 36 of them, each alone, and two programs that use them together: a log of 1 GB summed up and CSV into HTML; and a service that lives long, whose memory [`memory.py`](memory.py) looks at from outside, under load and after it; why each is there is on [its page](core/README.md); SG, Go and Rust | choices 4059, 4076 |
-| [public](public) | Nine programs of a public benchmark, most of them from The Computer Language Benchmarks Game, the Go and Rust ones as they are published; which and why is on [its page](public/README.md); SG, Go and Rust | choice 4060 |
+| [tasks](tasks) | The ordinary operations of tasks, channels, the clock and values shared between tasks, 21 of them, each alone; the log of 1 GB summed up on every core; and a service asked at a steady rate, whose answers [`service.py`](service.py) times; why each is there is on [its page](tasks/README.md); SG, Go and Rust | choices 4093-4095 |
+| [public](public) | Ten programs of a public benchmark, most of them from The Computer Language Benchmarks Game, the Go and Rust ones as they are published; which and why is on [its page](public/README.md); SG, Go and Rust | choices 4060, 4096 |
 | [depot](depot) | A store of items and files over HTTP: its server and its client in SG, Go and Rust, each client sending the requests of a scenario made from a seed to each server, every answer held to a model in Python (choices 3444-3450) | choice 3444 |
 
 The modules of `std` are measured the same way, each in `trials/std/<module>` (choices 1553, 1629-1637),
@@ -136,6 +137,7 @@ python3 trials/measure.py --check       # only that the outputs are the same
 python3 trials/measure.py --tables FILE # the tables again, from the numbers a run kept in trials/target/results
 SG_COMPILER=path python3 trials/measure.py --only sg grep   # another build of sg, only the builds of SG
 python3 trials/memory.py                # what a service that lives long holds of memory (--linux: in podman)
+python3 trials/service.py               # how long a service asked at a steady rate lets its users wait
 ```
 
 How the time, the memory, the size and the lines are taken, and how each language is built, is in
