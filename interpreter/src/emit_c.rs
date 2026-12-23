@@ -691,6 +691,23 @@ fn unwinds(prog: &Program, tests: bool) -> bool {
     found
 }
 
+/// What `owns_closing` calls the values an `Items` keeps among the types it has looked into: no name of a type.
+const KEPT: &str = "Items ";
+
+/// The types of the values the program gives an `Items` to keep, each once: what a value of the
+/// type `Items` may hold, which its type does not say.
+fn items_given(prog: &Program, tests: bool) -> Vec<Ty> {
+    let mut given: Vec<Ty> = Vec::new();
+    crate::ffi::each_expr(prog, tests, &mut |expr| {
+        if let ExprKind::Method { callee: Callee::Items(ItemsCall::Set, kept, _), .. } = &expr.kind {
+            if !given.contains(kept) {
+                given.push(kept.clone());
+            }
+        }
+    });
+    given
+}
+
 /// Whether the C of a program unwinds a panic, and is compiled so (`cc::compile_flags`).
 pub fn unwinds_in(code: &str) -> bool {
     code.contains("\n#define SG_UNWIND 1\n")
@@ -753,6 +770,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         sums: Vec::new(),
         temps: 0,
         unwinds: unwinds(prog, tests),
+        items_given: items_given(prog, tests),
         grouping: None,
         frame_drops: std::cell::RefCell::new(Vec::new()),
         asked: std::cell::RefCell::new(HashMap::new()),
@@ -3379,6 +3397,8 @@ struct Emitter<'a> {
     /// were first met, each with what the checker wrote to tell it from every other: the table
     /// of each is written with those of the interfaces (`item_table`).
     kept_types: Vec<(String, Ty, Span)>,
+    /// The types of the values the program gives an `Items` to keep (`items_given`).
+    items_given: Vec<Ty>,
     /// The functions the code takes as async function values, async or not (choice 3605), with the
     /// type each is taken as: each has a record (choice 3606), written once every body is (`records_written`).
     kept_records: Vec<(String, Ty, Span)>,
@@ -5953,6 +5973,13 @@ impl<'a> Emitter<'a> {
     fn owns_closing(&self, ty: &Ty, seen: &mut Vec<String>, writers: bool) -> bool {
         match ty {
             Ty::Writer => writers,
+            // What an `Items` keeps: any of the values the program gives one. None of them ends with
+            // `disposeAsync` (choice 4085).
+            Ty::Item => {
+                writers
+                    && !seen.iter().any(|name| name == KEPT)
+                    && self.once("keeps a writer", KEPT, || self.items_given.iter().any(|ty| self.owns_closing(ty, &mut vec![KEPT.to_string()], true)))
+            }
             // Behind an interface: a value of any type that has it.
             Ty::Interface(name) => {
                 if seen.contains(name) {

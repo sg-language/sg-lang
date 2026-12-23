@@ -730,7 +730,9 @@ if tenant is not null {
 ```
 
 An `Items` owns what it keeps, so it keeps only what owns itself: a value that borrows (`read T`, a slice, a
-struct `<from source>`) is refused, and so is `$"..."` before `.toString()`. It has one owner: it is moved, not
+struct `<from source>`) is refused, and so is `$"..."` before `.toString()`. A value that ends with
+`disposeAsync`, or that holds one, is refused too: only an async function awaits its end, and the type `Items` does not say
+that there is one. Keep it under a name, in a field or in a `HashMap<string, Session>`. An `Items` has one owner: it is moved, not
 copied, and is not compared, printed or gone over with `for`. It stays in the task that made it, since what
 it keeps may be of a type that does; neither a `static` nor a `locked` value holds one. A field of the type
 that a literal leaves out starts with nothing in it.

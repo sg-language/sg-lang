@@ -1,0 +1,14 @@
+// What an `Items` never keeps is not asked of it either.
+struct Session : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"closed {this.name}")
+    }
+}
+
+async void main() {
+    var items = Items()
+    var session = items.take<Session>("session")
+}

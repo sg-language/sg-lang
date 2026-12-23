@@ -1104,7 +1104,8 @@ The items are the request's. A request finds them empty, on a connection that se
 and what is left in them when the request has been served is let go then, in the order it was kept, after
 the answer has gone; so is what a request that failed kept. `get` gives `null` for a key nothing was kept
 under and for a value of another type, so two parts that pick the same key by chance do not read each other's
-value as their own; a key with the name of its part in front, `"tenants.current"`, keeps them apart.
+value as their own; a key with the name of its part in front, `"tenants.current"`, keeps them apart. A value that
+ends with `disposeAsync` is not kept here, as in every `Items`.
 
 ## A stream of events
 

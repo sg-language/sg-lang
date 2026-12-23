@@ -1,0 +1,12 @@
+text: in a variable
+text: in a struct
+/
+text: in a field
+text: in another Items
+text: in a list
+text: by a generic function
+text: cleared
+text: cleared through a borrow
+text: written over
+text: taken out
+text: cleared by a function that does not wait

@@ -1,0 +1,130 @@
+// A writer an `Items` keeps is closed where the function that ends it goes on, as one in a list
+// is: the next line finds the file whole, though the type `Items` does not say what is in it.
+struct Log {
+    StreamWriter writer
+    string name
+}
+
+struct Request {
+    string path
+    Items items
+}
+
+async Result<StreamWriter, IoError> opened(string path, string line) {
+    var writer = try await File.createAsync(path)
+    try await writer.writeAsync(line)
+    return Ok(writer)
+}
+
+async Result<void, IoError> inVariable(string path) {
+    var items = Items()
+    items.set("log", try await opened(path.clone(), "in a variable"))
+    return Ok()
+}
+
+async Result<void, IoError> inStruct(string path) {
+    var items = Items()
+    items.set("log", Log { writer = try await opened(path.clone(), "in a struct"), name = "a" })
+    return Ok()
+}
+
+async Result<void, IoError> inField(string path) {
+    var request = Request { path = "/", items = Items() }
+    request.items.set("log", try await opened(path.clone(), "in a field"))
+    print(request.path)
+    return Ok()
+}
+
+async Result<void, IoError> inItems(string path) {
+    var inner = Items()
+    inner.set("log", try await opened(path.clone(), "in another Items"))
+    var outer = Items()
+    outer.set("inner", inner)
+    return Ok()
+}
+
+async Result<void, IoError> inList(string path) {
+    var all = List<Items>()
+    var items = Items()
+    items.set("log", try await opened(path.clone(), "in a list"))
+    all.add(items)
+    return Ok()
+}
+
+void keep<T>(ref Items items, T value) {
+    items.set("kept", value)
+}
+
+async Result<void, IoError> inGeneric(string path) {
+    var items = Items()
+    keep(ref items, try await opened(path.clone(), "by a generic function"))
+    return Ok()
+}
+
+async Result<string, IoError> cleared(string path) {
+    var items = Items()
+    items.set("log", try await opened(path.clone(), "cleared"))
+    items.clear()
+    return await File.readTextAsync(path)
+}
+
+async Result<string, IoError> clearedLent(string path, ref Items items) {
+    items.set("log", try await opened(path.clone(), "cleared through a borrow"))
+    items.clear()
+    return await File.readTextAsync(path)
+}
+
+async Result<string, IoError> setAgain(string path) {
+    var items = Items()
+    items.set("log", try await opened(path.clone(), "written over"))
+    items.set("log", 1)
+    return await File.readTextAsync(path)
+}
+
+async Result<string, IoError> taken(string path) {
+    var items = Items()
+    items.set("log", try await opened(path.clone(), "taken out"))
+    _ = items.take<StreamWriter>("log")
+    return await File.readTextAsync(path)
+}
+
+void empties(ref Items items) {
+    items.clear()
+}
+
+async Result<string, IoError> byAnother(string path) {
+    var items = Items()
+    items.set("log", try await opened(path.clone(), "cleared by a function that does not wait"))
+    empties(ref items)
+    return await File.readTextAsync(path)
+}
+
+async void reads(string path, Result<void, IoError> done) {
+    if done is Error(error) {
+        print($"error {error}")
+    }
+    show(await File.readTextAsync(path))
+}
+
+void show(Result<string, IoError> found) {
+    match found {
+        Ok(text) => print($"text: {text}")
+        Error(error) => print($"error {error}")
+    }
+}
+
+async void main(List<string> args) {
+    var path = $"{args[0]}/log.txt".toString()
+    await reads(path.clone(), await inVariable(path.clone()))
+    await reads(path.clone(), await inStruct(path.clone()))
+    await reads(path.clone(), await inField(path.clone()))
+    await reads(path.clone(), await inItems(path.clone()))
+    await reads(path.clone(), await inList(path.clone()))
+    await reads(path.clone(), await inGeneric(path.clone()))
+    show(await cleared(path.clone()))
+    var items = Items()
+    show(await clearedLent(path.clone(), ref items))
+    show(await setAgain(path.clone()))
+    show(await taken(path.clone()))
+    show(await byAnother(path.clone()))
+}

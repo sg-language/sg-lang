@@ -1,0 +1,19 @@
+// A function with a type parameter keeps what each call gives it.
+struct Session : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"closed {this.name}")
+    }
+}
+
+void keep<T>(ref Items items, T value) {
+    items.set("kept", value)
+}
+
+async void main() {
+    var items = Items()
+    keep(ref items, 1)
+    keep(ref items, Session { name = "a" })
+}
