@@ -470,7 +470,7 @@ fn sanitizer_flags(work: &Path) -> Vec<String> {
     static FLAGS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     FLAGS
         .get_or_init(|| {
-            let full = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"].map(String::from).to_vec();
+            let full = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all", BLOCK_SITES].map(String::from).to_vec();
             if !cfg!(windows) {
                 return full;
             }
@@ -521,6 +521,11 @@ const LARGE_C: usize = 3_000_000;
 /// compile, 29 so, and 40 programs of the tests together 111 s, 53 so. A debugger still shows the
 /// lines of such a build, not its variables; the tests of the debugger build their own.
 const SANITIZED_DEBUG: &str = "-g1";
+
+/// Given to every build of SG's C under the address or the thread sanitizer: a program that ends
+/// with blocks left then tells where each was taken (choice 4089, `sg_left_tell` in `core.c`). A
+/// leak that shows once in some thousand runs, on a machine of CI, is found from that one run.
+const BLOCK_SITES: &str = "-DSG_BLOCK_SITES";
 
 /// How long a compiled program, or one the interpreter runs in a process of its own, may run in
 /// the tests before it is taken for hung: far more than any needs under the sanitizers.
@@ -1454,7 +1459,7 @@ fn compiled() {
         let raced_binary = program_at(&work, &format!("{stem}-tsan"));
         let raced_cc = (sanitizers && threads && !cfg!(windows)).then(|| {
             let mut cc = c_command();
-            cc.args(["-std=c11", "-O0", "-g", "-ffp-contract=off", "-fsanitize=thread", "-o"]).arg(&raced_binary).args(c_input(&c_file)).args(libraries_of(&code, &raced_binary)).arg("-lm").arg("-pthread");
+            cc.args(["-std=c11", "-O0", "-g", "-ffp-contract=off", "-fsanitize=thread", BLOCK_SITES, "-o"]).arg(&raced_binary).args(c_input(&c_file)).args(libraries_of(&code, &raced_binary)).arg("-lm").arg("-pthread");
             ready(cc, &code)
         });
         let given = given(path, &work.join("io").join(&stem));
@@ -1953,7 +1958,7 @@ fn compiled_small_pools() {
         if sanitizers && (cfg!(windows) || address) {
             cc.args(sanitizer_flags(&work));
         } else if sanitizers {
-            cc.arg("-fsanitize=thread");
+            cc.args(["-fsanitize=thread", BLOCK_SITES]);
         } else {
             cc.args(warnings(stem));
         }
@@ -1995,7 +2000,7 @@ fn compiled_source_let_go_as_it_fires() {
     if sanitizers {
         builds.push(("paused-address", sanitizer_flags(&work)));
         if !cfg!(windows) {
-            builds.push(("paused-thread", vec!["-fsanitize=thread".to_string()]));
+            builds.push(("paused-thread", vec!["-fsanitize=thread".to_string(), BLOCK_SITES.to_string()]));
         }
     }
     let failures: Vec<String> = in_parallel(&builds, |(label, flags)| {
@@ -2045,7 +2050,7 @@ fn compiled_delays_stop_while_the_machine_sleeps() {
     if sanitizers {
         builds.push(("address", sanitizer_flags(&work)));
         if !cfg!(windows) {
-            builds.push(("thread", vec!["-fsanitize=thread".to_string()]));
+            builds.push(("thread", vec!["-fsanitize=thread".to_string(), BLOCK_SITES.to_string()]));
         }
     }
     let failures: Vec<String> = in_parallel(&builds, |(label, flags)| {
@@ -2090,7 +2095,7 @@ fn compiled_make_unique_with_the_count_held() {
     if sanitizers {
         builds.push(("held-address", sanitizer_flags(&work)));
         if !cfg!(windows) {
-            builds.push(("held-thread", vec!["-fsanitize=thread".to_string()]));
+            builds.push(("held-thread", vec!["-fsanitize=thread".to_string(), BLOCK_SITES.to_string()]));
         }
     }
     let failures: Vec<String> = in_parallel(&builds, |(label, flags)| {
@@ -2854,7 +2859,7 @@ fn shutdown_on_signals_here() {
         let code = sg::emit_c_sources(&sources, true).unwrap();
         let c_file = work.join("shutdown.c");
         std::fs::write(&c_file, &code).unwrap();
-        for (name, flags) in [("compiled", &["-O1"][..]), ("compiled under the thread sanitizer", &["-O1", "-g", "-fsanitize=thread"][..])] {
+        for (name, flags) in [("compiled", &["-O1"][..]), ("compiled under the thread sanitizer", &["-O1", "-g", "-fsanitize=thread", BLOCK_SITES][..])] {
             let binary = work.join(name.replace(' ', "-"));
             let cc = std::process::Command::new("cc").arg("-std=c11").args(flags).args(warnings("")).arg("-o").arg(&binary).args(c_input(&c_file)).args(sg::emit_c::link_flags(&code)).arg("-lm").arg("-pthread").output().unwrap();
             assert!(cc.status.success(), "the C compiler rejected examples/shutdown ({name}):\n{}", String::from_utf8_lossy(&cc.stderr));
@@ -3477,6 +3482,50 @@ fn block_count_sees_a_leak() {
     }
     let release = sg::emit_c_sources(&sg::Sources::single(program, "release.sg"), false).unwrap();
     assert!(release.contains("#define SG_COUNT 0\n"));
+}
+
+/// Where the blocks left at the end were taken, as `BLOCK_SITES` has it told, tried on a program made
+/// to leave two: one never given back, and one a thread gives back a moment after the end, which is
+/// no leak and is told apart. Windows has no calls to ask the sanitizers for.
+#[test]
+#[cfg(not(windows))]
+fn block_sites_tell_where() {
+    if std::env::var_os("SG_NO_SANITIZERS").is_some() {
+        return;
+    }
+    let work = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("block-sites");
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).unwrap();
+    let code = sg::emit_c("void main() {\n    print(\"one\")\n}\n", "left.sg", true).unwrap();
+    let (check, main) = ("#if SG_COUNT\n    if (SG_BLOCKS_LEFT(\"the program\", 0)) return 1;", "\nstatic int sg_main(");
+    assert!(code.contains(check) && code.contains(main), "the place to leak at is not in the C");
+    let later = "\n#include <pthread.h>\n#include <time.h>\nstatic void* gives_back_later(void* p) { nanosleep(&(struct timespec){ 0, 100000000 }, NULL); free(p); return NULL; }\n\
+                 __attribute__((noinline)) static void* taken_for_good(void) { return malloc(24); }\n__attribute__((noinline)) static void* taken_for_a_moment(void) { return malloc(24); }\n\
+                 static void leaves_two(void) { pthread_t thread; (void)taken_for_good(); pthread_create(&thread, NULL, gives_back_later, taken_for_a_moment()); pthread_detach(thread); }\nstatic int sg_main(";
+    let c_file = work.join("left.c");
+    std::fs::write(&c_file, code.replacen(main, later, 1).replacen(check, &format!("    leaves_two();\n{check}"), 1)).unwrap();
+    for flags in [&["-fsanitize=address", BLOCK_SITES][..], &["-fsanitize=thread", BLOCK_SITES][..], &["-fsanitize=thread"][..]] {
+        let binary = program_at(&work, &flags.concat().replace(['-', '='], ""));
+        let cc = c_command().args(["-std=c11", "-O0", "-g", "-pthread"]).args(flags).arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
+        assert!(cc.status.success(), "{flags:?}: {}", String::from_utf8_lossy(&cc.stderr));
+        // LeakSanitizer would tell of the first block too, in words of its own.
+        let run = std::process::Command::new(&binary).env("ASAN_OPTIONS", "detect_leaks=0").output().unwrap();
+        let said = String::from_utf8_lossy(&run.stderr);
+        assert!(!run.status.success() && said.contains("leak: the program ended with 2 blocks of memory never given back"), "{flags:?}: {said}");
+        // The calls of a block follow the line that says how many were taken there.
+        let told = |function: &str| said.split("\n  ").find(|part| part.contains(function)).map(str::to_string);
+        let before = |function: &str| {
+            let at = said.find(function)?;
+            said[..at].lines().rfind(|line| line.contains(" taken here, ")).map(str::trim)
+        };
+        if flags.contains(&BLOCK_SITES) {
+            assert_eq!(before("taken_for_good"), Some("1 taken here, 0 of them given back within 0.3 s of the end:"), "{flags:?}: {said}");
+            assert_eq!(before("taken_for_a_moment"), Some("1 taken here, 1 of them given back within 0.3 s of the end:"), "{flags:?}: {said}");
+            assert!(told("leaves_two").is_some_and(|line| line.contains("left.c:")), "{flags:?}: {said}");
+        } else {
+            assert!(!said.contains("taken here"), "{flags:?}: {said}");
+        }
+    }
 }
 
 /// A `CancellationSource` set to cancel itself later and then let go is seen by nobody, so the

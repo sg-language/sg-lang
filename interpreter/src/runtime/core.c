@@ -906,17 +906,144 @@ static void sg_out_end(void) {
 #endif
 #if SG_COUNT
 static int64_t sg_blocks;
+/* Only in the tests (`-DSG_BLOCK_SITES`, choice 4089): the blocks taken and not given back are kept
+   in a list too, and when some are left at the end it is told where each was taken. The address
+   sanitizer and the thread sanitizer know the calls that took a block, and are asked for them; so
+   without one of the two, and on Windows, the word does nothing. The list is read and written
+   relaxed, as the count is: a lock here would put the threads in an order that the program does not
+   have, and hide a race from the thread sanitizer. */
+#if defined(SG_BLOCK_SITES) && !defined(_WIN32)
+#if defined(__SANITIZE_THREAD__)
+#define SG_LEFT_BY_THREAD 1
+#elif defined(__SANITIZE_ADDRESS__)
+#define SG_LEFT_BY_ADDRESS 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define SG_LEFT_BY_THREAD 1
+#elif __has_feature(address_sanitizer)
+#define SG_LEFT_BY_ADDRESS 1
+#endif
+#endif
+#endif
+#if defined(SG_LEFT_BY_THREAD) || defined(SG_LEFT_BY_ADDRESS)
+#include <time.h>
+extern void __sanitizer_symbolize_pc(void* call, const char* format, char* out, size_t most);
+/* The calls that took a block, the last first, and how many they are. */
+#ifdef SG_LEFT_BY_THREAD
+extern int __tsan_get_alloc_stack(void* p, void** calls, size_t most, int* thread, int* os_thread);
+static int sg_block_calls(void* p, void** calls, size_t most) {
+    int thread = 0, os_thread = 0;
+    return __tsan_get_alloc_stack(p, calls, most, &thread, &os_thread);
+}
+#else
+extern size_t __asan_get_alloc_stack(void* p, void** calls, size_t most, int* thread);
+#if defined(__APPLE__)
+#include <dlfcn.h>
+#endif
+static int sg_block_calls(void* p, void** calls, size_t most) {
+    size_t (*ask)(void*, void**, size_t, int*) = __asan_get_alloc_stack;
+#if defined(__APPLE__)
+    /* The system has a function of that name too, which knows nothing, and a program linked with
+       `-lm` gets that one: the sanitizer's own is asked for in the library it is in. */
+    Dl_info in;
+    void* sanitizer = dladdr((void*)__sanitizer_symbolize_pc, &in) ? dlopen(in.dli_fname, RTLD_NOLOAD | RTLD_LAZY) : NULL;
+    void* own = sanitizer ? dlsym(sanitizer, "__asan_get_alloc_stack") : NULL;
+    if (own) memcpy(&ask, &own, sizeof own);
+#endif
+    int thread = 0;
+    return (int)ask(p, calls, most, &thread);
+}
+#endif
+#define SG_LEFT_PLACES (1u << 20)
+#define SG_LEFT_LOOK 256
+static void* sg_left_at[SG_LEFT_PLACES];
+/* The blocks there was no place for near their own: told, so that the list is not taken for whole. */
+static int64_t sg_left_missed;
+static inline void** sg_left_place(const void* p, unsigned i) {
+    return &sg_left_at[((size_t)((uint64_t)(uintptr_t)p * 0x9E3779B97F4A7C15u >> 44) + i) % SG_LEFT_PLACES];
+}
+static void sg_left_add(void* p) {
+    for (unsigned i = 0; i < SG_LEFT_LOOK; i++) {
+        void* none = NULL;
+        if (__atomic_compare_exchange_n(sg_left_place(p, i), &none, p, false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) return;
+    }
+    __atomic_fetch_add(&sg_left_missed, 1, __ATOMIC_RELAXED);
+}
+static bool sg_left_is(const void* p, bool drop) {
+    for (unsigned i = 0; i < SG_LEFT_LOOK; i++) {
+        void** site = sg_left_place(p, i);
+        if (__atomic_load_n(site, __ATOMIC_RELAXED) != p) continue;
+        if (drop) __atomic_store_n(site, NULL, __ATOMIC_RELAXED);
+        return true;
+    }
+    return false;
+}
+/* Every block of the list, those the runtime keeps too, since only their number is known: those
+   taken by the same calls together, and how many of them were given back a moment later, which is a
+   thread that had not come to its end and no leak. */
+static void sg_left_tell(void) {
+    enum { MOST = 512, DEEP = 24 };
+    static void* blocks[MOST];
+    static void* calls[MOST][DEEP];
+    static int deep[MOST];
+    int count = 0;
+    int64_t more = 0;
+    for (size_t i = 0; i < SG_LEFT_PLACES; i++) {
+        void* p = __atomic_load_n(&sg_left_at[i], __ATOMIC_RELAXED);
+        if (!p) continue;
+        if (count == MOST) { more++; continue; }
+        blocks[count] = p;
+        int n = sg_block_calls(p, calls[count], DEEP);
+        deep[count++] = n < 0 ? 0 : n;
+    }
+    nanosleep(&(struct timespec){ 0, 300000000 }, NULL);
+    fprintf(stderr, "  the blocks there were, with those the runtime keeps, and the calls that took them (%lld not shown, %lld not in the list):\n", (long long)more,
+        (long long)__atomic_load_n(&sg_left_missed, __ATOMIC_RELAXED));
+    for (int i = 0; i < count; i++) {
+        if (!blocks[i]) continue;
+        int same = 0, late = 0;
+        for (int k = i; k < count; k++) {
+            if (!blocks[k] || deep[k] != deep[i] || memcmp(calls[k], calls[i], sizeof(void*) * (size_t)deep[i]) != 0) continue;
+            same++;
+            if (!sg_left_is(blocks[k], false)) late++;
+            if (k > i) blocks[k] = NULL;
+        }
+        fprintf(stderr, "  %d taken here, %d of them given back within 0.3 s of the end:\n", same, late);
+        for (int c = 0; c < deep[i]; c++) {
+            char told[1024] = { 0 };
+            __sanitizer_symbolize_pc((char*)calls[i][c] - 1, "%f %L", told, sizeof told - 1);
+            fprintf(stderr, "      %s\n", told);
+        }
+    }
+}
+#define SG_LEFT_ADD(p) sg_left_add(p)
+#define SG_LEFT_DROP(p) ((void)sg_left_is(p, true))
+#define SG_LEFT_TELL() sg_left_tell()
+#else
+#define SG_LEFT_ADD(p) ((void)0)
+#define SG_LEFT_DROP(p) ((void)0)
+#define SG_LEFT_TELL() ((void)0)
+#endif
 static inline void* sg_counted(void* p) {
-    if (p) __atomic_fetch_add(&sg_blocks, 1, __ATOMIC_RELAXED);
+    if (p) {
+        __atomic_fetch_add(&sg_blocks, 1, __ATOMIC_RELAXED);
+        SG_LEFT_ADD(p);
+    }
     return p;
 }
 static inline void* sg_counted_realloc(void* old, size_t size) {
+    /* Out of the list before the block can be another's. */
+    if (old) SG_LEFT_DROP(old);
     void* p = (realloc)(old, size);
     if (p && !old) __atomic_fetch_add(&sg_blocks, 1, __ATOMIC_RELAXED);
+    if (p) SG_LEFT_ADD(p);
     return p;
 }
 static inline void sg_counted_free(void* p) {
-    if (p) __atomic_fetch_sub(&sg_blocks, 1, __ATOMIC_RELAXED);
+    if (p) {
+        __atomic_fetch_sub(&sg_blocks, 1, __ATOMIC_RELAXED);
+        SG_LEFT_DROP(p);
+    }
     (free)(p);
 }
 #define malloc(size) sg_counted((malloc)(size))
@@ -939,6 +1066,7 @@ static bool sg_blocks_left(const char* ended, int64_t before) {
     if (left > 0) fprintf(stderr, "leak: %s ended with %lld %s of memory never given back\n", ended, (long long)left, left == 1 ? "block" : "blocks");
     else fprintf(stderr, "leak: %s gave back %lld %s of memory more than it took\n", ended, (long long)-left, left == -1 ? "block" : "blocks");
     fputs("  note: safe SG gives back every block it takes, so this is a mistake in sg\n", stderr);
+    if (left > 0) SG_LEFT_TELL();
     return true;
 }
 #if SG_LOG
