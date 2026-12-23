@@ -1,5 +1,5 @@
 /* The threads of `Task.run` that wait for the next task, `sg_spare`, on their own. `compiled_spare_threads` puts this after
-   the C of a small program, whose `main` it renames. Built with a short `SG_SPARE_NS` (`SHORT`) the threads end all the
+   the C of a small program, whose `main` it renames. Built with a short `SG_SPARE_NS` (`ENDS_SOON`) the threads end all the
    time, just as a task is given to them; built without it none ends, so how many there are is known. */
 #undef main
 enum { MANY = 40, ROUNDS = 25 };
@@ -103,10 +103,10 @@ static void one_after_another(sg_task* t) {
 
 /* A task that needs `from` blocks of 256 KB of its stack. (With the address kept nowhere a compiler makes a few single
    bytes of the block, and the stack stays shallow.) */
-static volatile char* volatile lowest;
+static volatile uintptr_t lowest;
 __attribute__((noinline)) static int64_t deeper(int64_t left) {
     volatile char room[256 << 10];
-    lowest = room;
+    lowest = (uintptr_t)room;
     for (size_t i = 0; i < sizeof room; i += 4096) room[i] = (char)left;
     return left <= 1 ? 1 : deeper(left - 1) + (room[4096] == (char)left);
 }
@@ -119,7 +119,7 @@ int main(void) {
         starts(&own, adds_one, i);
         if (ends(&own) != i + 1) hurt("a task gave something else");
     }
-#ifndef SHORT
+#ifndef ENDS_SOON
     if (threads_met != 1) hurt("one task after another took more than one thread");
 #endif
     for (int round = 0; round < ROUNDS; round++) {
@@ -129,7 +129,7 @@ int main(void) {
             if (ends(&all[i]) != i + 1) hurt("a task that waits for the others gave something else");
         }
     }
-#ifndef SHORT
+#ifndef ENDS_SOON
     if (threads_met != MANY) hurt("tasks at once took more threads than there were tasks");
 #endif
     for (int i = 0; i < 4; i++) starts(&all[i], starts_more, 3);
@@ -140,7 +140,7 @@ int main(void) {
     for (int i = 0; i < 8; i++) {
         if (ends(&all[i]) != 300) hurt("tasks one after another gave something else");
     }
-#ifdef SHORT
+#ifdef ENDS_SOON
     settles(0, "a thread with no task did not end");
 #else
     /* All sleep. The one taken next goes 8 MB deep and ends; one that goes 1 MB deep stays. */

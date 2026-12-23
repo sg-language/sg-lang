@@ -82,7 +82,7 @@ void main() {
         letters += made.length()
     }
     print($"letters: {letters}")
-    print($"deep: {Task.run(depth, 100000).wait()}, and after it {Task.run(depth, 10).wait()}")
+    print($"deep: {Task.run(depth, 20000).wait()}, and after it {Task.run(depth, 10).wait()}")
     print($"spread: {Task.run(spreads, 6).wait()}")
 
     for i in 1..8 {

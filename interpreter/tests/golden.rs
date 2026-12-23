@@ -2227,7 +2227,7 @@ fn compiled_spare_threads() {
     let own = std::fs::read_to_string(root.join("tests/runtime/spare.c")).unwrap();
     let c_file = work.join("spare.c");
     std::fs::write(&c_file, format!("#define main sg_program_main\n{runtime}\n#if !defined(_WIN32)\n#include <sys/wait.h>\n#endif\n{own}")).unwrap();
-    let short = ["-DSHORT", "-DSG_SPARE_NS=200000"];
+    let short = ["-DENDS_SOON", "-DSG_SPARE_NS=200000"];
     let flags = |words: &[&str]| words.iter().map(|word| word.to_string()).collect::<Vec<_>>();
     // (the label, the flags)
     let mut builds: Vec<(&str, Vec<String>)> = vec![

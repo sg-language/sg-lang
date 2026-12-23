@@ -320,8 +320,7 @@ __attribute__((noinline)) static void sg_bounded_run(sg_task* task) {
    came for `SG_SPARE_NS`. To start a thread takes the system four times as long as to wake one, and
    fifty times as long as one that is awake takes to see its task (M3 Max). The one that came last is
    taken first: its stack and its memory are in the cache, and those below it, which are too many,
-   end. A task never waits for a thread: with none spare, one is started. A library keeps none: the
-   program that loaded it may let go of it. */
+   end. A task never waits for a thread: with none spare, one is started. */
 #ifndef SG_SPARE_NS
 #define SG_SPARE_NS ((int64_t)10 * 1000000000)
 #endif
@@ -336,7 +335,6 @@ typedef struct sg_spare {
     sg_mtx m;
     sg_cnd c;
 } sg_spare;
-#if !SG_LIBRARY
 static sg_mtx sg_spares_lock = SG_MTX_INIT;
 /* The one that came last; read without the lock too, to see whether there is any. */
 static sg_spare* sg_spares = NULL;
@@ -465,15 +463,12 @@ static sg_task* sg_spare_next(sg_spare* s) {
     SG_SPARE_WAKES();
     return task;
 }
-#endif
 static SG_THREAD_MAIN(sg_task_main, p) {
     sg_task* task = p;
     sg_me_join(task->order);
-#if !SG_LIBRARY
     sg_spare me;
     sg_mtx_init(&me.m);
     sg_cnd_init(&me.c);
-#endif
     do {
         sg_task_now = task;
 #if SG_UNWIND
@@ -487,13 +482,6 @@ static SG_THREAD_MAIN(sg_task_main, p) {
         sg_thread_let_go();
         sg_task_now = NULL;
         sg_me.at = NULL;
-#if SG_LIBRARY
-        sg_me_leave();
-        sg_task_ended(task);
-        /* After whoever waits for it was told, and counted awake. */
-        sg_live_down(NULL);
-        task = NULL;
-#else
         /* It is spare before its end is told, so that a program which starts a task, waits for it and
            starts another needs one thread: that one waits until the end is told, a few steps. */
         sg_spare_add(&me);
@@ -502,13 +490,10 @@ static SG_THREAD_MAIN(sg_task_main, p) {
         sg_live_down(NULL);
         task = sg_spare_next(&me);
         if (task) sg_me.order = task->order;
-#endif
     } while (task);
-#if !SG_LIBRARY
     sg_me_leave();
     sg_cnd_destroy(&me.c);
     sg_mtx_destroy(&me.m);
-#endif
     return SG_THREAD_END;
 }
 #if SG_UNWIND
@@ -537,13 +522,9 @@ static void sg_task_start(sg_task* task, void (*run)(sg_task*), const char* name
     task->waiter = NULL;
     task->order = __atomic_add_fetch(&sg_mes_started, 1, __ATOMIC_RELAXED);
     sg_live_up();
-#if SG_LIBRARY
-    int code = sg_thread_start(&task->thread, sg_task_main, task, false);
-#else
     if (sg_spare_take(task)) return;
     sg_thread thread;
     int code = sg_thread_start(&thread, sg_task_main, task, true);
-#endif
     if (code != 0) sg_refused(code, "this task", at);
 }
 /* The block of a task given back, as it was taken: on Windows one aligned beyond 16 bytes goes
@@ -560,12 +541,7 @@ static inline void sg_task_ending(sg_task** t) { sg_task_free(*t); }
 #endif
 /* `wait`, and the drop of a task on a way out with an error: this thread sleeps until it ends, and
    the count sees it (`sg_awake`). After `await` it is quick: the task has ended. */
-static inline void sg_task_join(sg_task* task, const char* loc) {
-    sg_park(task, loc);
-#if SG_LIBRARY
-    if (task->kind == SG_THREAD) sg_thread_join(task->thread);
-#endif
-}
+static inline void sg_task_join(sg_task* task, const char* loc) { sg_park(task, loc); }
 
 /* `tasks.add(task)`: the task tells the group of the list when it ends, or now, if it has. */
 static void sg_group_add(sg_group** slot, sg_task* t) {
@@ -2093,10 +2069,6 @@ static void sg_tgroup_add(sg_tgroup* g, sg_task* t) {
     sg_mtx_lock(&g->m);
     void* none = NULL;
     if (__atomic_compare_exchange_n(&t->waiter, &none, (void*)((uintptr_t)g + SG_TGROUP), false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
-#if SG_LIBRARY
-        /* Nobody will join it: it goes on by itself. */
-        if (t->kind == SG_THREAD) sg_thread_detach(t->thread);
-#endif
         t->before = NULL;
         t->later = g->first;
         if (g->first) g->first->before = t;
@@ -2107,9 +2079,6 @@ static void sg_tgroup_add(sg_tgroup* g, sg_task* t) {
     }
     sg_mtx_unlock(&g->m);
     (void)sg_ended_settle(t, none);
-#if SG_LIBRARY
-    if (t->kind == SG_THREAD) sg_thread_join(t->thread);
-#endif
     sg_task_free(t);
 }
 /* `System.taskLeave(task)`: a task kept outside every function that nobody will wait for, as the

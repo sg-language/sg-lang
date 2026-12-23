@@ -1466,8 +1466,6 @@ static inline void sg_thread_join(sg_thread thread) {
     if (WaitForSingleObject(thread, INFINITE) != WAIT_OBJECT_0) abort();
     CloseHandle(thread);
 }
-/* A thread nobody will join: its handle is let go, and the thread goes on. */
-static inline void sg_thread_detach(sg_thread thread) { CloseHandle(thread); }
 #else
 #include <pthread.h>
 #include <sched.h>
@@ -1845,10 +1843,6 @@ static int sg_thread_start(sg_thread* thread, sg_thread_body body, void* arg, bo
 static inline void sg_thread_join(sg_thread thread) {
     if (pthread_join(thread, NULL) != 0) abort();
 }
-/* A thread nobody will join: the system frees it when it ends. */
-static inline void sg_thread_detach(sg_thread thread) {
-    if (pthread_detach(thread) != 0) abort();
-}
 #endif
 #endif
 
@@ -1868,10 +1862,6 @@ typedef struct sg_task {
        last, since what an async task uses then lies as far from the start of its block as it is
        quickest: a million of them took 5% longer with every field 8 bytes nearer. */
     int64_t order;
-#if SG_LIBRARY
-    /* A task on a thread of its own, which ends with it (see `sg_spare`). */
-    sg_thread thread;
-#endif
     const char* name;
     const char* at;
     void (*run)(struct sg_task*);
