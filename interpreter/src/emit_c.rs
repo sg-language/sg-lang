@@ -13917,7 +13917,9 @@ impl<'a> Emitter<'a> {
     /// The line that writes a value with the helper of its type above what the scratch block
     /// holds; the room is given back after the statement. The block can move while it grows,
     /// so the text is found from its start at the moment it is used. `at` is what the helper
-    /// is given after the block: a pointer to the value, and the place where it takes one.
+    /// is given after the block: a pointer to the value, and the place where it takes one. The
+    /// block is taken out while the helper runs, so a `format` of the program has another for
+    /// its own lines.
     fn shown(&mut self, shower: &str, at: &str, format: &mut String, values: &mut Vec<String>) -> String {
         let temp = self.temp();
         format.push_str("%.*s");
@@ -13932,7 +13934,7 @@ impl<'a> Emitter<'a> {
         }
         self.post.push(format!("sg_scratch_back({temp});"));
         values.extend([format!("{temp}n"), format!("(const char*)sg_scratch.ptr + {temp}")]);
-        format!("int64_t {temp} = sg_scratch.len; {shower}(&sg_scratch, {at}); int64_t {temp}n = sg_scratch.len - {temp};")
+        format!("int64_t {temp} = sg_scratch.len; SG_SCRATCH_SHOW({shower}, {at}); int64_t {temp}n = sg_scratch.len - {temp};")
     }
 
     /// A fractional number inside a formatted line: written as text on a line of its own,
