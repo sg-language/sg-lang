@@ -23,13 +23,13 @@ static void rest(int64_t ns) {
 /* The spare threads now, and how many of them are asleep. */
 static int spares(int* asleep) {
     int n = 0, sleeping = 0;
-    sg_mtx_lock(&sg_spares_lock);
+    sg_core_mtx_lock(&sg_spares_lock);
     for (sg_spare* s = sg_spares; s; s = s->below) {
         if ((s->below && s->below->above != s) || !s->listed || s->task) hurt("the list is broken");
         n++;
         if (s->asleep) sleeping++;
     }
-    sg_mtx_unlock(&sg_spares_lock);
+    sg_core_mtx_unlock(&sg_spares_lock);
     if (asleep) *asleep = sleeping;
     return n;
 }
@@ -113,6 +113,31 @@ static void computes(sg_task* t) {
     __atomic_sub_fetch(&at_once, 1, __ATOMIC_SEQ_CST);
     ((work*)t)->gives = ((work*)t)->from + 1 + (int64_t)(x == 1);
 }
+/* Tasks that compute for 40 ms of the processor (some 25 on Windows), however many threads want it. */
+static void computes_long(sg_task* t) {
+    int now = __atomic_add_fetch(&at_once, 1, __ATOMIC_SEQ_CST), most = __atomic_load_n(&most_at_once, __ATOMIC_SEQ_CST);
+    while (now > most && !__atomic_compare_exchange_n(&most_at_once, &most, now, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {}
+    sg_used_of of;
+    sg_used_begin(&of);
+    int64_t from = sg_used(of);
+    uint64_t x = (uint64_t)((work*)t)->from;
+    while (sg_used(of) - from < 80 * (int64_t)SG_USED_LITTLE) {
+        for (int i = 0; i < 20000; i++) x = x * 6364136223846793005u + 1442695040888963407u;
+    }
+    sg_used_end(&of);
+    __atomic_sub_fetch(&at_once, 1, __ATOMIC_SEQ_CST);
+    ((work*)t)->gives = ((work*)t)->from + 1 + (int64_t)(x == 1);
+}
+#if defined(__APPLE__)
+/* The priority the system gives this thread, before it takes off what the thread has used. */
+static int place(void) {
+    int out[28];
+    unsigned count = 28;
+    return sg_thread_info(pthread_mach_thread_np(pthread_self()), 5 /* THREAD_EXTENDED_INFO */, out, &count) == 0 ? out[10] : -1;
+}
+static int usual_place;
+static void has_place(sg_task* t) { ((work*)t)->gives = place(); }
+#endif
 /* Tasks that turn round and round until `said`, which the last one started sets. */
 static int said;
 static void turns_round(sg_task* t) {
@@ -218,6 +243,12 @@ static void asked_for(void) {
     __atomic_store_n(&said, 0, __ATOMIC_RELAXED);
     for (int i = 0; i < cores; i++) starts(&holds[i], turns_round, i);
     for (int i = 0; i < MANY; i++) starts(&behind[i], adds_one, i);
+#if defined(__APPLE__)
+    /* Its thread runs before those that hold the cores. */
+    work before;
+    starts(&before, has_place, 0);
+    if (ends(&before) != usual_place + 1) hurt("a task asked for while every core was held had no place before the others");
+#endif
     every_way();
     work own[FEW];
     starts(&own[0], waits_every_way, 1);
@@ -235,11 +266,11 @@ static void asked_for(void) {
     (void)sg_tgroup_block(group, true, false, NULL, "spare.c\n");
     if (told_of != FEW * (FEW - 1) / 2) hurt("the tasks of a group did something else");
     sg_tgroup_free(group);
-    sg_mtx_lock(&sg_spares_lock);
+    sg_core_mtx_lock(&sg_spares_lock);
     int still = 0;
     for (sg_task* t = sg_line_all.first; t; t = t->next) still += t->run == adds_one;
     if (still != MANY || sg_line_asked.first) hurt("tasks nobody waited for did not wait their turn");
-    sg_mtx_unlock(&sg_spares_lock);
+    sg_core_mtx_unlock(&sg_spares_lock);
     /* Whoever waits for something other than a task gives its place to those it started, the last one first; it may sleep
        once more while the last of these ends, and ask for one of the others too. */
     told_of = 0;
@@ -266,6 +297,9 @@ static void asked_for(void) {
 
 int main(void) {
     SG_LIVE_MAIN();
+#if defined(__APPLE__)
+    usual_place = place();
+#endif
     static work all[MANY];
     for (int i = 0; i < 2000; i++) {
         work own;
@@ -305,6 +339,36 @@ int main(void) {
         if (ends(&all[i]) != i + 1) hurt("a task that turns round gave something else");
     }
     balanced("the count is off after tasks without an end");
+#if SG_TASKS_LOOK >= 10000000
+    /* A thread that wants a core and has none for a while still counts as one that computes: on macOS those
+       that had computed much were taken for asleep, and 11 to 13 for each core were at work in the end, in place of 4. */
+#if defined(__APPLE__)
+    int too_many = 9 * sg_cores();
+#else
+    int too_many = 20 * sg_cores();
+#endif
+    int crowd = 30 * sg_cores();
+    work* many = calloc((size_t)crowd, sizeof *many);
+    if (!many) hurt("no memory");
+    most_at_once = 0;
+    for (int i = 0; i < crowd; i++) starts(&many[i], computes_long, i);
+    for (int i = 0; i < crowd; i++) {
+        if (ends(&many[i]) != i + 1) hurt("a task that computes for long gave something else");
+    }
+    free(many);
+    if (most_at_once > too_many) hurt("too many tasks computed at once");
+#if defined(__APPLE__)
+    /* And once no more threads want a core than there are cores, nobody is ahead of another. */
+    work after;
+    for (int i = 0; place() != usual_place; i++) {
+        if (i == 5000) hurt("`main` is still ahead of the others");
+        rest(1000000);
+    }
+    starts(&after, has_place, 0);
+    if (ends(&after) != usual_place) hurt("a task is ahead of the others where none waits");
+#endif
+    balanced("the count is off after tasks that compute for long");
+#endif
 #endif
     for (int i = 0; i < 4; i++) starts(&all[i], starts_more, 3);
     for (int i = 0; i < 4; i++) {
