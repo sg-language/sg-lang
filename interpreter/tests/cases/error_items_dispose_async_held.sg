@@ -1,0 +1,19 @@
+// The same for a value that holds one, at any depth.
+struct Session : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"closed {this.name}")
+    }
+}
+
+struct Tenant {
+    string name
+    List<Session> sessions
+}
+
+async void main() {
+    var items = Items()
+    items.set("tenant", Tenant { name = "north", sessions = List<Session>() })
+}

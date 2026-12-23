@@ -1,0 +1,6 @@
+error: a value of `Session` is not kept in an `Items`: it ends with `disposeAsync`
+  `disposeAsync` is awaited where its value ends, and only an async function awaits; the type of an `Items` does not say what is in it, so nothing tells where it may end
+  --> error_items_dispose_async.sg:14:26
+ 14 |     items.set("session", Session { name = "a" })
+    |                          ^^^^^^^^^^^^^^^^^^^^^^
+  hint: keep it where the type says so: under a name, in a field, or in a `HashMap<string, Session>`

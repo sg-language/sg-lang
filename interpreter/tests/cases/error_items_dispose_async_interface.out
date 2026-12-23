@@ -1,0 +1,6 @@
+error: a value of `INamed*` is not kept in an `Items`: it holds a `Session` (a `Session` may be behind an `INamed`), which ends with `disposeAsync`
+  `disposeAsync` is awaited where its value ends, and only an async function awaits; the type of an `Items` does not say what is in it, so nothing tells where it may end
+  --> error_items_dispose_async_interface.sg:22:24
+ 22 |     items.set("named", named)
+    |                        ^^^^^
+  hint: keep it where the type says so: under a name, in a field, or in a `HashMap<string, INamed*>`

@@ -29861,14 +29861,25 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether a value of the type `kept` is one an `Items` keeps: one that owns what it
-    /// holds, since what is kept outlives the call that set it.
+    /// holds, since what is kept outlives the call that set it, and one that ends without a wait
+    /// (choice 4085): an `Items` does not say in its type what it holds, so a function that is not
+    /// async would end it unseen.
     fn kept_in_items(&self, kept: &Ty, at: Span, name: &str) -> Res<()> {
         let refused = |what: &str| Diag::error(at, format!("a value of `{kept}` is not kept in an `Items`: {what}"));
         match kept {
             Ty::Void | Ty::Never | Ty::Null => Err(refused("it is not a value").note(format!("`{name}` is given the value to keep, or the type of one that was kept"))),
             Ty::Fmt => Err(refused("`$\"...\"` is not a `string` yet").hint("`.toString()` makes the text it writes")),
             _ if kept.is_borrow() || self.holds(kept) => Err(refused("it borrows, and what is kept outlives what it borrows from").hint("keep a value that owns what it holds: a copy (`.clone()`), or the value itself moved in")),
-            _ => Ok(()),
+            _ => {
+                let Some((part, at)) = ends_async(kept, self.structs, self.enums, self.names, &mut Vec::new()) else { return Ok(()) };
+                let ends = match part == *kept {
+                    true => "it ends with `disposeAsync`".to_string(),
+                    false => format!("it holds a `{part}`{at}, which ends with `disposeAsync`"),
+                };
+                Err(refused(&ends)
+                    .note("`disposeAsync` is awaited where its value ends, and only an async function awaits; the type of an `Items` does not say what is in it, so nothing tells where it may end")
+                    .hint(format!("keep it where the type says so: under a name, in a field, or in a `HashMap<string, {kept}>`")))
+            }
         }
     }
 

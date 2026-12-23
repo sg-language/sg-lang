@@ -1,0 +1,23 @@
+// And for an interface such a value may be behind.
+interface INamed {
+    string name(read this)
+}
+
+struct Session : INamed, IDisposable {
+    string id
+
+    public string name(read this) {
+        return this.id.clone()
+    }
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"closed {this.id}")
+    }
+}
+
+async void main() {
+    var items = Items()
+    INamed* named = new Session { id = "a" }
+    items.set("named", named)
+}

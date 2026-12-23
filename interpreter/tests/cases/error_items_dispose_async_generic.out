@@ -1,0 +1,8 @@
+error: `keep` cannot be called with `T` as `Session`: a value of `Session` is not kept in an `Items`: it ends with `disposeAsync`
+  --> error_items_dispose_async_generic.sg:18:5
+ 18 |     keep(ref items, Session { name = "a" })
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in `keep`, here:
+  --> error_items_dispose_async_generic.sg:12:23
+ 12 |     items.set("kept", value)
+    |                       ^^^^^

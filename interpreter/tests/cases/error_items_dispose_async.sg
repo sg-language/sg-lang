@@ -1,0 +1,15 @@
+// The type of an `Items` does not say what it keeps, so nothing tells where a value in it ends:
+// one that ends with `disposeAsync` is not kept.
+struct Session : IDisposable {
+    string name
+
+    public async void disposeAsync(ref this) {
+        await Task.delay(1)
+        print($"closed {this.name}")
+    }
+}
+
+async void main() {
+    var items = Items()
+    items.set("session", Session { name = "a" })
+}

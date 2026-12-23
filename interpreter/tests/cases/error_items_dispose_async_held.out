@@ -1,0 +1,6 @@
+error: a value of `Tenant` is not kept in an `Items`: it holds a `Session` (the field `sessions` of `Tenant`), which ends with `disposeAsync`
+  `disposeAsync` is awaited where its value ends, and only an async function awaits; the type of an `Items` does not say what is in it, so nothing tells where it may end
+  --> error_items_dispose_async_held.sg:18:25
+ 18 |     items.set("tenant", Tenant { name = "north", sessions = List<Session>() })
+    |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: keep it where the type says so: under a name, in a field, or in a `HashMap<string, Tenant>`
