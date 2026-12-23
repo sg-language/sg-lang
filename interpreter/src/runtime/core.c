@@ -437,8 +437,8 @@ static void sg_guard_thread(void) {
 }
 /* A thread that was started here closes the lowest page of its stack. Stacks lie one after another, and
    since version 2.42 the C library of GNU parts them by nothing that Linux sees (`MADV_GUARD_INSTALL`),
-   so they were one piece of memory to it, and `fork` is refused to a process with a piece larger than
-   the memory of the machine: on one of 8 GB with ten threads, asleep or not (`Command.foreground`). */
+   so they may be one piece of memory to it, and `fork` is refused to a process with a piece larger than
+   the memory of the machine: `Command.foreground` was, beside a hundred tasks on one of 8 GB. */
 static void sg_stack_apart(void) {
 #if !defined(__APPLE__)
     if (sg_stack_low) (void)mprotect((void*)sg_stack_low, 1, PROT_NONE);
