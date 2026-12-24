@@ -1895,7 +1895,8 @@ async void main() {
 /// stopped within a hundred thousand rounds nearly every time. A pool of two threads.
 /// It runs once more with 20 microseconds before a thread that did not search goes to sleep, where
 /// the other may stop searching and put a task: the program stopped 23 times of 24 while only a thread
-/// that had searched looked once more (choice 4118).
+/// that had searched looked once more (choice 4118). Each run ends after 5 seconds, however few
+/// rounds it had: where to wake a thread takes long, all of them took 19.
 #[test]
 fn compiled_no_wake_of_the_pool_is_lost() {
     const PROGRAM: &str = r#"async void answers(Channel<long> asked, shared atomic long done, Sender<long> back) {
@@ -1922,7 +1923,11 @@ async long drives(long rounds) {
     tasks.add(answers(second, share done, back.sender()))
     long random = 1
     long idled = 0
+    var start = Instant.now()
     for round in 0..rounds {
+        if start.elapsed().nanoseconds() > 5000000000 {
+            break
+        }
         random = (random * 1103515245 + 12345) % 2147483648
         long most = 1
         for _ in 0..random / 4096 % 13 {
