@@ -52,6 +52,8 @@ measured together, and [their page](std/README.md) says why each case is there (
 | [std/tls](std/tls) | Whole handshakes of TLS 1.3 one after another and from 16 clients, echoes of 64 bytes and 16 KB, 1,000 connections at once, 4 GB one way; SG, Go and Rust | choice 4046 |
 | [std/json_typed](std/json_typed) | 100 MB of records read into the types of the program whole, a line at a time, as a stream, and six fields of each alone; 10 MB of them written ten times; orders read and answered in memory; SG, Go and Rust | choices 4047, 4302 |
 | [std/date](std/date) | Fifty million days read from their text, written, moved by days and by months, and as many times of day read and moved on; SG, Go and Rust | choices 4047, 4307 |
+| [std/import](std/import) | 1 GB of orders in JSON, one a line, read, checked and summed by day and currency, the wrong ones counted; eight modules of `std` at once; SG, Go and Rust | choice 4310 |
+| [std/requests](std/requests) | A hundred and fifty thousand orders answered in memory, from the token and the address to the answer in JSON; the same eight modules; SG, Go and Rust | choice 4311 |
 | [std/process](std/process) | Programs run one after another and from 8 tasks at once, gigabytes read from the pipe of one and sent through one and back; SG, Go and Rust | choice 4047 |
 | [std/net](std/net) | Echoes of 64 bytes to 64 KB, 1,000 connections at once, 50,000 one after another, 1 GB one way, 100 MB in lines, datagrams, ten million addresses read and written; async and blocking | 154 |
 

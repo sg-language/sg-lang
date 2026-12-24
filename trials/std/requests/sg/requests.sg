@@ -1,0 +1,329 @@
+// `requests`: what a service does with an order between reading the request and writing the answer, with no network
+// and on one thread (choice 4311). Eight modules of `std` at once, each as often as such a service needs it:
+//
+//     requests COUNT ITEMS good     COUNT requests answered, 64 in turn, each an order of ITEMS items
+//     requests COUNT ITEMS mixed    the same, one request in four refused, for one of eight reasons in turn
+//
+// A request is its address, its token and its body. The token's claims are read out of the Base64 of URLs and their JSON, and
+// must allow orders and not have ended (401, 403); the address is taken apart and names a shop by its UUID (404); the
+// body is read from JSON (400) and looked through (422); the prices are added up as `decimal`, with a coupon and a tax rounded half
+// to even; the customer's name is put into NFC; and the answer is written in JSON with an id of version 7, the time and
+// each item with its total. The token's signature is read and not held to its key: that is a hash, which has a trial of its own.
+//
+// The requests are made by SplitMix64, the same in all languages. What is printed is how many answers of each status
+// there were, the bytes of them all, a sum of one byte of each, among its last 200 since the id and the time come first and
+// differ from run to run, and the sum of the totals. A wrong use is told on the standard error, with exit code 2.
+
+const long Requests = 64
+// An hour that is long past, and one that is far away.
+const long Past = 1700000000
+const long FarAway = 4102444800
+
+struct Request {
+    string address
+    string token
+    string body
+}
+
+struct Claims : IDecodable {
+    Uuid sub
+    string scope
+    long exp
+}
+
+// An amount that JSON holds as a text, `"12.50"`: a `decimal` is a number there, and a text is refused for one (3899).
+struct Money : ICopyable, IDecodable, IEncodable {
+    decimal amount
+
+    public Result<Money, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        var amount = decimal.parse(try from.readString()) ?? return Error(DecodeError.InvalidText)
+        return Ok(Money { amount = amount })
+    }
+
+    public void encode<E>(read this, ref E to) where E : IEncoder {
+        to.writeString($"{this.amount:F2}".toString())
+    }
+}
+
+struct Item : IDecodable {
+    string sku
+    string name
+    long quantity
+    Money price
+}
+
+struct Order : IDecodable {
+    string customer
+    string email
+    string currency
+    string? coupon
+    List<Item> items
+}
+
+struct Line : IEncodable {
+    string sku
+    string name
+    long quantity
+    Money price
+    Money total
+}
+
+struct Reply : IEncodable {
+    Uuid id
+    string link
+    DateTime createdAt
+    Uuid shop
+    Uuid customerId
+    string customer
+    string email
+    string currency
+    string? coupon
+    List<Line> lines
+    Money net
+    Money discount
+    Money tax
+    Money shipping
+    Money total
+}
+
+struct Problem : IEncodable {
+    int status
+    string error
+}
+
+struct Answer {
+    int status
+    decimal total
+    string text
+}
+
+// SplitMix64 over a place, so that the numbers are the same in every language.
+ulong mixed(ulong place) {
+    ulong z = place.wrappingAdd(0x9E3779B97F4A7C15)
+    z = (z ^ (z >> 30)).wrappingMultiply(0xBF58476D1CE4E5B9)
+    z = (z ^ (z >> 27)).wrappingMultiply(0x94D049BB133111EB)
+    return z ^ (z >> 31)
+}
+
+// The id of version 4 whose bits are those of two places.
+Uuid idOf(ulong place) {
+    var bytes = byte[16]
+    bytes[0..8].copyFrom((mixed(place) & 0xFFFF_FFFF_FFFF_0FFF | 0x4000).toBigEndian())
+    bytes[8..16].copyFrom((mixed(place + 1) & 0x3FFF_FFFF_FFFF_FFFF | 0x8000_0000_0000_0000).toBigEndian())
+    return Uuid.fromBytes(bytes)
+}
+
+// Why the request at `index` is refused: 0 to 7, or -1 for a good one.
+long faultOf(long index, bool some) {
+    return some && index % 4 == 3 ? index / 4 % 8 : -1
+}
+
+const int Ended = 0
+const int NotAllowed = 1
+const int NotBase64 = 2
+const int OtherPath = 3
+const int NotShop = 4
+const int CutBody = 5
+const int NoQuantity = 6
+const int CommaPrice = 7
+
+string tokenOf(long index, long fault) {
+    ulong place = (ulong)(10000 + 10 * index)
+    var scope = fault == NotAllowed ? "orders:read profile" : "orders:read orders:write profile"
+    var head = """{"alg":"HS256","typ":"JWT"}"""
+    var claims = $"{{\"iss\":\"https://login.example.com/\",\"sub\":\"{idOf(place)}\",\"scope\":\"{scope}\",\"iat\":1798102800,\"exp\":{(fault == Ended ? Past : FarAway)}}}".toString()
+    var signature = byte[32]
+    for k in 0..4 {
+        signature[8 * k..8 * k + 8].copyFrom(mixed(place + 2 + (ulong)k).toBigEndian())
+    }
+    var middle = Base64.encodeUrl(claims.asBytes())
+    if fault == NotBase64 {
+        middle = $"{middle[..20]}!{middle[21..]}".toString()
+    }
+    return $"{Base64.encodeUrl(head.asBytes())}.{middle}.{Base64.encodeUrl(signature)}".toString()
+}
+
+string addressOf(long index, long fault) {
+    var shop = $"{idOf((ulong)(20000 + 2 * index))}".toString()
+    if fault == NotShop {
+        shop = $"{shop[..30]}x{shop[31..]}".toString()
+    }
+    return $"https://api.example.com/v1/shops/{shop}/{(fault == OtherPath ? "refunds" : "orders")}?source=web&campaign=spring%20sale&page={index}".toString()
+}
+
+string bodyOf(long index, long items, long fault) {
+    // One name in two as a Mac writes it: the letter, and then its mark.
+    var customers = List<string> {
+        "Ayşe Yılmaz", "Zoe\u{308} Bronte\u{308}", "Łukasz Żółć", "Ays\u{327}e C\u{327}elik", "Grace Hopper", "Ju\u{308}rgen Mu\u{308}ller",
+        "Nguyễn Thị Hương", "Jose\u{301} Garci\u{301}a",
+    }
+    var mails = List<string> { "ada", "grace.hopper", "linus", "ken+shop", "barbara", "dennis_r", "margaret", "alan" }
+    var products = List<string> { "linen shirt", "cam bardak", "Kaffeemühle", "13\\\" screen", "notebook", "日本茶", "desk lamp", "wool socks" }
+    var currencies = List<string> { "EUR", "GBP", "TRY", "USD" }
+    ulong draw = mixed((ulong)index)
+    string text = ""
+    text.write($"{{\"customer\":\"{customers[(nint)(draw % 8)]}\",\"email\":\"{mails[(nint)((draw >> 8) % 8)]}{draw >> 54}@example.com\",")
+    text.write($"\"currency\":\"{currencies[(nint)((draw >> 16) % 4)]}\",\"coupon\":")
+    if index % 2 == 0 {
+        text.write("null")
+    } else {
+        text.write($"\"SAVE{5 + (draw >> 24) % 20}\"")
+    }
+    text.write(",\"items\":[")
+    for k in 0..items {
+        ulong d = mixed((ulong)(30000 + index * items + k))
+        ulong quantity = 1 + (d >> 30) % 9
+        ulong cents = 100 + (d >> 35) % 99900
+        bool last = k == items - 1
+        if last && fault == NoQuantity {
+            quantity = 0
+        }
+        text.write($"{(k == 0 ? "" : ",")}{{\"sku\":\"SKU-{d % 100000}\",\"name\":\"{products[(nint)((d >> 20) % 8)]}\",\"quantity\":{quantity},")
+        text.write($"\"price\":\"{cents / 100}{(last && fault == CommaPrice ? ',' : '.')}{cents % 100:D2}\"}}")
+    }
+    if fault != CutBody {
+        text.write("]}")
+    }
+    return text
+}
+
+Answer refused(int status, string why) {
+    var problem = Problem { status = status, error = why }
+    return Answer { status = status, total = 0, text = Json.encode(problem) ?? panic("a problem is JSON") }
+}
+
+// The claims of a token of three parts, or `null` for a text that is none.
+Claims? claimsOf(read string token) {
+    var parts = token.split('.')
+    _ = try parts.next()
+    var claims = try parts.next()
+    var signature = try parts.next()
+    if parts.next() is not null || (Base64.decodeUrl(signature) ?? return null).length() != 32 {
+        return null
+    }
+    var text = Base64.decodeUrl(claims) ?? return null
+    return Json.decodeBytes<Claims>(text) ?? return null
+}
+
+// The shop of the address `/v1/shops/SHOP/orders`, or `null` for another.
+Uuid? shopOf(read string address) {
+    var url = Url.parse(address) ?? return null
+    var parts = url.path().split('/')
+    _ = try parts.next()
+    if try parts.next() != "v1" || try parts.next() != "shops" {
+        return null
+    }
+    var shop = Uuid.parse(try parts.next()) ?? return null
+    return try parts.next() == "orders" && parts.next() is null ? shop : null
+}
+
+bool holds(read Regex email, read Order order) {
+    for item in read order.items {
+        if item.sku.length() == 0 || item.quantity < 1 || item.quantity > 100 || item.price.amount <= 0 {
+            return false
+        }
+    }
+    return order.items.length() > 0 && email.isMatch(order.email)
+}
+
+// The share of the price a coupon takes off, `SAVE10` a tenth.
+decimal shareOf(read string? coupon) {
+    if coupon is null || !coupon.startsWith("SAVE") {
+        return 0
+    }
+    decimal percent = int.parse(coupon[4..]) ?? 0
+    return percent * 0.01
+}
+
+Money money(decimal amount) {
+    return Money { amount = amount }
+}
+
+Answer accepted(Order order, Uuid customerId, Uuid shop, DateTime now) {
+    var id = Uuid.newV7()
+    var taken = shareOf(order.coupon)
+    decimal net = 0
+    var lines = List<Line>.withCapacity(order.items.length())
+    for item in order.items {
+        decimal total = item.price.amount * item.quantity
+        net += total
+        lines.add(Line { sku = item.sku, name = item.name, quantity = item.quantity, price = item.price, total = money(total) })
+    }
+    decimal discount = (net * taken).round(2, Rounding.HalfEven)
+    decimal tax = ((net - discount) * 0.20).round(2, Rounding.HalfEven)
+    decimal shipping = net - discount >= 500 ? 0 : 7.50
+    decimal total = net - discount + tax + shipping
+    var reply = Reply {
+        id = id, link = $"https://api.example.com/v1/shops/{shop}/orders/{id}".toString(), createdAt = DateTime.fromUnixSeconds(now.unixSeconds()),
+        shop = shop, customerId = customerId, customer = Unicode.normalize(order.customer, NormalizationForm.C), email = order.email,
+        currency = order.currency, coupon = order.coupon, lines = lines, net = money(net), discount = money(discount), tax = money(tax),
+        shipping = money(shipping), total = money(total),
+    }
+    return Answer { status = 201, total = total, text = Json.encode(reply) ?? panic("a reply is JSON") }
+}
+
+// Whether a scope, a text of words, has one among them.
+bool allows(read string scope, read string wanted) {
+    for word in scope.split(' ') {
+        if word == wanted {
+            return true
+        }
+    }
+    return false
+}
+
+Answer answered(read Regex email, read Request request) {
+    var now = DateTime.now()
+    var claims = claimsOf(request.token)
+    if claims is null || claims.exp <= now.unixSeconds() {
+        return refused(401, "the token is not one, or has ended".clone())
+    }
+    if !allows(claims.scope, "orders:write") {
+        return refused(403, "the token does not allow orders".clone())
+    }
+    var shop = shopOf(request.address)
+    if shop is null {
+        return refused(404, "there is no such address".clone())
+    }
+    match Json.decodeBytes<Order>(request.body.asBytes()) {
+        Ok(order) => {
+            if !holds(email, order) {
+                return refused(422, "the order is not a whole one".clone())
+            }
+            return accepted(order, claims.sub, shop, now)
+        }
+        Error(_) => return refused(400, "the body is not an order".clone())
+    }
+}
+
+void main(List<string> args) {
+    long count = args.length() == 3 ? long.parse(args[0]) ?? -1 : -1
+    long items = args.length() == 3 ? long.parse(args[1]) ?? 0 : 0
+    if count < 0 || items < 1 || (args[2] != "good" && args[2] != "mixed") {
+        printError("usage: requests COUNT ITEMS good|mixed")
+        exit(2)
+    }
+    var requests = List<Request>()
+    for index in 0..Requests {
+        long fault = faultOf(index, args[2] == "mixed")
+        requests.add(Request { address = addressOf(index, fault), token = tokenOf(index, fault), body = bodyOf(index, items, fault) })
+    }
+    var email = Regex.of("""^[a-z0-9._+-]{1,64}@([a-z0-9-]+\.)+[a-z]{2,10}$""")
+    var statuses = List<int> { 201, 400, 401, 403, 404, 422 }
+    var answers = List<long>.repeat(0, 6)
+    long bytes = 0
+    long sum = 0
+    decimal totals = 0
+    for i in 0..count {
+        var answer = answered(email, requests[(nint)(i % Requests)])
+        answers[statuses.indexOf(answer.status) ?? panic("a status is one of six")] += 1
+        nint length = answer.text.length()
+        bytes += length
+        sum += answer.text.asBytes()[length - 1 - (nint)i % length.min(200)]
+        totals += answer.total
+    }
+    for k in 0..6 {
+        print($"{statuses[k]} {answers[k]}")
+    }
+    print($"bytes {bytes}\nsum {sum}\ntotals {totals:F2}")
+}

@@ -1,0 +1,241 @@
+// Orders for the trial `std/import`: `orders MB SEED plain|rough` writes MB megabytes of them, one in JSON on
+// each line, made by SplitMix64 from SEED (choice 4310), as a shop gives those of three months:
+//
+//     {"id":"019b9a5e-...","at":"2026-01-07T22:14:03.120+03:00","name":"Ayşe Yılmaz","email":"...","currency":"TRY",
+//      "amount":"341.75","referrer":"https://www.example.com/...","items":[{"sku":"SKU-4417","quantity":2,"price":"12.50"}],
+//      "note":null}
+//
+// One name in three is written in NFD, as a Mac writes it, one order in four has no referrer, and `amount` is the
+// sum of the items. Of `plain`, one line in a hundred is wrong and half of the notes are a few words; of
+// `rough`, three in ten are wrong, and the notes are of 30 to 120 words, one in four with an escape.
+//
+// A wrong line is wrong in one of eleven ways, each as likely: it is cut, its id is no id, its address of mail
+// none, its amount written with a comma or not the sum of its items, its moment on a day there is not or without an offset,
+// its currency not one of the four, its referrer no address of the web, an item of it has a quantity of none, or its note
+// is longer than 4,000 bytes. None of them is one that a language would take and another refuse.
+
+struct SplitMix {
+    ulong state
+
+    ulong next(ref this) {
+        this.state = this.state.wrappingAdd(0x9E3779B97F4A7C15)
+        ulong z = this.state
+        z = (z ^ (z >> 30)).wrappingMultiply(0xBF58476D1CE4E5B9)
+        z = (z ^ (z >> 27)).wrappingMultiply(0x94D049BB133111EB)
+        return z ^ (z >> 31)
+    }
+
+    // A number from 0 up to `count`, without it.
+    ulong below(ref this, ulong count) {
+        return this.next() % count
+    }
+}
+
+// The ways a line is wrong.
+const int Cut = 0
+const int Id = 1
+const int Email = 2
+const int Comma = 3
+const int Sum = 4
+const int NoDay = 5
+const int NoOffset = 6
+const int Currency = 7
+const int Referrer = 8
+const int Quantity = 9
+const int Note = 10
+const int Ways = 11
+const int Right = -1
+
+// The first second of 2026, since 1970, and the seconds of the 90 days after it.
+const long Of2026 = 1767225600
+const ulong Days = 7776000
+
+struct Words {
+    List<string> given
+    List<string> family
+    List<string> mail
+    List<string> currencies
+    List<string> sites
+    List<string> plain
+    List<string> escaped
+}
+
+Words words() {
+    return Words {
+        given = List<string> { "Ayşe", "Grace", "Łukasz", "Jürgen", "Zoë", "민준", "Hương", "José" },
+        family = List<string> { "Yılmaz", "Hopper", "Żółć", "Müller", "Brontë", "Çelik", "Nguyễn", "García" },
+        mail = List<string> { "ada", "grace.hopper", "linus", "ken+shop", "barbara", "dennis_r", "margaret", "alan" },
+        currencies = List<string> { "EUR", "GBP", "TRY", "USD" },
+        sites = List<string> {
+            "www.example.com", "search.example.net", "news.example.org", "mail.example.com", "social.example.net", "m.example.com",
+            "prices.example.org", "forum.example.net",
+        },
+        plain = List<string> {
+            "please", "ring", "the", "bell", "twice", "gift", "leave", "at", "door", "kapıya", "bırakın", "Größe", "wrap", "it", "café", "日本",
+        },
+        escaped = List<string> {
+            "\\\"fragile\\\"", "C:\\\\orders", "\\n", "\\t", "\\r\\n", "2\\/3", "\\u015fehir", "Gr\\u00f6\\u00dfe", "\\u65e5\\u672c", "\\ud83d\\ude80",
+        },
+    }
+}
+
+// The id of version 7 of an order made at `milliseconds`.
+Uuid idAt(ref SplitMix random, long milliseconds) {
+    var bytes = byte[16]
+    bytes[0..8].copyFrom(((ulong)milliseconds << 16 | 0x7000 | random.next() & 0xFFF).toBigEndian())
+    bytes[8..16].copyFrom((random.next() & 0x3FFF_FFFF_FFFF_FFFF | 0x8000_0000_0000_0000).toBigEndian())
+    return Uuid.fromBytes(bytes)
+}
+
+void writeId(ref string line, ref SplitMix random, long milliseconds, int way) {
+    var id = $"{idAt(ref random, milliseconds)}".toString()
+    if way != Id {
+        line.write(id)
+    } else if random.below(2) == 0 {
+        line.write(id[..35])
+    } else {
+        nint at = 24 + (nint)random.below(12)
+        line.write($"{id[..at]}x{id[at + 1..]}")
+    }
+}
+
+void writeMoment(ref string line, ref SplitMix random, long milliseconds, int way) {
+    if way == NoDay {
+        line.write($"2026-02-30T{10 + random.below(10)}:15:00+03:00")
+        return
+    }
+    var moment = DateTime.fromUnixMilliseconds(milliseconds)
+    if way == NoOffset {
+        line.write($"{moment.date()}T{10 + random.below(10)}:15:00")
+        return
+    }
+    var minutes = List<long> { 180, 180, 60, 0, -300, 330, 540, -480 }
+    line.write($"{moment.withOffset(Duration.fromSeconds(60 * minutes[(nint)random.below(8)])) ?? panic("the offset is one")}")
+}
+
+void writeReferrer(ref string line, ref SplitMix random, read List<string> sites, int way) {
+    if way == Referrer {
+        line.write(random.below(2) == 0 ? "\"www.example.com/offers\"" : "\"android-app://com.example.shop/\"")
+        return
+    }
+    if random.below(4) == 0 {
+        line.write("null")
+        return
+    }
+    line.write(random.below(8) == 0 ? "\"http://" : "\"https://")
+    if random.below(2) == 0 {
+        line.write(sites[(nint)random.below(8)])
+    } else {
+        line.write($"blog-{random.below(400)}.example.com")
+    }
+    var kind = random.below(4)
+    if kind == 0 {
+        line.write('/')
+    } else if kind == 1 {
+        line.write($"/search?q=linen+shirt&page={1 + random.below(9)}")
+    } else if kind == 2 {
+        line.write($"/posts/2026/{1 + random.below(12)}/caf%C3%A9-{random.below(10000)}?utm_source=letter&utm_campaign=spring#comments")
+    } else {
+        line.write($"/p/{random.below(1000000)}")
+    }
+    line.write('"')
+}
+
+void writeNote(ref string line, ref SplitMix random, read Words words, bool rough, int way) {
+    if way != Note && !rough && random.below(2) == 0 {
+        line.write("null")
+        return
+    }
+    line.write('"')
+    long count = rough ? 30 + (long)random.below(91) : 2 + (long)random.below(10)
+    // More than 4,000 bytes also when each escape is read as the one or two it stands for.
+    if way == Note {
+        count = 1400
+    }
+    for i in 0..count {
+        if i > 0 {
+            line.write(' ')
+        }
+        if rough && random.below(4) == 0 {
+            line.write(words.escaped[(nint)random.below(10)])
+        } else {
+            line.write(words.plain[(nint)random.below(16)])
+        }
+    }
+    line.write('"')
+}
+
+void writeOrder(ref string line, ref SplitMix random, read Words words, bool rough, int way) {
+    long milliseconds = 1000 * (Of2026 + (long)random.below(Days)) + (long)random.below(1000)
+    line.write("{\"id\":\"")
+    writeId(ref line, ref random, milliseconds, way)
+    line.write("\",\"at\":\"")
+    writeMoment(ref line, ref random, milliseconds, way)
+    var name = $"{words.given[(nint)random.below(8)]} {words.family[(nint)random.below(8)]}".toString()
+    if random.below(3) == 0 {
+        name = Unicode.normalize(name, NormalizationForm.D)
+    }
+    var mail = read words.mail[(nint)random.below(8)]
+    line.write($"\",\"name\":\"{name}\",\"email\":\"{mail}{random.below(1000)}{(way == Email ? ".example.com" : "@example.com")}\"")
+    line.write(",\"currency\":\"")
+    if way == Currency {
+        line.write("XXX")
+    } else {
+        line.write(words.currencies[(nint)random.below(4)])
+    }
+    line.write('"')
+    var items = string.withCapacity(256)
+    long count = 1 + (long)random.below(5)
+    decimal amount = 0
+    for i in 0..count {
+        long quantity = way == Quantity && i == count - 1 ? 0 : 1 + (long)random.below(9)
+        decimal cents = 50 + random.below(20000)
+        decimal price = cents * 0.01
+        amount += price * quantity
+        items.write($"{(i == 0 ? "" : ",")}{{\"sku\":\"SKU-{1 + random.below(99999)}\",\"quantity\":{quantity},\"price\":\"{price:F2}\"}}")
+    }
+    if way == Sum {
+        amount += 0.01
+    }
+    var written = $"{amount:F2}".toString()
+    if way == Comma {
+        written = $"{written[..written.length() - 3]},{written[written.length() - 2..]}".toString()
+    }
+    line.write($",\"amount\":\"{written}\",\"referrer\":")
+    writeReferrer(ref line, ref random, words.sites, way)
+    line.write(",\"items\":[")
+    if way == Cut {
+        line.write(items[..(nint)random.below((ulong)items.length())])
+        return
+    }
+    line.write(items)
+    line.write("],\"note\":")
+    writeNote(ref line, ref random, words, rough, way)
+    line.write('}')
+}
+
+void main(List<string> args) {
+    long megabytes = -1
+    long seed = -1
+    bool rough = args.length() == 3 && args[2] == "rough"
+    if rough || (args.length() == 3 && args[2] == "plain") {
+        megabytes = long.parse(args[0]) ?? -1
+        seed = long.parse(args[1]) ?? -1
+    }
+    if megabytes < 0 || seed < 0 {
+        printError("usage: orders MB SEED plain|rough")
+        exit(2)
+    }
+    var random = SplitMix { state = seed.wrappingToUlong() }
+    var words = words()
+    var line = string.withCapacity(8192)
+    long written = 0
+    while written < megabytes * 1000000 {
+        line.clear()
+        bool wrong = random.below(100) < (rough ? 30 : 1)
+        int way = wrong ? (int)random.below((ulong)Ways) : Right
+        writeOrder(ref line, ref random, words, rough, way)
+        print(line)
+        written += line.length() + 1
+    }
+}
