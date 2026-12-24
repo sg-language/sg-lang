@@ -1,16 +1,21 @@
-// `streams`: the contracts of a stream of bytes, `IReader` and `IWriter`, measured against Rust's
-// `dyn Read` and `dyn Write` and Zig's `Io.Reader` and `Io.Writer`. Four ways of using them:
+// `streams`: the contracts of a stream of bytes, `IReader` and `IWriter`, and `IAsyncReader` and
+// `IAsyncWriter`, measured against Rust's `dyn Read` and `dyn Write` and Go's `io.Reader` and
+// `io.Writer` (choices 2944-2954, 4318). Four ways of using them:
 //
-//     streams copy IN OUT     IN copied to OUT through the contracts, 64 KB at a time
-//     streams small IN OUT    the same, 16 bytes at a time: a call through the contract for each
-//     streams wrap IN OUT     IN through a reader that wraps any reader and gives small letters
-//                             as capitals, 4 KB at a time
-//     streams memory IN       IN read whole, then read from a reader of the program over those
-//                             bytes into a writer of the program that adds them up, 64 bytes at
-//                             a time: nothing of the system between the calls
+//     streams copy IN PIECE OUT    IN copied to OUT through the contracts, PIECE bytes at a time: a
+//                                  call through the contract for each
+//     streams wrap IN DEPTH OUT    IN through DEPTH readers in one another, each of which wraps any
+//                                  reader and gives small letters as capitals, 4 KB at a time
+//     streams memory IN PIECE      IN read whole, then read from a reader of the program over those
+//                                  bytes into a writer of the program that adds them up, PIECE bytes
+//                                  at a time: nothing of the system between the calls
+//     streams async IN PIECE       the same through `IAsyncReader` and `IAsyncWriter`, each call
+//                                  awaited and none of them with anything to wait for
 //
-// Each prints how many bytes went through; `memory` their sum too. A file that cannot be read or
-// written is told on the standard error, with exit code 1; a wrong use, with 2.
+// Each prints how many bytes went through; `memory` and `async` their sum too. A file that cannot be
+// read or written is told on the standard error, with exit code 1; a wrong use, with 2.
+
+const string Usage = "usage: streams copy IN PIECE OUT | wrap IN DEPTH OUT | memory IN PIECE | async IN PIECE"
 
 // Gives the small letters of any reader as capitals.
 struct Capitals : IReader {
@@ -28,7 +33,7 @@ struct Capitals : IReader {
 }
 
 // A reader over bytes in memory.
-struct Memory : IReader {
+struct Memory : IReader, IAsyncReader {
     List<byte> held
     nint at
 
@@ -38,10 +43,14 @@ struct Memory : IReader {
         this.at += count
         return Ok(count)
     }
+
+    public async Result<nint, IoError> readBytesAsync(ref this, ref byte[] buffer, read CancellationToken token = CancellationToken.None) {
+        return this.readBytes(ref buffer)
+    }
 }
 
 // A writer that adds up what it is given.
-struct Sum : IWriter {
+struct Sum : IWriter, IAsyncWriter {
     long count
     ulong sum
 
@@ -58,6 +67,18 @@ struct Sum : IWriter {
     }
 
     public Result<void, IoError> close(this) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> writeBytesAsync(ref this, read byte[] bytes, read CancellationToken token = CancellationToken.None) {
+        return this.writeBytes(bytes)
+    }
+
+    public async Result<void, IoError> flushAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        return Ok()
+    }
+
+    public async Result<void, IoError> closeAsync(this) {
         return Ok()
     }
 }
@@ -77,40 +98,69 @@ Result<long, IoError> copy(ref IReader source, ref IWriter target, nint size) {
     }
 }
 
-Result<void, IoError> files(read string mode, read string input, read string output) {
-    IWriter* target = new (try File.create(output))
+// The same, awaited.
+async Result<long, IoError> copyAsync(ref IAsyncReader source, ref IAsyncWriter target, nint size) {
+    var buffer = List<byte>.repeat(0, size)
     long total = 0
-    if mode == "wrap" {
-        IReader* source = new Capitals { inner = new (try File.open(input)) }
-        total = try copy(ref source, ref target, 4096)
-    } else {
-        IReader* source = new (try File.open(input))
-        total = try copy(ref source, ref target, mode == "small" ? 16 : 65536)
+    while true {
+        var got = try await source.readBytesAsync(ref buffer[..])
+        if got == 0 {
+            try await target.flushAsync()
+            return Ok(total)
+        }
+        try await target.writeBytesAsync(buffer[0..got])
+        total += (long)got
     }
+}
+
+Result<void, IoError> files(read string input, read string output, nint depth, nint piece) {
+    IWriter* target = new (try File.create(output))
+    IReader* source = new (try File.open(input))
+    for _ in 0..depth {
+        source = new Capitals { inner = source }
+    }
+    var total = try copy(ref source, ref target, piece)
     try target.close()
     print(total)
     return Ok()
 }
 
-Result<void, IoError> memory(read string input) {
+Result<void, IoError> memory(read string input, nint piece) {
     IReader* source = new Memory { held = try File.readBytes(input), at = 0 }
     var sum = Sum { count = 0, sum = 0 }
-    _ = try copy(ref source, ref sum, 64)
+    _ = try copy(ref source, ref sum, piece)
     print($"{sum.count} {sum.sum}")
     return sum.close()
 }
 
+async Result<void, IoError> memoryAsync(List<byte> held, nint piece) {
+    IAsyncReader* source = new Memory { held = held, at = 0 }
+    var sum = Sum { count = 0, sum = 0 }
+    _ = try await copyAsync(ref source, ref sum, piece)
+    print($"{sum.count} {sum.sum}")
+    return await sum.closeAsync()
+}
+
 void main(List<string> args) {
-    var known = (args.length() == 3 && (args[0] == "copy" || args[0] == "small" || args[0] == "wrap")) || (args.length() == 2 && args[0] == "memory")
-    if !known {
-        printError("usage: streams copy IN OUT | small IN OUT | wrap IN OUT | memory IN")
+    bool twoFiles = args.length() == 4 && (args[0] == "copy" || args[0] == "wrap")
+    bool oneFile = args.length() == 3 && (args[0] == "memory" || args[0] == "async")
+    int number = twoFiles || oneFile ? int.parse(args[2]) ?? 0 : 0
+    if number < 1 {
+        printError(Usage)
         exit(2)
     }
     Result<void, IoError> result = Ok()
-    if args[0] == "memory" {
-        result = memory(args[1])
+    if args[0] == "copy" {
+        result = files(args[1], args[3], 0, number)
+    } else if args[0] == "wrap" {
+        result = files(args[1], args[3], number, 4096)
+    } else if args[0] == "memory" {
+        result = memory(args[1], number)
     } else {
-        result = files(args[0], args[1], args[2])
+        match File.readBytes(args[1]) {
+            Ok(held) => result = memoryAsync(held, number).wait()
+            Error(cause) => result = Error(cause)
+        }
     }
     match result {
         Ok => {}

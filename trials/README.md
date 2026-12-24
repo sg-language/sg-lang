@@ -31,7 +31,7 @@ and their tables are in [The library against Rust and Zig](../benchmarks/library
 `std/compression` and `std/zip` are trials of [the modules inside `std`](../interpreter/src/std/README.md)
 (choice 2964): their SG versions, and `jq`, `grep` and the HTTP server, name its types with no line. Those of text and data are
 measured together, and [their page](std/README.md) says why each case is there (choice 4302); those of bytes have
-[a page too](std/bytes.md) (choices 4316, 4317):
+[a page too](std/bytes.md) (choices 4316-4318):
 
 | Module | What it is | Slice |
 |---|---|---|
@@ -43,7 +43,8 @@ measured together, and [their page](std/README.md) says why each case is there (
 | [std/encoding](std/encoding) | 100 MB written in Base64 and read back, ten million values of 32 bytes in hex and back, ten million tokens in the Base64 of URLs and back, five million values of a form percent-encoded and back; SG, Go and Rust | 152, choice 4306 |
 | [std/unicode](std/unicode) | The category of each character of 100 MB in many writings, each line into NFC and into NFD, each line checked to be NFC, its capitals, small letters, numbers and spaces counted, bytes looked at whether they are UTF-8; SG, Go and Rust | 152, choice 4304 |
 | [std/time](std/time) | Ten million moments written in ISO 8601, 100 MB of RFC 3339 read, a million moments in a time zone, the clock read ten million times, five million dates of HTTP written and read; SG, Go and Rust | 153, choice 4307 |
-| [std/random](std/random) | A hundred million numbers, a hundred million in a range, 100 MB of bytes, a million tokens of the system's bytes | 153 |
+| [std/random](std/random) | A hundred million numbers, as many in a range and from 0 to 1, 100 MB of bytes, ten million numbers shuffled, a million tokens and a million codes of the system's bytes; SG, Go and Rust | 153, choice 4318 |
+| [std/streams](std/streams) | 100 MB copied through the contracts of a stream, 64 KB and 16 bytes at a time and through a reader that wraps another; bytes in memory added up through them, called and awaited; SG, Go and Rust | choices 2944-2954, 4318 |
 | [std/log](std/log) | A million lines, a hundred million that are off, a million from four tasks | 153 |
 | [std/uuid](std/uuid) | Ten million ids of version 4 and of version 7 made, fifty million written and fifty million read, five million put in order; SG, Go and Rust | choices 4042, 4306 |
 | [std/url](std/url) | A million addresses read and taken apart, five million links put on the address of a page, five million addresses made from values; SG, Go and Rust | choices 4042, 4306 |

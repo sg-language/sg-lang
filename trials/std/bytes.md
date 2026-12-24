@@ -1,7 +1,8 @@
 # std: bytes
 
 The modules of `std` that take bytes and make other bytes of them, whatever they mean, each alone, in SG, Go and Rust:
-`compression` and its `zip` (choice 4316), `hash` and `checksum` (choice 4317). The modules of text and data have [a page of their own](README.md), and how anything here is
+`compression` and its `zip` (choice 4316), `hash` and `checksum` (choice 4317), `streams`, which hand bytes on, and `random`, which makes
+them (choice 4318). The modules of text and data have [a page of their own](README.md), and how anything here is
 measured is in [How it is measured](../../benchmarks/method.md).
 
 ## Why these
@@ -11,11 +12,15 @@ measured is in [How it is measured](../../benchmarks/method.md).
 - **An archive is what people send**: a document of Word, a sheet of Excel and an e-book are zip archives, and so is what a form for files gets.
 - **A hash stands behind nearly everything a service trusts**: a file is the one that was sent, a request comes from who says so, a token was
   not changed. A checksum is in every gzip, every zip and every PNG, and picks the shard a key belongs to.
+- **What reads and what writes meet in a contract**: a file, a connection, an archive and a hash are the same to the one who copies, and each piece that
+  goes through costs a call that is not known when the program is compiled.
+- **Random numbers are drawn where nobody looks**: a token of a session, a code sent by text message, the wait before a request is tried again, a test, a simulation.
 - **Each is the call people know**: that of Go's library, or of the crate nearly every program of Rust takes for it, written as its
   documentation shows it, with nothing tuned.
-- They are in [`measure.py`](../measure.py), `std/compression`, `std/zip`, `std/hash` and `std/checksum`, with their inputs.
+- They are in [`measure.py`](../measure.py), `std/compression`, `std/zip`, `std/hash`, `std/checksum`, `std/streams` and `std/random`, with their
+  inputs.
 
-**What had been seen before.** Thirteen of the seventeen cases were run on 21 November 2026, in SG and Rust; what they told is in
+**What had been seen before.** Twenty-one of the twenty-nine cases were run between 21 November and 6 December 2026, in SG and Rust; what they told is in
 [the library](../../benchmarks/library.md). So their first inputs are not new to us. New are the operations marked so below and **all
 of the second inputs**, which are not run while SG is mended (choice 4057).
 
@@ -136,12 +141,75 @@ nearly every program of Rust that compresses has it. It takes many bytes at a ti
 The inputs of both are made here: the random bytes by [`inputs/bytes.sg`](../inputs/bytes.sg) and the bodies by [`inputs/json.sg`](../inputs/json.sg), of the seed 2, the keys and the bytes of 255 by
 `measure.py`. What the programs print is held to one another there, and to Python's `hashlib`, `hmac` and `zlib` in the tests of the compiler.
 
+## streams
+
+`IReader`, `IWriter`, `IAsyncReader` and `IAsyncWriter` of `std.streams`; `io.Reader` and `io.Writer` in Go; `dyn Read` and `dyn Write` in Rust, and
+`dyn AsyncRead` and `dyn AsyncWrite` of `tokio`.
+
+| Operation | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `copy` | A file copied into another by a loop that knows only the contracts, 64 KB at a time | What a server does with a file it sends and one it is sent | 100 MB of a log | 100 MB of random bytes, 1 MB at a time: a piece larger than what a file keeps before it, which should go past it and not through it |
+| `copy`, small pieces | The same, 16 bytes at a time | Whoever reads a format reads a few bytes, looks, and reads on: a call for each | The log | The random bytes, one at a time: nothing but the call is left |
+| `wrap` | The file read through a reader of the program that holds another one and changes what it reads, 4 KB at a time | A body that is counted, held to a size, opened from gzip or put through a hash as it is read | The log, one reader around the file | The random bytes, four readers in one another, as a service has them: each hands every piece on to the next |
+| `memory` | A reader of the program over bytes in memory, read into a writer of the program that adds them up, 64 bytes at a time | The contract alone, with nothing of the system between the calls | The log | The random bytes, 7 at a time, which is no whole number of anything the processor takes at once |
+| `async` **new** | The same through the contracts that are awaited, though none of the calls has anything to wait for, 4 KB at a time | What is read from a connection is mostly there already: an `await` that does not wait should cost next to nothing | The log | The random bytes, 64 at a time: an `await` for each 64 bytes and one more to hand them on |
+
+**Whom it favours, and what to know.**
+
+- **Every call goes through the contract**, as it does in a program that takes any reader. A copy between two files that are known to be files has quicker ways, down to
+  one call of the system for all of it, and `io.Copy` in Go and `io::copy` in Rust look for them; they are not what is asked here.
+- **SG's files keep 64 KB before them by themselves.** Go's and Rust's have nothing, and people put a buffer there, which is 4 KB in Go and 8 KB in Rust when nothing is
+  said. Here they are given 64 KB, so that all three ask the system as often.
+- **Go has one kind of function**, which may always wait, so its `async` is its `memory`: that is what the same work costs there. Rust has two kinds and the library has no
+  contract for the second, so `tokio`'s is taken, with the runtime `#[tokio::main]` makes. Neither SG nor Rust starts another task.
+- **`wrap` with four readers finds small letters in the first alone.** The other three look at each byte all the same, since none of them knows what is inside it.
+
+**Left out:** the standard streams, which are files here; a `TcpStream`, which is a stream too and stands with the network; reading a file by lines, which is in
+[the trial of `wc`](../README.md); and a file sent without a copy (`sendfile`), which is in [the file servers](../server).
+
+## random
+
+`Random` and `SecureRandom` of `std.random`; `math/rand/v2` and `crypto/rand` in Go; the crates `rand` and `rand_xoshiro` in Rust.
+
+| Operation | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `numbers` | Numbers of 64 bits from a seed | A generator, and nothing around it | 100,000,000 | `mixed`: 50,000,000 rounds of a die, a chance of one in four and a coin, from a generator the system seeded, as a game and a simulation draw them |
+| `range` | Numbers in a range, counted in a histogram | The call most programs make: a place in a list, a wait before trying again | 100,000,000 from 0 up to 1,000 | 100,000,000 `long`s from 0 up to one more than 2^62: a range that is no power of two makes a careful generator draw again, and just past one it does so most often |
+| `fill` | A buffer filled | Bytes for a test, noise for a picture | 100 MB, 64 KB at a time | 100 MB, 16 bytes at a time: the call and the last few bytes count |
+| `doubles` **new** | Numbers from 0 up to 1, added up | What every simulation begins with | 100,000,000 | `pi`: 50,000,000 points in a square, and how many lie in the circle, the example of the method of Monte Carlo |
+| `shuffle` **new** | A list put in another order | A draw, a playlist, the rows a model learns from | 10,000,000 numbers once: 40 MB, so the memory is what is waited for | A deck of 52 cards 1,000,000 times: all of it is close at hand, and the drawing counts |
+| `tokens` | A token of 32 random bytes, in hexadecimal | The id of a session, a link to set a new password, a key of an API | 1,000,000 | 1,000,000 of 16 bytes, the size of a trace id |
+| `codes` **new** | A code nobody can guess, of six digits | What is sent by text message to the one who signs in | 1,000,000 | 1,000,000 of twelve digits, the number of a gift card: past what an `int` holds |
+
+The generators are not the same, so the numbers are not either, and nothing printed depends on them. Each program looks whether what it drew is as even as chance has it: the bits, each bar
+of a histogram, a mean, how many numbers kept their place, each within six standard deviations.
+
+**The builds.** Rust has two: what is secret comes from the system each time (`SysRng`), as in SG and Go, and once more from `rand::rng()`, which people write more often: a ChaCha kept in
+the thread, which the system seeds, and seeds anew every 64 KB. `tokens` and `codes` differ, the rest is the same. Both are also [tuned](../../benchmarks/method.md), and all of them count.
+
+**Whom it favours, and what to know.**
+
+- **SG and Rust have the same generator here**, xoshiro256\*\* from the same seed, by the crate `rand_xoshiro`. Go's library has two: PCG, which is taken here, and
+  ChaCha8, which cannot be guessed from what it gave and is the only one that fills a buffer, so `fill` in Go is a harder thing to do. Where no seed is asked for, `mixed` takes the functions of Go's
+  package itself, as people do, and those are a ChaCha8 kept in each thread.
+- **SG asks the system for every token and every code** (choice 1676). A generator kept in the program is quicker, and has to see that the program was copied by `fork` and to keep its key
+  out of a dump of the memory. It costs SG time in `tokens` and `codes`, on purpose.
+- **SG and Go draw a number of a range with every one as likely as the others**, however often that takes another draw. `rand` draws at most twice, and says that one
+  number in 2^64 of a range of 64 bits, and one in 2^96 of 32, may come out otherwise for it. No program will see it, and it spares Rust the loop.
+- **Rust takes several places out of one number when it shuffles**, as long as they are small, which `shuffle` with a deck shows. SG draws one number for each place, and the order a seed gives is part of what it
+  promises (choice 4315).
+- **Go's `crypto/rand.Int` counts in numbers of any size**, and makes one for each code. It is the call its library has for this.
+- **`tokens` favours Rust**, which writes each token over the one before. SG and Go give a new text each time, since somebody is going to keep it.
+
+**Left out:** picking from weighted choices and drawing from other distributions, which SG's library does not have; numbers with a seed on many threads; and ids, which are in
+[`uuid`](README.md#uuid).
+
 ## Running
 
 ```sh
-python3 trials/measure.py std/compression std/zip std/hash std/checksum            # checked, then measured
-python3 trials/measure.py std/compression std/zip std/hash std/checksum --closing  # the second inputs
-python3 trials/measure.py std/compression std/zip std/hash std/checksum --check    # only that every build says the same
+python3 trials/measure.py std/compression std/zip std/hash std/checksum std/streams std/random            # checked, then measured
+python3 trials/measure.py std/compression std/zip std/hash std/checksum std/streams std/random --closing  # the second inputs
+python3 trials/measure.py std/compression std/zip std/hash std/checksum std/streams std/random --check    # only that every build says the same
 ```
 
 ## Changed since
@@ -150,3 +218,6 @@ python3 trials/measure.py std/compression std/zip std/hash std/checksum --check 
 - **`zip write`** is told the size of its parts since 24 December 2026, and the first input has the 10,000 bytes it always had.
 - **`hash` and `checksum`** are told how many bytes to give at a time, and `chain` how many it hashes, since 25 December 2026; the first inputs are as they were, 64 KB and 32 bytes.
 - **`hash hmac`** took the key in anew for each line in Rust until 25 December 2026, and takes it in once since then; SG's program is as it was.
+- **`streams`** is told how many bytes to take at a time and how many readers to put in one another since 25 December 2026; `small` is `copy` with 16. Its files are read and written with 64 KB before them in Rust since
+  then, where they had the 8 KB of `BufReader` and `BufWriter`. The two cases of 2 MB are gone: they took 3 ms.
+- **`random`** is told its range, the size of a piece and of a token since 25 December 2026; the first inputs are as they were.
