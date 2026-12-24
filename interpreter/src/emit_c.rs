@@ -9456,7 +9456,7 @@ impl<'a> Emitter<'a> {
         // a move does.
         let mut empty = String::new();
         if self.unwinds {
-            empty.push_str(" memset(f, 0, sizeof *f);");
+            empty.push_str(" sg_zero(f, sizeof *f);");
             for (cname, ty) in self.frame_drops.borrow().iter() {
                 let unset = hoisted.fields.iter().any(|field| field.name == *cname) && !params.iter().any(|(_, param)| param == cname);
                 if unset && *ty != Ty::Void && !matches!(ty, Ty::Task(_) | Ty::Group) && !is_task_list(ty) {

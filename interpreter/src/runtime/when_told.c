@@ -15,7 +15,7 @@ static void sg_when_cut(sg_delay* d) {
     }
 }
 static void sg_when_told_init(sg_when_told* t, sg_cancel* token) {
-    memset(t, 0, sizeof *t);
+    sg_zero(t, sizeof *t);
     t->d.over = sg_when_cut;
     t->d.at = -1;
     t->token = token;

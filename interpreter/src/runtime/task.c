@@ -1,4 +1,27 @@
 #include <stddef.h>
+/* `memset` to zero, of a size known as the program is compiled: what a task waits by, and its frame. GCC
+   writes a hundred bytes and more on x86-64 with `rep stos`, which takes some thirty cycles before it
+   begins: a third of all the time an item took through a channel (choice 4130). So there they are
+   written sixteen at a time; the empty `asm` keeps GCC from making `rep stos` of the loop again. That it
+   is written in place is not left to the compiler, for a `memset` either: with GCC 13 on arm64 the
+   call of an async function then took 2.5 times as long. */
+#if defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+typedef long long sg_sixteen __attribute__((vector_size(16), aligned(1), may_alias));
+__attribute__((always_inline)) static inline void sg_zero(void* at, size_t size) {
+    if (size < 64 || size > 2048) {
+        memset(at, 0, size);
+        return;
+    }
+    unsigned char* to = at;
+    for (size_t i = 0; i + 32 <= size; i += 32) {
+        *(sg_sixteen*)(to + i) = *(sg_sixteen*)(to + i + 16) = (sg_sixteen){ 0 };
+        __asm__ volatile("");
+    }
+    *(sg_sixteen*)(to + size - 32) = *(sg_sixteen*)(to + size - 16) = (sg_sixteen){ 0 };
+}
+#else
+__attribute__((always_inline)) static inline void sg_zero(void* at, size_t size) { memset(at, 0, size); }
+#endif
 enum { SG_THREAD, SG_ASYNC, SG_DELAY };
 /* What an async task is doing (`sg_task.state`): waiting for something, waiting for a thread of
    the pool, running, running and woken meanwhile (it runs once more), ended. */
@@ -1303,14 +1326,26 @@ SG_COLD static _Noreturn void sg_when_any_empty(const char* loc) {
    for nothing nearly every time: a sieve of 2,000 tasks in a chain took over three times as long.
    Threads are woken by Tokio's rule: while there is work, one thread at most is woken to look for
    it (it searches), the one that finds it wakes the next, and half the threads at most search at
-   once. With one queue under one lock for every thread, an echo over eight connections made a
-   million calls of the system's lock (`futex`) on Linux; with one loop for every thread, 50
+   once. One that finds nothing while the tasks are very short rests for a moment before it goes to
+   sleep (`sg_pool_rest`). With one queue under one lock for every thread, an echo over eight
+   connections made a million calls of the system's lock (`futex`) on Linux; with one loop for every thread, 50
    connections got 0.64 times the answers of Zig's thread for each connection on four cores. */
 #define SG_RING 256
 #define SG_LIFO_MOST 3
 #define SG_POOL_EVERY 61
 #define SG_SHARE_AT 1
 #define SG_LOOK_SKIP 4
+/* For how many nanoseconds a thread rests (`sg_pool_rest`; Linux makes it some 50,000 more), and how
+   long the tasks take where it does. A test gives its own; 0 is a pool where none rests. */
+#ifndef SG_POOL_REST
+#if defined(_WIN32)
+#define SG_POOL_REST 0
+#else
+#define SG_POOL_REST 500000
+#endif
+#endif
+#define SG_POOL_BRIEF 3000
+#define SG_POOL_LOOK 100000
 typedef struct sg_worker {
     /* The ring: this thread alone puts at `tail`; it and the threads that steal take at `head`,
        by exchange; every entry is read and written atomically. */
@@ -1337,6 +1372,17 @@ typedef struct sg_worker {
     /* The tasks it has run, and how many it had when the watch looked last. */
     uint32_t ran;
     uint32_t ran_seen;
+#if SG_POOL_REST
+    /* How long this thread has run tasks; while it runs them less the time they began, so below zero. In
+       one number, for the others to read: from two they counted a time twice. */
+    int64_t busy;
+    /* When it last looked how long the tasks of the pool take, the time all its threads had run them by
+       then, how many, and whether they were brief. */
+    int64_t looked;
+    int64_t busy_then;
+    uint32_t ran_then;
+    bool brief;
+#endif
 #if defined(__APPLE__)
     /* For `sg_pool_keen`: the thread, 0 until it runs; the rest is that of the clock's thread alone. */
     sg_used_of of;
@@ -1355,6 +1401,10 @@ static struct {
     _Alignas(128) sg_mtx lock;
     uint64_t state;
     sg_worker* asleep;
+#if SG_POOL_REST
+    /* Where the thread that rests is told of a task from outside the pool, while one does. */
+    sg_nap* resting;
+#endif
     /* The queue the threads share, under the lock: the task woken last from outside the pool, which
        goes first, and the others in order; how many went first in a row while others waited; and
        its length, read without the lock. */
@@ -1660,6 +1710,59 @@ static bool sg_pool_round(sg_worker* l, bool wait) {
     __atomic_store_n(&l->polling, 0, __ATOMIC_RELEASE);
     return true;
 }
+#if SG_POOL_REST
+/* A thread that found nothing to run: whether the tasks of the pool are brief, so that one it was woken for
+   would be over before it came. That is the time its threads ran tasks since this one last looked, over
+   how many they ran. What it saw holds for a tenth of a millisecond: in less, the few short tasks at the
+   end of a wave of long ones passed for all of it. Its first look says nothing: many tasks only begin
+   then, and wait. */
+static bool sg_pool_brief(sg_worker* w) {
+    int64_t now = sg_monotonic();
+    if (w->busy < 0) __atomic_store_n(&w->busy, w->busy + now, __ATOMIC_RELAXED);
+    if (now - w->looked < SG_POOL_LOOK) return w->brief;
+    uint32_t ran = 0;
+    int64_t busy = 0;
+    for (int i = 0, n = __atomic_load_n(&sg_pool.threads, __ATOMIC_ACQUIRE); i < n; i++) {
+        sg_worker* of = &sg_pool.workers[i];
+        int64_t its = __atomic_load_n(&of->busy, __ATOMIC_RELAXED);
+        busy += its < 0 ? its + now : its;
+        ran += __atomic_load_n(&of->ran, __ATOMIC_RELAXED);
+    }
+    w->brief = w->looked && ran != w->ran_then && busy - w->busy_then < (int64_t)(uint32_t)(ran - w->ran_then) * SG_POOL_BRIEF;
+    w->looked = now;
+    w->busy_then = busy;
+    w->ran_then = ran;
+    return w->brief;
+}
+/* Where the tasks are brief a thread with nothing to do rests for a moment, still counted among those
+   that search, and looks once more before it goes to sleep (choice 4129). Two tasks that answer each
+   other put one on the ring every fourth time, and each woke a thread that found it gone, slept, and
+   was woken for the next: on a server a call of the system for one answer in four, and the tasks went
+   from core to core. Go's threads rest too, whatever the tasks take. But where each computes for ten
+   microseconds the others are needed at once, and waves of sixteen of them took 1.4 to 2.5 times as
+   long, by how long the rest was; so there nobody rests. One rests at a time, and only while another
+   runs a task: nobody else would put one on a ring. A task from outside the pool ends the rest: it
+   lies where nobody may come by. Not where the program is on the network: its threads wait on their
+   loops. */
+__attribute__((noinline)) static sg_task* sg_pool_rest(sg_worker* w, bool* searching) {
+    uint64_t state = __atomic_load_n(&sg_pool.state, __ATOMIC_RELAXED);
+    if ((uint32_t)state <= state >> 32) return NULL;
+    sg_nap nap;
+    sg_nap_init(&nap);
+    sg_nap* none = NULL;
+    bool rests = __atomic_compare_exchange_n(&sg_pool.resting, &none, &nap, false, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED);
+    if (rests) {
+        /* A task put before this thread could be told is seen here: both sides write first and
+           then look, in the one order of `SEQ_CST`. */
+        bool told = __atomic_load_n(&sg_pool.shared, __ATOMIC_SEQ_CST) == 0 && sg_nap_sleep(&nap, SG_POOL_REST);
+        sg_nap* mine = &nap;
+        /* Taken by one that is about to tell it: the place is that one's until it has. */
+        if (!told && !__atomic_compare_exchange_n(&sg_pool.resting, &mine, NULL, false, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED)) (void)sg_nap_sleep(&nap, -1);
+    }
+    sg_nap_end(&nap);
+    return rests ? sg_pool_steal(w, searching) : NULL;
+}
+#endif
 /* A thread with nothing to do waits on its loop of the network, or sleeps on its condition in a
    program without one, until it is woken to search or its loop wakes tasks for it. It says
    whether it searches. */
@@ -1771,10 +1874,16 @@ static SG_THREAD_MAIN(sg_worker_main, self) {
             }
         }
         if (!job) job = sg_pool_steal(w, &searching);
+#if SG_POOL_REST
+        if (!job && !__atomic_load_n(&sg_pool_poll, __ATOMIC_RELAXED) && sg_pool_brief(w) && searching) job = sg_pool_rest(w, &searching);
+#endif
         if (!job) {
             searching = sg_pool_park(w, searching);
             continue;
         }
+#if SG_POOL_REST
+        if (w->busy >= 0 && !__atomic_load_n(&sg_pool_poll, __ATOMIC_RELAXED)) __atomic_store_n(&w->busy, w->busy - sg_monotonic(), __ATOMIC_RELAXED);
+#endif
         /* The last thread to stop searching wakes the next if work is left anywhere. Tokio wakes
            it whatever is left: a task woken from a thread of input and output then woke a
            second thread for nothing each time, half as many calls of `futex` again. */
@@ -1826,6 +1935,13 @@ static void sg_pool_put(sg_task* job) {
     }
     __atomic_add_fetch(&sg_pool.shared, 1, __ATOMIC_SEQ_CST);
     sg_mtx_unlock(&sg_pool.lock);
+#if SG_POOL_REST
+    sg_nap* nap = __atomic_load_n(&sg_pool.resting, __ATOMIC_SEQ_CST);
+    if (nap && (nap = __atomic_exchange_n(&sg_pool.resting, NULL, __ATOMIC_SEQ_CST))) {
+        sg_nap_tell(nap);
+        return;
+    }
+#endif
     sg_pool_notify(at);
 }
 /* The threads the pool has, a loop of the network for each (see `NET_ASYNC_RUNTIME`). */
@@ -2925,7 +3041,7 @@ static void sg_tgroup_cancel(sg_delay* d) {
     }
 }
 static void sg_tgroup_wait_init(sg_tgroup_wait* w, sg_tgroup* g, bool all, bool told, sg_cancel* token, bool thread) {
-    memset(w, 0, sizeof *w);
+    sg_zero(w, sizeof *w);
     w->d.job = thread ? NULL : sg_job_now;
     w->d.over = sg_tgroup_cancel;
     w->d.at = -1;

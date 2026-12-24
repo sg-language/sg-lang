@@ -31,7 +31,7 @@ static inline uint64_t sg_sel_next(void) {
 /* The wait of an arm: its channel, whether it sends, and the item sent or the room for the
    item received. */
 static inline void sg_sel_arm(sg_chan_wait* w, sg_chan* c, bool sends, void* item) {
-    memset(w, 0, sizeof *w);
+    sg_zero(w, sizeof *w);
     w->d.over = sg_chan_cut;
     w->d.at = -1;
     w->chan = c;
@@ -148,7 +148,7 @@ static int sg_sel_round(sg_sel* s) {
             w->parked = true;
             s->listed = true;
         }
-        sg_mtx_unlock(&w->chan->m);
+        sg_mtx_unlock_kept(&w->chan->m);
         if (r == 1) {
             if (s->listed) {
                 sg_sel_unpark(s);
