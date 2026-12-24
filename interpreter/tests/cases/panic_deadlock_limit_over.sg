@@ -1,0 +1,16 @@
+// The last limit of time ends a wait and leaves another that nothing could end: the panic comes once
+// the task the limit woke waits too (choice 4136).
+async int waits(Channel<int> inbox) {
+    return await inbox.receiveAsync() ?? 0
+}
+
+async void main() {
+    var inbox = Channel<int>(1)
+    var out = inbox.sender()
+    var limit = CancellationSource.after(5)
+    if await inbox.receiveAsync(limit.token()) is Error(_) {
+        print("the limit came")
+    }
+    print(await waits(inbox))
+    _ = await out.sendAsync(2)
+}

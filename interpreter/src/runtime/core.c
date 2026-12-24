@@ -2348,10 +2348,19 @@ static void sg_tasks_go(void);
 static void sg_tasks_own(void);
 static bool sg_core_if_free(void);
 static void sg_me_keen(sg_me_t* me);
+static bool sg_limits_left(void);
 #endif
+/* The last one was taken off: every task waits. The limits of time that sources have (`sg_limits`) are not
+   counted, so whether one is left is asked here (choice 4136). */
+SG_COLD static void sg_live_none(const char* loc) {
+#if SG_TASKS
+    if (sg_limits_left()) return;
+#endif
+    sg_deadlock(loc);
+}
 /* `n` is 1, or 1 and a core, which goes to the first task that waits for one. */
 static inline void sg_live_off(int64_t n, const char* loc) {
-    if ((uint32_t)__atomic_sub_fetch(&sg_awake, n, __ATOMIC_SEQ_CST) == 0) sg_deadlock(loc);
+    if ((uint32_t)__atomic_sub_fetch(&sg_awake, n, __ATOMIC_SEQ_CST) == 0) sg_live_none(loc);
 #if SG_TASKS
     if (n >= SG_A_CORE && __atomic_load_n(&sg_tasks_waiting, __ATOMIC_SEQ_CST)) sg_tasks_go();
 #endif

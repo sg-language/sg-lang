@@ -37,7 +37,7 @@ struct sg_chan_wait {
     /* Given a token, so the wait can say it was cancelled: a task let go by an exit with an
        error ends it (1692). */
     bool told;
-    /* Put on the token's list once; `d.token` is read only under the clock's lock, since a
+    /* Put on the token's list once; `d.token` is read only under the token's lock, since a
        cancel takes it off there. */
     bool linked;
     /* Of a `select` (`SELECT_RUNTIME`): put in the list of its channel in this round, and
@@ -280,7 +280,7 @@ static bool sg_chan_try(sg_chan* c, sg_chan_wait* w) {
     }
     return false;
 }
-/* A cancel, under the clock's lock: the token has taken the wait off its list already. */
+/* A cancel, under the clock's lock and the token's: the token has taken the wait off its list already. */
 static void sg_chan_cut(sg_delay* d) {
     sg_chan_wait* w = (sg_chan_wait*)d;
     d->token = NULL;
@@ -304,25 +304,13 @@ static void sg_chan_wait_init(sg_chan_wait* w, sg_chan* c, bool sends, void* ite
     w->sends = sends;
     w->state = SG_WAITING;
 }
-/* The mutex is held, and the channel cannot let the wait go on: true when the token is
-   cancelled, otherwise the wait is on the token's list (once) and in the channel's. */
 /* The wait goes on the list of its token, once: true when the token is cancelled already. */
 static bool sg_chan_link(sg_chan_wait* w) {
     w->linked = true;
-    sg_mtx_lock(&sg_clock_lock);
-    bool cancelled = w->token->cancelled;
-    if (!cancelled) {
-        sg_mtx_lock(&w->token->lock);
-        w->d.token = w->token;
-        w->d.prev = NULL;
-        w->d.next = w->token->first;
-        if (w->token->first) w->token->first->prev = &w->d;
-        w->token->first = &w->d;
-        sg_mtx_unlock(&w->token->lock);
-    }
-    sg_mtx_unlock(&sg_clock_lock);
-    return cancelled;
+    return sg_token_link(&w->d, w->token);
 }
+/* The mutex is held, and the channel cannot let the wait go on: true when the token is
+   cancelled, otherwise the wait is on the token's list (once) and in the channel's. */
 static bool sg_chan_park(sg_chan* c, sg_chan_wait* w) {
     if (__atomic_load_n(&w->cut, __ATOMIC_ACQUIRE)) return true;
     if (w->told && !w->thread && sg_job_cut()) return true;
@@ -332,19 +320,7 @@ static bool sg_chan_park(sg_chan* c, sg_chan_wait* w) {
 }
 /* The wait is over: it leaves its token's list, and an item that no end received is dropped. */
 static void sg_chan_done(sg_chan_wait* w) {
-    if (w->linked) {
-        sg_mtx_lock(&sg_clock_lock);
-        sg_delay* d = &w->d;
-        if (d->token) {
-            sg_mtx_lock(&d->token->lock);
-            if (d->prev) d->prev->next = d->next;
-            else d->token->first = d->next;
-            if (d->next) d->next->prev = d->prev;
-            sg_mtx_unlock(&d->token->lock);
-            d->token = NULL;
-        }
-        sg_mtx_unlock(&sg_clock_lock);
-    }
+    if (w->linked) sg_token_unlink(&w->d, w->token);
     if (w->dropped && w->chan->drop) w->chan->drop(w->dropped);
 }
 /* `send` and `receive` on a thread: 1 or 0 as `gave` says, -1 when the token is cancelled
