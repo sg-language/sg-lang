@@ -1,0 +1,11 @@
+- 0
+  ~arm
+  ~bad
+panic: the end of a slot
+  --> panic_task_group_arms_end.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_arms_end.sg:107:19
+ 107 |         group.add(serve(which))
+     |                   ^^^^^^^^^^^^

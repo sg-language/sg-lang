@@ -1,0 +1,114 @@
+- a number of it
+  ~a
+one
+- a call after it
+in the arm
+  ~b
+after
+15
+- a value before it
+in the arm
+  ~dd
+after
+16
+  ~c
+- a match in a match
+  ~ee
+  ~e
+two
+after
+8
+- one the arm owns
+  ~ff
+  ~f
+after
+8
+- one the arm owns and passes over
+  ~g
+  ~gg
+after
+7
+- one lent
+  ~hh
+  ~h
+after
+8
+- a guard
+  ~ii
+this
+  ~i
+after
+10
+- a body
+body
+  ~name
+  ~j
+after
+9
+- one that may be missing
+  ~k
+  ~kk+
+  ~kk
+after
+9
+- an if with names
+  ~ll
+  ~l
+after
+8
+- two in a line
+first
+  ~m
+second
+  ~n
+11
+- a value kept
+  ~o
+kept
+  ~kept
+- leaves 0
+  ~p
+  ~round 0
+end
+  ~name of the function
+3
+- leaves 1
+  ~p
+  ~round 0
+  ~p
+  ~round 1
+end
+  ~name of the function
+3
+- leaves 2
+  ~given
+  ~p
+  ~round 0
+  ~name of the function
+5
+- gives
+in the arm
+  ~q
+  ~name of the function
+10
+- across an await
+  ~rr
+  ~r
+after
+7
+- after a value
+  ~sss
+  ~ss
+after
+  ~s
+9
+- an arm of a select
+  ~t
+after
+7
+- what a select waits on
+  ~uu
+  ~item of u
+  ~u
+after
+16

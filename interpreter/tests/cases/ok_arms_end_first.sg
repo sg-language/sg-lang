@@ -1,0 +1,198 @@
+// What an arm of a `match`, a `?:` or a `select` made with no name ends with the arm, before the names
+// of the arm, which are older; what the subject of a `match` was made from ends with the `match`, and
+// what a `select` waits on with the `select`: all of it before the rest of the line goes on, in the
+// interpreter as in compiled code (choices 2349, 2351).
+struct Said : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        print($"  ~{this.name}")
+    }
+
+    nint size(read this) {
+        return this.name.length()
+    }
+
+    Said? longer(read this) {
+        return this.size() > 1 ? made($"{this.name}+".toString()) : null
+    }
+}
+
+union Held {
+    One(Said said)
+    None
+}
+
+Said made(string name) {
+    return Said { name = name }
+}
+
+Held held(string name) {
+    return Held.One(Said { name = name })
+}
+
+nint note(string text) {
+    print(text)
+    return text.length()
+}
+
+async Said later(string name) {
+    await Task.delay(1)
+    return Said { name = name }
+}
+
+void subjects() {
+    print("- a number of it")
+    print(match made("a").size() {
+        1 => "one"
+        _ => "more"
+    })
+    print("- a call after it")
+    print((match made("b").size() {
+        1 => note("in the arm")
+        _ => 0
+    }) + note("after"))
+    print("- a value before it")
+    print(made("c").size() + (match made("dd").size() {
+        2 => note("in the arm")
+        _ => 0
+    }) + note("after"))
+    print("- a match in a match")
+    print((match (match made("e").size() {
+        1 => made("ee").size()
+        _ => 0
+    }) {
+        2 => note("two")
+        _ => note("other")
+    }) + note("after"))
+    print("- one the arm owns")
+    print((match held("f") {
+        One(said) => made("ff").size() + said.size()
+        None => 0
+    }) + note("after"))
+    print("- one the arm owns and passes over")
+    print((match held("g") {
+        One(_) => made("gg").size()
+        None => 0
+    }) + note("after"))
+    print("- one lent")
+    print((match read held("h") {
+        One(said) => made("hh").size() + said.size()
+        None => 0
+    }) + note("after"))
+    print("- a guard")
+    print((match made("i").size() {
+        var n when made("ii").size() == n => note("never")
+        var n => note("this") + n
+    }) + note("after"))
+    print("- a body")
+    print((match made("j").size() {
+        1 => {
+            var name = made("name")
+            note("body")
+        }
+        _ => 0
+    }) + note("after"))
+    print("- one that may be missing")
+    print((match made("kk").longer() {
+        null => note("nothing")
+        var more => more.size() + made("k").size()
+    }) + note("after"))
+    print("- an if with names")
+    print((held("l") is One(said) ? made("ll").size() + said.size() : 0) + note("after"))
+    print("- two in a line")
+    print((match made("m").size() {
+        1 => note("first")
+        _ => 0
+    }) + (match made("n").size() {
+        1 => note("second")
+        _ => 0
+    }))
+    print("- a value kept")
+    var kept = match made("o").longer() {
+        null => made("kept")
+        var more => more
+    }
+    print(kept.name)
+}
+
+nint leaves(int way) {
+    var name = made("name of the function")
+    for i in 0..2 {
+        var round = made($"round {i}".toString())
+        _ = note(match made("p").size() {
+            1 => {
+                if way == 0 {
+                    break
+                }
+                if way == 1 {
+                    continue
+                }
+                return made("given").size()
+            }
+            _ => "none"
+        })
+    }
+    return note("end")
+}
+
+nint gives() {
+    var name = made("name of the function")
+    return match made("q").size() {
+        1 => note("in the arm")
+        _ => 0
+    }
+}
+
+async nint waits() {
+    print("- across an await")
+    print((match (await later("r")).size() {
+        1 => (await later("rr")).size()
+        _ => 0
+    }) + note("after"))
+    print("- after a value")
+    return made("s").size() + (match (await later("ss")).size() {
+        2 => (await later("sss")).size()
+        _ => 0
+    }) + note("after")
+}
+
+struct Room {
+    Channel<Said> items
+    Said door
+}
+
+Room room(string name) {
+    var items = Channel<Said>(4)
+    var tx = items.sender()
+    _ = tx.send(made($"item of {name}".toString()))
+    return Room { items = items, door = made(name) }
+}
+
+void selects() {
+    print("- an arm of a select")
+    var numbers = Channel<int>(4)
+    var tx = numbers.sender()
+    _ = tx.send(1)
+    print((select {
+        numbers.receive() as n => made("t").size() + n
+        ended => 0
+    }) + note("after"))
+    print("- what a select waits on")
+    print((select {
+        room("u").items.receive() as said => made("uu").size() + said.size()
+        ended => 0
+    }) + note("after"))
+}
+
+void main() {
+    subjects()
+    for way in 0..3 {
+        print($"- leaves {way}")
+        print(leaves(way))
+    }
+    print("- gives")
+    print(gives())
+    print(waits().wait())
+    selects()
+}
