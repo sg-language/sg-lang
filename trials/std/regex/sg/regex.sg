@@ -1,14 +1,18 @@
-// `regex`: `Regex` of `std.regex` measured beyond the lines `grep` finds (choices 4042 to 4045).
+// `regex`: `Regex` of `std.regex` measured beyond the lines `grep` finds (choices 4042 to 4045, 4304).
 // Seven ways of using it:
 //
-//     regex find PATTERN FILE   every match in the text of FILE, taken as one text
-//     regex fields FILE         each line of a log taken apart into seven groups
-//     regex replace FILE        the number of each address in each line taken away
-//     regex split FILE          each line cut at its spaces
-//     regex check COUNT         COUNT short texts held to the pattern of an address, 8 in turn
-//     regex compile COUNT       COUNT patterns compiled, 8 in turn
-//     regex hostile COUNT       a text of COUNT letters that an engine which goes back over it reads
-//                               for ever, held to `^(a+)+$`
+//     regex find PATTERN FILE      every match in the text of FILE, taken as one text
+//     regex fields log FILE        each line of a log taken apart into seven groups; the bytes of two of
+//     regex fields access FILE     them and a number are added up. `access`: ten groups, the combined
+//                                  format of a web server
+//     regex replace FILE           the number of each address in each line taken away
+//     regex split PATTERN FILE     each line cut where PATTERN matches
+//     regex check mixed COUNT      COUNT short texts held to the pattern of an address, 8 in turn, half
+//     regex check late COUNT       of them addresses. `late`: 8 that are none for their last letter alone
+//     regex compile eight COUNT    COUNT patterns compiled, 8 in turn. `words`: one pattern of 200 words,
+//     regex compile words COUNT    as a filter has
+//     regex hostile PATTERN COUNT  a text of COUNT letters `a` held to PATTERN, one that an engine which
+//                                  goes back over the text reads for ever, and again with a `b` at its end
 //
 // Each prints how many there were and sums over them. The classes are written out (`[0-9]`, not
 // `\d`), since `\d` is every digit of Unicode in Rust and those of ASCII in SG and Go. A file that
@@ -28,14 +32,35 @@ Result<void, IoError> find(read Regex re, read string path) {
     return Ok()
 }
 
-Result<void, IoError> fields(read string path) {
-    var re = Regex.of("^([0-9T:-]+Z) ([A-Z]+) +([^ ]+) ([A-Z]+) ([^ ]+) in ([0-9]+) ms: (.*)$")
+// A line of a log: its pattern, and the groups that say who it is of, hold a number and hold words.
+struct Form {
+    string pattern
+    int who
+    int number
+    int words
+}
+
+Form? formOf(read string name) {
+    if name == "log" {
+        return Form { pattern = "^([0-9T:-]+Z) ([A-Z]+) +([^ ]+) ([A-Z]+) ([^ ]+) in ([0-9]+) ms: (.*)$", who = 3, number = 6, words = 7 }
+    }
+    if name == "access" {
+        return Form {
+            pattern = """^([0-9.]+) ([^ ]+) ([^ ]+) \[([^\]]+)\] "([A-Z]+) ([^ "]+) HTTP/[0-9.]+" ([0-9]{3}) ([0-9]+|-) "([^"]*)" "([^"]*)"$""",
+            who = 3, number = 8, words = 10
+        }
+    }
+    return null
+}
+
+Result<void, IoError> fields(read Form form, read string path) {
+    var re = Regex.of(form.pattern)
     var reader = try File.open(path)
     string line = ""
     long count = 0
-    long people = 0
-    long milliseconds = 0
-    long messages = 0
+    long who = 0
+    long numbers = 0
+    long words = 0
     while try reader.readLine(ref line) {
         count += 1
         var groups = re.captures(line)
@@ -43,11 +68,11 @@ Result<void, IoError> fields(read string path) {
             printError($"regex: line {count} is not one of the log")
             exit(1)
         }
-        people += groups.get(3)?.length() ?? 0
-        messages += groups.get(7)?.length() ?? 0
-        milliseconds += long.parse(groups.get(6)?.of(line) ?? "") ?? 0
+        who += groups.get(form.who)?.length() ?? 0
+        words += groups.get(form.words)?.length() ?? 0
+        numbers += long.parse(groups.get(form.number)?.of(line) ?? "") ?? 0
     }
-    print($"lines {count}\npeople {people}\nmilliseconds {milliseconds}\nmessages {messages}")
+    print($"lines {count}\nwho {who}\nnumbers {numbers}\nwords {words}")
     return Ok()
 }
 
@@ -65,8 +90,7 @@ Result<void, IoError> replace(read string path) {
     return Ok()
 }
 
-Result<void, IoError> split(read string path) {
-    var re = Regex.of(" +")
+Result<void, IoError> split(read Regex re, read string path) {
     var reader = try File.open(path)
     string line = ""
     long count = 0
@@ -82,9 +106,11 @@ Result<void, IoError> split(read string path) {
     return Ok()
 }
 
-void check(long count) {
+void check(bool late, long count) {
     var re = Regex.of("""^[a-z0-9._+-]{1,64}@([a-z0-9-]+\.)+[a-z]{2,10}$""")
-    var texts = List<string> { "ada@example.com", "grace.hopper+news@mail.example.org", "not an address", "linus@", "a@b.co", "someone@a.very.long.chain.of.names.example.net", "UPPER@example.com", "x@example.c0m" }
+    var mixed = List<string> { "ada@example.com", "grace.hopper+news@mail.example.org", "not an address", "linus@", "a@b.co", "someone@a.very.long.chain.of.names.example.net", "UPPER@example.com", "x@example.c0m" }
+    var ended = List<string> { "ada@example.co7", "grace.hopper+news@mail.example.or9", "a@b.c3", "linus@kernel.example.org2", "someone@a.very.long.chain.of.names.example.ne1", "barbara_liskov@department.university.example.edu4", "margaret-h@apollo.example.com5", "x@y.example.info6" }
+    var texts = late ? ended : mixed
     long matched = 0
     for i in 0..count {
         if re.isMatch(texts[(nint)(i % 8)]) {
@@ -94,11 +120,26 @@ void check(long count) {
     print($"texts {count}\nmatched {matched}")
 }
 
-void compile(long count) {
-    var patterns = List<string> { "ERROR", """[a-z]+[0-9]+@example\.com (PUT|DELETE)""", "^([0-9]{4})-([0-9]{2})-([0-9]{2})$", "(?i)timeout|refused|payment", """^[a-z0-9._+-]{1,64}@([a-z0-9-]+\.)+[a-z]{2,10}$""", """\p{Lu}\p{L}*""", "in [0-9]{4} ms: .*日本", "^/users/(?P<id>[0-9]+)/orders/(?P<order>[0-9a-f-]{36})$" }
+// `(?i)\b(katoka|tokaka|...)\b`: 200 words, each of three syllables and no two the same.
+string filter() {
+    var syllables = List<string> { "ka", "to", "mi", "ra", "ne", "su", "lo", "pe", "vi", "du" }
+    string pattern = """(?i)\b("""
+    for i in 0..200 {
+        if i > 0 {
+            pattern.write('|')
+        }
+        pattern.write($"{syllables[i % 10]}{syllables[i / 10 % 10]}{syllables[i / 100]}")
+    }
+    pattern.write(""")\b""")
+    return pattern
+}
+
+void compile(bool words, long count) {
+    var eight = List<string> { "ERROR", """[a-z]+[0-9]+@example\.com (PUT|DELETE)""", "^([0-9]{4})-([0-9]{2})-([0-9]{2})$", "(?i)timeout|refused|payment", """^[a-z0-9._+-]{1,64}@([a-z0-9-]+\.)+[a-z]{2,10}$""", """\p{Lu}\p{L}*""", "in [0-9]{4} ms: .*日本", "^/users/(?P<id>[0-9]+)/orders/(?P<order>[0-9a-f-]{36})$" }
+    var patterns = words ? List<string> { filter() } : eight
     long groups = 0
     for i in 0..count {
-        match Regex.compile(patterns[(nint)(i % 8)]) {
+        match Regex.compile(patterns[(nint)i % patterns.length()]) {
             Ok(re) => groups += re.groupCount()
             Error(e) => {
                 printError($"regex: {e}")
@@ -109,8 +150,7 @@ void compile(long count) {
     print($"patterns {count}\ngroups {groups}")
 }
 
-void hostile(long count) {
-    var re = Regex.of("^(a+)+$")
+void hostile(read Regex re, long count) {
     var text = "a".repeat((nint)count)
     print($"letters {count}\nmatched {re.isMatch(text)}")
     text.write("b")
@@ -118,7 +158,7 @@ void hostile(long count) {
 }
 
 void usage() {
-    printError("usage: regex find PATTERN FILE | fields FILE | replace FILE | split FILE | check COUNT | compile COUNT | hostile COUNT")
+    printError("usage: regex find PATTERN FILE | fields log|access FILE | replace FILE | split PATTERN FILE | check mixed|late COUNT | compile eight|words COUNT | hostile PATTERN COUNT")
     exit(2)
 }
 
@@ -130,42 +170,52 @@ void done(Result<void, IoError> result, read string path) {
     }
 }
 
-void main(List<string> args) {
-    if args.length() == 3 && args[0] == "find" {
-        match Regex.compile(args[1]) {
-            Ok(re) => done(find(re, args[2]), args[2])
-            Error(e) => {
-                printError($"regex: {e}")
-                exit(2)
-            }
+// The pattern of the command line.
+Regex given(read string pattern) {
+    match Regex.compile(pattern) {
+        Ok(re) => return re
+        Error(e) => {
+            printError($"regex: {e}")
+            exit(2)
         }
-        return
     }
-    if args.length() != 2 {
-        usage()
-    }
-    if args[0] == "fields" {
-        done(fields(args[1]), args[1])
-        return
-    }
-    if args[0] == "replace" {
+}
+
+void main(List<string> args) {
+    if args.length() == 2 && args[0] == "replace" {
         done(replace(args[1]), args[1])
         return
     }
-    if args[0] == "split" {
-        done(split(args[1]), args[1])
+    if args.length() != 3 {
+        usage()
+    }
+    if args[0] == "find" {
+        done(find(given(args[1]), args[2]), args[2])
         return
     }
-    long count = long.parse(args[1]) ?? -1
+    if args[0] == "split" {
+        done(split(given(args[1]), args[2]), args[2])
+        return
+    }
+    if args[0] == "fields" {
+        var form = formOf(args[1])
+        if form is null {
+            usage()
+            return
+        }
+        done(fields(form, args[2]), args[2])
+        return
+    }
+    long count = long.parse(args[2]) ?? -1
     if count < 0 {
         usage()
     }
-    if args[0] == "check" {
-        check(count)
-    } else if args[0] == "compile" {
-        compile(count)
+    if args[0] == "check" && (args[1] == "mixed" || args[1] == "late") {
+        check(args[1] == "late", count)
+    } else if args[0] == "compile" && (args[1] == "eight" || args[1] == "words") {
+        compile(args[1] == "words", count)
     } else if args[0] == "hostile" {
-        hostile(count)
+        hostile(given(args[1]), count)
     } else {
         usage()
     }

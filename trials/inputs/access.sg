@@ -1,0 +1,78 @@
+// The log of a web server the second inputs of `Regex` and of `unicode kinds` read (choice 4304): lines in
+// the combined format, which nginx and Apache write, made from a seed, so the same seed gives the same bytes
+// on every machine and nothing large is kept in the repository. All of it is ASCII.
+//
+//     sg build trials/inputs/access.sg --release -o target/access-input
+//     target/access-input 100 2 > target/access-100.log      about 100 MB, seed 2
+//
+//     203.0.113.7 - ada39 [01/Nov/2026:00:00:02 +0000] "GET /api/items/710 HTTP/1.1" 200 5316 "-" "curl/8.11.0"
+
+List<string> users() {
+    return List<string> { "ada", "grace", "linus", "ken", "barbara", "dennis", "margaret", "alan" }
+}
+
+List<string> requests() {
+    return List<string> {
+        "GET /api/items/", "GET /api/orders/", "GET /static/img/", "GET /search?page=2&q=", "POST /api/orders/",
+        "PUT /api/items/", "DELETE /api/items/", "HEAD /health?n=",
+    }
+}
+
+List<string> statuses() {
+    return List<string> { "200", "200", "200", "200", "201", "301", "304", "400", "404", "500" }
+}
+
+List<string> referers() {
+    return List<string> { "-", "-", "https://shop.example.com/", "https://www.example.org/search?q=lamp" }
+}
+
+List<string> agents() {
+    return List<string> {
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Safari/605.1.15",
+        "Mozilla/5.0 (X11; Linux x86_64; rv:145.0) Gecko/20100101 Firefox/145.0",
+        "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+        "curl/8.11.0",
+        "Go-http-client/2.0",
+    }
+}
+
+void main(List<string> args) {
+    if args.length() != 2 {
+        printError("usage: access <megabytes> <seed>")
+        exit(2)
+    }
+    long megabytes = long.parse(args[0]) ?? panic("the megabytes are a whole number")
+    long seed = long.parse(args[1]) ?? panic("the seed is a whole number")
+    long wanted = megabytes * 1_000_000
+    var random = Random.fromSeed(seed)
+    var users = users()
+    var requests = requests()
+    var statuses = statuses()
+    var referers = referers()
+    var agents = agents()
+    long written = 0
+    long second = 0
+    string line = string.withCapacity(512)
+    while written < wanted {
+        line.clear()
+        second += (long)random.nextInt(0, 3)
+        line.write($"{random.nextInt(1, 224)}.{random.nextInt(0, 256)}.{random.nextInt(0, 256)}.{random.nextInt(1, 255)} - ")
+        if random.nextInt(0, 3) == 0 {
+            line.write('-')
+        } else {
+            line.write($"{users[random.nextInt(0, (int)users.length())]}{random.nextInt(0, 100)}")
+        }
+        line.write($" [{1 + second / 86400 % 28:D2}/Nov/2026:{second / 3600 % 24:D2}:{second / 60 % 60:D2}:{second % 60:D2} +0000] \"")
+        line.write(requests[random.nextInt(0, (int)requests.length())])
+        line.write($"{random.nextInt(0, 10000)} HTTP/1.1\" {statuses[random.nextInt(0, (int)statuses.length())]} ")
+        if random.nextInt(0, 10) == 0 {
+            line.write('-')
+        } else {
+            line.write($"{random.nextInt(0, 100000)}")
+        }
+        line.write($" \"{referers[random.nextInt(0, (int)referers.length())]}\" \"{agents[random.nextInt(0, (int)agents.length())]}\"")
+        print(line)
+        written += line.length() + 1
+    }
+}

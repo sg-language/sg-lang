@@ -44,7 +44,7 @@ build (1845); a case marked `once` is measured once after its warming run, being
 runs in the folder of its inputs, each `{hs:NAME}` being every file of the folder `NAME` there, given by its
 name in that folder so that 20,000 of them stay within the length of a command line; the system's
 `sha256sum` is measured beside it for reference, and left out of a case marked `pool`, which gives `-j`
-(1857). A help each library words its own way is held
+(1857), as Go is of one marked `no Go`, where its library has no call for what is asked (4305). A help each library words its own way is held
 only to its exit code (1798). `std/environment` reads `SG_TRIAL_TEXT` and `SG_TRIAL_BYTES` (not
 UTF-8, which each language answers its own way), which every program is given, and `SG_TRIAL_MISSING`,
 which none is (1799). A trial written in SG
@@ -156,6 +156,17 @@ OTHER_INPUTS = {
     "small-unicode": "unicode-2.txt",
     "unicode-nfd": "unicode-100-nfd.txt",
     "small-unicode-nfd": "unicode-2-nfd.txt",
+    # The second inputs of `std/unicode` and `std/regex`, of another seed and of a shape of their own (choice 4304).
+    "marks": "unicode-marks-100.txt",
+    "small-marks": "unicode-marks-2.txt",
+    "marks-nfd": "unicode-marks-100-nfd.txt",
+    "small-marks-nfd": "unicode-marks-2-nfd.txt",
+    "cases": "unicode-cases-100.txt",
+    "small-cases": "unicode-cases-2.txt",
+    "short": "unicode-short-100.txt",
+    "small-short": "unicode-short-2.txt",
+    "access": "access-100.log",
+    "small-access": "access-2.log",
     "time": "time-100.txt",
     "small-time": "time-2.txt",
     "urls": "urls-1000000.txt",
@@ -183,6 +194,7 @@ OTHER_INPUTS = {
     "jq-quirks": "jq-quirks.txt",
 }
 UNICODE_SEED = 1
+SECOND_SEED = 2
 TIME_SEED = 1
 ADDRESS_SEED = 1
 # What `std/crypto` signs with and `std/tls` serves with, made once by `openssl` (choice 4046).
@@ -525,13 +537,22 @@ def other_input(placeholder):
         import base64
         source = other_input(placeholder.removesuffix("-b64"))
         path.write_bytes(base64.b64encode(source.read_bytes()))
-    elif placeholder in ("unicode", "small-unicode"):
-        maker = OUT / "unicode-input"
+    elif placeholder.removeprefix("small-") in ("unicode", "marks", "cases", "short"):
+        # Of the shape in its name, and without one where it is `unicode`. A maker of before the shapes knows none.
+        shape = placeholder.removeprefix("small-")
+        maker = OUT / "unicode-shapes-input"
         if not maker.exists():
             run([SG, "build", TRIALS / "inputs" / "unicode.sg", "--release", "-o", maker])
+        megabytes = "2" if placeholder.startswith("small-") else "100"
+        words = [str(UNICODE_SEED)] if shape == "unicode" else [str(SECOND_SEED), shape]
         with open(path, "wb") as f:
-            megabytes = "100" if placeholder == "unicode" else "2"
-            subprocess.run([maker, megabytes, str(UNICODE_SEED)], stdout=f, check=True)
+            subprocess.run([maker, megabytes, *words], stdout=f, check=True)
+    elif placeholder in ("access", "small-access"):
+        maker = OUT / "access-input"
+        if not maker.exists():
+            run([SG, "build", TRIALS / "inputs" / "access.sg", "--release", "-o", maker])
+        with open(path, "wb") as f:
+            subprocess.run([maker, "100" if placeholder == "access" else "2", str(SECOND_SEED)], stdout=f, check=True)
     elif placeholder in ("time", "small-time"):
         maker = OUT / "time-input"
         if not maker.exists():
@@ -559,7 +580,7 @@ def other_input(placeholder):
         path.write_bytes(b"12.50\n1.2.3\n")
     elif placeholder.startswith("jq-"):
         path.write_bytes(jq_input(placeholder))
-    elif placeholder in ("unicode-nfd", "small-unicode-nfd"):
+    elif placeholder.endswith("-nfd"):
         import unicodedata
         source = other_input(placeholder.removesuffix("-nfd"))
         path.write_bytes(unicodedata.normalize("NFD", source.read_text(encoding="utf-8")).encode())
@@ -1148,21 +1169,43 @@ TRIALS_CASES = {
     },
     "std/unicode": {
         "check": [
-            ("the categories of a small text", ["category", "{small-unicode}"], None),
+            ("the categories of a small text", ["category", "{small-unicode}"], None, "no Go"),
             ("a small text in NFD, into NFC", ["nfc", "{small-unicode-nfd}", "{out}"], None, "nfc"),
             ("a small text in NFC, into NFD", ["nfd", "{small-unicode}", "{out}"], None, "nfd"),
             ("a small text, checked to be NFC", ["check", "{small-unicode}"], None),
             ("a small text in NFD, checked to be NFC", ["check", "{small-unicode-nfd}"], None),
-            ("the categories of a log", ["category", "{small}"], None),
-            ("not UTF-8", ["category", "{small-random}"], None),
+            ("the categories of a log", ["category", "{small}"], None, "no Go"),
+            ("not UTF-8", ["category", "{small-random}"], None, "no Go"),
+            ("the categories of Korean and Vietnamese", ["category", "{small-marks}"], None, "no Go"),
+            ("Korean and Vietnamese in NFD, into NFC", ["nfc", "{small-marks-nfd}", "{out}"], None, "nfc"),
+            ("Korean and Vietnamese in NFC, into NFD", ["nfd", "{small-marks}", "{out}"], None, "nfd"),
+            ("Korean and Vietnamese, checked to be NFC", ["check", "{small-marks}"], None),
+            ("the kinds of character of a small text", ["kinds", "{small-unicode}"], None),
+            ("the kinds of character of words in capitals too", ["kinds", "{small-cases}"], None),
+            ("the kinds of character of ASCII", ["kinds", "{small-access}"], None),
+            ("a small text, looked at as a whole", ["utf8", "2000000", "3", "{small-unicode}"], None),
+            ("short lines, each looked at", ["utf8", "0", "2", "{small-short}"], None),
+            ("pieces of 1 KB of what is not UTF-8", ["utf8", "1000", "2", "{small-random}"], None),
+            ("nothing, looked at", ["utf8", "0", "2", "{empty}"], None),
             ("a missing file", ["check", "missing.txt"], None),
             ("a wrong use", ["nfkc", "{small}", "{out}"], None),
+            ("a wrong number", ["utf8", "0", "often", "{small}"], None),
         ],
         "measure": [
-            ("100 MB, the category of each character", ["category", "{unicode}"], None),
+            ("100 MB, the category of each character", ["category", "{unicode}"], None, "no Go"),
             ("121 MB in NFD, each line into NFC", ["nfc", "{unicode-nfd}", "{out}"], None, "nfc"),
             ("100 MB in NFC, each line into NFD", ["nfd", "{unicode}", "{out}"], None, "nfd"),
             ("950,206 lines, each checked to be NFC", ["check", "{unicode}"], None),
+            ("100 MB, the capitals, small letters, numbers and spaces", ["kinds", "{unicode}"], None),
+            ("100 MB of bytes looked at 40 times, whether they are UTF-8", ["utf8", "100000000", "40", "{unicode}"], None),
+        ],
+        "closing": [
+            ("100 MB of Korean and Vietnamese, the category of each character", ["category", "{marks}"], None, "no Go"),
+            ("Korean and Vietnamese in NFD, each line into NFC", ["nfc", "{marks-nfd}", "{out}"], None, "nfc"),
+            ("100 MB of Korean and Vietnamese in NFC, each line into NFD", ["nfd", "{marks}", "{out}"], None, "nfd"),
+            ("lines of Korean and Vietnamese, each checked to be NFC", ["check", "{marks}"], None),
+            ("100 MB of ASCII, the capitals, small letters, numbers and spaces", ["kinds", "{access}"], None),
+            ("100 MB in texts of 40 bytes, each looked at 20 times, whether it is UTF-8", ["utf8", "0", "20", "{short}"], None),
         ],
     },
     "std/time": {
@@ -1253,25 +1296,49 @@ TRIALS_CASES = {
         "check": [
             ("addresses found", ["find", r"[a-z]+[0-9]+@example\.com", "{small}"], None),
             ("letters past ASCII", ["find", "[A-Z][a-zß]+öß?e", "{small}"], None),
+            ("the words of many writings", ["find", r"\p{L}+", "{small-unicode}"], None),
+            ("three words in any case", ["find", "(?i)güneş|straße|москва", "{small-cases}"], None),
+            ("dates found", ["find", "[0-9]{2}/[A-Z][a-z]{2}/[0-9]{4}", "{small-access}"], None),
+            ("a word that is not there", ["find", "deadlock", "{small-access}"], None),
             ("a bad pattern", ["find", "a(", "{small}"], None),
-            ("the fields of 2 MB", ["fields", "{small}"], None),
-            ("a line that is none", ["fields", "{readme}"], None),
+            ("the fields of 2 MB", ["fields", "log", "{small}"], None),
+            ("the fields of 2 MB of an access log", ["fields", "access", "{small-access}"], None),
+            ("a line that is none", ["fields", "log", "{readme}"], None),
+            ("a log that is none", ["fields", "error", "{small}"], None),
             ("2 MB with the numbers taken away", ["replace", "{small}"], None),
-            ("2 MB cut at its spaces", ["split", "{small}"], None),
-            ("1,000 texts held to a pattern", ["check", "1000"], None),
-            ("80 patterns", ["compile", "80"], None),
-            ("a hostile text", ["hostile", "10000"], None),
-            ("a wrong use", ["check", "many"], None),
+            ("2 MB with nothing to take away", ["replace", "{small-access}"], None),
+            ("2 MB cut at its spaces", ["split", " +", "{small}"], None),
+            ("2 MB cut at its few commas", ["split", ", *", "{small-access}"], None),
+            ("1,000 texts held to a pattern", ["check", "mixed", "1000"], None),
+            ("1,000 texts that fail at their last letter", ["check", "late", "1000"], None),
+            ("80 patterns", ["compile", "eight", "80"], None),
+            ("a pattern of 200 words, three times", ["compile", "words", "3"], None),
+            ("a hostile text", ["hostile", "^(a+)+$", "10000"], None),
+            ("another", ["hostile", "^(.*)(.*)(.*)a$", "10000"], None),
+            ("a missing file", ["split", " +", "missing.txt"], None),
+            ("a wrong use", ["check", "mixed", "many"], None),
         ],
         "measure": [
             ("addresses found in 100 MB", ["find", r"[a-z]+[0-9]+@example\.com", "{text}"], None),
             ("one of three words found in 100 MB", ["find", "timeout|refused|payment", "{text}"], None),
-            ("the fields of 921,952 lines", ["fields", "{text}"], None),
+            ("the words of 100 MB in many writings", ["find", r"\p{L}+", "{unicode}"], None),
+            ("the fields of 921,952 lines", ["fields", "log", "{text}"], None),
             ("921,952 lines with the numbers taken away", ["replace", "{text}"], None),
-            ("921,952 lines cut at their spaces", ["split", "{text}"], None),
-            ("20,000,000 texts held to a pattern", ["check", "20000000"], None),
-            ("80,000 patterns compiled", ["compile", "80000"], None),
-            ("a hostile text of 10,000,000 letters", ["hostile", "10000000"], None),
+            ("921,952 lines cut at their spaces", ["split", " +", "{text}"], None),
+            ("20,000,000 texts held to a pattern", ["check", "mixed", "20000000"], None),
+            ("80,000 patterns compiled", ["compile", "eight", "80000"], None),
+            ("a hostile text of 10,000,000 letters", ["hostile", "^(a+)+$", "10000000"], None),
+        ],
+        "closing": [
+            ("dates found in 100 MB of an access log", ["find", "[0-9]{2}/[A-Z][a-z]{2}/[0-9]{4}", "{access}"], None),
+            ("a word that is not in 100 MB", ["find", "deadlock", "{access}"], None),
+            ("three words in any case in 100 MB", ["find", "(?i)güneş|straße|москва", "{cases}"], None),
+            ("the ten fields of the lines of an access log", ["fields", "access", "{access}"], None),
+            ("lines with nothing to replace", ["replace", "{access}"], None),
+            ("lines cut at their few commas", ["split", ", *", "{access}"], None),
+            ("8,000,000 texts that fail at their last letter", ["check", "late", "8000000"], None),
+            ("a pattern of 200 words compiled 10,000 times", ["compile", "words", "10000"], None),
+            ("another hostile text of 10,000,000 letters", ["hostile", "^(.*)(.*)(.*)a$", "10000000"], None),
         ],
     },
     "std/json_typed": {
@@ -1994,6 +2061,12 @@ def check(trial, built, cases, notes):
     return ok
 
 
+def left_out(kind, build):
+    """Whether a build takes no part in a case: a reference that has no `-j`, or Go where its library has no call
+    for what is asked (choice 4305)."""
+    return "pool" in kind and build in REFERENCE_NAMES or "no Go" in kind and build.split()[0] == "Go"
+
+
 def check_case(trial, built, notes, name, args, stdin_path, kind):
     """Whether every build gives the output and the exit code of the first in one case."""
     ok = True
@@ -2002,14 +2075,14 @@ def check_case(trial, built, notes, name, args, stdin_path, kind):
         errors = []
         if kind and kind[0] == "kv":
             kv_prepare(kind)
-        if "pool" in kind and build in REFERENCE_NAMES:
+        if left_out(kind, build):
             continue
         code, output = run_once(path, BUILD_ARGS.get(build, []) + args, stdin_path, True, errors, TRIAL_CWD.get(trial))[:2]
         if kind and kind[0] == "kv":
             output += kv_log()
         elif kind == ["own"]:
             output = b""
-        elif kind == ["pool"]:
+        elif kind in (["pool"], ["no Go"]):
             pass
         elif kind == ["quirk"]:
             # jq takes what the three refuse (its quirks, in `trials/jq/README.md`).
@@ -2060,7 +2133,7 @@ def measure(trial, built, cases, runs, seed):
         # A log writes into a file, as it would, not into `/dev/null`.
         errors = [] if kind == ["log"] else None
         case = {"name": name, "load": round(os.getloadavg()[0], 2) if hasattr(os, "getloadavg") else None,
-                "left_out": [b for b in built if "pool" in kind and b in REFERENCE_NAMES], "fails": [], "runs": []}
+                "left_out": [b for b in built if left_out(kind, b)], "fails": [], "runs": []}
         builds = [b for b in built if b not in case["left_out"]]
         # One round to warm up, then `runs`, each build once in each (choice 4045), in an order drawn anew, so
         # that no build always runs after the same other one (choice 4053); a run that fails stops the
@@ -2168,7 +2241,7 @@ def machine():
 
 def source_lines(trial, builds):
     folder = TRIALS / trial
-    left_out = LEFT_OUT.get(trial, {})
+    without = LEFT_OUT.get(trial, {})
     counts = {"SG": lines(folder / "sg", ".sg")}
     if trial == "lox":
         sys.path.insert(0, str(TRIALS / "lox" / "tests"))
@@ -2180,9 +2253,9 @@ def source_lines(trial, builds):
         # A tuned build is the same program: what it leaves out is what the build it tunes leaves out.
         plain = b.removesuffix(" tuned")
         if b.startswith("Rust"):
-            counts[b] = lines(folder / "rust", ".rs", left_out.get(plain, frozenset()))
+            counts[b] = lines(folder / "rust", ".rs", without.get(plain, frozenset()))
         elif b.startswith("Go"):
-            counts[b] = lines(folder / "go", ".go", left_out.get(plain, frozenset()))
+            counts[b] = lines(folder / "go", ".go", without.get(plain, frozenset()))
     return {b: counts.get(b, counts[b.split()[0]]) for b in builds if b not in REFERENCE_NAMES}
 
 
@@ -2260,6 +2333,9 @@ def self_test():
         found = behind(case, builds, what)
         assert math.isclose(found[0], ratio) and found[1] == name, (what, found)
     assert behind(case, ["SG", "Zig"], "seconds") is None
+    # Who takes no part in a case: every build of Go where its library has no call, no other and in no other case.
+    assert [b for b in [*builds, "Go json/v2"] if left_out(["no Go"], b)] == ["Go", "Go json/v2"]
+    assert not any(left_out(kind, b) for kind in ([], ["nfc"]) for b in builds)
     # What the system says of a program is of that program alone: of `sh`, not of the Python that started it.
     code, output, used = run_once("/bin/sh", ["-c", "echo said; exit 3"], None, True)
     assert (code, output) == (3, b"said\n") and used["seconds"] < 1 and 0 < used["peak"] < 8 << 20, (code, output, used)

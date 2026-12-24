@@ -1,19 +1,39 @@
-// The text the trial of `std`'s Unicode reads (choices 1633, 1661): lines of words of many writings,
-// made from a seed, so the same seed gives the same bytes on every machine and nothing large is kept
-// in the repository. The text is in NFC; `trials/measure.py` makes its NFD with Python's
+// The texts the trials of `std`'s Unicode and of `Regex` read (choices 1633, 1661, 4304): lines of words
+// of many writings, made from a seed, so the same seed gives the same bytes on every machine and nothing
+// large is kept in the repository. The text is in NFC; `trials/measure.py` makes its NFD with Python's
 // `unicodedata`, a program apart from SG.
 //
 //     sg build trials/inputs/unicode.sg --release -o target/unicode-input
-//     target/unicode-input 100 1 > target/unicode-100.txt      about 100 MB, seed 1
+//     target/unicode-input 100 1 > target/unicode-100.txt              about 100 MB, seed 1
+//     target/unicode-input 100 2 marks > target/unicode-marks-100.txt  of the shape `marks`, seed 2
 //
-// A line is about a hundred bytes of words, with a number and a mark between them now and then:
-// Turkish, French, German, Vietnamese (a letter with two marks), Greek with its old accents,
+// Without a shape a line is about a hundred bytes of words, with a number and a mark between them now
+// and then: Turkish, French, German, Vietnamese (a letter with two marks), Greek with its old accents,
 // Cyrillic, Korean (each syllable two or three letters in NFD), Japanese (a kana with its mark of
 // voicing), Arabic, Devanagari, emoji and plain ASCII.
 //
 //     şehir ἐγένετο 한국어 Tiếng 2026 the phở, がっこう مرحبا 👍🏽 Größe
+//
+// The shapes of the second inputs:
+//
+//     marks   only Korean and Vietnamese, with no number and no mark between them: every word of it is
+//             another text in NFD
+//     cases   Turkish, French, German, Greek and Russian, a third of the words in capitals and a third in
+//             small letters
+//     short   the words of all writings in lines of about 40 bytes, as names and titles are
 
-List<string> words() {
+struct Shape {
+    List<string> words
+    // How many bytes a line is to have at least, drawn from `low` to `high`, `high` left out.
+    int low
+    int high
+    // Whether numbers and marks stand between the words.
+    bool between
+    // Whether a word may be written in capitals or in small letters.
+    bool cases
+}
+
+List<string> everyWord() {
     return List<string> {
         "şehir", "güneş", "ağaç", "çiçek", "İstanbul", "öğretmen",
         "café", "élève", "garçon", "naïve", "être", "où",
@@ -30,35 +50,69 @@ List<string> words() {
     }
 }
 
+Shape named(read string name) {
+    if name == "marks" {
+        var words = List<string> {
+            "한국어", "안녕하세요", "서울", "읽다", "감사합니다", "대한민국", "사람", "학교",
+            "Tiếng", "Việt", "người", "phở", "nước", "những", "được", "trường", "một", "thể",
+        }
+        return Shape { words = words, low = 60, high = 140, between = false, cases = false }
+    }
+    if name == "cases" {
+        var words = List<string> {
+            "şehir", "güneş", "ağaç", "çiçek", "öğretmen", "café", "élève", "garçon", "être",
+            "Größe", "Straße", "Müller", "über", "λόγος", "Θεός", "κόσμος",
+            "привет", "мир", "ёлка", "Москва", "йогурт",
+        }
+        return Shape { words = words, low = 60, high = 140, between = true, cases = true }
+    }
+    if name == "short" {
+        return Shape { words = everyWord(), low = 20, high = 48, between = true, cases = false }
+    }
+    if name == "all" {
+        return Shape { words = everyWord(), low = 60, high = 140, between = true, cases = false }
+    }
+    printError($"unicode: `{name}` is no shape: marks, cases or short")
+    exit(2)
+}
+
 List<string> marks() {
     return List<string> { ",", ".", ";", "!", "?", " -", " (ok)", " «x»", " №", " €5", " ٣" }
 }
 
 void main(List<string> args) {
-    if args.length() != 2 {
-        printError("usage: unicode <megabytes> <seed>")
+    if args.length() != 2 && args.length() != 3 {
+        printError("usage: unicode <megabytes> <seed> [marks | cases | short]")
         exit(2)
     }
     long megabytes = long.parse(args[0]) ?? panic("the megabytes are a whole number")
     long seed = long.parse(args[1]) ?? panic("the seed is a whole number")
     long wanted = megabytes * 1_000_000
     var random = Random.fromSeed(seed)
-    var words = words()
+    var shape = named(args.length() == 3 ? args[2] : "all")
     var marks = marks()
     long written = 0
     string line = string.withCapacity(256)
     while written < wanted {
         line.clear()
-        int target = random.nextInt(60, 140)
+        int target = random.nextInt(shape.low, shape.high)
         while line.length() < target {
             if line.length() > 0 {
                 line.write(' ')
             }
-            int pick = random.nextInt(0, 12)
+            int pick = shape.between ? random.nextInt(0, 12) : 2
             if pick == 0 {
                 line.write($"{random.nextInt(0, 10000)}")
             } else {
-                line.write(words[random.nextInt(0, (int)words.length())])
+                var word = read shape.words[random.nextInt(0, (int)shape.words.length())]
+                int form = shape.cases ? random.nextInt(0, 3) : 0
+                if form == 1 {
+                    line.write(word.toUpper())
+                } else if form == 2 {
+                    line.write(word.toLower())
+                } else {
+                    line.write(word)
+                }
             }
             if pick == 1 {
                 line.write(marks[random.nextInt(0, (int)marks.length())])
