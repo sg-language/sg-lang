@@ -172,8 +172,15 @@ static __attribute__((noinline)) void sg_chan_fill(sg_chan* c) {
     c->len++;
     sg_chan_hand(c, w);
 }
+/* Each of the two below stands in two places. GCC makes calls of them, which costs a channel with room
+   for many up to 9 in 100; Clang chooses well by itself, and forced it is the slower by 6. */
+#if defined(__GNUC__) && !defined(__clang__)
+#define SG_CHAN_PART __attribute__((always_inline)) static inline
+#else
+#define SG_CHAN_PART static inline
+#endif
 /* The mutex is held: the item goes in, to one that waits or in the ring; false when it is full. */
-static inline bool sg_chan_put(sg_chan* c, void* item) {
+SG_CHAN_PART bool sg_chan_put(sg_chan* c, void* item) {
     if (c->to_receive && c->len == 0 && sg_chan_give(c, item)) return true;
     if (c->len == c->cap) return false;
     memcpy(sg_chan_slot(c, c->len), item, c->size);
@@ -182,7 +189,7 @@ static inline bool sg_chan_put(sg_chan* c, void* item) {
     return true;
 }
 /* The mutex is held: the first item comes out; false when there is none. */
-static inline bool sg_chan_take(sg_chan* c, void* item) {
+SG_CHAN_PART bool sg_chan_take(sg_chan* c, void* item) {
     if (c->len == 0) return false;
     memcpy(item, sg_chan_slot(c, 0), c->size);
     c->head = (c->head + 1) % c->cap;

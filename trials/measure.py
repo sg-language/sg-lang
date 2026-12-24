@@ -703,7 +703,8 @@ def core_cases(which):
 # many in place of few. The rounds are such that SG took about 0.4 s when the trial was written (choice 4094), and are
 # never changed for a result. The second input of `lock-when` was room for 1 until 24 December 2026: it was run while SG was
 # being mended, which a second input never is, so another that had not been run took its place (choice 4113). That of `group`,
-# 1000 tasks until the same day, went the same way (choice 4115).
+# 1000 tasks until the same day, went the same way (choice 4115), and so did those of the channels and of `timeout`, room for 1
+# and 1000 tasks (choice 4123).
 TASKS_OPERATIONS = {
     "run": ("work given to another thread and waited for", (1, 20_000), (1000, 20), [(50, 2)]),
     "run-all": ("pieces of a millisecond on every core", (1000, 5), (100, 45), [(4, 2)]),
@@ -712,14 +713,14 @@ TASKS_OPERATIONS = {
     "call": ("an async function that never waits", (1_000_000, 450), (1000, 450_000), [(100, 3)]),
     "group": ("tasks of which a thousand run at once", (1_000_000, 2), (2000, 325), [(5000, 2)]),
     "when-any": ("the first of many tasks to end", (1000, 850), (10, 150_000), [(100, 2)]),
-    "ping-pong": ("two tasks that ask and answer", (1, 2_500_000), (1000, 10_000), [(1, 1000), (10, 100)]),
-    "stream": ("numbers through a channel", (100, 10_000_000), (1, 3_000_000), [(100, 10_000), (1, 1000)]),
-    "many-senders": ("many tasks that send to one", (16, 150_000), (1000, 500), [(16, 1000)]),
-    "workers": ("tasks that take work from one channel", (16, 2_500_000), (1000, 500_000), [(16, 10_000)]),
-    "select": ("the first of two channels to have something", (100, 2_500_000), (1, 550_000), [(100, 10_000), (1, 1000)]),
+    "ping-pong": ("two tasks that ask and answer", (1, 2_500_000), (400, 25_000), [(1, 1000), (10, 100)]),
+    "stream": ("numbers through a channel", (100, 10_000_000), (3, 6_000_000), [(100, 10_000), (1, 1000)]),
+    "many-senders": ("many tasks that send to one", (16, 150_000), (400, 5000), [(16, 1000)]),
+    "workers": ("tasks that take work from one channel", (16, 2_500_000), (400, 2_000_000), [(16, 10_000)]),
+    "select": ("the first of two channels to have something", (100, 2_500_000), (3, 1_500_000), [(100, 10_000), (1, 1000)]),
     "delay-many": ("tasks that wait two seconds at once", (1_000_000, 1), (10_000, 1), [(1000, 1)]),
     "delay-short": ("a millisecond waited, again and again", (1, 300), (1000, 250), [(10, 20)]),
-    "timeout": ("answers waited for with a limit of time", (1, 850_000), (1000, 800), [(3, 200)]),
+    "timeout": ("answers waited for with a limit of time", (1, 850_000), (400, 2000), [(3, 200)]),
     "cancel": ("tasks that wait an hour, cancelled", (100_000, 20), (100, 15_000), [(1000, 2)]),
     "lock-alone": ("a lock nobody else wants", (1000, 85_000), (1, 85_000_000), [(100, 7)]),
     "lock-shared": ("a lock many tasks want", (16, 2_500_000), (2, 30_000_000), [(16, 1000)]),
