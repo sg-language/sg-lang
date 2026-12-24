@@ -3148,6 +3148,37 @@ fn the_trial_of_unicode() {
     assert_eq!(std::fs::read(dir.join("compiled.nfc")).unwrap(), text, "back in NFC, compiled");
     assert_eq!(compiled(&["check", "missing.txt"]).0, 1, "a missing file");
     assert_eq!(compiled(&["nfkc", "text.txt", "x"]).0, 2, "a wrong use");
+
+    // The kinds of character and the look at bytes (choice 4304), as the versions in Go and in Rust print them.
+    std::fs::write(dir.join("kinds.txt"), "şehir ΛΌΓΟΣ 日本 ٣ 42\u{a0}Ünlü\r\n\n").unwrap();
+    std::fs::write(dir.join("bytes.bin"), b"one\ncaf\xc3\xa9\nca\xe9\nlast").unwrap();
+    let cases: [(&[&str], &str); 3] = [
+        (&["kinds", "kinds.txt"], "upper 6\nlower 8\nnumbers 3\nspaces 5\n"),
+        (&["utf8", "0", "2", "bytes.bin"], "asked 8\nvalid 6\nbytes 28\n"),
+        (&["utf8", "5", "1", "bytes.bin"], "asked 2\nvalid 1\nbytes 10\n"),
+    ];
+    for (args, expected) in cases {
+        assert_eq!(interpreted(args), (0, expected.to_string(), String::new()), "{args:?}, interpreted");
+        assert_eq!(compiled(args), (0, expected.to_string(), String::new()), "{args:?}, compiled");
+    }
+    assert_eq!(compiled(&["utf8", "0", "often", "bytes.bin"]).0, 2, "a wrong number");
+
+    // The shapes of the second inputs: each is a text in NFC, and every word of `marks` is another in NFD.
+    for shape in ["marks", "cases", "short"] {
+        let made = Command::new(&maker).args(["1", "7", shape]).current_dir(&dir).stdin(Stdio::null()).finished();
+        assert!(made.status.success(), "{shape}");
+        let text = String::from_utf8(made.stdout).unwrap();
+        let first: String = text.lines().take(200).flat_map(|l| [l, "\n"]).collect();
+        std::fs::write(dir.join("shape.txt"), &first).unwrap();
+        assert_eq!(compiled(&["check", "shape.txt"]).1, "lines 200\nnormalized 200\n", "{shape}");
+        if shape == "marks" {
+            std::fs::write(dir.join("words.txt"), first.split_whitespace().flat_map(|w| [w, "\n"]).collect::<String>()).unwrap();
+            assert_eq!(compiled(&["nfd", "words.txt", "words.nfd"]).0, 0);
+            assert!(compiled(&["check", "words.nfd"]).1.ends_with("\nnormalized 0\n"), "every word changes");
+        }
+    }
+    let wrong = Command::new(&maker).args(["1", "7", "long"]).current_dir(&dir).stdin(Stdio::null()).finished();
+    assert_eq!(wrong.status.code(), Some(2), "a shape that is none");
 }
 
 /// A trial of `trials/std/<module>` built in `dir`: its source, and the program compiled from it
@@ -3471,8 +3502,9 @@ fn run_both_ways(dir: &Path, source: &Path, name: &str, cases: &[(Vec<&str>, i32
     }
 }
 
-/// The trials of `Uuid`, `Url`, `decimal` and `Regex` (choices 4042 to 4044), run small, interpreted
-/// and compiled: each prints what its versions in Go and in Rust print.
+/// The trials of `Uuid`, `Url`, `decimal` and `Regex` (choices 4042 to 4044, 4304), run small, interpreted
+/// and compiled: each prints what its versions in Go and in Rust print. Every line that
+/// `trials/inputs/access.sg` makes is one the pattern of an access log takes apart.
 #[test]
 fn the_trials_of_uuid_url_decimal_and_regex() {
     if !has_compiler() {
@@ -3486,7 +3518,13 @@ fn the_trials_of_uuid_url_decimal_and_regex() {
     let log = "2026-11-01T00:00:02Z INFO  ada39@example.com PUT /api/items/710 in 762 ms: lock Größe\r\n\
                2026-11-01T00:00:03Z TRACE alan46@example.com GET /login3497 in 809 ms: fetched 日本\n";
     std::fs::write(dir.join("t.log"), log).unwrap();
-    let cases: [(&str, &[&str], i32, &str); 26] = [
+    let access = "203.0.113.7 - ada39 [01/Nov/2026:00:00:02 +0000] \"GET /api/items/710 HTTP/1.1\" 200 5316 \"-\" \
+                  \"Mozilla/5.0 (X11) AppleWebKit/537.36 (KHTML, like Gecko)\"\n\
+                  198.51.100.20 - - [01/Nov/2026:00:00:03 +0000] \"HEAD /health?n=1 HTTP/1.1\" 304 - \
+                  \"https://shop.example.com/\" \"curl/8.11.0\"\n";
+    std::fs::write(dir.join("access.log"), access).unwrap();
+    std::fs::write(dir.join("words.txt"), "Größe STRAßE güneş GÜNEŞ Москва МОСКВА 日本 123\n").unwrap();
+    let cases: [(&str, &[&str], i32, &str); 37] = [
         ("uuid", &["v4", "1000"], 0, "ids 1000\nnamed true\nbits near half true\n"),
         ("uuid", &["v7", "1000"], 0, "ids 1000\nnamed true\nin time true\nbits near half true\n"),
         ("uuid", &["write", "1000"], 0, "ids 1000\ncharacters 36000\nsum 67449\n"),
@@ -3506,16 +3544,33 @@ fn the_trials_of_uuid_url_decimal_and_regex() {
         ("decimal", &["write", "1000"], 0, "amounts 1000\nbytes 6887\nsum 51431\n"),
         ("regex", &["find", "[a-z]+[0-9]+@example\\.com", "t.log"], 0, "matches 2\nstarts 143\nbytes 35\n"),
         ("regex", &["find", "a(", "t.log"], 2, ""),
-        ("regex", &["fields", "t.log"], 0, "lines 2\npeople 35\nmilliseconds 1571\nmessages 26\n"),
-        ("regex", &["fields", "urls.txt"], 1, ""),
+        ("regex", &["find", "\\p{L}+", "words.txt"], 0, "matches 7\nstarts 183\nbytes 58\n"),
+        ("regex", &["find", "(?i)güneş|straße|москва", "words.txt"], 0, "matches 5\nstarts 125\nbytes 45\n"),
+        ("regex", &["find", "[0-9]{2}/[A-Z][a-z]{2}/[0-9]{4}", "access.log"], 0, "matches 2\nstarts 191\nbytes 22\n"),
+        ("regex", &["find", "deadlock", "access.log"], 0, "matches 0\nstarts 0\nbytes 0\n"),
+        ("regex", &["fields", "log", "t.log"], 0, "lines 2\nwho 35\nnumbers 1571\nwords 26\n"),
+        ("regex", &["fields", "access", "access.log"], 0, "lines 2\nwho 6\nnumbers 5316\nwords 67\n"),
+        ("regex", &["fields", "log", "urls.txt"], 1, ""),
+        ("regex", &["fields", "error", "t.log"], 2, ""),
         ("regex", &["replace", "t.log"], 0, "lines 2\nbytes 159\n"),
-        ("regex", &["split", "t.log"], 0, "lines 2\npieces 20\nlast 13\n"),
-        ("regex", &["check", "80"], 0, "texts 80\nmatched 40\n"),
-        ("regex", &["compile", "8"], 0, "patterns 8\ngroups 7\n"),
-        ("regex", &["hostile", "1000"], 0, "letters 1000\nmatched true\nwith another at its end false\n"),
+        ("regex", &["replace", "access.log"], 0, "lines 2\nbytes 272\n"),
+        ("regex", &["split", " +", "t.log"], 0, "lines 2\npieces 20\nlast 13\n"),
+        ("regex", &["split", ", *", "access.log"], 0, "lines 2\npieces 3\nlast 134\n"),
+        ("regex", &["check", "mixed", "80"], 0, "texts 80\nmatched 40\n"),
+        ("regex", &["check", "late", "80"], 0, "texts 80\nmatched 0\n"),
+        ("regex", &["compile", "eight", "8"], 0, "patterns 8\ngroups 7\n"),
+        ("regex", &["compile", "words", "2"], 0, "patterns 2\ngroups 2\n"),
+        ("regex", &["hostile", "^(a+)+$", "1000"], 0, "letters 1000\nmatched true\nwith another at its end false\n"),
+        ("regex", &["hostile", "^(.*)(.*)(.*)a$", "1000"], 0, "letters 1000\nmatched true\nwith another at its end false\n"),
     ];
     let sorted = "910a2dec-8902-4cc1-beeb-8da1658eec67\n".repeat(10);
+    let maker = program(&dir, "access-input").to_string_lossy().into_owned();
     let trials: Vec<(&str, (String, String))> = std::thread::scope(|s| {
+        s.spawn(|| {
+            let input = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("trials/inputs/access.sg");
+            let built = sg(&dir, &["build", &input.to_string_lossy(), "--release", "-o", &maker]);
+            assert_eq!(ran(&built), (0, String::new(), String::new()));
+        });
         let built: Vec<_> = ["uuid", "url", "decimal", "regex"].into_iter().map(|m| (m, s.spawn(|| std_trial(&dir, m)))).collect();
         built.into_iter().map(|(m, b)| (m, b.join().unwrap())).collect()
     });
@@ -3531,6 +3586,13 @@ fn the_trials_of_uuid_url_decimal_and_regex() {
             assert_eq!(error.is_empty(), code == 0, "{trial} {args:?}, {way}: {error}");
         }
     }
+    let made = Command::new(&maker).args(["1", "7"]).current_dir(&dir).stdin(Stdio::null()).finished();
+    assert!(made.status.success() && made.stdout.is_ascii());
+    std::fs::write(dir.join("made.log"), &made.stdout).unwrap();
+    let regex = &trials.iter().find(|(name, _)| *name == "regex").unwrap().1.1;
+    let taken = ran(&Command::new(regex).args(["fields", "access", "made.log"]).current_dir(&dir).stdin(Stdio::null()).finished());
+    let lines = made.stdout.iter().filter(|&&b| b == b'\n').count();
+    assert!(taken.0 == 0 && taken.1.starts_with(&format!("lines {lines}\n")), "{taken:?}");
 }
 
 /// The trials of `std.crypto` and `std.tls` (choices 4042 and 4046), run small, compiled, and the

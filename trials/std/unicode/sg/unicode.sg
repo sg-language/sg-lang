@@ -1,12 +1,17 @@
-// `unicode`: `std`'s categories and normal forms of Unicode measured (choices 1553, 1629-1637,
-// 1659, 1661, 1662). Four ways of using them, each on every line of FILE, without its end (`\n` or
-// `\r\n`):
+// `unicode`: `std`'s categories and normal forms of Unicode, its questions to a character and its look
+// at bytes measured (choices 1553, 1629-1637, 1659, 1661, 1662, 4304). Six ways of using them, all but
+// the last on every line of FILE, without its end (`\n` or `\r\n`):
 //
 //     unicode category FILE      the general category of each character; how many characters of
 //                                each category, in the order of `UnicodeCategory`
 //     unicode nfc FILE OUT       each line in NFC, written into OUT with `\n` after it
 //     unicode nfd FILE OUT       each line in NFD, the same way
 //     unicode check FILE         whether each line is in NFC; how many lines, and how many are
+//     unicode kinds FILE         how many characters are capitals, small letters, numbers and spaces
+//     unicode utf8 BYTES TIMES FILE
+//                                whether the bytes of FILE are UTF-8: cut after the first line that ends
+//                                BYTES or more behind the last cut, each piece asked TIMES times; how
+//                                many were asked, how many are, and the bytes of those
 //
 // `nfc` and `nfd` print how many lines they wrote. A file that cannot be read or written is told on
 // the standard error, with exit code 1; a wrong use, with 2.
@@ -104,28 +109,99 @@ Result<void, IoError> check(read string path) {
     return Ok()
 }
 
+Result<void, IoError> kinds(read string path) {
+    var reader = try File.open(path)
+    string line = ""
+    long upper = 0
+    long lower = 0
+    long numbers = 0
+    long spaces = 0
+    while try reader.readLine(ref line) {
+        for c in line.chars() {
+            if c.isUpper() {
+                upper += 1
+            } else if c.isLower() {
+                lower += 1
+            } else if c.isNumeric() {
+                numbers += 1
+            } else if c.isWhitespace() {
+                spaces += 1
+            }
+        }
+    }
+    print($"upper {upper}\nlower {lower}\nnumbers {numbers}\nspaces {spaces}")
+    return Ok()
+}
+
+Result<void, IoError> utf8(nint size, long times, read string path) {
+    var bytes = try File.readBytes(path)
+    // Where each piece ends.
+    var ends = List<nint> {}
+    nint start = 0
+    for i in 0..bytes.length() {
+        if bytes[i] == '\n' && i + 1 - start >= size {
+            ends.add(i + 1)
+            start = i + 1
+        }
+    }
+    if start < bytes.length() {
+        ends.add(bytes.length())
+    }
+    long asked = 0
+    long valid = 0
+    long held = 0
+    for _ in 0..times {
+        nint from = 0
+        for end in read ends {
+            asked += 1
+            if string.fromUtf8(bytes[from..end]) is Ok(text) {
+                valid += 1
+                held += text.length()
+            }
+            from = end
+        }
+    }
+    print($"asked {asked}\nvalid {valid}\nbytes {held}")
+    return Ok()
+}
+
+void usage() {
+    printError("usage: unicode category FILE | nfc FILE OUT | nfd FILE OUT | check FILE | kinds FILE | utf8 BYTES TIMES FILE")
+    exit(2)
+}
+
 void main(List<string> args) {
-    bool one = args.length() == 2 && (args[0] == "category" || args[0] == "check")
+    if args.length() == 4 && args[0] == "utf8" {
+        nint size = nint.parse(args[1]) ?? -1
+        long times = long.parse(args[2]) ?? -1
+        if size < 0 || times < 0 {
+            usage()
+        }
+        done(utf8(size, times, args[3]), args[3])
+        return
+    }
+    bool one = args.length() == 2 && (args[0] == "category" || args[0] == "check" || args[0] == "kinds")
     bool two = args.length() == 3 && (args[0] == "nfc" || args[0] == "nfd")
     if !one && !two {
-        printError("usage: unicode category FILE | nfc FILE OUT | nfd FILE OUT | check FILE")
-        exit(2)
+        usage()
     }
-    Result<void, IoError> result = Ok()
     if args[0] == "category" {
-        result = category(args[1])
+        done(category(args[1]), args[1])
     } else if args[0] == "check" {
-        result = check(args[1])
+        done(check(args[1]), args[1])
+    } else if args[0] == "kinds" {
+        done(kinds(args[1]), args[1])
     } else if args[0] == "nfc" {
-        result = normalize(args[1], args[2], NormalizationForm.C)
+        done(normalize(args[1], args[2], NormalizationForm.C), args[1])
     } else {
-        result = normalize(args[1], args[2], NormalizationForm.D)
+        done(normalize(args[1], args[2], NormalizationForm.D), args[1])
     }
-    match result {
-        Ok => {}
-        Error(cause) => {
-            printError($"unicode: {args[1]}: {cause}")
-            exit(1)
-        }
+}
+
+// What came of reading `path`.
+void done(Result<void, IoError> result, read string path) {
+    if result is Error(cause) {
+        printError($"unicode: {path}: {cause}")
+        exit(1)
     }
 }

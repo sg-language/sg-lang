@@ -40,14 +40,14 @@ measured together, and [their page](std/README.md) says why each case is there (
 | [std/hash](std/hash) | The SHA-256 of 100 MB, ten million hashes chained, an HMAC-SHA-256 of each of 921,952 lines | 151 |
 | [std/checksum](std/checksum) | The CRC-32 and the Adler-32 of 100 MB, the CRC-32 of each of 921,952 lines | 151 |
 | [std/encoding](std/encoding) | 100 MB written in Base64 and read back, ten million values of 32 bytes in hex and back, ten million tokens in the Base64 of URLs and back | 152 |
-| [std/unicode](std/unicode) | The category of each character of 100 MB in many writings, each line into NFC and into NFD, each line checked to be NFC | 152 |
+| [std/unicode](std/unicode) | The category of each character of 100 MB in many writings, each line into NFC and into NFD, each line checked to be NFC, its capitals, small letters, numbers and spaces counted, bytes looked at whether they are UTF-8; SG, Go and Rust | 152, choice 4304 |
 | [std/time](std/time) | Ten million moments written in ISO 8601, 100 MB of RFC 3339 read, a million moments in a time zone, the clock read ten million times | 153 |
 | [std/random](std/random) | A hundred million numbers, a hundred million in a range, 100 MB of bytes, a million tokens of the system's bytes | 153 |
 | [std/log](std/log) | A million lines, a hundred million that are off, a million from four tasks | 153 |
 | [std/uuid](std/uuid) | Ten million ids of version 4 and of version 7 made, fifty million written and fifty million read, five million put in order; SG, Go and Rust | choice 4042 |
 | [std/url](std/url) | A million addresses read and taken apart, five million links put on the address of a page, five million addresses made from values; SG, Go and Rust | choice 4042 |
 | [std/decimal](std/decimal) | Ten million amounts read, a hundred million additions, twenty million lines of an invoice with their tax rounded, ten million divisions, twenty million written; SG, Go and Rust | choice 4042 |
-| [std/regex](std/regex) | Every match in a text of 100 MB, the groups of each of its lines, a replacement and a split in each, short texts held to a pattern, patterns compiled, a text made to be slow; SG, Go and Rust | choice 4042 |
+| [std/regex](std/regex) | Every match in a text of 100 MB, its words in many writings, the groups of each of its lines, a replacement and a split in each, short texts held to a pattern, patterns compiled, a text made to be slow; SG, Go and Rust | choices 4042, 4304 |
 | [std/crypto](std/crypto) | Gigabytes sealed and opened with AES-GCM and ChaCha20-Poly1305 in pieces of 16 KB and of 64 bytes, secrets of X25519 and P-256 agreed on, signatures of Ed25519, P-256 and RSA made and checked; SG, Go and Rust | choice 4046 |
 | [std/tls](std/tls) | Whole handshakes of TLS 1.3 one after another and from 16 clients, echoes of 64 bytes and 16 KB, 1,000 connections at once, 4 GB one way; SG, Go and Rust | choice 4046 |
 | [std/json_typed](std/json_typed) | 100 MB of records read into the types of the program whole, a line at a time, as a stream, and six fields of each alone; 10 MB of them written ten times; orders read and answered in memory; SG, Go and Rust | choices 4047, 4302 |
@@ -76,7 +76,7 @@ not how fast they are, and Go and Rust are the languages of the server's lane.
   PCRE2 (with its JIT) through `build.zig` (1541), `std/unicode` ICU4C, Zig having no categories or
   normal forms (1659), and `std/time` the C library's `localtime_r`, Zig having no time zones; its
   calendar and its ISO 8601 are written by hand (1667). Go uses its standard library, and where that has
-  none the module its people use (`shopspring/decimal`, `x/crypto` for ChaCha20-Poly1305), pinned in `go.sum`. SG uses only what comes with the language.
+  none the module its people use (`shopspring/decimal`, `x/crypto` for ChaCha20-Poly1305, `x/text` for the normal forms), pinned in `go.sum`. SG uses only what comes with the language.
 - The three give the same output, byte for byte, on the same input; their errors are worded each in its
   own language's way. `tests/cli.rs` (`the_trials`) runs the SG versions interpreted and compiled on a
   megabyte and holds them to what Rust printed, and `grep` to the bytes of lines that are not
@@ -95,7 +95,8 @@ not how fast they are, and Go and Rust are the languages of the server's lane.
 - Nothing large is kept here: [`inputs/text.sg`](inputs/text.sg) makes lines of a log from a seed, the
   same bytes on every machine, [`inputs/json.sg`](inputs/json.sg) the documents of `std/json`, and
   [`inputs/bytes.sg`](inputs/bytes.sg) the bytes that do not compress of `std/compression` and
-  `std/encoding`, [`inputs/unicode.sg`](inputs/unicode.sg) the text in many writings of `std/unicode`,
+  `std/encoding`, [`inputs/unicode.sg`](inputs/unicode.sg) the texts in many writings of `std/unicode`
+  and `std/regex`, [`inputs/access.sg`](inputs/access.sg) the log of a web server the two read second,
   [`inputs/time.sg`](inputs/time.sg) the moments in RFC 3339 of `std/time`, and
   [`inputs/address.sg`](inputs/address.sg) the v4 and v6 addresses with their ports of `std/net`,
   [`inputs/url.sg`](inputs/url.sg) the addresses of `std/url`, and [`inputs/decimal.sg`](inputs/decimal.sg)

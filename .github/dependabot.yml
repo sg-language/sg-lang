@@ -120,6 +120,7 @@ updates:
     directories:
       - /trials/std/crypto/go
       - /trials/std/decimal/go
+      - /trials/std/unicode/go
     schedule:
       interval: monthly
     groups:
