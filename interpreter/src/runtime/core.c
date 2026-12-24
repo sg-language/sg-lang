@@ -5232,17 +5232,31 @@ static bool sg_split_next(sg_iter* it, sg_str* out) {
     it->at += end + sep.len;
     return true;
 }
+/* Whether a character that is white space may start with this byte: the space and what lies before it,
+   and the first bytes of U+0085 and U+00A0, of U+1680, of U+2000 to U+205F and of U+3000. */
+static inline bool sg_may_be_space(uint8_t b) { return b <= ' ' || b == 0xC2 || (uint8_t)(b - 0xE1) < 3; }
 static bool sg_words_next(sg_iter* it, sg_str* out) {
     const uint8_t* p = it->s.ptr;
     int64_t at = it->at, len = it->s.len;
     int n;
-    while (at < len && sg_is_space(sg_decode(p + at, &n))) at += n;
-    int64_t start = at;
     for (; at < len; at += n) {
-        /* No byte from `!` to 0xC1 starts white space: they are the rest of ASCII, and the bytes that
-           go on with a character. */
-        while (at < len && (uint8_t)(p[at] - 0x21) <= 0xC1 - 0x21) at++;
-        if (at >= len || sg_is_space(sg_decode(p + at, &n))) break;
+        n = 1;
+        if (p[at] != ' ' && (!sg_may_be_space(p[at]) || !sg_is_space(sg_decode(p + at, &n)))) break;
+    }
+    int64_t start = at;
+    /* Eight bytes at a time while none of them is a space, comes before it or is not ASCII. The least
+       byte that is one of these is always marked, whatever the borrow of the subtraction marks after it. */
+    while (len - at >= 8) {
+        uint64_t group = sg_ctrl_at(p + at), marked = ((group - SG_BYTES_LO * 0x21) | group) & SG_BYTES_HI;
+        if (marked) {
+            at += sg_ctrl_first(marked);
+            break;
+        }
+        at += 8;
+    }
+    for (; at < len; at += n) {
+        while (at < len && !sg_may_be_space(p[at])) at++;
+        if (at >= len || p[at] == ' ' || sg_is_space(sg_decode(p + at, &n))) break;
     }
     it->at = at;
     if (start == at) return false;

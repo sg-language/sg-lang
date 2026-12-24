@@ -1,6 +1,8 @@
 // `splitWhitespace` parts a text at every character Unicode calls white space and at no other: each of
 // them between two words, alone, at both ends and many together; and the characters beside them, and
-// those whose first byte is that of one of them, which stay in the word.
+// those whose first byte is that of one of them, which stay in the word. Then each of all of them at each
+// place of a longer text, where eight bytes are looked at together, against the parts found one character
+// after another.
 
 int[25] spaces() {
     return int[25] {
@@ -18,12 +20,55 @@ int[34] others() {
 }
 
 // The bytes of each part, as `[2][3]`.
-string parts(string text) {
+string parts(read string text) {
     var told = ""
     for part in text.splitWhitespace() {
         told.write($"[{part.length()}]")
     }
     return told
+}
+
+// The same, one character after another.
+string partsSlowly(read string text) {
+    var told = ""
+    nint length = 0
+    for c in text.chars() {
+        if c.isWhitespace() {
+            if length > 0 {
+                told.write($"[{length}]")
+            }
+            length = 0
+        } else {
+            length += c.utf8Length()
+        }
+    }
+    if length > 0 {
+        told.write($"[{length}]")
+    }
+    return told
+}
+
+// How many texts are parted otherwise than one character after another: `other` after `before` letters and
+// before `after` of them, twice, with a letter of two bytes among them where `wide` says so.
+int partedWrongly(char other, bool wide) {
+    int wrong = 0
+    for before in 0..20 {
+        for after in 0..12 {
+            var text = ""
+            for _ in 0..2 {
+                text.write("abcdefghijklmnopqrstuvwxyz"[0..before])
+                text.write($"{other}")
+                if wide {
+                    text.write("ş")
+                }
+                text.write("ABCDEFGHIJKLMNOPQRSTUVWXYZ"[0..after])
+            }
+            if parts(text) != partsSlowly(text) {
+                wrong += 1
+            }
+        }
+    }
+    return wrong
 }
 
 void main() {
@@ -41,4 +86,12 @@ void main() {
     for text in texts {
         print($"'{parts(text)}'")
     }
+    int wrong = 0
+    for code in spaces() {
+        wrong += partedWrongly((char)code, false) + partedWrongly((char)code, true)
+    }
+    for code in others() {
+        wrong += partedWrongly((char)code, false) + partedWrongly((char)code, true)
+    }
+    print($"{wrong} parted wrongly")
 }
