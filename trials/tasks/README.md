@@ -102,7 +102,10 @@ rounds (choice 4095):
 | Second input, a quiet hour | 2,000 a second | 4,000 a second |
 | Second input, nearly full | 24,000 a second: twelve cores' work | 56,000 a second: eleven cores' work |
 
-The rates are for the Mac they are measured on, which has twelve fast cores and four slow ones. The one who asks is a
+The rates are for the Mac they are measured on, which has twelve fast cores and four slow ones. On Linux, a virtual machine of eight
+processors on that Mac, they are six tenths of these (choice 4125): 12,000 and 24,000 a second first, then 1200 and 2400, 14,400 and
+33,600. They were chosen before the service was measured there; while SG was being mended it was asked there at 20,000 a second in
+`short`, which is none of them. The one who asks is a
 task of the same program, so that no network stands between; what the network adds belongs to the module that has it.
 
 ## The builds
@@ -128,6 +131,7 @@ python3 trials/measure.py tasks            # checked, then measured
 python3 trials/measure.py tasks --closing  # the second inputs
 python3 trials/measure.py tasks --check    # only that every build prints the same
 python3 trials/service.py                  # the service asked at a steady rate; --closing, --check
+python3 trials/measure.py --linux tasks    # on Linux, in a container (podman); service.py takes --linux too
 ```
 
 ## Changed since
