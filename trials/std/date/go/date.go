@@ -1,4 +1,4 @@
-// `date` in Go (choices 3929, 4042 to 4045, 4047), which has no type for a day or a time of day: a
+// `date` in Go (choices 3929, 4042 to 4045, 4047, 4307), which has no type for a day or a time of day: a
 // day is a `time.Time` at midnight of UTC, and a time of day one on the first of January of the
 // year 0, as `time.Parse` gives it. See ../sg/date.sg for what it prints.
 package main
@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const usage = "usage: date parse COUNT | write COUNT | days COUNT | months COUNT | times COUNT"
+const usage = "usage: date parse COUNT SPAN | write COUNT SPAN | days COUNT SPAN | months COUNT SPAN | times COUNT SPAN\nSPAN is far or near"
 
 type splitMix struct{ state uint64 }
 
@@ -29,19 +29,23 @@ func fail(code int, args ...any) {
 	os.Exit(code)
 }
 
-func someDays() []time.Time {
+func someDays(near bool) []time.Time {
 	random := splitMix{1}
 	days := make([]time.Time, 1024)
 	for i := range days {
+		if near {
+			days[i] = time.Date(2024, time.January, 1+random.below(1827), 0, 0, 0, 0, time.UTC)
+			continue
+		}
 		year, month := 1900+random.below(300), 1+random.below(12)
 		days[i] = time.Date(year, time.Month(month), 1+random.below(28), 0, 0, 0, 0, time.UTC)
 	}
 	return days
 }
 
-func parse(count int) {
+func parse(count int, near bool) {
 	texts := make([]string, 1024)
-	for i, day := range someDays() {
+	for i, day := range someDays(near) {
 		texts[i] = day.Format(time.DateOnly)
 	}
 	sum := 0
@@ -56,8 +60,8 @@ func parse(count int) {
 	fmt.Printf("days %d\nsum %d\n", count, sum)
 }
 
-func write(count int) {
-	days := someDays()
+func write(count int, near bool) {
+	days := someDays(near)
 	text := make([]byte, 0, 16)
 	bytes, sum := 0, 0
 	for i := range count {
@@ -68,8 +72,8 @@ func write(count int) {
 	fmt.Printf("days %d\nbytes %d\nsum %d\n", count, bytes, sum)
 }
 
-func days(count int) {
-	list := someDays()
+func days(count int, near bool) {
+	list := someDays(near)
 	between, sundays, sum := 0, 0, 0
 	for i := range count {
 		moved := list[i%1024].AddDate(0, 0, i%121-60)
@@ -82,8 +86,12 @@ func days(count int) {
 	fmt.Printf("steps %d\nbetween %d\nsundays %d\nsum %d\n", count, between, sundays, sum)
 }
 
-func months(count int) {
-	list := someDays()
+func months(count int, near bool) {
+	list := someDays(near)
+	for i, day := range list {
+		// The languages end a month past its last day in ways of their own.
+		list[i] = day.AddDate(0, 0, -max(day.Day()-28, 0))
+	}
 	sum := 0
 	for i := range count {
 		year, month, _ := list[i%1024].AddDate(0, i%49-24, 0).Date()
@@ -92,12 +100,15 @@ func months(count int) {
 	fmt.Printf("steps %d\nsum %d\n", count, sum)
 }
 
-func times(count int) {
+func times(count int, near bool) {
 	random := splitMix{1}
 	texts := make([]string, 1024)
 	for i := range texts {
 		hour, minute, second := random.below(24), random.below(60), random.below(60)
-		texts[i] = fmt.Sprintf("%02d:%02d:%02d.%03d", hour, minute, second, 1+random.below(999))
+		texts[i] = fmt.Sprintf("%02d:%02d:%02d", hour, minute, second)
+		if !near {
+			texts[i] += fmt.Sprintf(".%03d", 1+random.below(999))
+		}
 	}
 	sum := 0
 	for i := range count {
@@ -113,12 +124,12 @@ func times(count int) {
 }
 
 func main() {
-	ways := map[string]func(int){"parse": parse, "write": write, "days": days, "months": months, "times": times}
-	if len(os.Args) == 3 {
+	ways := map[string]func(int, bool){"parse": parse, "write": write, "days": days, "months": months, "times": times}
+	if len(os.Args) == 4 && (os.Args[3] == "far" || os.Args[3] == "near") {
 		way, known := ways[os.Args[1]]
 		count, err := strconv.Atoi(os.Args[2])
 		if known && err == nil && count >= 0 {
-			way(count)
+			way(count, os.Args[3] == "near")
 			return
 		}
 	}

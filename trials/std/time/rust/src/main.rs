@@ -1,33 +1,18 @@
-//! `time`: `std`'s calendar and clocks measured against `chrono` and the standard library's
-//! `Instant` (choices 1553, 1629-1637, 1667, 1668). Four ways of using them:
-//!
-//!     time format COUNT    COUNT moments between 1900 and 2200, each written in ISO 8601 into a
-//!                          text kept from one to the next; a quarter of them whole seconds, the
-//!                          others with milliseconds, microseconds or nanoseconds
-//!     time parse FILE      each line of FILE, a moment in RFC 3339 with an offset, read and taken
-//!                          to UTC
-//!     time local COUNT     COUNT moments between 1900 and 2200, each seen in the time zone of the
-//!                          system (`TZ`)
-//!     time clock COUNT     the monotonic clock read COUNT times
-//!
-//! The moments are made by SplitMix64 from the seed 1. `format` prints how many it wrote, how many
-//! characters they had and a sum of one character of each; `parse` how many lines, the sum of their
-//! seconds since 1970, of their nanoseconds and of their offsets in seconds; `local` the sum of the
-//! offsets and of the year, month, day, hour and minute seen; `clock` how many times it read the
-//! clock and whether it never went back. A file that cannot be read is told on the standard error,
-//! with exit code 1, as is a line that is not a moment; a wrong use, with 2.
-//!
-//! `format` writes with `to_rfc3339_opts(SecondsFormat::AutoSi, true)`, the way `chrono` offers
-//! for this form, whose fraction has 3, 6 or 9 digits as SG's; it is four times as fast as
-//! `write!` with `format("%Y-%m-%dT%H:%M:%S%.fZ")` into the kept text.
+// `time` in Rust, on `chrono`, `httpdate` and the clocks of the standard library (choices 1553, 1629-1637, 1667,
+// 1668, 4307). See ../sg/time.sg for what it does and prints.
+//
+// `format` writes with `to_rfc3339_opts(SecondsFormat::AutoSi, true)`, the way `chrono` offers
+// for this form, whose fraction has 3, 6 or 9 digits as SG's; it is four times as fast as
+// `write!` with `format("%Y-%m-%dT%H:%M:%S%.fZ")` into the kept text.
 
 use chrono::{DateTime, Datelike, Local, SecondsFormat, Timelike, Utc};
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::process::exit;
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: time format COUNT | parse FILE | local COUNT | clock COUNT";
+const USAGE: &str = "usage: time format COUNT mixed|whole | parse FILE | local COUNT far|near | clock COUNT steady|wall
+       | http-date COUNT good|mixed";
 
 struct SplitMix(u64);
 
@@ -39,31 +24,49 @@ impl SplitMix {
         z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
         z ^ (z >> 31)
     }
+
+    /// The start of a second from `low` up to `high`.
+    fn second_of(&mut self, low: i64, high: i64) -> i64 {
+        low + (self.next() % (high - low) as u64) as i64
+    }
+
+    /// A part of a second in as many units: never one that ends in a zero, which a form of Go's leaves out.
+    fn part(&mut self, units: u64) -> u32 {
+        let count = (self.next() % units) as u32;
+        if count % 10 == 0 { count + 1 } else { count }
+    }
 }
 
-/// 1900-01-01 and 2200-01-01, in seconds since 1970.
-const LOW: i64 = -2208988800;
-const SPAN: u64 = 9467107200;
+/// The first seconds of 1900, 2000, 2020, 2030 and 2200, since 1970.
+const OF_1900: i64 = -2208988800;
+const OF_2000: i64 = 946684800;
+const OF_2020: i64 = 1577836800;
+const OF_2030: i64 = 1893456000;
+const OF_2200: i64 = 7258118400;
 
-/// A moment between 1900 and 2200: whole seconds, or a fraction of milliseconds, microseconds or
+/// A moment from `low` up to `high`: whole seconds, or a fraction of milliseconds, microseconds or
 /// nanoseconds, each as likely.
-fn moment(random: &mut SplitMix) -> DateTime<Utc> {
-    let seconds = LOW + (random.next() % SPAN) as i64;
+fn moment(random: &mut SplitMix, low: i64, high: i64) -> DateTime<Utc> {
+    let seconds = random.second_of(low, high);
     let nanoseconds = match random.next() % 4 {
-        1 => (random.next() % 1000) as u32 * 1_000_000,
-        2 => (random.next() % 1_000_000) as u32 * 1000,
-        3 => (random.next() % 1_000_000_000) as u32,
+        1 => random.part(1000) * 1_000_000,
+        2 => random.part(1_000_000) * 1000,
+        3 => random.part(1_000_000_000),
         _ => 0,
     };
     DateTime::from_timestamp(seconds, nanoseconds).unwrap()
 }
 
-fn format(count: u64) {
+fn format(count: u64, whole: bool) {
     let mut random = SplitMix(1);
     let mut text = String::with_capacity(64);
     let (mut characters, mut sum) = (0u64, 0u64);
     for i in 0..count {
-        let t = moment(&mut random);
+        let t = if whole {
+            DateTime::from_timestamp(random.second_of(OF_1900, OF_2200), 0).unwrap()
+        } else {
+            moment(&mut random, OF_1900, OF_2200)
+        };
         text.clear();
         text.push_str(&t.to_rfc3339_opts(SecondsFormat::AutoSi, true));
         characters += text.len() as u64;
@@ -100,18 +103,19 @@ fn parse(path: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn local(count: u64) {
+fn local(count: u64, near: bool) {
     let mut random = SplitMix(1);
+    let (low, high) = if near { (OF_2020, OF_2030) } else { (OF_1900, OF_2200) };
     let (mut offsets, mut parts) = (0i64, 0i64);
     for _ in 0..count {
-        let seen = moment(&mut random).with_timezone(&Local);
+        let seen = moment(&mut random, low, high).with_timezone(&Local);
         offsets += seen.offset().local_minus_utc() as i64;
         parts += (seen.year() + seen.month() as i32 + seen.day() as i32 + seen.hour() as i32 + seen.minute() as i32) as i64;
     }
     println!("moments {count}\noffsets {offsets}\nparts {parts}");
 }
 
-fn clock(count: u64) {
+fn steady(count: u64) {
     let mut last = Instant::now();
     let mut forward = true;
     for _ in 0..count {
@@ -124,28 +128,88 @@ fn clock(count: u64) {
     println!("reads {count}\nforward {forward}");
 }
 
+fn wall(count: u64) {
+    let first = SystemTime::now();
+    let (before, after) = (first - Duration::from_secs(60), first + Duration::from_secs(60));
+    let mut near = true;
+    for _ in 0..count {
+        let now = SystemTime::now();
+        if now < before || now > after {
+            near = false;
+        }
+    }
+    println!("reads {count}\nnear {near}");
+}
+
+/// The date of HTTP of a moment as another may send it, the one at `index`: as it is, in one of the two older
+/// forms, or as something that is no date.
+fn sent(made: SystemTime, index: usize) -> String {
+    let seen = DateTime::<Utc>::from(made);
+    match index % 16 {
+        3 => "0".to_string(),
+        7 => "-1".to_string(),
+        11 => "2026-12-24T09:41:30Z".to_string(),
+        15 => seen.format("%a, %d %b %Y %H:%M:%S +0000").to_string(),
+        5 => seen.format("%A, %d-%b-%y %H:%M:%S GMT").to_string(),
+        13 => seen.format("%a %b %e %H:%M:%S %Y").to_string(),
+        _ => httpdate::fmt_http_date(made),
+    }
+}
+
+fn http_date(count: usize, mixed: bool) {
+    let mut random = SplitMix(1);
+    let moments: Vec<SystemTime> =
+        (0..1024).map(|_| UNIX_EPOCH + Duration::from_secs(random.second_of(OF_2000, OF_2030) as u64)).collect();
+    let texts: Vec<String> = moments.iter().enumerate().map(|(i, made)| sent(*made, i)).collect();
+    let since = |seen: SystemTime| seen.duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let (mut refused, mut seconds, mut characters, mut sum) = (0u64, 0u64, 0usize, 0u64);
+    for i in 0..count {
+        if mixed {
+            match httpdate::parse_http_date(&texts[i % 1024]) {
+                Ok(seen) => {
+                    seconds += since(seen);
+                    let text = httpdate::fmt_http_date(seen);
+                    characters += text.len();
+                    sum += text.as_bytes()[i % text.len()] as u64;
+                }
+                Err(_) => refused += 1,
+            }
+        } else {
+            let text = httpdate::fmt_http_date(moments[i % 1024]);
+            characters += text.len();
+            sum += text.as_bytes()[i % text.len()] as u64;
+            match httpdate::parse_http_date(&text) {
+                Ok(seen) => seconds += since(seen),
+                Err(_) => refused += 1,
+            }
+        }
+    }
+    println!("dates {count}\nrefused {refused}\nseconds {seconds}\ncharacters {characters}\nsum {sum}");
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let file = args.len() == 2 && args[0] == "parse";
-    let counts = args.len() == 2 && matches!(args[0].as_str(), "format" | "local" | "clock");
-    if !file && !counts {
-        eprintln!("{USAGE}");
-        exit(2);
-    }
-    if file {
-        if let Err(e) = parse(&args[1]) {
-            eprintln!("time: {}: {e}", args[1]);
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let ["parse", path] = words[..] {
+        if let Err(e) = parse(path) {
+            eprintln!("time: {path}: {e}");
             exit(1);
         }
         return;
     }
-    let Ok(count) = args[1].parse::<u64>() else {
-        eprintln!("{USAGE}");
-        exit(2);
+    let (way, count, kind) = match words[..] {
+        [way, count, kind] => (way, count.parse::<u64>().ok(), kind),
+        _ => ("", None, ""),
     };
-    match args[0].as_str() {
-        "format" => format(count),
-        "local" => local(count),
-        _ => clock(count),
+    match (way, count, kind) {
+        ("format", Some(count), "mixed" | "whole") => format(count, kind == "whole"),
+        ("local", Some(count), "far" | "near") => local(count, kind == "near"),
+        ("clock", Some(count), "steady") => steady(count),
+        ("clock", Some(count), "wall") => wall(count),
+        ("http-date", Some(count), "good" | "mixed") => http_date(count as usize, kind == "mixed"),
+        _ => {
+            eprintln!("{USAGE}");
+            exit(2);
+        }
     }
 }

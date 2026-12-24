@@ -1,7 +1,7 @@
 # std: text and data
 
 The modules of `std` that read, check, change and write text and data, each alone, in SG, Go and Rust: `json`, `regex`,
-`unicode`, `encoding`, `url` and `uuid` so far, and `decimal` and `time` after them (choice 4302). How anything here is measured is in
+`unicode`, `encoding`, `url`, `uuid`, `decimal` and `time` (choice 4302). How anything here is measured is in
 [How it is measured](../../benchmarks/method.md); the core stands in [`core`](../core/README.md), tasks in
 [`tasks`](../tasks/README.md).
 
@@ -224,12 +224,94 @@ each program says whether they name their version, whether their bits look rando
 **Left out:** versions 1, 3, 5 and 6, which SG reads and does not make, and the other forms Go and Rust read (in braces, with
 no hyphens), which SG refuses.
 
+## decimal
+
+Numbers that hold money: the type `decimal` of SG, `shopspring/decimal`, which nearly every program in Go that has money takes, and the
+crate `rust_decimal`. SG and Rust keep one in 16 bytes, 96 bits of them its digits; Go's has as many digits as it needs, on `math/big`.
+
+| Operation | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `parse` | An amount read from a line and added up | A file of a bank, a column of a CSV, a field of a request | 10,000,000 amounts up to a million, half of them with two digits after the point | 5,000,000 with twelve to eighteen digits after the point, half of them below zero, as a ledger of a currency with eighteen has them |
+| `add` | A price added to a sum | The sum of an account, of a report | 1,024 prices in turn, up to 10,000.00 | The same with sixteen digits more, half of them below zero |
+| `invoice` | A price times a quantity, its tax rounded half to even, both added up | What a shop does for every line it sells | The same prices, the tax to two digits | The long ones, the tax to eighteen |
+| `divide` | A price divided by 1 to 100 and rounded | A price a piece, a share of a sum, an average | The same prices, to four digits | The long ones, to eight |
+| `write` | A price written as text | Every amount in a page, a file or an answer | The same prices, two digits after the point | The long ones, all eighteen |
+
+The amounts come from [`inputs/decimal.sg`](../inputs/decimal.sg), of the seed 1 and, `long`, of the seed 2; the prices are made by each program,
+the same in all. A number of 64 bits holds nineteen digits, and all three have a quicker way for what fits in one. Of the long prices nearly
+none does, and of the long amounts one in six; their sums grow to 29 digits, not far from the most that 96 bits hold.
+
+**Whom it favours, and what to know.**
+
+- **Numbers of a fixed size favour SG and Rust**: Go makes a new `big.Int` for every result. In exchange Go's never run out of digits, where
+  SG and Rust stop the program at a sum that is too large. Go's own library has no type for money, and this one is what people use.
+- **`divide` favours Go a little**: it stops at sixteen digits after the point, which is what the package does unless it is told
+  otherwise, and SG and Rust go on to 28. All three round what they have to the same digits.
+- **`parse` favours SG and Rust a little**, which read each line into a text they keep; a text of Go's is a new one each time.
+- **`write` favours SG and Rust**, which write into a text they keep. `shopspring/decimal` has no call for that.
+
+**Left out:** amounts kept as whole cents in a `long`, which is the arithmetic of the machine and the same in all three, and
+square roots and powers, which SG's `decimal` does not have.
+
+## time
+
+Moments, the clocks and the time zones: `DateTime`, `DateTimeOffset` and `Instant` of SG, the package `time` of Go, and in Rust `chrono`,
+`Instant` and `SystemTime` of the standard library and, for the dates of HTTP, `httpdate`, which `hyper` uses.
+
+| Operation | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `format` | A moment written in ISO 8601 | The time of every line of a log, every field of JSON that holds one | Moments of 1900 to 2200, three in four with milliseconds, microseconds or nanoseconds | Whole seconds alone, as a time out of a database often is |
+| `parse` | A moment read, with its offset, and taken to UTC | The other side of the same | 100 MB with offsets and with none to nine digits of a second | 100 MB as the lines of a log begin: in order, in UTC, with milliseconds |
+| `local` | A moment seen in the time zone of the system | What a person is shown | 1900 to 2200 in Istanbul, whose rules changed often and which has had one offset since 2016 | 2020 to 2030 in New York, whose clocks change twice a year |
+| `clock` | The clock read | How long something took, when something is due | The monotonic clock | That of the calendar, for the time of a line or a row |
+| `http-date` **new** | A date written as HTTP writes it, and read back | `Date` and `Last-Modified` in every answer, `If-Modified-Since` in many requests | 1,024 moments of 2000 to 2030 in turn, each written and read | 1,024 texts others may send, each read and written again: one in four no date (`0`, `-1`, ISO 8601, an offset in place of `GMT`), one in eight of the two older forms RFC 9110 has a reader take |
+
+The moments of `parse` come from [`inputs/time.sg`](../inputs/time.sg), of the seed 1 and, `log`, of the seed 2; the others are made by each
+program, the same in all. A case can name a time zone of its own (choice 4308); the others run in `Europe/Istanbul`.
+
+**Whom it favours, and what to know.**
+
+- **`format`: Go writes no zero at the end of a fraction** (`RFC3339Nano`), where SG and Rust write three, six or nine digits. No fraction here
+  ends in one, so Go writes the same text by the quick way it has for that form (choice 4309). SG and Go write into a text they keep, and
+  Rust makes a new one: `to_rfc3339_opts` is what `chrono` offers for this form, and much quicker than its formats of `%` letters.
+- **`parse` favours SG and Rust a little**, which read each line into a text they keep. Go also asks at each offset whether it is that of
+  the time zone of the system, and SG and Rust do not.
+- **`local`**: Go and Rust read the file of the zone and keep it. SG asks the C library.
+- **`clock`**: Go is asked for `time.Since`, which reads the monotonic clock alone, and Rust for its `Instant`. For the clock of the calendar
+  Go has `time.Now` only, which reads both, and that favours SG and Rust.
+- **`http-date` favours Go a little**, which does not look whether the day of the week is that of the date; SG and Rust do. Go tries one form
+  after another, as the `ParseTime` of `net/http` does. Its few lines stand in the program, since the whole of `net/http` would weigh on the
+  memory of every other row.
+
+**Left out:** a time zone named by the program and not by the system, which SG does not have, and forms a program makes up for
+itself, `strftime`'s and Go's layouts, which SG does not have either.
+
+## date
+
+Days and times of day with no zone, also part of `std/time`: `Date` and `TimeOfDay` in SG, `NaiveDate` and `NaiveTime` of `chrono`. Go has no
+type for them: a day is a `time.Time` at midnight of UTC, as its people write it.
+
+| Operation | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `parse` | A day read, `2026-12-22` | A field of a form, a column of a file | 1,024 days of 1900 to 2200 in turn, none past the 28th | Days of 2024 to 2028, as nearly all days in a program are near today, with the ends of the months and a leap day among them |
+| `write` | A day written | The same | The same days | The same as above |
+| `days` | A day moved by up to 60 days, the days between two, the day of the week | When something is due, how long it has been | The same days | The same as above |
+| `months` | A day moved by up to two years of months | A subscription, an instalment | The same days | The same years, days up to the 28th |
+| `times` | A time of day read and moved on | Opening hours, a timetable | With milliseconds, `09:41:30.250` | Whole seconds, `09:41:30` |
+
+**Whom it favours, and what to know.**
+
+- **A day in Go is a moment of 24 bytes** with a zone, and in SG and Rust a day of 4. That favours SG and Rust, and is what Go has.
+- **`months` has no day past the 28th**, since the languages do not agree on what a month after the 31st of January is: Go goes on into March,
+  SG and `chrono` stop at the end of February.
+- **`parse` in Rust also takes spaces** around the parts of a day, which SG and Go refuse, and works for it.
+
 ## Running
 
 ```sh
-python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid            # checked, then measured
-python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid --closing  # the second inputs
-python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid --check    # only that every build says the same
+python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid std/decimal std/time std/date            # checked, then measured
+python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid std/decimal std/time std/date --closing  # the second inputs
+python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid std/decimal std/time std/date --check    # only that every build says the same
 ```
 
 ## Changed since
@@ -242,3 +324,6 @@ python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/enco
   them eight at a time since then. The bytes are the same. `hex` is told the size of its values and `tokens` the least and the most of theirs.
 - **`uuid read`** ended at the first text that was no id until 24 December 2026, and counts them since then; the first input has none.
   `uuid`, `url resolve` and `url build` are told which of two inputs they have, and the first ones are the same as before.
+- **`time format` and `time local`** had fractions of a second that end in a zero until 24 December 2026, one in ten. The last digit of
+  those is 1 since then, for Go's sake (above). `decimal`, `time` and `date` are told which of two inputs they have, and the other first
+  inputs are the same as before.

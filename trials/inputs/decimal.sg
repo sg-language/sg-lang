@@ -1,7 +1,10 @@
 // Amounts of money for the trial `std/decimal`: `decimal COUNT SEED` writes COUNT of them, one a
 // line, made by SplitMix64 from SEED (choice 4043): up to a million, one in eight below zero, with
 // two digits after the point on half of the lines and none to four, each as likely, on the others:
-// `48210.55`, `-7`, `913.4075`.
+// `48210.55`, `-7`, `913.4075`. `decimal COUNT SEED long` writes them as a ledger of a currency with
+// eighteen digits after the point has them (choice 4307): half of them below zero, with eighteen digits on
+// half of the lines and twelve to eighteen, each as likely, on the others, most of them past 64 bits:
+// `-7312.482915730164829105`.
 
 struct SplitMix {
     ulong state
@@ -18,23 +21,24 @@ struct SplitMix {
 void main(List<string> args) {
     long count = -1
     long seed = -1
-    if args.length() == 2 {
+    bool wide = args.length() == 3 && args[2] == "long"
+    if args.length() == 2 || wide {
         count = long.parse(args[0]) ?? -1
         seed = long.parse(args[1]) ?? -1
     }
     if count < 0 || seed < 0 {
-        printError("usage: decimal COUNT SEED")
+        printError("usage: decimal COUNT SEED [long]")
         exit(2)
     }
     var random = SplitMix { state = seed.wrappingToUlong() }
     var line = string.withCapacity(32)
     for _ in 0..count {
         line.clear()
-        if random.next() % 8 == 0 {
+        if random.next() % (wide ? 2 : 8) == 0 {
             line.write('-')
         }
         line.write($"{1 + random.next() % 999999}")
-        ulong digits = random.next() % 2 == 0 ? 2 : random.next() % 5
+        ulong digits = random.next() % 2 == 0 ? (wide ? 18 : 2) : (wide ? 12 + random.next() % 7 : random.next() % 5)
         if digits > 0 {
             line.write('.')
             for _ in 0..digits {

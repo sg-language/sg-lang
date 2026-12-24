@@ -1,4 +1,4 @@
-// `decimal` in Go, on `shopspring/decimal` (choices 4042 to 4045), whose numbers have as many
+// `decimal` in Go, on `shopspring/decimal` (choices 4042 to 4045, 4307), whose numbers have as many
 // digits as they need, on `math/big`. See ../sg/decimal.sg for what it prints.
 package main
 
@@ -11,7 +11,7 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-const usage = "usage: decimal parse FILE | add COUNT | invoice COUNT | divide COUNT | write COUNT"
+const usage = "usage: decimal parse FILE SIZE | add COUNT SIZE | invoice COUNT SIZE | divide COUNT SIZE | write COUNT SIZE\nSIZE is short or long"
 
 type splitMix struct{ state uint64 }
 
@@ -28,16 +28,31 @@ func fail(code int, args ...any) {
 	os.Exit(code)
 }
 
-func priceList() []decimal.Decimal {
+// The prices, the short ones or the long.
+func priceList(long bool) []decimal.Decimal {
 	random := splitMix{1}
 	prices := make([]decimal.Decimal, 1024)
 	for i := range prices {
 		prices[i] = decimal.New(1+int64(random.next()%1000000), -2)
+		if long {
+			prices[i] = prices[i].Add(decimal.New(int64(random.next()%10000000000000000), -18))
+			if random.next()%2 == 0 {
+				prices[i] = prices[i].Neg()
+			}
+		}
 	}
 	return prices
 }
 
-func parse(path string) {
+// The digits after the point: those of the short numbers, or of the long.
+func places(long bool, ofShort, ofLong int32) int32 {
+	if long {
+		return ofLong
+	}
+	return ofShort
+}
+
+func parse(path string, long bool) {
 	file, err := os.Open(path)
 	if err != nil {
 		fail(1, "decimal:", err)
@@ -57,44 +72,47 @@ func parse(path string) {
 	if err := lines.Err(); err != nil {
 		fail(1, "decimal:", err)
 	}
-	fmt.Printf("amounts %d\ntotal %s\n", count, total.StringFixed(4))
+	fmt.Printf("amounts %d\ntotal %s\n", count, total.StringFixed(places(long, 4, 18)))
 }
 
-func add(count int64) {
-	prices := priceList()
+func add(count int64, long bool) {
+	prices := priceList(long)
 	total := decimal.Zero
 	for i := range count {
 		total = total.Add(prices[i%1024])
 	}
-	fmt.Printf("amounts %d\ntotal %s\n", count, total.StringFixed(2))
+	fmt.Printf("amounts %d\ntotal %s\n", count, total.StringFixed(places(long, 2, 18)))
 }
 
-func invoice(count int64) {
-	prices := priceList()
+func invoice(count int64, long bool) {
+	prices := priceList(long)
+	kept := places(long, 2, 18)
 	rates := [3]decimal.Decimal{decimal.New(1, -2), decimal.New(10, -2), decimal.New(20, -2)}
 	net, tax := decimal.Zero, decimal.Zero
 	for i := range count {
 		line := prices[i%1024].Mul(decimal.NewFromInt(1 + i%100))
 		net = net.Add(line)
-		tax = tax.Add(line.Mul(rates[i%3]).RoundBank(2))
+		tax = tax.Add(line.Mul(rates[i%3]).RoundBank(kept))
 	}
-	fmt.Printf("lines %d\nnet %s\ntax %s\ntotal %s\n", count, net.StringFixed(2), tax.StringFixed(2), net.Add(tax).StringFixed(2))
+	fmt.Printf("lines %d\nnet %s\ntax %s\ntotal %s\n", count, net.StringFixed(kept), tax.StringFixed(kept), net.Add(tax).StringFixed(kept))
 }
 
-func divide(count int64) {
-	prices := priceList()
+func divide(count int64, long bool) {
+	prices := priceList(long)
+	kept := places(long, 4, 8)
 	total := decimal.Zero
 	for i := range count {
-		total = total.Add(prices[i%1024].Div(decimal.NewFromInt(1 + i%100)).RoundBank(4))
+		total = total.Add(prices[i%1024].Div(decimal.NewFromInt(1 + i%100)).RoundBank(kept))
 	}
-	fmt.Printf("amounts %d\ntotal %s\n", count, total.StringFixed(4))
+	fmt.Printf("amounts %d\ntotal %s\n", count, total.StringFixed(kept))
 }
 
-func write(count int64) {
-	prices := priceList()
+func write(count int64, long bool) {
+	prices := priceList(long)
+	kept := places(long, 2, 18)
 	bytes, sum := 0, 0
 	for i := range int(count) {
-		text := prices[i%1024].StringFixed(2)
+		text := prices[i%1024].StringFixed(kept)
 		bytes += len(text)
 		sum += int(text[i%len(text)])
 	}
@@ -102,18 +120,19 @@ func write(count int64) {
 }
 
 func main() {
-	if len(os.Args) != 3 {
+	if len(os.Args) != 4 || os.Args[3] != "short" && os.Args[3] != "long" {
 		fail(2, usage)
 	}
+	long := os.Args[3] == "long"
 	if os.Args[1] == "parse" {
-		parse(os.Args[2])
+		parse(os.Args[2], long)
 		return
 	}
-	ways := map[string]func(int64){"add": add, "invoice": invoice, "divide": divide, "write": write}
+	ways := map[string]func(int64, bool){"add": add, "invoice": invoice, "divide": divide, "write": write}
 	way, known := ways[os.Args[1]]
 	count, err := strconv.ParseInt(os.Args[2], 10, 64)
 	if !known || err != nil || count < 0 {
 		fail(2, usage)
 	}
-	way(count)
+	way(count, long)
 }

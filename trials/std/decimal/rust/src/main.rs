@@ -1,4 +1,4 @@
-// `decimal` in Rust, on `rust_decimal` (choices 4042 to 4045). See ../sg/decimal.sg for what it
+// `decimal` in Rust, on `rust_decimal` (choices 4042 to 4045, 4307). See ../sg/decimal.sg for what it
 // prints.
 
 use rust_decimal::{Decimal, RoundingStrategy::MidpointNearestEven};
@@ -7,7 +7,8 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::process::exit;
 
-const USAGE: &str = "usage: decimal parse FILE | add COUNT | invoice COUNT | divide COUNT | write COUNT";
+const USAGE: &str =
+    "usage: decimal parse FILE SIZE | add COUNT SIZE | invoice COUNT SIZE | divide COUNT SIZE | write COUNT SIZE\nSIZE is short or long";
 
 struct SplitMix {
     state: u64,
@@ -23,12 +24,24 @@ impl SplitMix {
     }
 }
 
-fn price_list() -> Vec<Decimal> {
+/// The prices, the short ones or the long.
+fn price_list(long: bool) -> Vec<Decimal> {
     let mut random = SplitMix { state: 1 };
-    (0..1024).map(|_| Decimal::new(1 + (random.next() % 1000000) as i64, 2)).collect()
+    (0..1024)
+        .map(|_| {
+            let mut price = Decimal::new(1 + (random.next() % 1000000) as i64, 2);
+            if long {
+                price += Decimal::new((random.next() % 10000000000000000) as i64, 18);
+                if random.next() % 2 == 0 {
+                    price = -price;
+                }
+            }
+            price
+        })
+        .collect()
 }
 
-fn parse(path: &str) -> io::Result<()> {
+fn parse(path: &str, long: bool) -> io::Result<()> {
     let mut reader = BufReader::with_capacity(65536, File::open(path)?);
     let mut line = String::new();
     let (mut count, mut total) = (0u64, Decimal::ZERO);
@@ -46,47 +59,50 @@ fn parse(path: &str) -> io::Result<()> {
             }
         }
     }
-    println!("amounts {count}\ntotal {total:.4}");
+    println!("amounts {count}\ntotal {total:.0$}", if long { 18 } else { 4 });
     Ok(())
 }
 
-fn add(count: i64) {
-    let prices = price_list();
+fn add(count: i64, long: bool) {
+    let prices = price_list(long);
     let mut total = Decimal::ZERO;
     for i in 0..count {
         total += prices[(i % 1024) as usize];
     }
-    println!("amounts {count}\ntotal {total:.2}");
+    println!("amounts {count}\ntotal {total:.0$}", if long { 18 } else { 2 });
 }
 
-fn invoice(count: i64) {
-    let prices = price_list();
+fn invoice(count: i64, long: bool) {
+    let prices = price_list(long);
+    let kept = if long { 18 } else { 2 };
     let rates = [Decimal::new(1, 2), Decimal::new(10, 2), Decimal::new(20, 2)];
     let (mut net, mut tax) = (Decimal::ZERO, Decimal::ZERO);
     for i in 0..count {
         let line = prices[(i % 1024) as usize] * Decimal::from(1 + i % 100);
         net += line;
-        tax += (line * rates[(i % 3) as usize]).round_dp_with_strategy(2, MidpointNearestEven);
+        tax += (line * rates[(i % 3) as usize]).round_dp_with_strategy(kept, MidpointNearestEven);
     }
-    println!("lines {count}\nnet {net:.2}\ntax {tax:.2}\ntotal {:.2}", net + tax);
+    println!("lines {count}\nnet {net:.0$}\ntax {tax:.0$}\ntotal {1:.0$}", kept as usize, net + tax);
 }
 
-fn divide(count: i64) {
-    let prices = price_list();
+fn divide(count: i64, long: bool) {
+    let prices = price_list(long);
+    let kept = if long { 8 } else { 4 };
     let mut total = Decimal::ZERO;
     for i in 0..count {
-        total += (prices[(i % 1024) as usize] / Decimal::from(1 + i % 100)).round_dp_with_strategy(4, MidpointNearestEven);
+        total += (prices[(i % 1024) as usize] / Decimal::from(1 + i % 100)).round_dp_with_strategy(kept, MidpointNearestEven);
     }
-    println!("amounts {count}\ntotal {total:.4}");
+    println!("amounts {count}\ntotal {total:.0$}", kept as usize);
 }
 
-fn write(count: i64) {
-    let prices = price_list();
+fn write(count: i64, long: bool) {
+    let prices = price_list(long);
+    let kept = if long { 18 } else { 2 };
     let mut text = String::with_capacity(32);
     let (mut bytes, mut sum) = (0usize, 0u64);
     for i in 0..count as usize {
         text.clear();
-        write!(text, "{:.2}", prices[i % 1024]).unwrap();
+        write!(text, "{:.1$}", prices[i % 1024], kept).unwrap();
         bytes += text.len();
         sum += text.as_bytes()[i % text.len()] as u64;
     }
@@ -95,23 +111,26 @@ fn write(count: i64) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() == 2 && args[0] == "parse" {
-        if let Err(e) = parse(&args[1]) {
-            eprintln!("decimal: {}: {e}", args[1]);
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (way, of, long) = match words[..] {
+        [way, of, size @ ("short" | "long")] => (way, of, size == "long"),
+        _ => ("", "", false),
+    };
+    if way == "parse" {
+        if let Err(e) = parse(of, long) {
+            eprintln!("decimal: {of}: {e}");
             exit(1);
         }
         return;
     }
-    let known = args.len() == 2 && matches!(args[0].as_str(), "add" | "invoice" | "divide" | "write");
-    let count = if known { args[1].parse::<i64>().unwrap_or(-1) } else { -1 };
-    if count < 0 {
-        eprintln!("{USAGE}");
-        exit(2);
-    }
-    match args[0].as_str() {
-        "add" => add(count),
-        "invoice" => invoice(count),
-        "divide" => divide(count),
-        _ => write(count),
+    match (way, of.parse::<i64>()) {
+        ("add", Ok(count @ 0..)) => add(count, long),
+        ("invoice", Ok(count @ 0..)) => invoice(count, long),
+        ("divide", Ok(count @ 0..)) => divide(count, long),
+        ("write", Ok(count @ 0..)) => write(count, long),
+        _ => {
+            eprintln!("{USAGE}");
+            exit(2);
+        }
     }
 }
