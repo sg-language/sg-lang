@@ -1,0 +1,158 @@
+// What an `is` with names looks at ends whole, its first field first, once its names have; and
+// what it was made from after it, as it may borrow from that. What else the test of an `if`, a
+// `while` or a `?:` made ends before the block (choices 2349 and 2351).
+
+struct Slot : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        print($"  ~{this.name}")
+    }
+
+    nint size(read this) {
+        return this.name.length()
+    }
+
+    read string text(read this) {
+        return this.name
+    }
+}
+
+union Held {
+    One(Slot slot)
+    Two(Slot a, Slot b)
+    None
+}
+
+union Look<from source> {
+    Text(read string text)
+    Nothing
+}
+
+Slot open(string name) {
+    return Slot { name = name }
+}
+
+Held one(string name) {
+    return Held.One(open(name))
+}
+
+Held of(nint n) {
+    return Held.One(open($"made of {n}".toString()))
+}
+
+Held two(string a, string b) {
+    return Held.Two(open(a), open(b))
+}
+
+Look look(read string text) from text {
+    return text.length() > 0 ? Look.Text(text) : Look.Nothing
+}
+
+bool some(nint n) {
+    return n > 0
+}
+
+nint say(string text, nint n) {
+    print($"  {text}")
+    return n
+}
+
+void ifs() {
+    print("if, both names:")
+    if two("left", "right") is Two(a, b) {
+        print($"  in, {a.size() + b.size()}")
+    }
+    print("if, one name:")
+    if two("left", "right") is Two(a, _) {
+        print($"  in, {a.size()}")
+    }
+    print("if, no name:")
+    if two("left", "right") is Two(_, _) {
+        print("  in")
+    }
+    print("if, another variant:")
+    if one("left") is Two(a, _) {
+        print($"  in, {a.size()}")
+    } else {
+        print("  else")
+    }
+    print("if, made from another:")
+    if of(open("lent").size()) is One(a) {
+        print($"  in, {a.size()}")
+    }
+    print("if, borrowed from another:")
+    if look(open("lent").text()) is Text(text) {
+        print($"  in, {text}")
+    }
+}
+
+void chains() {
+    print("chain, two values:")
+    if two("left", "right") is Two(a, b) && one("third") is One(c) && a.size() + open("lent").size() + c.size() > 0 {
+        print($"  in, {b.size()}")
+    }
+    print("chain, a first part without names:")
+    if some(open("first").size()) && of(open("lent").size()) is One(a) && a.size() > 0 {
+        print($"  in, {a.size()}")
+    }
+    print("chain, borrowed after the first part:")
+    if some(open("first").size()) && look(open("lent").text()) is Text(text) {
+        print($"  in, {text}")
+    }
+    print("chain, false in the end:")
+    if some(open("first").size()) && of(open("lent").size()) is One(a) && a.size() < 0 {
+        print("  in")
+    } else {
+        print("  else")
+    }
+}
+
+void loops() {
+    print("while:")
+    var round = 0
+    while some(open("first").size()) && of(open("lent").size()) is One(a) && a.size() + round < 11 {
+        print($"  round {round}")
+        round += 1
+    }
+    print("while, left:")
+    while look(open("lent").text()) is Text(text) {
+        print($"  in, {text}")
+        break
+    }
+}
+
+nint after() {
+    print("names after the `if`:")
+    if of(open("lent").size()) is not One(a) {
+        return 1
+    }
+    var later = open("later")
+    print($"  after, {a.size() + later.size()}")
+    if look(open("other").text()) is not Text(text) || some(-1) {
+        return 2
+    }
+    print($"  after, {text}")
+    return 0
+}
+
+void lines() {
+    print("a line:")
+    print(two("left", "right") is Two(a, b) && a.size() + b.size() > 0)
+    print("a line, after the first part:")
+    print(some(open("first").size()) && look(open("lent").text()) is Text(text) && text.length() > 0)
+    print("a choice:")
+    print(two("left", "right") is Two(a, b) ? a.size() + b.size() : 0)
+    print("a choice, a first part without names:")
+    print(some(open("first").size()) && of(open("lent").size()) is One(a) ? say("in the arm", a.size()) : 0)
+    print("assert:")
+    assert(two("left", "right") is Two(a, b) && a.size() + b.size() > 0)
+}
+
+void main() {
+    ifs()
+    chains()
+    loops()
+    print(after())
+    lines()
+}

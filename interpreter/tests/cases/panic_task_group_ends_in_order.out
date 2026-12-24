@@ -1,0 +1,56 @@
+- 0
+panic: stopped at 4
+  --> panic_task_group_ends_in_order.sg:39:5
+ 39 |     panic($"stopped at {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_ends_in_order.sg:88:19
+ 88 |         group.add(run(which))
+    |                   ^^^^^^^^^^
+  ~last
+  ~left
+  ~right
+  ~first
+- 1
+panic: stopped at 1
+  --> panic_task_group_ends_in_order.sg:39:5
+ 39 |     panic($"stopped at {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_ends_in_order.sg:88:19
+ 88 |         group.add(run(which))
+    |                   ^^^^^^^^^^
+  ~right
+  ~left
+  ~first
+- 2
+panic: stopped at 4
+  --> panic_task_group_ends_in_order.sg:39:5
+ 39 |     panic($"stopped at {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_ends_in_order.sg:88:19
+ 88 |         group.add(run(which))
+    |                   ^^^^^^^^^^
+  ~last
+  ~third
+  ~left
+  ~right
+- 3
+panic: stopped at 20
+  --> panic_task_group_ends_in_order.sg:39:5
+ 39 |     panic($"stopped at {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_ends_in_order.sg:88:19
+ 88 |         group.add(run(which))
+    |                   ^^^^^^^^^^
+  ~first
+  ~left
+  ~right
+  ~inner
+  ~item 0
+  ~item 1
+  ~item 2
+  ~outer
+the end

@@ -1,0 +1,86 @@
+if, both names:
+  in, 9
+  ~left
+  ~right
+if, one name:
+  in, 4
+  ~left
+  ~right
+if, no name:
+  ~left
+  ~right
+  in
+if, another variant:
+  else
+  ~left
+if, made from another:
+  in, 9
+  ~made of 4
+  ~lent
+if, borrowed from another:
+  in, lent
+  ~lent
+chain, two values:
+  ~lent
+  in, 5
+  ~third
+  ~left
+  ~right
+chain, a first part without names:
+  ~first
+  in, 9
+  ~made of 4
+  ~lent
+chain, borrowed after the first part:
+  ~first
+  in, lent
+  ~lent
+chain, false in the end:
+  ~first
+  else
+  ~made of 4
+  ~lent
+while:
+  ~first
+  round 0
+  ~made of 4
+  ~lent
+  ~first
+  round 1
+  ~made of 4
+  ~lent
+  ~first
+  ~made of 4
+  ~lent
+while, left:
+  in, lent
+  ~lent
+names after the `if`:
+  after, 14
+  after, other
+  ~other
+  ~later
+  ~made of 4
+  ~lent
+0
+a line:
+true
+  ~left
+  ~right
+a line, after the first part:
+true
+  ~lent
+  ~first
+a choice:
+  ~left
+  ~right
+9
+a choice, a first part without names:
+  ~first
+  in the arm
+  ~made of 4
+  ~lent
+9
+assert:
+  ~left
+  ~right

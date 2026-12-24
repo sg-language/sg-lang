@@ -8,7 +8,7 @@ async int divide(int x) {
 async void main() {
     var bad = divide(0)
     print("waiting")
-    await Task.delay(50)
+    await Task.delay(5000)
     print("not reached")
     print(await bad)
 }
