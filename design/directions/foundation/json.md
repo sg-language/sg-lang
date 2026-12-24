@@ -605,7 +605,7 @@ are for, the memory, as one budget.
     known, a union whose tag comes last in a large object (a union inside unions looks ahead at most once for each
     level, so never more than `maxDepth` times the input). *Decided when the part started ([choice
     3243](../../decisions/2026-12-09.md#the-start-of-the-part-of-json)).* The names of a type are found by the table
-    made when it is compiled, with no hash; the keys of a `HashMap` by its SipHash with a secret key
+    made when it is compiled, with no hash; the keys of a `HashMap` by a hash with a secret key, SipHash once they look chosen
     ([`HashMap`](../../rules/collections.md#hashmap-and-hashset-in-compiled-code)), so keys chosen by a client
     cannot all collide. Depth stays as it is (128, the stack looked at so a value however deep is an error and never
     a crash).

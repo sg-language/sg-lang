@@ -30,6 +30,6 @@ up and freed) runs in 1.02 times the time of C that keeps a growing array by han
 overflow rule: in a loop that is nothing but arithmetic on its counter, wrapping can cost what C's undefined signed
 overflow saves (1.28 on such a loop, until the arithmetic was taken out of the measurement). Rust pays the same.
 The first program with a hash table (a million numbers counted under fifty thousand keys) runs in 1.20 times the time
-of C; all of it is the keyed hash (SipHash-1-3, as in Rust), and with the plain hash of the C program the two take the
-same time. Printing two million structs first took 1.22 times the time of C's `printf`, because each printed value was
+of C; all of it was the keyed hash (SipHash-1-3, as in Rust; a table begins with a quicker one since, choices 1893 and 4135), and
+with the plain hash of the C program the two took the same time. Printing two million structs first took 1.22 times the time of C's `printf`, because each printed value was
 allocated; written into one block that the program keeps, it takes 0.57 times (a `printf` reads its format on every call).

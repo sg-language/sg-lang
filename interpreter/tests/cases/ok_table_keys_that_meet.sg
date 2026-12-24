@@ -1,0 +1,112 @@
+// Tables of keys that lie alike (choice 4135): numbers a power of two apart, texts and lists of bytes
+// that begin with zeros, pairs of one number twice. Their hashes differ here, as those of any keys
+// do. `compiled_tables_go_over` builds this program with a quick hash whose seeds are zero, where all
+// of them meet in one place: then each table goes over to SipHash, and what is printed is the same.
+
+struct Pair : IEquatable, IHashable, IClonable {
+    long left
+    long right
+}
+
+union Shape : IEquatable, IHashable, IClonable {
+    Dot
+    Line(long length)
+    Named(string name)
+}
+
+const nint Keys = 2000
+
+string zeros(nint k) {
+    return $"\0\0\0\0\0\0\0\0{k:d8}".toString()
+}
+
+List<byte> bytes(nint k) {
+    var made = List<byte>()
+    made.addAll(zeros(k).asBytes())
+    return made
+}
+
+// How many of the keys are found with the value they were put there with, and how many that were
+// never added are found.
+string found<K>(read HashMap<K, nint> map, read Func<nint, K> key) where K : IEquatable, IHashable {
+    nint right = 0
+    nint wrong = 0
+    for k in 0..Keys * 2 {
+        var value = map.get(key(k))
+        if value is not null {
+            if value == k && k < Keys {
+                right += 1
+            } else {
+                wrong += 1
+            }
+        }
+    }
+    return $"{right} found, {wrong} wrong, {map.length()} there".toString()
+}
+
+// The order the entries lie in, as one number.
+nint order<K>(read HashMap<K, nint> map) where K : IEquatable, IHashable {
+    nint sum = 7
+    for entry in read map {
+        sum = sum.wrappingMultiply(31).wrappingAdd(entry.value)
+    }
+    return sum
+}
+
+void tried<K>(string kind, read Func<nint, K> key) where K : IEquatable, IHashable, IClonable {
+    print(kind)
+    var map = HashMap<K, nint>()
+    for k in 0..Keys {
+        map.add(key(k), k)
+    }
+    print($"  added: {found(map, key)}, order {order(map)}")
+    nint removed = 0
+    for k in 0..Keys {
+        if k % 3 == 0 && map.remove(key(k)) == k {
+            removed += 1
+        }
+    }
+    print($"  {removed} removed: {found(map, key)}, order {order(map)}")
+    for k in 0..Keys {
+        var value = map.getOrAdd(key(k), k)
+        value += 0
+    }
+    var copy = map.clone()
+    print($"  put back: {found(map, key)}, order {order(map)}, the copy: {found(copy, key)}, equal {copy == map}")
+    map.removeAll(entry => entry.value % 2 == 0)
+    print($"  even ones out: {found(map, key)}, order {order(map)}, equal {copy == map}")
+    map.clear()
+    print($"  cleared: {found(map, key)}")
+    for k in 0..Keys / 4 {
+        map.add(key(k * 4), k * 4)
+    }
+    print($"  filled again: {found(map, key)}, order {order(map)}")
+
+    var set = HashSet<K>()
+    var others = HashSet<K>()
+    nint twice = 0
+    for k in 0..Keys {
+        _ = set.add(key(k))
+        if !set.add(key(k)) {
+            twice += 1
+        }
+        if k % 5 == 0 {
+            _ = others.add(key(k))
+        }
+    }
+    var both = set.clone()
+    both.intersectWith(others)
+    set.exceptWith(others)
+    others.unionWith(set)
+    print($"  a set: {twice} there already, {both.length()} in both, {set.length()} in one, {others.length()} in either")
+}
+
+void main() {
+    tried<long>("numbers", k => (long)k << 32)
+    tried<uint>("small numbers", k => (uint)k << 20)
+    tried<string>("texts", k => zeros(k))
+    tried<List<byte>>("bytes", k => bytes(k))
+    tried<List<long>>("a number twice", k => List<long> { (long)k, (long)k })
+    tried<Pair>("pairs", k => Pair { left = (long)k, right = (long)k })
+    tried<Shape>("shapes", k => k % 2 == 0 ? Shape.Line((long)k << 32) : Shape.Named(zeros(k)))
+}

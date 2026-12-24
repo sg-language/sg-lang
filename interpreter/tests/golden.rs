@@ -2581,6 +2581,59 @@ fn compiled_main_stays_to_the_end() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// A table whose keys lie far from their place goes over to SipHash (choice 4135). `ok_table_keys_that_meet.sg` is built with
+/// seeds of zero for the quick hash, where its keys meet in one place, and each table says so as it goes over: what the
+/// program prints is what it prints with seeds drawn when it starts, where no table goes over. A table of numbers keeps the
+/// quick hash and only grows slow.
+#[test]
+fn compiled_tables_go_over() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if let Err(error) = sg::cc::compiler() {
+        panic!("{error}: the back end cannot be tested");
+    }
+    let work = root.join("target").join("compiled-tables");
+    std::fs::create_dir_all(&work).unwrap();
+    let case = root.join("tests/cases/ok_table_keys_that_meet.sg");
+    let expected = std::fs::read_to_string(case.with_extension("out")).unwrap().replace('\r', "");
+    let program = std::fs::read_to_string(&case).unwrap();
+    let mut runtime = sg::emit_c(&program, "ok_table_keys_that_meet.sg", true).unwrap();
+    // Each table that goes over says its type.
+    let guard = "SG_COLD static void sg_guard_";
+    let tables: Vec<String> = runtime.split(guard).skip(1).map(|rest| rest[..rest.find('(').unwrap()].to_string()).collect();
+    assert_eq!(tables.len(), 10, "a map and a set for each kind of key that is not a number: {tables:?}");
+    for table in &tables {
+        let head = format!("{guard}{table}(sg_{table}* m) {{");
+        assert!(runtime.contains(&head), "the table `{table}` goes over so");
+        runtime = runtime.replacen(&head, &format!("{head}\n    fputs(\"over {table}\\n\", stderr);"), 1);
+    }
+    let drawn = "sg_entropy((uint8_t*)sg_seed, sizeof sg_seed, \"  when the program started\\n\");";
+    assert!(runtime.contains(drawn), "the seeds are drawn so");
+    let zero = runtime.replacen(drawn, "sg_entropy((uint8_t*)(sg_seed + 2), sizeof sg_seed / 2, \"\");", 1);
+    std::fs::write(work.join("drawn.c"), &runtime).unwrap();
+    std::fs::write(work.join("zero.c"), zero).unwrap();
+    // (the label, whose seeds, the flags)
+    let mut builds: Vec<(&str, &str, Vec<String>)> = vec![("drawn", "drawn", vec!["-O2".to_string()]), ("zero", "zero", vec!["-O2".to_string()])];
+    if std::env::var_os("SG_NO_SANITIZERS").is_none() {
+        builds.push(("zero-address", "zero", [vec!["-O1".to_string()], sanitizer_flags(&work)].concat()));
+    }
+    let failures: Vec<String> = in_parallel(&builds, |(label, seeds, flags)| {
+        let binary = program_at(&work, &format!("tables-{label}"));
+        let mut cc = c_command();
+        let built = cc.args(["-std=c11", "-g"]).args(flags).arg("-o").arg(&binary).args(c_input(&work.join(format!("{seeds}.c")))).args(system_libs(&work)).output().unwrap();
+        assert!(built.status.success(), "the C compiler rejected the tables ({label}):\n{}", String::from_utf8_lossy(&built.stderr));
+        let run = output_within(&mut std::process::Command::new(&binary), &format!("tables-{label}"));
+        let (printed, said) = (String::from_utf8_lossy(&run.stdout).replace('\r', ""), String::from_utf8_lossy(&run.stderr).replace('\r', ""));
+        let over: std::collections::BTreeSet<&str> = said.lines().filter_map(|line| line.strip_prefix("over ")).collect();
+        let all: std::collections::BTreeSet<&str> = if *seeds == "zero" { tables.iter().map(String::as_str).collect() } else { Default::default() };
+        (printed != expected || over != all || !run.status.success())
+            .then(|| format!("--- tables ({label}), {}\nwent over: {over:?}, and should: {all:?}\n{printed}{said}", exit_line(run.status.code())))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// The threads of `Task.run` on their own (`tests/runtime/spare.c`), after the C of a small program with tasks. Those that
 /// wait for the next task (choice 4099): one thread for tasks one after another, one for each of those that wait at once, as
 /// many asleep as there are cores, the ones that end when no task comes or their stack was used deep, and a child of `fork`

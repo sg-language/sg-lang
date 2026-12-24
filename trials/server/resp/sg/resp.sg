@@ -111,7 +111,7 @@ bool isWord(read byte[] part, read string word) {
 }
 
 // The map of a key: the low bits of its FNV-1a, in every version of the store (the map hashes the
-// key again with its own SipHash).
+// key again with a hash of its own).
 nint shardOf(read string key) {
     ulong h = 14695981039346656037
     for b in key.asBytes() {

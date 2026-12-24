@@ -3838,9 +3838,12 @@ static void sg_entropy(uint8_t* p, int64_t n, const char* loc) {
     }
 #endif
 }
-/* Hash tables. The hash is SipHash-1-3 with a key drawn when the program starts, so that
-   nobody who chooses the keys can make them all land in one place. */
-static uint64_t sg_seed[2];
+/* Hash tables. Nobody who chooses the keys may make them all land in one place, so every hash has a
+   key drawn when the program starts. A table begins with a quick one, a folded multiplication by the
+   first two seeds, and one that has to look unusually far for a place (`SG_FAR`) goes over to
+   SipHash-1-3 with the other two and is made anew (choice 4135): what the quick hash may tell of its
+   seeds says nothing of those. A table of numbers keeps the quick hash. */
+static uint64_t sg_seed[4];
 static void sg_seed_init(void) {
     sg_entropy((uint8_t*)sg_seed, sizeof sg_seed, "  when the program started\n");
 }
@@ -3851,8 +3854,8 @@ static void sg_seed_init(void) {
     v0 += v3; v3 = SG_ROTL(v3, 21); v3 ^= v0; \
     v2 += v1; v1 = SG_ROTL(v1, 17); v1 ^= v2; v2 = SG_ROTL(v2, 32);
 /* `h`: the hash of what came before, for a key made of several parts. */
-static uint64_t sg_hash_bytes(uint64_t h, const uint8_t* data, int64_t len) {
-    uint64_t k0 = sg_seed[0] ^ h, k1 = sg_seed[1] ^ SG_ROTL(h, 32);
+static uint64_t sg_sip_bytes(uint64_t h, const uint8_t* data, int64_t len) {
+    uint64_t k0 = sg_seed[2] ^ h, k1 = sg_seed[3] ^ SG_ROTL(h, 32);
     uint64_t v0 = k0 ^ 0x736f6d6570736575ULL, v1 = k1 ^ 0x646f72616e646f6dULL, v2 = k0 ^ 0x6c7967656e657261ULL, v3 = k1 ^ 0x7465646279746573ULL;
     int64_t whole = len & ~(int64_t)7;
     for (int64_t i = 0; i < whole; i += 8) {
@@ -3881,8 +3884,8 @@ static uint64_t sg_hash_bytes(uint64_t h, const uint8_t* data, int64_t len) {
     SG_SIPROUND SG_SIPROUND SG_SIPROUND
     return v0 ^ v1 ^ v2 ^ v3;
 }
-static inline uint64_t sg_hash_word(uint64_t h, uint64_t word) {
-    uint64_t k0 = sg_seed[0] ^ h, k1 = sg_seed[1] ^ SG_ROTL(h, 32);
+static uint64_t sg_sip_word(uint64_t h, uint64_t word) {
+    uint64_t k0 = sg_seed[2] ^ h, k1 = sg_seed[3] ^ SG_ROTL(h, 32);
     uint64_t v0 = k0 ^ 0x736f6d6570736575ULL, v1 = k1 ^ 0x646f72616e646f6dULL, v2 = k0 ^ 0x6c7967656e657261ULL, v3 = k1 ^ 0x7465646279746573ULL;
     v3 ^= word; SG_SIPROUND v0 ^= word;
     uint64_t last = (uint64_t)8 << 56;
@@ -3891,15 +3894,49 @@ static inline uint64_t sg_hash_word(uint64_t h, uint64_t word) {
     SG_SIPROUND SG_SIPROUND SG_SIPROUND
     return v0 ^ v1 ^ v2 ^ v3;
 }
-/* The hash of a key of a fixed size (an integer, a `bool`, a `char`, the variant of an enum that
-   carries nothing): the key and the first seed multiplied by the second seed, and the two halves of
-   the product folded together, as foldhash, hashbrown's own, and wyhash do (choice 1893). The seeds
-   are drawn when the program starts, so the hashes are not known outside it; text and lists keep
-   SipHash-1-3. */
-static inline uint64_t sg_hash_fixed(uint64_t word) {
-    unsigned __int128 product = (unsigned __int128)(word ^ sg_seed[0]) * (sg_seed[1] | 1);
+/* The two halves of a product folded together, as foldhash, hashbrown's own, and wyhash do. */
+static inline uint64_t sg_fold(uint64_t a, uint64_t b) {
+    unsigned __int128 product = (unsigned __int128)a * b;
     return (uint64_t)product ^ (uint64_t)(product >> 64);
 }
+/* Sixteen bytes in one multiplication, and the last sixteen of a longer key overlap those before
+   them. The seed is turned by the length, so that no two keys of different lengths that read alike
+   (`b` and `ab`, say) have one hash whatever the seeds are. */
+static inline uint64_t sg_fold_bytes(uint64_t h, const uint8_t* data, int64_t len) {
+    uint64_t a = sg_seed[0] ^ h, b = sg_seed[1];
+    a = a >> (len & 63) | a << (-(uint64_t)len & 63);
+    if (len > 16) {
+        const uint8_t* end = data + len - 16;
+        for (; data < end; data += 16) a = sg_fold(a ^ sg_eight_at(data), b ^ sg_eight_at(data + 8));
+        a ^= sg_eight_at(end);
+        b ^= sg_eight_at(end + 8);
+    } else if (len >= 8) {
+        a ^= sg_eight_at(data);
+        b ^= sg_eight_at(data + len - 8);
+    } else if (len >= 4) {
+        uint32_t first, last;
+        memcpy(&first, data, 4);
+        memcpy(&last, data + len - 4, 4);
+        a ^= first;
+        b ^= last;
+    } else if (len > 0) {
+        a ^= data[0];
+        b ^= (uint64_t)data[len - 1] << 8 | data[len / 2];
+    }
+    return sg_fold(a, b);
+}
+/* The hash of a key, or of a part of one after what came before it: of text and bytes, and of a word (an
+   integer, a `bool`, a `char`, the variant of an enum). `sip`: in a table that went over to SipHash. */
+static inline uint64_t sg_hash_bytes(uint64_t h, const uint8_t* data, int64_t len, bool sip) {
+    return __builtin_expect(sip, 0) ? sg_sip_bytes(h, data, len) : sg_fold_bytes(h, data, len);
+}
+static inline uint64_t sg_hash_word(uint64_t h, uint64_t word, bool sip) {
+    return __builtin_expect(sip, 0) ? sg_sip_word(h, word) : sg_fold(word ^ sg_seed[0] ^ h, sg_seed[1] | 1);
+}
+/* How far from its place a key may lie before the table takes the keys for chosen: thirty-two groups
+   of eight slots, all full. Keys nobody chose get there in two of ten thousand full tables, where
+   numbers that run on meet a poor pair of seeds; SipHash spreads those too. */
+#define SG_FAR 256
 /* The control bytes of a hash table (choice 1882), looked at eight at a time: a byte is the top
    seven bits of a key's hash where an entry is, `SG_EMPTY` where none ever was since the table was
    made, `SG_GONE` where one was taken out. */
@@ -3935,6 +3972,12 @@ static inline uint64_t sg_ctrl_tag(uint64_t group, uint8_t tag) {
 static inline uint64_t sg_ctrl_empty(uint64_t group) { return group & (group << 1) & SG_BYTES_HI; }
 static inline uint64_t sg_ctrl_open(uint64_t group) { return group & SG_BYTES_HI; }
 static inline int sg_ctrl_first(uint64_t bits) { return __builtin_ctzll(bits) >> 3; }
+/* How many slots of a table made anew may be taken: seven of eight, and of more than 2^32 as many as
+   fit in 32 bits, which is twice the entries a table may hold. */
+static inline uint32_t sg_ctrl_room(int64_t mask) {
+    int64_t room = (mask + 1) / 8 * 7;
+    return room > UINT32_MAX ? UINT32_MAX : (uint32_t)room;
+}
 /* A list that is full gets room for twice as many items. */
 /* Items aligned beyond what `malloc` gives are moved to a new block; the others grow in place
    when they can. */
