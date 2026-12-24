@@ -1,10 +1,10 @@
 # Trials
 
-Programs that people write, written in SG, in Rust and in Zig, the same algorithm each time and written
-plainly, then measured against each other (choices 1418, 1540). Rust and Zig are the languages in SG's
-lane: compiled ahead of time, no collector, memory held and freed by the program; Go, measured in the first
-trial, was left for them, and is back beside Rust, in place of Zig, for the modules of `std` measured from 22
-December 2026 on (choice 4042). Each difference found is a numbered choice in
+Programs that people write, written in SG, in Go and in Rust, the same algorithm each time and written
+plainly, then measured against each other (choices 1418, 4056): Go is the language servers are most often written in, and
+Rust the safe language with no collector that is fast. The trials of November 2026 were written in Rust and Zig. Zig is measured no more:
+its programs stay beside the dated tables they are of, and are not built (choice 4301), and a trial gets its program in Go
+when the turn of its module comes. Each difference found is a numbered choice in
 the [choices of each slice](../design/decisions/README.md), fixed and measured again.
 
 **The numbers are in [`benchmarks/`](../benchmarks/README.md)**: the trials in
@@ -29,11 +29,12 @@ that keep it fair, in [How it is measured](../benchmarks/method.md). This folder
 The modules of `std` are measured the same way, each in `trials/std/<module>` (choices 1553, 1629-1637),
 and their tables are in [The library against Rust and Zig](../benchmarks/library.md). `std/json`,
 `std/compression` and `std/zip` are trials of [the modules inside `std`](../interpreter/src/std/README.md)
-(choice 2964): their SG versions, and `jq`, `grep` and the HTTP server, name its types with no line:
+(choice 2964): their SG versions, and `jq`, `grep` and the HTTP server, name its types with no line. Those of text and data are
+measured together, and [their page](std/README.md) says why each case is there (choice 4302):
 
 | Module | What it is | Slice |
 |---|---|---|
-| [std/json](std/json) | A document read and walked, read and written back, and a document a line read | 149 |
+| [std/json](std/json) | A document read and walked, read and written back, a document a line read, and members looked up by their name; SG, Go and Rust | 149, choice 4302 |
 | [std/compression](std/compression) | 100 MB of a log compressed in gzip and opened, 99,640 records each compressed and opened in zlib, 100 MB that do not compress | 150 |
 | [std/zip](std/zip) | 100 MB written as 10,001 entries, the entries of an archive read, 100,000 entries listed | 150 |
 | [std/hash](std/hash) | The SHA-256 of 100 MB, ten million hashes chained, an HMAC-SHA-256 of each of 921,952 lines | 151 |
@@ -49,7 +50,7 @@ and their tables are in [The library against Rust and Zig](../benchmarks/library
 | [std/regex](std/regex) | Every match in a text of 100 MB, the groups of each of its lines, a replacement and a split in each, short texts held to a pattern, patterns compiled, a text made to be slow; SG, Go and Rust | choice 4042 |
 | [std/crypto](std/crypto) | Gigabytes sealed and opened with AES-GCM and ChaCha20-Poly1305 in pieces of 16 KB and of 64 bytes, secrets of X25519 and P-256 agreed on, signatures of Ed25519, P-256 and RSA made and checked; SG, Go and Rust | choice 4046 |
 | [std/tls](std/tls) | Whole handshakes of TLS 1.3 one after another and from 16 clients, echoes of 64 bytes and 16 KB, 1,000 connections at once, 4 GB one way; SG, Go and Rust | choice 4046 |
-| [std/json_typed](std/json_typed) | 100 MB of records read into the types of the program whole, a line at a time, as a stream, and six fields of each alone; 10 MB of them written ten times; SG, Go and Rust | choice 4047 |
+| [std/json_typed](std/json_typed) | 100 MB of records read into the types of the program whole, a line at a time, as a stream, and six fields of each alone; 10 MB of them written ten times; orders read and answered in memory; SG, Go and Rust | choices 4047, 4302 |
 | [std/date](std/date) | Fifty million days read from their text, written, moved by days and by months, and as many times of day read and moved on; SG, Go and Rust | choice 4047 |
 | [std/process](std/process) | Programs run one after another and from 8 tasks at once, gigabytes read from the pipe of one and sent through one and back; SG, Go and Rust | choice 4047 |
 | [std/net](std/net) | Echoes of 64 bytes to 64 KB, 1,000 connections at once, 50,000 one after another, 1 GB one way, 100 MB in lines, datagrams, ten million addresses read and written; async and blocking | 154 |
@@ -68,17 +69,17 @@ not how fast they are, and Go and Rust are the languages of the server's lane.
 
 ## How they are written (1525-1532)
 
-- Each trial has a folder with `sg/`, `rust/` and `zig/`, or with `sg/`, `go/` and `rust/` (choice 4042). Rust uses its standard library and the crates
+- Each trial has a folder with `sg/`, `go/` and `rust/` (choice 4042). Rust uses its standard library and the crates
   people use for the job (`regex`), pinned in `Cargo.lock`, and threads rather than an async runtime,
-  except where SG's async functions are measured: `std/net` uses `tokio` for its async cases (1678). Zig
-  uses its standard library, and a library of C where Zig has none, as Zig programs do: `grep` links
+  except where SG's async functions are measured: `std/net` uses `tokio` for its async cases (1678). The programs in
+  Zig that are left use its standard library, and a library of C where Zig has none, as Zig programs do: `grep` linked
   PCRE2 (with its JIT) through `build.zig` (1541), `std/unicode` ICU4C, Zig having no categories or
   normal forms (1659), and `std/time` the C library's `localtime_r`, Zig having no time zones; its
   calendar and its ISO 8601 are written by hand (1667). Go uses its standard library, and where that has
   none the module its people use (`shopspring/decimal`, `x/crypto` for ChaCha20-Poly1305), pinned in `go.sum`. SG uses only what comes with the language.
 - The three give the same output, byte for byte, on the same input; their errors are worded each in its
   own language's way. `tests/cli.rs` (`the_trials`) runs the SG versions interpreted and compiled on a
-  megabyte and holds them to what Rust and Zig print, and `grep` to the bytes of lines that are not
+  megabyte and holds them to what Rust printed, and `grep` to the bytes of lines that are not
   UTF-8; `the_trial_of_jq` holds `jq` to what jq 1.8.2 prints. `Regex` of `std.regex`, which `grep` leans on, is held
   to Rust's `regex` and PCRE2 by `interpreter/tests/std/regex/regex-suite/differ` (1841). A trial written in
   several files has its SG version as a folder, `sg/`, built whole.
@@ -126,7 +127,7 @@ No measurement is made, chosen or reported so that it favours SG. The rules are 
 
 ## Measuring
 
-From the repository's root, with Rust, Go 1.27, Zig 0.17, OpenSSL, PCRE2, ICU4C and a C compiler installed:
+From the repository's root, with Rust, Go 1.27, OpenSSL, PCRE2, ICU4C and a C compiler installed:
 
 ```
 python3 trials/measure.py               # every trial: checked, then measured

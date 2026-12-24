@@ -2824,10 +2824,10 @@ fn the_trial_of_jq() {
     }
 }
 
-/// The trial of `std`'s JSON (1553, 1634): `trials/std/json` in SG, interpreted and compiled, on
-/// the megabyte of each kind `trials/inputs/json.sg` makes from seed 7, gives what `serde_json` and
-/// Zig's `std.json` give: the counts and sums below were taken from those, and a copy is the
-/// document with its lines joined, as theirs is.
+/// The trial of `std`'s JSON (1553, 1634, 4303): `trials/std/json` in SG, interpreted and compiled, on
+/// the megabyte of each kind `trials/inputs/json.sg` makes from seed 7, gives what `serde_json` gives:
+/// the counts and sums below were taken from it, and a copy is the document with its lines joined, as
+/// its copy is.
 #[test]
 fn the_trial_of_json() {
     if !has_compiler() {
@@ -2838,7 +2838,7 @@ fn the_trial_of_json() {
     let maker = program(&dir, "json-input").to_string_lossy().into_owned();
     let maker_source = trials.join("inputs").join("json.sg").to_string_lossy().into_owned();
     assert_eq!(ran(&sg(&dir, &["build", &maker_source, "--release", "-o", &maker])), (0, String::new(), String::new()));
-    for kind in ["records", "lines", "numbers"] {
+    for kind in ["records", "lines", "numbers", "texts", "tiny"] {
         let made = Command::new(&maker).args([kind, "1", "7"]).current_dir(&dir).stdin(Stdio::null()).finished();
         assert!(made.status.success());
         std::fs::write(dir.join(format!("{kind}.json")), &made.stdout).unwrap();
@@ -2849,29 +2849,36 @@ fn the_trial_of_json() {
     let counts = |values, null, bool_, integer, number, string, array, object, bytes: (u64, u64), sums: (&str, &str)| {
         format!(
             "values {values}\nnull {null}\nbool {bool_}\ninteger {integer}\nnumber {number}\nstring {string}\n\
-             array {array}\nobject {object}\nstring bytes {}\nname bytes {}\ninteger sum {}\nnumber sum {}\n",
+             array {array}\nobject {object}\nstring bytes {}\nname bytes {}\ninteger sum {}\nnumber bits {}\n",
             bytes.0, bytes.1, sums.0, sums.1
         )
     };
-    let records = counts(67540, 660, 6724, 6724, 10848, 25011, 8137, 9436, (298340, 217812), ("7048255495089", "31052479.53212802"));
+    let records = counts(67540, 660, 6724, 6724, 10848, 25011, 8137, 9436, (298340, 217812), ("7048255495089", "2635260900494111211"));
     let lines = format!(
         "documents 2712\n{}",
-        counts(67539, 660, 6724, 6724, 10848, 25011, 8136, 9436, (298340, 217812), ("7048255495089", "31052479.53212802"))
+        counts(67539, 660, 6724, 6724, 10848, 25011, 8136, 9436, (298340, 217812), ("7048255495089", "2635260900494111211"))
     );
-    let numbers = counts(76002, 0, 0, 85, 50156, 256, 25249, 256, (1793, 3667), ("3655", "-37091.1940778679"));
+    let numbers = counts(76002, 0, 0, 85, 50156, 256, 25249, 256, (1793, 3667), ("3655", "3279330473351584275"));
+    let texts = counts(13687, 0, 1373, 1373, 2176, 5215, 1633, 1917, (759098, 43909), ("1452150584944", "17163972017902093702"));
+    let tiny = format!("documents 21514\n{}", counts(86056, 0, 21514, 21514, 0, 21514, 0, 21514, (128736, 193626), ("37654230271098", "0")));
     let joined = |kind: &str| {
         let text = std::fs::read_to_string(dir.join(format!("{kind}.json"))).unwrap();
         format!("{}\n", text.replace('\n', ""))
     };
-    let cases = [
-        (["sum", "records.json"], records),
-        (["lines", "lines.json"], lines),
-        (["sum", "numbers.json"], numbers),
-        (["copy", "records.json"], joined("records")),
-        (["copy", "numbers.json"], joined("numbers")),
+    let cases: [(&[&str], String); 8] = [
+        (&["sum", "records.json"], records),
+        (&["lines", "lines.json"], lines),
+        (&["sum", "numbers.json"], numbers),
+        (&["copy", "records.json"], joined("records")),
+        (&["copy", "numbers.json"], joined("numbers")),
+        (&["sum", "texts.json"], texts),
+        (&["lines", "tiny.json"], tiny),
+        (&["get", "10", "1000"], "found 842\nmissing 158\nsum 4258472\n".to_string()),
     ];
     for (args, expected) in cases {
-        let interpreted = ran(&sg(&dir, &[source.as_str(), args[0], args[1]]));
+        let mut words = vec![source.as_str()];
+        words.extend_from_slice(args);
+        let interpreted = ran(&sg(&dir, &words));
         let compiled = ran(&Command::new(&built).args(args).current_dir(&dir).stdin(Stdio::null()).finished());
         assert_eq!(interpreted, compiled, "json {args:?}: interpreted and compiled");
         assert!(compiled == (0, expected, String::new()), "json {args:?}");
@@ -3625,7 +3632,7 @@ fn a_program_run_beside_a_task_writes_as_it_goes() {
 }
 
 /// The trials of typed JSON, of `Date` and `TimeOfDay` and of programs started (choices 4042 and
-/// 4047), run small, interpreted and compiled: each prints what its versions in Go and in Rust print.
+/// 4047, 4302), run small, interpreted and compiled: each prints what its versions in Go and in Rust print.
 #[test]
 fn the_trials_of_json_typed_date_and_process() {
     if !has_compiler() {
@@ -3641,12 +3648,13 @@ fn the_trials_of_json_typed_date_and_process() {
     std::fs::write(dir.join("bad.ndjson"), "{\"id\":1}\n").unwrap();
     let whole = "records 2\nbytes 147\ntags 2\nevents 1\nwhole 24345\nsum -78992.675\n";
     // The trial, its arguments, its exit code and what it prints.
-    let cases: [(&str, &[&str], i32, &str); 18] = [
+    let cases: [(&str, &[&str], i32, &str); 19] = [
         ("json_typed", &["read", "two.json"], 0, whole),
         ("json_typed", &["lines", "two.ndjson"], 0, whole),
         ("json_typed", &["stream", "two.ndjson"], 0, whole),
         ("json_typed", &["part", "two.ndjson"], 0, "records 2\nbytes 74\ntags 0\nevents 0\nwhole 23758\nsum 8876.011\n"),
         ("json_typed", &["write", "two.json", "2"], 0, "bytes 1152\nsum 1886\n"),
+        ("json_typed", &["request", "3", "100"], 0, "answers 100\nbytes 67388\nsum 8393\ntotals 72713436\n"),
         ("json_typed", &["lines", "bad.ndjson"], 1, ""),
         ("json_typed", &["read", "two.ndjson"], 1, ""),
         ("json_typed", &["write", "two.json", "often"], 2, ""),

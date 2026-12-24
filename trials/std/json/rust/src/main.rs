@@ -1,16 +1,8 @@
-//! `json`: `std`'s JSON measured against `serde_json` (choices 1553, 1629-1637). Three ways of
-//! using it:
-//!
-//!     json sum FILE      reads the document and walks it: what it holds, counted and added up
-//!     json copy FILE     reads the document and writes it back on one line
-//!     json lines FILE    reads a document on each line, and walks each, as `sum` does
-//!
-//! What `sum` and `lines` print: how many values of each kind there are, the bytes of the texts
-//! and of the names of members, and the sums of the whole numbers and of the others, added in the
-//! order they come. A file that cannot be read or is not JSON is told on the standard error, with
-//! exit code 1; a wrong use, with 2.
+//! `json` in Rust, on `serde_json` (choices 1553, 1629-1637, 4302). See ../sg/json.sg for the ways of using it
+//! and what it prints.
 
 use serde_json::Value;
+use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Write};
 use std::process::exit;
@@ -28,7 +20,7 @@ struct Counts {
     string_bytes: i64,
     name_bytes: i64,
     integer_sum: i64,
-    number_sum: f64,
+    number_bits: u64,
 }
 
 fn walk(value: &Value, c: &mut Counts) {
@@ -42,7 +34,7 @@ fn walk(value: &Value, c: &mut Counts) {
                 c.integer_sum += i;
             } else {
                 c.numbers += 1;
-                c.number_sum += n.as_f64().unwrap();
+                c.number_bits = c.number_bits.wrapping_add(n.as_f64().unwrap().to_bits());
             }
         }
         Value::String(text) => {
@@ -77,7 +69,7 @@ fn show(c: &Counts, out: &mut impl Write) -> io::Result<()> {
     writeln!(out, "string bytes {}", c.string_bytes)?;
     writeln!(out, "name bytes {}", c.name_bytes)?;
     writeln!(out, "integer sum {}", c.integer_sum)?;
-    writeln!(out, "number sum {}", c.number_sum)
+    writeln!(out, "number bits {}", c.number_bits)
 }
 
 fn fail(message: String) -> ! {
@@ -85,11 +77,61 @@ fn fail(message: String) -> ! {
     exit(1)
 }
 
+/// SplitMix64 over a place, so that the numbers are the same in every language.
+fn mixed(place: u64) -> u64 {
+    let mut z = place.wrapping_add(0x9E3779B97F4A7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+    z ^ (z >> 31)
+}
+
+const OBJECTS: usize = 1000;
+
+fn get(members: usize, times: u64) {
+    let words = ["id", "email", "status", "created", "quantity", "price", "country", "comment"];
+    let names: Vec<String> = (0..members + members / 4).map(|i| format!("{}{i}", words[i % 8])).collect();
+    let mut text = String::from("[");
+    for j in 0..OBJECTS {
+        text.push_str(if j == 0 { "{" } else { ",{" });
+        for i in 0..members {
+            write!(text, "{}\"{}\":{}", if i == 0 { "" } else { "," }, names[i], j * members + i).unwrap();
+        }
+        text.push('}');
+    }
+    text.push(']');
+    let document: Value = serde_json::from_str(&text).unwrap();
+    let objects = document.as_array().unwrap();
+    let (mut found, mut missing, mut sum) = (0, 0, 0);
+    for t in 0..times {
+        let draw = mixed(t);
+        let object = &objects[(draw >> 32) as usize % OBJECTS];
+        match object.get(&names[(draw & 0xFFFFFFFF) as usize % names.len()]).and_then(Value::as_i64) {
+            Some(value) => {
+                found += 1;
+                sum += value;
+            }
+            None => missing += 1,
+        }
+    }
+    println!("found {found}\nmissing {missing}\nsum {sum}");
+}
+
+fn usage() -> ! {
+    eprintln!("usage: json sum|copy|lines FILE | get MEMBERS TIMES");
+    exit(2)
+}
+
 fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.len() == 3 && args[0] == "get" {
+        match (args[1].parse(), args[2].parse()) {
+            (Ok(members), Ok(times)) if members > 0 => get(members, times),
+            _ => usage(),
+        }
+        return Ok(());
+    }
     if args.len() != 2 || !["sum", "copy", "lines"].contains(&args[0].as_str()) {
-        eprintln!("usage: json sum|copy|lines FILE");
-        exit(2);
+        usage();
     }
     let name = &args[1];
     let stdout = io::stdout();
