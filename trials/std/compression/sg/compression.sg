@@ -1,20 +1,21 @@
-// `compression`: `std`'s compression measured (choices 1553, 1629-1637, 1642). Three ways of using
-// it, all at level 6, zlib's default:
+// `compression`: `std`'s compression measured (choices 1553, 1629-1637, 1642, 4316). Four ways of
+// using it, at level 6, zlib's default, but for `fast`:
 //
 //     compression compress FILE OUT  FILE in gzip into OUT, read and written a piece at a time
+//     compression fast FILE OUT      the same at level 1, the quickest
 //     compression decompress FILE    the gzip FILE opened on the standard output, a piece at a time
 //     compression records FILE       each line of FILE, without its `\n`, compressed in zlib and
 //                                    opened again in memory
 //
-// What `compress` prints: the bytes it read. What `records` prints: how many lines, their bytes,
+// What `compress` and `fast` print: the bytes they read. What `records` prints: how many lines, their bytes,
 // and how many came back the same; the bytes they took compressed go to the standard error, as
-// the size of what `compress` writes is not compared: each compressor finds its own matches. A
+// the size of what they write is not compared: each compressor finds its own matches. A
 // file that cannot be read or opened is told on the standard error, with exit code 1; a wrong use,
 // with 2.
 
-Result<void, IoError> compress(read string path, read string out) {
+Result<void, IoError> compress(read string path, read string out, int level) {
     var source = try File.open(path)
-    var writer = Gzip.writer(new (try File.create(out)), 6)
+    var writer = Gzip.writer(new (try File.create(out)), level)
     var buffer = byte[65536]
     long total = 0
     while true {
@@ -69,14 +70,14 @@ Result<void, CompressError> records(read string path) {
 }
 
 void main(List<string> args) {
-    bool usage = args.length() == 3 && args[0] == "compress" ||
+    bool usage = args.length() == 3 && (args[0] == "compress" || args[0] == "fast") ||
         args.length() == 2 && (args[0] == "decompress" || args[0] == "records")
     if !usage {
-        printError("usage: compression compress FILE OUT | decompress FILE | records FILE")
+        printError("usage: compression compress FILE OUT | fast FILE OUT | decompress FILE | records FILE")
         exit(2)
     }
-    if args[0] == "compress" {
-        match compress(args[1], args[2]) {
+    if args.length() == 3 {
+        match compress(args[1], args[2], args[0] == "fast" ? 1 : 6) {
             Ok => {}
             Error(cause) => {
                 printError($"compression: {args[1]}: {cause}")

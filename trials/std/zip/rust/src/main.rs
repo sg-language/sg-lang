@@ -1,23 +1,27 @@
-//! `zip`: `std`'s zip archives measured against the `zip` crate (choices 1553, 1629-1637, 1643).
-//! Three ways of using them:
+//! `zip`: `std`'s zip archives measured against the `zip` crate (choices 1553, 1629-1637, 1643,
+//! 4316). Five ways of using them:
 //!
-//!     zip write FILE OUT    FILE cut into parts of 10,000 bytes, `logs/part-00000.txt` and on,
-//!                           each deflated at level 6 into the archive OUT
-//!     zip read ARCHIVE      every entry of ARCHIVE opened into memory, its CRC-32 checked
-//!     zip list ARCHIVE      the name and the size of every entry, as the archive lists them
+//!     zip write FILE SIZE OUT        FILE cut into parts of SIZE bytes, `logs/part-00000.txt` and on,
+//!                                    each deflated at level 6 into the archive OUT
+//!     zip read ARCHIVE               every entry of ARCHIVE opened into memory, its CRC-32 checked
+//!     zip list ARCHIVE               the name and the size of every entry, as the archive lists them
+//!     zip open ARCHIVE COUNT NAME    ARCHIVE, held in memory, opened COUNT times, each time the entry
+//!                                    NAME looked up and opened, as a document that was sent in is
+//!     zip copy ARCHIVE OUT           the first entry of ARCHIVE written into the file OUT, a piece at
+//!                                    a time
 //!
-//! What `write` and `read` print: how many entries and their bytes. An archive that cannot be read
-//! is told on the standard error, with exit code 1; a wrong use, with 2.
+//! What all but `list` print: how many entries and their bytes. An archive that cannot be read, or has
+//! no entry of that name, is told on the standard error, with exit code 1; a wrong use, with 2.
 
 use std::fs::File;
-use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufReader, BufWriter, Cursor, Read, Write};
 use std::process::exit;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, DateTime, ZipArchive, ZipWriter};
 
 type Error = Box<dyn std::error::Error>;
 
-fn write(path: &str, out: &str) -> Result<(), Error> {
+fn write(path: &str, out: &str, size: usize) -> Result<(), Error> {
     let data = std::fs::read(path)?;
     let when = DateTime::from_date_and_time(2026, 11, 20, 13, 45, 30)?;
     let options = SimpleFileOptions::default()
@@ -26,7 +30,7 @@ fn write(path: &str, out: &str) -> Result<(), Error> {
         .last_modified_time(when);
     let mut zip = ZipWriter::new(BufWriter::with_capacity(65536, File::create(out)?));
     let mut entries = 0;
-    for part in data.chunks(10000) {
+    for part in data.chunks(size) {
         zip.start_file(format!("logs/part-{entries:05}.txt"), options)?;
         zip.write_all(part)?;
         entries += 1;
@@ -62,16 +66,44 @@ fn list(path: &str) -> Result<(), Error> {
     Ok(())
 }
 
+fn open(path: &str, name: &str, count: u64) -> Result<(), Error> {
+    let data = std::fs::read(path)?;
+    let mut bytes = 0u64;
+    for _ in 0..count {
+        let mut zip = ZipArchive::new(Cursor::new(&data[..]))?;
+        let mut entry = zip.by_name(name)?;
+        let mut opened = Vec::with_capacity(entry.size() as usize);
+        entry.read_to_end(&mut opened)?;
+        bytes += opened.len() as u64;
+    }
+    println!("entries {count}\nbytes {bytes}");
+    Ok(())
+}
+
+fn copy(path: &str, out: &str) -> Result<(), Error> {
+    let mut zip = ZipArchive::new(BufReader::with_capacity(65536, File::open(path)?))?;
+    let mut entry = zip.by_index(0)?;
+    let mut target = BufWriter::with_capacity(65536, File::create(out)?);
+    let bytes = io::copy(&mut entry, &mut target)?;
+    target.flush()?;
+    println!("entries 1\nbytes {bytes}");
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let usage = (args.len() == 3 && args[0] == "write")
+    let number = if args.len() == 4 { args[2].parse::<u64>().unwrap_or(0) } else { 0 };
+    let usage = (number > 0 && (args[0] == "write" || args[0] == "open"))
+        || (args.len() == 3 && args[0] == "copy")
         || (args.len() == 2 && (args[0] == "read" || args[0] == "list"));
     if !usage {
-        eprintln!("usage: zip write FILE OUT | read ARCHIVE | list ARCHIVE");
+        eprintln!("usage: zip write FILE SIZE OUT | read ARCHIVE | list ARCHIVE | open ARCHIVE COUNT NAME | copy ARCHIVE OUT");
         exit(2);
     }
     let result = match args[0].as_str() {
-        "write" => write(&args[1], &args[2]),
+        "write" => write(&args[1], &args[3], number as usize),
+        "open" => open(&args[1], &args[3], number),
+        "copy" => copy(&args[1], &args[2]),
         "read" => read(&args[1]),
         _ => list(&args[1]),
     };
