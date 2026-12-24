@@ -284,7 +284,10 @@ static inline int sg_me_gives(void) { return __atomic_load_n(&sg_me.counts, __AT
 /* Code that is not async waits for an async task or a delay: its thread sleeps until it ends. */
 static void sg_park(sg_task* t, const char* loc) {
     if (sg_ended_settle(t, __atomic_load_n(&t->waiter, __ATOMIC_ACQUIRE)) == SG_ENDED) return;
-    if (t->kind == SG_THREAD && sg_tasks_crowd()) (void)sg_task_ask(t, sg_me_gives());
+    if (t->kind == SG_THREAD) {
+        __atomic_store_n(&t->waited, true, __ATOMIC_RELAXED);
+        if (sg_tasks_crowd()) (void)sg_task_ask(t, sg_me_gives());
+    }
     sg_sleeper p;
     sg_sleeper_init(&p);
     void* none = NULL;
@@ -302,7 +305,10 @@ static bool sg_pool_idle(void);
 static bool sg_ready(sg_task* t, const char* loc) {
     /* A task let go by an exit with an error lets go the task it waits for (1691). */
     if (sg_job_cut()) sg_task_cut(t);
-    if (t->kind == SG_THREAD && sg_tasks_crowd()) (void)sg_task_ask(t, SG_AHEAD);
+    if (t->kind == SG_THREAD) {
+        __atomic_store_n(&t->waited, true, __ATOMIC_RELAXED);
+        if (sg_tasks_crowd()) (void)sg_task_ask(t, SG_AHEAD);
+    }
     void* w = __atomic_load_n(&t->waiter, __ATOMIC_ACQUIRE);
     /* One of `Task.run` is at work on another core. A thread with nothing else to do looks for its
        end for some microseconds, awake, as a `sg_sleeper` does, before it goes to sleep. */
@@ -374,7 +380,9 @@ __attribute__((noinline)) static void sg_bounded_run(sg_task* task) {
    before, and a short task takes what it takes, however many long ones were started before it. A
    thread that sleeps in `wait` gives the task its core, and has it again after, or, where it has none,
    lets it run without one (`sg_task_ask`). A thread of the pool goes on with other async tasks while one of them awaits,
-   so as many of those run ahead of their turn as there are cores, and the rest are next (`sg_line_asked`).
+   so as many of those run ahead of their turn as there are cores, and the rest are next (`sg_line_asked`). But none does
+   while somebody waits for every task that has a core (choice 4133): to share the cores with those would have all of
+   them end later, and nobody sooner (`sg_core_unasked`).
    One that waits for many (`whenAll`, `whenAny`, a `TaskGroup`) gives its place to one of them after another, and
    one that waits for something else (a channel, `lock ... when`, an atomic value) to the tasks it
    started itself, the last one first, since one of those mostly is what will tell it (`sg_tasks_own`).
@@ -462,6 +470,8 @@ static bool sg_used_ready(sg_used_of of, int looks) {
 typedef struct sg_spare {
     struct sg_spare* above;
     struct sg_spare* below;
+    /* The task it runs, or is about to: under `sg_spares_lock`. */
+    sg_task* now;
     /* The task it is given: written once it is out of the list. */
     sg_task* task;
     /* Under `sg_spares_lock`: it is in the list of the spare ones, and not in that of those that have a
@@ -472,6 +482,8 @@ typedef struct sg_spare {
        thread which waits. */
     bool ahead;
     bool lent;
+    /* As it got its task, others that somebody waits for had none. */
+    bool others;
     /* For the look at those that keep a core for long: the thread, and what was seen last (its turn,
        whether that was the turn before too, whether it computed since, and the time of the processor it
        had used); whether it computes beside those that have a core, since the look took its own; and
@@ -633,6 +645,8 @@ static inline void sg_spare_keen(sg_spare* s, bool keen) {
 #endif
 static inline void sg_task_on(sg_task* task, sg_spare* s) {
     task->on = s;
+    s->now = task;
+    s->others = sg_line_asked.first != NULL;
     s->begun = false;
 }
 /* A thread is no more spare: it has a task, or ends. */
@@ -680,6 +694,22 @@ static sg_task* sg_line_take(sg_task* task, int state) {
     if (state == SG_AHEAD) sg_tasks_ahead++;
     return task;
 }
+/* Whether somebody is known to wait for the task. */
+static inline bool sg_task_waited(sg_task* task) { return __atomic_load_n(&task->waited, __ATOMIC_RELAXED) || __atomic_load_n(&task->wanted, __ATOMIC_RELAXED); }
+/* Whether a core has a task that nobody waits for, or `main` (choice 4133). It ends once it has seen as many threads as
+   cores are taken: below them may be thousands that sleep in a call of C. One that begins is not among them until it has
+   its task, and lets those that were asked for before go then (`sg_spare.others`). */
+static bool sg_core_unasked(void) {
+    int cores = sg_cores_taken();
+    for (sg_spare* s = sg_runners; s && cores > 0; s = s->below) {
+        if (__atomic_load_n(&s->me->counts, __ATOMIC_RELAXED) <= 1) continue;
+        if (s == &sg_main_spare || (s->now && !sg_task_waited(s->now))) return true;
+        cores--;
+    }
+    return false;
+}
+/* Whether one more task that is asked for may run ahead of its turn. */
+static inline bool sg_ahead_may(void) { return sg_tasks_ahead < sg_cores_there() && sg_core_unasked(); }
 /* The next of the tasks that wait, or NULL: with a core the one started first, where fewer than `most`
    are taken; and else the first of those asked for, where one more may run ahead of its turn. */
 static sg_task* sg_line_next(int most) {
@@ -688,7 +718,7 @@ static sg_task* sg_line_next(int most) {
     if ((first || asked) && sg_cores_taken() < most) {
         return sg_line_take(!first || (asked && asked->order < first->order) ? asked : first, SG_CORE);
     }
-    return asked && sg_tasks_ahead < sg_cores_there() ? sg_line_take(asked, SG_AHEAD) : NULL;
+    return asked && sg_ahead_may() ? sg_line_take(asked, SG_AHEAD) : NULL;
 }
 /* The task of this thread has ended: the next one that waits, or NULL, and then the thread is spare. It
    keeps its core for one that has its turn. One that let go of its core, or was told while every core
@@ -696,6 +726,7 @@ static sg_task* sg_line_next(int most) {
 static sg_task* sg_task_after(sg_spare* s, sg_task* ended) {
     sg_core_mtx_lock(&sg_spares_lock);
     ended->on = NULL;
+    s->now = NULL;
     if (s->beside) __atomic_store_n(&sg_tasks_beside, sg_tasks_beside > 0 ? sg_tasks_beside - 1 : 0, __ATOMIC_RELAXED);
     if (s->ahead) {
         s->ahead = false;
@@ -822,6 +853,7 @@ static sg_task* sg_spare_next(sg_spare* s) {
     SG_SPARE_WAKES();
     return task;
 }
+static void sg_tasks_go_to(int most);
 static void sg_task_run_all(sg_task* task, bool keen) {
     sg_me_join(task->order, sg_state_core(task->state) ? SG_A_CORE + 1 : 1);
     sg_spare me;
@@ -852,6 +884,8 @@ static void sg_task_run_all(sg_task* task, bool keen) {
     sg_spare_keen(&me, task->wanted);
     sg_core_mtx_unlock(&sg_spares_lock);
     while (task) {
+        /* (Written by whoever gave it the task, which it has seen since.) */
+        if (me.others && !sg_task_waited(task)) sg_tasks_go_to(sg_cores_there());
         sg_task_now = task;
         __atomic_store_n(&me.begun, true, __ATOMIC_RELAXED);
         __atomic_store_n(&me.me->turns, me.me->turns + 1, __ATOMIC_RELAXED);
@@ -944,7 +978,7 @@ static void sg_tasks_go(void) {
 }
 /* A task that is asked for, if it still waits for a core: whether it did. It starts now, as `as` says: with
    the core of the one that waits for it (SG_LENT); or with one that is free, and else in the place of the one that
-   waits (SG_INSTEAD), or ahead of its turn (SG_AHEAD), and if too many do already it is among the next. One that
+   waits (SG_INSTEAD), or ahead of its turn (SG_AHEAD), and if that may not be (`sg_ahead_may`) it is among the next. One that
    has a thread already runs on as one that somebody waits for (`sg_spare_keen`). */
 __attribute__((noinline)) static bool sg_task_ask(sg_task* task, int as) {
     int state = __atomic_load_n(&task->state, __ATOMIC_RELAXED);
@@ -957,7 +991,7 @@ __attribute__((noinline)) static bool sg_task_ask(sg_task* task, int as) {
     if (waits) {
         if (as == SG_LENT) sg_me.lent = true;
         else if (sg_cores_taken() < sg_cores_there()) as = SG_CORE;
-        if (as != SG_AHEAD || sg_tasks_ahead < sg_cores_there()) {
+        if (as != SG_AHEAD || sg_ahead_may()) {
             sg_line_take(task, as);
             if (sg_state_core(as)) __atomic_add_fetch(&sg_awake, SG_A_CORE, __ATOMIC_SEQ_CST);
         } else {
@@ -1143,7 +1177,7 @@ static void sg_task_start(sg_task* task, void (*run)(sg_task*), const char* name
     task->kind = SG_THREAD;
     task->cut = 0;
     task->holds_in = false;
-    task->wanted = false;
+    task->wanted = task->waited = false;
     task->on = NULL;
 #if SG_LOG_FEEDS
     task->quiet = sg_task_now && sg_task_now->quiet;

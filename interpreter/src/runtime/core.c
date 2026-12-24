@@ -2020,8 +2020,10 @@ typedef struct sg_task {
     bool aligned;
     /* The task holds the input (choice 1746, `sg_in_hold`). In the room after `aligned`. */
     bool holds_in;
-    /* A task of `Task.run`: somebody was seen to wait for it (`sg_task_ask`). */
+    /* A task of `Task.run`: somebody was seen to wait for it (`sg_task_ask`); and somebody waits for it alone, also
+       where no task waited for a core then (`sg_core_unasked`). */
     bool wanted;
+    bool waited;
 #if SG_LOG_FEEDS
     /* The task writes the lines of the log to an output, or was started by one that does: what it
        logs goes to the console alone (choice 3978). */

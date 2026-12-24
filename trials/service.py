@@ -34,9 +34,9 @@ OUT = measure.OUT / "service"
 SECONDS = 5
 # (requests a second on the Mac these are measured on, which service). A tenth of the requests of `long` compute for 5 ms,
 # all of those of `short` for 0.2 ms, so the first input asks for ten and eight cores' work of the Mac's sixteen. The second
-# asks for a tenth of that, and for about all twelve of its fast cores.
+# asks for about a tenth of that, and for about all twelve of its fast cores. Those of `long` were 2000 and 24,000 (choice 4133).
 FIRST = [(20_000, "long"), (40_000, "short")]
-SECOND = [(2000, "long"), (4000, "short"), (24_000, "long"), (56_000, "short")]
+SECOND = [(3000, "long"), (4000, "short"), (25_000, "long"), (56_000, "short")]
 # The Mac's twelve fast cores and four slow ones do the work of about thirteen and a half; the virtual machine Linux runs in has
 # eight. It is asked for the same share of what it can do (choice 4125).
 LINUX_SHARE = 0.6
@@ -111,7 +111,7 @@ def self_test():
         return {"middle": middle, "99%": 2 * middle, "99.9%": 3 * middle, "most": 4 * middle, "processor": processor, "peak": 1 << 20}
 
     assert cases_of(FIRST, 1)[0] == ("a tenth compute 5 ms, 20,000 a second", 20_000, "long")
-    assert [rate for _, rate, _ in cases_of(SECOND, LINUX_SHARE)] == [1200, 2400, 14_400, 33_600]
+    assert [rate for _, rate, _ in cases_of(SECOND, LINUX_SHARE)] == [1800, 2400, 15_000, 33_600]
     rounds = [[{"SG": run(m, 2.0), "SG checked": run(1, 0.1), "Go": run(100, 4.0), "Rust": run(200, 1.0)}] for m in (110, 150, 900)]
     rows = {row[0]: row[1:] for row in rows_of({"builds": ["SG", "SG checked", "Go", "Rust"], "rounds": rounds}, 0)}
     # The middle of three, against the best of Go and Rust in that number; the checked build of SG is not held to.
