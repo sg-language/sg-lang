@@ -6774,6 +6774,14 @@ impl<'a, 'e> Interp<'a, 'e> {
         self.disposals()
     }
 
+    /// An arm of a `match`, a `?:` or a `select` is done: what its value made with no name since
+    /// `mark` ends, and then the names of the arm, which are older (choices 2349, 2351).
+    fn end_arm(&mut self, frame: &mut Frame, depth: usize, mark: usize) -> Res<()> {
+        self.settle(frame, mark)?;
+        frame.scopes.truncate(depth);
+        self.disposals()
+    }
+
     /// Runs `dispose` on the values of `IDisposable` types that their last owner let go, in
     /// the order it did. What one of them holds ends after its `dispose`, before the next
     /// value: the order of compiled code, which drops a value field by field.
@@ -7692,10 +7700,11 @@ impl<'a, 'e> Interp<'a, 'e> {
                 let arm = if self.condition(cond, frame)? { then } else { els };
                 self.settle(frame, temps)?;
                 let value = self.expr(arm, frame);
+                if value.is_ok() {
+                    self.end_arm(frame, depth, temps)?;
+                }
                 frame.scopes.truncate(depth);
-                let value = value?;
-                self.settle(frame, temps)?;
-                Ok(value)
+                value
             }
             // `await f(x)` of an async function runs it here, as part of this task.
             ExprKind::Await(..) => self.await_value(expr, frame),
@@ -8345,6 +8354,7 @@ impl<'a, 'e> Interp<'a, 'e> {
     #[inline(never)]
     fn match_value(&mut self, expr: &'a Expr, frame: &mut Frame) -> Res<Value> {
         let ExprKind::Match { subject, arms, borrowed } = &expr.kind else { unreachable!() };
+        let made = frame.temps.len();
         let mut subject = Subject(Some(cell(self.expr(subject, frame)?)));
         let depth = frame.scopes.len();
         for arm in arms {
@@ -8399,8 +8409,12 @@ impl<'a, 'e> Interp<'a, 'e> {
                     Some(value) => self.expr(value, frame)?,
                     None => Value::Void,
                 };
-                frame.scopes.truncate(depth);
-                self.settle(frame, temps)?;
+                self.end_arm(frame, depth, temps)?;
+                // What the subject was made from stayed for the arm to look at, and ends with the
+                // `match`, before the rest of the statement (choice 2349). A subject that is
+                // borrowed points into it, and lets go of it first.
+                drop(subject);
+                self.settle(frame, made)?;
                 return Ok(result);
             }
             frame.scopes.truncate(depth);
@@ -8416,6 +8430,7 @@ impl<'a, 'e> Interp<'a, 'e> {
     fn select_value(&mut self, expr: &'a Expr, frame: &mut Frame) -> Res<Value> {
         let ExprKind::Select { arms, token, awaited } = &expr.kind else { unreachable!() };
         let word = Span::new(expr.span.start, expr.span.start + if *awaited { "await select".len() } else { "select".len() });
+        let made = frame.temps.len();
         let source = match token {
             Some(token) => self.token(token, frame)?,
             None => None,
@@ -8507,11 +8522,15 @@ impl<'a, 'e> Interp<'a, 'e> {
                 Flow::Return(value) => return Err(Unwind::Return(value)),
             }
         }
+        let temps = frame.temps.len();
         let result = match &arm.value {
             Some(value) => self.expr(value, frame)?,
             None => Value::Void,
         };
-        frame.scopes.truncate(depth);
+        self.end_arm(frame, depth, temps)?;
+        // What the token and the channels were reached through ends with the `select`, as what
+        // the subject of a `match` was made from does.
+        self.settle(frame, made)?;
         Ok(result)
     }
 

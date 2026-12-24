@@ -647,7 +647,8 @@ A value with no name, made for one use, ends at the end of its statement, newest
 `if` or a `while` ends before the block, and a part that runs only sometimes (the right side of `&&` and `||`, an
 arm of `?:` or of a `match`, the right side of `??`) ends where that part does, so a borrow of it cannot be
 what the part gives: `print(c ? read make().name : read other)` is an error whose hint is to name the value
-first. One handed over by value, as
+first. What a `match` looks at was made from ends with the `match`, also when the `match` is a part of a longer
+line. One handed over by value, as
 `c` above, ends where the function that took it does. The program never calls `dispose` itself, so it cannot run twice:
 
 ```sg error

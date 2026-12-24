@@ -1,0 +1,123 @@
+- 0
+  ~arm
+  ~bad
+  ~name
+  ~name
+- 1
+  ~arm
+  ~bad
+  ~first
+  ~name
+  ~name
+- 2
+  ~bad
+  ~given
+  ~name
+  ~name
+- 3
+  ~arm
+  ~bad own
+  ~given 10
+  ~name
+  ~name
+- 4
+  ~bad
+  ~given
+  ~name
+  ~name
+- 5
+  ~bad
+  ~name
+  ~name
+- 6
+  ~bad arm
+  ~given 7
+  ~name
+  ~name
+- 7
+  ~arm
+  ~own
+  ~second
+  ~bad
+  ~given 6
+  ~name
+  ~name
+- 8
+  ~arm
+  ~item of bad room
+  ~bad room
+  ~given 19
+  ~name
+after the groups
+panic: the end of a slot
+  --> panic_task_group_arms_end.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_arms_end.sg:107:19
+ 107 |         group.add(serve(which))
+     |                   ^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_arms_end.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_arms_end.sg:107:19
+ 107 |         group.add(serve(which))
+     |                   ^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_arms_end.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_arms_end.sg:107:19
+ 107 |         group.add(serve(which))
+     |                   ^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_arms_end.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_arms_end.sg:107:19
+ 107 |         group.add(serve(which))
+     |                   ^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_arms_end.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_arms_end.sg:107:19
+ 107 |         group.add(serve(which))
+     |                   ^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_arms_end.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_arms_end.sg:107:19
+ 107 |         group.add(serve(which))
+     |                   ^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_arms_end.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_arms_end.sg:107:19
+ 107 |         group.add(serve(which))
+     |                   ^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_arms_end.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_arms_end.sg:107:19
+ 107 |         group.add(serve(which))
+     |                   ^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_arms_end.sg:10:13
+ 10 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `serve` started here:
+  --> panic_task_group_arms_end.sg:107:19
+ 107 |         group.add(serve(which))
+     |                   ^^^^^^^^^^^^

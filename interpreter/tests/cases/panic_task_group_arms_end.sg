@@ -1,0 +1,111 @@
+// A `dispose` that panics as an arm of a `match`, a `?:` or a `select` ends, or as what the subject was
+// made from does: it runs before the rest of the line, and what the arm gave ends too, with what the
+// line made before it, the newest first. Each case runs in a group of its own.
+struct Slot : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        print($"  ~{this.name}")
+        if this.name.startsWith("bad") {
+            panic("the end of a slot")
+        }
+    }
+
+    nint size(read this) {
+        return this.name.length()
+    }
+}
+
+union Held {
+    One(Slot slot)
+    None
+}
+
+Slot open(string name) {
+    return Slot { name = name }
+}
+
+Held held(string name) {
+    return Held.One(open(name))
+}
+
+nint look(Slot a, nint n) {
+    return a.size() + n
+}
+
+Slot pass(Slot a, nint n) {
+    return a
+}
+
+struct Room {
+    Channel<Slot> items
+    Slot door
+}
+
+async Room room(string name) {
+    var items = Channel<Slot>(4)
+    var tx = items.sender()
+    _ = await tx.sendAsync(open($"item of {name}".toString()))
+    return Room { items = items, door = open(name) }
+}
+
+void run(int which) {
+    var name = open("name")
+    match which {
+        0 => print(match open("bad").size() {
+            3 => open("arm").size()
+            _ => 0
+        })
+        1 => print(look(open("first"), match open("bad").size() {
+            3 => open("arm").size()
+            _ => 0
+        }))
+        2 => print(pass(match open("bad").size() {
+            3 => open("given")
+            _ => open("other")
+        }, 1).name)
+        3 => print(pass(match held("bad own") {
+            One(slot) => open($"given {slot.size() + open("arm").size()}".toString())
+            None => open("other")
+        }, 1).name)
+        4 => {
+            var kept = match open("bad").size() {
+                3 => open("given")
+                _ => open("other")
+            }
+            print(kept.name)
+        }
+        5 => print(pass(open("bad").size() == 3 ? open("given") : open("other"), 1).name)
+        6 => print(pass(name.size() == 4 ? open($"given {open("bad arm").size()}".toString()) : open("other"), 1).name)
+        7 => print(look(match held("own") {
+            One(slot) => open($"given {slot.size() + open("arm").size()}".toString())
+            None => open("other")
+        }, match open("bad").size() {
+            3 => open("second").size()
+            _ => 0
+        }))
+        _ => {}
+    }
+}
+
+async void serve(int which) {
+    await Task.delay(0)
+    var name = open("name")
+    match which {
+        8 => print(pass(await select {
+            (await room("bad room")).items.receive() as slot => open($"given {slot.size() + open("arm").size()}".toString())
+            ended => open("ended")
+        }, 1).name)
+        _ => run(which)
+    }
+}
+
+async void main() {
+    for which in 0..9 {
+        print($"- {which}")
+        var group = TaskGroup()
+        group.add(serve(which))
+        await group.whenAll()
+    }
+    print("after the groups")
+}
