@@ -1,0 +1,56 @@
+numbers
+  added: 2000 found, 0 wrong, 2000 there, order -70596100705845777
+  667 removed: 1333 found, 0 wrong, 1333 there, order 6976949963505920232
+  put back: 2000 found, 0 wrong, 2000 there, order -5442944962737168673, the copy: 2000 found, 0 wrong, 2000 there, equal true
+  even ones out: 1000 found, 0 wrong, 1000 there, order 5884157117119859383, equal false
+  cleared: 0 found, 0 wrong, 0 there
+  filled again: 500 found, 0 wrong, 500 there, order -3291085942048283025
+  a set: 2000 there already, 400 in both, 1600 in one, 2000 in either
+small numbers
+  added: 2000 found, 0 wrong, 2000 there, order -70596100705845777
+  667 removed: 1333 found, 0 wrong, 1333 there, order 6976949963505920232
+  put back: 2000 found, 0 wrong, 2000 there, order -5442944962737168673, the copy: 2000 found, 0 wrong, 2000 there, equal true
+  even ones out: 1000 found, 0 wrong, 1000 there, order 5884157117119859383, equal false
+  cleared: 0 found, 0 wrong, 0 there
+  filled again: 500 found, 0 wrong, 500 there, order -3291085942048283025
+  a set: 2000 there already, 400 in both, 1600 in one, 2000 in either
+texts
+  added: 2000 found, 0 wrong, 2000 there, order -70596100705845777
+  667 removed: 1333 found, 0 wrong, 1333 there, order 6976949963505920232
+  put back: 2000 found, 0 wrong, 2000 there, order -5442944962737168673, the copy: 2000 found, 0 wrong, 2000 there, equal true
+  even ones out: 1000 found, 0 wrong, 1000 there, order 5884157117119859383, equal false
+  cleared: 0 found, 0 wrong, 0 there
+  filled again: 500 found, 0 wrong, 500 there, order -3291085942048283025
+  a set: 2000 there already, 400 in both, 1600 in one, 2000 in either
+bytes
+  added: 2000 found, 0 wrong, 2000 there, order -70596100705845777
+  667 removed: 1333 found, 0 wrong, 1333 there, order 6976949963505920232
+  put back: 2000 found, 0 wrong, 2000 there, order -5442944962737168673, the copy: 2000 found, 0 wrong, 2000 there, equal true
+  even ones out: 1000 found, 0 wrong, 1000 there, order 5884157117119859383, equal false
+  cleared: 0 found, 0 wrong, 0 there
+  filled again: 500 found, 0 wrong, 500 there, order -3291085942048283025
+  a set: 2000 there already, 400 in both, 1600 in one, 2000 in either
+a number twice
+  added: 2000 found, 0 wrong, 2000 there, order -70596100705845777
+  667 removed: 1333 found, 0 wrong, 1333 there, order 6976949963505920232
+  put back: 2000 found, 0 wrong, 2000 there, order -5442944962737168673, the copy: 2000 found, 0 wrong, 2000 there, equal true
+  even ones out: 1000 found, 0 wrong, 1000 there, order 5884157117119859383, equal false
+  cleared: 0 found, 0 wrong, 0 there
+  filled again: 500 found, 0 wrong, 500 there, order -3291085942048283025
+  a set: 2000 there already, 400 in both, 1600 in one, 2000 in either
+pairs
+  added: 2000 found, 0 wrong, 2000 there, order -70596100705845777
+  667 removed: 1333 found, 0 wrong, 1333 there, order 6976949963505920232
+  put back: 2000 found, 0 wrong, 2000 there, order -5442944962737168673, the copy: 2000 found, 0 wrong, 2000 there, equal true
+  even ones out: 1000 found, 0 wrong, 1000 there, order 5884157117119859383, equal false
+  cleared: 0 found, 0 wrong, 0 there
+  filled again: 500 found, 0 wrong, 500 there, order -3291085942048283025
+  a set: 2000 there already, 400 in both, 1600 in one, 2000 in either
+shapes
+  added: 2000 found, 0 wrong, 2000 there, order -70596100705845777
+  667 removed: 1333 found, 0 wrong, 1333 there, order 6976949963505920232
+  put back: 2000 found, 0 wrong, 2000 there, order -5442944962737168673, the copy: 2000 found, 0 wrong, 2000 there, equal true
+  even ones out: 1000 found, 0 wrong, 1000 there, order 5884157117119859383, equal false
+  cleared: 0 found, 0 wrong, 0 there
+  filled again: 500 found, 0 wrong, 500 there, order -3291085942048283025
+  a set: 2000 there already, 400 in both, 1600 in one, 2000 in either

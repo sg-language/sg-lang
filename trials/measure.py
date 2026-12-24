@@ -269,15 +269,17 @@ SILESIA_FILES = {
     "xml": "0e82e54e695c1938e4193448022543845b33020c8be6bf3bf3ead2224903e08c",
 }
 # The files `core` reads: placeholder -> (the maker in `inputs/`, its arguments, file name). Those of seed 1
-# are measured, those of seed 2 are the second inputs (choice 4062), of another shape too. `dna-N` is what the
+# are measured, those of 2 and 3 are the second inputs (choice 4062), of another shape too. `dna-N` is what the
 # program `fasta` writes for N, which is the input the public benchmark gives `knucleotide`.
 CORE_INPUTS = {
     "core-log": ("text", ["1000", "1"], "text-1000.log"),
     "core-csv": ("core", ["csv", "6000000", "1"], "core-csv.csv"),
     "core-paths": ("core", ["log", "1000", "2"], "core-paths.log"),
+    "core-visits": ("core", ["visits", "1000", "3"], "core-visits.log"),
     "core-notes": ("core", ["notes", "250000", "2"], "core-notes.csv"),
     "small-core-csv": ("core", ["csv", "10000", "1"], "core-csv-small.csv"),
     "small-core-paths": ("core", ["log", "2", "2"], "core-paths-small.log"),
+    "small-core-visits": ("core", ["visits", "2", "3"], "core-visits-small.log"),
     "small-core-notes": ("core", ["notes", "1000", "2"], "core-notes-small.csv"),
     "dna-25000": ("fasta", ["25000"], "dna-25000.txt"),
     "dna-250000": ("fasta", ["250000"], "dna-250000.txt"),
@@ -1012,6 +1014,7 @@ TRIALS_CASES = {
               for name, row in TASKS_OPERATIONS.items() for count, rounds in row[3]),
             ("a small log", ["summary", "{small}"], None),
             ("a small log of long paths", ["summary", "{small-core-paths}"], None),
+            ("a small log of many visitors", ["summary", "{small-core-visits}"], None),
             ("lines that are not of a log", ["summary", "{readme}"], None),
             ("an empty log", ["summary", "{empty}"], None),
             ("a missing file", ["summary", "missing.log"], None),
@@ -1028,7 +1031,7 @@ TRIALS_CASES = {
         ],
         "closing": [
             *tasks_cases(2),
-            ("a log of 1 GB with 2,000,000 long paths, on every core", ["summary", "{core-paths}"], None),
+            ("a log of 1 GB with 3,000,000 visitors, on every core", ["summary", "{core-visits}"], None),
         ],
     },
     **{f"public/{program}": public_cases(program) for program in PUBLIC_PROGRAMS},

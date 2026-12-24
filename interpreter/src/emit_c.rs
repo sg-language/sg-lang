@@ -424,9 +424,10 @@ pub fn vector_site(code: &str) -> Option<String> {
 /// of `ctrl` at once and compares the key only of an entry whose seven bits agree, so it seldom
 /// turns at a branch it did not expect. `room` is how many slots never used may still be taken
 /// before the slots are made anew from the entries. An entry that is removed is replaced by the
-/// last one. `@N` is the name of the type,
+/// last one. `sip`: the table went over to SipHash (choice 4135). `@N` is the name of the type,
 /// `@K` the key, `@P` the key as it is given to look something up; the lines between `@V{`
-/// and `@V}` are for a map only.
+/// and `@V}` are for a map only, those between `@S{` and `@S}` for a set, and those between `@G{`
+/// and `@G}` for a table that may go over.
 const TABLE: &str = concat!("\n", include_str!("runtime/table.c"));
 
 /// What a program with a type that holds values of its own type needs: the list on the heap that
@@ -3087,8 +3088,9 @@ fn table_behind(ty: &Ty) -> Option<(&Ty, usize)> {
     matches!(ty, Ty::Map(..) | Ty::Set(_)).then_some((ty, boxes))
 }
 
-/// The table template for a map (`map`) or for a set: keeps the lines meant for it.
-fn table_lines(map: bool) -> String {
+/// The table template for a map (`map`) or for a set, whose table goes over to SipHash when its keys look
+/// chosen (`guarded`) or does not: keeps the lines meant for it.
+fn table_lines(map: bool, guarded: bool) -> String {
     let mut out = String::new();
     let mut rest = TABLE;
     let (mut keep, mut stack) = (true, Vec::new());
@@ -3097,11 +3099,16 @@ fn table_lines(map: bool) -> String {
         if keep {
             out.push_str(before);
         }
-        let open = mark.starts_with("@V{") || mark.starts_with("@S{");
-        let close = mark.starts_with("@V}") || mark.starts_with("@S}");
+        let open = ["@V{", "@S{", "@G{"].iter().any(|open| mark.starts_with(open));
+        let close = ["@V}", "@S}", "@G}"].iter().any(|close| mark.starts_with(close));
         if open {
             stack.push(keep);
-            keep = keep && (mark.starts_with("@V{") == map);
+            keep = keep
+                && match mark.as_bytes()[1] {
+                    b'V' => map,
+                    b'S' => !map,
+                    _ => guarded,
+                };
             rest = &mark[3..];
         } else if close {
             keep = stack.pop().expect("the template closes what it opened");
@@ -4652,14 +4659,22 @@ impl<'a> Emitter<'a> {
                 // The entry is only pointed at by the table, so a struct can hold a map of
                 // its own kind; what the entry is made of is written after all the structs.
                 let _ = writeln!(self.types, "typedef struct sg_E_{name} sg_E_{name};");
-                let _ = writeln!(self.types, "typedef struct {{ sg_E_{name}* entries; uint8_t* ctrl; uint32_t* index; int64_t len; int64_t cap; int64_t mask; int64_t room; }} sg_{name};");
+                let _ = writeln!(self.types, "typedef struct {{ sg_E_{name}* entries; uint8_t* ctrl; uint32_t* index; int64_t len; int64_t cap; int64_t mask; uint32_t room; uint32_t sip; }} sg_{name};");
                 let held = if value.is_some() { format!(" {value_c} m_value;") } else { String::new() };
                 let _ = writeln!(self.late_types, "struct sg_E_{name} {{ {key_c} m_key;{held} }};");
+                // A key that is a number, or an enum whose variants carry nothing, always has the
+                // quick hash: to ask at each search whether the table went over takes such a
+                // table up to a twentieth more time (choice 4135).
+                let number = match &**key {
+                    Ty::Int(_) | Ty::Bool | Ty::Char => true,
+                    Ty::Enum(_) => self.variants(key, span)?.is_some_and(|variants| variants.iter().all(|fields| fields.is_empty())),
+                    _ => false,
+                };
                 // How a key is given, hashed, compared and written.
                 let (given, hash, equal, of, show) = match &**key {
                     Ty::Int(_) | Ty::Bool | Ty::Char => (
                         key_c.clone(),
-                        "sg_hash_fixed((uint64_t)key)".to_string(),
+                        "sg_hash_word(0, (uint64_t)key, false)".to_string(),
                         "*held == key".to_string(),
                         "*held".to_string(),
                         match &**key {
@@ -4673,7 +4688,7 @@ impl<'a> Emitter<'a> {
                     ),
                     Ty::Str => (
                         "sg_str".to_string(),
-                        "sg_hash_bytes(0, key.ptr, key.len)".to_string(),
+                        "sg_hash_bytes(0, key.ptr, key.len, sip)".to_string(),
                         "sg_eq(sg_view(held), key)".to_string(),
                         "sg_view(held)".to_string(),
                         "sg_put_quoted(out, key);".to_string(),
@@ -4693,30 +4708,30 @@ impl<'a> Emitter<'a> {
                         };
                         (
                             window.clone(),
-                            format!("{}(key, 0)", self.window_hasher(item, span)?),
+                            format!("{}(key, 0, sip)", self.window_hasher(item, span)?),
                             equal,
                             format!("({window}){{ held->ptr, held->len }}"),
                             format!("{key_c} shown = {{ key.ptr, key.len, key.len }}; {}(out, &shown{});", self.shower(key, span)?, self.show_place_inside(key)?),
                         )
                     }
                     // An enum whose variants carry nothing is its tag (choice 1893).
-                    Ty::Enum(_) if self.variants(key, span)?.is_some_and(|variants| variants.iter().all(|fields| fields.is_empty())) => (
+                    Ty::Enum(_) if number => (
                         format!("{key_c} const*"),
-                        "sg_hash_fixed((uint64_t)key->tag)".to_string(),
+                        "sg_hash_word(0, (uint64_t)key->tag, false)".to_string(),
                         format!("{}(held, key)", self.equaler(key, span)?),
                         "held".to_string(),
                         format!("{}(out, key{});", self.shower(key, span)?, self.show_place_inside(key)?),
                     ),
                     _ => (
                         format!("{key_c} const*"),
-                        format!("{}(key, 0)", self.hasher(key, span)?),
+                        format!("{}(key, 0, sip)", self.hasher(key, span)?),
                         format!("{}(held, key)", self.equaler(key, span)?),
                         "held".to_string(),
                         format!("{}(out, key{});", self.shower(key, span)?, self.show_place_inside(key)?),
                     ),
                 };
                 let mut code = String::new();
-                let _ = writeln!(code, "static inline uint64_t sg_khash_{name}({given} key) {{ return {hash}; }}");
+                let _ = writeln!(code, "static inline uint64_t sg_khash_{name}({given} key, bool sip) {{ (void)sip; return {hash}; }}");
                 let _ = writeln!(code, "static inline bool sg_keq_{name}({key_c} const* held, {given} key) {{ return {equal}; }}");
                 let _ = writeln!(code, "static inline {given} sg_kof_{name}({key_c} const* held) {{ return {of}; }}");
                 let _ = writeln!(code, "static void sg_kshow_{name}(sg_string* out, {given} key, const char* at) {{ (void)at; {show} }}");
@@ -4727,7 +4742,7 @@ impl<'a> Emitter<'a> {
                     Some(value) if self.droppable(value) => self.part_drop(value, "$.m_value", false, later),
                     _ => String::new(),
                 };
-                let mut lines = table_lines(value.is_some());
+                let mut lines = table_lines(value.is_some(), !number);
                 let may_panic = self.end_may_panic(key) || value.as_ref().is_some_and(|value| self.end_may_panic(value));
                 // A table whose keys or values hold the table: its entries are dropped one call
                 // deeper, and past `SG_DEEP` by the list (`@DROPD`, choice 2692).
@@ -7159,11 +7174,11 @@ impl<'a> Emitter<'a> {
                 Ty::Map(key, value) => {
                     let key_copy = self.copy_at(key, "&a->entries[i].m_key", span)?;
                     let value_copy = self.copy_at(value, "&a->entries[i].m_value", span)?;
-                    let _ = write!(body, "{ctype} out = {{ 0 }}; for (int64_t i = 0; i < a->len; i++) sg_put_{name}(&out, {key_copy}, {value_copy}); return out;");
+                    let _ = write!(body, "{ctype} out = {{ 0 }}; out.sip = a->sip; for (int64_t i = 0; i < a->len; i++) sg_put_{name}(&out, {key_copy}, {value_copy}); return out;");
                 }
                 Ty::Set(key) => {
                     let key_copy = self.copy_at(key, "&a->entries[i].m_key", span)?;
-                    let _ = write!(body, "{ctype} out = {{ 0 }}; for (int64_t i = 0; i < a->len; i++) sg_put_{name}(&out, {key_copy}); return out;");
+                    let _ = write!(body, "{ctype} out = {{ 0 }}; out.sip = a->sip; for (int64_t i = 0; i < a->len; i++) sg_put_{name}(&out, {key_copy}); return out;");
                 }
                 other => return Err(not_yet(span, &format!("`clone` of `{other}`"))),
             }
@@ -7472,6 +7487,7 @@ impl<'a> Emitter<'a> {
 
     /// The helper that hashes a key of this type on top of the hash `h` of what came before
     /// it, written once: a struct field after field, an enum its variant and what it carries.
+    /// `sip`: for a table that went over to SipHash (choice 4135).
     fn hasher(&mut self, ty: &Ty, span: Span) -> Res<String> {
         // A `T*?` has the name of the `T*`, whose helper hashes `null` too.
         if let Ty::Nullable(inner) = ty {
@@ -7485,17 +7501,17 @@ impl<'a> Emitter<'a> {
         if !self.made.insert(helper.clone()) {
             return Ok(helper);
         }
-        let _ = writeln!(self.glue_protos, "static uint64_t {helper}({ctype} const* v, uint64_t h);");
+        let _ = writeln!(self.glue_protos, "static uint64_t {helper}({ctype} const* v, uint64_t h, bool sip);");
         let mut body = String::new();
         match ty {
-            Ty::Int(_) | Ty::Bool | Ty::Char => body.push_str("return sg_hash_word(h, (uint64_t)*v);"),
-            Ty::Str => body.push_str("return sg_hash_bytes(h, v->ptr, v->len);"),
+            Ty::Int(_) | Ty::Bool | Ty::Char => body.push_str("return sg_hash_word(h, (uint64_t)*v, sip);"),
+            Ty::Str => body.push_str("return sg_hash_bytes(h, v->ptr, v->len, sip);"),
             // What a `T*` owns, as `==` compares it; `null` for a `T*?`.
             Ty::Ptr(inner) => {
-                let _ = write!(body, "return *v == NULL ? sg_hash_word(h, 0) : {}(*v, sg_hash_word(h, 1));", self.hasher(inner, span)?);
+                let _ = write!(body, "return *v == NULL ? sg_hash_word(h, 0, sip) : {}(*v, sg_hash_word(h, 1, sip), sip);", self.hasher(inner, span)?);
             }
             Ty::Nullable(inner) if is_option(ty) => {
-                let _ = write!(body, "return v->has ? {}(&v->value, sg_hash_word(h, 1)) : sg_hash_word(h, 0);", self.hasher(inner, span)?);
+                let _ = write!(body, "return v->has ? {}(&v->value, sg_hash_word(h, 1, sip), sip) : sg_hash_word(h, 0, sip);", self.hasher(inner, span)?);
             }
             // A `decimal` is a key by its value (choice 3896): `1.5` and `1.50` hash alike, as
             // its `equals` finds them equal. Its digits are hashed without the zeros at their
@@ -7504,8 +7520,8 @@ impl<'a> Emitter<'a> {
                 "uint64_t a = v->m_high, b = v->m_low >> 32, c = (uint32_t)v->m_low; uint8_t places = v->m_places; ",
                 "while (places > 0) { uint64_t t = ((a % 10) << 32) | b; uint64_t u = ((t % 10) << 32) | c; ",
                 "if (u % 10 != 0) { break; } a /= 10; b = t / 10; c = u / 10; places--; } ",
-                "h = sg_hash_word(h, (b << 32) | c); h = sg_hash_word(h, a); h = sg_hash_word(h, places); ",
-                "return sg_hash_word(h, (a | b | c) != 0 && v->m_negative);",
+                "h = sg_hash_word(h, (b << 32) | c, sip); h = sg_hash_word(h, a, sip); h = sg_hash_word(h, places, sip); ",
+                "return sg_hash_word(h, (a | b | c) != 0 && v->m_negative, sip);",
             )),
             Ty::Struct(owner) => {
                 let decl: &'a StructDecl = self.structs[owner.as_str()];
@@ -7524,7 +7540,7 @@ impl<'a> Emitter<'a> {
             }
             Ty::Enum(_) => {
                 let variants = self.variants(ty, span)?.expect("an enum");
-                body.push_str("h = sg_hash_word(h, v->tag); switch (v->tag) {");
+                body.push_str("h = sg_hash_word(h, v->tag, sip); switch (v->tag) {");
                 for (index, fields) in variants.iter().enumerate().filter(|(_, fields)| !fields.is_empty()) {
                     let _ = write!(body, " case {index}:");
                     for (field, field_ty, _) in fields {
@@ -7537,11 +7553,11 @@ impl<'a> Emitter<'a> {
             // A list is hashed as the window onto all of it, as it is looked up (choice 1853).
             Ty::List(item) => {
                 let window = self.ctype(&Ty::Slice(item.clone()), span)?;
-                let _ = write!(body, "return {}(({window}){{ v->ptr, v->len }}, h);", self.window_hasher(item, span)?);
+                let _ = write!(body, "return {}(({window}){{ v->ptr, v->len }}, h, sip);", self.window_hasher(item, span)?);
             }
             other => return Err(not_yet(span, &format!("a `{other}` as a key"))),
         }
-        let _ = writeln!(self.glue, "static uint64_t {helper}({ctype} const* v, uint64_t h) {{ {body} }}");
+        let _ = writeln!(self.glue, "static uint64_t {helper}({ctype} const* v, uint64_t h, bool sip) {{ {body} }}");
         Ok(helper)
     }
 
@@ -7551,14 +7567,14 @@ impl<'a> Emitter<'a> {
     fn hash_at(&mut self, ty: &Ty, place: &str, h: &str, span: Span) -> Res<String> {
         match ty {
             // A window is not `IHashable`, so a key holds none.
-            _ if is_text_view(ty) => Ok(format!("sg_hash_bytes({h}, {place}.ptr, {place}.len)")),
+            _ if is_text_view(ty) => Ok(format!("sg_hash_bytes({h}, {place}.ptr, {place}.len, sip)")),
             Ty::Read(inner) if is_option(inner) => {
                 let Ty::Nullable(held) = &**inner else { unreachable!("an option is a `T?`") };
-                let hashed = self.hash_at(&Ty::Read(held.clone()), place, &format!("sg_hash_word({h}, 1)"), span)?;
-                Ok(format!("({} ? {hashed} : sg_hash_word({h}, 0))", self.lent_holds(inner, place)))
+                let hashed = self.hash_at(&Ty::Read(held.clone()), place, &format!("sg_hash_word({h}, 1, sip)"), span)?;
+                Ok(format!("({} ? {hashed} : sg_hash_word({h}, 0, sip))", self.lent_holds(inner, place)))
             }
-            Ty::Read(inner) | Ty::Ref(inner) => Ok(format!("{}({place}, {h})", self.hasher(inner, span)?)),
-            _ => Ok(format!("{}(&{place}, {h})", self.hasher(ty, span)?)),
+            Ty::Read(inner) | Ty::Ref(inner) => Ok(format!("{}({place}, {h}, sip)", self.hasher(inner, span)?)),
+            _ => Ok(format!("{}(&{place}, {h}, sip)", self.hasher(ty, span)?)),
         }
     }
 
@@ -7574,11 +7590,11 @@ impl<'a> Emitter<'a> {
             return Ok(helper);
         }
         let body = match item {
-            Ty::Int(IntTy::Byte) => "return sg_hash_bytes(h, (const uint8_t*)v.ptr, v.len);".to_string(),
-            _ => format!("h = sg_hash_word(h, (uint64_t)v.len); for (int64_t i = 0; i < v.len; i++) h = {}(&v.ptr[i], h); return h;", self.hasher(item, span)?),
+            Ty::Int(IntTy::Byte) => "return sg_hash_bytes(h, (const uint8_t*)v.ptr, v.len, sip);".to_string(),
+            _ => format!("h = sg_hash_word(h, (uint64_t)v.len, sip); for (int64_t i = 0; i < v.len; i++) h = {}(&v.ptr[i], h, sip); return h;", self.hasher(item, span)?),
         };
-        let _ = writeln!(self.glue_protos, "static uint64_t {helper}({window} v, uint64_t h);");
-        let _ = writeln!(self.glue, "static uint64_t {helper}({window} v, uint64_t h) {{ {body} }}");
+        let _ = writeln!(self.glue_protos, "static uint64_t {helper}({window} v, uint64_t h, bool sip);");
+        let _ = writeln!(self.glue, "static uint64_t {helper}({window} v, uint64_t h, bool sip) {{ {body} }}");
         Ok(helper)
     }
 

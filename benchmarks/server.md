@@ -285,7 +285,7 @@ the long runs, `--runs 3` takes the median of three, and `--table` prints these 
   and `std.http.Server`, built `ReleaseFast` (Zig 0.17.1's `Io.Evented` on io_uring has no `netAccept` yet);
   C is a thread on each core, each with a listener of its own (`SO_REUSEPORT`) and its own loop on epoll, built
   with `-O2`. The server of files is described in [its folder](../trials/server/files/README.md), and what each
-  version does the same way at the top of [`files/c/files.c`](../trials/server/files/c/files.c). Rust and SG hash the keys with SipHash-1-3 and a key drawn at the start, as C does; Zig's map uses
+  version does the same way at the top of [`files/c/files.c`](../trials/server/files/c/files.c). Rust and SG hashed the keys with SipHash-1-3 and a key drawn at the start, as C does (SG's maps begin with a quicker keyed hash since choice 4135); Zig's map uses
   Wyhash, with no key. Rust, Zig and C set `TCP_NODELAY` on each connection, as servers do; SG has no way to ask
   for it yet. hyper adds a `date` to every answer. SG's keys must be UTF-8, the others take any bytes.
 - **Waiting to the nanosecond.** The load waits with `epoll_pwait2` on Linux (to the

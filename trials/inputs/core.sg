@@ -7,6 +7,7 @@
 //                                 in quotes, with a character HTML escapes in every few
 //     core log MEGABYTES SEED     lines of a log as `text.sg` writes them, of two million paths of 60 to
 //                                 200 bytes
+//     core visits MEGABYTES SEED  such lines of three hundred pages, asked for by three million visitors
 
 List<string> firstNames() {
     return List<string> {
@@ -104,12 +105,31 @@ void log(long megabytes, ref Random random) {
     }
 }
 
+void visits(long megabytes, ref Random random) {
+    var first = firstNames()
+    var words = words()
+    long written = 0
+    long second = 0
+    string line = ""
+    while written < megabytes * 1_000_000 {
+        second += random.nextInt(0, 2)
+        long visitor = random.nextInt(0, 3_000_000)
+        long page = random.nextInt(0, 300)
+        line.clear()
+        line.write($"2026-11-{1 + second / 86400 % 28:D2}T{second / 3600 % 24:D2}:{second / 60 % 60:D2}:{second % 60:D2}Z ")
+        line.write($"INFO  {first[(nint)(visitor % first.length())]}.{visitor}@example.com GET /{words[(nint)(page % words.length())]}/{page}")
+        line.write($" in {random.nextInt(1, 30_000)} ms: sent")
+        print(line)
+        written += line.length() + 1
+    }
+}
+
 void main(List<string> args) {
     var kind = args.get(0) ?? ""
     long count = long.parse(args.get(1) ?? "") ?? 0
     long seed = long.parse(args.get(2) ?? "") ?? 0
     if args.length() != 3 || count < 1 {
-        printError("usage: core csv|notes|log COUNT SEED")
+        printError("usage: core csv|notes|log|visits COUNT SEED")
         exit(2)
     }
     var random = Random.fromSeed(seed)
@@ -117,6 +137,8 @@ void main(List<string> args) {
         table(count, kind == "notes", ref random)
     } else if kind == "log" {
         log(count, ref random)
+    } else if kind == "visits" {
+        visits(count, ref random)
     } else {
         printError($"core: {kind} is not a kind of input")
         exit(2)

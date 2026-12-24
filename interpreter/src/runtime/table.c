@@ -19,7 +19,7 @@ __attribute__((always_inline)) static inline int64_t sg_slot_@N(const sg_@N* m, 
 }
 __attribute__((always_inline)) static inline int64_t sg_find_@N(const sg_@N* m, @P key) {
     if (m->len == 0) return -1;
-    int64_t slot = sg_slot_@N(m, key, sg_khash_@N(key));
+    int64_t slot = sg_slot_@N(m, key, sg_khash_@N(key, m->sip));
     return slot < 0 ? -1 : (int64_t)m->index[slot];
 }
 /* A control byte set, and its copy past the end, which lets a group be read at any slot. */
@@ -27,8 +27,9 @@ static inline void sg_mark_@N(sg_@N* m, uint64_t slot, uint8_t byte) {
     m->ctrl[slot] = byte;
     m->ctrl[((slot - 8) & (uint64_t)m->mask) + 8] = byte;
 }
-/* The entry `entry`, whose key has this hash, put in the first slot free on its way. */
-static inline void sg_place_@N(sg_@N* m, uint64_t hash, uint32_t entry) {
+/* The entry `entry`, whose key has this hash, put in the first slot free on its way. Whether that
+   way was longer than keys that nobody chose have it (`SG_FAR`). */
+static inline bool sg_place_@N(sg_@N* m, uint64_t hash, uint32_t entry) {
     uint64_t mask = (uint64_t)m->mask, at = hash & mask, step = 0;
     for (;;) {
         uint64_t free_ = sg_ctrl_open(sg_ctrl_at(m->ctrl + at));
@@ -37,16 +38,31 @@ static inline void sg_place_@N(sg_@N* m, uint64_t hash, uint32_t entry) {
             if (m->ctrl[slot] == SG_EMPTY) m->room--;
             sg_mark_@N(m, slot, (uint8_t)(hash >> 57));
             m->index[slot] = entry;
-            return;
+            return step >= SG_FAR;
         }
         step += 8;
         at = (at + step) & mask;
     }
 }
-/* Room for one more entry. The slots are made anew from the entries, which lie one after the
-   other, when none is left: twice as many when the entries fill more than half of seven eighths
-   of them, as many again (the slots taken out made free) when not. */
-static void sg_room_@N(sg_@N* m) {
+/* The slots made anew from the entries, through a copy of the table, whose fields stay in registers
+   while the slots are written. Whether an entry has far to go is not asked: keys that meet here met
+   where there were fewer slots too, and the next one put there says so. */
+static void sg_fill_@N(sg_@N* m) {
+    sg_@N made = *m;
+    made.room = sg_ctrl_room(made.mask);
+    memset(made.ctrl, SG_EMPTY, (size_t)made.mask + 1 + 8);
+    for (int64_t i = 0; i < made.len; i++) (void)sg_place_@N(&made, sg_khash_@N(sg_kof_@N(&made.entries[i].m_key), made.sip), (uint32_t)i);
+    m->room = made.room;
+}
+@G{/* The keys look chosen: the table goes over to SipHash, where it stays, `clear` or not. */
+SG_COLD static void sg_guard_@N(sg_@N* m) {
+    m->sip = 1;
+    sg_fill_@N(m);
+}
+@G}/* The slots are made anew from the entries, which lie one after the other, when none is left: twice
+   as many when the entries fill more than half of seven eighths of them, as many again (the slots
+   taken out made free) when not. */
+static __attribute__((noinline)) void sg_widen_@N(sg_@N* m) {
     if (m->len == m->cap) {
         if (m->len >= 0x7fffffff) abort();
         m->entries = sg_grow(m->entries, &m->cap, sizeof(sg_E_@N), _Alignof(sg_E_@N));
@@ -59,18 +75,22 @@ static void sg_room_@N(sg_@N* m) {
     m->ctrl = malloc((size_t)size + 8);
     m->index = malloc((size_t)size * sizeof(uint32_t));
     if (!m->ctrl || !m->index) abort();
-    memset(m->ctrl, SG_EMPTY, (size_t)size + 8);
     m->mask = size - 1;
-    m->room = size / 8 * 7;
-    for (int64_t i = 0; i < m->len; i++) sg_place_@N(m, sg_khash_@N(sg_kof_@N(&m->entries[i].m_key)), (uint32_t)i);
+    sg_fill_@N(m);
+}
+/* Room for one more entry. A table with no slots yet has no room for entries either. */
+static inline void sg_room_@N(sg_@N* m) {
+    if (__builtin_expect(m->len == m->cap || m->room == 0, 0)) sg_widen_@N(m);
 }
 /* A key that is known not to be there yet. */
 static inline void sg_put_@N(sg_@N* m, @K key@V{, @W value@V}) {
     sg_room_@N(m);
     m->entries[m->len].m_key = key;@V{
     m->entries[m->len].m_value = value;@V}
-    sg_place_@N(m, sg_khash_@N(sg_kof_@N(&m->entries[m->len].m_key)), (uint32_t)m->len);
-    m->len++;
+    bool astray = sg_place_@N(m, sg_khash_@N(sg_kof_@N(&m->entries[m->len].m_key), m->sip), (uint32_t)m->len);
+    (void)astray;
+    m->len++;@G{
+    if (__builtin_expect(astray, 0) && !m->sip) sg_guard_@N(m);@G}
 }
 /* Leaves a slot whose entry goes: marked as never used when no search can have passed it on the
    way to another (a run of eight slots taken, or once taken, around it), as hashbrown does, and
@@ -89,11 +109,11 @@ static inline void sg_unmark_@N(sg_@N* m, uint64_t slot) {
 }
 /* Takes the entry out of the table without freeing what it holds; the last entry takes its room. */
 static void sg_take_@N(sg_@N* m, int64_t entry) {
-    int64_t slot = sg_slot_@N(m, sg_kof_@N(&m->entries[entry].m_key), sg_khash_@N(sg_kof_@N(&m->entries[entry].m_key)));
+    int64_t slot = sg_slot_@N(m, sg_kof_@N(&m->entries[entry].m_key), sg_khash_@N(sg_kof_@N(&m->entries[entry].m_key), m->sip));
     sg_unmark_@N(m, (uint64_t)slot);
     int64_t last = m->len - 1;
     if (entry != last) {
-        int64_t moved = sg_slot_@N(m, sg_kof_@N(&m->entries[last].m_key), sg_khash_@N(sg_kof_@N(&m->entries[last].m_key)));
+        int64_t moved = sg_slot_@N(m, sg_kof_@N(&m->entries[last].m_key), sg_khash_@N(sg_kof_@N(&m->entries[last].m_key), m->sip));
         m->index[moved] = (uint32_t)entry;
         m->entries[entry] = m->entries[last];
     }
@@ -120,7 +140,7 @@ static void sg_clear_@N(sg_@N* m) {
     m->len = 0;
     if (m->ctrl) {
         memset(m->ctrl, SG_EMPTY, (size_t)m->mask + 1 + 8);
-        m->room = (m->mask + 1) / 8 * 7;
+        m->room = sg_ctrl_room(m->mask);
     }
     for (int64_t i = 0; i < held; i++) { @DROPE(m->entries[i]) }
 }@V{

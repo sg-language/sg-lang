@@ -139,9 +139,9 @@ The overflow-checked build took 2.1 times the time of C; since the fifty-third s
 ### `counts`
 
 `counts` is the first program with a hash table, and was the first that was clearly slower than its C: 1.20 times. All of it was the hash. The C program hashes a key with one multiplication, as a C programmer does.
-SG hashes text with SipHash-1-3 and a secret key drawn when the program starts, as Rust does, so that someone who chooses
+SG hashes with a secret key drawn when the program starts, so that someone who chooses
 the keys (a request, a file) cannot make them all land in one place and turn every lookup into a walk
-through the whole table, and a key of a fixed size, a number as here, by a folded multiplication with that key, as hashbrown's foldhash does. SG used SipHash-1-3 for every key until slice 181 (choice 1893), since which a key of a fixed size is hashed so and text keeps SipHash. With the C program's hash put into the generated code the two took the same time (0.316 s against 0.319 s): the table itself cost nothing. The safe hash stayed the default (choice 50).
+through the whole table: by a folded multiplication, as hashbrown's foldhash does, and with SipHash-1-3, as Rust does, in a table of texts, lists or structs whose keys lie too far from their place all the same (choice 4135). SG used SipHash-1-3 for every key until slice 181 (choice 1893). With the C program's hash put into the generated code the two took the same time (0.316 s against 0.319 s): the table itself cost nothing. The safe hash stayed the default (choice 50).
 With the slots found eight at a
 time since slice 180 (choice 1882), `counts` takes 0.35 times the time of the C, whose table finds a slot one
 after another (0.106 s against 0.305, 25 November 2026).
