@@ -148,8 +148,8 @@ What a service holds of memory after a rush, and whether it grows with every rus
 nine of ten sessions are let go of, nothing is asked for ten seconds; three times over.
 
 SG holds the least memory of all at the height of every turn, but for one case where Rust holds as much, and none of its
-turns holds more than 3% above the one before. It takes less than half the time of the best Rust. What is past the line is
-the start: 0.2 MB more than Rust on macOS and 2.1 MB more on Linux, before there is a session.
+turns holds more than 5% above the one before. It takes less than half the time of the best Rust. What is past the line is
+the start: 0.2 MB more than Rust on both systems, before there is a session.
 
 ### macOS, the first input: 1,000,000 sessions, those that stay lie anywhere
 
@@ -179,43 +179,46 @@ the start: 0.2 MB more than Rust on macOS and 2.1 MB more on Linux, before there
 
 | | SG | Go | Rust | Rust tuned | Rust fast | Rust fast tuned | SG / best |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| At the start, MB | 3.8 | 2.3 | 1.7 | 1.7 | 5.9 | 5.8 | **2.29** |
-| Most while turn 1 works, MB | 145 | 412 | 281 | 281 | 296 | 296 | 0.52 |
-| Most while turn 2 works, MB | 145 | 464 | 227 | 227 | 209 | 208 | 0.70 |
-| Most while turn 3 works, MB | 145 | 493 | 227 | 227 | 208 | 208 | 0.69 |
-| Ten seconds after turn 3, MB | 145 | 490 | 227 | 227 | 208 | 208 | 0.69 |
-| Three turns, seconds | 3.02 | 10.76 | 9.65 | 8.69 | 7.19 | 6.69 | 0.45 |
-| Three turns, seconds of the processor | 3.01 | 34.49 | 9.63 | 8.67 | 7.17 | 6.68 | 0.45 |
+| At the start, MB | 1.8 | 2.3 | 1.7 | 1.7 | 6.0 | 5.8 | **1.12** |
+| Most while turn 1 works, MB | 140 | 411 | 281 | 281 | 293 | 295 | 0.50 |
+| Most while turn 2 works, MB | 142 | 496 | 227 | 227 | 205 | 208 | 0.70 |
+| Most while turn 3 works, MB | 141 | 499 | 227 | 227 | 205 | 208 | 0.69 |
+| Ten seconds after turn 3, MB | 141 | 493 | 227 | 227 | 202 | 208 | 0.70 |
+| Three turns, seconds | 3.29 | 10.83 | 9.62 | 8.78 | 7.32 | 6.98 | 0.47 |
+| Three turns, seconds of the processor | 3.27 | 34.83 | 9.60 | 8.75 | 7.30 | 6.96 | 0.47 |
 
 ### Linux, the second input
 
 | | SG | Go | Rust | Rust tuned | Rust fast | Rust fast tuned | SG / best |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| At the start, MB | 3.8 | 2.3 | 1.7 | 1.7 | 5.9 | 5.8 | **2.30** |
-| Most while turn 1 works, MB | 306 | 815 | 560 | 560 | 585 | 586 | 0.55 |
-| Most while turn 2 works, MB | 315 | 824 | 449 | 448 | 403 | 403 | 0.78 |
-| Most while turn 3 works, MB | 304 | 825 | 449 | 448 | 404 | 406 | 0.75 |
-| Ten seconds after turn 3, MB | 304 | 818 | 449 | 448 | 398 | 398 | 0.76 |
-| Three turns, seconds | 3.51 | 12.00 | 11.19 | 10.23 | 8.10 | 7.60 | 0.46 |
-| Three turns, seconds of the processor | 3.50 | 36.62 | 11.16 | 10.20 | 8.08 | 7.58 | 0.46 |
+| At the start, MB | 1.8 | 2.3 | 1.7 | 1.7 | 5.9 | 5.8 | **1.12** |
+| Most while turn 1 works, MB | 300 | 815 | 560 | 560 | 584 | 585 | 0.54 |
+| Most while turn 2 works, MB | 314 | 820 | 449 | 448 | 395 | 398 | 0.80 |
+| Most while turn 3 works, MB | 298 | 824 | 449 | 448 | 399 | 402 | 0.75 |
+| Ten seconds after turn 3, MB | 297 | 824 | 449 | 448 | 394 | 398 | 0.75 |
+| Three turns, seconds | 3.73 | 12.15 | 11.38 | 10.40 | 8.51 | 7.79 | 0.48 |
+| Three turns, seconds of the processor | 3.72 | 37.31 | 11.35 | 10.37 | 8.48 | 7.78 | 0.48 |
 
 - **Go** works on several cores while it collects, so its time of the processor is some four times that on the clock, and
   it is let hold about twice what lives.
 - **While nothing is asked** no program took time of the processor, and SG and Rust gave no memory back: an allocator does
   so only when it is called. Go gave some back after one of the turns on Linux.
 
-**Taken** on 23 December 2026 on the Mac of the tables above, SG at `1c46f031`, five rounds, medians; Linux in a virtual
-machine on it, Fedora's kernel 7.1.3 for 64-bit Arm, Debian's GCC 14.2.0. The builds live side by side and work one at a time.
+**Taken** on the Mac of the tables above, five rounds, medians: macOS on 23 December 2026 with SG at `1c46f031`, Linux on the 24th
+with SG at `a17a6154` and choice 4128, in a virtual machine, Fedora's kernel 7.1.3 for 64-bit Arm, Debian's GCC 14.2.0. The builds live side by side and work
+one at a time.
 
 ### What the first run of it showed
 
-These are the second numbers. In the first, taken the same morning with both inputs, SG held as much memory as here but
-was 7% and 6% behind the best Rust in time on Linux: about half of its time went into lines such as
+In the first numbers, taken on the morning of 23 December with both inputs, SG was 7% and 6% behind the best Rust in time on
+Linux: about half of its time went into lines such as
 `$"item {id} of {user}".toString()`, whose format was read anew each time while the program ran. The compiler takes such a line apart now
 ([choice 4087](../design/decisions/2026-12-23.md)), for every program and not only for this one. So the second input is not
-one that SG had never seen, as it is for the operations above.
+one that SG had never seen, as it is for the operations above. SG held 3.8 MB at the start on Linux, where its allocator took huge
+pages for the first few KB; it takes small ones for those now ([choice
+4128](../design/decisions/2026-12-24.md#a-small-program-takes-small-pages)), and Linux was measured again.
 
-| Three turns, seconds of the processor | SG before | SG after | The best Rust beside it, before | after |
+| Three turns, seconds of the processor, on 23 December | SG before | SG after | The best Rust beside it, before | after |
 |---|---:|---:|---:|---:|
 | macOS, first input | 6.73 | 3.07 | 8.12 | 8.16 |
 | macOS, second input | 7.24 | 3.39 | 8.42 | 8.43 |
