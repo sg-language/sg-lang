@@ -52,7 +52,7 @@ in, and Rust the safe language with no collector that is fast. The line, in each
 
 SG compiles through C, so C written by hand is the ceiling of what SG can reach. Where the program that exists is C (a
 port of a tool of C, as gifsicle), SG is measured against that, and the cause of a difference is written beside it.
-Tables with Zig in them are of the dates written beside them, and are not run again.
+Zig is measured no more (choice 4301): tables with it in them are of the dates written beside them, and are not run again.
 
 ## Before a module is measured, and after
 
@@ -174,7 +174,7 @@ python3 bench/checks_left.py prog.sg  # the bounds checks left in its release bu
 python3 bench/checks_left.py --self-test
 ```
 
-From the repository's root, with Rust, Go 1.27, Zig 0.17, OpenSSL, PCRE2 and a C compiler installed:
+From the repository's root, with Rust, Go 1.27, OpenSSL, PCRE2 and a C compiler installed:
 
 ```
 python3 trials/measure.py               # every trial: checked, then measured

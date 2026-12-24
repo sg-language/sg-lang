@@ -6,6 +6,16 @@
 //     target/json-input lines 100 1 > target/lines-100.ndjson      one record a line
 //     target/json-input numbers 100 1 > target/numbers-100.json    polygons of coordinates
 //
+// and, for the second inputs of `std/json` and `std/json_typed` (choice 4302):
+//
+//     texts            an array of records, each with a note of 40 to 400 words, one word in four with an escape
+//     measures         an array of stations, whole numbers and numbers of one or two places
+//     tiny             three members a line, about 45 bytes
+//     shuffled         records whose members come in an order of their own in each, five of them no type names
+//     shuffled-lines   the same, one a line
+//     late             a record a line, 20 KB of its history before the members a program asks for
+//     large            a record a line, of a megabyte each
+//
 // A record has whole numbers, numbers with a fraction, `true` and `false`, `null`, texts with
 // escapes and letters that are not ASCII, an array of texts, a nested object and an array of
 // objects. The polygons are in the shape of GeoJSON, as `canada.json` of the benchmarks of JSON:
@@ -71,8 +81,42 @@ double fraction(ref Random random, int low, int high, double scale) {
     }
 }
 
+// A long note as JSON, written with every escape there is, the letters past ASCII as `\u` too, as programs write them
+// that keep to ASCII.
+void longNote(ref string out, ref Random random, read List<string> words) {
+    var odd = List<string> {
+        "\\\"quoted\\\"", "C:\\\\temp", "\\n", "\\t", "\\r\\n", "\\/", "\\b\\f", "\\u0001", "\\u015fehir", "Gr\\u00f6\\u00dfe",
+        "\\u65e5\\u672c", "\\ud83d\\ude80",
+    }
+    out.write('"')
+    int count = random.nextInt(40, 400)
+    for i in 0..count {
+        if i > 0 {
+            out.write(' ')
+        }
+        if random.nextInt(0, 4) == 0 {
+            out.write(odd[random.nextInt(0, (int)odd.length())])
+        } else {
+            out.write(words[random.nextInt(0, (int)words.length())])
+        }
+    }
+    out.write('"')
+}
+
+void history(ref string out, ref Random random, int count, read List<string> events) {
+    out.write("\"history\":[")
+    for i in 0..count {
+        if i > 0 {
+            out.write(',')
+        }
+        out.write($"{{\"at\":{1_700_000_000 + random.nextLong(0, 100_000_000)},")
+        out.write($"\"event\":\"{events[random.nextInt(0, (int)events.length())]}\",\"ok\":{random.nextBool()}}}")
+    }
+    out.write(']')
+}
+
 void record(ref string out, ref Random random, long id, read List<string> words, read List<string> users,
-        read List<string> cities, read List<string> events) {
+        read List<string> cities, read List<string> events, bool long) {
     var user = users[random.nextInt(0, (int)users.length())]
     int n = random.nextInt(0, 1000)
     out.write($"{{\"id\":{id},\"name\":\"{user}{n}\",\"email\":\"{user}{n}@example.com\",")
@@ -89,19 +133,99 @@ void record(ref string out, ref Random random, long id, read List<string> words,
     out.write($"\"city\":\"{cities[random.nextInt(0, (int)cities.length())]}\",\"zip\":\"{random.nextInt(10000, 100000)}\",")
     out.write($"\"geo\":[{fraction(ref random, -90, 90, 1000000.0)},{fraction(ref random, -180, 180, 1000000.0)}]}},")
     out.write("\"note\":")
-    if random.nextInt(0, 4) == 0 {
+    if long {
+        longNote(ref out, ref random, words)
+    } else if random.nextInt(0, 4) == 0 {
         out.write("null")
     } else {
         out.write($"{JsonValue.String(note(ref random, words))}")
     }
-    out.write(",\"history\":[")
-    int history = random.nextInt(0, 4)
-    for i in 0..history {
+    out.write(',')
+    int past = random.nextInt(0, 4)
+    history(ref out, ref random, past, events)
+    out.write('}')
+}
+
+// The members of a record in an order of its own, five among them that the types of the trial do not name, as when a
+// service gives more than the program that asks it was written for.
+void shuffled(ref string out, ref Random random, long id, read List<string> words, read List<string> users,
+        read List<string> cities, read List<string> events) {
+    var user = users[random.nextInt(0, (int)users.length())]
+    int n = random.nextInt(0, 1000)
+    var members = List<string>()
+    members.add($"\"id\":{id}".toString())
+    members.add($"\"name\":\"{user}{n}\"".toString())
+    members.add($"\"email\":\"{user}{n}@example.com\"".toString())
+    members.add($"\"active\":{random.nextBool()}".toString())
+    members.add($"\"score\":{fraction(ref random, 0, 10000, 1000.0)}".toString())
+    members.add($"\"balance\":{fraction(ref random, -1000000, 1000000, 100.0)}".toString())
+    members.add($"\"tags\":[\"{words[random.nextInt(0, (int)words.length())]}\",\"{words[random.nextInt(0, (int)words.length())]}\"]".toString())
+    var address = List<string>()
+    address.add($"\"street\":\"{random.nextInt(1, 500)} {words[random.nextInt(0, (int)words.length())]} Street\"".toString())
+    address.add($"\"city\":\"{cities[random.nextInt(0, (int)cities.length())]}\"".toString())
+    address.add($"\"zip\":\"{random.nextInt(10000, 100000)}\"".toString())
+    address.add($"\"geo\":[{fraction(ref random, -90, 90, 1000000.0)},{fraction(ref random, -180, 180, 1000000.0)}]".toString())
+    var place = "\"address\":".clone()
+    joined(ref place, ref random, address)
+    members.add(place)
+    members.add($"\"note\":{JsonValue.String(note(ref random, words))}".toString())
+    string past = ""
+    int count = random.nextInt(0, 4)
+    history(ref past, ref random, count, events)
+    members.add(past)
+    members.add($"\"created\":\"2026-12-{random.nextInt(10, 29)}T0{random.nextInt(0, 10)}:15:00Z\"".toString())
+    members.add($"\"locale\":\"tr-TR\"".toString())
+    members.add($"\"flags\":[{random.nextInt(0, 100)},{random.nextInt(0, 100)},{random.nextInt(0, 100)}]".toString())
+    members.add($"\"origin\":{{\"source\":\"web\",\"version\":{random.nextInt(1, 40)},\"campaign\":null}}".toString())
+    members.add($"\"rank\":null".toString())
+    joined(ref out, ref random, members)
+}
+
+// An object of `members`, each taken out of the list at a place drawn.
+void joined(ref string out, ref Random random, List<string> members) {
+    out.write('{')
+    while members.length() > 0 {
+        nint at = random.nextInt(0, (int)members.length())
+        out.write(members.removeAt(at))
+        if members.length() > 0 {
+            out.write(',')
+        }
+    }
+    out.write('}')
+}
+
+// A record that ends with what a program asks for, behind a history of `count` events.
+void late(ref string out, ref Random random, long id, int count, read List<string> words, read List<string> users,
+        read List<string> cities, read List<string> events) {
+    var user = users[random.nextInt(0, (int)users.length())]
+    int n = random.nextInt(0, 1000)
+    out.write('{')
+    history(ref out, ref random, count, events)
+    out.write($",\"address\":{{\"street\":\"{random.nextInt(1, 500)} {words[random.nextInt(0, (int)words.length())]} Street\",")
+    out.write($"\"city\":\"{cities[random.nextInt(0, (int)cities.length())]}\",\"zip\":\"{random.nextInt(10000, 100000)}\",")
+    out.write($"\"geo\":[{fraction(ref random, -90, 90, 1000000.0)},{fraction(ref random, -180, 180, 1000000.0)}]}},")
+    out.write($"\"tags\":[\"{words[random.nextInt(0, (int)words.length())]}\"],")
+    out.write($"\"note\":{JsonValue.String(note(ref random, words))},")
+    out.write($"\"balance\":{fraction(ref random, -1000000, 1000000, 100.0)},\"score\":{fraction(ref random, 0, 10000, 1000.0)},")
+    out.write($"\"active\":{random.nextBool()},\"email\":\"{user}{n}@example.com\",\"name\":\"{user}{n}\",\"id\":{id}}}")
+}
+
+// What a station measured: one number in three is whole, the others have one place or two.
+void station(ref string out, ref Random random, long id) {
+    out.write($"{{\"station\":\"TR-{id}\",\"unit\":\"C\",\"values\":[")
+    int count = random.nextInt(50, 500)
+    for i in 0..count {
         if i > 0 {
             out.write(',')
         }
-        out.write($"{{\"at\":{1_700_000_000 + random.nextLong(0, 100_000_000)},")
-        out.write($"\"event\":\"{events[random.nextInt(0, (int)events.length())]}\",\"ok\":{random.nextBool()}}}")
+        int kind = random.nextInt(0, 3)
+        if kind == 0 {
+            out.write($"{random.nextInt(-1000000, 1000000)}")
+        } else if kind == 1 {
+            out.write($"{random.nextInt(-40, 1100)}.{random.nextInt(1, 10)}")
+        } else {
+            out.write($"{random.nextInt(-40, 1100)}.{random.nextInt(0, 10)}{random.nextInt(1, 10)}")
+        }
     }
     out.write("]}")
 }
@@ -130,10 +254,13 @@ void polygon(ref string out, ref Random random, long id) {
 }
 
 void main(List<string> args) {
-    if args.length() != 3 || (args[0] != "records" && args[0] != "lines" && args[0] != "numbers") {
-        printError("usage: json-input records|lines|numbers <megabytes> <seed>")
+    var arrays = List<string> { "records", "numbers", "texts", "measures", "shuffled" }
+    var lined = List<string> { "lines", "tiny", "shuffled-lines", "late", "large" }
+    if args.length() != 3 || (!arrays.contains(args[0]) && !lined.contains(args[0])) {
+        printError("usage: json-input records|lines|numbers|texts|measures|tiny|shuffled|shuffled-lines|late|large <megabytes> <seed>")
         exit(2)
     }
+    var kind = read args[0]
     long megabytes = long.parse(args[1]) ?? panic("the megabytes are a whole number")
     long seed = long.parse(args[2]) ?? panic("the seed is a whole number")
     long wanted = megabytes * 1_000_000
@@ -144,20 +271,32 @@ void main(List<string> args) {
     var events = events()
     string out = string.withCapacity(16384)
     long written = 0
-    long id = 0
-    bool lines = args[0] == "lines"
-    if args[0] == "records" {
-        print("[")
-    } else if args[0] == "numbers" {
+    long count = 0
+    bool lines = lined.contains(kind)
+    if kind == "numbers" {
         print("{\"type\":\"FeatureCollection\",\"features\":[")
+    } else if !lines {
+        print("[")
     }
     while written < wanted {
         out.clear()
-        id += 1
-        if args[0] == "numbers" {
-            polygon(ref out, ref random, id)
+        count += 1
+        long id = count * 7919 % 1_000_000_007
+        if kind == "numbers" {
+            polygon(ref out, ref random, count)
+        } else if kind == "measures" {
+            station(ref out, ref random, count)
+        } else if kind == "tiny" {
+            out.write($"{{\"at\":{1_700_000_000 + random.nextLong(0, 100_000_000)},")
+            out.write($"\"event\":\"{events[random.nextInt(0, (int)events.length())]}\",\"ok\":{random.nextBool()}}}")
+        } else if kind == "shuffled" || kind == "shuffled-lines" {
+            shuffled(ref out, ref random, id, words, users, cities, events)
+        } else if kind == "late" {
+            late(ref out, ref random, id, 400, words, users, cities, events)
+        } else if kind == "large" {
+            late(ref out, ref random, id, 20_000, words, users, cities, events)
         } else {
-            record(ref out, ref random, id * 7919 % 1_000_000_007, words, users, cities, events)
+            record(ref out, ref random, id, words, users, cities, events, kind == "texts")
         }
         written += out.length() + 2
         if !lines && written < wanted {
@@ -165,9 +304,9 @@ void main(List<string> args) {
         }
         print(out)
     }
-    if args[0] == "records" {
-        print("]")
-    } else if args[0] == "numbers" {
+    if kind == "numbers" {
         print("]}")
+    } else if !lines {
+        print("]")
     }
 }

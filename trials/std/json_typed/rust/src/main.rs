@@ -1,5 +1,5 @@
-// `json_typed` in Rust, on `serde_json` (choices 4042 to 4045, 4047). See ../sg/json_typed.sg for
-// what it prints.
+// `json_typed` in Rust, on `serde_json` (choices 4042 to 4045, 4047, 4302). See
+// ../sg/json_typed.sg for what it prints.
 
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -8,7 +8,7 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::process::exit;
 
-const USAGE: &str = "usage: json_typed read FILE | write FILE TIMES | lines FILE | part FILE | stream FILE";
+const USAGE: &str = "usage: json_typed read FILE | write FILE TIMES | lines FILE | part FILE | stream FILE | request ITEMS TIMES";
 
 #[derive(Serialize, Deserialize)]
 struct Address {
@@ -55,6 +55,52 @@ struct Part<'a> {
     score: f64,
     #[serde(borrow)]
     note: Option<Text<'a>>,
+}
+
+#[derive(Deserialize)]
+struct Item {
+    sku: String,
+    name: String,
+    quantity: i64,
+    price: i64,
+    weight: f64,
+}
+
+#[derive(Deserialize)]
+struct Order {
+    customer: String,
+    email: String,
+    country: String,
+    coupon: Option<String>,
+    express: bool,
+    items: Vec<Item>,
+}
+
+/// What is answered is lent from the order.
+#[derive(Serialize)]
+struct Line<'a> {
+    sku: &'a str,
+    name: &'a str,
+    image: String,
+    quantity: i64,
+    price: i64,
+    total: i64,
+    weight: f64,
+    available: bool,
+}
+
+#[derive(Serialize)]
+struct Reply<'a> {
+    id: i64,
+    status: &'a str,
+    customer: &'a str,
+    email: &'a str,
+    country: &'a str,
+    coupon: Option<&'a str>,
+    lines: Vec<Line<'a>>,
+    total: i64,
+    tax: i64,
+    shipping: i64,
 }
 
 #[derive(Default)]
@@ -163,6 +209,93 @@ fn stream(path: &str) -> Outcome {
     Ok(())
 }
 
+/// SplitMix64 over a place, so that the numbers are the same in every language.
+fn mixed(place: u64) -> u64 {
+    let mut z = place.wrapping_add(0x9E3779B97F4A7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB);
+    z ^ (z >> 31)
+}
+
+const ORDERS: usize = 64;
+
+/// The text of order `b`, as a browser sends it.
+fn order_text(b: u64, items: u64) -> String {
+    let customers = ["ada", "grace", "linus", "ken", "barbara", "dennis", "margaret", "alan"];
+    let products = ["linen shirt", "cam bardak", "Kaffeemühle", "13\\\" screen", "notebook", "日本茶", "desk lamp", "wool socks"];
+    let countries = ["TR", "DE", "JP", "US"];
+    let draw = mixed(b);
+    let customer = customers[draw as usize % 8];
+    let n = draw >> 54;
+    let country = countries[(draw >> 8) as usize % 4];
+    let coupon = if b % 2 == 0 { "null".to_string() } else { format!("\"SAVE{}\"", (draw >> 16) % 50) };
+    let lines: Vec<String> = (0..items)
+        .map(|k| {
+            let d = mixed(1000 + b * items + k);
+            format!(
+                "{{\"sku\":\"SKU-{}\",\"name\":\"{}\",\"quantity\":{},\"price\":{},\"weight\":{}.{}}}",
+                d % 100000,
+                products[(d >> 20) as usize % 8],
+                1 + (d >> 30) % 9,
+                100 + (d >> 35) % 99900,
+                (d >> 54) % 30,
+                1 + (d >> 60) % 9
+            )
+        })
+        .collect();
+    format!(
+        "{{\"customer\":\"{customer} {n}\",\"email\":\"{customer}{n}@example.com\",\"country\":\"{country}\",\"coupon\":{coupon},\"express\":{},\"items\":[{}]}}",
+        b % 3 == 0,
+        lines.join(",")
+    )
+}
+
+fn answered(order: &Order, id: i64) -> Reply<'_> {
+    let mut lines = Vec::new();
+    let mut total = 0;
+    for item in &order.items {
+        let price = item.quantity * item.price;
+        total += price;
+        lines.push(Line {
+            sku: &item.sku,
+            name: &item.name,
+            image: format!("https://cdn.example.com/products/{}.jpg", item.sku),
+            quantity: item.quantity,
+            price: item.price,
+            total: price,
+            weight: item.weight,
+            available: item.quantity < 9,
+        });
+    }
+    Reply {
+        id,
+        status: "accepted",
+        customer: &order.customer,
+        email: &order.email,
+        country: &order.country,
+        coupon: order.coupon.as_deref(),
+        lines,
+        total,
+        tax: total / 5,
+        shipping: if order.express { 1500 } else { 500 },
+    }
+}
+
+fn request(items: u64, times: usize) -> Outcome {
+    let orders: Vec<String> = (0..ORDERS as u64).map(|b| order_text(b, items)).collect();
+    let (mut bytes, mut sum, mut totals) = (0, 0u64, 0);
+    for t in 0..times {
+        let order: Order = serde_json::from_slice(orders[t % ORDERS].as_bytes())?;
+        let reply = answered(&order, t as i64);
+        totals += reply.total;
+        let text = serde_json::to_string(&reply)?;
+        bytes += text.len();
+        sum += text.as_bytes()[t % text.len()] as u64;
+    }
+    println!("answers {times}\nbytes {bytes}\nsum {sum}\ntotals {totals}");
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -172,6 +305,9 @@ fn main() {
         ["lines", path] => lines(path),
         ["part", path] => part(path),
         ["stream", path] => stream(path),
+        ["request", items, times] if items.parse::<u64>().is_ok_and(|n| n > 0) && times.parse::<usize>().is_ok() => {
+            request(items.parse().unwrap(), times.parse().unwrap())
+        }
         _ => {
             eprintln!("{USAGE}");
             exit(2);

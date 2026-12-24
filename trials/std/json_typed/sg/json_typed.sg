@@ -1,5 +1,5 @@
 // `json_typed`: JSON read into the types of a program and written from them (choices 4042 to 4045,
-// 4047). Five ways of using it:
+// 4047, 4302). Six ways of using it:
 //
 //     json_typed read FILE          an array of records read whole, and walked
 //     json_typed write FILE TIMES   the same read once and written TIMES times
@@ -8,10 +8,13 @@
 //                                   over, its texts lent from the line where the language can
 //     json_typed stream FILE        a record on each line, read from the file one after another, with
 //                                   the memory of one
+//     json_typed request ITEMS TIMES   the text of an order of ITEMS items read and its answer written, TIMES times,
+//                                   as a service does, with no file and no network: 64 orders in turn
 //
 // What is printed is what the records hold: how many there were, the bytes of their texts, how many
 // tags and events, and the sums of their numbers. `write` prints the bytes it wrote and a sum of
-// every 64th of them. A file that cannot be read or is not such JSON is told on the standard error,
+// every 64th of them; `request` the bytes of the answers, a sum of one byte of each and the sum of their
+// totals. A file that cannot be read or is not such JSON is told on the standard error,
 // with exit code 1; a wrong use, with 2.
 
 struct Address : IDecodable, IEncodable {
@@ -48,6 +51,47 @@ struct Part<from line> : IDecodable {
     bool active
     double score
     read string? note
+}
+
+struct Item : IDecodable {
+    string sku
+    string name
+    long quantity
+    long price
+    double weight
+}
+
+struct Order : IDecodable {
+    string customer
+    string email
+    string country
+    string? coupon
+    bool express
+    List<Item> items
+}
+
+struct Line : IEncodable {
+    string sku
+    string name
+    string image
+    long quantity
+    long price
+    long total
+    double weight
+    bool available
+}
+
+struct Reply : IEncodable {
+    long id
+    string status
+    string customer
+    string email
+    string country
+    string? coupon
+    List<Line> lines
+    long total
+    long tax
+    long shipping
 }
 
 struct Counts {
@@ -194,8 +238,86 @@ Result<void, IoError> stream(read string path) {
     return Ok()
 }
 
+// SplitMix64 over a place, so that the numbers are the same in every language.
+ulong mixed(ulong place) {
+    ulong z = place.wrappingAdd(0x9E3779B97F4A7C15)
+    z = (z ^ (z >> 30)).wrappingMultiply(0xBF58476D1CE4E5B9)
+    z = (z ^ (z >> 27)).wrappingMultiply(0x94D049BB133111EB)
+    return z ^ (z >> 31)
+}
+
+const long Orders = 64
+
+// The text of order `b`, as a browser sends it.
+string orderText(long b, long items) {
+    var customers = List<string> { "ada", "grace", "linus", "ken", "barbara", "dennis", "margaret", "alan" }
+    var products = List<string> { "linen shirt", "cam bardak", "Kaffeemühle", "13\\\" screen", "notebook", "日本茶", "desk lamp", "wool socks" }
+    var countries = List<string> { "TR", "DE", "JP", "US" }
+    ulong draw = mixed((ulong)b)
+    var customer = read customers[(nint)(draw % 8)]
+    string text = ""
+    text.write($"{{\"customer\":\"{customer} {draw >> 54}\",\"email\":\"{customer}{draw >> 54}@example.com\",\"country\":\"{countries[(nint)((draw >> 8) % 4)]}\",\"coupon\":")
+    if b % 2 == 0 {
+        text.write("null")
+    } else {
+        text.write($"\"SAVE{(draw >> 16) % 50}\"")
+    }
+    text.write($",\"express\":{b % 3 == 0},\"items\":[")
+    for k in 0..items {
+        ulong d = mixed((ulong)(1000 + b * items + k))
+        text.write($"{(k == 0 ? "" : ",")}{{\"sku\":\"SKU-{d % 100000}\",\"name\":\"{products[(nint)((d >> 20) % 8)]}\",\"quantity\":{1 + (d >> 30) % 9},")
+        text.write($"\"price\":{100 + (d >> 35) % 99900},\"weight\":{(d >> 54) % 30}.{1 + (d >> 60) % 9}}}")
+    }
+    text.write("]}")
+    return text
+}
+
+Reply answered(Order order, long id) {
+    var lines = List<Line>()
+    long total = 0
+    for item in order.items {
+        long price = item.quantity * item.price
+        total += price
+        lines.add(Line {
+            image = $"https://cdn.example.com/products/{item.sku}.jpg".toString(), sku = item.sku, name = item.name, quantity = item.quantity,
+            price = item.price, total = price, weight = item.weight, available = item.quantity < 9,
+        })
+    }
+    return Reply {
+        id = id, status = "accepted", customer = order.customer, email = order.email, country = order.country, coupon = order.coupon,
+        lines = lines, total = total, tax = total / 5, shipping = order.express ? 1500 : 500,
+    }
+}
+
+void request(long items, long times) {
+    var orders = List<string>()
+    for b in 0..Orders {
+        orders.add(orderText(b, items))
+    }
+    long bytes = 0
+    long sum = 0
+    long totals = 0
+    for t in 0..times {
+        match Json.decodeBytes<Order>(orders[(nint)(t % Orders)].asBytes()) {
+            Ok(order) => {
+                var reply = answered(order, t)
+                totals += reply.total
+                match Json.encode(reply) {
+                    Ok(text) => {
+                        bytes += text.length()
+                        sum += text.asBytes()[(nint)(t % text.length())]
+                    }
+                    Error(e) => fail("the answer", $"{e}".toString())
+                }
+            }
+            Error(e) => fail("an order", $"{e}".toString())
+        }
+    }
+    print($"answers {times}\nbytes {bytes}\nsum {sum}\ntotals {totals}")
+}
+
 void usage() {
-    printError("usage: json_typed read FILE | write FILE TIMES | lines FILE | part FILE | stream FILE")
+    printError("usage: json_typed read FILE | write FILE TIMES | lines FILE | part FILE | stream FILE | request ITEMS TIMES")
     exit(2)
 }
 
@@ -206,6 +328,15 @@ void main(List<string> args) {
             usage()
         }
         writeAll(args[1], times)
+        return
+    }
+    if args.length() == 3 && args[0] == "request" {
+        long items = long.parse(args[1]) ?? 0
+        long times = long.parse(args[2]) ?? -1
+        if items < 1 || times < 0 {
+            usage()
+        }
+        request(items, times)
         return
     }
     if args.length() != 2 {

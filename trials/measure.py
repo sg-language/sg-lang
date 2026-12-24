@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds each trial in SG, Rust and Zig, or in SG, Go and Rust, checks that the three give the same
+"""Builds each trial in SG, Go and Rust, checks that they give the same
 output, and measures them (choices 1418, 1525-1532, 1540-1542, 4042). The modules of `std` are measured the same way, each in
 `trials/std/<module>` (choices 1553, 1629-1637). Run from the repository's root:
 
@@ -48,7 +48,7 @@ name in that folder so that 20,000 of them stay within the length of a command l
 only to its exit code (1798). `std/environment` reads `SG_TRIAL_TEXT` and `SG_TRIAL_BYTES` (not
 UTF-8, which each language answers its own way), which every program is given, and `SG_TRIAL_MISSING`,
 which none is (1799). A trial written in SG
-alone, as every trial is from slice 180 on, has no `rust/` and no `zig/`: it is measured against the C program
+alone, as every trial is from slice 180 on, has no `go/` and no `rust/`: it is measured against the C program
 it mirrors, its reference, held to its output as the builds are (`lox` against clox, and both with the place in
 the code in a local variable: `SG --ip-local` is SG run with a flag of its own, choice 1894).
 Measured:
@@ -62,10 +62,9 @@ was built go into `trials/target/results/`, and the tables are made from that fi
 holds SG to the best build of Go or Rust in each case, in time, processor and memory: more than 5% behind is
 behind (choice 4055). SG is built with `sg build --release`, and once more with its arithmetic checked:
 the C of `sg emit-c` compiled with `-O3` as `--release` compiles it (`sg build` alone compiles with
-`-O0`, for a debugger); Rust with `cargo build --release`; Zig twice, `ReleaseFast` and `ReleaseSafe`
-(which keeps its checks of bounds and overflow), with `zig build` where the trial has a `build.zig` (a
-library of C to link) and `zig build-exe` where it has not; Go with `go build`. A trial is written in
-the languages it has a folder for: `rust/` and `zig/`, or `go/` and `rust/` from choice 4042 on. A trial may build Rust once more with a
+`-O0`, for a debugger); Rust with `cargo build --release`; Go with `go build`. A trial is built in
+the languages it has a folder for, `go/` and `rust/`; a program in Zig that some still have is of the dated tables and is
+not built (choice 4301). A trial may build Rust once more with a
 feature people turn on (`flate2` with `zlib-rs`, 1632). When measured, each build of Rust is built once more tuned,
 with fat LTO and one codegen unit, which people turn on for speed (choice 4054); SG has no such build. Everything built and every input goes to
 `trials/target`. The measurements follow the rules of fairness in `benchmarks/method.md` (1554): every case
@@ -120,8 +119,8 @@ def small_input():
     return OUT / "text-2.log"
 
 
-# The inputs made by `inputs/json.sg`: placeholder -> (kind, megabytes, file name). Made the first
-# time a case names them.
+# The inputs made by `inputs/json.sg`: placeholder -> (kind, megabytes, file name), and the seed where it is not
+# `JSON_SEED`: those of the second inputs are of another (choice 4302). Made the first time a case names them.
 JSON_INPUTS = {
     "records": ("records", 100, "records-100.json"),
     "lines": ("lines", 100, "lines-100.ndjson"),
@@ -131,6 +130,9 @@ JSON_INPUTS = {
     "small-numbers": ("numbers", 2, "numbers-2.json"),
     "records-10": ("records", 10, "records-10.json"),
     "records-1g": ("records", 1000, "records-1000.json"),
+    **{f"{kind}": (kind, 100, f"{kind}-100.json", 2) for kind in ("texts", "measures", "tiny", "shuffled", "shuffled-lines", "late", "large")},
+    **{f"small-{kind}": (kind, 2, f"{kind}-2.json", 2) for kind in ("texts", "measures", "tiny", "shuffled", "shuffled-lines", "late", "large")},
+    "texts-10": ("texts", 10, "texts-10.json", 2),
 }
 JSON_SEED = 1
 
@@ -639,14 +641,14 @@ def jq_input(placeholder):
 
 
 def json_input(placeholder):
-    kind, megabytes, name = JSON_INPUTS[placeholder]
+    kind, megabytes, name, *seed = JSON_INPUTS[placeholder]
     path = OUT / name
     if not path.exists():
         maker = OUT / "json-input"
         if not maker.exists():
             run([SG, "build", TRIALS / "inputs" / "json.sg", "--release", "-o", maker])
         with open(path, "wb") as f:
-            subprocess.run([maker, kind, str(megabytes), str(JSON_SEED)], stdout=f, check=True)
+            subprocess.run([maker, kind, str(megabytes), str(*seed or [JSON_SEED])], stdout=f, check=True)
     return path
 
 
@@ -1012,10 +1014,18 @@ TRIALS_CASES = {
     "std/json": {
         "check": [
             ("records, summed", ["sum", "{small-records}"], None),
-            ("records, written back", ["copy", "{small-records}"], None),
+            ("records, written back", ["copy", "{small-records}"], None, "members"),
             ("a document a line", ["lines", "{small-lines}"], None),
             ("coordinates, summed", ["sum", "{small-numbers}"], None),
-            ("coordinates, written back", ["copy", "{small-numbers}"], None),
+            ("coordinates, written back", ["copy", "{small-numbers}"], None, "members"),
+            ("long texts with escapes, summed", ["sum", "{small-texts}"], None),
+            ("long texts with escapes, written back", ["copy", "{small-texts}"], None, "members"),
+            ("short numbers, summed", ["sum", "{small-measures}"], None),
+            ("three members a line", ["lines", "{small-tiny}"], None),
+            ("members looked up by name", ["get", "10", "10000"], None),
+            ("one member of one looked up", ["get", "1", "1000"], None),
+            ("members of 1,000 looked up by name", ["get", "1000", "10000"], None),
+            ("no members", ["get", "0", "10"], None),
             ("not JSON", ["sum", "{readme}"], None),
             ("a line that is not JSON", ["lines", "{readme}"], None),
             ("a missing file", ["sum", "missing.json"], None),
@@ -1023,9 +1033,17 @@ TRIALS_CASES = {
         ],
         "measure": [
             ("records, read and summed", ["sum", "{records}"], None),
-            ("records, read and written back", ["copy", "{records}"], None),
+            ("records, read and written back", ["copy", "{records}"], None, "members"),
             ("a document a line, each read and summed", ["lines", "{lines}"], None),
             ("coordinates, read and summed", ["sum", "{numbers}"], None),
+            ("members of 10 looked up by name", ["get", "10", "12000000"], None),
+        ],
+        "closing": [
+            ("long texts with escapes, read and summed", ["sum", "{texts}"], None),
+            ("long texts with escapes, read and written back", ["copy", "{texts}"], None, "members"),
+            ("three members a line, each read and summed", ["lines", "{tiny}"], None),
+            ("short numbers, read and summed", ["sum", "{measures}"], None),
+            ("members of 1,000 looked up by name", ["get", "1000", "8000000"], None),
         ],
     },
     "std/compression": {
@@ -1266,6 +1284,14 @@ TRIALS_CASES = {
             ("lines that are not records", ["lines", "{readme}"], None),
             ("a stream that is not JSON", ["stream", "{readme}"], None),
             ("a record where an array is asked for", ["read", "{small-lines}"], None),
+            ("records in an order of their own", ["read", "{small-shuffled}"], None),
+            ("the same, a record a line", ["lines", "{small-shuffled-lines}"], None),
+            ("long texts with escapes, written twice", ["write", "{small-texts}", "2"], None),
+            ("six fields at the end of 20 KB", ["part", "{small-late}"], None),
+            ("a stream of records of a megabyte", ["stream", "{small-large}"], None),
+            ("orders of three items answered", ["request", "3", "1000"], None),
+            ("orders of 280 items answered", ["request", "280", "100"], None),
+            ("orders of no items", ["request", "0", "10"], None),
             ("a missing file", ["part", "missing.json"], None),
             ("a wrong use", ["write", "{small-records}", "often"], None),
         ],
@@ -1275,6 +1301,15 @@ TRIALS_CASES = {
             ("100 MB, a record a line, each read", ["lines", "{lines}"], None),
             ("100 MB, six fields of a record a line", ["part", "{lines}"], None),
             ("a stream of 100 MB of records", ["stream", "{lines}"], None),
+            ("orders of 300 bytes read and answered", ["request", "3", "250000"], None),
+        ],
+        "closing": [
+            ("100 MB of records in an order of their own, read", ["read", "{shuffled}"], None),
+            ("10 MB of long texts with escapes, written ten times", ["write", "{texts-10}", "10"], None),
+            ("100 MB in an order of their own, a record a line, each read", ["lines", "{shuffled-lines}"], None),
+            ("100 MB, six fields at the end of 20 KB a line", ["part", "{late}"], None),
+            ("a stream of 100 MB, a megabyte a record", ["stream", "{large}"], None),
+            ("orders of 20 KB read and answered", ["request", "280", "4000"], None),
         ],
     },
     "std/date": {
@@ -1476,10 +1511,11 @@ RUST_FEATURES = {
 }
 
 # The builds of Go beside the plain one, by the flags they are built with (choice 4047).
-GO_FLAGS = {"std/json_typed": [("Go json/v2", ["-tags", "v2"])]}
+GO_FLAGS = {"std/json": [("Go json/v2", ["-tags", "v2"])], "std/json_typed": [("Go json/v2", ["-tags", "v2"])]}
 
 # The files each build of Rust or Go leaves out of its lines, where one program holds two ways.
 LEFT_OUT = {
+    "std/json": {"Go": {"json_v2.go"}, "Go json/v2": {"json_v1.go"}},
     "std/json_typed": {"Go": {"json_v2.go"}, "Go json/v2": {"json_v1.go"}},
     "std/command_line": {"Rust": {"with_lexopt.rs"}, "Rust lexopt": {"with_clap.rs"}},
 }
@@ -1575,7 +1611,7 @@ def on_linux(script, argv, programs, results):
 
 def build(trial, only_sg=False, tuned=False):
     """The programs of a trial: name of the build -> path of its executable; with `only_sg`, the
-    builds of SG alone, without Rust, Zig and the references (choice 2298); with `tuned`, each build
+    builds of SG alone, without Go, Rust and the references (choice 2298); with `tuned`, each build
     of Rust once more with `TUNED`."""
     HOW.clear()
     if not MACOS:
@@ -1615,7 +1651,7 @@ def build(trial, only_sg=False, tuned=False):
         HOW[name] = " ".join(["sg build --release, run with", *flags])
     if only_sg:
         return built
-    # From slice 180 on a trial is written in SG alone, without `rust/` and `zig/`.
+    # From slice 180 on a trial is written in SG alone, without `go/` and `rust/`.
     if not (folder / "rust").exists():
         if full in REFERENCES:
             built.update(REFERENCES[full]())
@@ -1637,17 +1673,6 @@ def build(trial, only_sg=False, tuned=False):
             built[name] = out / f"{trial}-rust{tag}"
             fresh_copy(target / "release" / trial, built[name])
             HOW[name] = " ".join(["cargo build --release", *features])
-    zig = folder / "zig"
-    for mode, name in (("ReleaseFast", "Zig"), ("ReleaseSafe", "Zig safe")) if zig.exists() else ():
-        built[name] = out / f"{trial}-zig-{mode}"
-        HOW[name] = f"zig, {mode}"
-        cache = ["--cache-dir", out / "zig-cache"]
-        if (zig / "build.zig").exists():
-            prefix = out / f"zig-{mode}"
-            run(["zig", "build", f"-Doptimize={mode}", "--prefix", prefix, *cache], cwd=zig)
-            fresh_copy(prefix / "bin" / trial, built[name])
-        else:
-            run(["zig", "build-exe", zig / f"{trial}.zig", "-O", mode, f"-femit-bin={built[name]}", *cache])
     # The tools people use, measured beside the three for reference (1810): jq itself, the output
     # every build is held to, and jaq, which is not the same algorithm and not always the same output.
     if full in REFERENCES:
@@ -1947,6 +1972,14 @@ def verify(kind, args, error):
     return f"what it wrote opens to its input: {same}".encode(), f"{size:,} bytes"
 
 
+def same_json(one, other):
+    """Whether two documents say the same, whatever the order of the members of their objects."""
+    try:
+        return json.loads(one) == json.loads(other)
+    except ValueError:
+        return False
+
+
 def check(trial, built, cases, notes):
     """Every build must give the output and the exit code of the first. What a case's check
     notes of each build goes into `notes`: case -> build -> note. The cases of the core, of the tasks and of the
@@ -1982,6 +2015,12 @@ def check_case(trial, built, notes, name, args, stdin_path, kind):
             # jq takes what the three refuse (its quirks, in `trials/jq/README.md`).
             if build == "jq 1.8.2":
                 continue
+        elif kind == ["members"]:
+            # A map of Go has no order, so the document it writes back is held by what it says and not by its bytes.
+            if build == "SG":
+                written = output
+            elif build.startswith("Go") and code == 0 and same_json(output, written):
+                output = written
         elif kind == ["fused"]:
             if build == "Go" and platform.machine() in ("arm64", "aarch64"):
                 continue
@@ -2086,7 +2125,7 @@ def lines(folder, suffix, left_out=frozenset()):
     """Lines that are neither blank nor only a comment."""
     count = 0
     for path in sorted(folder.rglob(f"*{suffix}")):
-        if path.name in left_out or "target" in path.parts or path.name == "build.zig" or ".zig-cache" in path.parts:
+        if path.name in left_out or "target" in path.parts:
             continue
         for line in path.read_text(encoding="utf-8").splitlines():
             text = line.strip()
@@ -2123,14 +2162,14 @@ def machine():
                     **({"outside": f"a container in a virtual machine on {outside['system']}"} if outside else {})},
         "tools": {"sg": "another build, named by SG_COMPILER" if os.environ.get("SG_COMPILER") else commit,
                   "cc": said(os.environ.get("CC") or "cc", "--version"), "go": outside.get("go") or said("go", "version"),
-                  "rust": said("rustc", "--version"), "zig": said("zig", "version")},
+                  "rust": said("rustc", "--version")},
     }
 
 
 def source_lines(trial, builds):
     folder = TRIALS / trial
     left_out = LEFT_OUT.get(trial, {})
-    counts = {"SG": lines(folder / "sg", ".sg"), "Zig": lines(folder / "zig", ".zig")}
+    counts = {"SG": lines(folder / "sg", ".sg")}
     if trial == "lox":
         sys.path.insert(0, str(TRIALS / "lox" / "tests"))
         import clox

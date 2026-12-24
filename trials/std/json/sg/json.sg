@@ -1,12 +1,14 @@
-// `json`: `std`'s JSON measured (choices 1553, 1629-1637). Three ways of using it:
+// `json`: `std`'s JSON measured (choices 1553, 1629-1637, 4302). Four ways of using it:
 //
-//     json sum FILE      reads the document and walks it: what it holds, counted and added up
-//     json copy FILE     reads the document and writes it back on one line, passed on as it is written
-//     json lines FILE    reads a document on each line, and walks each, as `sum` does
+//     json sum FILE             reads the document and walks it: what it holds, counted and added up
+//     json copy FILE            reads the document and writes it back on one line, passed on as it is written
+//     json lines FILE           reads a document on each line, and walks each, as `sum` does
+//     json get MEMBERS TIMES    looks TIMES members up by their name in 1,000 objects of MEMBERS members each, one
+//                               name in five or six not there
 //
 // What `sum` and `lines` print: how many values of each kind there are, the bytes of the texts and
-// of the names of members, and the sums of the whole numbers and of the others, added in the
-// order they come. A file that cannot be read or is not JSON is told on the standard error, with
+// of the names of members, the sum of the whole numbers, and that of the bits of the others, which is the same in
+// whatever order they come, as a map of Go has none. `get` prints how many it found and missed and their sum. A file that cannot be read or is not JSON is told on the standard error, with
 // exit code 1; a wrong use, with 2.
 
 struct Counts {
@@ -21,7 +23,7 @@ struct Counts {
     long stringBytes
     long nameBytes
     long integerSum
-    double numberSum
+    ulong numberBits
 }
 
 void walk(read JsonValue value, ref Counts c) {
@@ -35,7 +37,7 @@ void walk(read JsonValue value, ref Counts c) {
         }
         Number(d) => {
             c.numbers += 1
-            c.numberSum += d
+            c.numberBits = c.numberBits.wrappingAdd(d.toBits())
         }
         String(text) => {
             c.strings += 1
@@ -71,17 +73,81 @@ void show(read Counts c) {
     print($"string bytes {c.stringBytes}")
     print($"name bytes {c.nameBytes}")
     print($"integer sum {c.integerSum}")
-    print($"number sum {c.numberSum}")
+    print($"number bits {c.numberBits}")
+}
+
+// SplitMix64 over a place, so that the numbers are the same in every language.
+ulong mixed(ulong place) {
+    ulong z = place.wrappingAdd(0x9E3779B97F4A7C15)
+    z = (z ^ (z >> 30)).wrappingMultiply(0xBF58476D1CE4E5B9)
+    z = (z ^ (z >> 27)).wrappingMultiply(0x94D049BB133111EB)
+    return z ^ (z >> 31)
+}
+
+const long Objects = 1000
+
+void get(long members, long times) {
+    var words = List<string> { "id", "email", "status", "created", "quantity", "price", "country", "comment" }
+    var names = List<string>()
+    for i in 0..members + members / 4 {
+        names.add($"{words[(nint)(i % 8)]}{i}".toString())
+    }
+    string text = "["
+    for j in 0..Objects {
+        text.write(j == 0 ? "{" : ",{")
+        for i in 0..members {
+            text.write($"{(i == 0 ? "" : ",")}\"{names[(nint)i]}\":{j * members + i}")
+        }
+        text.write('}')
+    }
+    text.write(']')
+    match Json.parse(text) {
+        Ok(document) => {
+            var objects = document.asArray() ?? panic("an array was written")
+            ulong named = (ulong)names.length()
+            long found = 0
+            long missing = 0
+            long sum = 0
+            for t in 0..times {
+                ulong draw = mixed((ulong)t)
+                var value = objects[(nint)((draw >> 32) % (ulong)Objects)].get(names[(nint)((draw & 0xFFFFFFFF) % named)])?.asLong()
+                if value is not null {
+                    found += 1
+                    sum += value
+                } else {
+                    missing += 1
+                }
+            }
+            print($"found {found}\nmissing {missing}\nsum {sum}")
+        }
+        Error(e) => {
+            printError($"json: {e}")
+            exit(1)
+        }
+    }
+}
+
+void usage() {
+    printError("usage: json sum|copy|lines FILE | get MEMBERS TIMES")
+    exit(2)
 }
 
 void main(List<string> args) {
+    if args.length() == 3 && args[0] == "get" {
+        long members = long.parse(args[1]) ?? 0
+        long times = long.parse(args[2]) ?? -1
+        if members < 1 || times < 0 {
+            usage()
+        }
+        get(members, times)
+        return
+    }
     if args.length() != 2 || (args[0] != "sum" && args[0] != "copy" && args[0] != "lines") {
-        printError("usage: json sum|copy|lines FILE")
-        exit(2)
+        usage()
     }
     var c = Counts {
         values = 0, nulls = 0, bools = 0, integers = 0, numbers = 0, strings = 0, arrays = 0,
-        objects = 0, stringBytes = 0, nameBytes = 0, integerSum = 0, numberSum = 0.0,
+        objects = 0, stringBytes = 0, nameBytes = 0, integerSum = 0, numberBits = 0,
     }
     if args[0] == "lines" {
         match File.open(args[1]) {
