@@ -185,7 +185,9 @@ What SG takes from them, by what they had to take back ([choice
    numbers ([part 9, proposal 10](localization.md#numbers-dates-and-case)). Serde has no such kind, so
    `rust_decimal` is written as a string unless told otherwise. JavaScript reads every number of JSON as a `double`,
    and keeps 15 to 17 digits of one: a field that must reach a page whole is written as a string by a word on it
-   ([below](#what-grows-without-breaking)).
+   ([below](#what-grows-without-breaking)). *Since 24 December 2026 JSON reads a `decimal` from a string of a number too,
+   `"12.50"`, as services that handle money write it ([choice
+   4312](../../decisions/2026-12-24.md#an-amount-written-as-a-text)).*
 
 10. **A `numeric` past what a `decimal` holds is an error when it is read, never rounded.** *Decided before this
     page was written (choice 3122).* Past the range, with a digit other than 0 past the 28th after the point, `NaN`
@@ -217,8 +219,8 @@ What SG takes from them, by what they had to take back ([choice
 - **Arithmetic in a const of `decimal`,** should the compiler come to compute it.
 - **A wider decimal,** for SQL Server's 38 digits: a type of its own beside this one, never a change of its size.
 - **A `decimal` in a signature of C,** as its four words, should a library ask.
-- **A field written as a string in JSON,** for readers in JavaScript, by a word on the field, and read from a string
-  only where a field says so.
+- **A field written as a string in JSON,** for readers in JavaScript, by a word on the field. It is read from a string
+  without one since 24 December 2026 (choice 4312).
 - **More letters:** `N`, with the separators of a language, is part 9's, for messages.
 
 ## What the language gains

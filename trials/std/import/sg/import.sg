@@ -16,24 +16,10 @@
 
 const nint LongestNote = 4000
 
-// An amount that JSON holds as a text, `"12.50"`: a `decimal` is a number there, and a text is refused for one (3899).
-struct Money : ICopyable, IDecodable, IEncodable {
-    decimal amount
-
-    public Result<Money, DecodeError> decode<D>(ref D from) where D : IDecoder {
-        var amount = decimal.parse(try from.readString()) ?? return Error(DecodeError.InvalidText)
-        return Ok(Money { amount = amount })
-    }
-
-    public void encode<E>(read this, ref E to) where E : IEncoder {
-        to.writeString($"{this.amount:F2}".toString())
-    }
-}
-
 struct Item : IDecodable {
     string sku
     long quantity
-    Money price
+    decimal price
 }
 
 struct Order : IDecodable {
@@ -42,7 +28,7 @@ struct Order : IDecodable {
     string name
     string email
     string currency
-    Money amount
+    decimal amount
     string? referrer
     List<Item> items
     string? note
@@ -81,7 +67,8 @@ struct DayTotal : IEncodable {
     string day
     string currency
     long orders
-    Money amount
+    // A text, `"12.50"`, as the orders have theirs: `Json.encode` writes a `decimal` as a number.
+    string amount
 }
 
 struct Most : IEncodable {
@@ -111,9 +98,9 @@ bool itemsHold(read Order order) {
         if item.sku.length() == 0 || item.quantity < 1 {
             return false
         }
-        sum += item.price.amount * item.quantity
+        sum += item.price * item.quantity
     }
-    return order.items.length() > 0 && sum == order.amount.amount
+    return order.items.length() > 0 && sum == order.amount
 }
 
 // Counts an order; `false`, and nothing counted, for one that is refused.
@@ -136,7 +123,7 @@ bool take(ref Counts counts, read Rules rules, read Order order) {
     counts.orders += 1
     var day = counts.days.getOrAdd(DayAndCurrency { day = order.at.toUtc().date(), currency = currency }, Total { orders = 0, amount = 0 })
     day.orders += 1
-    day.amount += order.amount.amount
+    day.amount += order.amount
     var customer = counts.customers.getOrAdd(Unicode.normalize(order.name, NormalizationForm.C), 0)
     customer += 1
     if (counts.least ?? order.id) >= order.id {
@@ -170,7 +157,7 @@ Summary summaryOf(Counts counts, read Rules rules) {
     for entry in counts.days {
         days.add(DayTotal {
             day = $"{entry.key.day}".toString(), currency = rules.currencies[entry.key.currency].clone(), orders = entry.value.orders,
-            amount = Money { amount = entry.value.amount },
+            amount = $"{entry.value.amount:F2}".toString(),
         })
     }
     days.sortBy((a, b) => a.day == b.day ? a.currency.compare(b.currency) : a.day.compare(b.day))

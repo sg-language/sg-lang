@@ -270,7 +270,8 @@ struct Widths : IDecodable, IFormattable {
     nuint l = 0
 }
 
-// A `decimal` is read from the digits of a number, never through a `double` (choice 3899).
+// A `decimal` is read from the digits of a number, never through a `double` (choice 3899), and from a
+// string of one (choice 4312).
 struct Prices : IEncodable, IDecodable, IFormattable {
     decimal price = 0
     Euros total = 0
@@ -487,8 +488,16 @@ void main() {
     // the point, and zeros past the 28th digit after it change nothing.
     got<Prices>("""{"price":12.50,"total":79228162514264337593543950335,"off":-0.10,"parts":[0.1,1e-28,1.5e3,-0,100E-2,2.500000000000000000000000000000]}""")
     got<Prices>("""{"price":0.30000000000000004,"total":9007199254740993,"parts":[-79228162514264337593543950335]}""")
-    // One it does not hold is never rounded, and a text is not a number.
-    got<Prices>("""{"price":"12.50","total":79228162514264337593543950336,"off":0.12345678901234567890123456789,"parts":[1e29,true,null,1e-400]}""")
+    // One it does not hold is never rounded, and `true` is no number.
+    got<Prices>("""{"price":true,"total":79228162514264337593543950336,"off":0.12345678901234567890123456789,"parts":[1e29,true,null,1e-400]}""")
+    // A string of a number is read as that number, its escapes too, by the rules of `decimal.parse`:
+    // a `+`, a point with no digit on one side, zeros in front, an exponent.
+    got<Prices>("""{"price":"12.50","total":"-79228162514264337593543950335","off":"0.30000000000000004","parts":["0",7,"1\u0032\u002e50","+1",".5","5.","007","1.5e3","2.500000000000000000000000000000"]}""")
+    // One a `decimal` does not hold is never rounded, and a string that is no number is told as one:
+    // empty, a space, a comma, a sign alone, a word, two points, and an exponent with no digits.
+    got<Prices>("""{"price":"79228162514264337593543950336","total":"","off":"null","parts":[" 1","1 ","12,50","-","NaN","Infinity","1.2.3","1e","0x10","1_000","1\u00e9","0.12345678901234567890123456789",[1],{}]}""")
+    // Every other number is still a number alone.
+    got<Widths>("""{"a":"1","h":"1","i":"1.5","j":"1.5"}""")
     back(Prices { price = 12.50, total = (Euros)(-3.000), off = 0.1, parts = List<decimal> { 1, 0.0000000000000000000000000001 } })
     // A UUID is RFC 9562's text in either case, and only that: braces, no hyphens, a letter past `f`,
     // a number, or none at all are each where it must be a UUID.
@@ -732,6 +741,12 @@ void main() {
     inWrong.add(0xF0)
     inWrong.addAll("\",\"customer\":\"Ada\"}".asBytes())
     gotBytes<Order>(inWrong)
+    var inPrice = List<byte>()
+    inPrice.addAll("""{"price":"1""".asBytes())
+    inPrice.add(0xFF)
+    inPrice.addAll("\"}".asBytes())
+    gotBytes<Prices>(inPrice)
+    gotBytes<Prices>("""{"price":"12.50","off":"1\u0032"}""".asBytes())
     var inAhead = List<byte>()
     inAhead.addAll("""{"radius":3,"note":"x""".asBytes())
     inAhead.add(0xFF)

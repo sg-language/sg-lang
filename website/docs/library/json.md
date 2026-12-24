@@ -197,7 +197,7 @@ a field with [`skip`](../../words/skip.md), is not written. What each type is in
 | `bool` | `true`, `false` |
 | A whole number of any width | A number with no fraction and no exponent, a `ulong` with all its digits |
 | `float`, `double` | A number, in the fewest digits that read back as the same number, always with a `.` or an exponent (`2.0`) |
-| `decimal`, a distinct type of one | A number with its digits and the zeros at its end, `12.50`, never with an exponent |
+| `decimal`, a distinct type of one | A number with its digits and the zeros at its end, `12.50`, never with an exponent; read from a string of one too |
 | `char`, `string` | A string; a `char` is one character |
 | `List<byte>`, `byte[]`, `byte[N]` | A string in Base64 with its padding (RFC 4648) |
 | `T?` | `null`, or what `T` is |
@@ -316,7 +316,11 @@ rules of reading:
 - **A `decimal` is read from the digits of a number,** never through a `double`: `0.30000000000000004` keeps its
   17 digits and `12.50` its zeros, and an exponent moves the point (`1.5e3` is 1500). A number it does not hold, a
   digit other than 0 past the 28th after the point among them, is `OutOfRange`, never rounded
-  (`$.total: a decimal does not hold it`); a string is `WrongKind`, as it is for a `double`.
+  (`$.total: a decimal does not hold it`).
+- **A `decimal` is read from a string of a number as well,** `"12.50"`, as many services write money so that no reader
+  makes a `double` of it: what [`decimal.parse`](numbers.md#decimal) reads, and nothing around it. `"12,50"`, `" 1"`
+  and `""` are each `$.price: must be a number`. `Json.encode` writes a `decimal` as a number still. A `double` and a
+  whole number are read from a number alone.
 - **A `Uuid` is read from a string of RFC 9562's text,** its hex digits in either case, and only that form: braces,
   `urn:uuid:` or 32 digits without hyphens, and a number are each `$.id: must be a UUID`; a `null` is
   `must not be null`, as for any value that is not a `T?`.

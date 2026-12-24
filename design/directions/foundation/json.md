@@ -197,7 +197,7 @@ are for, the memory, as one budget.
    beside it. A field of a whole number takes only a number written without a fraction or an exponent, `3` and not
    `3.0` or `3e0`, the rule by which `JsonValue` tells an `Integer` from a `Number` (serde, .NET and Go refuse them
    too; Zig takes them); a field of a fraction takes a whole number as well, and a field of a
-   [`decimal`](decimal.md#read-from-outside) any number it holds exactly.
+   [`decimal`](decimal.md#read-from-outside) any number it holds exactly, and a string of one.
 
    *Built in the second part of the third slice ([a type read from JSON](../../decisions/2026-12-10.md#a-type-read-from-json)).* Each rule is a code
    of `DecodeError` kept with its path and its place (proposal 6). A `float` is made of the digits of the number
@@ -214,7 +214,7 @@ are for, the memory, as one budget.
    | `bool` | `true`, `false` |
    | A whole number of any width | a number with no fraction or exponent, in the range of the field |
    | `float`, `double` | a number, with the fewest digits that read back as the same number |
-   | `decimal` | a number, with its digits as it holds them (`12.50`), read exactly and never through a `double` ([`decimal.md`](decimal.md#read-from-outside)) |
+   | `decimal` | a number, with its digits as it holds them (`12.50`), read exactly and never through a `double`, from a string of a number too since 24 December 2026 ([`decimal.md`](decimal.md#read-from-outside)) |
    | `char`, `string` | a string; a `char` is one character |
    | `List<byte>`, `byte[]`, `byte[N]` | a string in Base64 with its padding (RFC 4648), as .NET and Go write bytes; serde writes a list of numbers. A `byte[N]` is read back only from exactly N bytes |
    | `T?` | `null`, or what `T` is |
@@ -724,7 +724,9 @@ the type, one pass, no text copied that need not be, and names found by the tabl
   comments, as .NET's do, is proposed with the settings in [`http-framework.md`](http-framework.md#settings), off for input from outside.
 - **A name matched in any case, a number read from a string or written as one** (.NET's web defaults, Go's
   `,string`): one rule for names and one for numbers. A field that a reader in JavaScript must get exactly beyond
-  2^53 is a `string` of the program, or a type with an `encode` of its own.
+  2^53 is a `string` of the program, or a type with an `encode` of its own. *Since 24 December 2026 a `decimal`, and it
+  alone, is read from a string of a number as well ([choice
+  4312](../../decisions/2026-12-24.md#an-amount-written-as-a-text)).*
 - **Every character past ASCII escaped** (.NET's default): text in Turkish or Japanese up to six times as long,
   for no reader that needs it.
 - **A value kept as its text** (Go's `RawMessage`, serde's `RawValue`): the model of `fields.md` would have to
