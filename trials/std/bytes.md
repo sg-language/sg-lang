@@ -1,7 +1,7 @@
 # std: bytes
 
 The modules of `std` that take bytes and make other bytes of them, whatever they mean, each alone, in SG, Go and Rust:
-`compression` and its `zip` (choice 4316). The modules of text and data have [a page of their own](README.md), and how anything here is
+`compression` and its `zip` (choice 4316), `hash` and `checksum` (choice 4317). The modules of text and data have [a page of their own](README.md), and how anything here is
 measured is in [How it is measured](../../benchmarks/method.md).
 
 ## Why these
@@ -9,11 +9,13 @@ measured is in [How it is measured](../../benchmarks/method.md).
 - **Nearly every answer of a web server leaves compressed**, and so do logs that are kept, packages, backups and pictures. The
   work is large and is done for every byte, so a library that is slow at it shows on the bill of the machine.
 - **An archive is what people send**: a document of Word, a sheet of Excel and an e-book are zip archives, and so is what a form for files gets.
+- **A hash stands behind nearly everything a service trusts**: a file is the one that was sent, a request comes from who says so, a token was
+  not changed. A checksum is in every gzip, every zip and every PNG, and picks the shard a key belongs to.
 - **Each is the call people know**: that of Go's library, or of the crate nearly every program of Rust takes for it, written as its
   documentation shows it, with nothing tuned.
-- They are in [`measure.py`](../measure.py), `std/compression` and `std/zip`, with their inputs.
+- They are in [`measure.py`](../measure.py), `std/compression`, `std/zip`, `std/hash` and `std/checksum`, with their inputs.
 
-**What had been seen before.** Seven of the ten cases were run on 21 November 2026, in SG and Rust; what they told is in
+**What had been seen before.** Thirteen of the seventeen cases were run on 21 November 2026, in SG and Rust; what they told is in
 [the library](../../benchmarks/library.md). So their first inputs are not new to us. New are the operations marked so below and **all
 of the second inputs**, which are not run while SG is mended (choice 4057).
 
@@ -84,15 +86,67 @@ it comes with, which deflate with `zlib-rs`, also [tuned](../../benchmarks/metho
 
 **Left out:** encrypted archives, which SG and Go do not open; archives past 4 GB, which are the same work with longer fields; and other methods than Deflate.
 
+## hash
+
+`Sha256`, `Sha384`, `Sha512` and `Hmac` of `std.hash`; `crypto/sha256`, `crypto/sha512` and `crypto/hmac` in Go; the crates `sha2` and `hmac` in
+Rust.
+
+| Operation | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `sha256` | The SHA-256 of a file, read 64 KB at a time | What `sha256sum` does, and what a store of files, a build and an upload do | 100 MB of a log, each piece that is read given to the hash whole | 100 MB of random bytes given to it 1,000 at a time, which is no whole number of its blocks of 64: what is left of a piece has to be kept and put before the next |
+| `sha512` **new** | The same with SHA-512 | The hash of Ed25519 and of the packages of npm; other instructions of the processor and blocks of 128 bytes | The log | SHA-384 of the random bytes, 1,000 at a time: the hash of many certificates, which is SHA-512 cut short |
+| `chain` | 32 bytes hashed ten million times, each time the hash of the one before | Short values: a token before it is stored, an id made of a name. Nothing is read, so what one call costs is seen | 32 bytes, one block | 64 bytes, the two hashes a node of a Merkle tree is made of: two blocks, the second of them nothing but what SHA-256 puts at the end |
+| `hmac` | Each line signed with HMAC-SHA-256 under one key | A token (JWT), a cookie, a link that was signed | 921,952 lines of about 107 bytes | 24,312 bodies of 4 KB in JSON, what one service tells another and signs (a webhook): the key hardly counts, the bytes do |
+
+**Whom it favours, and what to know.**
+
+- **All three hand the blocks to the processor** where it has instructions for them: for SHA-256 on ARM and x86-64, for SHA-512 on ARM. On x86-64 Go and Rust have
+  SHA-512 written out for AVX2, and SG works it out in SG, so a table of SHA-512 made on ARM says nothing of x86-64.
+- **`hmac` favours Go and Rust**, which take the key in once and keep what came of it from one line to the next (`Reset` in Go, a copy of the keyed value in Rust), as a
+  program with many texts under one key does. SG has no such call: `Hmac.sha256` takes the key in each time, which is two blocks more, where a line of the log takes three.
+- **SG wipes what it made of the key before `Hmac.sha256` returns, and has the processor take a time that does not depend on the values** while it works (choices 3321, 3363).
+  Go and Rust do neither of themselves. It costs SG time in `hmac`, on purpose.
+
+**Left out:** HKDF, which is a few HMACs; SHA-1 and MD5, which are broken, and SHA-3 and BLAKE3, none of which SG's library has; the comparison
+of two tags in a time that tells nothing, which alone takes too little time to tell; and a file on every core, which is [`hashsum`](../README.md).
+
+## checksum
+
+`Crc32` and `Adler32` of `std.hash`; `hash/crc32` and `hash/adler32` in Go; the crates `crc32fast` and `adler2` in Rust.
+
+| Operation | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `crc32` | The CRC-32 of a file, read 64 KB at a time | In every gzip, zip and PNG, and before each record of many logs of databases | 100 MB of a log, each piece that is read given to the checksum whole | 100 MB of random bytes given to it 1,000 at a time, as records come: the quickest ways begin only where a piece is large |
+| `adler32` | The Adler-32 of it, the same way | In every zlib text: PNG, and the answers of HTTP some servers call `deflate` | The log | 100 MB of the byte 255, from which its two sums grow as fast as they can: whoever takes the remainder too seldom is wrong here |
+| `lines` | The CRC-32 of each line | A checksum of short values, one call each | 921,952 lines of about 107 bytes | 10,000,000 keys of 4 to 16 bytes, as a cache or a queue has them when it picks the shard of each: hardly any bytes, so the call is what counts |
+
+**The builds.** Rust has two: `adler2`, which `miniz_oxide` takes when it is given no features, and once more `simd-adler32`, which `flate2` brings along when nothing is said, so that
+nearly every program of Rust that compresses has it. It takes many bytes at a time. Their CRC-32 is the same. Both are also
+[tuned](../../benchmarks/method.md), and all of them count.
+
+**Whom it favours, and what to know.**
+
+- **For CRC-32 all three have the processor's instructions**: a carry-less product, and on ARM the instruction for CRC-32 itself.
+- **For Adler-32 no processor has one.** Go's library and `adler2` have no code for one processor or another; SG's adds up in eight lanes, written in SG, and the C compiler makes of it what it can.
+- **`lines` reads the file as text in SG**, which checks that each line is UTF-8. Go and Rust read bytes. The same is so in `hmac` above. It is part of what SG's
+  `readLine` promises, and costs it a little time in both.
+
+**Left out:** CRC-32C and the CRCs of 64 bits, which SG does not have; and the hashes of maps, which are inside the maps of [the core](../core/README.md).
+
+The inputs of both are made here: the random bytes by [`inputs/bytes.sg`](../inputs/bytes.sg) and the bodies by [`inputs/json.sg`](../inputs/json.sg), of the seed 2, the keys and the bytes of 255 by
+`measure.py`. What the programs print is held to one another there, and to Python's `hashlib`, `hmac` and `zlib` in the tests of the compiler.
+
 ## Running
 
 ```sh
-python3 trials/measure.py std/compression std/zip            # checked, then measured
-python3 trials/measure.py std/compression std/zip --closing  # the second inputs
-python3 trials/measure.py std/compression std/zip --check    # only that every build says the same
+python3 trials/measure.py std/compression std/zip std/hash std/checksum            # checked, then measured
+python3 trials/measure.py std/compression std/zip std/hash std/checksum --closing  # the second inputs
+python3 trials/measure.py std/compression std/zip std/hash std/checksum --check    # only that every build says the same
 ```
 
 ## Changed since
 
 - **`compression records`** made a new compressor for each line in Rust until 24 December 2026, and keeps one since then, as people write it who have many; SG's program is as it was.
 - **`zip write`** is told the size of its parts since 24 December 2026, and the first input has the 10,000 bytes it always had.
+- **`hash` and `checksum`** are told how many bytes to give at a time, and `chain` how many it hashes, since 25 December 2026; the first inputs are as they were, 64 KB and 32 bytes.
+- **`hash hmac`** took the key in anew for each line in Rust until 25 December 2026, and takes it in once since then; SG's program is as it was.

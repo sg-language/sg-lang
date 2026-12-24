@@ -1,15 +1,18 @@
-// `checksum`: `std`'s CRC-32 and Adler-32 measured (choices 1553, 1629-1637, 1653, 1655). Three ways
+// `checksum`: `std`'s CRC-32 and Adler-32 measured (choices 1553, 1629-1637, 1653, 1655, 4317). Three ways
 // of using them:
 //
-//     checksum crc32 FILE      the CRC-32 of FILE, read a piece of 64 KB at a time
-//     checksum adler32 FILE    the Adler-32 of FILE, read the same way
-//     checksum lines FILE      the CRC-32 of each line of FILE, without its end (`\n` or `\r\n`);
-//                              how many lines, and every CRC-32 put together with XOR
+//     checksum crc32 FILE PIECE      the CRC-32 of FILE, read 64 KB at a time and given to the checksum PIECE
+//                                    bytes at a time
+//     checksum adler32 FILE PIECE    the Adler-32 of FILE, the same way
+//     checksum lines FILE            the CRC-32 of each line of FILE, without its end (`\n` or `\r\n`);
+//                                    how many lines, and every CRC-32 put together with XOR
 //
 // The checksums are printed in hexadecimal. A file that cannot be read is told on the standard
 // error, with exit code 1; a wrong use, with 2.
 
-Result<void, IoError> whole(read string path, bool crc) {
+const string Usage = "usage: checksum crc32|adler32 FILE PIECE | lines FILE"
+
+Result<void, IoError> whole(read string path, nint piece, bool crc) {
     var source = try File.open(path)
     var buffer = byte[65536]
     var c = Crc32()
@@ -19,10 +22,15 @@ Result<void, IoError> whole(read string path, bool crc) {
         if count == 0 {
             break
         }
-        if crc {
-            c.update(buffer[..count])
-        } else {
-            a.update(buffer[..count])
+        nint at = 0
+        while at < count {
+            nint end = (at + piece).min(count)
+            if crc {
+                c.update(buffer[at..end])
+            } else {
+                a.update(buffer[at..end])
+            }
+            at = end
         }
     }
     if crc {
@@ -48,15 +56,19 @@ Result<void, IoError> lines(read string path) {
 }
 
 void main(List<string> args) {
-    if args.length() != 2 || args[0] != "crc32" && args[0] != "adler32" && args[0] != "lines" {
-        printError("usage: checksum crc32 FILE | adler32 FILE | lines FILE")
-        exit(2)
-    }
     Result<void, IoError> result = Ok()
-    if args[0] == "lines" {
+    if args.length() == 3 && (args[0] == "crc32" || args[0] == "adler32") {
+        nint piece = nint.parse(args[2]) ?? 0
+        if piece < 1 {
+            printError(Usage)
+            exit(2)
+        }
+        result = whole(args[1], piece, args[0] == "crc32")
+    } else if args.length() == 2 && args[0] == "lines" {
         result = lines(args[1])
     } else {
-        result = whole(args[1], args[0] == "crc32")
+        printError(Usage)
+        exit(2)
     }
     match result {
         Ok => {}

@@ -137,6 +137,9 @@ JSON_INPUTS = {
     # The second input of `std/compression`: an answer of 16 KB a line (choice 4316).
     "pages": ("pages", 100, "pages-100.ndjson", 2),
     "small-pages": ("pages", 2, "pages-2.ndjson", 2),
+    # The second input of `std/hash`: what a service sends to another, 4 KB a line (choice 4317).
+    "bodies": ("bodies", 100, "bodies-100.ndjson", 2),
+    "small-bodies": ("bodies", 2, "bodies-2.ndjson", 2),
 }
 JSON_SEED = 1
 
@@ -169,6 +172,11 @@ OTHER_INPUTS = {
     "small-one-log": "one-log-2.zip",
     "one-film": "one-film-100.zip",
     "small-one-film": "one-film-2.zip",
+    # The second inputs of `std/checksum` (choice 4317).
+    "ones": "ones-100.bin",
+    "small-ones": "ones-2.bin",
+    "cache-keys": "cache-keys-10000000.txt",
+    "small-cache-keys": "cache-keys-1000.txt",
     "random-b64": "random-100.b64",
     "small-random-b64": "random-2.b64",
     # The second inputs of `std/encoding`, of another seed, and each 1,024 bytes in a Base64 of their own (choice 4306).
@@ -649,6 +657,19 @@ def base64_lines(source):
     return b"".join(base64.b64encode(source[at:at + 1024]) + b"\n" for at in range(0, len(source), 1024))
 
 
+def cache_keys(count):
+    """`count` names of 4 to 16 bytes, one a line, as a cache or a queue has them: small letters, digits and colons."""
+    rng = random.Random(SECOND_SEED)
+    lengths = [4 + b % 13 for b in rng.randbytes(count)]
+    letters = b"abcdefghijklmnopqrstuvwxyz0123456789:"
+    names = rng.randbytes(sum(lengths)).translate(bytes(letters[b % len(letters)] for b in range(256)))
+    lines, at = [], 0
+    for length in lengths:
+        lines.append(names[at:at + length])
+        at += length
+    return b"\n".join(lines) + b"\n"
+
+
 def other_input(placeholder):
     import gzip
     path = OUT / OTHER_INPUTS[placeholder]
@@ -670,6 +691,10 @@ def other_input(placeholder):
         path.write_bytes(gzip.compress(other_input("silesia").read_bytes(), compresslevel=6, mtime=0))
     elif placeholder in ("zeros", "small-zeros"):
         path.write_bytes(bytes(100_000_000 if placeholder == "zeros" else 2_000_000))
+    elif placeholder in ("ones", "small-ones"):
+        path.write_bytes(b"\xff" * (100_000_000 if placeholder == "ones" else 2_000_000))
+    elif placeholder in ("cache-keys", "small-cache-keys"):
+        path.write_bytes(cache_keys(10_000_000 if placeholder == "cache-keys" else 1000))
     elif placeholder.removeprefix("small-") in ("mixed", "deep", "document", "package", "one-log", "one-film"):
         write_zip(path, zip_entries(placeholder))
     elif placeholder == "bad-lines":
@@ -1297,32 +1322,64 @@ TRIALS_CASES = {
     },
     "std/hash": {
         "check": [
-            ("a small file, hashed", ["sha256", "{small}"], None),
-            ("an empty file, hashed", ["sha256", "{empty}"], None),
-            ("1,000 hashes, chained", ["chain", "1000"], None),
+            ("a small file, SHA-256", ["sha256", "{small}", "65536"], None),
+            ("a small file, SHA-384", ["sha384", "{small}", "65536"], None),
+            ("a small file, SHA-512", ["sha512", "{small}", "65536"], None),
+            ("a small file given 1,000 bytes at a time, SHA-256", ["sha256", "{small-bytes}", "1000"], None),
+            ("a small file given 1,000 bytes at a time, SHA-384", ["sha384", "{small-bytes}", "1000"], None),
+            ("a small file given a byte at a time, SHA-512", ["sha512", "{small-bytes}", "1"], None),
+            ("an empty file, SHA-256", ["sha256", "{empty}", "65536"], None),
+            ("an empty file, SHA-384", ["sha384", "{empty}", "65536"], None),
+            ("an empty file, SHA-512", ["sha512", "{empty}", "65536"], None),
+            ("1,000 hashes, chained", ["chain", "1000", "32"], None),
+            ("1,001 nodes of a tree", ["chain", "1001", "64"], None),
             ("each line of a small file, signed", ["hmac", "{small}"], None),
+            ("bodies of 4 KB, each signed", ["hmac", "{small-bodies}"], None),
+            ("an empty file, signed", ["hmac", "{empty}"], None),
             ("a missing file", ["hmac", "missing.txt"], None),
-            ("a wrong use", ["chain", "many"], None),
+            ("a wrong use", ["chain", "many", "32"], None),
+            ("a chain of 48 bytes", ["chain", "10", "48"], None),
+            ("pieces of no bytes", ["sha256", "{small}", "0"], None),
         ],
         "measure": [
-            ("100 MB of a log, hashed", ["sha256", "{text}"], None),
-            ("10,000,000 hashes, chained", ["chain", "10000000"], None),
+            ("100 MB of a log, SHA-256", ["sha256", "{text}", "65536"], None),
+            ("100 MB of a log, SHA-512", ["sha512", "{text}", "65536"], None),
+            ("10,000,000 hashes, chained", ["chain", "10000000", "32"], None),
             ("921,952 lines, each signed", ["hmac", "{text}"], None),
+        ],
+        "closing": [
+            ("100 MB given 1,000 bytes at a time, SHA-256", ["sha256", "{bytes}", "1000"], None),
+            ("100 MB given 1,000 bytes at a time, SHA-384", ["sha384", "{bytes}", "1000"], None),
+            ("10,000,000 nodes of a tree, each of two hashes", ["chain", "10000000", "64"], None),
+            ("24,312 bodies of 4 KB, each signed", ["hmac", "{bodies}"], None),
         ],
     },
     "std/checksum": {
         "check": [
-            ("a small file, CRC-32", ["crc32", "{small}"], None),
-            ("a small file, Adler-32", ["adler32", "{small}"], None),
-            ("an empty file, Adler-32", ["adler32", "{empty}"], None),
+            ("a small file, CRC-32", ["crc32", "{small}", "65536"], None),
+            ("a small file, Adler-32", ["adler32", "{small}", "65536"], None),
+            ("a small file given 1,000 bytes at a time, CRC-32", ["crc32", "{small-bytes}", "1000"], None),
+            ("a small file given a byte at a time, CRC-32", ["crc32", "{small-bytes}", "1"], None),
+            ("a small file given a byte at a time, Adler-32", ["adler32", "{small-bytes}", "1"], None),
+            ("2 MB of the largest byte, Adler-32", ["adler32", "{small-ones}", "65536"], None),
+            ("2 MB of the largest byte given 7,777 at a time, Adler-32", ["adler32", "{small-ones}", "7777"], None),
+            ("an empty file, CRC-32", ["crc32", "{empty}", "65536"], None),
+            ("an empty file, Adler-32", ["adler32", "{empty}", "65536"], None),
             ("each line of a small file, CRC-32", ["lines", "{small}"], None),
-            ("a missing file", ["crc32", "missing.txt"], None),
-            ("a wrong use", ["sum", "{small}"], None),
+            ("1,000 keys of a cache, each a CRC-32", ["lines", "{small-cache-keys}"], None),
+            ("a missing file", ["crc32", "missing.txt", "65536"], None),
+            ("a wrong use", ["sum", "{small}", "65536"], None),
+            ("pieces of no bytes", ["crc32", "{small}", "0"], None),
         ],
         "measure": [
-            ("100 MB of a log, CRC-32", ["crc32", "{text}"], None),
-            ("100 MB of a log, Adler-32", ["adler32", "{text}"], None),
+            ("100 MB of a log, CRC-32", ["crc32", "{text}", "65536"], None),
+            ("100 MB of a log, Adler-32", ["adler32", "{text}", "65536"], None),
             ("921,952 lines, each a CRC-32", ["lines", "{text}"], None),
+        ],
+        "closing": [
+            ("100 MB given 1,000 bytes at a time, CRC-32", ["crc32", "{bytes}", "1000"], None),
+            ("100 MB of the largest byte, Adler-32", ["adler32", "{ones}", "65536"], None),
+            ("10,000,000 keys of a cache, each a CRC-32", ["lines", "{cache-keys}"], None),
         ],
     },
     "std/streams": {
@@ -1882,6 +1939,8 @@ RUST_FEATURES = {
     # The site's program without the tree it makes of the whole list before it writes it (choice 4313).
     "public/json-serde": [("Rust direct", ["--bin", "json-serde-direct"])],
     "std/compression": [("Rust zlib-rs", ["--features", "zlib-rs"])],
+    # The Adler-32 `flate2` brings along when nothing is said (choice 4317).
+    "std/checksum": [("Rust simd-adler32", ["--features", "simd-adler32"])],
     # The library of C and assembly rustls takes by itself, with `ring`'s calls (choice 4046).
     "std/crypto": [("Rust aws-lc-rs", ["--no-default-features", "--features", "aws-lc-rs"])],
     # Its page names the feature for a program that makes many (choice 4044).
@@ -1905,6 +1964,7 @@ LEFT_OUT = {
     "std/requests": {"Go": {"json_v2.go"}, "Go json/v2": {"json_v1.go"}},
     "std/compression": {"Go": {"codec_klauspost.go"}, "Go klauspost": {"codec_std.go"}},
     "std/zip": {"Go": {"codec_klauspost.go"}, "Go klauspost": {"codec_std.go"}},
+    "std/checksum": {"Rust": {"with_simd.rs"}, "Rust simd-adler32": {"with_adler2.rs"}},
     "std/command_line": {"Rust": {"with_lexopt.rs"}, "Rust lexopt": {"with_clap.rs"}},
 }
 

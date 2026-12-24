@@ -20,6 +20,7 @@ version = "0.1.0"
 dependencies = [
  "adler2",
  "crc32fast",
+ "simd-adler32",
 ]
 
 [[package]]
@@ -30,3 +31,9 @@ checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
 dependencies = [
  "cfg-if",
 ]
+
+[[package]]
+name = "simd-adler32"
+version = "0.3.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"

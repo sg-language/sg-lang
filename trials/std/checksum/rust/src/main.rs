@@ -1,35 +1,37 @@
-//! `checksum`: `std`'s CRC-32 and Adler-32 measured against `crc32fast` and `adler2` (choices 1553,
-//! 1629-1637, 1653, 1655). Three ways of using them:
-//!
-//!     checksum crc32 FILE      the CRC-32 of FILE, read a piece of 64 KB at a time
-//!     checksum adler32 FILE    the Adler-32 of FILE, read the same way
-//!     checksum lines FILE      the CRC-32 of each line of FILE, without its end (`\n` or `\r\n`);
-//!                              how many lines, and every CRC-32 put together with XOR
-//!
-//! The checksums are printed in hexadecimal. A file that cannot be read is told on the standard
-//! error, with exit code 1; a wrong use, with 2.
+//! `checksum` in Rust, on `crc32fast` and, for Adler-32, `adler2` or, built with the feature `simd-adler32`, the
+//! crate of that name (choices 1553, 1629-1637, 1653, 1655, 4317). See ../../sg/checksum.sg for the ways of using it
+//! and what it prints.
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read};
 use std::process::exit;
 
-fn whole(path: &str, crc: bool) -> io::Result<u32> {
+#[cfg_attr(not(feature = "simd-adler32"), path = "with_adler2.rs")]
+#[cfg_attr(feature = "simd-adler32", path = "with_simd.rs")]
+mod adler;
+
+const USAGE: &str = "usage: checksum crc32|adler32 FILE PIECE | lines FILE";
+
+fn whole(path: &str, piece: usize, crc: bool) -> io::Result<()> {
     let mut source = File::open(path)?;
     let mut buffer = vec![0u8; 65536];
     let mut c = crc32fast::Hasher::new();
-    let mut a = adler2::Adler32::new();
+    let mut a = adler::Adler32::new();
     loop {
         let count = source.read(&mut buffer)?;
         if count == 0 {
             break;
         }
-        if crc {
-            c.update(&buffer[..count]);
-        } else {
-            a.write_slice(&buffer[..count]);
+        for part in buffer[..count].chunks(piece) {
+            if crc {
+                c.update(part);
+            } else {
+                adler::add(&mut a, part);
+            }
         }
     }
-    Ok(if crc { c.finalize() } else { a.checksum() })
+    println!("{:08x}", if crc { c.finalize() } else { adler::value(&a) });
+    Ok(())
 }
 
 fn lines(path: &str) -> io::Result<()> {
@@ -55,15 +57,21 @@ fn lines(path: &str) -> io::Result<()> {
     Ok(())
 }
 
+fn wrong_use() -> ! {
+    eprintln!("{USAGE}");
+    exit(2);
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() != 2 || !["crc32", "adler32", "lines"].contains(&args[0].as_str()) {
-        eprintln!("usage: checksum crc32 FILE | adler32 FILE | lines FILE");
-        exit(2);
-    }
-    let result = match args[0].as_str() {
-        "lines" => lines(&args[1]),
-        mode => whole(&args[1], mode == "crc32").map(|sum| println!("{sum:08x}")),
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result = match words[..] {
+        [kind @ ("crc32" | "adler32"), path, piece] => match piece.parse() {
+            Err(_) | Ok(0) => wrong_use(),
+            Ok(piece) => whole(path, piece, kind == "crc32"),
+        },
+        ["lines", path] => lines(path),
+        _ => wrong_use(),
     };
     if let Err(e) = result {
         eprintln!("checksum: {}: {e}", args[1]);
