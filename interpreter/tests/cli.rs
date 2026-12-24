@@ -3213,11 +3213,12 @@ fn std_trial(dir: &Path, module: &str) -> (String, String) {
     (source, built)
 }
 
-/// The trial of `std`'s calendar and clocks (choices 1667, 1668), run small: the SG program,
+/// The trial of `std`'s calendar and clocks (choices 1667, 1668, 4307), run small: the SG program,
 /// interpreted and compiled, writes 1,000 moments as `chrono` does, reads seven moments of RFC 3339
 /// (before 1970, with offsets of either sign and fractions of one to nine digits) to the seconds
-/// `chrono` reads, and, where the system has the time zone, sees 1,000 moments in Istanbul as
-/// `chrono` sees them.
+/// `chrono` reads, writes and reads the dates of HTTP as Go and the crate `httpdate` do, refusing the
+/// same texts, and, where the system has the time zones, sees 1,000 moments in Istanbul and as many in
+/// New York as `chrono` sees them. The moments of a log that `trials/inputs/time.sg` makes are in order.
 #[test]
 fn the_trial_of_time() {
     if !has_compiler() {
@@ -3231,35 +3232,59 @@ fn the_trial_of_time() {
          2199-12-31T23:59:59.123456789+14:00\n2000-02-29T12:00:00.01-05:45\n1987-03-14T22:05:41.0274+05:45\n",
     )
     .unwrap();
-    let compiled = |args: &[&str]| {
-        ran(&Command::new(&built).args(args).env("TZ", "Europe/Istanbul").current_dir(&dir).stdin(Stdio::null()).finished())
+    let compiled_in = |zone: &str, args: &[&str]| {
+        ran(&Command::new(&built).args(args).env("TZ", zone).current_dir(&dir).stdin(Stdio::null()).finished())
     };
-    let interpreted = |args: &[&str]| {
+    let interpreted_in = |zone: &str, args: &[&str]| {
         let mut words = vec![source.as_str()];
         words.extend_from_slice(args);
-        ran(&Command::new(env!("CARGO_BIN_EXE_sg")).args(words).env("TZ", "Europe/Istanbul").current_dir(&dir).stdin(Stdio::null()).finished())
+        ran(&Command::new(env!("CARGO_BIN_EXE_sg")).args(words).env("TZ", zone).current_dir(&dir).stdin(Stdio::null()).finished())
     };
-    let cases: [(&[&str], &str); 3] = [
-        (&["format", "1000"], "moments 1000\ncharacters 25273\nsum 53997\n"),
+    let compiled = |args: &[&str]| compiled_in("Europe/Istanbul", args);
+    let interpreted = |args: &[&str]| interpreted_in("Europe/Istanbul", args);
+    let cases: [(&[&str], &str); 7] = [
+        (&["format", "1000", "mixed"], "moments 1000\ncharacters 25273\nsum 53997\n"),
+        (&["format", "1000", "whole"], "moments 1000\ncharacters 20000\nsum 54689\n"),
         (&["parse", "moments.txt"], "lines 7\nseconds 8339006144\nnanoseconds 1660856788\noffsets 10800\n"),
-        (&["clock", "1000"], "reads 1000\nforward true\n"),
+        (&["clock", "1000", "steady"], "reads 1000\nforward true\n"),
+        (&["clock", "1000", "wall"], "reads 1000\nnear true\n"),
+        (&["http-date", "1000", "good"], "dates 1000\nrefused 0\nseconds 1445791243858\ncharacters 29000\nsum 60193\n"),
+        (&["http-date", "1024", "mixed"], "dates 1024\nrefused 256\nseconds 1116694859376\ncharacters 22272\nsum 46129\n"),
     ];
     for (args, expected) in cases {
         assert_eq!(interpreted(args), (0, expected.to_string(), String::new()), "{args:?}, interpreted");
         assert_eq!(compiled(args), (0, expected.to_string(), String::new()), "{args:?}, compiled");
     }
     // `TZ` names a zone of the tz database only where the system has one (not on Windows).
-    let local = compiled(&["local", "1000"]);
-    assert_eq!(interpreted(&["local", "1000"]), local, "local, interpreted and compiled");
-    if Path::new("/usr/share/zoneinfo/Europe/Istanbul").exists() {
-        assert_eq!(local, (0, "moments 1000\noffsets 9839376\nparts 2111618\n".to_string(), String::new()));
+    let zones = [
+        ("Europe/Istanbul", "far", "moments 1000\noffsets 9839376\nparts 2111618\n"),
+        ("America/New_York", "near", "moments 1000\noffsets -15602400\nparts 2088618\n"),
+    ];
+    for (zone, span, expected) in zones {
+        let local = compiled_in(zone, &["local", "1000", span]);
+        assert_eq!(interpreted_in(zone, &["local", "1000", span]), local, "{zone}, interpreted and compiled");
+        if Path::new("/usr/share/zoneinfo").join(zone).exists() {
+            assert_eq!(local, (0, expected.to_string(), String::new()), "{zone}");
+        }
     }
+    // The first megabyte of a log: 24 letters a line, each moment no earlier than the last.
+    let input = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("trials/inputs/time.sg");
+    let maker = program(&dir, "time-input").to_string_lossy().into_owned();
+    assert_eq!(ran(&sg(&dir, &["build", &input.to_string_lossy(), "--release", "-o", &maker])), (0, String::new(), String::new()));
+    let made = Command::new(&maker).args(["1", "2", "log"]).current_dir(&dir).stdin(Stdio::null()).finished();
+    let lines: Vec<&[u8]> = made.stdout.strip_suffix(b"\n").unwrap().split(|&b| b == b'\n').collect();
+    assert!(lines.is_sorted() && lines.iter().all(|line| line.len() == 24 && line.ends_with(b"Z")), "{} lines", lines.len());
+    std::fs::write(dir.join("log.txt"), &made.stdout).unwrap();
+    let read = compiled(&["parse", "log.txt"]);
+    assert!(read.0 == 0 && read.1.starts_with(&format!("lines {}\n", lines.len())) && read.1.ends_with("offsets 0\n"), "{read:?}");
     assert_eq!(compiled(&["parse", "missing.txt"]).0, 1, "a missing file");
     std::fs::write(dir.join("bad.txt"), "2026-11-21T23:30:05Z\n2026-02-30T00:00:00Z\n").unwrap();
     let bad = compiled(&["parse", "bad.txt"]);
     assert_eq!(bad.0, 1, "not a moment");
     assert!(bad.2.contains("line 2"), "{bad:?}");
-    assert_eq!(compiled(&["format", "many"]).0, 2, "a wrong use");
+    for wrong in [&["format", "many", "mixed"][..], &["format", "10"], &["clock", "10", "near"], &["http-date", "10", "whole"]] {
+        assert_eq!(compiled(wrong).0, 2, "a wrong use: {wrong:?}");
+    }
 }
 
 /// The trials of `std`'s command line, environment and paths (choices 1795-1802), run small: the SG
@@ -3525,10 +3550,11 @@ fn run_both_ways(dir: &Path, source: &Path, name: &str, cases: &[(Vec<&str>, i32
     }
 }
 
-/// The trials of `Uuid`, `Url`, `decimal` and `Regex` (choices 4042 to 4044, 4304, 4306), run small, interpreted
+/// The trials of `Uuid`, `Url`, `decimal` and `Regex` (choices 4042 to 4044, 4304, 4306, 4307), run small, interpreted
 /// and compiled: each prints what its versions in Go and in Rust print. Every line that
-/// `trials/inputs/access.sg` makes is one the pattern of an access log takes apart, and every long one of
-/// `trials/inputs/url.sg` is an address of 1 to 2 KB and a little.
+/// `trials/inputs/access.sg` makes is one the pattern of an access log takes apart, every long one of
+/// `trials/inputs/url.sg` is an address of 1 to 2 KB and a little, and the long amounts of `trials/inputs/decimal.sg`
+/// add up to what Python's `decimal` gives.
 #[test]
 fn the_trials_of_uuid_url_decimal_and_regex() {
     if !has_compiler() {
@@ -3541,6 +3567,7 @@ fn the_trials_of_uuid_url_decimal_and_regex() {
     std::fs::write(dir.join("long-urls.txt"), long).unwrap();
     std::fs::write(dir.join("bad-urls.txt"), "https://exa mple.com/\n").unwrap();
     std::fs::write(dir.join("amounts.txt"), "12.50\n-7\n0.0375\n1000000\n").unwrap();
+    std::fs::write(dir.join("long-amounts.txt"), "-7312.482915730164829105\n0.000000000000000001\n999999.123456789012\n").unwrap();
     std::fs::write(dir.join("bad-amounts.txt"), "1.2.3\n").unwrap();
     let log = "2026-11-01T00:00:02Z INFO  ada39@example.com PUT /api/items/710 in 762 ms: lock Größe\r\n\
                2026-11-01T00:00:03Z TRACE alan46@example.com GET /login3497 in 809 ms: fetched 日本\n";
@@ -3551,7 +3578,7 @@ fn the_trials_of_uuid_url_decimal_and_regex() {
                   \"https://shop.example.com/\" \"curl/8.11.0\"\n";
     std::fs::write(dir.join("access.log"), access).unwrap();
     std::fs::write(dir.join("words.txt"), "Größe STRAßE güneş GÜNEŞ Москва МОСКВА 日本 123\n").unwrap();
-    let cases: [(&str, &[&str], i32, &str); 47] = [
+    let cases: [(&str, &[&str], i32, &str); 53] = [
         ("uuid", &["v4", "1000", "alone"], 0, "ids 1000\nnamed true\nbits near half true\n"),
         ("uuid", &["v4", "1500", "batches"], 0, "ids 1500\nnamed true\nbits near half true\n"),
         ("uuid", &["v7", "1000", "alone"], 0, "ids 1000\nnamed true\nin time true\nbits near half true\n"),
@@ -3573,12 +3600,23 @@ fn the_trials_of_uuid_url_decimal_and_regex() {
         ("url", &["build", "64", "letters"], 0, "addresses 64\nbytes 7710\nsum 5069\n"),
         ("url", &["build", "many", "plain"], 2, ""),
         ("url", &["build", "1", "far"], 2, ""),
-        ("decimal", &["parse", "amounts.txt"], 0, "amounts 4\ntotal 1000005.5375\n"),
-        ("decimal", &["parse", "bad-amounts.txt"], 1, ""),
-        ("decimal", &["add", "1000"], 0, "amounts 1000\ntotal 5066224.58\n"),
-        ("decimal", &["invoice", "1000"], 0, "lines 1000\nnet 253450418.86\ntax 26531647.14\ntotal 279982066.00\n"),
-        ("decimal", &["divide", "1000"], 0, "amounts 1000\ntotal 261020.2634\n"),
-        ("decimal", &["write", "1000"], 0, "amounts 1000\nbytes 6887\nsum 51431\n"),
+        ("decimal", &["parse", "amounts.txt", "short"], 0, "amounts 4\ntotal 1000005.5375\n"),
+        ("decimal", &["parse", "long-amounts.txt", "long"], 0, "amounts 3\ntotal 992686.640541058847170896\n"),
+        ("decimal", &["parse", "bad-amounts.txt", "short"], 1, ""),
+        ("decimal", &["add", "1000", "short"], 0, "amounts 1000\ntotal 5066224.58\n"),
+        ("decimal", &["add", "1000", "long"], 0, "amounts 1000\ntotal 59352.985415840339354667\n"),
+        ("decimal", &["invoice", "1000", "short"], 0, "lines 1000\nnet 253450418.86\ntax 26531647.14\ntotal 279982066.00\n"),
+        (
+            "decimal",
+            &["invoice", "1000", "long"],
+            0,
+            "lines 1000\nnet 436563.215478908160151589\ntax -1499946.819045793623491512\ntotal -1063383.603566885463339923\n",
+        ),
+        ("decimal", &["divide", "1000", "short"], 0, "amounts 1000\ntotal 261020.2634\n"),
+        ("decimal", &["divide", "1000", "long"], 0, "amounts 1000\ntotal -22061.94848357\n"),
+        ("decimal", &["write", "1000", "short"], 0, "amounts 1000\nbytes 6887\nsum 51431\n"),
+        ("decimal", &["write", "1000", "long"], 0, "amounts 1000\nbytes 23354\nsum 51854\n"),
+        ("decimal", &["add", "1000", "wide"], 2, ""),
         ("regex", &["find", "[a-z]+[0-9]+@example\\.com", "t.log"], 0, "matches 2\nstarts 143\nbytes 35\n"),
         ("regex", &["find", "a(", "t.log"], 2, ""),
         ("regex", &["find", "\\p{L}+", "words.txt"], 0, "matches 7\nstarts 183\nbytes 58\n"),
@@ -3606,7 +3644,7 @@ fn the_trials_of_uuid_url_decimal_and_regex() {
                   01a2a747-5687-7084-962b-1967c90789ba\n01a2a747-5687-79ee-a263-183773ef6508\n01a2a747-5688-70f3-85a2-e18941c3936b\n\
                   01a2a747-5689-7561-92c6-1eeb27a21187\n01a2a747-568b-7aaf-a7cd-5f9ec8c694cc\n01a2a747-568d-7073-a9a6-100461edd57a\n\
                   01a2a747-568d-7fbc-88b8-94e1401ed25b\n";
-    let makers = ["access", "url"].map(|input| (input, program(&dir, &format!("{input}-input")).to_string_lossy().into_owned()));
+    let makers = ["access", "url", "decimal"].map(|input| (input, program(&dir, &format!("{input}-input")).to_string_lossy().into_owned()));
     let trials: Vec<(&str, (String, String))> = std::thread::scope(|s| {
         for (input, maker) in &makers {
             let dir = &dir;
@@ -3638,6 +3676,10 @@ fn the_trials_of_uuid_url_decimal_and_regex() {
     std::fs::write(dir.join("made.txt"), &made.stdout).unwrap();
     let taken = ran(&Command::new(built("url")).args(["parse", "made.txt"]).current_dir(&dir).stdin(Stdio::null()).finished());
     assert!(taken.0 == 0 && taken.1.starts_with("addresses 20\n"), "{taken:?}");
+    let made = Command::new(&makers[2].1).args(["200", "2", "long"]).current_dir(&dir).stdin(Stdio::null()).finished();
+    std::fs::write(dir.join("made-amounts.txt"), &made.stdout).unwrap();
+    let taken = ran(&Command::new(built("decimal")).args(["parse", "made-amounts.txt", "long"]).current_dir(&dir).stdin(Stdio::null()).finished());
+    assert_eq!(taken, (0, "amounts 200\ntotal 2747092.778560574553122027\n".to_string(), String::new()));
     let made = Command::new(&makers[0].1).args(["1", "7"]).current_dir(&dir).stdin(Stdio::null()).finished();
     assert!(made.status.success() && made.stdout.is_ascii());
     std::fs::write(dir.join("made.log"), &made.stdout).unwrap();
@@ -3745,7 +3787,7 @@ fn a_program_run_beside_a_task_writes_as_it_goes() {
 }
 
 /// The trials of typed JSON, of `Date` and `TimeOfDay` and of programs started (choices 4042 and
-/// 4047, 4302), run small, interpreted and compiled: each prints what its versions in Go and in Rust print.
+/// 4047, 4302, 4307), run small, interpreted and compiled: each prints what its versions in Go and in Rust print.
 #[test]
 fn the_trials_of_json_typed_date_and_process() {
     if !has_compiler() {
@@ -3761,7 +3803,7 @@ fn the_trials_of_json_typed_date_and_process() {
     std::fs::write(dir.join("bad.ndjson"), "{\"id\":1}\n").unwrap();
     let whole = "records 2\nbytes 147\ntags 2\nevents 1\nwhole 24345\nsum -78992.675\n";
     // The trial, its arguments, its exit code and what it prints.
-    let cases: [(&str, &[&str], i32, &str); 19] = [
+    let cases: [(&str, &[&str], i32, &str); 25] = [
         ("json_typed", &["read", "two.json"], 0, whole),
         ("json_typed", &["lines", "two.ndjson"], 0, whole),
         ("json_typed", &["stream", "two.ndjson"], 0, whole),
@@ -3771,11 +3813,17 @@ fn the_trials_of_json_typed_date_and_process() {
         ("json_typed", &["lines", "bad.ndjson"], 1, ""),
         ("json_typed", &["read", "two.ndjson"], 1, ""),
         ("json_typed", &["write", "two.json", "often"], 2, ""),
-        ("date", &["parse", "2000"], 0, "days 2000\nsum 40939070151\n"),
-        ("date", &["write", "2000"], 0, "days 2000\nbytes 20000\nsum 99645\n"),
-        ("date", &["days", "2000"], 0, "steps 2000\nbetween 108248\nsundays 270\nsum 31115\n"),
-        ("date", &["months", "2000"], 0, "steps 2000\nsum 49138031\n"),
-        ("date", &["times", "2000"], 0, "times 2000\nsum 88082804\n"),
+        ("date", &["parse", "2000", "far"], 0, "days 2000\nsum 40939070151\n"),
+        ("date", &["parse", "2000", "near"], 0, "days 2000\nsum 40519513029\n"),
+        ("date", &["write", "2000", "far"], 0, "days 2000\nbytes 20000\nsum 99645\n"),
+        ("date", &["write", "2000", "near"], 0, "days 2000\nbytes 20000\nsum 98682\n"),
+        ("date", &["days", "2000", "far"], 0, "steps 2000\nbetween 108248\nsundays 270\nsum 31115\n"),
+        ("date", &["days", "2000", "near"], 0, "steps 2000\nbetween -5210\nsundays 230\nsum 31845\n"),
+        ("date", &["months", "2000", "far"], 0, "steps 2000\nsum 49138031\n"),
+        ("date", &["months", "2000", "near"], 0, "steps 2000\nsum 48634298\n"),
+        ("date", &["times", "2000", "far"], 0, "times 2000\nsum 88082804\n"),
+        ("date", &["times", "2000", "near"], 0, "times 2000\nsum 88034439\n"),
+        ("date", &["days", "2000", "wide"], 2, ""),
         ("process", &["run", "3"], 0, "runs 3\n"),
         ("process", &["output", "11"], 0, "runs 11\nbytes 78\n"),
         ("process", &["many", "11", "4"], 0, "runs 11\nbytes 78\n"),

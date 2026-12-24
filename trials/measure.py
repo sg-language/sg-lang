@@ -36,8 +36,8 @@ must come out the same everywhere but is too large for the standard output (Base
 of Unicode) is written into `{out}` too and held to what Python's `base64` and `unicodedata` make
 of the input (1660, 1662). What a log writes on the standard error is held to its form, each line a
 time to the millisecond, the level and the message, and the messages, in order of their text, must
-be the same everywhere (1670). Every program runs with `TZ=Europe/Istanbul` and without `SG_LOG` or
-`RUST_LOG` (1668, 1670). The addresses `std/net` writes into `{out}` are held to what Python's
+be the same everywhere (1670). Every program runs with `TZ=Europe/Istanbul`, or the time zone its case names (4308), and
+without `SG_LOG` or `RUST_LOG` (1668, 1670). The addresses `std/net` writes into `{out}` are held to what Python's
 `ipaddress` writes of each line of the input (1681). `kv` runs in a folder made anew before each run, empty or
 with a log Python wrote (`{kvdir}`), and the log it leaves is held to be the same, byte for byte, in every
 build (1845); a case marked `once` is measured once after its warming run, being the disk's time (1849). `hashsum`
@@ -175,6 +175,12 @@ OTHER_INPUTS = {
     "small-access": "access-2.log",
     "time": "time-100.txt",
     "small-time": "time-2.txt",
+    # The second inputs of `std/time` and `std/decimal`, of another seed and of a shape of their own (choice 4307).
+    "log-time": "time-log-100.txt",
+    "small-log-time": "time-log-2.txt",
+    "bad-time": "time-bad.txt",
+    "long-amounts": "amounts-long-5000000.txt",
+    "small-long-amounts": "amounts-long-1000.txt",
     "urls": "urls-1000000.txt",
     "small-urls": "urls-1000.txt",
     # The second input of `std/url`, of another seed and of a shape of its own (choice 4306).
@@ -573,13 +579,15 @@ def other_input(placeholder):
             run([SG, "build", TRIALS / "inputs" / "access.sg", "--release", "-o", maker])
         with open(path, "wb") as f:
             subprocess.run([maker, "100" if placeholder == "access" else "2", str(SECOND_SEED)], stdout=f, check=True)
-    elif placeholder in ("time", "small-time"):
-        maker = OUT / "time-input"
+    elif placeholder in ("time", "small-time", "log-time", "small-log-time"):
+        # A maker of before the moments of a log knows none.
+        maker = OUT / ("time-log-input" if "log" in placeholder else "time-input")
         if not maker.exists():
             run([SG, "build", TRIALS / "inputs" / "time.sg", "--release", "-o", maker])
         with open(path, "wb") as f:
-            megabytes = "100" if placeholder == "time" else "2"
-            subprocess.run([maker, megabytes, str(TIME_SEED)], stdout=f, check=True)
+            megabytes = "2" if placeholder.startswith("small-") else "100"
+            words = [str(SECOND_SEED), "log"] if "log" in placeholder else [str(TIME_SEED)]
+            subprocess.run([maker, megabytes, *words], stdout=f, check=True)
     elif placeholder in ("addresses", "small-addresses"):
         maker = OUT / "address-input"
         if not maker.exists():
@@ -587,9 +595,9 @@ def other_input(placeholder):
         with open(path, "wb") as f:
             count = "10000000" if placeholder == "addresses" else "1000"
             subprocess.run([maker, count, str(ADDRESS_SEED)], stdout=f, check=True)
-    elif placeholder in ("urls", "small-urls", "long-urls", "small-long-urls", "amounts", "small-amounts"):
+    elif placeholder.split("-")[-1] in ("urls", "amounts"):
         kind, seed = ("url", URL_SEED) if placeholder.endswith("urls") else ("decimal", DECIMAL_SEED)
-        # A maker of before the long addresses knows none.
+        # A maker of before the long addresses and amounts knows none.
         maker = OUT / (f"{kind}-long-input" if "long" in placeholder else f"{kind}-input")
         if not maker.exists():
             run([SG, "build", TRIALS / "inputs" / f"{kind}.sg", "--release", "-o", maker])
@@ -598,6 +606,8 @@ def other_input(placeholder):
             subprocess.run([maker, path.stem.split("-")[-1], *words], stdout=f, check=True)
     elif placeholder == "bad-url":
         path.write_bytes(b"https://example.com/a\nhttps://exa mple.com/\n")
+    elif placeholder == "bad-time":
+        path.write_bytes(b"2026-12-24T09:41:30Z\n2026-02-30T00:00:00Z\n")
     elif placeholder == "bad-amount":
         path.write_bytes(b"12.50\n1.2.3\n")
     elif placeholder.startswith("jq-"):
@@ -1252,19 +1262,35 @@ TRIALS_CASES = {
     },
     "std/time": {
         "check": [
-            ("1,000 moments, written", ["format", "1000"], None),
+            ("1,000 moments, written", ["format", "1000", "mixed"], None),
+            ("1,000 whole seconds, written", ["format", "1000", "whole"], None),
             ("a small file of moments, read", ["parse", "{small-time}"], None),
-            ("1,000 moments, in the time zone", ["local", "1000"], None),
-            ("the clock, read 1,000 times", ["clock", "1000"], None),
+            ("a small file of the moments of a log, read", ["parse", "{small-log-time}"], None),
+            ("1,000 moments, in the time zone", ["local", "1000", "far"], None),
+            ("1,000 moments of ten years, in New York", ["local", "1000", "near"], None, "TZ=America/New_York"),
+            ("the clock, read 1,000 times", ["clock", "1000", "steady"], None),
+            ("the clock of the calendar, read 1,000 times", ["clock", "1000", "wall"], None),
+            ("2,000 dates of HTTP, written and read", ["http-date", "2000", "good"], None),
+            ("2,000 dates others may send, one in four none", ["http-date", "2000", "mixed"], None),
+            ("a day there is not", ["parse", "{bad-time}"], None),
             ("not moments", ["parse", "{readme}"], None),
             ("a missing file", ["parse", "missing.txt"], None),
-            ("a wrong use", ["format", "many"], None),
+            ("a wrong use", ["format", "many", "mixed"], None),
+            ("a wrong form", ["clock", "10", "near"], None),
         ],
         "measure": [
-            ("10,000,000 moments, written in ISO 8601", ["format", "10000000"], None),
+            ("10,000,000 moments, written in ISO 8601", ["format", "10000000", "mixed"], None),
             ("3,407,285 moments in RFC 3339, read", ["parse", "{time}"], None),
-            ("1,000,000 moments, in the time zone", ["local", "1000000"], None),
-            ("the clock, read 10,000,000 times", ["clock", "10000000"], None),
+            ("1,000,000 moments, in the time zone", ["local", "1000000", "far"], None),
+            ("the clock, read 10,000,000 times", ["clock", "10000000", "steady"], None),
+            ("5,000,000 dates of HTTP, written and read", ["http-date", "5000000", "good"], None),
+        ],
+        "closing": [
+            ("10,000,000 whole seconds, written in ISO 8601", ["format", "10000000", "whole"], None),
+            ("100 MB of the moments of a log, read", ["parse", "{log-time}"], None),
+            ("2,000,000 moments of ten years, in New York", ["local", "2000000", "near"], None, "TZ=America/New_York"),
+            ("the clock of the calendar, read 20,000,000 times", ["clock", "20000000", "wall"], None),
+            ("7,000,000 dates others may send, one in four none", ["http-date", "7000000", "mixed"], None),
         ],
     },
     "std/random": {
@@ -1340,20 +1366,33 @@ TRIALS_CASES = {
     },
     "std/decimal": {
         "check": [
-            ("1,000 amounts", ["parse", "{small-amounts}"], None),
-            ("an amount that is none", ["parse", "{bad-amount}"], None),
-            ("10,000 additions", ["add", "10000"], None),
-            ("10,000 lines of an invoice", ["invoice", "10000"], None),
-            ("10,000 divisions", ["divide", "10000"], None),
-            ("10,000 written", ["write", "10000"], None),
-            ("a wrong use", ["add", "-1"], None),
+            ("1,000 amounts", ["parse", "{small-amounts}", "short"], None),
+            ("1,000 long amounts", ["parse", "{small-long-amounts}", "long"], None),
+            ("an amount that is none", ["parse", "{bad-amount}", "short"], None),
+            ("10,000 additions", ["add", "10000", "short"], None),
+            ("10,000 additions of long numbers", ["add", "10000", "long"], None),
+            ("10,000 lines of an invoice", ["invoice", "10000", "short"], None),
+            ("10,000 lines of an invoice in long numbers", ["invoice", "10000", "long"], None),
+            ("10,000 divisions", ["divide", "10000", "short"], None),
+            ("10,000 divisions of long numbers", ["divide", "10000", "long"], None),
+            ("10,000 written", ["write", "10000", "short"], None),
+            ("10,000 long numbers written", ["write", "10000", "long"], None),
+            ("a wrong use", ["add", "-1", "short"], None),
+            ("a wrong form", ["add", "10", "wide"], None),
         ],
         "measure": [
-            ("10,000,000 amounts read and added", ["parse", "{amounts}"], None),
-            ("100,000,000 additions", ["add", "100000000"], None),
-            ("20,000,000 lines of an invoice", ["invoice", "20000000"], None),
-            ("10,000,000 divisions", ["divide", "10000000"], None),
-            ("20,000,000 written", ["write", "20000000"], None),
+            ("10,000,000 amounts read and added", ["parse", "{amounts}", "short"], None),
+            ("100,000,000 additions", ["add", "100000000", "short"], None),
+            ("20,000,000 lines of an invoice", ["invoice", "20000000", "short"], None),
+            ("10,000,000 divisions", ["divide", "10000000", "short"], None),
+            ("20,000,000 written", ["write", "20000000", "short"], None),
+        ],
+        "closing": [
+            ("5,000,000 long amounts read and added", ["parse", "{long-amounts}", "long"], None),
+            ("100,000,000 additions of long numbers", ["add", "100000000", "long"], None),
+            ("10,000,000 lines of an invoice in long numbers", ["invoice", "10000000", "long"], None),
+            ("3,000,000 divisions of long numbers", ["divide", "3000000", "long"], None),
+            ("8,000,000 long numbers written", ["write", "8000000", "long"], None),
         ],
     },
     "std/regex": {
@@ -1445,19 +1484,32 @@ TRIALS_CASES = {
     },
     "std/date": {
         "check": [
-            ("2,000 days read", ["parse", "2000"], None),
-            ("2,000 days written", ["write", "2000"], None),
-            ("200,000 steps of days", ["days", "200000"], None),
-            ("200,000 steps of months", ["months", "200000"], None),
-            ("200,000 times of day", ["times", "200000"], None),
-            ("a wrong use", ["days", "many"], None),
+            ("2,000 days read", ["parse", "2000", "far"], None),
+            ("2,000 days of 2024 to 2028 read", ["parse", "2000", "near"], None),
+            ("2,000 days written", ["write", "2000", "far"], None),
+            ("2,000 days of 2024 to 2028 written", ["write", "2000", "near"], None),
+            ("200,000 steps of days", ["days", "200000", "far"], None),
+            ("200,000 steps of days in 2024 to 2028", ["days", "200000", "near"], None),
+            ("200,000 steps of months", ["months", "200000", "far"], None),
+            ("200,000 steps of months in 2024 to 2028", ["months", "200000", "near"], None),
+            ("200,000 times of day", ["times", "200000", "far"], None),
+            ("200,000 times of day in whole seconds", ["times", "200000", "near"], None),
+            ("a wrong use", ["days", "many", "far"], None),
+            ("a wrong form", ["days", "10", "wide"], None),
         ],
         "measure": [
-            ("50,000,000 days read", ["parse", "50000000"], None),
-            ("50,000,000 days written", ["write", "50000000"], None),
-            ("50,000,000 steps of days", ["days", "50000000"], None),
-            ("50,000,000 steps of months", ["months", "50000000"], None),
-            ("50,000,000 times of day read and moved on", ["times", "50000000"], None),
+            ("50,000,000 days read", ["parse", "50000000", "far"], None),
+            ("50,000,000 days written", ["write", "50000000", "far"], None),
+            ("50,000,000 steps of days", ["days", "50000000", "far"], None),
+            ("50,000,000 steps of months", ["months", "50000000", "far"], None),
+            ("50,000,000 times of day read and moved on", ["times", "50000000", "far"], None),
+        ],
+        "closing": [
+            ("25,000,000 days of 2024 to 2028 read", ["parse", "25000000", "near"], None),
+            ("20,000,000 days of 2024 to 2028 written", ["write", "20000000", "near"], None),
+            ("50,000,000 steps of days in 2024 to 2028", ["days", "50000000", "near"], None),
+            ("20,000,000 steps of months in 2024 to 2028", ["months", "20000000", "near"], None),
+            ("50,000,000 times of day in whole seconds read and moved on", ["times", "50000000", "near"], None),
         ],
     },
     "std/process": {
@@ -1943,10 +1995,11 @@ def kv_log():
     return f"log {len(data)} bytes, {hashlib.sha256(data).hexdigest()}".encode()
 
 
-def run_once(program, args, stdin_path, capture, errors=None, cwd=None):
+def run_once(program, args, stdin_path, capture, errors=None, cwd=None, zone=None):
     """Runs a program once: (exit code, standard output or None, and its seconds on the clock, the seconds of the
     processor in the program and in the system for it, on every core together, and its peak memory in bytes).
-    With `errors`, a list, the standard error is added to it; with `cwd`, it runs in that folder. On Linux the numbers
+    With `errors`, a list, the standard error is added to it; with `cwd`, it runs in that folder, and with `zone` in that
+    time zone. On Linux the numbers
     are those `trials/once.c` tells, since what `wait4` tells there of a child of Python counts the memory of Python."""
     stdin = open(stdin_path, "rb") if stdin_path else subprocess.DEVNULL
     stdout = subprocess.PIPE if capture else subprocess.DEVNULL
@@ -1954,6 +2007,8 @@ def run_once(program, args, stdin_path, capture, errors=None, cwd=None):
     stderr = tempfile.TemporaryFile() if errors is not None else subprocess.DEVNULL
     start = time.perf_counter()
     env = UTF8_ENVIRONMENT() if str(program) in NEEDS_UTF8_ENVIRONMENT else None
+    if zone:
+        env = {**(env or os.environ), "TZ": zone}
     told, tell = (None, None) if MACOS else os.pipe()
     starter = [] if MACOS else [once(), str(tell)]
     process = subprocess.Popen([*starter, program, *args], stdin=stdin, stdout=stdout, stderr=stderr, env=env, cwd=cwd,
@@ -2136,6 +2191,11 @@ def left_out(kind, build):
     return "pool" in kind and build in REFERENCE_NAMES or "no Go" in kind and build.split()[0] == "Go"
 
 
+def zone_of(kind):
+    """The time zone a case runs in where it names one of its own, `TZ=...` (choice 4308)."""
+    return next((word[3:] for word in kind if str(word).startswith("TZ=")), None)
+
+
 def check_case(trial, built, notes, name, args, stdin_path, kind):
     """Whether every build gives the output and the exit code of the first in one case."""
     ok = True
@@ -2146,12 +2206,12 @@ def check_case(trial, built, notes, name, args, stdin_path, kind):
             kv_prepare(kind)
         if left_out(kind, build):
             continue
-        code, output = run_once(path, BUILD_ARGS.get(build, []) + args, stdin_path, True, errors, TRIAL_CWD.get(trial))[:2]
+        code, output = run_once(path, BUILD_ARGS.get(build, []) + args, stdin_path, True, errors, TRIAL_CWD.get(trial), zone_of(kind))[:2]
         if kind and kind[0] == "kv":
             output += kv_log()
         elif kind == ["own"]:
             output = b""
-        elif kind in (["pool"], ["no Go"]):
+        elif kind in (["pool"], ["no Go"]) or zone_of(kind):
             pass
         elif kind == ["quirk"]:
             # jq takes what the three refuse (its quirks, in `trials/jq/README.md`).
@@ -2212,7 +2272,7 @@ def measure(trial, built, cases, runs, seed):
             for build in list(builds):
                 if kind and kind[0] == "kv":
                     kv_prepare(kind)
-                code, _, used = run_once(built[build], BUILD_ARGS.get(build, []) + args, stdin_path, False, errors, TRIAL_CWD.get(trial))
+                code, _, used = run_once(built[build], BUILD_ARGS.get(build, []) + args, stdin_path, False, errors, TRIAL_CWD.get(trial), zone_of(kind))
                 if code != 0 and build in LOOSE | REFERENCE_NAMES:
                     # A reference that fails a case is shown so, not counted.
                     case["fails"].append(build)
@@ -2405,6 +2465,11 @@ def self_test():
     # Who takes no part in a case: every build of Go where its library has no call, no other and in no other case.
     assert [b for b in [*builds, "Go json/v2"] if left_out(["no Go"], b)] == ["Go", "Go json/v2"]
     assert not any(left_out(kind, b) for kind in ([], ["nfc"]) for b in builds)
+    # A case runs in the time zone it names, with the rest of its surroundings as they are, and in that of the trials without one.
+    assert (zone_of(["TZ=America/New_York"]), zone_of([]), zone_of(["nfc"])) == ("America/New_York", None, None)
+    os.environ["TZ"] = "Europe/Istanbul"
+    for zone, there in ((None, b"Europe/Istanbul"), ("America/New_York", b"America/New_York")):
+        assert run_once("/bin/sh", ["-c", 'echo "$TZ ${PATH:+found}"'], None, True, zone=zone)[1] == there + b" found\n"
     # What the system says of a program is of that program alone: of `sh`, not of the Python that started it.
     code, output, used = run_once("/bin/sh", ["-c", "echo said; exit 3"], None, True)
     assert (code, output) == (3, b"said\n") and used["seconds"] < 1 and 0 < used["peak"] < 8 << 20, (code, output, used)

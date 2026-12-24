@@ -1,16 +1,18 @@
-// `date`: `Date` and `TimeOfDay` measured (choices 3929, 4042 to 4045, 4047). Five ways of using
-// them:
+// `date`: `Date` and `TimeOfDay` measured (choices 3929, 4042 to 4045, 4047, 4307). Five ways of using
+// them, SPAN being `far` or `near`:
 //
-//     date parse COUNT    COUNT days read from their text, `2026-12-22`, 1,024 texts in turn
-//     date write COUNT    COUNT days written as text into a buffer kept from one to the next
-//     date days COUNT     COUNT steps of up to 60 days and back, with the days between two of them
-//                         and how many of them are Sundays
-//     date months COUNT   COUNT steps of up to two years of months, from days up to the 28th
-//     date times COUNT    COUNT times of day read from their text, `09:41:30.250`, and moved on by
-//                         up to 100,000 seconds
+//     date parse COUNT SPAN    COUNT days read from their text, `2026-12-22`, 1,024 texts in turn
+//     date write COUNT SPAN    COUNT days written as text into a buffer kept from one to the next
+//     date days COUNT SPAN     COUNT steps of up to 60 days and back, with the days between two of
+//                              them and how many of them are Sundays
+//     date months COUNT SPAN   COUNT steps of up to two years of months, from days up to the 28th
+//     date times COUNT SPAN    COUNT times of day read from their text, and moved on by up to 100,000
+//                              seconds
 //
-// The days lie between 1900 and 2200 and are made by SplitMix64 from the seed 1. Each prints how
-// many there were and sums over them. A wrong use is told on the standard error, with exit code 2.
+// The days are made by SplitMix64 from the seed 1: far, between 1900 and 2200, none past the 28th of
+// its month; near, any day of 2024 to 2028, the ends of the months with them but for `months`. The times
+// have milliseconds, `09:41:30.250`, or, near, whole seconds, `09:41:30`. Each prints how many there were
+// and sums over them. A wrong use is told on the standard error, with exit code 2.
 
 struct SplitMix {
     ulong state
@@ -29,21 +31,26 @@ struct SplitMix {
     }
 }
 
-// 1,024 days, none past the 28th of its month.
-List<Date> someDays() {
+// 1,024 days: far, none past the 28th of its month; near, any day of 2024 to 2028.
+List<Date> someDays(bool near) {
     var random = SplitMix { state = 1 }
+    var first = Date.of(2024, 1, 1) ?? panic("a day of the calendar")
     var days = List<Date>.withCapacity(1024)
     for _ in 0..1024 {
-        int year = 1900 + random.below(300)
-        int month = 1 + random.below(12)
-        days.add(Date.of(year, month, 1 + random.below(28)) ?? panic("a day of the calendar"))
+        if near {
+            days.add(first.plusDays(random.below(1827)))
+        } else {
+            int year = 1900 + random.below(300)
+            int month = 1 + random.below(12)
+            days.add(Date.of(year, month, 1 + random.below(28)) ?? panic("a day of the calendar"))
+        }
     }
     return days
 }
 
-void parse(long count) {
+void parse(long count, bool near) {
     var texts = List<string>.withCapacity(1024)
-    for day in someDays() {
+    for day in someDays(near) {
         texts.add($"{day}".toString())
     }
     long sum = 0
@@ -59,8 +66,8 @@ void parse(long count) {
     print($"days {count}\nsum {sum}")
 }
 
-void write(long count) {
-    var days = someDays()
+void write(long count, bool near) {
+    var days = someDays(near)
     var text = string.withCapacity(16)
     long bytes = 0
     long sum = 0
@@ -73,8 +80,8 @@ void write(long count) {
     print($"days {count}\nbytes {bytes}\nsum {sum}")
 }
 
-void days(long count) {
-    var list = someDays()
+void days(long count, bool near) {
+    var list = someDays(near)
     long between = 0
     long sundays = 0
     long sum = 0
@@ -91,8 +98,15 @@ void days(long count) {
     print($"steps {count}\nbetween {between}\nsundays {sundays}\nsum {sum}")
 }
 
-void months(long count) {
-    var list = someDays()
+void months(long count, bool near) {
+    var list = someDays(near)
+    for i in 0..list.length() {
+        // The languages end a month past its last day in ways of their own.
+        int past = list[i].day() - 28
+        if past > 0 {
+            list[i] = list[i].plusDays(-past)
+        }
+    }
     long sum = 0
     for i in 0..count {
         var moved = list[(nint)(i % 1024)].plusMonths((int)(i % 49) - 24)
@@ -101,14 +115,18 @@ void months(long count) {
     print($"steps {count}\nsum {sum}")
 }
 
-void times(long count) {
+void times(long count, bool near) {
     var random = SplitMix { state = 1 }
     var texts = List<string>.withCapacity(1024)
     for _ in 0..1024 {
         int hour = random.below(24)
         int minute = random.below(60)
         int second = random.below(60)
-        texts.add($"{hour:D2}:{minute:D2}:{second:D2}.{1 + random.below(999):D3}".toString())
+        if near {
+            texts.add($"{hour:D2}:{minute:D2}:{second:D2}".toString())
+        } else {
+            texts.add($"{hour:D2}:{minute:D2}:{second:D2}.{1 + random.below(999):D3}".toString())
+        }
     }
     long sum = 0
     for i in 0..count {
@@ -127,19 +145,22 @@ void times(long count) {
 }
 
 void main(List<string> args) {
-    long count = args.length() == 2 ? long.parse(args[1]) ?? -1 : -1
+    bool spanned = args.length() == 3 && (args[2] == "far" || args[2] == "near")
+    bool near = spanned && args[2] == "near"
+    long count = spanned ? long.parse(args[1]) ?? -1 : -1
     if count >= 0 && args[0] == "parse" {
-        parse(count)
+        parse(count, near)
     } else if count >= 0 && args[0] == "write" {
-        write(count)
+        write(count, near)
     } else if count >= 0 && args[0] == "days" {
-        days(count)
+        days(count, near)
     } else if count >= 0 && args[0] == "months" {
-        months(count)
+        months(count, near)
     } else if count >= 0 && args[0] == "times" {
-        times(count)
+        times(count, near)
     } else {
-        printError("usage: date parse COUNT | write COUNT | days COUNT | months COUNT | times COUNT")
+        printError("usage: date parse COUNT SPAN | write COUNT SPAN | days COUNT SPAN | months COUNT SPAN | times COUNT SPAN")
+        printError("SPAN is far or near")
         exit(2)
     }
 }

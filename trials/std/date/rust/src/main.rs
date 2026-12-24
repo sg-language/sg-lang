@@ -1,11 +1,12 @@
-// `date` in Rust, on `chrono` (choices 3929, 4042 to 4045, 4047). See ../sg/date.sg for what it
+// `date` in Rust, on `chrono` (choices 3929, 4042 to 4045, 4047, 4307). See ../sg/date.sg for what it
 // prints.
 
 use chrono::{Datelike, Days, Months, NaiveDate, NaiveTime, TimeDelta, Timelike, Weekday};
 use std::fmt::Write;
 use std::process::exit;
 
-const USAGE: &str = "usage: date parse COUNT | write COUNT | days COUNT | months COUNT | times COUNT";
+const USAGE: &str =
+    "usage: date parse COUNT SPAN | write COUNT SPAN | days COUNT SPAN | months COUNT SPAN | times COUNT SPAN\nSPAN is far or near";
 
 struct SplitMix {
     state: u64,
@@ -25,18 +26,22 @@ impl SplitMix {
     }
 }
 
-fn some_days() -> Vec<NaiveDate> {
+fn some_days(near: bool) -> Vec<NaiveDate> {
     let mut random = SplitMix { state: 1 };
+    let first = NaiveDate::from_ymd_opt(2024, 1, 1).expect("a day of the calendar");
     (0..1024)
         .map(|_| {
+            if near {
+                return first + Days::new(random.below(1827) as u64);
+            }
             let (year, month) = (1900 + random.below(300) as i32, 1 + random.below(12));
             NaiveDate::from_ymd_opt(year, month, 1 + random.below(28)).expect("a day of the calendar")
         })
         .collect()
 }
 
-fn parse(count: usize) {
-    let texts: Vec<String> = some_days().iter().map(NaiveDate::to_string).collect();
+fn parse(count: usize, near: bool) {
+    let texts: Vec<String> = some_days(near).iter().map(NaiveDate::to_string).collect();
     let mut sum = 0i64;
     for i in 0..count {
         match texts[i % 1024].parse::<NaiveDate>() {
@@ -50,8 +55,8 @@ fn parse(count: usize) {
     println!("days {count}\nsum {sum}");
 }
 
-fn write(count: usize) {
-    let days = some_days();
+fn write(count: usize, near: bool) {
+    let days = some_days(near);
     let mut text = String::with_capacity(16);
     let (mut bytes, mut sum) = (0, 0u64);
     for i in 0..count {
@@ -63,8 +68,8 @@ fn write(count: usize) {
     println!("days {count}\nbytes {bytes}\nsum {sum}");
 }
 
-fn days(count: usize) {
-    let list = some_days();
+fn days(count: usize, near: bool) {
+    let list = some_days(near);
     let (mut between, mut sundays, mut sum) = (0i64, 0i64, 0i64);
     for i in 0..count {
         let (day, other) = (list[i % 1024], list[i * 7 % 1024]);
@@ -77,8 +82,9 @@ fn days(count: usize) {
     println!("steps {count}\nbetween {between}\nsundays {sundays}\nsum {sum}");
 }
 
-fn months(count: usize) {
-    let list = some_days();
+fn months(count: usize, near: bool) {
+    // The languages end a month past its last day in ways of their own.
+    let list: Vec<NaiveDate> = some_days(near).iter().map(|day| *day - Days::new(day.day().saturating_sub(28) as u64)).collect();
     let mut sum = 0i64;
     for i in 0..count {
         let step = i as i64 % 49 - 24;
@@ -89,12 +95,16 @@ fn months(count: usize) {
     println!("steps {count}\nsum {sum}");
 }
 
-fn times(count: usize) {
+fn times(count: usize, near: bool) {
     let mut random = SplitMix { state: 1 };
     let texts: Vec<String> = (0..1024)
         .map(|_| {
             let (hour, minute, second) = (random.below(24), random.below(60), random.below(60));
-            format!("{hour:02}:{minute:02}:{second:02}.{:03}", 1 + random.below(999))
+            if near {
+                format!("{hour:02}:{minute:02}:{second:02}")
+            } else {
+                format!("{hour:02}:{minute:02}:{second:02}.{:03}", 1 + random.below(999))
+            }
         })
         .collect();
     let mut sum = 0i64;
@@ -115,13 +125,17 @@ fn times(count: usize) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let count = if args.len() == 2 { args[1].parse::<usize>().ok() } else { None };
-    match (args.first().map(String::as_str), count) {
-        (Some("parse"), Some(count)) => parse(count),
-        (Some("write"), Some(count)) => write(count),
-        (Some("days"), Some(count)) => days(count),
-        (Some("months"), Some(count)) => months(count),
-        (Some("times"), Some(count)) => times(count),
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let (way, count, near) = match words[..] {
+        [way, count, span @ ("far" | "near")] => (way, count.parse::<usize>().ok(), span == "near"),
+        _ => ("", None, false),
+    };
+    match (way, count) {
+        ("parse", Some(count)) => parse(count, near),
+        ("write", Some(count)) => write(count, near),
+        ("days", Some(count)) => days(count, near),
+        ("months", Some(count)) => months(count, near),
+        ("times", Some(count)) => times(count, near),
         _ => {
             eprintln!("{USAGE}");
             exit(2);

@@ -2,7 +2,9 @@
 // megabytes of them, one a line, made by SplitMix64 from SEED (choice 1668). The moments lie
 // between 1900 and 2200, the offset is `Z` on one line in eight and otherwise from -14:00 to
 // +14:00 by quarters of an hour, and the fraction of the second has 0 to 9 digits, each count as
-// likely as the others: `1987-03-14T22:05:41.0274+05:45`.
+// likely as the others: `1987-03-14T22:05:41.0274+05:45`. `time MEGABYTES SEED log` writes them as the
+// lines of a log begin (choice 4307): in UTC, with milliseconds, each less than half a second after the
+// one before it, from the first of December 2026 on: `2026-12-01T00:02:07.318Z`.
 
 struct SplitMix {
     ulong state
@@ -20,19 +22,42 @@ struct SplitMix {
 const long Low = -2208988800
 const long Span = 9467107200
 
+// 2026-12-01, in milliseconds since 1970.
+const long LogStart = 1796083200000
+
+// The moments of a log.
+void log(long goal, ref SplitMix random) {
+    long at = LogStart
+    long written = 0
+    while written < goal {
+        at += (long)(random.next() % 500)
+        var utc = DateTime.fromUnixMilliseconds(at)
+        var line = string.withCapacity(32)
+        line.write($"{utc.year():D4}-{utc.month():D2}-{utc.day():D2}T{utc.hour():D2}:{utc.minute():D2}:{utc.second():D2}")
+        line.write($".{at % 1000:D3}Z")
+        written += line.length() + 1
+        print(line)
+    }
+}
+
 void main(List<string> args) {
-    if args.length() != 2 {
-        printError("usage: time MEGABYTES SEED")
+    bool ofLog = args.length() == 3 && args[2] == "log"
+    if args.length() != 2 && !ofLog {
+        printError("usage: time MEGABYTES SEED [log]")
         exit(2)
     }
     long megabytes = long.parse(args[0]) ?? -1
     long seed = long.parse(args[1]) ?? -1
     if megabytes < 0 || seed < 0 {
-        printError("usage: time MEGABYTES SEED")
+        printError("usage: time MEGABYTES SEED [log]")
         exit(2)
     }
     var random = SplitMix { state = seed.wrappingToUlong() }
     long goal = megabytes * 1048576
+    if ofLog {
+        log(goal, ref random)
+        return
+    }
     long written = 0
     while written < goal {
         long seconds = Low + (long)(random.next() % (ulong)Span)
