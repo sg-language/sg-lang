@@ -2,7 +2,8 @@
 
 The modules of `std` that read, check, change and write text and data, each alone, in SG, Go and Rust: `json`, `regex`,
 `unicode`, `encoding`, `url`, `uuid`, `decimal` and `time` (choice 4302). [Two programs](#two-programs) then have
-all of them at once. How anything here is measured is in
+all of them at once, and two of [a public benchmark](../public/README.md), `json-serde` and `regex-redux`, stand beside them.
+How anything here is measured is in
 [How it is measured](../../benchmarks/method.md); the core stands in [`core`](../core/README.md), tasks in
 [`tasks`](../tasks/README.md).
 
@@ -357,9 +358,9 @@ modules above, with ICU4X for NFC, each also [tuned](../../benchmarks/method.md)
 ## Running
 
 ```sh
-python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid std/decimal std/time std/date std/import std/requests            # checked, then measured
-python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid std/decimal std/time std/date std/import std/requests --closing  # the second inputs
-python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid std/decimal std/time std/date std/import std/requests --check    # only that every build says the same
+python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid std/decimal std/time std/date std/import std/requests public/json-serde public/regex-redux            # checked, then measured
+python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid std/decimal std/time std/date std/import std/requests public/json-serde public/regex-redux --closing  # the second inputs
+python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid std/decimal std/time std/date std/import std/requests public/json-serde public/regex-redux --check    # only that every build says the same
 ```
 
 ## Changed since

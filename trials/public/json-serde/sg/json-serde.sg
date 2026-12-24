@@ -1,0 +1,148 @@
+// A document of places in JSON, `NAME.json`, read into types and written, once and then as a list of COUNT copies,
+// each read anew; what is written is told by its MD5. The steps are those of ../rust/src/main.rs, but that the
+// list is written straight from the types, as in ../go/main.go, where the program in Rust makes a tree of it first.
+//
+// The standard library has no MD5, which nothing new should use, so it is written here as the crate the program in
+// Rust uses writes it.
+
+struct GeoData : IDecodable, IEncodable {
+    string type
+    List<Feature> features
+}
+
+struct Feature : IDecodable, IEncodable {
+    string type
+    Properties properties
+    Geometry geometry
+}
+
+struct Properties : IDecodable, IEncodable {
+    string name
+}
+
+struct Geometry : IDecodable, IEncodable {
+    string type
+    List<List<Coordinate[2]>> coordinates
+}
+
+// A number that is written with no fraction where it has none, `65` and not `65.0`, as Go and the program in Rust
+// write it.
+struct Coordinate : IDecodable, IEncodable {
+    double value
+
+    public Result<Coordinate, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        return Ok(Coordinate { value = try double.decode(ref from) })
+    }
+
+    public void encode<E>(read this, ref E to) where E : IEncoder {
+        if this.value.fraction() == 0.0 {
+            to.writeLong((long)this.value)
+        } else {
+            to.writeDouble(this.value)
+        }
+    }
+}
+
+Result<void, JsonError> writeTwice(read string text, nint count) {
+    var one = try Json.decode<GeoData>(text)
+    print(md5((try Json.encode(one)).asBytes()))
+    var copies = List<GeoData>.withCapacity(count)
+    for _ in 0..count {
+        copies.add(try Json.decode<GeoData>(text))
+    }
+    print(md5((try Json.encode(copies)).asBytes()))
+    return Ok()
+}
+
+Result<void, IoError> main(List<string> args) {
+    var name = args.length() > 0 ? args[0].clone() : "sample"
+    nint count = args.length() > 1 ? nint.parse(args[1]) ?? 10 : 10
+    var text = try File.readText($"{name}.json".toString())
+    if writeTwice(text, count) is Error(cause) {
+        printError($"{name}.json: {cause}")
+        exit(1)
+    }
+    return Ok()
+}
+
+// The MD5 of `data` in hexadecimal (RFC 1321).
+string md5(read byte[] data) {
+    var sines = uint[64]
+    for i in 0..64 {
+        sines[i] = (uint)(((double)i + 1.0).sin().abs() * 4294967296.0)
+    }
+    var state = uint[4] { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476 }
+    nint whole = data.length() / 64 * 64
+    nint at = 0
+    while at < whole {
+        addBlock(ref state, sines, data[at..at + 64])
+        at += 64
+    }
+    var end = List<byte>()
+    end.addAll(data[whole..])
+    end.add(0x80)
+    while end.length() % 64 != 56 {
+        end.add(0)
+    }
+    ulong bits = (ulong)data.length() * 8
+    for i in 0..8 {
+        end.add((byte)(bits >> (8 * i) & 0xff))
+    }
+    at = 0
+    while at < end.length() {
+        addBlock(ref state, sines, end[at..at + 64])
+        at += 64
+    }
+    var text = ""
+    for part in state {
+        text.write($"{part.reverseBytes():x8}")
+    }
+    return text
+}
+
+uint step(uint a, uint b, uint mixed, uint word, uint sine, int turn) {
+    return a.wrappingAdd(mixed).wrappingAdd(word).wrappingAdd(sine).rotateLeft(turn).wrappingAdd(b)
+}
+
+void addBlock(ref uint[4] state, read uint[64] sines, read byte[] block) {
+    var words = uint[16]
+    for i in 0..16 {
+        words[i] = uint.fromLittleEndian(block[4 * i..4 * i + 4])
+    }
+    uint a = state[0]
+    uint b = state[1]
+    uint c = state[2]
+    uint d = state[3]
+    for i in 0..4 {
+        nint k = 4 * i
+        a = step(a, b, d ^ b & (c ^ d), words[k], sines[k], 7)
+        d = step(d, a, c ^ a & (b ^ c), words[k + 1], sines[k + 1], 12)
+        c = step(c, d, b ^ d & (a ^ b), words[k + 2], sines[k + 2], 17)
+        b = step(b, c, a ^ c & (d ^ a), words[k + 3], sines[k + 3], 22)
+    }
+    for i in 0..4 {
+        nint k = 4 * i
+        a = step(a, b, c ^ d & (b ^ c), words[(5 * k + 1) % 16], sines[k + 16], 5)
+        d = step(d, a, b ^ c & (a ^ b), words[(5 * k + 6) % 16], sines[k + 17], 9)
+        c = step(c, d, a ^ b & (d ^ a), words[(5 * k + 11) % 16], sines[k + 18], 14)
+        b = step(b, c, d ^ a & (c ^ d), words[(5 * k + 16) % 16], sines[k + 19], 20)
+    }
+    for i in 0..4 {
+        nint k = 4 * i
+        a = step(a, b, b ^ c ^ d, words[(3 * k + 5) % 16], sines[k + 32], 4)
+        d = step(d, a, a ^ b ^ c, words[(3 * k + 8) % 16], sines[k + 33], 11)
+        c = step(c, d, d ^ a ^ b, words[(3 * k + 11) % 16], sines[k + 34], 16)
+        b = step(b, c, c ^ d ^ a, words[(3 * k + 14) % 16], sines[k + 35], 23)
+    }
+    for i in 0..4 {
+        nint k = 4 * i
+        a = step(a, b, c ^ (b | ~d), words[7 * k % 16], sines[k + 48], 6)
+        d = step(d, a, b ^ (a | ~c), words[(7 * k + 7) % 16], sines[k + 49], 10)
+        c = step(c, d, a ^ (d | ~b), words[(7 * k + 14) % 16], sines[k + 50], 15)
+        b = step(b, c, d ^ (c | ~a), words[(7 * k + 21) % 16], sines[k + 51], 21)
+    }
+    state[0] = state[0].wrappingAdd(a)
+    state[1] = state[1].wrappingAdd(b)
+    state[2] = state[2].wrappingAdd(c)
+    state[3] = state[3].wrappingAdd(d)
+}

@@ -816,10 +816,12 @@ PUBLIC_PROGRAMS = {
     "fannkuch-redux": (["7", "9"], ["10"], ["11"]),
     "fasta": (["1000", "25000"], ["2500000"], ["250000"]),
     "knucleotide": (["{dna-25000}"], ["{dna-2500000}"], ["{dna-250000}"]),
+    "json-serde": (["sample 10", "canada 3"], ["canada 15"], ["sample 5000"]),
     "lru": (["10 1000", "77 7777", "100 10000"], ["1000 3000000"], ["100 500000"]),
     "mandelbrot": (["1", "200"], ["5000"], ["1000"]),
     "nbody": (["1000", "10000"], ["5000000"], ["500000"]),
     "nsieve": (["4", "5"], ["12"], ["10"]),
+    "regex-redux": (["{dna-25000}"], ["{dna-2500000}"], ["{dna-250000}"]),
     "spectral-norm": (["100"], ["4000"], ["2000"]),
 }
 
@@ -1724,12 +1726,15 @@ TRIALS_CASES = {
     },
 }
 
-# Rust built once more with a feature: trial -> (name of the build, arguments of `cargo build`).
+# Rust built once more with a feature, or another program of the same crate (`--bin`): trial -> (name of the build,
+# arguments of `cargo build`).
 RUST_FEATURES = {
     # The hash of `hashbrown` and Microsoft's allocator, which people take together for speed (choice 4061).
     "core": [("Rust fast", ["--features", "fast"])],
     # The same, and the locks of `parking_lot` (choice 4094).
     "tasks": [("Rust fast", ["--features", "fast"])],
+    # The site's program without the tree it makes of the whole list before it writes it (choice 4313).
+    "public/json-serde": [("Rust direct", ["--bin", "json-serde-direct"])],
     "std/compression": [("Rust zlib-rs", ["--features", "zlib-rs"])],
     # The library of C and assembly rustls takes by itself, with `ring`'s calls (choice 4046).
     "std/crypto": [("Rust aws-lc-rs", ["--no-default-features", "--features", "aws-lc-rs"])],
@@ -1745,6 +1750,7 @@ GO_FLAGS = {"std/json": [("Go json/v2", ["-tags", "v2"])], "std/json_typed": [("
 
 # The files each build of Rust or Go leaves out of its lines, where one program holds two ways.
 LEFT_OUT = {
+    "public/json-serde": {"Rust": {"json-serde-direct.rs"}, "Rust direct": {"main.rs"}},
     "std/json": {"Go": {"json_v2.go"}, "Go json/v2": {"json_v1.go"}},
     "std/json_typed": {"Go": {"json_v2.go"}, "Go json/v2": {"json_v1.go"}},
     "std/import": {"Go": {"json_v2.go"}, "Go json/v2": {"json_v1.go"}},
@@ -1755,7 +1761,7 @@ LEFT_OUT = {
 # The trials whose time is not shown, only their memory and size (1553, 1801).
 NO_TIME = {"std/command_line", "std/environment"}
 # The folder a trial's programs run in, where it is not the one `measure.py` runs in.
-TRIAL_CWD = {"hashsum": OUT / "hashsum-inputs", "giftool": GIFTOOL_DIR}
+TRIAL_CWD = {"hashsum": OUT / "hashsum-inputs", "giftool": GIFTOOL_DIR, "public/json-serde": TRIALS / "public" / "json-serde"}
 
 
 def fresh_copy(source, target):
@@ -1903,7 +1909,7 @@ def build(trial, only_sg=False, tuned=False):
             target = out / f"cargo{tag}"
             run(["cargo", "build", "--release", "--quiet", *features, "--target-dir", target], cwd=folder / "rust", env=UTF8_ENVIRONMENT())
             built[name] = out / f"{trial}-rust{tag}"
-            fresh_copy(target / "release" / trial, built[name])
+            fresh_copy(target / "release" / (features[features.index("--bin") + 1] if "--bin" in features else trial), built[name])
             HOW[name] = " ".join(["cargo build --release", *features])
     # The tools people use, measured beside the three for reference (1810): jq itself, the output
     # every build is held to, and jaq, which is not the same algorithm and not always the same output.

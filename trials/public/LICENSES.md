@@ -4,7 +4,8 @@
 <https://github.com/hanabi1224/Programming-Language-Benchmarks> at commit
 `ad18b203dd1769724f4eea94fc3ac1e99f6593e0`, where they are `bench/algorithm/PROGRAM/NUMBER`. Those whose head names The
 Computer Language Benchmarks Game come from <https://salsa.debian.org/benchmarksgame-team/benchmarksgame/>, and the
-names of the people who wrote them are in the files.
+names of the people who wrote them are in the files. `json-serde/canada.json` and `json-serde/sample.json` are copied from there too,
+and `json-serde/rust/src/bin/json-serde-direct.rs` is `json-serde/rust/src/main.rs` with one line left out.
 
 ## Programming Language Benchmarks
 
