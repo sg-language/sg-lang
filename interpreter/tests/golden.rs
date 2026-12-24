@@ -4235,7 +4235,9 @@ fn a_source_let_go_leaves_the_clock() {
     let code = sg::emit_c_sources(&sg::Sources::single(source, "let_go.sg"), false).unwrap();
     let find = "sg_out_put(\"done\\n\", 5);";
     assert!(code.contains(find), "the place to look at the clock is not in the C");
-    let put = format!("if (sg_heap_len != 1) {{ fprintf(stderr, \"the clock holds %d\\n\", (int)sg_heap_len); exit(3); }} {find}");
+    // Every thread keeps the limits it set, and what else waits for the clock is in one place (choice 4136).
+    let held = "int64_t held_ = sg_delays.len; for (int i = 0; i < SG_LIMITS; i++) held_ += sg_limits_all[i].heap.len;";
+    let put = format!("{held} if (held_ != 1) {{ fprintf(stderr, \"the clock holds %d\\n\", (int)held_); exit(3); }} {find}");
     let c_file = work.join("let_go.c");
     std::fs::write(&c_file, code.replacen(find, &put, 1)).unwrap();
     let binary = program_at(&work, "let_go");
