@@ -336,14 +336,15 @@ static inline void sg_take(void* p) {
     SG_HELD(1);
 }
 /* A `lock` block ends. The list is changed only under the mutex, which this thread holds, or by
-   an owner that lets go, which only takes from it. */
+   an owner that lets go, which only takes from it. The count goes down first: nothing here is code of the program, and where
+   the block calls nothing either, the C compiler leaves both changes of it out, which cost as much as the lock (choice 4127). */
 static inline void sg_give(void* p) {
+    SG_HELD(-1);
 #if SG_WHEN
     uintptr_t list = __atomic_load_n(&sg_mutex_of(p)->waiters, __ATOMIC_RELAXED);
     if (__builtin_expect(list != 0, 0) && !(list & SG_WHEN_CHANGED)) sg_when_ended(p);
 #endif
-    SG_HELD(-1);
-    sg_mtx_unlock(&sg_mutex_of(p)->m);
+    sg_mtx_unlock_kept(&sg_mutex_of(p)->m);
 }
 static inline void sg_take_two(void* a, void* b) {
     if ((uintptr_t)a < (uintptr_t)b) { sg_take(a); sg_take(b); }
