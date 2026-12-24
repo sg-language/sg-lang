@@ -1893,6 +1893,9 @@ async void main() {
 /// clock's thread, which looks at the rings and would hide a wake that is lost for a millisecond or
 /// more, does not look here. With the last look of the thread that goes to sleep left out, the program
 /// stopped within a hundred thousand rounds nearly every time. A pool of two threads.
+/// It runs once more with 20 microseconds before a thread that did not search goes to sleep, where
+/// the other may stop searching and put a task: the program stopped 23 times of 24 while only a thread
+/// that had searched looked once more (choice 4118).
 #[test]
 fn compiled_no_wake_of_the_pool_is_lost() {
     const PROGRAM: &str = r#"async void answers(Channel<long> asked, shared atomic long done, Sender<long> back) {
@@ -1955,6 +1958,10 @@ async void main() {
     assert_eq!(c.matches(WATCH).count(), 1, "the look of the clock's thread at the pool is not where this test leaves it out");
     let c = c.replace(WATCH, &format!("{WATCH}    if (sg_pool.threads > 0) return true;\n"));
     c_ends_on_two_threads(&c, "no-wake-is-lost", "true\n", "a task was put for a thread that went to sleep, and nobody woke it");
+    const PARK: &str = "static bool sg_pool_park(sg_worker* w, bool searching) {\n";
+    assert_eq!(c.matches(PARK).count(), 1, "a thread of the pool does not go to sleep where this test has it wait");
+    let c = c.replace(PARK, &format!("{PARK}    for (int64_t end = sg_monotonic() + 20000; !searching && sg_monotonic() < end;) sg_pause();\n"));
+    c_ends_on_two_threads(&c, "no-wake-is-lost-slowly", "true\n", "a task was put for a thread that went to sleep without a search, and nobody woke it");
 }
 
 /// Of the tasks that wait on the queue the threads of the pool share, the one woken last goes first,

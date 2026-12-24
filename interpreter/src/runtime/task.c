@@ -1570,8 +1570,8 @@ static void sg_pool_start(int i, const char* at) {
    here, and written each time, as in Tokio, the word went from core to core for nothing. No wake is
    lost. The task is put, and then the state is read here; the last thread that searches stops
    (`sg_pool_park`, `sg_worker_main`) by writing the state, and then looks at the rings and the
-   shared queue; and all four are `SEQ_CST`. So either this thread sees that nobody searches, or that
-   one sees the task. */
+   shared queue, as one does that goes to sleep while nobody searches; and all four are `SEQ_CST`. So
+   either this thread sees that nobody searches and one sleeps, or that one sees the task. */
 static void sg_pool_notify(const char* at) {
     int most = __atomic_load_n(&sg_pool.most, __ATOMIC_ACQUIRE);
     uint64_t state = __atomic_load_n(&sg_pool.state, __ATOMIC_SEQ_CST);
@@ -1671,7 +1671,10 @@ static bool sg_pool_park(sg_worker* w, bool searching) {
     w->next_asleep = sg_pool.asleep;
     sg_pool.asleep = w;
     sg_mtx_unlock(&sg_pool.lock);
-    if (searching && before >> 32 == 1 && sg_pool_any_work()) sg_pool_notify(NULL);
+    /* A last look where no thread searches now, whether this one did or not (choice 4118). One that
+       did not, as enough others did when it had nothing left, was still counted awake when they
+       stopped: a task put since then found every thread awake and nobody searching, and woke none. */
+    if (before >> 32 == (searching ? 1 : 0) && sg_pool_any_work()) sg_pool_notify(NULL);
     /* Counted asleep only after that look: a task put while this thread searched woke nobody,
        and the thread that put it may be asleep by now. */
     sg_live_idle();
