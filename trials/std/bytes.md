@@ -2,7 +2,7 @@
 
 The modules of `std` that take bytes and make other bytes of them, whatever they mean, each alone, in SG, Go and Rust:
 `compression` and its `zip` (choice 4316), `hash` and `checksum` (choice 4317), `streams`, which hand bytes on, and `random`, which makes
-them (choice 4318). The modules of text and data have [a page of their own](README.md), and how anything here is
+them (choice 4318). With them stands `log`, whose lines leave a program from all of its tasks at once (choice 4319). The modules of text and data have [a page of their own](README.md), and how anything here is
 measured is in [How it is measured](../../benchmarks/method.md).
 
 ## Why these
@@ -15,12 +15,13 @@ measured is in [How it is measured](../../benchmarks/method.md).
 - **What reads and what writes meet in a contract**: a file, a connection, an archive and a hash are the same to the one who copies, and each piece that
   goes through costs a call that is not known when the program is compiled.
 - **Random numbers are drawn where nobody looks**: a token of a session, a code sent by text message, the wait before a request is tried again, a test, a simulation.
+- **A log is written by every request and read by hardly anybody**, so what a line costs is paid all day for the one hour somebody looks.
 - **Each is the call people know**: that of Go's library, or of the crate nearly every program of Rust takes for it, written as its
   documentation shows it, with nothing tuned.
-- They are in [`measure.py`](../measure.py), `std/compression`, `std/zip`, `std/hash`, `std/checksum`, `std/streams` and `std/random`, with their
-  inputs.
+- They are in [`measure.py`](../measure.py), `std/compression`, `std/zip`, `std/hash`, `std/checksum`, `std/streams`, `std/random` and `std/log`, with
+  their inputs.
 
-**What had been seen before.** Twenty-one of the twenty-nine cases were run between 21 November and 6 December 2026, in SG and Rust; what they told is in
+**What had been seen before.** Twenty-four of the thirty-four cases were run between 21 November and 6 December 2026, in SG and Rust; what they told is in
 [the library](../../benchmarks/library.md). So their first inputs are not new to us. New are the operations marked so below and **all
 of the second inputs**, which are not run while SG is mended (choice 4057).
 
@@ -204,12 +205,48 @@ the thread, which the system seeds, and seeds anew every 64 KB. `tokens` and `co
 **Left out:** picking from weighted choices and drawing from other distributions, which SG's library does not have; numbers with a seed on many threads; and ids, which are in
 [`uuid`](README.md#uuid).
 
+## log
+
+`Log` and `Logger` of `std`; `log/slog` in Go; the crates `log`, `env_logger` and `tracing` in Rust.
+
+| Operation | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `lines` | Lines of text, each with its time, its level and two numbers | What a program says of itself as it runs, one line for each request | 1,000,000 of `request 12 took 84 ms` | 1,000,000 that name a browser: 190 bytes somebody else wrote, with quotes, a tab and letters past ASCII, so the text counts and not the line |
+| `off` | Lines of a level that is off | Every program is full of them, and they should cost nothing | 100,000,000 while the log writes from the level Info | 100,000,000 of a category that is off in a log that writes everything else, and what they would say, an order written out, takes long to make: it must not be made |
+| `tasks` | Lines from several tasks at once | A server: every task writes into the same log, and no line may lie inside another | 1,000,000 from 4 tasks | 1,000,000 from 64, more than there are cores |
+| `fields` **new** | Lines of JSON with ten fields: five texts, three whole numbers, a fraction and a `bool` | What a collector takes in (Loki, Elasticsearch, CloudWatch), and the first line of the table people of Go hold loggers to one another by, that of [`zap`](https://github.com/uber-go/zap#performance) | 500,000 of a request that was served, texts of 1 to 18 bytes | 250,000 with a path and a browser of about 200 bytes each, which has to be escaped |
+| `context` **new** | Lines of JSON of a logger that was given its fields once | A request that has an id and a user, or a service that has a name, on each of its lines; the second line of `zap`'s table | 500,000 of a logger with ten fields, each with two of its own | 1,000,000 of a logger with two fields that say `served`: what the least line of JSON costs |
+
+The lines go to the standard error, which leads into a file while they are timed. Each library writes them its own way, so `measure.py` reads each way, and holds what the
+lines say to be the same: the message of a line of text, the fields of a line of JSON. How many bytes each wrote stands under its table.
+
+**The builds.** What counts most is not how a line is made but how often the system is asked to write. Go's `slog`, `env_logger` and `tracing-subscriber` ask once for each
+line; that is what people get who say nothing else, and it is the first build of each. SG gathers the lines of all threads and writes many at once (choice 3978), so to hold it to those alone would
+flatter it. The second builds do as SG does: `zap` with its `BufferedWriteSyncer` in Go, and in Rust `tracing` with the thread of `tracing-appender`, which is given a buffer to write into. `env_logger` has
+no JSON, so the lines of JSON are `tracing`'s in both builds of Rust. Both of Rust's are also [tuned](../../benchmarks/method.md), and all of them count.
+
+**Whom it favours, and what to know.**
+
+- **They do not promise the same when a program dies.** SG has what was logged written before a panic says why, at `exit`, and at a signal that ends the program. `zap` loses what is in its buffer, up to
+  256 KB or 30 seconds of it, unless the program empties it; `tracing-appender` loses what waits when its guard is not dropped, and when nothing is said it leaves lines out once 128,000 wait. Here it is told to leave out none.
+- **SG's line of JSON says more**: the message with the values in it, the template, and the values again as fields, so that a person reads it and a collector counts it. Go's and Rust's have a message that is always the same, and the fields. It
+  costs SG bytes and time in `fields` and `context`, on purpose (choice 3974).
+- **In a line of text SG escapes what could begin a new line or drive a terminal** (choice 1417). `slog` and `zap` put such a text in quotes. `env_logger` writes it as it is, which is less work, and `tracing` escapes only what drives a terminal.
+- **Go takes the calls its documentation names for speed**, `LogAttrs` of `slog` and the typed fields of `zap`. The way of its first example, `slog.Info("hello", "count", 3)`, costs it more.
+- **Where a value takes long to make**, SG and `tracing` do not look at it unless the line is written. `log` looks at it when the level is on and the category alone is off, so its program asks first (`log_enabled!`). Go always looks, so its
+  programs give a value that makes its text when it is asked for it (`LogValuer`, `Stringer`). Each is what the page of the library says to do.
+- **Go's log has no categories.** Its program makes a second logger with a level of its own.
+- **`slog` and `zap` write the time where the machine is**, the others in UTC.
+
+**Left out:** a log written into a file by the library, which in SG is the same writer; a log sent over the network (`Log.sendTo`), which stands with the network; and what SG does not have: a log that keeps one
+line in a hundred (sampling), and files that are turned over by the library.
+
 ## Running
 
 ```sh
-python3 trials/measure.py std/compression std/zip std/hash std/checksum std/streams std/random            # checked, then measured
-python3 trials/measure.py std/compression std/zip std/hash std/checksum std/streams std/random --closing  # the second inputs
-python3 trials/measure.py std/compression std/zip std/hash std/checksum std/streams std/random --check    # only that every build says the same
+python3 trials/measure.py std/compression std/zip std/hash std/checksum std/streams std/random std/log            # checked, then measured
+python3 trials/measure.py std/compression std/zip std/hash std/checksum std/streams std/random std/log --closing  # the second inputs
+python3 trials/measure.py std/compression std/zip std/hash std/checksum std/streams std/random std/log --check    # only that every build says the same
 ```
 
 ## Changed since
@@ -221,3 +258,4 @@ python3 trials/measure.py std/compression std/zip std/hash std/checksum std/stre
 - **`streams`** is told how many bytes to take at a time and how many readers to put in one another since 25 December 2026; `small` is `copy` with 16. Its files are read and written with 64 KB before them in Rust since
   then, where they had the 8 KB of `BufReader` and `BufWriter`. The two cases of 2 MB are gone: they took 3 ms.
 - **`random`** is told its range, the size of a piece and of a token since 25 December 2026; the first inputs are as they were.
+- **`log`** is told what its lines say, which level is off and how many tasks write since 25 December 2026; the first inputs of `lines`, `off` and `tasks` are as they were.

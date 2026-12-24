@@ -35,9 +35,9 @@ names a check that opens what each wrote into `{out}` with Python's `gzip` or `z
 holds it to the input, and the size each wrote is shown under the table (1634, 1642, 1643). What
 must come out the same everywhere but is too large for the standard output (Base64, normal forms
 of Unicode) is written into `{out}` too and held to what Python's `base64` and `unicodedata` make
-of the input (1660, 1662). What a log writes on the standard error is held to its form, each line a
-time to the millisecond, the level and the message, and the messages, in order of their text, must
-be the same everywhere (1670). Every program runs with `TZ=Europe/Istanbul`, or the time zone its case names (4308), and
+of the input (1660, 1662). What a log writes on the standard error is held to the form of its library, each line a
+time to the millisecond or finer, the level and the message, or the fields of a line of JSON, and what the lines say, in order of
+their text, must be the same everywhere (1670, 4319). Every program runs with `TZ=Europe/Istanbul`, or the time zone its case names (4308), and
 without `SG_LOG` or `RUST_LOG` (1668, 1670). The addresses `std/net` writes into `{out}` are held to what Python's
 `ipaddress` writes of each line of the input (1681). `kv` runs in a folder made anew before each run, empty or
 with a log Python wrote (`{kvdir}`), and the log it leaves is held to be the same, byte for byte, in every
@@ -85,6 +85,7 @@ import math
 import os
 import platform
 import random
+import re
 import shutil
 import statistics
 import subprocess
@@ -1871,15 +1872,33 @@ TRIALS_CASES = {
     },
     "std/log": {
         "check": [
-            ("1,000 lines", ["lines", "1000"], None, "log"),
-            ("1,000 lines that are off", ["off", "1000"], None, "log"),
-            ("1,000 lines from four tasks", ["tasks", "1000"], None, "log"),
-            ("a wrong use", ["lines", "many"], None),
+            ("1,000 lines", ["lines", "1000", "short"], None, "log"),
+            ("1,000 lines with the name of a browser", ["lines", "1000", "long"], None, "log"),
+            ("1,000 lines that are off", ["off", "1000", "program"], None, "log"),
+            ("1,000 lines of a category that is off", ["off", "1000", "category"], None, "log"),
+            ("1,000 lines from four tasks", ["tasks", "1000", "4"], None, "log"),
+            ("1,003 lines from 64 tasks", ["tasks", "1003", "64"], None, "log"),
+            ("1,000 lines of JSON with ten fields", ["fields", "1000", "short"], None, "log"),
+            ("1,000 lines of JSON with ten fields, two of them long", ["fields", "1000", "long"], None, "log"),
+            ("1,000 lines of a logger with ten fields", ["context", "1000", "ten"], None, "log"),
+            ("1,000 lines of a logger with two fields", ["context", "1000", "two"], None, "log"),
+            ("no lines", ["lines", "0", "short"], None, "log"),
+            ("a wrong use", ["lines", "many", "short"], None),
+            ("a wrong way", ["fields", "10", "ten"], None),
         ],
         "measure": [
-            ("1,000,000 lines", ["lines", "1000000"], None, "log"),
-            ("100,000,000 lines that are off", ["off", "100000000"], None, "log"),
-            ("1,000,000 lines from four tasks", ["tasks", "1000000"], None, "log"),
+            ("1,000,000 lines", ["lines", "1000000", "short"], None, "log"),
+            ("100,000,000 lines that are off", ["off", "100000000", "program"], None, "log"),
+            ("1,000,000 lines from four tasks", ["tasks", "1000000", "4"], None, "log"),
+            ("500,000 lines of JSON with ten fields", ["fields", "500000", "short"], None, "log"),
+            ("500,000 lines of JSON of a logger with ten fields", ["context", "500000", "ten"], None, "log"),
+        ],
+        "closing": [
+            ("1,000,000 lines with the name of a browser", ["lines", "1000000", "long"], None, "log"),
+            ("100,000,000 lines of a category that is off", ["off", "100000000", "category"], None, "log"),
+            ("1,000,000 lines from 64 tasks", ["tasks", "1000000", "64"], None, "log"),
+            ("250,000 lines of JSON with ten fields, two of them long", ["fields", "250000", "long"], None, "log"),
+            ("1,000,000 lines of JSON of a logger with two fields", ["context", "1000000", "two"], None, "log"),
         ],
     },
     "std/net": {
@@ -1985,6 +2004,8 @@ RUST_FEATURES = {
     "std/checksum": [("Rust simd-adler32", ["--features", "simd-adler32"])],
     # What is secret from the generator `rand` keeps for each thread, and not from the system each time (choice 4318).
     "std/random": [("Rust thread-rng", ["--features", "thread-rng"])],
+    # The lines written by a thread of their own, many at once (choice 4319).
+    "std/log": [("Rust appender", ["--features", "appender"])],
     # The library of C and assembly rustls takes by itself, with `ring`'s calls (choice 4046).
     "std/crypto": [("Rust aws-lc-rs", ["--no-default-features", "--features", "aws-lc-rs"])],
     # Its page names the feature for a program that makes many (choice 4044).
@@ -1997,7 +2018,9 @@ RUST_FEATURES = {
 GO_FLAGS = {"std/json": [("Go json/v2", ["-tags", "v2"])], "std/json_typed": [("Go json/v2", ["-tags", "v2"])],
             "std/import": [("Go json/v2", ["-tags", "v2"])], "std/requests": [("Go json/v2", ["-tags", "v2"])],
             # The library people take in place of Go's for speed, with the same calls (choice 4316).
-            "std/compression": [("Go klauspost", ["-tags", "klauspost"])], "std/zip": [("Go klauspost", ["-tags", "klauspost"])]}
+            "std/compression": [("Go klauspost", ["-tags", "klauspost"])], "std/zip": [("Go klauspost", ["-tags", "klauspost"])],
+            # The log people take in place of Go's for speed, with its buffer (choice 4319).
+            "std/log": [("Go zap", ["-tags", "zap"])]}
 
 # The files each build of Rust or Go leaves out of its lines, where one program holds two ways.
 LEFT_OUT = {
@@ -2010,6 +2033,7 @@ LEFT_OUT = {
     "std/zip": {"Go": {"codec_klauspost.go"}, "Go klauspost": {"codec_std.go"}},
     "std/checksum": {"Rust": {"with_simd.rs"}, "Rust simd-adler32": {"with_adler2.rs"}},
     "std/random": {"Rust": {"with_thread.rs"}, "Rust thread-rng": {"with_sys.rs"}},
+    "std/log": {"Rust": {"with_appender.rs"}, "Rust appender": {"with_log.rs"}, "Go": {"with_zap.go"}, "Go zap": {"with_slog.go"}},
     "std/command_line": {"Rust": {"with_lexopt.rs"}, "Rust lexopt": {"with_clap.rs"}},
 }
 
@@ -2416,23 +2440,71 @@ def expected(kind, path):
     return unicodedata.normalize(kind.upper(), source.decode()).encode()
 
 
+# The time of a line, in UTC or with how far its zone is from it, to the millisecond or finer; the JSON of `slog` leaves
+# out the zeros it ends with.
+LOG_TIME = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:?\d\d)"
+LOG_ONE_TIME = re.compile(LOG_TIME)
+# A line of text of SG and of `env_logger`, which is given the same form, and one of `tracing`; one of `slog`; one of `zap`.
+LOG_TEXT = re.compile(rf"^(?:{LOG_TIME} INFO  |{LOG_TIME}  INFO log: )(.*)$")
+LOG_TEXTS = re.compile(LOG_TEXT.pattern, re.MULTILINE)
+LOG_SLOG = re.compile(rf'time={LOG_TIME} level=INFO msg="([^"]*)"((?: \w+=(?:"(?:[^"\\]|\\.)*"|[^ "]+))+)')
+LOG_ZAP = re.compile(rf"{LOG_TIME}\tinfo\t([^\t]*)\t(\{{.*\}})")
+# What a line says whose values stand beside a message that is always the same, as SG's says it (choice 4319).
+LOG_SAYS = {("request took", "request", "ms"): "request {request} took {ms} ms",
+            ("request took", "task", "request", "ms"): "task {task} request {request} took {ms} ms",
+            ("request from", "request", "agent"): "request {request} from {agent}"}
+
+
+def log_line(line):
+    """What a line of a log says, the same for every library that says it its own way: the message of a line of text,
+    with a tab as SG writes it, and the fields of a line of JSON with those of its logger. None for a line that has no time, is
+    not of the level Info, or has another form."""
+    if line.startswith("{"):
+        said = json.loads(line)
+        time = said.pop("time", None) or said.pop("ts", None) or said.pop("timestamp", "")
+        if not LOG_ONE_TIME.fullmatch(time) or said.pop("level").lower() != "info":
+            return None
+        # SG and `tracing` keep the fields apart from the rest, and `tracing` those of its span; `slog` and `zap` do not.
+        fields = {**said.get("fields", said), **said.get("span", {})}
+        message = said.get("message") or fields.pop("message", None) or fields.pop("msg", None)
+        # The name `tracing` gives its span.
+        fields.pop("name", None)
+        return repr(sorted(fields.items())) if message else None
+    if seen := LOG_TEXT.fullmatch(line):
+        return seen[1].replace("\t", "\\t")
+    if seen := LOG_SLOG.fullmatch(line):
+        fields = dict(re.findall(r' (\w+)=("(?:[^"\\]|\\.)*"|[^ "]+)', seen[2]))
+        fields = {name: json.loads(value) if value[0] == '"' else value for name, value in fields.items()}
+    elif seen := LOG_ZAP.fullmatch(line):
+        fields = json.loads(seen[2])
+    else:
+        return None
+    says = LOG_SAYS.get((seen[1], *fields))
+    return says and says.format(**fields).replace("\t", "\\t")
+
+
 def log_lines(error):
-    """The lines a log wrote, held to their form: how many, and a hash of their messages in order of
+    """The lines a log wrote, held to their form: how many, and a hash of what they say in order of
     their text, the same whatever order tasks wrote them in; or what is wrong."""
-    import hashlib
-    import re
-    form = re.compile(rb"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z INFO  ([^\n]*)")
-    lines = error.split(b"\n")
-    if lines[-1] != b"":
+    lines = error.decode().split("\n")
+    if lines[-1] != "":
         return b"malformed: the last line has no end"
-    messages = []
+    # Lines of text of SG's form are many, and read at once.
+    messages = [said.replace("\t", "\\t") for said in LOG_TEXTS.findall(error.decode())]
+    if len(messages) == len(lines) - 1:
+        lines = [""]
+    else:
+        messages = []
     for line in lines[:-1]:
-        seen = form.fullmatch(line)
-        if seen is None:
-            return b"malformed: " + line[:80]
-        messages.append(seen.group(1))
+        try:
+            said = log_line(line)
+        except (ValueError, AttributeError):
+            said = None
+        if said is None:
+            return b"malformed: " + line[:200].encode()
+        messages.append(said)
     messages.sort()
-    return f"log lines {len(messages)}, messages {hashlib.sha256(b'\n'.join(messages)).hexdigest()}".encode()
+    return f"log lines {len(messages)}, messages {hashlib.sha256('\n'.join(messages).encode()).hexdigest()}".encode()
 
 
 def verify(kind, args, error):
@@ -2440,13 +2512,14 @@ def verify(kind, args, error):
     note shown under the table, or None). `gzip`: `{out}` opens to the file compressed; `zip`:
     `{out}` is an archive whose every entry is the part of the file it should be, its CRC-32 right;
     `first`: `{out}` is the first entry of the archive;
+    `log`: the standard error is lines of a log, held to what they say, and their size is told;
     `stderr`: the last word of the standard error, the bytes the program counted compressed;
     `base64`, `base64-lines`, `unbase64`, `unbase64-lines`, `nfc`, `nfd`, `address`, `same`, `upper`: `{out}` is what Python makes of
     the input."""
     import gzip
     import zipfile
     if kind == "log":
-        return log_lines(error), None
+        return log_lines(error), f"{len(error):,} bytes"
     if kind == "stderr":
         words = error.split()
         return b"", words[-1].decode() if words else "?"
@@ -2789,6 +2862,19 @@ def self_test():
     # What the system says of a program is of that program alone: of `sh`, not of the Python that started it.
     code, output, used = run_once("/bin/sh", ["-c", "echo said; exit 3"], None, True)
     assert (code, output) == (3, b"said\n") and used["seconds"] < 1 and 0 < used["peak"] < 8 << 20, (code, output, used)
+    # One line of a log as each library writes it, of text and of JSON, says the same.
+    at = "2026-12-25T00:29:16.123"
+    text = [f'{at}Z INFO  request 1 from a "b"\\tc', f'{at}Z INFO  request 1 from a "b"\tc', f'{at}456Z  INFO log: request 1 from a "b"\tc',
+            f'time={at}+03:00 level=INFO msg="request from" request=1 agent="a \\"b\\"\\tc"',
+            f'{at}+0300\tinfo\trequest from\t{{"request": 1, "agent": "a \\"b\\"\\tc"}}']
+    assert {log_line(line) for line in text} == {'request 1 from a "b"\\tc'}, [log_line(line) for line in text]
+    assert log_lines("\n".join([*text, ""]).encode()) == log_lines((text[0] + "\n").encode() * len(text)) != log_lines("\n".join([*text[1:], ""]).encode())
+    assert log_lines((text[0] + "\nx\n").encode()) == b"malformed: x" and log_lines(text[0].encode()).startswith(b"malformed")
+    fields = [f'{{"time":"{at}Z","level":"info","category":"c","message":"m 1","template":"m","fields":{{"id":1,"part":2.5}}}}',
+              f'{{"time":"{at[:-1]}+03:00","level":"INFO","msg":"m","part":2.5,"id":1}}', f'{{"level":"info","ts":"{at}+0300","msg":"m","part":2.5,"id":1}}',
+              f'{{"timestamp":"{at}456Z","level":"INFO","fields":{{"message":"m","id":1}},"target":"log","span":{{"part":2.5,"name":"c"}}}}']
+    assert {log_line(line) for line in fields} == {"[('id', 1), ('part', 2.5)]"}, [log_line(line) for line in fields]
+    assert log_line(f"{at}Z WARN  x") is None and log_line("x") is None and log_line('{"level":"info","msg":"m"}') is None
     print("the arithmetic of the tables holds")
 
 

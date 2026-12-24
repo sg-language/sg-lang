@@ -128,6 +128,7 @@ updates:
       - /trials/std/crypto/go
       - /trials/std/decimal/go
       - /trials/std/import/go
+      - /trials/std/log/go
       - /trials/std/requests/go
       - /trials/std/unicode/go
       - /trials/std/zip/go
