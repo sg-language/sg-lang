@@ -1,0 +1,6 @@
+0
+panic: key Shop { day = 2026-01-07, number = 1 } is not in the map
+  `map.get(key)` gives `null` for a missing key; `map.add(key, value)` puts one in
+  --> panic_map_key_of_library.sg:17:11
+ 17 |     print(counts.shops[shop])
+    |           ^^^^^^^^^^^^^^^^^^

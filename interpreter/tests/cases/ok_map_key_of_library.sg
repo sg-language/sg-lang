@@ -1,0 +1,49 @@
+// A map or a set in a field whose key is a type of the library that writes itself, or holds one: the table is
+// written with the type that has the field, before any function, and what writes its keys takes the place it is asked from.
+
+struct Shop : ICopyable, IEquatable, IHashable {
+    Date day
+    int number
+}
+
+union Kept {
+    Days(HashMap<Date, int> days)
+    Nothing
+}
+
+struct Counts {
+    HashMap<Shop, long> shops
+    HashMap<Date, string> notes
+    HashSet<Uuid> ids
+    List<HashMap<TimeOfDay, int>> hours
+    HashMap<Duration, bool>? waits
+    (HashSet<decimal>, int) prices
+}
+
+Date on(int day) {
+    return Date.of(2026, 1, day) ?? panic("a day")
+}
+
+void main() {
+    var counts = Counts {
+        shops = HashMap<Shop, long>(), notes = HashMap<Date, string>(), ids = HashSet<Uuid>(), hours = List<HashMap<TimeOfDay, int>>(),
+        waits = HashMap<Duration, bool>(), prices = (HashSet<decimal>(), 1),
+    }
+    counts.shops.add(Shop { day = on(7), number = 1 }, 5)
+    var seven = counts.shops.getOrAdd(Shop { day = on(7), number = 1 }, 0)
+    seven += 1
+    counts.notes.add(on(8), "closed")
+    _ = counts.ids.add(Uuid.parse("019b9a5e-7c00-7abc-8def-0123456789ab") ?? panic("an id"))
+    var hours = HashMap<TimeOfDay, int>()
+    hours.add(TimeOfDay.of(9, 30, 0) ?? panic("a time"), 3)
+    counts.hours.add(hours)
+    _ = counts.prices.0.add(12.50)
+    for entry in read counts.shops {
+        print($"{entry.key.day} {entry.key.number} {entry.value}")
+    }
+    print($"{counts.notes[on(8)]} {counts.ids.length()} {counts.hours[0].length()} {counts.prices.0.contains(12.5)}")
+    var kept = Kept.Days(HashMap<Date, int>())
+    if kept is Days(days) {
+        print(days.length())
+    }
+}
