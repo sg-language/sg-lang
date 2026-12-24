@@ -1930,16 +1930,33 @@ impl Drop for Fields {
         if let Some(name) = self.disposed_as.take() {
             if !ENDING.try_with(Flag::get).unwrap_or(true) {
                 let cells = std::mem::take(&mut self.cells);
-                let _ = PENDING.try_with(|pending| pending.borrow_mut().push((name, cells)));
+                let owner = OWNER.try_with(Flag::get).unwrap_or(0);
+                let _ = PENDING.try_with(|pending| pending.borrow_mut().push(Waiting { name, cells, owner }));
             }
         }
     }
 }
 
+/// A value of an `IDisposable` type that its last owner let go: the name of the type, its fields,
+/// and the number of the variable, or of the value with no name, it ended with.
+struct Waiting {
+    name: Rc<str>,
+    cells: Vec<Cell>,
+    owner: u64,
+}
+
 thread_local! {
     /// The values of `IDisposable` types that their last owner let go, in the order it did,
     /// waiting for their `dispose`.
-    static PENDING: RefCell<Vec<(Rc<str>, Vec<Cell>)>> = const { RefCell::new(Vec::new()) };
+    static PENDING: RefCell<Vec<Waiting>> = const { RefCell::new(Vec::new()) };
+    /// The number of the variable, or of the value with no name, that ends now: what ends with one
+    /// number are the parts of one value.
+    static OWNER: Flag<u64> = const { Flag::new(0) };
+}
+
+/// Another variable, or value with no name, ends from here on.
+fn next_owner() {
+    OWNER.with(|owner| owner.set(owner.get() + 1));
 }
 
 /// How many values wait for their `dispose`.
@@ -3524,6 +3541,7 @@ fn names_a_place(expr: &Expr) -> bool {
 /// The values with no name made since `mark` let go, newest first (choice 2351).
 fn end_temps(frame: &mut Frame, mark: usize) {
     while frame.temps.len() > mark {
+        next_owner();
         drop(frame.temps.pop());
     }
 }
@@ -4045,6 +4063,7 @@ impl Drop for Subject {
 /// Lets a place go: its value, if this was the last place that held it, by `let_go`.
 fn let_go_cell(slot: Cell) {
     if let Ok(only) = Rc::try_unwrap(slot) {
+        next_owner();
         let_go(only.into_inner());
     }
 }
@@ -6738,15 +6757,13 @@ impl<'a, 'e> Interp<'a, 'e> {
         self.disposals_with(flow)
     }
 
-    /// Runs the `dispose` of what ended while `carried`, a value just made, is on its way out of a
-    /// block, a statement or a function. When one panics the value ends too: it is the newest, so
-    /// it ends before what is left (choice 4083).
+    /// Runs the `dispose` of what ended while `carried`, a value just made, is on its way out of an
+    /// arm, a block, a statement or a function. When one panics the value ends too: it is the
+    /// newest, so it ends before what is left (choice 4083).
     fn disposals_with<T>(&mut self, carried: T) -> Res<T> {
-        let Err(stop) = self.disposals() else { return Ok(carried) };
-        let left = PENDING.with(|pending| std::mem::take(&mut *pending.borrow_mut()));
-        drop(carried);
-        PENDING.with(|pending| pending.borrow_mut().extend(left));
-        Err(stop)
+        let mut carried = Some(carried);
+        self.disposals_past(&mut || drop(carried.take()))?;
+        Ok(carried.expect("it is let go only as one panics"))
     }
 
     /// A statement. What it lent of `shared checked` values ends with it.
@@ -6760,32 +6777,65 @@ impl<'a, 'e> Interp<'a, 'e> {
         // What the statement made with no name ends with it, newest first (2348, 2351); on a
         // way out (`return`, `try`) before the names of the function.
         end_temps(frame, temps);
-        self.disposals_with(flow?)
+        let flow = flow?;
+        if let StmtKind::Let { name, .. } = &stmt.kind {
+            // The variable has the value just made: it is the newest (choice 4083).
+            self.disposals_past(&mut || {
+                if let Some(slot) = frame.scopes.last_mut().and_then(|scope| scope.remove(name)) {
+                    let_go_cell(slot);
+                }
+            })?;
+            return Ok(flow);
+        }
+        self.disposals_with(flow)
     }
 
     /// The values with no name made since `mark` end here, newest first, and what they hold
     /// of `IDisposable` types is disposed of now: after the test of an `if` or a `while`, the
     /// collection of a `for`, and a part that runs only sometimes (choice 2349).
     fn settle(&mut self, frame: &mut Frame, mark: usize) -> Res<()> {
-        if frame.temps.len() == mark {
-            return Ok(());
-        }
-        end_temps(frame, mark);
-        self.disposals()
+        self.settle_with(frame, mark, ())
     }
 
-    /// An arm of a `match`, a `?:` or a `select` is done: what its value made with no name since
-    /// `mark` ends, and then the names of the arm, which are older (choices 2349, 2351).
-    fn end_arm(&mut self, frame: &mut Frame, depth: usize, mark: usize) -> Res<()> {
-        self.settle(frame, mark)?;
+    /// The same past `carried`, the value the part gave (see `disposals_with`).
+    fn settle_with<T>(&mut self, frame: &mut Frame, mark: usize, carried: T) -> Res<T> {
+        if frame.temps.len() == mark {
+            return Ok(carried);
+        }
+        end_temps(frame, mark);
+        self.disposals_with(carried)
+    }
+
+    /// An arm of a `match`, a `?:` or a `select` gave `value` and is done: what the value was made
+    /// from with no name since `mark` ends, and then the names of the arm, which are older
+    /// (choices 2349, 2351).
+    fn end_arm(&mut self, frame: &mut Frame, depth: usize, mark: usize, value: Value) -> Res<Value> {
+        let value = self.settle_with(frame, mark, value);
         frame.scopes.truncate(depth);
-        self.disposals()
+        self.disposals_with(value?)
+    }
+
+    /// What a `match` or a `select` made since `mark` for its arms to look at ends after the arm that
+    /// gave `value`, also when the end of the arm panicked: it is older than all the arm had, and
+    /// newer than what the rest of the statement has.
+    fn settle_past_arm(&mut self, frame: &mut Frame, mark: usize, value: Res<Value>) -> Res<Value> {
+        if value.is_err() {
+            end_temps(frame, mark);
+        }
+        self.settle_with(frame, mark, value?)
     }
 
     /// Runs `dispose` on the values of `IDisposable` types that their last owner let go, in
     /// the order it did. What one of them holds ends after its `dispose`, before the next
     /// value: the order of compiled code, which drops a value field by field.
     fn disposals(&mut self) -> Res<()> {
+        self.disposals_past(&mut || ())
+    }
+
+    /// The same, and when one panics `carried` lets go of the value on its way out: what the one
+    /// that panicked is a part of ends whole first (choice 4082), then the value on its way, then
+    /// those left (choice 4083).
+    fn disposals_past(&mut self, carried: &mut dyn FnMut()) -> Res<()> {
         if PENDING.with(|pending| pending.borrow().is_empty()) {
             return Ok(());
         }
@@ -6796,7 +6846,14 @@ impl<'a, 'e> Interp<'a, 'e> {
             }
             self.tell_untold();
             let mut batch = batch.into_iter();
-            while let Some((name, cells)) = batch.next() {
+            // Those left when one of the value `owner` panics, with the value on its way in its place.
+            let mut keep = |batch: std::vec::IntoIter<Waiting>, owner: u64| {
+                let (parts, left): (Vec<_>, Vec<_>) = batch.partition(|waiting| waiting.owner == owner);
+                PENDING.with(|pending| pending.borrow_mut().extend(parts));
+                carried();
+                PENDING.with(|pending| pending.borrow_mut().extend(left));
+            };
+            while let Some(Waiting { name, cells, owner }) = batch.next() {
                 let methods = &self.methods[&*name];
                 let func = *methods.get("dispose").unwrap_or_else(|| &methods["disposeAsync"]);
                 let value = cell(Value::Struct(name, Fields::plain(cells)));
@@ -6808,14 +6865,14 @@ impl<'a, 'e> Interp<'a, 'e> {
                         // those left, wait for the end of the frames the panic unwinds, as in
                         // compiled code (choice 4082).
                         drop(value);
-                        PENDING.with(|pending| pending.borrow_mut().extend(batch));
+                        keep(batch, owner);
                         return Err(stop);
                     }
                 }
                 drop(value);
                 // So do those left when it is one in it that panics.
                 if let Err(stop) = self.disposals() {
-                    PENDING.with(|pending| pending.borrow_mut().extend(batch));
+                    keep(batch, owner);
                     return Err(stop);
                 }
             }
@@ -7176,7 +7233,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             true => owned(self.place(iter, frame)?.borrow().clone()),
             false => owned(self.expr(iter, frame)?),
         };
-        self.settle(frame, temps)?;
+        let collection = self.settle_with(frame, temps, collection)?;
         // A loop handed the collection owns its items one by one: each ends with its
         // turn, as in compiled code, and not with the collection.
         let owns = by.is_none() && !constant && (iter.moved || !iter.is_place());
@@ -7315,8 +7372,7 @@ impl<'a, 'e> Interp<'a, 'e> {
     fn part(&mut self, expr: &'a Expr, frame: &mut Frame) -> Res<Value> {
         let temps = frame.temps.len();
         let value = self.expr(expr, frame)?;
-        self.settle(frame, temps)?;
-        Ok(value)
+        self.settle_with(frame, temps, value)
     }
 
     fn condition(&mut self, cond: &'a Expr, frame: &mut Frame) -> Res<bool> {
@@ -7699,10 +7755,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 let temps = frame.temps.len();
                 let arm = if self.condition(cond, frame)? { then } else { els };
                 self.settle(frame, temps)?;
-                let value = self.expr(arm, frame);
-                if value.is_ok() {
-                    self.end_arm(frame, depth, temps)?;
-                }
+                let value = self.expr(arm, frame).and_then(|value| self.end_arm(frame, depth, temps, value));
                 frame.scopes.truncate(depth);
                 value
             }
@@ -8409,13 +8462,12 @@ impl<'a, 'e> Interp<'a, 'e> {
                     Some(value) => self.expr(value, frame)?,
                     None => Value::Void,
                 };
-                self.end_arm(frame, depth, temps)?;
+                let result = self.end_arm(frame, depth, temps, result);
                 // What the subject was made from stayed for the arm to look at, and ends with the
                 // `match`, before the rest of the statement (choice 2349). A subject that is
                 // borrowed points into it, and lets go of it first.
                 drop(subject);
-                self.settle(frame, made)?;
-                return Ok(result);
+                return self.settle_past_arm(frame, made, result);
             }
             frame.scopes.truncate(depth);
         }
@@ -8527,11 +8579,10 @@ impl<'a, 'e> Interp<'a, 'e> {
             Some(value) => self.expr(value, frame)?,
             None => Value::Void,
         };
-        self.end_arm(frame, depth, temps)?;
+        let result = self.end_arm(frame, depth, temps, result);
         // What the token and the channels were reached through ends with the `select`, as what
         // the subject of a `match` was made from does.
-        self.settle(frame, made)?;
-        Ok(result)
+        self.settle_past_arm(frame, made, result)
     }
 
     /// This fiber waits until an arm of a `select` can go on, every channel of it has ended,

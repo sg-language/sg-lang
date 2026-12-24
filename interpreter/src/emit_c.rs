@@ -774,6 +774,7 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         items_given: items_given(prog, tests),
         grouping: None,
         frame_drops: std::cell::RefCell::new(Vec::new()),
+        quiet_drops: std::cell::RefCell::new(HashSet::new()),
         asked: std::cell::RefCell::new(HashMap::new()),
         cleaned: HashSet::new(),
         taker_panics: false,
@@ -3457,6 +3458,9 @@ struct Emitter<'a> {
     /// In an async function of a program that unwinds: each variable of its frame that holds what
     /// it drops, with its type, which the frame drops as a panic unwinds it (`a_unwind_...`).
     frame_drops: std::cell::RefCell<Vec<(String, Ty)>>,
+    /// The C names of the types a program that unwinds dropped so far whose drop never panics
+    /// (see `may_panic`).
+    quiet_drops: std::cell::RefCell<HashSet<String>>,
     /// What is asked of a struct or an enum and of all it holds by value (`droppable`,
     /// `clones_itself`, `holds_atomic`), under the question and the name, found once for each
     /// (`once`): found again for every field each time it was asked, the answer for a struct of
@@ -6361,6 +6365,9 @@ impl<'a> Emitter<'a> {
     /// The C statement that drops what is at `place`.
     fn drop_of(&self, ty: &Ty, place: &str) -> String {
         let name = mangle(ty).expect("what is dropped has a C type");
+        if self.unwinds && !self.end_may_panic(ty) {
+            self.quiet_drops.borrow_mut().insert(name.clone());
+        }
         // An async function that unwinds leaves the place as a move does, so that a panic later
         // in its frame does not drop it again; and the frame drops each such place it has.
         if self.unwinds && self.awaits.is_some() {
@@ -9958,10 +9965,44 @@ impl<'a> Emitter<'a> {
         (self.hold(), lent)
     }
 
-    fn release_after_arms(&mut self, (held, lent): (Option<String>, Vec<String>), pad: &str, out: &mut String) {
-        self.release(held, pad, out);
+    fn release_after_arms(&mut self, (held, lent): (Option<String>, Vec<String>), dest: &Dest, span: Span, pad: &str, out: &mut String) -> Res<()> {
+        match (held, dest) {
+            // The value the arms gave is newer than what they looked at: a panic there ends it
+            // first (choice 4083).
+            (Some(line), Dest::Place(place, ty)) if self.given_past(ty) && self.may_panic(&line) => {
+                self.scopes.pop();
+                let (made, sent) = self.newest(place, ty, &self.move_of(ty, place), span)?;
+                let _ = writeln!(out, "{pad}{{ {made} {line} {sent} }}");
+            }
+            (held, _) => self.release(held, pad, out),
+        }
         let arms = std::mem::replace(&mut self.post, lent);
         self.post.extend(arms);
+        Ok(())
+    }
+
+    /// Whether a value of the type `ty` on its way out of an arm or of the right side of a `??`
+    /// ends when what ends on the way panics (choice 4083).
+    fn given_past(&self, ty: &Ty) -> bool {
+        self.unwinds && self.droppable(ty)
+    }
+
+    /// The line that keeps `value`, on its way to `place`, in a variable of its own while older
+    /// things end, and the line that sends it on. `place` is declared before all of them, so it
+    /// would unwind after them; the variable is the newest, and ends first (choice 4083).
+    fn newest(&mut self, place: &str, ty: &Ty, value: &str, span: Span) -> Res<(String, String)> {
+        let (ctype, temp) = (self.ctype(ty, span)?, self.temp());
+        Ok((format!("{} = {value};", self.owned(&ctype, ty, &temp)), format!("{place} = {};", self.move_of(ty, &temp))))
+    }
+
+    /// Whether the lines, which drop what a statement or an arm made, may panic: any that is not
+    /// known to drop a value that holds nothing with a `dispose`.
+    fn may_panic(&self, lines: &str) -> bool {
+        let quiet = self.quiet_drops.borrow();
+        lines.split("; ").map(str::trim).filter(|line| !line.is_empty()).any(|line| {
+            let dropped = line.strip_prefix("SG_DROP_OUT(").and_then(|rest| rest.split_once(',')).or_else(|| line.strip_prefix("sg_drop_").and_then(|rest| rest.split_once('(')));
+            !lets_go_of_borrow(line) && !line.starts_with(SCRATCH_BACK) && dropped.is_none_or(|(name, _)| !quiet.contains(name))
+        })
     }
 
     fn release(&mut self, held: Option<String>, pad: &str, out: &mut String) {
@@ -12491,18 +12532,17 @@ impl<'a> Emitter<'a> {
             }
             null_taken |= arm.guard.is_none() && takes_null(&arm.pattern);
             self.stmts(&arm.body, body, out)?;
-            if let Some(value) = &arm.value {
-                self.arm_value(value, dest, body, out)?;
-            }
+            let given = match &arm.value {
+                Some(value) => self.arm_value(value, dest, body, out)?,
+                None => None,
+            };
             // An arm that leaves (or returns its value) has dropped what it had on the way out.
             let leaves = match &arm.value {
                 Some(_) => matches!(dest, Dest::Return),
                 None => ends_by_leaving(&arm.body),
             };
             if !leaves {
-                for line in self.drops(self.scopes.len() - 1) {
-                    let _ = writeln!(out, "{body_pad}{line}");
-                }
+                self.end_arm(given, &body_pad, out);
                 if guarded {
                     let _ = writeln!(out, "{body_pad}goto {end};");
                     jumped = true;
@@ -12524,7 +12564,7 @@ impl<'a> Emitter<'a> {
         } else {
             let _ = writeln!(out, "{inner}}}");
         }
-        self.release_after_arms(kept, &inner, out);
+        self.release_after_arms(kept, dest, expr.span, &inner, out)?;
         let _ = writeln!(out, "{pad}}}");
         Ok(())
     }
@@ -12671,23 +12711,22 @@ impl<'a> Emitter<'a> {
                 _ => {}
             }
             self.stmts(&arm.body, body, out)?;
-            if let Some(value) = &arm.value {
-                self.arm_value(value, dest, body, out)?;
-            }
+            let given = match &arm.value {
+                Some(value) => self.arm_value(value, dest, body, out)?,
+                None => None,
+            };
             let leaves = match &arm.value {
                 Some(_) => matches!(dest, Dest::Return),
                 None => ends_by_leaving(&arm.body),
             };
             if !leaves {
-                for line in self.drops(self.scopes.len() - 1) {
-                    let _ = writeln!(out, "{body_pad}{line}");
-                }
+                self.end_arm(given, &body_pad, out);
             }
             self.scopes.pop();
             self.gone_only_if(&before);
         }
         let _ = writeln!(out, "{inner}}}");
-        self.release_after_arms(kept, &inner, out);
+        self.release_after_arms(kept, dest, expr.span, &inner, out)?;
         let _ = writeln!(out, "{pad}}}");
         Ok(())
     }
@@ -12791,7 +12830,7 @@ impl<'a> Emitter<'a> {
         let _ = writeln!(out, "{pad}}} else {{");
         self.cond_arm(els, dest, depth + 1, out, Vec::new())?;
         let _ = writeln!(out, "{pad}}}");
-        self.release_after_arms(kept, &pad, out);
+        self.release_after_arms(kept, dest, expr.span, &pad, out)?;
         if chained {
             self.keep_names(&[]);
         }
@@ -12807,37 +12846,62 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(out, "{pad}{line}");
             self.scopes.last_mut().expect("an open scope").push(local);
         }
-        self.arm_value(value, dest, depth, out)?;
+        let given = self.arm_value(value, dest, depth, out)?;
         // An arm that leaves has dropped what it had on the way out.
         if value.ty != Ty::Never && !matches!(dest, Dest::Return) {
-            for line in self.drops(self.scopes.len() - 1) {
-                let _ = writeln!(out, "{pad}{line}");
-            }
+            self.end_arm(given, &pad, out);
         }
         self.scopes.pop();
         self.gone_only_if(&before);
         Ok(())
     }
 
-    /// The value an arm of a `match` ends with, sent where the value of the `match` goes.
-    fn arm_value(&mut self, value: &'a Expr, dest: &Dest, depth: usize, out: &mut String) -> Res<()> {
+    /// Drops the names of an arm, and then sends the value it gave where `given` says (see
+    /// `arm_value`).
+    fn end_arm(&mut self, given: Option<String>, pad: &str, out: &mut String) {
+        for line in self.drops(self.scopes.len() - 1).into_iter().chain(given) {
+            let _ = writeln!(out, "{pad}{line}");
+        }
+    }
+
+    /// The value an arm of a `match` ends with, sent where the value of the `match` goes. When
+    /// what ends with the arm may panic, the value lies in a variable of the arm meanwhile, its
+    /// newest, so that it ends first (choice 4083): gives the line that sends it on, which comes
+    /// after the drops of the arm.
+    fn arm_value(&mut self, value: &'a Expr, dest: &Dest, depth: usize, out: &mut String) -> Res<Option<String>> {
         self.in_arm += 1;
         let written = self.arm_value_in(value, dest, depth, out);
         self.in_arm -= 1;
         written
     }
 
-    fn arm_value_in(&mut self, value: &'a Expr, dest: &Dest, depth: usize, out: &mut String) -> Res<()> {
+    fn arm_value_in(&mut self, value: &'a Expr, dest: &Dest, depth: usize, out: &mut String) -> Res<Option<String>> {
         let pad = "    ".repeat(depth);
         match dest {
             // A `match` or a `?:` on the last line of an arm gives its value to the same place.
-            _ if branches(value) => self.branch_stmt(value, dest, depth, out)?,
+            _ if branches(value) => {
+                self.branch_stmt(value, dest, depth, out)?;
+                if let Dest::Place(place, ty) = dest {
+                    if value.ty != Ty::Never && self.given_past(ty) && self.arm_may_panic() {
+                        let (made, sent) = self.newest(place, ty, &self.move_of(ty, place), value.span)?;
+                        let _ = writeln!(out, "{pad}{made}");
+                        return Ok(Some(sent));
+                    }
+                }
+            }
             // `panic(...)` gives no value: the program stops there.
             _ if value.ty == Ty::Never => self.expr_stmt(value, depth, out)?,
             Dest::Unused => self.expr_stmt(value, depth, out)?,
             Dest::Place(place, ty) => {
+                let span = value.span;
                 let value = self.head_value(value, ty)?;
                 self.flush_pre(&pad, out);
+                if self.given_past(ty) && (self.arm_may_panic() || self.post.iter().any(|line| self.may_panic(line))) {
+                    let (made, sent) = self.newest(place, ty, &value, span)?;
+                    let _ = writeln!(out, "{pad}{made}");
+                    self.flush_post(&pad, out);
+                    return Ok(Some(sent));
+                }
                 let _ = writeln!(out, "{pad}{place} = {value};");
                 self.flush_post(&pad, out);
             }
@@ -12861,18 +12925,27 @@ impl<'a> Emitter<'a> {
                 self.flush_post(&pad, out);
             }
         }
-        Ok(())
+        Ok(None)
+    }
+
+    /// Whether a variable that ends here may panic as it does.
+    fn local_may_panic(&self, local: &Local) -> bool {
+        match &local.drop {
+            Some(_) => local.name != "lock",
+            None => !local.gone && self.end_may_panic(&local.ty),
+        }
+    }
+
+    /// Whether what the arm being written still has may panic as the arm ends.
+    fn arm_may_panic(&self) -> bool {
+        self.scopes.last().is_some_and(|scope| scope.iter().any(|local| self.local_may_panic(local)))
     }
 
     /// Whether what is dropped on a way out of the function may panic with the value it gives, of
     /// the type `ty`, already made: then the value ends as the panic unwinds, before what is left
     /// (choice 4083). `others`: the statement drops more than the variables there.
     fn loses(&self, ty: &Ty, others: bool) -> bool {
-        let may_panic = |local: &Local| match &local.drop {
-            Some(_) => local.name != "lock",
-            None => !local.gone && self.end_may_panic(&local.ty),
-        };
-        self.unwinds && self.droppable(ty) && (others || self.scopes[self.floor()..].iter().flatten().any(may_panic))
+        self.unwinds && self.droppable(ty) && (others || self.scopes[self.floor()..].iter().flatten().any(|local| self.local_may_panic(local)))
     }
 
     /// The declaration of `temp`, which the parts of an expression that run only sometimes give
@@ -12884,6 +12957,16 @@ impl<'a> Emitter<'a> {
         }
         let moved = self.move_of(ty, temp);
         (format!("{} = {{ 0 }}; (void){moved};", self.owned(ctype, ty, temp)), moved)
+    }
+
+    /// The lines that put `value`, the right side of a `??`, into `result`, and drop what it was
+    /// made from (`post`): the value ends first when one of those panics (choice 4083).
+    fn given_right(&mut self, result: &str, ty: &Ty, value: &str, post: &str, span: Span) -> Res<String> {
+        if !self.given_past(ty) || !self.may_panic(post) {
+            return Ok(format!("{result} = {value};{post}"));
+        }
+        let (made, sent) = self.newest(result, ty, value, span)?;
+        Ok(format!("{made}{post} {sent}"))
     }
 
     /// The lines of a `return`: the value is ready before anything it may be made from is
@@ -17684,7 +17767,8 @@ impl<'a> Emitter<'a> {
                     Some(error) => format!("{} ", self.drop_of(error, &format!("{temp}.u.v1.m_cause"))),
                     None => String::new(),
                 };
-                self.pre.push(format!("if ({holds}) {{ {result} = {held}; }} else {{ {dropped}{pre}{result} = {right_value};{post} }}"));
+                let right = self.given_right(&result, &expr.ty, &right_value, &post, expr.span)?;
+                self.pre.push(format!("if ({holds}) {{ {result} = {held}; }} else {{ {dropped}{pre}{right} }}"));
                 Ok(given)
             }
             // The right side runs only when there is no value. On a `Result` the error is dropped first.
@@ -17726,7 +17810,8 @@ impl<'a> Emitter<'a> {
                         let (start, given) = self.given_later(&result_ctype, &expr.ty, &result);
                         self.pre.push(format!("{ctype} {temp} = {value};"));
                         self.pre.push(start);
-                        self.pre.push(format!("if ({holds}) {{ {result} = {held}; }} else {{ {dropped}{pre}{result} = {fallback};{post} }}"));
+                        let right = self.given_right(&result, &expr.ty, &fallback, &post, expr.span)?;
+                        self.pre.push(format!("if ({holds}) {{ {result} = {held}; }} else {{ {dropped}{pre}{right} }}"));
                         return Ok(given);
                     }
                     // A borrow could point at what was made for it.

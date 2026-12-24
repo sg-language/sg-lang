@@ -1,0 +1,10 @@
+- 0
+  ~bad arm
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^

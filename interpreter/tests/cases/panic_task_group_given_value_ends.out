@@ -1,0 +1,457 @@
+- 0
+  ~bad arm
+  ~given 10
+  ~own
+  ~name
+- 1
+  ~bad
+  ~given 7
+  ~left
+  ~name
+- 2
+  ~bad
+  ~given
+  ~subject
+  ~name
+- 3
+  ~bad
+  ~given 7
+  ~left
+  ~name
+- 4
+  ~bad
+  ~given 7
+  ~left
+  ~name
+- 5
+  ~bad
+  ~given 7
+  ~left
+  ~name
+- 6
+  ~bad arm
+  ~given 10
+  ~own
+  ~name
+- 7
+  ~bad arm
+  ~given 10
+  ~own
+  ~name
+- 8
+  ~bad arm
+  ~given 10
+  ~own
+  ~before
+  ~name
+- 9
+  ~bad
+  ~given
+  ~subject
+  ~before
+  ~name
+- 10
+  ~bad
+  ~given 12
+  ~left
+  ~outer
+  ~name
+- 11
+  ~inner
+  ~bad outer
+  ~given 24
+  ~outer left
+  ~name
+- 12
+  ~guard
+  ~bad
+  ~given 7
+  ~left
+  ~name
+- 13
+  ~pair of worse
+  ~worse
+  ~b of worse
+  ~given
+  ~left
+  ~name
+- 14
+  ~pair of worse
+  ~worse
+  ~b of worse
+  ~pair of given 8
+  ~given 8
+  ~b of given 8
+  ~old
+  ~name
+- 15
+  ~bad
+  ~given 7
+  ~left
+  ~name
+- 16
+  ~bad
+  ~given 7
+  ~left
+  ~name
+- 17
+  ~bad
+  ~part
+  ~given
+  ~left
+  ~name
+- 18
+  ~bad
+  ~part
+  ~given 7
+  ~old
+  ~name
+- 19
+  ~bad arm
+  ~given 10
+  ~own
+  ~first
+  ~name
+- 20
+  ~bad arm
+  ~given 7
+  ~subject
+  ~first
+  ~name
+- 21
+  ~arm
+  ~right
+  ~left
+given 12
+  ~given 12
+  ~name
+- 22
+  ~right
+  ~left
+given 9
+  ~given 9
+  ~name
+- waits, 0
+  ~bad arm
+  ~given 10
+  ~own
+  ~name
+- waits, 1
+  ~arm
+  ~bad
+  ~given 10
+  ~left
+  ~name
+- waits, 2
+  ~bad
+  ~given
+  ~subject
+  ~name
+- waits, 3
+  ~bad
+  ~given 7
+  ~left
+  ~name
+- waits, 4
+  ~bad
+  ~given 7
+  ~left
+  ~name
+- waits, 5
+  ~bad arm
+  ~given 10
+  ~own
+  ~name
+- waits, 6
+  ~bad
+  ~given
+  ~subject
+  ~before
+  ~name
+- waits, 7
+  ~arm
+  ~inner
+  ~bad outer
+  ~given 27
+  ~outer left
+  ~name
+- waits, 8
+  ~bad
+  ~given 7
+  ~left
+  ~name
+- waits, 9
+  ~bad arm
+  ~given 11
+  ~item
+  ~door
+  ~name
+- waits, 10
+  ~item
+  ~bad door
+  ~given 4
+  ~name
+- waits, 11
+  ~arm
+  ~right
+  ~left
+given 12
+  ~given 12
+  ~name
+after the groups
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a pair
+  --> panic_task_group_given_value_ends.sg:31:13
+ 31 |             panic("the end of a pair")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a pair
+  --> panic_task_group_given_value_ends.sg:31:13
+ 31 |             panic("the end of a pair")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_given_value_ends.sg:303:19
+ 303 |         group.add(Task.run(run, which))
+     |                   ^^^^^^^^^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `waits` started here:
+  --> panic_task_group_given_value_ends.sg:309:19
+ 309 |         group.add(waits(which))
+     |                   ^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `waits` started here:
+  --> panic_task_group_given_value_ends.sg:309:19
+ 309 |         group.add(waits(which))
+     |                   ^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `waits` started here:
+  --> panic_task_group_given_value_ends.sg:309:19
+ 309 |         group.add(waits(which))
+     |                   ^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `waits` started here:
+  --> panic_task_group_given_value_ends.sg:309:19
+ 309 |         group.add(waits(which))
+     |                   ^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `waits` started here:
+  --> panic_task_group_given_value_ends.sg:309:19
+ 309 |         group.add(waits(which))
+     |                   ^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `waits` started here:
+  --> panic_task_group_given_value_ends.sg:309:19
+ 309 |         group.add(waits(which))
+     |                   ^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `waits` started here:
+  --> panic_task_group_given_value_ends.sg:309:19
+ 309 |         group.add(waits(which))
+     |                   ^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `waits` started here:
+  --> panic_task_group_given_value_ends.sg:309:19
+ 309 |         group.add(waits(which))
+     |                   ^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `waits` started here:
+  --> panic_task_group_given_value_ends.sg:309:19
+ 309 |         group.add(waits(which))
+     |                   ^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `waits` started here:
+  --> panic_task_group_given_value_ends.sg:309:19
+ 309 |         group.add(waits(which))
+     |                   ^^^^^^^^^^^^
+panic: the end of a slot
+  --> panic_task_group_given_value_ends.sg:11:13
+ 11 |             panic("the end of a slot")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `waits` started here:
+  --> panic_task_group_given_value_ends.sg:309:19
+ 309 |         group.add(waits(which))
+     |                   ^^^^^^^^^^^^
