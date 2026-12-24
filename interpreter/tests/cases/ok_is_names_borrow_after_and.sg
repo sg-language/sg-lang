@@ -1,0 +1,101 @@
+// An `is` with names after the first `&&` (or an `is not` after the first `||`) may look at a value
+// that borrows from others made for it there: they live as long as the names do.
+
+struct Word {
+    string text
+
+    read string view(read this) {
+        return this.text
+    }
+}
+
+struct Point {
+    int x
+    int y
+}
+
+union Look<from source> {
+    One(read string text)
+    Two(read string left, read string right)
+    Number(int value)
+    None
+}
+
+Word word(string text) {
+    return Word { text = $"{text}, a text too long for anything but a block of its own".toString() }
+}
+
+Look one(read string text) from text {
+    return text.length() > 0 ? Look.One(text) : Look.None
+}
+
+Look two(read string left, read string right) from left, right {
+    return Look.Two(left, right)
+}
+
+Look number(read Point point) from point {
+    return Look.Number(point.x + point.y)
+}
+
+nint ofAnIf(bool given) {
+    if given && one(word("if").view()) is One(text) {
+        var other = word("other")
+        print($"  {text}, {other.text.length()}")
+        return text.length()
+    }
+    return 0
+}
+
+nint afterAnOr(bool given) {
+    if !given || one(word("or").view()) is not One(text) {
+        return 0
+    }
+    var other = word("later")
+    print($"  {text}, {other.text.length()}")
+    return text.length()
+}
+
+void ofAWhile() {
+    var round = 0
+    while round < 3 && two(word($"left {round}".toString()).view(), word("right").view()) is Two(left, right) {
+        round += 1
+        if round == 2 {
+            continue
+        }
+        print($"  {left}; {right}")
+    }
+}
+
+async nint later(bool given) {
+    await Task.delay(0)
+    if given && one(word("async").view()) is One(text) && text.length() > 2 {
+        await Task.delay(0)
+        print($"  {text}")
+        return text.length()
+    }
+    return 0
+}
+
+async void main() {
+    print("if:")
+    print(ofAnIf(true) + ofAnIf(false))
+    print("or:")
+    print(afterAnOr(true) + afterAnOr(false))
+    print("while:")
+    ofAWhile()
+    print("one looked at through another:")
+    var open = true
+    if open && one(word("first").view()) is One(text) && one(word(text.clone()).view()) is One(again) {
+        print($"  {text}; {again}")
+    }
+    print("of numbers:")
+    if open && number(Point { x = 3, y = 4 }) is Number(sum) {
+        print($"  {sum}")
+    }
+    print("`?:`:")
+    print(open && one(word("arm").view()) is One(text) ? text.length() : 0)
+    print("assert:")
+    assert(open && one(word("assert").view()) is One(text) && text.length() > 2)
+    print("async:")
+    print(await later(true) + await later(false))
+}
