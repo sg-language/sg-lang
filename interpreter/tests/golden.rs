@@ -2166,7 +2166,8 @@ fn compiled_make_unique_with_the_count_held() {
 /// The lock and the condition of the runtime on their own (`tests/runtime/lock.c`), after the C of
 /// a small program with tasks: a lock freed as soon as the last thread gave it back, a queue with
 /// waits that have an end, locks held for long, and one thread that takes a lock again at once, all
-/// the time. Also with `-O2` and `-O3`, where a compiler that took a lock for a call that leaves a
+/// the time; a thread that is told awake, asleep or as it goes to sleep, by one or by two; and the clock of delays, which
+/// only a delay sooner than the one it sleeps for wakes. Also with `-O2` and `-O3`, where a compiler that took a lock for a call that leaves a
 /// `static` as it was would keep it in a register (GCC did, where glibc shows its `syscall`), and with no wait awake, as on one core.
 #[test]
 fn compiled_locks_alone() {

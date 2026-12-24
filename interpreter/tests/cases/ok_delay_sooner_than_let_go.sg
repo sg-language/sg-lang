@@ -1,0 +1,51 @@
+// The clock of delays sleeps until the first one is due, and only a sooner one wakes it (4110). A delay
+// is never late for it: one put on the clock while it sleeps for a much later one, while it sleeps
+// for one that was let go meanwhile, and while it had none to sleep for. The times are far apart, so
+// that compiled code, on a real clock, prints the same lines.
+async void ends(int ms, Sender<int> done) {
+    await Task.delay(ms)
+    _ = await done.sendAsync(ms)
+}
+
+async bool inTime(int ms) {
+    var began = Instant.now()
+    await Task.delay(ms)
+    var took = began.elapsed()
+    return took >= Duration.fromMilliseconds(ms) && took < Duration.fromSeconds(60)
+}
+
+async void main() {
+    // Nothing is on the clock, then a sooner delay than the one it sleeps for, twice.
+    print(await inTime(5))
+    var hour = CancellationSource.after(3_600_000)
+    print(await inTime(5))
+    var soon = CancellationSource.after(20)
+    print(await Task.delay(3_600_000, soon.token()) is Error(_))
+    print(hour.isCancelled())
+
+    // The first on the clock is let go: it sleeps on for it, and what is put there meanwhile is
+    // sooner than that, or later.
+    for ms in (List<int> { 1, 40, 200 }) {
+        for _ in 0..100 {
+            var gone = CancellationSource.after(100)
+            _ = gone.token()
+        }
+        print(await inTime(ms))
+    }
+
+    // Each is sooner than the one before.
+    var done = Channel<int>(8)
+    var ending = TaskGroup()
+    for ms in (List<int> { 900, 600, 300, 1 }) {
+        ending.add(ends(ms, done.sender()))
+    }
+    await ending.whenAll()
+    for _ in 0..4 {
+        print(await done.receiveAsync() ?? -1)
+    }
+
+    // A source set to a sooner time than the clock sleeps for, and then to a later one.
+    var moved = CancellationSource.after(3_600_000)
+    moved.cancelAfter(50)
+    print(await Task.delay(3_600_000, moved.token()) is Error(_))
+}

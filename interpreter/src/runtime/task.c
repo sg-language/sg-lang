@@ -2101,6 +2101,9 @@ static sg_delay** sg_heap = NULL;
 static int64_t sg_heap_len = 0;
 static int64_t sg_heap_cap = 0;
 static int64_t sg_clock_order = 0;
+/* When the clock's thread looks at the heap next by itself, under the clock's lock: 0 while it is
+   awake, which looks before it sleeps. Only a delay due before that wakes it (choice 4110). */
+static int64_t sg_clock_until = 0;
 /* The clock of delays is the clock of `Instant` (`sg_monotonic`): on macOS `CLOCK_UPTIME_RAW`,
    which stops while the machine sleeps, as Linux's `CLOCK_MONOTONIC` and the interpreter's clock
    do. Read on macOS's `CLOCK_MONOTONIC`, which goes on, every delay due while the machine slept
@@ -2198,11 +2201,12 @@ static void sg_delay_end(sg_delay* d, int how) {
     sg_delay_end_listed(d, how);
     if (token) sg_mtx_unlock(&token->lock);
 }
-/* The clock's lock is held, and let go while it sleeps: for `ns`, or until it is told of a
+/* The clock's lock is held, and let go while it sleeps: from `now` for `ns`, or until it is told of a
    sooner delay (`ns` below zero: only that). On Windows a timer of high resolution keeps the
    time, and an event tells it; the time of a condition variable is counted there in ticks of the
    system's timer, about 16 ms. What it was told before it sleeps is not lost: it does not sleep. */
-static void sg_clock_sleep(int64_t ns) {
+static void sg_clock_sleep(int64_t now, int64_t ns) {
+    sg_clock_until = ns < 0 ? INT64_MAX : now + ns;
 #if defined(_WIN32)
     HANDLE both[2] = { sg_clock_told, sg_clock_timer };
     DWORD count = 1;
@@ -2226,6 +2230,7 @@ static void sg_clock_sleep(int64_t ns) {
     sg_mtx_unlock(&sg_clock_door);
     sg_mtx_lock(&sg_clock_lock);
 #endif
+    sg_clock_until = 0;
 }
 /* The clock is told to look: of a delay sooner than the one it sleeps for, or of the watch. */
 static inline void sg_clock_poke(void) {
@@ -2335,7 +2340,7 @@ static SG_THREAD_MAIN(sg_clock_main, unused) {
         }
         int64_t look = sg_watch_at < 0 || (sg_tasks_at >= 0 && sg_tasks_at < sg_watch_at) ? sg_tasks_at : sg_watch_at;
         if (sg_heap_len == 0) {
-            sg_clock_sleep(look < 0 ? -1 : look - now);
+            sg_clock_sleep(now, look < 0 ? -1 : look - now);
             continue;
         }
         sg_delay* first = sg_heap[0];
@@ -2344,7 +2349,7 @@ static SG_THREAD_MAIN(sg_clock_main, unused) {
             sg_delay_end(first, SG_OVER);
             sg_outside_end();
         } else {
-            sg_clock_sleep((look >= 0 && look < first->due ? look : first->due) - now);
+            sg_clock_sleep(now, (look >= 0 && look < first->due ? look : first->due) - now);
         }
     }
     return SG_THREAD_END;
@@ -2358,6 +2363,7 @@ static void sg_clock_forked(void) {
     sg_mtx_init(&sg_clock_lock);
     sg_mtx_init(&sg_clock_door);
     sg_clock_told = sg_clock_started = false;
+    sg_clock_until = 0;
     sg_tasks_at = sg_watch_at = -1;
     sg_watch_idle = true;
 }
@@ -2399,7 +2405,10 @@ static void sg_clock_put_at(sg_delay* d, int64_t due, const char* loc) {
     sg_heap_len++;
     sg_outside_hold();
     sg_heap_up(sg_heap_len - 1);
-    if (d->at == 0) sg_clock_poke();
+    if (due < sg_clock_until) {
+        sg_clock_until = 0;
+        sg_clock_poke();
+    }
 }
 static void sg_clock_put(sg_delay* d, int64_t ms, const char* loc) {
     sg_clock_put_at(d, sg_now() + ms * 1000000, loc);
