@@ -1,0 +1,4 @@
+room 1: true true
+room 8: true true
+threads, room 1: true
+threads, room 8: true
