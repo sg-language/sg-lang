@@ -1,0 +1,62 @@
+one file in src
+12 files in src
+none
+one: 1
+two: 002
+many: 1.50 true ç
+  noted 7
+[kept true]
+|     ab1|ç2    |
+acd4 h5
+  noted 1
+  noted 2
+  noted 3
+  format 3
+  format 9
+  noted 4
+1 near 3 and far 9 3 4
+  noted 5
+  format 9
+  format 3
+far 9 near 3
+  format 9
+  format 3
+near 3        far 9
+  make cond
+  cond ends, long
+  make arm
+  arm ends
+in an arm: <arm>
+  format 9
+  make deep
+  format 3
+  deep ends, long
+found <deep> near 3
+large circle 12
+circle 3
+a text long enough to be on the heap, of 36 bytes
+nothing
+took a name
+took no name
+  format 9
+  format 3
+  format 9
+70011
+  format 9
+  format 3
+  format 9
+  format 3
+  format 9
+490034
+  make before
+  noted 4
+  before ends, long
+<before> asked 8 4
+  make before
+  before ends, long
+none
+  make before
+  noted -4
+  before ends, long
+<before> not asked -4
+to the errors: 490034

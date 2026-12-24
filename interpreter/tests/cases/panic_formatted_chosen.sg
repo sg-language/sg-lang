@@ -1,0 +1,30 @@
+// The text of a `panic` chosen by a `match` or a `?:` (choice 4300), as a statement and on the
+// right of `??`, where it is computed only when the program stops there.
+struct Spot : IFormattable {
+    int x
+
+    public void format(read this, ref Formatter f) {
+        print($"  format {this.x}")
+        f.write($"spot {this.x}")
+    }
+}
+
+int? half(int n) {
+    return n % 2 == 0 ? n / 2 : null
+}
+
+int halfOrStop(int n, read Spot spot) {
+    return half(n) ?? panic(n > 5 ? $"{n + 1} is odd, at {spot}" : $"a small one")
+}
+
+void main() {
+    var spot = Spot { x = 3 }
+    print(halfOrStop(8, spot))
+    if spot.x > 5 {
+        panic(match spot.x {
+            6 => $"six"
+            _ => $"{spot}"
+        })
+    }
+    print(halfOrStop(7, spot))
+}

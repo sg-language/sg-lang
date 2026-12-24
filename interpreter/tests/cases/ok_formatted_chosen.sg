@@ -1,0 +1,128 @@
+// A `$"..."` chosen by a `?:` or a `match` (choice 4300): the arm chosen computes its values
+// and writes its line in its turn, and what the line goes into has it as it has any other
+// text: `print`, `write`, `.toString()`, a line around it, with a width too. The values with no
+// name of an arm end with it, after its line is written.
+struct Spot : IFormattable {
+    int x
+
+    public void format(read this, ref Formatter f) {
+        print($"  format {this.x}")
+        f.write(this.x > 5 ? $"far {this.x}" : $"near {this.x}")
+    }
+}
+
+struct Res : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        print(this.name.length() > 3 ? $"  {this.name} ends, long" : $"  {this.name} ends")
+    }
+
+    string label(read this) {
+        return $"<{this.name}>".toString()
+    }
+}
+
+union Shape {
+    Circle(int radius)
+    Named(string name)
+    Empty
+}
+
+Res make(read string name) {
+    print($"  make {name}")
+    return Res { name = name.clone() }
+}
+
+int noted(int n) {
+    print($"  noted {n}")
+    return n
+}
+
+Result<int, string> perhaps(int n) {
+    if n < 0 {
+        return Error($"{n} is less than 0".toString())
+    }
+    return Ok(n * 2)
+}
+
+void files(int count, read string dir) {
+    print(count == 1 ? $"one file in {dir}" : $"{count} files in {dir}")
+}
+
+string describe(read Shape shape) {
+    return (match shape {
+        Circle(r) when r > 9 => $"large circle {r}"
+        Circle(r) => $"circle {r}"
+        Named(name) => $"{name}, of {name.length()} bytes"
+        Empty => $"nothing"
+    }).toString()
+}
+
+// The subject is moved in: its name ends with the arm, after the line is written.
+void taken(Shape shape) {
+    print(match shape {
+        Named(name) => $"took {name}"
+        _ => $"took no name"
+    })
+}
+
+// A way out in an arm lets go of what the line has so far.
+Result<string, string> inALine(int n, bool ask) {
+    return Ok($"{make("before").label()} {(ask ? $"asked {try perhaps(n)}" : $"not asked")} {noted(n)}".toString())
+}
+
+void main() {
+    files(1, "src")
+    files(12, "src")
+
+    // Chains, an arm in an arm, a constant text, a width, a kept line.
+    for n in 0..4 {
+        print(n == 0 ? $"none" : n == 1 ? $"one: {n}" : n == 2 ? $"two: {n:D3}" : $"many: {(double)n / 2:F2} {true} {'ç'}")
+    }
+    var line = $"kept {noted(7) == 7}".toString()
+    var kept = $"[{line}]"
+    print(line.length() > 3 ? kept : $"short")
+    print($"|{(line.length() > 3 ? $"ab{1}" : $"c"),8}|{(line.length() < 3 ? $"ab{1}" : $"ç{2}"),-6}|")
+    print($"{(1 < 2 ? $"a{(3 < 2 ? $"b{1}" : $"c{(2 < 3 ? $"d{4}" : $"e")}")}" : $"f")} {(2 < 1 ? $"g" : $"h{5}")}")
+
+    // The order: a value before the line, the line with its own `format`, a value after it.
+    var spot = Spot { x = 3 }
+    var far = Spot { x = 9 }
+    print($"{noted(1)} {(noted(2) == 2 ? $"{spot} and {far} {noted(3)}" : $"no")} {noted(4)}")
+    print(noted(5) > 1 ? $"{far} {spot}" : $"no")
+    print($"{spot} {(true ? $"{far,8}" : $"no"),12}")
+
+    // Values with no name, in an arm, in the condition and in the subject.
+    print(make("cond").label().length() == 6 ? $"in an arm: {make("arm").label()}" : $"no")
+    print(match $"{far}".toString().trim() {
+        "far 9" => $"found {make("deep").label()} {spot}"
+        _ => $"not found"
+    })
+
+    print(describe(Shape.Circle(12)))
+    print(describe(Shape.Circle(3)))
+    print(describe(Shape.Named("a text long enough to be on the heap")))
+    print(describe(Shape.Empty))
+    taken(Shape.Named("a name".clone()))
+    taken(Shape.Empty)
+
+    // Written into a text, more than the block for a line held before, and more than it keeps
+    // once a line is done.
+    var text = "".clone()
+    var long = "0123456789".repeat(7000)
+    print((match $"{far}{long}".toString().trim() {
+        "far 9" => $"no"
+        _ => $"{spot}{long}{far}"
+    }).toString().length())
+    for n in 0..3 {
+        text.write(n % 2 == 0 ? $"{n}{long}{far}{long}" : $"-{n}-")
+        text.write($"{(n == 1 ? $"{long}{spot}{long}{long}" : $"")}{(n == 2 ? $"{spot}{far}" : $"x")}")
+    }
+    print(text.length())
+    printError(text.length() > 5 ? $"to the errors: {text.length()}" : $"no")
+
+    print(inALine(4, true) ?? "none")
+    print(inALine(-4, true) ?? "none")
+    print(inALine(-4, false) ?? "none")
+}

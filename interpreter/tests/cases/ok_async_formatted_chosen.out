@@ -1,0 +1,99 @@
+name0 5 even0
+           - 2 name0
+no size for 0
+even0 1
+           - 2 name0
+even0 even0 alone 5
+name0 5 even0
+     even0 3 2 name0
+even0 name0 5 even0 5
+even0 3
+     even0 3 2 name0
+even0 even0 alone 5
+name1 5 odd1
+           - 2 name1
+odd1 odd1 alone 5
+odd1 1
+           - 2 name1
+odd1 name1 5 odd1 5
+name1 5 odd1
+      odd1 3 2 name1
+odd1 odd1 alone 5
+odd1 3
+      odd1 3 2 name1
+odd1 name1 5 odd1 5
+name2 5 even2
+           - 2 name2
+even2 name2 5 even2 5
+even2 1
+           - 2 name2
+even2 even2 alone 5
+name2 5 even2
+     even2 3 2 name2
+even2 name2 5 even2 5
+even2 3
+     even2 3 2 name2
+even2 even2 alone 5
+name3 5 odd3
+           - 2 name3
+odd3 odd3 alone 5
+odd3 1
+           - 2 name3
+odd3 name3 5 odd3 5
+name3 5 odd3
+      odd3 3 2 name3
+odd3 odd3 alone 5
+odd3 3
+      odd3 3 2 name3
+no size for 6
+name4 5 even4
+           - 2 name4
+even4 name4 5 even4 5
+even4 1
+           - 2 name4
+even4 even4 alone 5
+name4 5 even4
+     even4 3 2 name4
+no size for 6
+even4 3
+     even4 3 2 name4
+even4 even4 alone 5
+name5 5 odd5
+           - 2 odd5
+odd5 odd5 alone 5
+odd5 1
+           - 2 odd5
+no size for 6
+name5 5 odd5
+      odd5 3 2 odd5
+odd5 odd5 alone 5
+odd5 3
+      odd5 3 2 odd5
+odd5 name5 5 odd5 5
+name6 5 even6
+           - 2 even6
+no size for 6
+even6 1
+           - 2 even6
+even6 even6 alone 5
+name6 5 even6
+     even6 3 2 even6
+even6 name6 5 even6 5
+even6 3
+     even6 3 2 even6
+even6 even6 alone 5
+name7 5 odd7
+           - 2 odd7
+odd7 odd7 alone 5
+odd7 1
+           - 2 odd7
+odd7 name7 5 odd7 5
+name7 5 odd7
+      odd7 3 2 odd7
+odd7 odd7 alone 5
+odd7 3
+      odd7 3 2 odd7
+odd7 name7 5 odd7 5
+round 0, a number: 8
+round 1, a text: seven, 5
+round 2, the end

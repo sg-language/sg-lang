@@ -279,9 +279,10 @@
   `var s = "x"` is a `string`, and nothing else: a constant goes where a `read string?` goes as it is too
   (`greet("")`, 1403).
 - **Of a `$"..."` kept in a variable, in compiled code** (choice 2343): one that names a field that
-  borrows, or a value of a `shared checked`, and one given by anything but a `$"..."` written there or
-  another such variable (`var line = c ? $"a" : $"b"`): `sg build` asks to write the `$"..."` where it is
-  used.
+  borrows, or a value of a `shared checked`: `sg build` asks to write the `$"..."` where it is used. And one
+  given by anything but a `$"..."` written there or another such variable (`var line = c ? $"a" : $"b"`):
+  it asks to choose where the text is used, `print(c ? $"a" : $"b")`, which is compiled (choice 4300), or to
+  make each a `string`.
 - The names of an `is` inside a `!` around a whole chain (`if !(r is Ok(v) && v > 0) { return }` and then
   `v`, 295), and a note that names the `break` which keeps a variable a `T?` after a `while` (289).
 - A name for a value whose pattern is tested at the same time (Rust's `n @ Number(_)`), a text tested

@@ -11025,6 +11025,9 @@ struct Checker<'a> {
     /// variable: made into a type where one is asked for, or lent as a `Template<R>`
     /// (proposal 9 of the template).
     kept_lines: HashMap<usize, Rc<KeptLine>>,
+    /// The formatted texts of arms that look at a name of their arm, by where they are written, and
+    /// what is said where a variable keeps one (`Checker::arm_text_kept`).
+    arm_texts: HashMap<(usize, usize), Diag>,
     /// The calls given a template lent and no lambda, by where they start: what they were lent
     /// is told as held while the template's values are read (choice 3973).
     lent_templates: HashSet<usize>,
@@ -11551,6 +11554,7 @@ impl<'a> Checker<'a> {
             arm: None,
             unsafe_at: None,
             kept_lines: HashMap::new(),
+            arm_texts: HashMap::new(),
             lent_templates: HashSet::new(),
             null_under_condition: Vec::new(),
             equals_made: false,
@@ -14865,6 +14869,9 @@ impl<'a> Checker<'a> {
                     false => Vec::new(),
                 };
                 self.kept_unnamed(&loans, init, &format!("`{name}`"))?;
+                if ty == Ty::Fmt {
+                    self.arm_text_kept(init)?;
+                }
                 let sender_of = self.sender_of(init);
                 let unsent = (matches!(ty, Ty::Channel(_)) && matches!(init.kind, ExprKind::Collection { .. })).then_some(*name_span);
                 let (borrow, window) = (ty.is_borrow(), ty.is_borrow() && window_step(init).is_some());
@@ -23181,9 +23188,11 @@ impl<'a> Checker<'a> {
     /// from a value with no name made inside `within` (the whole `?:` or `match`, or the right
     /// side): such a value ends there, before the statement does (choice 2351; the subject of a
     /// `match` lives to the end of the `match`), and the rest of the statement would look at it.
+    /// A `$"..."` is written where its arm chooses it (choice 4300), so nothing looks at its values
+    /// after the arm; one that is kept in a variable is asked where it is kept (`kept_unnamed`).
     fn unnamed_in_arm(&self, arm: &Expr, within: Span) -> Res<()> {
         let ty = &arm.ty;
-        if !self.holds(ty) {
+        if !self.holds(ty) || *ty == Ty::Fmt {
             return Ok(());
         }
         let loans = self.loans_of(arm, matches!(ty, Ty::Ref(_)));
@@ -23204,7 +23213,38 @@ impl<'a> Checker<'a> {
     /// look at it.
     /// The same holds for a value with no name made inside `within` (the subject or the
     /// condition, and the arm), which the names of the arm may borrow (see `unnamed_in_arm`).
-    fn arm_lends_own(&self, value: &Expr, within: Span) -> Res<()> {
+    /// A `$"..."` is written before the names of its arm end (choice 4300): what is wrong with it
+    /// is said only where the text is kept in a variable (`arm_text_kept`).
+    fn arm_lends_own(&mut self, value: &Expr, within: Span) -> Res<()> {
+        let fits = self.arm_lends_own_in(value, within);
+        match (fits, &value.ty) {
+            (Err(diag), Ty::Fmt) => {
+                self.arm_texts.insert((value.span.start, value.span.end), diag);
+                Ok(())
+            }
+            (fits, _) => fits,
+        }
+    }
+
+    /// A formatted text that a `?:`, a `match` or a `select` chooses and a variable keeps: the names
+    /// of the arm that chose it are gone where it is written.
+    fn arm_text_kept(&self, chosen: &Expr) -> Res<()> {
+        if let Some(diag) = self.arm_texts.get(&(chosen.span.start, chosen.span.end)) {
+            return Err(diag.clone());
+        }
+        match &chosen.kind {
+            ExprKind::Cond { then, els, .. } => {
+                self.arm_text_kept(then)?;
+                self.arm_text_kept(els)
+            }
+            ExprKind::Match { arms, .. } => arms.iter().filter_map(|arm| arm.value.as_ref()).try_for_each(|value| self.arm_text_kept(value)),
+            ExprKind::Select { arms, .. } => arms.iter().filter_map(|arm| arm.value.as_ref()).try_for_each(|value| self.arm_text_kept(value)),
+            _ => Ok(()),
+        }
+    }
+
+    /// What `arm_lends_own` asks, of a value of any type.
+    fn arm_lends_own_in(&self, value: &Expr, within: Span) -> Res<()> {
         if !self.holds(&value.ty) {
             return Ok(());
         }

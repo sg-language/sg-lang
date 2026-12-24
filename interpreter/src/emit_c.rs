@@ -2173,6 +2173,9 @@ fn names_variable(expr: &Expr, name: &str) -> bool {
 /// it (see `Emitter::leave_in_turn`).
 const UNWIND: &str = "/*sg_unwind*/";
 
+/// How a line starts that gives room of the scratch block back.
+const SCRATCH_BACK: &str = "sg_scratch_back(";
+
 /// The methods of `char` (and the ASCII ones of `byte`) that the back end writes inline.
 fn is_char_method(name: &str) -> bool {
     name.starts_with("isAscii")
@@ -3201,6 +3204,9 @@ enum Dest {
     Place(String, Ty),
     /// Out of the function: `return match ...`.
     Return,
+    /// A `$"..."` an arm chooses, written there (choice 4300, see `chosen_line`): above what the
+    /// scratch block holds, or into the text of this name in a statement that waits.
+    Line(String),
 }
 
 /// A variable of the function being written.
@@ -9940,6 +9946,13 @@ impl<'a> Emitter<'a> {
                 self.post = made;
                 lent
             }
+            // The line an arm writes lies above what was made before it, and all of it is given back
+            // with the statement (`chosen_line`).
+            Dest::Line(_) => {
+                let (lent, made) = std::mem::take(&mut self.post).into_iter().filter(|line| !line.starts_with(SCRATCH_BACK)).partition(|line| lets_go_of_borrow(line));
+                self.post = made;
+                lent
+            }
             Dest::Return | Dest::Unused => Vec::new(),
         };
         (self.hold(), lent)
@@ -12688,6 +12701,67 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// A `match`, a `?:` or a `select` inside a larger expression, written before the statement
+    /// after the line `start`, which declares what `dest` names.
+    fn branch_before(&mut self, expr: &'a Expr, head: bool, start: &str, dest: &Dest) -> Res<()> {
+        let (pre, post) = (std::mem::take(&mut self.pre), std::mem::take(&mut self.post));
+        // What the statement keeps so far is freed on every way out of an arm. Not first
+        // in its statement, a way out also drops what `in_order` keeps before it, at the
+        // mark `UNWIND` (choice 2340).
+        let kept = !post.is_empty() || !head;
+        if kept {
+            let mut drop = if head { String::new() } else { format!("{UNWIND} ") };
+            drop.push_str(&newest_first(&post));
+            self.scopes.push(vec![Local { name: String::new(), cname: String::new(), ty: Ty::Void, gone: false, drop: Some(drop) }]);
+        }
+        let (ways_out, gone) = (self.ways_out, self.gone());
+        let mut text = format!("{start}\n");
+        let written = self.branch_stmt(expr, dest, 1, &mut text);
+        if kept {
+            self.scopes.pop();
+        }
+        // What the arms lent is let go with the statement.
+        let arms = std::mem::replace(&mut self.post, post);
+        self.pre = pre;
+        self.post.extend(arms);
+        written?;
+        // A way out of an arm leaves the part: what comes before it is kept under names.
+        if self.ways_out > ways_out && !head {
+            self.exits += 1;
+        }
+        // On a side that runs only sometimes, what the arms moved is not certain.
+        if self.maybe > 0 {
+            self.gone_only_if(&gone);
+        }
+        self.pre.push(text.trim_end().to_string());
+        Ok(())
+    }
+
+    /// A `$"..."` that a `?:`, a `match` or a `select` chooses (choice 4300): the arm chosen
+    /// computes its values and writes its line there, before its values with no name end, and
+    /// what the line goes into reads it from the scratch block, or from a text of its own in a
+    /// statement that waits. The room is given back with the statement.
+    fn chosen_line(&mut self, expr: &'a Expr, format: &mut String, values: &mut Vec<String>) -> Res<()> {
+        let head = std::mem::replace(&mut self.head, false);
+        let temp = self.temp();
+        format.push_str("%.*s");
+        let start = match self.stmt_waits {
+            true => {
+                let made = self.owned("sg_string", &Ty::Str, &temp);
+                self.post.push(self.drop_of(&Ty::Str, &temp));
+                values.extend([format!("(int64_t){temp}.len"), format!("(const char*){temp}.ptr")]);
+                format!("{made} = {{ 0 }};")
+            }
+            false => {
+                self.post.push(format!("{SCRATCH_BACK}{temp});"));
+                values.extend([format!("{temp}n"), format!("(const char*)sg_scratch.ptr + {temp}s")]);
+                // A `panic` gives no room back, and never reads where the block stood.
+                format!("int64_t {temp} = sg_scratch.len; (void){temp}; int64_t {temp}s = 0; int64_t {temp}n = 0;")
+            }
+        };
+        self.branch_before(expr, head, &start, &Dest::Line(temp))
+    }
+
     /// `c ? a : b` as the `if` it is, each arm giving its value as an arm of a `match` does.
     /// The names of an `is` in `c` are declared as an `if` declares them.
     fn cond_stmt(&mut self, expr: &'a Expr, dest: &Dest, depth: usize, out: &mut String) -> Res<()> {
@@ -12771,6 +12845,20 @@ impl<'a> Emitter<'a> {
                 for line in self.return_lines(Some(value), &[], value.span)? {
                     let _ = writeln!(out, "{pad}{line}");
                 }
+            }
+            Dest::Line(line) => {
+                let (mut written, late) = self.pieces_late(value, false, true)?;
+                self.pre.extend(late);
+                let Some(Piece::Text(format, values)) = written.pop() else { unreachable!("a line that is not written piece by piece is one format") };
+                let write = match self.stmt_waits {
+                    true => format!("{};", self.put_line(&format!("(&{line})"), &format, &values)),
+                    false => format!("{line}s = sg_scratch.len; {}; {line}n = sg_scratch.len - {line}s;", self.put_line("(&sg_scratch)", &format, &values)),
+                };
+                self.flush_pre(&pad, out);
+                let _ = writeln!(out, "{pad}{write}");
+                // The line lies above the room the arm took, which goes back with the statement.
+                self.post.retain(|line| !line.starts_with(SCRATCH_BACK));
+                self.flush_post(&pad, out);
             }
         }
         Ok(())
@@ -13721,7 +13809,7 @@ impl<'a> Emitter<'a> {
                 // is written by its helper, which can run the type's own `format`; so the
                 // helpers run after every value of the line is there, and a value that does
                 // more than read is computed on a line of its own before them.
-                let shown = exprs.iter().any(|expr| has_helper(&expr.ty) || matches!(expr.kind, ExprKind::Interp(_)) || self.kept_line(expr).is_some());
+                let shown = exprs.iter().any(|expr| has_helper(&expr.ty) || matches!(expr.kind, ExprKind::Interp(_)) || (branches(expr) && expr.ty == Ty::Fmt) || self.kept_line(expr).is_some());
                 for part in parts {
                     match part {
                         InterpPart::Text(text) => format.push_str(&text.replace('%', "%%")),
@@ -13872,6 +13960,12 @@ impl<'a> Emitter<'a> {
             }
             _ => match self.kept_line(init) {
                 Some(line) => line,
+                None if branches(init) => {
+                    let (what, start) = branch_words(init);
+                    let shown = start.replace("a : b", "$\"...\" : $\"...\"");
+                    return Err(not_yet(init.span, &format!("a `$\"...\"` that {what} chooses, kept in a variable,"))
+                        .hint(format!("choose where the text is written, `print({shown})`, or make each one a `string`: `.toString()`")));
+                }
                 None => return Err(not_yet(init.span, "a `$\"...\"` kept in a variable that is not written there").hint("write the `$\"...\"` in the declaration")),
             },
         };
@@ -14057,6 +14151,9 @@ impl<'a> Emitter<'a> {
         if let ExprKind::Str(text) = &expr.kind {
             format.push_str(&text.replace('%', "%%"));
             return Ok(());
+        }
+        if branches(expr) && expr.ty == Ty::Fmt {
+            return self.chosen_line(expr, format, values);
         }
         // A struct, an enum or a collection (also behind a pointer) is written by the helper
         // of its type.
@@ -16926,6 +17023,44 @@ impl<'a> Emitter<'a> {
         (lets, sizes.join(" + "), writes)
     }
 
+    /// A line of one format added at the end of the text that `out` points to.
+    fn put_line(&mut self, out: &str, format: &str, values: &[String]) -> String {
+        if values.is_empty() {
+            let text = format.replace("%%", "%");
+            return format!("sg_put({out}, {}, {})", c_string(&text), text.len());
+        }
+        let given = |values: &[String]| values.iter().map(|value| format!(", {value}")).collect::<String>();
+        // The scratch block moves while it grows: what is read from it is read once there is room.
+        // The values were computed on lines of their own (`settle`), so they are read twice.
+        if out.contains("sg_scratch") && values.iter().any(|value| value.contains("sg_scratch")) {
+            let (format, given) = (c_string(format), given(values));
+            return format!("sg_room({out}, sg_measuref({format}{given})); sg_putf({out}, {format}{given})");
+        }
+        match steps(format, values) {
+            // One value alone, handed to the helper of its kind.
+            Some(steps) if steps.len() == 1 => match &steps[0] {
+                Step::Bytes(text) => format!("sg_put({out}, {}, {})", c_string(text), text.len()),
+                Step::Text(len, ptr) => format!("sg_put({out}, {ptr}, {len})"),
+                Step::Word(word) => format!("sg_puts({out}, {word})"),
+                Step::Int(value, 1) => format!("sg_put_int({out}, {value})"),
+                Step::Uint(value, 1) => format!("sg_put_uint({out}, {value})"),
+                Step::Int(value, least) => format!("sg_put_int_least({out}, {value}, {least})"),
+                Step::Uint(value, least) => format!("sg_put_uint_least({out}, {value}, {least})"),
+                Step::Hex(value, least, upper) => format!("sg_put_hex({out}, {value}, {least}, {upper})"),
+            },
+            // Each value is computed first, from left to right, as `sg_putf` has them
+            // all before it writes: a value that reads the text sees it as it was. Room
+            // is made once, for the whole line (choice 4087).
+            Some(steps) => {
+                let temp = self.temp();
+                let fixed: usize = steps.iter().map(|step| if let Step::Bytes(text) = step { text.len() } else { 0 }).sum();
+                let (lets, size, writes) = self.laid_out(&format!("{temp}at"), steps);
+                format!("({{ {lets}int64_t {temp} = {size}; SG_SURE({temp} >= {fixed}); sg_room({out}, {temp}); uint8_t* {temp}at = ({out})->ptr + ({out})->len; {writes}({out})->len += {temp}; }})")
+            }
+            None => format!("sg_putf({out}, {}{})", c_string(format), given(values)),
+        }
+    }
+
     /// What `f.write(x)` and `text.write(x)` become: each piece of `x` added at the end of the
     /// text that `out` points to.
     fn write_into(&mut self, out: &str, arg: &'a Expr) -> Res<String> {
@@ -16938,33 +17073,7 @@ impl<'a> Emitter<'a> {
         let mut lines = Vec::new();
         for piece in self.pieces(arg, true)? {
             lines.push(match piece {
-                Piece::Text(format, values) if values.is_empty() => {
-                    let text = format.replace("%%", "%");
-                    format!("sg_put({out}, {}, {})", c_string(&text), text.len())
-                }
-                Piece::Text(format, values) => match steps(&format, &values) {
-                    // One value alone, handed to the helper of its kind.
-                    Some(steps) if steps.len() == 1 => match &steps[0] {
-                        Step::Bytes(text) => format!("sg_put({out}, {}, {})", c_string(text), text.len()),
-                        Step::Text(len, ptr) => format!("sg_put({out}, {ptr}, {len})"),
-                        Step::Word(word) => format!("sg_puts({out}, {word})"),
-                        Step::Int(value, 1) => format!("sg_put_int({out}, {value})"),
-                        Step::Uint(value, 1) => format!("sg_put_uint({out}, {value})"),
-                        Step::Int(value, least) => format!("sg_put_int_least({out}, {value}, {least})"),
-                        Step::Uint(value, least) => format!("sg_put_uint_least({out}, {value}, {least})"),
-                        Step::Hex(value, least, upper) => format!("sg_put_hex({out}, {value}, {least}, {upper})"),
-                    },
-                    // Each value is computed first, from left to right, as `sg_putf` has them
-                    // all before it writes: a value that reads the text sees it as it was. Room
-                    // is made once, for the whole line (choice 4087).
-                    Some(steps) => {
-                        let temp = self.temp();
-                        let fixed: usize = steps.iter().map(|step| if let Step::Bytes(text) = step { text.len() } else { 0 }).sum();
-                        let (lets, size, writes) = self.laid_out(&format!("{temp}at"), steps);
-                        format!("({{ {lets}int64_t {temp} = {size}; SG_SURE({temp} >= {fixed}); sg_room({out}, {temp}); uint8_t* {temp}at = ({out})->ptr + ({out})->len; {writes}({out})->len += {temp}; }})")
-                    }
-                    None => format!("sg_putf({out}, {}{})", c_string(&format), values.iter().map(|value| format!(", {value}")).collect::<String>()),
-                },
+                Piece::Text(format, values) => self.put_line(out, &format, &values),
                 Piece::Show(shower, at, 0) => format!("{shower}({out}, {at})"),
                 Piece::Show(shower, at, width) => {
                     let from = self.temp();
@@ -17820,36 +17929,7 @@ impl<'a> Emitter<'a> {
             ExprKind::Match { .. } | ExprKind::Cond { .. } | ExprKind::Select { .. } if !matches!(expr.ty, Ty::Void | Ty::Never) && self.ctype(&expr.ty, expr.span).is_ok() => {
                 let (ctype, temp) = (self.ctype(&expr.ty, expr.span)?, self.temp());
                 let (start, given) = self.given_later(&ctype, &expr.ty, &temp);
-                let (pre, post) = (std::mem::take(&mut self.pre), std::mem::take(&mut self.post));
-                // What the statement keeps so far is freed on every way out of an arm. Not first
-                // in its statement, a way out also drops what `in_order` keeps before it, at the
-                // mark `UNWIND` (choice 2340).
-                let kept = !post.is_empty() || !head;
-                if kept {
-                    let mut drop = if head { String::new() } else { format!("{UNWIND} ") };
-                    drop.push_str(&newest_first(&post));
-                    self.scopes.push(vec![Local { name: String::new(), cname: String::new(), ty: Ty::Void, gone: false, drop: Some(drop) }]);
-                }
-                let (ways_out, gone) = (self.ways_out, self.gone());
-                let mut text = format!("{start}\n");
-                let written = self.branch_stmt(expr, &Dest::Place(temp, expr.ty.clone()), 1, &mut text);
-                if kept {
-                    self.scopes.pop();
-                }
-                // What the arms lent is let go with the statement.
-                let arms = std::mem::replace(&mut self.post, post);
-                self.pre = pre;
-                self.post.extend(arms);
-                written?;
-                // A way out of an arm leaves the part: what comes before it is kept under names.
-                if self.ways_out > ways_out && !head {
-                    self.exits += 1;
-                }
-                // On a side that runs only sometimes, what the arms moved is not certain.
-                if self.maybe > 0 {
-                    self.gone_only_if(&gone);
-                }
-                self.pre.push(text.trim_end().to_string());
+                self.branch_before(expr, head, &start, &Dest::Place(temp, expr.ty.clone()))?;
                 Ok(given)
             }
             ExprKind::Match { .. } | ExprKind::Cond { .. } | ExprKind::Select { .. } => {

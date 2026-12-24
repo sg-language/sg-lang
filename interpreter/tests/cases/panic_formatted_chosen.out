@@ -1,0 +1,6 @@
+4
+  format 3
+panic: 8 is odd, at spot 3
+  --> panic_formatted_chosen.sg:17:23
+ 17 |     return half(n) ?? panic(n > 5 ? $"{n + 1} is odd, at {spot}" : $"a small one")
+    |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

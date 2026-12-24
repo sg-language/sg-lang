@@ -12,6 +12,10 @@ SYNOPSIS
      $"{(c ? a : b)}"
             ?: in parentheses, since a : starts the format
 
+     print(c ? $"{x} files" : $"none")
+            one of two texts, chosen by a ?:, a match or a select where it is
+            written
+
      {x,8}, {x,-8}
             a width: spaces in front, or after
 
@@ -65,8 +69,15 @@ DESCRIPTION
      or {make()}, cannot be kept, since it is gone when the line ends. A
      number or a text written in the braces is kept as it is. .toString()
      writes the text out at once, and keeps no borrow. sg build does not
-     compile yet a kept $"..." that names a field that borrows, or a value of
-     a shared checked.
+     compile yet a kept $"..." that names a field that borrows, a value of a
+     shared checked, or one that a ?: or a match chooses.
+
+     Where a text is written, a ?:, a match or a select may choose between
+     more than one: print(count == 1 ? $"one file in {dir}" : $"{count} files
+     in {dir}"). Only the values of the one chosen are computed, and it is
+     written in its turn: inside another $"...", before the values after it
+     are computed. Each is a $"...", one without a value too: c ? $"{n} left"
+     : $"none".
 
      A $"..." given where a struct that names IFromTemplate is asked for is
      not a text either: the struct is made from it at once, given each piece
