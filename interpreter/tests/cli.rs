@@ -6714,6 +6714,61 @@ async void main() {
     }
 }
 
+/// Choice 4128: on Linux a program that needs little memory takes none of it in the huge pages its allocator asks for, and
+/// one that needs much does. Where the system gives nobody huge pages, there is nothing to tell apart.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_small_program_takes_no_huge_page() {
+    use std::io::{BufRead, Write};
+    let huge = std::fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled").unwrap_or_default();
+    if !has_compiler() || huge.is_empty() || huge.contains("[never]") {
+        return;
+    }
+    let dir = work("a_small_program_takes_no_huge_page");
+    let program = "void main(List<string> args) {
+    var count = int.parse(args[0]) ?? 0
+    var names = List<string>()
+    for i in 0..count {
+        names.add($\"name {i}\".toString())
+    }
+    print(names.length())
+    _ = Stdout.flush()
+    var line = \"\"
+    _ = Stdin.readLine(ref line)
+}
+";
+    write(&dir, "names.sg", program);
+    let (code, _, err) = ran(&sg(&dir, &["build", "names.sg", "--release", "-o", "names"]));
+    assert_eq!((code, err.as_str()), (0, ""));
+    // The KB held in the memory that asks for huge pages (`hg`) in such pages, and in the memory that asks for none (`nh`).
+    let held = |count: &str| {
+        let mut child = Command::new(dir.join("names")).arg(count).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut said = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut said).unwrap();
+        let maps = std::fs::read_to_string(format!("/proc/{}/smaps", child.id())).unwrap();
+        child.stdin.take().unwrap().write_all(b"\n").unwrap();
+        assert!(child.wait().unwrap().success());
+        assert_eq!(said.trim(), count);
+        let (mut in_huge, mut in_small, mut rss, mut huge) = (0, 0, 0, 0);
+        for line in maps.lines() {
+            let mut words = line.split_whitespace();
+            let (name, first) = (words.next().unwrap_or_default(), words.next().unwrap_or_default());
+            match name {
+                "Rss:" => rss = first.parse::<u64>().unwrap(),
+                "AnonHugePages:" => huge = first.parse::<u64>().unwrap(),
+                "VmFlags:" if line.contains(" hg") => in_huge += huge,
+                "VmFlags:" if line.contains(" nh") => in_small += rss,
+                _ => {}
+            }
+        }
+        (in_huge, in_small)
+    };
+    let (in_huge, in_small) = held("1000");
+    assert!(in_huge == 0 && in_small > 0, "a small program holds {in_huge} KB in huge pages, {in_small} KB in small ones");
+    let (in_huge, _) = held("2000000");
+    assert!(in_huge >= 16 << 10, "a large program holds {in_huge} KB in huge pages");
+}
+
 /// Choice 4078: where the addresses of a process are limited (`ulimit -v`), the stacks of `main` and of the tasks leave
 /// enough of them for the values of the program, whatever the limit, in a debug build and a release one. macOS
 /// keeps no such limit.

@@ -67,6 +67,11 @@ name: a file of `std` names it as a program names a C file of its own (`extern "
 ([choice 3314](../../../design/decisions/2026-12-11.md#the-ground-of-cryptography)), its files of assembly as
 assembly at the level of the file (choice 3312).
 
+Nor is the folder [`mimalloc/`](mimalloc/README.md), the allocator of a release build, whose files are carried byte for
+byte too, and compiled on their own by `src/cc.rs`. `mimalloc_pages.h` is SG's part of it: on Linux it is compiled in front of
+those files, and says which pages they ask the system for ([choice
+4128](../../../design/decisions/2026-12-24.md#a-small-program-takes-small-pages)).
+
 Changing a file changes what every program that carries it is built from: the tests of the
 interpreter (`cargo test`) build and run programs of each kind on every system.
 `a_small_program_carries_a_small_runtime` in `tests/cli.rs` holds the smallest program to `core.c`
