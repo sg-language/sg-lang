@@ -648,7 +648,9 @@ A value with no name, made for one use, ends at the end of its statement, newest
 arm of `?:` or of a `match`, the right side of `??`) ends where that part does, so a borrow of it cannot be
 what the part gives: `print(c ? read make().name : read other)` is an error whose hint is to name the value
 first. What a `match` looks at was made from ends with the `match`, also when the `match` is a part of a longer
-line. One handed over by value, as
+line. What an `is` with names looks at, and what that was made from, ends once the names have: in
+`if make() is One(slot) { ... }` after the block, since `slot` looks into it. A `return` or a `try` in the middle of
+a line ends what it goes past in the same order, the newest first. One handed over by value, as
 `c` above, ends where the function that took it does. The program never calls `dispose` itself, so it cannot run twice:
 
 ```sg error

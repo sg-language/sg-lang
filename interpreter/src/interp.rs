@@ -788,7 +788,7 @@ impl Drop for Chan {
 }
 
 /// An arm of a `select` as it starts: the channel, whether it sends, the item computed then.
-type SelectArmAt = (Rc<Chan>, bool, Option<Value>);
+type SelectArmAt = (Rc<Chan>, bool, Option<Cell>);
 
 /// A fiber that waits on a channel, to send (`sends`) or to receive; or, in a `select`, on
 /// each of `select` (and then `chan` is the first of them).
@@ -3541,9 +3541,31 @@ fn names_a_place(expr: &Expr) -> bool {
 /// The values with no name made since `mark` let go, newest first (choice 2351).
 fn end_temps(frame: &mut Frame, mark: usize) {
     while frame.temps.len() > mark {
-        next_owner();
-        drop(frame.temps.pop());
+        if let Some(slot) = frame.temps.pop() {
+            let_go_cell(slot);
+        }
     }
+    // What is made from here on is newer than the names that stay.
+    let names = frame.scopes.last_mut().into_iter().flat_map(|scope| scope.0.iter_mut().rev());
+    names.take_while(|named| named.after > mark).for_each(|named| named.after = mark);
+}
+
+/// Whether a test gives names to what comes after it: an `is` with names in its chain of `&&`
+/// and `||`.
+fn names_in_chain(cond: &Expr) -> bool {
+    match &cond.kind {
+        ExprKind::IsVariant { pattern, .. } => crate::opening::names_in(pattern),
+        ExprKind::Binary(BinOp::And | BinOp::Or, left, right) => names_in_chain(left) || names_in_chain(right),
+        ExprKind::Unary(UnOp::Not, inner) => names_in_chain(inner),
+        _ => false,
+    }
+}
+
+/// Whether a way out ends the run, so that nothing it goes past is disposed of or waited for. A
+/// panic that ends a task under a group alone is not one: what the frames hold is let go, disposed
+/// of and waited for as it unwinds (choices 2625, 2626).
+fn stops<T>(result: &Res<T>) -> bool {
+    matches!(result, Err(Unwind::Stop(_) | Unwind::Abandon)) && !unwinding_alone()
 }
 
 /// The value behind any borrows, pointers and `shared` values.
@@ -3873,23 +3895,27 @@ fn round(flow: Flow, label: Option<&Label>) -> Round {
 }
 
 /// Moves the names of an `is` that the checker lets the code after an `if` or `while` see
-/// out of the scope of its condition, into the scope around the statement.
+/// out of the scope of its condition, into the scope around the statement, with the value they
+/// look into. The others end here.
 fn keep_names(after: &[String], mut names: Scope, frame: &mut Frame) {
-    for name in after {
-        if let Some(value) = names.remove(name) {
-            frame.scopes.last_mut().expect("an open scope").insert(name.clone(), value);
+    if after.is_empty() {
+        return;
+    }
+    let made = frame.temps.len();
+    let around = frame.scopes.last_mut().expect("an open scope");
+    let (mut looked_at, mut ended) = (Vec::new(), Scope::default());
+    for named in std::mem::take(&mut names.0) {
+        if named.is_looked_at() {
+            if named.name == LOOKED_AT {
+                ended.0.append(&mut looked_at);
+            }
+            looked_at.push(named);
+        } else if after.contains(&named.name) {
+            around.0.extend(looked_at.drain(..).map(|held| Named { after: made, ..held }));
+            around.insert(named.name, named.slot, made);
         }
     }
-}
-
-/// What a loop body did, when it left from inside an expression: a `break` or `continue`
-/// in a `match` arm ends here.
-fn loop_flow(result: Res<Flow>) -> Res<Flow> {
-    match result {
-        Err(Unwind::Break(label)) => Ok(Flow::Break(label)),
-        Err(Unwind::Continue(label)) => Ok(Flow::Continue(label)),
-        other => other,
-    }
+    ended.0.append(&mut looked_at);
 }
 
 /// The variant and the cells of an enum value, behind pointers and borrows.
@@ -3991,36 +4017,68 @@ struct Frame {
 /// The names of one block, in the order they were declared. They end in the reverse order
 /// (`dispose` order): what is declared later may have borrowed from what is declared earlier.
 #[derive(Default)]
-struct Scope(Vec<(String, Cell)>);
+struct Scope(Vec<Named>);
+
+/// A name of a block, and the place of what it holds.
+struct Named {
+    /// `LOOKED_AT`, and empty for those after it, for the values with no name that an `is` was
+    /// given: what it looks at, last, and what that was made from. The names after them look
+    /// into it: it ends whole, once they have ended.
+    name: String,
+    slot: Cell,
+    /// How many of the frame's values with no name are older than it. The two end in one order.
+    after: usize,
+}
+
+/// The first of the values an `is` was given (see `Named`): a keyword, so no name of a program.
+const LOOKED_AT: &str = "is";
+
+impl Named {
+    fn is_looked_at(&self) -> bool {
+        self.name.is_empty() || self.name == LOOKED_AT
+    }
+}
+
+/// A place in what a frame holds: what is above it was made later.
+#[derive(Clone, Copy)]
+struct Mark {
+    scopes: usize,
+    temps: usize,
+}
 
 impl Scope {
-    fn get(&self, name: &str) -> Option<&Cell> {
-        self.0.iter().rev().find(|(each, _)| each == name).map(|(_, slot)| slot)
+    /// The places a lambda reaches, by their names.
+    fn reached(places: &[(String, Cell)]) -> Scope {
+        Scope(places.iter().map(|(name, slot)| Named { name: name.clone(), slot: slot.clone(), after: 0 }).collect())
     }
 
-    fn insert(&mut self, name: String, slot: Cell) {
-        match self.0.iter_mut().find(|(each, _)| *each == name) {
-            Some(found) => found.1 = slot,
-            None => self.0.push((name, slot)),
+    fn get(&self, name: &str) -> Option<&Cell> {
+        self.0.iter().rev().find(|named| named.name == name).map(|named| &named.slot)
+    }
+
+    fn insert(&mut self, name: String, slot: Cell, after: usize) {
+        match self.0.iter_mut().find(|named| named.name == name) {
+            Some(found) => found.slot = slot,
+            None => self.0.push(Named { name, slot, after }),
         }
     }
 
     fn remove(&mut self, name: &str) -> Option<Cell> {
-        let at = self.0.iter().position(|(each, _)| each == name)?;
-        Some(self.0.remove(at).1)
+        let at = self.0.iter().position(|named| named.name == name)?;
+        Some(self.0.remove(at).slot)
     }
 
     /// The newest name, taken out to end.
     fn pop(&mut self) -> Option<Cell> {
-        self.0.pop().map(|(_, slot)| slot)
+        self.0.pop().map(|named| named.slot)
     }
 
     /// The name of a round of a loop, given the value of this round: in the cell of the round
     /// before, which `end_round` left empty, or in one of its own the first time.
-    fn start_round(&mut self, name: &str, value: Value) {
+    fn start_round(&mut self, name: &str, value: Value, after: usize) {
         match self.0.last() {
-            Some((_, slot)) => *slot.borrow_mut() = value,
-            None => self.0.push((name.to_string(), cell(value))),
+            Some(named) => *named.slot.borrow_mut() = value,
+            None => self.0.push(Named { name: name.to_string(), slot: cell(value), after }),
         }
     }
 
@@ -4029,7 +4087,7 @@ impl Scope {
     /// outlives the round), so that a round does not make a name and a cell anew and give
     /// back their memory.
     fn end_round(&mut self) {
-        let Some((_, slot)) = self.0.last() else { return };
+        let Some(Named { slot, .. }) = self.0.last() else { return };
         if Rc::strong_count(slot) == 1 && Rc::weak_count(slot) == 0 {
             let value = slot.replace(Value::Null);
             let_go(value);
@@ -4041,21 +4099,8 @@ impl Scope {
 
 impl Drop for Scope {
     fn drop(&mut self) {
-        while let Some((_, slot)) = self.0.pop() {
+        while let Some(slot) = self.pop() {
             let_go_cell(slot);
-        }
-    }
-}
-
-/// The place that holds what a `match` looks at: let go by `let_go` when the `match` ends,
-/// however it ends (an arm may return or break), so that a value nested deep that an arm took
-/// is not let go by the recursion of Rust's drop (choice 2686).
-struct Subject(Option<Cell>);
-
-impl Drop for Subject {
-    fn drop(&mut self) {
-        if let Some(held) = self.0.take() {
-            let_go_cell(held);
         }
     }
 }
@@ -4187,7 +4232,35 @@ impl Frame {
     }
 
     fn declare(&mut self, name: &str, value: Value) {
-        self.scopes.last_mut().expect("an open scope").insert(name.to_string(), cell(value));
+        let after = self.temps.len();
+        self.scopes.last_mut().expect("an open scope").insert(name.to_string(), cell(value), after);
+    }
+
+    fn mark(&self) -> Mark {
+        Mark { scopes: self.scopes.len(), temps: self.temps.len() }
+    }
+
+    /// The newest of the names and the values with no name made since `mark`, taken out to end.
+    fn newest(&mut self, mark: Mark) -> Option<Cell> {
+        while self.scopes.len() > mark.scopes {
+            let scope = self.scopes.last_mut().expect("counted above");
+            match scope.0.last() {
+                Some(named) if self.temps.len() > named.after.max(mark.temps) => return self.temps.pop(),
+                Some(_) => return scope.pop(),
+                None => drop(self.scopes.pop()),
+            }
+        }
+        match self.temps.len() > mark.temps {
+            true => self.temps.pop(),
+            false => None,
+        }
+    }
+
+    /// The names a test inside a line gave end with the test, and the values they looked into
+    /// with the line, as any value with no name (choice 2348).
+    fn end_chain(&mut self) {
+        let names = self.scopes.pop().map(|mut scope| std::mem::take(&mut scope.0)).unwrap_or_default();
+        self.temps.extend(names.into_iter().filter(Named::is_looked_at).map(|named| named.slot));
     }
 }
 
@@ -4319,12 +4392,6 @@ fn run_each_test<'a>(interp: &mut Interp<'a, '_>, prog: &'a Program, sources: &c
             Ok(_) => Ok(Value::Void),
             Err(other) => Err(other),
         };
-        // What the test still holds ends as what a function holds does: the newest name first.
-        while let Some(mut scope) = frame.scopes.pop() {
-            while let Some(slot) = scope.pop() {
-                let_go_cell(slot);
-            }
-        }
         drop(frame);
         interp.guards.clear();
         // A test that ended with an error leaves the tasks it did not wait for: they run now, and
@@ -4337,8 +4404,8 @@ fn run_each_test<'a>(interp: &mut Interp<'a, '_>, prog: &'a Program, sources: &c
                 interp.end_fibers();
                 Err(Unwind::Stop(stop))
             }
-            ended => match interp.unwaited().and_then(|()| interp.disposals()) {
-                Ok(()) => ended,
+            ended => match interp.past_tasks(ended).and_then(|ended| interp.disposals_with(ended)) {
+                Ok(ended) => Ok(ended),
                 Err(stop) => {
                     interp.started.clear();
                     interp.end_fibers();
@@ -5586,7 +5653,11 @@ impl<'a, 'e> Interp<'a, 'e> {
             This::Value => fresh(&target.borrow()),
             This::Read | This::Ref => Value::Borrow(target),
         };
-        let mut values = self.values(args, frame)?;
+        let received = frame.mark();
+        let mut values = match self.values(args, frame) {
+            Ok(values) => values,
+            Err(way) => return self.leave_value(frame, received, this, Err(way)),
+        };
         self.change_reserved(mark..lent)?;
         // The function that does the method for a stream takes the stream first.
         let this = match first {
@@ -6653,7 +6724,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         // an error) is awaited where its name ends, before what was declared before it.
         // A panic that ends a task under a group alone is not a stop: what the function holds is
         // let go, disposed of and waited for as it unwinds (choices 2625, 2626).
-        let stops = matches!(result, Err(Unwind::Stop(_) | Unwind::Abandon)) && !unwinding_alone();
+        let stops = stops(&result);
         // Such a panic is told before anything runs, so it is moved to the call of the program now,
         // as it will be below.
         if matches!(&result, Err(Unwind::Stop(stop)) if matches!(&**stop, Stop::Diag(diag) if diag.kind == crate::diag::Kind::Panic && in_library(self.libraries, diag.span.start)))
@@ -6666,19 +6737,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 }
             });
         }
-        let mut ended = Ok(());
-        while let Some(mut scope) = frame.scopes.pop() {
-            while let Some(slot) = scope.pop() {
-                let_go_cell(slot);
-                if ended.is_ok() && !stops && !self.started.is_empty() {
-                    ended = self.unwaited();
-                }
-            }
-        }
-        ended?;
-        if !self.started.is_empty() && !stops {
-            self.unwaited()?;
-        }
+        let result = self.leave(&mut frame, Mark { scopes: 0, temps: 0 }, result);
         let result = match stops {
             true => result,
             false => self.disposals_with(result)?,
@@ -6717,22 +6776,14 @@ impl<'a, 'e> Interp<'a, 'e> {
                 .note("last called: a lambda")
                 .into());
         }
-        let mut frame = Frame { scopes: vec![Scope(lambda.1.clone()), Scope::default()], windows: Vec::new(), temps: Vec::new() };
+        let mut frame = Frame { scopes: vec![Scope::reached(&lambda.1), Scope::default()], windows: Vec::new(), temps: Vec::new() };
         for ((name, _), value) in written.params.iter().zip(args) {
             frame.declare(name, value);
         }
         let result = self.block(&written.body, &mut frame);
-        let stops = matches!(result, Err(Unwind::Stop(_) | Unwind::Abandon)) && !unwinding_alone();
-        let mut ended = Ok(());
-        let mut params = frame.scopes.pop().expect("the scope of the parameters");
-        while let Some(slot) = params.pop() {
-            let_go_cell(slot);
-            if ended.is_ok() && !stops && !self.started.is_empty() {
-                ended = self.unwaited();
-            }
-        }
+        let stops = stops(&result);
+        let result = self.leave(&mut frame, Mark { scopes: 1, temps: 0 }, result);
         drop(frame);
-        ended?;
         let result = match stops {
             true => result,
             false => self.disposals_with(result)?,
@@ -6745,10 +6796,14 @@ impl<'a, 'e> Interp<'a, 'e> {
     }
 
     fn block(&mut self, block: &'a Block, frame: &mut Frame) -> Res<Flow> {
+        let mark = frame.mark();
         frame.scopes.push(Scope::default());
         let mut flow = Flow::Next;
         for stmt in block {
-            flow = self.stmt(stmt, frame)?;
+            flow = match self.stmt(stmt, frame) {
+                Ok(flow) => flow,
+                way => return self.leave(frame, mark, way),
+            };
             if !matches!(flow, Flow::Next) {
                 break;
             }
@@ -6770,14 +6825,17 @@ impl<'a, 'e> Interp<'a, 'e> {
     fn stmt(&mut self, stmt: &'a Stmt, frame: &mut Frame) -> Res<Flow> {
         // What the test of an `if` or a `while` made and let go ends before the block runs.
         self.disposals()?;
-        let mark = self.guards.len();
-        let temps = frame.temps.len();
+        let guards = self.guards.len();
+        let mark = frame.mark();
         let flow = self.stmt_in(stmt, frame);
-        self.guards.truncate(mark);
+        self.guards.truncate(guards);
         // What the statement made with no name ends with it, newest first (2348, 2351); on a
         // way out (`return`, `try`) before the names of the function.
-        end_temps(frame, temps);
-        let flow = flow?;
+        let flow = match flow {
+            Ok(flow) => flow,
+            way => return self.leave(frame, mark, way),
+        };
+        end_temps(frame, mark.temps);
         if let StmtKind::Let { name, .. } = &stmt.kind {
             // The variable has the value just made: it is the newest (choice 4083).
             self.disposals_past(&mut || {
@@ -6788,6 +6846,50 @@ impl<'a, 'e> Interp<'a, 'e> {
             return Ok(flow);
         }
         self.disposals_with(flow)
+    }
+
+    /// A way out (`try`, `return` or `break` in an expression, a panic that ends its task alone),
+    /// or the end of a function, goes past what the frame made since `mark`, which ends here: names
+    /// and values with no name in one order, the newest first, as in compiled code (choice 2351).
+    /// Their `dispose` runs where the way ends, in that order; a task left behind is waited for
+    /// where it ends, after the `dispose` of what ended before it.
+    ///
+    /// Whoever holds a value outside the frame while it computes another (the arguments of a call
+    /// before the one that leaves) calls it for what is newer, and then lets go of its own.
+    #[inline(never)]
+    fn leave<T>(&mut self, frame: &mut Frame, mark: Mark, mut way: Res<T>) -> Res<T> {
+        loop {
+            way = self.past_tasks(way);
+            match frame.newest(mark) {
+                Some(slot) => let_go_cell(slot),
+                None => return way,
+            }
+        }
+    }
+
+    /// The same for a value that nothing in the frame holds: it is older than what was made since
+    /// `mark`, and ends after it.
+    #[inline(never)]
+    fn leave_value<T>(&mut self, frame: &mut Frame, mark: Mark, value: Value, way: Res<T>) -> Res<T> {
+        let way = self.leave(frame, mark, way);
+        next_owner();
+        let_go(value);
+        self.past_tasks(way)
+    }
+
+    /// Waits for the tasks that nothing holds any more, on a way that does not end the run.
+    fn past_tasks<T>(&mut self, way: Res<T>) -> Res<T> {
+        if self.started.is_empty() || stops(&way) || !self.started.iter().any(|task| Rc::strong_count(task) == 1) {
+            return way;
+        }
+        // A panic in a library is told at the call of the program (see `call`), which waits then.
+        if UNTOLD.with(|untold| untold.borrow().as_ref().is_some_and(|diag| in_library(self.libraries, diag.span.start))) {
+            return way;
+        }
+        let way = self.disposals_with(way)?;
+        self.unwaited()?;
+        // What a task gave ends before what is older than the task.
+        self.disposals_with(way)?
     }
 
     /// The values with no name made since `mark` end here, newest first, and what they hold
@@ -7021,10 +7123,14 @@ impl<'a, 'e> Interp<'a, 'e> {
     fn stmt_assign(&mut self, stmt: &'a Stmt, frame: &mut Frame) -> Res<Flow> {
         let StmtKind::Assign { target, op, value, through } = &stmt.kind else { unreachable!() };
         let mut new = self.expr(value, frame)?;
+        let made = frame.mark();
         let mark = self.guards.len();
         // An item kept as bytes is written where it lies.
         if matches!(target.kind, ExprKind::Index { .. }) {
-            let spot = self.item_spot(target, frame)?;
+            let spot = match self.item_spot(target, frame) {
+                Ok(spot) => spot,
+                Err(way) => return self.leave_value(frame, made, new, Err(way)),
+            };
             self.change_reserved(mark..self.guards.len())?;
             let slot = match spot {
                 Spot::Item(items, at) => {
@@ -7047,7 +7153,10 @@ impl<'a, 'e> Interp<'a, 'e> {
             return Ok(Flow::Next);
         }
         let width = self.bits_of(target);
-        let mut target = self.place(target, frame)?;
+        let mut target = match self.place(target, frame) {
+            Ok(target) => target,
+            Err(way) => return self.leave_value(frame, made, new, Err(way)),
+        };
         self.change_reserved(mark..self.guards.len())?;
         if *through {
             target = behind_borrows(target);
@@ -7070,7 +7179,7 @@ impl<'a, 'e> Interp<'a, 'e> {
         // The scope holds the names of an `is` pattern in the condition.
         frame.scopes.push(Scope::default());
         let temps = frame.temps.len();
-        let test = self.condition(cond, frame)?;
+        let test = self.test(cond, frame)?;
         self.settle(frame, temps)?;
         let flow = if test {
             self.block(then, frame)?
@@ -7095,10 +7204,10 @@ impl<'a, 'e> Interp<'a, 'e> {
             self.guards.truncate(mark);
             frame.scopes.push(Scope::default());
             let temps = frame.temps.len();
-            let test = self.condition(cond, frame)?;
+            let test = self.test(cond, frame)?;
             self.settle(frame, temps)?;
             let flow = match test {
-                true => loop_flow(self.block(body, frame))?,
+                true => self.round_flow(body, frame)?,
                 false => {
                     // `while r is not Ok(value) { ... }`: the code after it sees `value`.
                     let names = frame.scopes.pop().expect("the scope of the condition");
@@ -7129,8 +7238,8 @@ impl<'a, 'e> Interp<'a, 'e> {
         // One scope holds the name of every round, its cell kept from round to round.
         frame.scopes.push(Scope::default());
         for i in rounds {
-            frame.scopes[depth].start_round(var, Value::Int(ty, i));
-            let flow = loop_flow(self.block(body, frame))?;
+            frame.scopes[depth].start_round(var, Value::Int(ty, i), temps);
+            let flow = self.round_flow(body, frame)?;
             frame.scopes.truncate(depth + 1);
             frame.scopes[depth].end_round();
             match round(flow, label.as_ref()) {
@@ -7197,8 +7306,9 @@ impl<'a, 'e> Interp<'a, 'e> {
         let item = self.expr(value, frame)?;
         let mut target = self.yields.pop().expect("an iterator function runs for a loop");
         let depth = target.depth;
-        target.frame.scopes[depth].start_round(target.var, item);
-        let flow = loop_flow(self.block(target.body, &mut target.frame));
+        let after = target.frame.temps.len();
+        target.frame.scopes[depth].start_round(target.var, item, after);
+        let flow = self.round_flow(target.body, &mut target.frame);
         target.frame.scopes.truncate(depth + 1);
         target.frame.scopes[depth].end_round();
         let left = match flow {
@@ -7284,8 +7394,8 @@ impl<'a, 'e> Interp<'a, 'e> {
                 (None, false) if constant => fresh(&item.borrow()),
                 (None, false) => item.borrow().clone(),
             };
-            frame.scopes[depth].start_round(var, bound);
-            let flow = loop_flow(self.block(body, frame));
+            frame.scopes[depth].start_round(var, bound, temps);
+            let flow = self.round_flow(body, frame);
             // The names of the round end before the items left in the collection, on a panic too.
             frame.scopes.truncate(depth + 1);
             frame.scopes[depth].end_round();
@@ -7367,6 +7477,17 @@ impl<'a, 'e> Interp<'a, 'e> {
         flow
     }
 
+    /// A round of the body of a loop. A `break` or `continue` in an arm of a `match` inside an
+    /// expression ends here, and what it went past is disposed of.
+    fn round_flow(&mut self, body: &'a Block, frame: &mut Frame) -> Res<Flow> {
+        let flow = match self.block(body, frame) {
+            Err(Unwind::Break(label)) => Flow::Break(label),
+            Err(Unwind::Continue(label)) => Flow::Continue(label),
+            result => return result,
+        };
+        self.disposals_with(flow)
+    }
+
     /// A part of an expression that runs only sometimes: what it makes with no name ends
     /// with it (choice 2349).
     fn part(&mut self, expr: &'a Expr, frame: &mut Frame) -> Res<Value> {
@@ -7379,6 +7500,26 @@ impl<'a, 'e> Interp<'a, 'e> {
         match strip(self.expr(cond, frame)?) {
             Value::Bool(value) => Ok(value),
             _ => unreachable!("the checker makes conditions `bool`"),
+        }
+    }
+
+    /// The test of an `if`, a `while` or a `?:`, or a chain of `&&` and `||`. The names an `is` in
+    /// the chain gives go in the innermost scope, with the value they look into where nothing else
+    /// holds it: it lasts as long as they do, and no shorter where the pattern does not fit.
+    fn test(&mut self, cond: &'a Expr, frame: &mut Frame) -> Res<bool> {
+        match &cond.kind {
+            ExprKind::Binary(op @ (BinOp::And | BinOp::Or), left, right) => {
+                let value = self.test(left, frame)?;
+                // Short circuit: when the left side decides the result, the right side does not run.
+                if value == (*op == BinOp::Or) {
+                    return Ok(value);
+                }
+                let temps = frame.temps.len();
+                let value = self.test(right, frame)?;
+                self.settle_with(frame, temps, value)
+            }
+            ExprKind::Unary(UnOp::Not, inner) => Ok(!self.test(inner, frame)?),
+            _ => self.condition(cond, frame),
         }
     }
 
@@ -7588,7 +7729,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 }
                 _ => unreachable!("the checker makes the operand an integer or a set of flags"),
             },
-            ExprKind::Binary(BinOp::And | BinOp::Or, ..) => self.binary_value3(expr, frame),
+            ExprKind::Binary(BinOp::And | BinOp::Or, ..) => self.chain_value(expr, frame),
             // `p + n`: `n` items further on.
             ExprKind::Binary(..) if matches!(expr.ty, Ty::Raw(_)) => self.binary_value2(expr, frame),
             // Two addresses, or one and `null`.
@@ -7642,9 +7783,8 @@ impl<'a, 'e> Interp<'a, 'e> {
         let made = self.expr(begin, frame)?;
         frame.scopes.push(Scope::default());
         frame.declare(local, made);
-        let ran = calls.iter().try_for_each(|call| self.expr(call, frame).map(drop));
+        calls.iter().try_for_each(|call| self.expr(call, frame).map(drop))?;
         let mut scope = frame.scopes.pop().expect("the scope of the template");
-        ran?;
         let slot = scope.remove(local).expect("declared above");
         let made = std::mem::replace(&mut *slot.borrow_mut(), Value::Void);
         Ok(made)
@@ -7753,11 +7893,10 @@ impl<'a, 'e> Interp<'a, 'e> {
                 let depth = frame.scopes.len();
                 frame.scopes.push(Scope::default());
                 let temps = frame.temps.len();
-                let arm = if self.condition(cond, frame)? { then } else { els };
+                let arm = if self.test(cond, frame)? { then } else { els };
                 self.settle(frame, temps)?;
-                let value = self.expr(arm, frame).and_then(|value| self.end_arm(frame, depth, temps, value));
-                frame.scopes.truncate(depth);
-                value
+                let value = self.expr(arm, frame)?;
+                self.end_arm(frame, depth, temps, value)
             }
             // `await f(x)` of an async function runs it here, as part of this task.
             ExprKind::Await(..) => self.await_value(expr, frame),
@@ -8021,18 +8160,16 @@ impl<'a, 'e> Interp<'a, 'e> {
         }
     }
 
+    /// A chain of `&&` and `||` inside a line.
     #[inline(never)]
-    fn binary_value3(&mut self, expr: &'a Expr, frame: &mut Frame) -> Res<Value> {
-        let ExprKind::Binary(op @ (BinOp::And | BinOp::Or), left, right) = &expr.kind else { unreachable!() };
-        let left_value = self.condition(left, frame)?;
-        // Short circuit: when the left side decides the result, the right side does not run.
-        if left_value == (*op == BinOp::Or) {
-            return Ok(Value::Bool(left_value));
+    fn chain_value(&mut self, expr: &'a Expr, frame: &mut Frame) -> Res<Value> {
+        if !names_in_chain(expr) {
+            return self.test(expr, frame).map(Value::Bool);
         }
-        let temps = frame.temps.len();
-        let right = self.condition(right, frame)?;
-        self.settle(frame, temps)?;
-        Ok(Value::Bool(right))
+        frame.scopes.push(Scope::default());
+        let value = self.test(expr, frame)?;
+        frame.end_chain();
+        Ok(Value::Bool(value))
     }
 
     #[inline(never)]
@@ -8391,36 +8528,65 @@ impl<'a, 'e> Interp<'a, 'e> {
 
     #[inline(never)]
     fn is_variant_value(&mut self, expr: &'a Expr, frame: &mut Frame) -> Res<Value> {
-        let ExprKind::IsVariant { expr: inner, negated, pattern, .. } = &expr.kind else { unreachable!() };
-        let value = cell(self.expr(inner, frame)?);
-        // `is` only looks, so the names borrow.
+        let ExprKind::IsVariant { negated, .. } = &expr.kind else { unreachable!() };
+        Ok(Value::Bool(self.looked_at(expr, frame)?.0 != *negated))
+    }
+
+    /// Whether the value of an `is` fits its pattern, and that value. `is` only looks, so the
+    /// names borrow, and a value nothing else holds ends whole: after the names, or as any value
+    /// with no name where the pattern has none (choice 2348).
+    fn looked_at(&mut self, expr: &'a Expr, frame: &mut Frame) -> Res<(bool, Cell)> {
+        let ExprKind::IsVariant { expr: inner, pattern, .. } = &expr.kind else { unreachable!() };
+        let after = frame.temps.len();
+        let value = self.expr(inner, frame)?;
+        let held = !matches!(value, Value::Borrow(_)) && !goes_unseen(&value) && !names_a_place(inner);
+        let value = cell(value);
+        if held {
+            frame.temps.push(value.clone());
+        }
+        let scope = frame.scopes.last_mut().expect("an open scope");
+        if crate::opening::names_in(pattern) {
+            // The value ends with the names that look into it, and so does what it was made from,
+            // which it may borrow from. An empty place says that they look into nothing that does.
+            let mut kept = frame.temps.split_off(after);
+            if kept.is_empty() && !scope.0.is_empty() {
+                kept.push(cell(Value::Null));
+            }
+            for (at, slot) in kept.into_iter().enumerate() {
+                let name = if at == 0 { LOOKED_AT } else { "" };
+                scope.0.push(Named { name: name.to_string(), slot, after });
+            }
+        }
         let mut binds = Vec::new();
         let found = fits(pattern, &value, true, &mut binds);
         if found {
             for (name, bound) in binds {
-                frame.scopes.last_mut().expect("an open scope").insert(name, cell(bound));
+                scope.insert(name, cell(bound), after);
             }
         }
-        Ok(Value::Bool(found != *negated))
+        Ok((found, value))
     }
 
     #[inline(never)]
     fn match_value(&mut self, expr: &'a Expr, frame: &mut Frame) -> Res<Value> {
         let ExprKind::Match { subject, arms, borrowed } = &expr.kind else { unreachable!() };
         let made = frame.temps.len();
-        let mut subject = Subject(Some(cell(self.expr(subject, frame)?)));
+        // It lies with the values with no name while an arm is looked for, so that a way out of a
+        // guard finds it in its place.
+        let subject = cell(self.expr(subject, frame)?);
+        let at = frame.temps.len();
+        frame.temps.push(subject.clone());
         let depth = frame.scopes.len();
         for arm in arms {
-            let Some(held) = &subject.0 else { unreachable!("it is let go only once an arm is chosen") };
             frame.scopes.push(Scope::default());
             // `var other` takes the value as it was given; any other pattern looks inside.
             let mut binds = Vec::new();
             let fits = match &arm.pattern.kind {
                 PatternKind::Bind(name) => {
-                    binds.push((name.clone(), held.borrow().clone()));
+                    binds.push((name.clone(), subject.borrow().clone()));
                     true
                 }
-                _ => fits(&arm.pattern, held, *borrowed, &mut binds),
+                _ => fits(&arm.pattern, &subject, *borrowed, &mut binds),
             };
             if fits {
                 for (name, bound) in binds {
@@ -8440,12 +8606,12 @@ impl<'a, 'e> Interp<'a, 'e> {
             if chosen {
                 // An owned value is taken apart as the arm starts: the names hold what they
                 // took, and what the pattern passed over is let go now, before the body, as in
-                // compiled code. A borrowed one stays: the names point into it.
+                // compiled code. A borrowed one stays: the names point into it. It is let go with
+                // a list on the heap, since a value nested deep may be left of it (choice 2686).
+                drop(subject);
                 if !*borrowed {
-                    if let Some(held) = subject.0.take() {
-                        let_go_cell(held);
-                        self.disposals()?;
-                    }
+                    end_temps(frame, at);
+                    self.disposals()?;
                 }
                 for stmt in &arm.body {
                     match self.stmt(stmt, frame)? {
@@ -8466,7 +8632,6 @@ impl<'a, 'e> Interp<'a, 'e> {
                 // What the subject was made from stayed for the arm to look at, and ends with the
                 // `match`, before the rest of the statement (choice 2349). A subject that is
                 // borrowed points into it, and lets go of it first.
-                drop(subject);
                 return self.settle_past_arm(frame, made, result);
             }
             frame.scopes.truncate(depth);
@@ -8488,7 +8653,8 @@ impl<'a, 'e> Interp<'a, 'e> {
             None => None,
         };
         let told = token.is_some();
-        // For each arm: the channel, whether it sends, the item computed when it starts.
+        // For each arm: the channel, whether it sends, the item computed when it starts, which
+        // lies with the values with no name until an arm is chosen.
         let mut ops: Vec<Option<SelectArmAt>> = Vec::new();
         for arm in arms {
             let Some(call) = arm.op.call() else {
@@ -8498,7 +8664,11 @@ impl<'a, 'e> Interp<'a, 'e> {
             let ExprKind::Method { recv, args, .. } = &call.kind else { unreachable!("the checker makes it a method of a channel") };
             let Value::Chan(end) = owned(self.expr(recv, frame)?) else { unreachable!("the checker calls these on an end of a channel") };
             let item = match &arm.op {
-                SelectOp::Send { kept: false, .. } => Some(strip(self.expr(&args[0], frame)?)),
+                SelectOp::Send { kept: false, .. } => {
+                    let item = cell(strip(self.expr(&args[0], frame)?));
+                    frame.temps.push(item.clone());
+                    Some(item)
+                }
                 _ => None,
             };
             ops.push(Some((end.chan.clone(), matches!(arm.op, SelectOp::Send { .. }), item)));
@@ -8533,7 +8703,7 @@ impl<'a, 'e> Interp<'a, 'e> {
             let Some((chan, _, item)) = op else { continue };
             if at != chosen {
                 if let Some(item) = item.take() {
-                    drop(item);
+                    drop(item.replace(Value::Null));
                     dropped = true;
                 }
                 continue;
@@ -8551,7 +8721,7 @@ impl<'a, 'e> Interp<'a, 'e> {
                 }
                 SelectOp::Send { call, .. } => {
                     let item = match item.take() {
-                        Some(item) => item,
+                        Some(item) => item.replace(Value::Null),
                         None => {
                             let ExprKind::Method { args, .. } = &call.kind else { unreachable!("a method of a channel") };
                             strip(self.expr(&args[0], frame)?)
@@ -10212,11 +10382,32 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// The values of the parts of one value or call, from left to right. When one of them
     /// panics, or leaves by `try`, those before it end, the newest first, as in compiled code.
     fn each_value(&mut self, parts: impl Iterator<Item = &'a Expr>, frame: &mut Frame) -> Res<Vec<Value>> {
-        let mut values = Unplaced(Vec::with_capacity(parts.size_hint().0));
+        let first = frame.mark();
+        let mut values = Vec::with_capacity(parts.size_hint().0);
+        // After how many parts how many values with no name were there, where a part made some.
+        let mut made: Vec<(usize, usize)> = Vec::new();
         for part in parts {
-            values.0.push(self.expr(part, frame)?);
+            match self.expr(part, frame) {
+                Ok(value) => values.push(value),
+                Err(way) => return self.leave_parts(frame, first, values, &made, Err(way)),
+            }
+            let temps = frame.temps.len();
+            if temps != made.last().map_or(first.temps, |(_, before)| *before) {
+                made.push((values.len(), temps));
+            }
         }
-        Ok(std::mem::take(&mut values.0))
+        Ok(values)
+    }
+
+    /// A way out of a part goes past the `values` of those before it. What one of them made with no
+    /// name is older than its value, and newer than the value before.
+    #[inline(never)]
+    fn leave_parts<T>(&mut self, frame: &mut Frame, first: Mark, mut values: Vec<Value>, made: &[(usize, usize)], mut way: Res<T>) -> Res<T> {
+        while let Some(value) = values.pop() {
+            let temps = made.iter().rev().find(|(parts, _)| *parts <= values.len() + 1).map_or(first.temps, |(_, temps)| *temps);
+            way = self.leave_value(frame, Mark { temps, ..first }, value, way);
+        }
+        way
     }
 
     #[inline(never)]
@@ -10298,7 +10489,15 @@ impl<'a, 'e> Interp<'a, 'e> {
     /// comparison, the value on the left of an `is`, and, where the condition is a chain of
     /// `&&`, the part of it that was false, with the values of that part.
     fn assert(&mut self, call: &'a Expr, cond: &'a Expr, frame: &mut Frame) -> Res<Value> {
-        let Some((part, notes)) = self.refuted(cond, frame)? else { return Ok(Value::Void) };
+        let named = names_in_chain(cond);
+        if named {
+            frame.scopes.push(Scope::default());
+        }
+        let found = self.refuted(cond, frame)?;
+        if named {
+            frame.end_chain();
+        }
+        let Some((part, notes)) = found else { return Ok(Value::Void) };
         let mut diag = Diag::panic(call.span, format!("assert failed: {}", &self.src[cond.span.start..cond.span.end])).as_written();
         if !std::ptr::eq(part, cond) {
             diag = diag.note(format!("failed: {}", &self.src[part.span.start..part.span.end]));
@@ -10334,15 +10533,8 @@ impl<'a, 'e> Interp<'a, 'e> {
             }
             // As `is` runs anywhere: it only looks, so the names borrow. The value is written
             // where the checker found that its type can be written whole (`shown`).
-            ExprKind::IsVariant { expr: inner, negated, pattern, shown: true, .. } => {
-                let value = cell(self.expr(inner, frame)?);
-                let mut binds = Vec::new();
-                let found = fits(pattern, &value, true, &mut binds);
-                if found {
-                    for (name, bound) in binds {
-                        frame.scopes.last_mut().expect("an open scope").insert(name, cell(bound));
-                    }
-                }
+            ExprKind::IsVariant { negated, shown: true, .. } => {
+                let (found, value) = self.looked_at(cond, frame)?;
                 if found != *negated {
                     return Ok(None);
                 }

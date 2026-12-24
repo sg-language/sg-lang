@@ -3184,6 +3184,8 @@ struct Part {
     /// Its type, when it owns something: kept under a name before a part after it that can
     /// leave the function, it is dropped on that way out (choice 2340).
     owns: Option<Ty>,
+    /// How many lines `post` had once the value was written: what they drop is older than it.
+    post: usize,
 }
 
 /// The values that a call, a struct or an enum value is taking over, as far as they are written.
@@ -3513,7 +3515,7 @@ struct Emitter<'a> {
     /// when the line is written (a copy of a number, or the place behind a pointer).
     kept_places: HashMap<*const Expr, String>,
     /// The `try` or `?? return` about to be written is computed on a line of its own, in its
-    /// turn, though not first in its statement (choice 2340): its way out starts with the mark
+    /// turn, though not first in its statement (choice 2340): its way out has the marks
     /// of its line (`unwind_mark`), where `in_order` puts the drops of what it names before it.
     unwind: bool,
     /// The number of the line being written, and how many there were. A `match`, a `?:` or a
@@ -8121,7 +8123,7 @@ impl<'a> Emitter<'a> {
     /// function named there, by its name; or a function value.
     fn item_called(&mut self, func: &'a Expr) -> Res<ItemCall> {
         if let Some((lent, value)) = self.lent_arg(func, false)? {
-            let given = Part { ctype: lent.env.clone(), value, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: func.span, owns: None };
+            let given = Part { ctype: lent.env.clone(), value, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: func.span, owns: None, post: 0 };
             return Ok(ItemCall { given: Some(given), callee: format!("{}(f, ", lent.body), key: lent.body, env: Some(lent.env) });
         }
         if let Some(named) = func_ref(func) {
@@ -10046,15 +10048,9 @@ impl<'a> Emitter<'a> {
                     closes = false;
                 }
                 match &local.drop {
-                    // A name of the condition of an arm (`(*v_n)`) stands for its place in the
-                    // subject, which ends after it: the place is left empty.
-                    None if local.cname.starts_with("(*") => {
-                        if !local.gone && self.droppable(&local.ty) {
-                            let held = mangle(&local.ty).expect("what is dropped has a C type");
-                            lines.push(format!("{{ __typeof__({0}) sg_out_value = sg_move_{held}(&{0}); sg_drop_{held}(&sg_out_value); }}", local.cname));
-                            closes |= self.owns_writer(&local.ty, &mut Vec::new());
-                        }
-                    }
+                    // A name of the condition of an arm (`(*v_n)`) only looks into the subject,
+                    // which ends whole.
+                    None if local.cname.starts_with("(*") => {}
                     Some(line) => {
                         lines.push(line.clone());
                         if local.name == "lock" {
@@ -10514,6 +10510,8 @@ impl<'a> Emitter<'a> {
                 };
                 // Finding the place may panic, with the new value made and in no place yet.
                 let owns = self.unwinds && self.droppable(&held) && !rebinds;
+                // So may it leave the function (`slots[try at()] = open()`), which drops it.
+                let left = self.droppable(&held) && !rebinds && may_leave(target);
                 let new = if branches(value) {
                     let (ctype, temp) = (self.ctype(&held, value.span)?, self.temp());
                     let start = match owns {
@@ -10522,7 +10520,7 @@ impl<'a> Emitter<'a> {
                     };
                     let _ = writeln!(out, "{pad}{start}");
                     self.branch_stmt(value, &Dest::Place(temp.clone(), held.clone()), depth, out)?;
-                    if owns { self.move_of(&held, &temp) } else { temp }
+                    self.new_value(&held, temp, owns, left)
                 } else {
                     let new = self.head_value(value, &held)?;
                     match &target.kind {
@@ -10531,7 +10529,7 @@ impl<'a> Emitter<'a> {
                             let (ctype, temp) = (self.ctype(&held, value.span)?, self.temp());
                             let made = if owns { self.owned(&ctype, &held, &temp) } else { format!("{ctype} {temp}") };
                             self.pre.push(format!("{made} = {new};"));
-                            if owns { self.move_of(&held, &temp) } else { temp }
+                            self.new_value(&held, temp, owns, left)
                         }
                     }
                 };
@@ -10985,6 +10983,15 @@ impl<'a> Emitter<'a> {
             StmtKind::Expr(expr) => self.expr_stmt(expr, depth, out)?,
         }
         Ok(())
+    }
+
+    /// The new value of an assignment, held by `temp` until its place is found, as it is put there.
+    /// `left`: finding the place can leave the function, whose way out then drops the value.
+    fn new_value(&mut self, ty: &Ty, temp: String, owns: bool, left: bool) -> String {
+        if left {
+            self.post.push(self.drop_of(ty, &temp));
+        }
+        if owns || left { self.move_of(ty, &temp) } else { temp }
     }
 
     /// The first scope of the function being written: of the body of a loop over an iterator
@@ -11924,7 +11931,24 @@ impl<'a> Emitter<'a> {
         }
         if names_in_chain(cond) || names_tested(cond) {
             self.scopes.push(Vec::new());
-            let (test, decls) = self.chain(cond, true)?;
+            let made = self.post.len();
+            let (mut test, mut decls, first) = self.chain(cond, true)?;
+            // A panic drops the variables of C newest first: what a later part of the chain made
+            // is declared after what the first made.
+            if decls.iter().any(|line| line.starts_with("SG_OWNED(")) {
+                self.pre.append(&mut decls);
+            }
+            // What the names look at stays as long as they do. What a first part without names
+            // made ends with the test, as in one that gives no names (choice 2349).
+            let ended: Vec<String> = self.post.drain(made..made + first).collect();
+            let (lets_go, ended): (Vec<String>, Vec<String>) = ended.into_iter().partition(|line| lets_go_of_borrow(line));
+            self.post.splice(made..made, lets_go);
+            if !ended.is_empty() {
+                let temp = self.temp();
+                self.pre.push(format!("bool {temp} = {test};"));
+                self.pre.push(newest_first(&ended));
+                test = temp;
+            }
             return Ok((test, Vec::new(), true, decls));
         }
         Ok((self.first(cond, true)?, Vec::new(), false, Vec::new()))
@@ -11943,12 +11967,12 @@ impl<'a> Emitter<'a> {
     /// comes after it on the right, the block of an `if` or `while`, `else` and the code after
     /// the statement can use it. The names go in the innermost scope; the lines that declare
     /// them are given back.
-    fn chain(&mut self, expr: &'a Expr, head: bool) -> Res<(String, Vec<String>)> {
+    fn chain(&mut self, expr: &'a Expr, head: bool) -> Res<(String, Vec<String>, usize)> {
         let op = match &expr.kind {
             ExprKind::Binary(op @ BinOp::Or, ..) => *op,
             _ => BinOp::And,
         };
-        let (mut parts, mut all_decls) = (Vec::new(), Vec::new());
+        let (mut parts, mut all_decls, mut first) = (Vec::new(), Vec::new(), 0);
         for (position, part) in links(expr, op).into_iter().enumerate() {
             let named = names_tested(part);
             // What comes after the first part runs only sometimes.
@@ -11971,7 +11995,10 @@ impl<'a> Emitter<'a> {
                 }
             }
             let value = match position {
-                0 => value,
+                0 => {
+                    first = if named { 0 } else { self.post.len() - before.1 };
+                    value
+                }
                 // The value the names point into is made in the test and dropped with the
                 // statement (see `look`): what it adds after the statement stays there.
                 _ if named && before.0 != self.pre.len() => {
@@ -11983,7 +12010,7 @@ impl<'a> Emitter<'a> {
             all_decls.extend(decls);
             parts.push(value);
         }
-        Ok((format!("({})", parts.join(&format!(" {} ", op.symbol()))), all_decls))
+        Ok((format!("({})", parts.join(&format!(" {} ", op.symbol()))), all_decls, first))
     }
 
     /// `x is Circle(r)` in a chain: the test, which sets the names where it holds, and the
@@ -12403,7 +12430,14 @@ impl<'a> Emitter<'a> {
         let held = self.temp();
         self.flush_pre(&pad, out);
         let _ = writeln!(out, "{pad}{{");
-        let _ = writeln!(out, "{inner}{ctype} {held} = {value};");
+        // A condition may panic with no arm chosen yet: the cleanup of the subject drops it then.
+        // In an async function it is a variable of the frame, which does (below).
+        let guarded = arms.iter().any(|arm| arm.guard.is_some());
+        let declared = match guarded && !*borrowed && self.awaits.is_none() {
+            true => self.owned(&ctype, &subject.ty, &held),
+            false => format!("{ctype} {held}"),
+        };
+        let _ = writeln!(out, "{inner}{declared} = {value};");
         // Arms that are all `_`, with conditions, never read the subject.
         if arms.iter().all(|arm| matches!(arm.pattern.kind, PatternKind::Wildcard)) {
             let _ = writeln!(out, "{inner}(void){held};");
@@ -12439,7 +12473,8 @@ impl<'a> Emitter<'a> {
         if in_frame {
             self.frame_dropped(&held, &subject.ty);
         }
-        let guarded = arms.iter().any(|arm| arm.guard.is_some());
+        // A panic drops the subject until it is empty.
+        let unwound = in_frame || self.cleaned.contains(&held);
         let end = format!("{held}_end");
         // The label after the arms is written only if an arm jumps to it.
         let mut jumped = false;
@@ -12511,10 +12546,10 @@ impl<'a> Emitter<'a> {
                     }
                     self.scopes.last_mut().expect("an open scope").push(local);
                 }
-                let whole = in_frame && matches!(chosen.as_slice(), [line] if *line == self.drop_of(&subject.ty, &held));
-                match in_frame && !whole {
-                    // The names have their parts: the frame, which drops the subject as a panic
-                    // unwinds it, finds it empty from here on, before what the pattern passed over
+                let whole = unwound && matches!(chosen.as_slice(), [line] if *line == self.drop_of(&subject.ty, &held));
+                match unwound && !whole {
+                    // The names have their parts: what drops the subject as a panic unwinds the
+                    // function finds it empty from here on, before what the pattern passed over
                     // ends, whose `dispose` may panic.
                     true if chosen.is_empty() => {
                         let _ = writeln!(out, "{body_pad}(void){};", self.move_of(&subject.ty, &held));
@@ -12743,23 +12778,34 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Where a way out written in its turn drops the values that the line being written keeps
-    /// before it (see `leave_in_turn`).
-    fn unwind_mark(&self) -> String {
-        format!("/*sg_unwind {}*/", self.line)
+    /// Where a way out written in its turn drops the values that `in_order` keeps before it in the
+    /// line being written, of those written when `post` had this many lines (see `leave_in_turn`).
+    fn unwind_mark(&self, made: usize) -> String {
+        format!("/*sg_unwind {} {made}*/", self.line)
+    }
+
+    /// What a way out drops of the line being written, the newest first (choice 2351): what it
+    /// made with no name so far, and, `marked`, the place of each value that `in_order` keeps.
+    fn made_so_far(&self, marked: bool) -> Vec<String> {
+        let mut lines = Vec::new();
+        for (at, line) in self.post.iter().enumerate().rev() {
+            lines.extend(marked.then(|| self.unwind_mark(at + 1)));
+            lines.push(line.clone());
+        }
+        lines.extend(marked.then(|| self.unwind_mark(0)));
+        lines
     }
 
     /// A `match`, a `?:` or a `select` inside a larger expression, written before the statement
     /// after the line `start`, which declares what `dest` names.
     fn branch_before(&mut self, expr: &'a Expr, head: bool, start: &str, dest: &Dest) -> Res<()> {
-        let (pre, post) = (std::mem::take(&mut self.pre), std::mem::take(&mut self.post));
         // What the statement keeps so far is freed on every way out of an arm. Not first
         // in its statement, a way out also drops what `in_order` keeps before it, at the
-        // mark of this line (choice 2340).
+        // marks of this line (choice 2340).
+        let drop = self.made_so_far(!head).join(" ");
+        let (pre, post) = (std::mem::take(&mut self.pre), std::mem::take(&mut self.post));
         let kept = !post.is_empty() || !head;
         if kept {
-            let mut drop = if head { String::new() } else { format!("{} ", self.unwind_mark()) };
-            drop.push_str(&newest_first(&post));
             self.scopes.push(vec![Local { name: String::new(), cname: String::new(), ty: Ty::Void, gone: false, drop: Some(drop) }]);
         }
         let (ways_out, gone) = (self.ways_out, self.gone());
@@ -13373,7 +13419,7 @@ impl<'a> Emitter<'a> {
         let template_lasting = std::mem::replace(&mut self.template_lasting, lasting);
         for (position, arg) in args.iter().enumerate() {
             if let Some((given, value)) = self.lent_arg(arg, lasting)? {
-                parts.push(Part { ctype: given.env.clone(), value, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: arg.span, owns: None });
+                parts.push(Part { ctype: given.env.clone(), value, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: arg.span, owns: None, post: 0 });
                 lent.push((position, given));
                 continue;
             }
@@ -13637,12 +13683,12 @@ impl<'a> Emitter<'a> {
             _ => self.ctype(ty, expr.span).unwrap_or_default(),
         };
         let owns = self.droppable(ty).then(|| ty.clone());
-        Part { ctype, value, effect: self.effect(expr), settled: is_constant(expr), pre: (before.0, self.pre.len()), leaves: self.exits > before.1, span: expr.span, owns }
+        Part { ctype, value, effect: self.effect(expr), settled: is_constant(expr), pre: (before.0, self.pre.len()), leaves: self.exits > before.1, span: expr.span, owns, post: self.post.len() }
     }
 
     /// A `try` or a `?? return` in a part of a statement that is not computed first (choice
     /// 2340): computed on a line of its own before the statement, in its turn. `in_order` keeps
-    /// what comes before it under names, and its way out, which starts with the mark of its line,
+    /// what comes before it under names, and its way out, which has the marks of its line,
     /// drops what of those owns something; what has a name already is dropped as at any way out.
     fn leave_in_turn(&mut self, expr: &'a Expr) -> Res<String> {
         self.unwind = true;
@@ -13715,10 +13761,11 @@ impl<'a> Emitter<'a> {
                 (part.value, part.settled, part.effect) = (value, true, Effect::Reads);
             }
             // A way out of a part after a kept value drops it, newest first (choice 2340): the
-            // value is not taken over before the parts after it are computed.
-            let mark = self.unwind_mark();
-            for (kept, drop) in owned {
-                let marked = format!("{mark} {drop}");
+            // value is not taken over before the parts after it are computed. It is newer than
+            // what was made for it, and older than what was made after it.
+            for (kept, drop) in owned.into_iter().rev() {
+                let mark = self.unwind_mark(parts[kept].post);
+                let marked = format!("{drop} {mark}");
                 for (index, part) in parts.iter_mut().enumerate().skip(kept + 1) {
                     if !part.leaves {
                         continue;
@@ -15470,6 +15517,7 @@ impl<'a> Emitter<'a> {
             leaves: false,
             span,
             owns: None,
+            post: 0,
         }
     }
 
@@ -15536,7 +15584,7 @@ impl<'a> Emitter<'a> {
             let at = self.loc(inner.span);
             let leading = [("sg_islot*".to_string(), format!("(&{ISLOT})")), (ctype, value), ("const char*".to_string(), at)]
                 .into_iter()
-                .map(|(ctype, value)| Part { ctype, value, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: inner.span, owns: None })
+                .map(|(ctype, value)| Part { ctype, value, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: inner.span, owns: None, post: 0 })
                 .collect();
             self.site = Some(inner.span);
             let init = self.call_with(format!("sg_ra_{of}"), leading, args, head, &Ty::Void)?;
@@ -15561,7 +15609,7 @@ impl<'a> Emitter<'a> {
             let lent = self.bound.get(&held).cloned().expect("a function with a `read Func<..., async R>` is written only as a copy for what it is lent");
             match lent.runs {
                 Runs::Body => {
-                    let part = Part { ctype: lent.env, value: held, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: inner.span, owns: None };
+                    let part = Part { ctype: lent.env, value: held, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: inner.span, owns: None, post: 0 };
                     let called = self.call_with(lent.body, vec![part], args, head, &expr.ty)?;
                     return result(self, called);
                 }
@@ -15608,6 +15656,7 @@ impl<'a> Emitter<'a> {
                 leaves: false,
                 span: inner.span,
                 owns: None,
+                post: 0,
             }];
             if let Some((recv, owner, this, whole)) = method {
                 leading.push(self.method_receiver(recv, owner, this, whole)?);
@@ -15647,6 +15696,7 @@ impl<'a> Emitter<'a> {
                 leaves: false,
                 span: inner.span,
                 owns: None,
+                post: 0,
             };
             self.site = Some(inner.span);
             let init = self.call_with(interface_starter(interface, name), vec![room, receiver], args, head, &Ty::Void)?;
@@ -17746,18 +17796,16 @@ impl<'a> Emitter<'a> {
                 let value = self.first(left, true)?;
                 let temp = self.temp();
                 // The `return` has its own temporaries; the ones made so far are dropped on its way out.
+                let made = self.made_so_far(unwind);
                 let (pre, post) = (std::mem::take(&mut self.pre), std::mem::take(&mut self.post));
                 // The error of a `Result` is dropped: the `return` gives one of its own.
                 let mut pending = Vec::new();
-                if unwind {
-                    pending.push(self.unwind_mark());
-                }
                 if let (true, Ty::Result(_, error)) = (*on_result, &left.ty) {
                     if self.droppable(error) {
                         pending.push(self.drop_of(error, &format!("{temp}.u.v1.m_cause")));
                     }
                 }
-                pending.extend(post.iter().rev().cloned());
+                pending.extend(made);
                 // What the `return` moves is moved only on that way out.
                 let before = self.gone();
                 let exit = self.return_lines(returned.as_deref(), &pending, right.span);
@@ -17888,7 +17936,7 @@ impl<'a> Emitter<'a> {
                     TryKind::Result(_) if self.in_test => {
                         let Ty::Result(_, error) = &inner.ty else { return Err(not_yet(expr.span, "`try` on this in a test")) };
                         let cause = format!("{temp}.u.v1.m_cause");
-                        let mut exit: Vec<String> = unwind.then(|| self.unwind_mark()).into_iter().collect();
+                        let mut exit = Vec::new();
                         exit.push(match &**error {
                             Ty::Str => format!("sg_test_failed(sg_view(&{cause}));"),
                             other => {
@@ -17899,7 +17947,7 @@ impl<'a> Emitter<'a> {
                         if self.droppable(error) {
                             exit.push(self.drop_of(error, &cause));
                         }
-                        exit.extend(self.post.iter().rev().cloned());
+                        exit.extend(self.made_so_far(unwind));
                         exit.extend(self.drops(self.floor()));
                         exit.push(self.return_line(None));
                         return self.open(&inner.ty, &temp, value, exit, inner.span);
@@ -17921,8 +17969,7 @@ impl<'a> Emitter<'a> {
                 // What is returned is made of the opened value alone, so it can be written last,
                 // unless what is dropped before it may panic: the error is then held by a name, or
                 // by the frame.
-                let mut exit: Vec<String> = unwind.then(|| self.unwind_mark()).into_iter().collect();
-                exit.extend(self.post.iter().rev().cloned());
+                let mut exit = self.made_so_far(unwind);
                 let loses = matches!(kind, TryKind::Result(_)) && self.loses(&ret, !exit.is_empty());
                 if self.awaits.is_some() {
                     // In an async function the rest of the way out is written after the body,
@@ -18080,7 +18127,7 @@ impl<'a> Emitter<'a> {
                 self.scopes.push(Vec::new());
                 let test = self.chain(expr, head);
                 self.scopes.pop();
-                let (test, decls) = test?;
+                let (test, decls, _) = test?;
                 self.pre.extend(decls);
                 Ok(test)
             }
@@ -18771,7 +18818,7 @@ impl<'a> Emitter<'a> {
                     // its body, given what it reaches first (choice 3019).
                     let cname = self.local(name).cname.clone();
                     if let Some(lent) = self.bound.get(&cname).cloned() {
-                        let reached = Part { ctype: lent.env, value: cname, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: expr.span, owns: None };
+                        let reached = Part { ctype: lent.env, value: cname, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: expr.span, owns: None, post: 0 };
                         return self.call_with(lent.body, vec![reached], args, head, &expr.ty);
                     }
                     let local = self.local(name);
@@ -19170,7 +19217,7 @@ impl<'a> Emitter<'a> {
                     self.ctype(&slice, expr.span)?;
                     let helper = self.window_helper(&slice, "copyFrom", expr.span)?;
                     let loc = self.loc(expr.span);
-                    let at = Part { ctype: "const char*".to_string(), value: loc, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: expr.span, owns: None };
+                    let at = Part { ctype: "const char*".to_string(), value: loc, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: expr.span, owns: None, post: 0 };
                     let before = self.mark();
                     let window = self.window(recv)?;
                     let receiver = self.part(recv, &Ty::Ref(Box::new(slice.clone())), window, before);
@@ -19269,7 +19316,7 @@ impl<'a> Emitter<'a> {
                             let what = if name == "sum" && !self.checked { "wsum" } else { name.as_str() };
                             let helper = self.list_helper(list, what, expr.span)?;
                             let loc = self.loc(expr.span);
-                            let at = Part { ctype: "const char*".to_string(), value: loc, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: expr.span, owns: None };
+                            let at = Part { ctype: "const char*".to_string(), value: loc, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: expr.span, owns: None, post: 0 };
                             let before = self.mark();
                             let address = self.list_address(recv)?;
                             let receiver = self.part(recv, &Ty::Read(Box::new(list.clone())), address, before);
@@ -19335,7 +19382,7 @@ impl<'a> Emitter<'a> {
                         ("sum", _) => {
                             let helper = self.window_helper(&slice, if self.checked { "sum" } else { "wsum" }, expr.span)?;
                             let loc = self.loc(expr.span);
-                            let at = Part { ctype: "const char*".to_string(), value: loc, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: expr.span, owns: None };
+                            let at = Part { ctype: "const char*".to_string(), value: loc, effect: Effect::Reads, settled: true, pre: (self.pre.len(), self.pre.len()), leaves: false, span: expr.span, owns: None, post: 0 };
                             let before = self.mark();
                             let window = self.window(recv)?;
                             let receiver = self.part(recv, &Ty::Read(Box::new(slice.clone())), window, before);

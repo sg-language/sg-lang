@@ -1,0 +1,92 @@
+// A panic in the middle of a line, in a task under a `TaskGroup`, ends what it goes past in the order
+// a `try` does: the newest first, and whole what an `is` or the condition of an arm only looks into.
+
+struct Slot : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        printError($"  ~{this.name}")
+    }
+
+    nint size(read this) {
+        return this.name.length()
+    }
+}
+
+union Held {
+    One(Slot slot)
+    Two(Slot a, Slot b)
+    None
+}
+
+Slot open(string name) {
+    return Slot { name = name }
+}
+
+Held one(string name) {
+    return Held.One(open(name))
+}
+
+Held two(string a, string b) {
+    return Held.Two(open(a), open(b))
+}
+
+nint look(Slot a, nint n) {
+    return a.size() + n
+}
+
+nint stop(nint n) {
+    panic($"stopped at {n}")
+}
+
+void condition() {
+    print(look(open("first"), match two("left", "right") {
+        Two(a, _) when a.size() + stop(open("last").size()) > 0 => a.size()
+        _ => 0
+    }))
+}
+
+void chosenAfterACondition() {
+    print(look(open("first"), match two("left", "right") {
+        Two(a, _) when a.size() > 9 => a.size()
+        Two(a, b) => look(b, a.size() + stop(1))
+        _ => 0
+    }))
+}
+
+void chain() {
+    if two("left", "right") is Two(a, _) && one("third") is One(c) && a.size() + stop(open("last").size()) > 0 {
+        print(c.size())
+    }
+}
+
+void blocks() {
+    var outer = open("outer")
+    for slot in (List<Slot> { open("item 0"), open("item 1"), open("item 2") }) {
+        var inner = open("inner")
+        if two("left", "right") is Two(a, b) {
+            print(look(open("first"), stop(slot.size() + inner.size() + a.size() + b.size())))
+        }
+    }
+    print(outer.size())
+}
+
+async void run(int which) {
+    await Task.delay(0)
+    match which {
+        0 => condition()
+        1 => chosenAfterACondition()
+        2 => chain()
+        _ => blocks()
+    }
+}
+
+async void main() {
+    for which in 0..4 {
+        printError($"- {which}")
+        var group = TaskGroup()
+        group.add(run(which))
+        await group.whenAll()
+    }
+    printError("the end")
+}

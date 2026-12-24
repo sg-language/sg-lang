@@ -1,0 +1,178 @@
+// A `try` or a `?? return` in the middle of a line ends what was made so far, the newest first,
+// whether it has a name or not, and the values of the line before the names of the function
+// (choices 2348 and 2351): the interpreter and compiled code write the same lines.
+
+struct Slot : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        print($"  ~{this.name}")
+    }
+
+    nint size(read this) {
+        return this.name.length()
+    }
+
+    nint eat(this, nint n) {
+        return this.name.length() + n
+    }
+}
+
+union Held {
+    One(Slot slot)
+    Two(Slot a, Slot b)
+    None
+}
+
+struct Cup {
+    Slot slot
+    nint n
+}
+
+Slot open(string name) {
+    return Slot { name = name }
+}
+
+Slot made(nint n) {
+    return open($"made of {n}".toString())
+}
+
+Held one(string name) {
+    return Held.One(open(name))
+}
+
+Held two(string a, string b) {
+    return Held.Two(open(a), open(b))
+}
+
+nint look(Slot a, nint n) {
+    return a.size() + n
+}
+
+nint look2(Slot a, Slot b, nint n) {
+    return a.size() + b.size() + n
+}
+
+Result<nint, string> refuse(nint n) {
+    if n >= 0 {
+        return Error("refused")
+    }
+    return Ok(n)
+}
+
+nint? none(nint n) {
+    return n < 0 ? n : null
+}
+
+Result<nint, string> arguments() {
+    var name = open("name")
+    print(look2(name, made(open("lent").size()), look(open("inner"), try refuse(open("last").size()))))
+    return Ok(0)
+}
+
+Result<nint, string> receiver() {
+    print(open("receiver").eat(open("second").eat(try refuse(open("argument").size()))))
+    return Ok(0)
+}
+
+Result<nint, string> armOfAMatch() {
+    print(look(open("first"), match one("own") {
+        One(slot) => look2(open("in the arm"), slot, try refuse(open("last").size()))
+        _ => 0
+    }))
+    return Ok(0)
+}
+
+Result<nint, string> armOfAChoice(bool given) {
+    print(look(open("first"), given ? look(open("in the arm"), try refuse(open("last").size())) : 0))
+    return Ok(0)
+}
+
+nint missing() {
+    print(look(open("first"), look(open("second"), none(open("last").size()) ?? return 1)))
+    return 0
+}
+
+Result<nint, string> literals() {
+    var name = open("name")
+    var cup = Cup { slot = name, n = try refuse(open("lent").size()) }
+    print(cup.n)
+    return Ok(0)
+}
+
+Result<nint, string> items() {
+    var slots = List<Slot> { open("item 0"), open("item 1"), made(try refuse(1)) }
+    print(slots.length())
+    return Ok(0)
+}
+
+Result<nint, string> assigned() {
+    var slots = List<Slot> { open("item 0"), open("item 1") }
+    slots[try refuse(1)] = open("new")
+    return Ok(slots.length())
+}
+
+Result<nint, string> assignedOfAnArm(bool given) {
+    var slots = List<Slot> { open("item 0"), open("item 1") }
+    slots[try refuse(1)] = given ? open("new") : open("other")
+    return Ok(slots.length())
+}
+
+// The names of a condition only look: the value ends whole, its first field first.
+Result<nint, string> condition() {
+    print(match two("left", "right") {
+        Two(a, b) when (try refuse(a.size() + open("last").size())) > 0 => b.size()
+        _ => 0
+    })
+    return Ok(0)
+}
+
+Result<nint, string> blocks() {
+    var outer = open("outer")
+    for slot in (List<Slot> { open("item 0"), open("item 1"), open("item 2") }) {
+        var inner = open("inner")
+        if inner.size() > 0 {
+            var innermost = open("innermost")
+            print(look(open("first"), try refuse(slot.size() + innermost.size())))
+        }
+    }
+    return Ok(outer.size())
+}
+
+async nint work(string name) {
+    await Task.delay(0)
+    print($"  {name} worked")
+    return 1
+}
+
+nint waited(Slot slot, Task<nint> task, nint n) {
+    return slot.size() + task.wait() + n
+}
+
+// A task that is left behind is waited for where it ends.
+Result<nint, string> tasks() {
+    var older = open("older")
+    var task = work("task")
+    var newer = open("newer")
+    print(waited(open("first"), work("argument"), try refuse(older.size() + newer.size())))
+    return Ok(task.wait())
+}
+
+void told(string what, Result<nint, string> given) {
+    print(given is Error(_) ? $"{what}: left" : $"{what}: not left")
+}
+
+void main() {
+    told("arguments", arguments())
+    told("receiver", receiver())
+    told("arm of a match", armOfAMatch())
+    told("arm of a choice", armOfAChoice(true))
+    print(missing())
+    told("literals", literals())
+    told("items", items())
+    told("assigned", assigned())
+    told("assigned, of an arm", assignedOfAnArm(true))
+    told("condition", condition())
+    told("blocks", blocks())
+    told("tasks", tasks())
+}
