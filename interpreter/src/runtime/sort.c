@@ -150,8 +150,9 @@ SG_SORT_PART int64_t sg_sort_split(uint8_t* items, int64_t count, uint8_t* room,
 /* Integers and characters (`number` is -1 where they have a sign, 1 where not) in order with no
    comparison: spread out by one byte after another, from the least, leaving out the bytes that
    are the same in all of them. Two equal numbers cannot be told apart, so nobody sees that
-   `compare` was not asked. */
-#define SG_SORT_NUMBERS 512
+   `compare` was not asked. Counting the 256 values of a byte costs as much however few the items are,
+   so for each byte that differs there are to be this many of them (choice 4134). */
+#define SG_SORT_NUMBERS 24
 SG_SORT_PART uint64_t sg_sort_digits(const uint8_t* at, size_t size, int number) {
     uint8_t one; uint16_t two; uint32_t four; uint64_t eight;
     switch (size) {
@@ -162,9 +163,12 @@ SG_SORT_PART uint64_t sg_sort_digits(const uint8_t* at, size_t size, int number)
     }
     return number < 0 ? eight ^ (uint64_t)1 << (size * 8 - 1) : eight;
 }
-SG_SORT_PART void sg_sort_numbers(uint8_t* items, int64_t count, uint8_t* room, size_t size, int number) {
+SG_SORT_PART bool sg_sort_numbers(uint8_t* items, int64_t count, uint8_t* room, size_t size, int number) {
     uint64_t differ = 0, first = sg_sort_digits(items, size, number);
     for (int64_t i = 1; i < count; i++) differ |= sg_sort_digits(SG_AT(items, i), size, number) ^ first;
+    int64_t bytes = 0;
+    for (size_t shift = 0; shift < size * 8; shift += 8) bytes += (differ >> shift & 255) != 0;
+    if (count < bytes * SG_SORT_NUMBERS) return false;
     uint8_t *from = items, *to = room;
     for (size_t shift = 0; shift < size * 8; shift += 8) {
         if ((differ >> shift & 255) == 0) continue;
@@ -179,6 +183,7 @@ SG_SORT_PART void sg_sort_numbers(uint8_t* items, int64_t count, uint8_t* room, 
         uint8_t* swap = from; from = to; to = swap;
     }
     if (from != items) memcpy(items, from, (size_t)count * size);
+    return true;
 }
 /* Items a quicksort does not come to an end with soon enough: a merge sort from single items up. */
 SG_COLD static void sg_sort_slow(uint8_t* items, int64_t count, uint8_t* room, size_t size, sg_order compare, const void* by) {
@@ -191,10 +196,7 @@ SG_COLD static void sg_sort_slow(uint8_t* items, int64_t count, uint8_t* room, s
     }
 }
 SG_SORT_PART void sg_sort_quick(uint8_t* items, int64_t start, int64_t count, uint8_t* room, uint8_t* small, uint8_t* above, sg_sort_part* parts, int32_t limit, uint8_t* pivot, size_t size, int number, sg_order compare, const void* by) {
-    if (number && size <= 8 && count >= SG_SORT_NUMBERS) {
-        sg_sort_numbers(SG_AT(items, start), count, room, size, number);
-        return;
-    }
+    if (number && size <= 8 && sg_sort_numbers(SG_AT(items, start), count, room, size, number)) return;
     sg_sort_part now = { start, count, limit, -1 };
     int32_t depth = 0;
     for (;;) {
