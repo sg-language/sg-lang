@@ -85,8 +85,12 @@ static inline unsigned char* sg_chan_slot(sg_chan* c, int64_t i) {
     int64_t at = c->head + i;
     return c->items + (size_t)(at < c->cap ? at : at - c->cap) * c->size;
 }
-/* An item goes in or comes out. Most are one word, which is copied here and not by a call. */
+/* An item goes in or comes out. Most are one word, which is copied here and not by a call. Where this is put inline for an item of
+   four bytes, GCC warns that a word does not fit into it, though none is copied then: it is not shown whose the two addresses are. */
 static inline void sg_chan_copy(void* to, const void* from, size_t size) {
+#if defined(__GNUC__) && !defined(__clang__)
+    __asm__("" : "+r"(to), "+r"(from));
+#endif
     if (__builtin_expect(size == 8, 1)) memcpy(to, from, 8);
     else memcpy(to, from, size);
 }
