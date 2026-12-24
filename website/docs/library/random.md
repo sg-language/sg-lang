@@ -27,6 +27,7 @@ Whoever sees some of its numbers can work out the rest, so it is never for a sec
 | `bool nextBool(ref this)` | `true` or `false`, as likely |
 | `ulong nextUlong(ref this)` | 64 random bits |
 | `void fill(ref this, ref byte[] target)` | Every byte of `target`, eight from each draw, the lowest first |
+| `void shuffle(ref this, ref T[] items)` | Puts the items of a list, an array or a part of one in an order drawn at random, each order as likely as the others |
 
 `nextInt` and `nextLong` panic when there is no number between the two ends: `` `nextInt` is given no number to
 choose from: 5 up to 5, without 5 ``. They pick without favouring any number.
@@ -37,17 +38,6 @@ a `ref Random`. A seed of 42 gives these numbers on every system:
 ```sg
 int roll(ref Random r) {
     return r.nextInt(1, 7)
-}
-
-void shuffle(ref List<string> items, ref Random r) {
-    var i = items.length() - 1
-    while i > 0 {
-        var j = (nint)r.nextLong(0, (long)i + 1)
-        var kept = items[i].clone()
-        items[i] = items[j].clone()
-        items[j] = kept
-        i -= 1
-    }
 }
 
 void main() {
@@ -65,7 +55,7 @@ void main() {
     r.fill(ref bytes)
     print(bytes)
     var names = List<string> { "ada", "bea", "cem", "dua", "eda" }
-    shuffle(ref names, ref r)
+    r.shuffle(ref names)
     print(names)
     var again = Random.fromSeed(42)
     print(again.nextUlong())
@@ -81,11 +71,14 @@ It prints:
 0.8010242975288078
 false
 [205, 135, 216, 242, 59, 236]
-["eda", "dua", "ada", "bea", "cem"]
+["ada", "bea", "dua", "cem", "eda"]
 1546998764402558742
 ```
 
-`shuffle` is Fisher-Yates: each order of the items is as likely as the others.
+`shuffle` is Fisher-Yates: from the last item down, each changes places with one of those up to it, itself too.
+The items are exchanged and not copied, so they may be of any type. The same seed gives the same order. For cards
+dealt for money or a draw of prizes, where nobody may work out the order, draw each place with
+`SecureRandom.nextInt` and exchange the two with `swap(ref a, ref b)`.
 
 ### Not copied, not printed
 

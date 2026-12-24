@@ -833,7 +833,8 @@ Last brought up to date: 28 November 2026, the hundred-and-sixty-sixth slice (`d
 | `rng.gen_range(1..7)`, `rng.gen::<f64>()`, `rng.gen::<bool>()`, `rng.gen::<u64>()`, `rng.fill_bytes(&mut buf)` | `r.nextInt(1, 7)`, `r.nextLong(low, high)`, `r.nextDouble()`, `r.nextBool()`, `r.nextUlong()`, `r.fill(ref buf)` | built | An empty range is a panic, as in Rust. A `Random` is not `ICopyable`, where Rust's `SmallRng` is `Clone` |
 | `rand::rngs::OsRng`, `getrandom::getrandom(&mut buf)` | `SecureRandom.fill(ref buf)`, `SecureRandom.nextInt(low, high)`, `SecureRandom.nextUlong()` | built | Never an error: if the system gave no bytes, a panic, as `OsRng` panics |
 | `hex::encode(bytes)` of random bytes | `SecureRandom.hexString(32)` | built | Lower-case hex digits, four random bits each |
-| `slice.shuffle(&mut rng)`, `slice.choose(&mut rng)` | none yet | designed | Waits for a built-in method; Fisher-Yates is four lines, and a function of your own writes it once for any type: `void shuffle<T>(ref List<T> items, ref Random r)` |
+| `slice.shuffle(&mut rng)` | `r.shuffle(ref items)` | built | A list, an array or a part of one, of any type; a method of the generator, as `fill` is, and the same order for the same seed (4315) |
+| `slice.choose(&mut rng)` | none yet | designed | `items[r.nextInt(0, (int)items.length())]` |
 | `rand_distr::Normal` | none yet | designed | |
 
 ## UUIDs

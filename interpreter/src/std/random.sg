@@ -109,6 +109,18 @@ public struct Random {
             target[at..count].copyFrom(bytes[..count - at])
         }
     }
+
+    // The items put in an order drawn at random, each order as likely as the others (Fisher-Yates):
+    // from the last item down, each changes places with one of those up to it, itself too. The
+    // same seed gives the same order, so how a place is drawn is not changed.
+    public void shuffle<T>(ref this, ref T[] items) {
+        var left = items.length()
+        while left > 1 {
+            nint at = left <= int.MaxValue ? this.nextInt(0, (int)left) : (nint)this.nextLong(0, left)
+            left -= 1
+            swap(ref items[left], ref items[at])
+        }
+    }
 }
 
 // The hex digits of `SecureRandom.hexString`, as the bytes of their characters.
