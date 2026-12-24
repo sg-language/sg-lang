@@ -2990,42 +2990,64 @@ fn the_trial_of_zip() {
     assert_eq!(compiled(&["read"]).0, 2, "a wrong use");
 }
 
-/// The trials of `std`'s SHA-256, HMAC, CRC-32 and Adler-32 (choices 1653-1655), run small: the SG
-/// programs, interpreted and compiled, give for the text what Python's `hashlib`, `hmac` and `zlib`
-/// give, the values below: its SHA-256, 1,000 hashes chained from 32 zero bytes, the HMAC-SHA-256 of
-/// each of its 1,832 lines (the last without its `\n`) put together with XOR, its CRC-32 and
-/// Adler-32, and the CRC-32 of each line put together the same way.
+/// The trials of `std`'s hashes and checksums (choices 1553, 1653-1657, 4317), run small: the SG programs, interpreted
+/// and compiled, give for a text of 601 lines, some of them ending in `\r\n` and the last in nothing, what Python's `hashlib`, `hmac` and
+/// `zlib` give for it, whatever the size of the pieces it is given in.
 #[test]
 fn the_trials_of_hash_and_checksum() {
     if !has_compiler() {
         return;
     }
     let dir = work("the_trials_of_hash_and_checksum");
-    let (text, _) = trial_inputs(&dir);
-    std::fs::write(dir.join("text.log"), &text).unwrap();
-    let trials = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("trials");
-    let cases: [(&str, &[&str], &str); 6] = [
-        ("hash", &["sha256", "text.log"], "6beed989b9e321c83cbe0cb876354ce7f018c2d293b501b68d7f7ee53c918418\n"),
-        ("hash", &["chain", "1000"], "36c1cb4f826ae42ceba848227e0c5f786178ca9dceca6772e5d728d09c30a2f6\n"),
-        ("hash", &["hmac", "text.log"], "lines 1832\nxor cdb16de1d525ec6bd601dff87334eabd8c06de26aea839ea27e0fb4c5cd7df0f\n"),
-        ("checksum", &["crc32", "text.log"], "2119eaab\n"),
-        ("checksum", &["adler32", "text.log"], "60e7f412\n"),
-        ("checksum", &["lines", "text.log"], "lines 1832\nxor 914841d1\n"),
+    let lines: String = (0..600)
+        .map(|i| format!("{i} sent to şehir {}{}", "x".repeat(i % 90), if i % 50 == 0 { "\r\n" } else { "\n" }))
+        .collect();
+    std::fs::write(dir.join("text.log"), lines + "the last line, without its end").unwrap();
+    std::fs::write(dir.join("ones.bin"), [0xFF; 100_000]).unwrap();
+    let trials = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("trials").join("std");
+    let sha256 = "aae36f2543d72b6e9fb90709e51ea48900b922f7f0a65180335417f747d2f9e4\n";
+    let sha384 = "b591aaff8fa3feac59b8fedec8652db48e1ad84e5ea62ec3c482081d409f2b38b1289805ea06687cf475ab2ec9d20d7d\n";
+    let sha512 = "072261fa72a414f348b820b66e878b807aa574c0651d4aefb1ccd209e3b2b88ad32d739e2ca6ac87e6709c60b8fb2fefb2d4dcd490eeb2fa656f8c9a38836421\n";
+    let signed = "lines 601\nxor 70fee5bde9ca4ee25d2b54626b6341eed9cced1d71b2fade7e3bc2a7156733bd\n";
+    let hashed: [(&[&str], &str); 9] = [
+        (&["sha256", "text.log", "65536"], sha256),
+        (&["sha256", "text.log", "7"], sha256),
+        (&["sha384", "text.log", "65536"], sha384),
+        (&["sha384", "text.log", "1000"], sha384),
+        (&["sha512", "text.log", "65536"], sha512),
+        (&["sha512", "text.log", "1000"], sha512),
+        (&["chain", "100", "32"], "2d7695a887c45cb61a80757127afd676bd16341a5e1cf0f8cb6962e5fca42517\n"),
+        (&["chain", "101", "64"], "2874ab8bfdc8e3866c67a88a569636ddef6dabf000144b5829d1ae50558e2d28\n"),
+        (&["hmac", "text.log"], signed),
     ];
-    for trial in ["hash", "checksum"] {
-        let source = trials.join("std").join(trial).join("sg").join(format!("{trial}.sg")).to_string_lossy().into_owned();
-        let built = program(&dir, trial).to_string_lossy().into_owned();
+    let summed: [(&[&str], &str); 7] = [
+        (&["crc32", "text.log", "65536"], "65243ea8\n"),
+        (&["crc32", "text.log", "7"], "65243ea8\n"),
+        (&["adler32", "text.log", "65536"], "1a502c6e\n"),
+        (&["adler32", "text.log", "1000"], "1a502c6e\n"),
+        (&["adler32", "ones.bin", "65536"], "149a302c\n"),
+        (&["adler32", "ones.bin", "7777"], "149a302c\n"),
+        (&["lines", "text.log"], "lines 601\nxor 96f74a8b\n"),
+    ];
+    for (name, cases, wrong) in [
+        ("hash", hashed.as_slice(), [["chain", "10", "48"], ["chain", "many", "32"], ["sha256", "text.log", "0"]]),
+        ("checksum", summed.as_slice(), [["sum", "text.log", "10"], ["crc32", "text.log", "0"], ["lines", "text.log", "10"]]),
+    ] {
+        let source = trials.join(name).join("sg").join(format!("{name}.sg")).to_string_lossy().into_owned();
+        let built = program(&dir, name).to_string_lossy().into_owned();
         assert_eq!(ran(&sg(&dir, &["build", &source, "--release", "-o", &built])), (0, String::new(), String::new()));
         let compiled = |args: &[&str]| ran(&Command::new(&built).args(args).current_dir(&dir).stdin(Stdio::null()).finished());
-        for (_, args, expected) in cases.iter().filter(|case| case.0 == trial) {
+        for (args, expected) in cases {
+            let said = (0, expected.to_string(), String::new());
             let mut words = vec![source.as_str()];
             words.extend_from_slice(args);
-            let interpreted = ran(&sg(&dir, &words));
-            assert_eq!(interpreted, compiled(args), "{trial} {args:?}: interpreted and compiled");
-            assert_eq!(interpreted, (0, expected.to_string(), String::new()), "{trial} {args:?}");
+            assert_eq!(ran(&sg(&dir, &words)), said, "{name} {args:?}, interpreted");
+            assert_eq!(compiled(args), said, "{name} {args:?}, compiled");
         }
-        assert_eq!(compiled(&["crc32", "missing.txt"]).0, if trial == "hash" { 2 } else { 1 }, "{trial}: a missing file");
-        assert_eq!(compiled(&["sum"]).0, 2, "{trial}: a wrong use");
+        for args in &wrong {
+            assert_eq!(compiled(args).0, 2, "{name} {args:?}, a wrong use");
+        }
+        assert_eq!(compiled(&[cases[0].0[0], "missing.txt", "10"]).0, 1, "{name}, a missing file");
     }
 }
 

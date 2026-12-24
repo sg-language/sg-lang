@@ -1,27 +1,55 @@
-// `hash`: `std`'s SHA-256 and HMAC-SHA-256 measured (choices 1553, 1629-1637, 1653-1654). Three ways
-// of using them:
+// `hash`: `std`'s SHA-2 and HMAC measured (choices 1553, 1629-1637, 1653-1654, 4317). Five ways of
+// using them:
 //
-//     hash sha256 FILE    the SHA-256 of FILE, read a piece of 64 KB at a time, as `sha256sum` does
-//     hash chain COUNT    32 zero bytes hashed COUNT times, each time the hash of the one before
-//     hash hmac FILE      each line of FILE, without its end (`\n` or `\r\n`), signed with
-//                         HMAC-SHA-256 under one key of 32 bytes; how many lines, and every tag
-//                         put together with XOR
+//     hash sha256 FILE PIECE    the SHA-256 of FILE, read 64 KB at a time as `sha256sum` does, and given to
+//                               the hash PIECE bytes at a time
+//     hash sha384 FILE PIECE    its SHA-384, the same way
+//     hash sha512 FILE PIECE    its SHA-512, the same way
+//     hash chain COUNT 32       32 zero bytes hashed COUNT times with SHA-256, each time the hash of the one before
+//     hash chain COUNT 64       64 zero bytes, the two hashes a node of a Merkle tree is made of, hashed COUNT
+//                               times, each hash put in place of the left one and of the right one by turns
+//     hash hmac FILE            each line of FILE, without its end (`\n` or `\r\n`), signed with
+//                               HMAC-SHA-256 under one key of 32 bytes; how many lines, and every tag
+//                               put together with XOR
 //
 // The hashes are printed in hexadecimal. A file that cannot be read is told on the standard error,
 // with exit code 1; a wrong use, with 2.
 
-Result<void, IoError> sha256(read string path) {
+const string Usage = "usage: hash sha256|sha384|sha512 FILE PIECE | chain COUNT 32|64 | hmac FILE"
+
+Result<void, IoError> whole(read string kind, read string path, nint piece) {
     var source = try File.open(path)
     var buffer = byte[65536]
-    var h = Sha256()
+    bool short = kind == "sha256"
+    bool cut = kind == "sha384"
+    var h256 = Sha256()
+    var h384 = Sha384()
+    var h512 = Sha512()
     while true {
         nint count = try source.readSome(ref buffer)
         if count == 0 {
             break
         }
-        h.update(buffer[..count])
+        nint at = 0
+        while at < count {
+            nint end = (at + piece).min(count)
+            if short {
+                h256.update(buffer[at..end])
+            } else if cut {
+                h384.update(buffer[at..end])
+            } else {
+                h512.update(buffer[at..end])
+            }
+            at = end
+        }
     }
-    print(Hex.encode(h.finish()))
+    if short {
+        print(Hex.encode(h256.finish()))
+    } else if cut {
+        print(Hex.encode(h384.finish()))
+    } else {
+        print(Hex.encode(h512.finish()))
+    }
     return Ok()
 }
 
@@ -29,6 +57,18 @@ void chain(long count) {
     var h = byte[32]
     for _ in 0..count {
         h = Sha256.of(h)
+    }
+    print(Hex.encode(h))
+}
+
+void nodes(long count) {
+    var pair = byte[64]
+    var h = byte[32]
+    nint side = 0
+    for _ in 0..count {
+        h = Sha256.of(pair)
+        pair[side..side + 32].copyFrom(h)
+        side = 32 - side
     }
     print(Hex.encode(h))
 }
@@ -55,22 +95,30 @@ Result<void, IoError> hmac(read string path) {
 }
 
 void main(List<string> args) {
-    if args.length() == 2 && args[0] == "chain" {
+    if args.length() == 3 && args[0] == "chain" {
         long count = long.parse(args[1]) ?? -1
-        if count >= 0 {
+        if count >= 0 && args[2] == "32" {
             chain(count)
             return
         }
-    }
-    if args.length() != 2 || args[0] != "sha256" && args[0] != "hmac" {
-        printError("usage: hash sha256 FILE | chain COUNT | hmac FILE")
-        exit(2)
+        if count >= 0 && args[2] == "64" {
+            nodes(count)
+            return
+        }
     }
     Result<void, IoError> result = Ok()
-    if args[0] == "sha256" {
-        result = sha256(args[1])
-    } else {
+    if args.length() == 3 && (args[0] == "sha256" || args[0] == "sha384" || args[0] == "sha512") {
+        nint piece = nint.parse(args[2]) ?? 0
+        if piece < 1 {
+            printError(Usage)
+            exit(2)
+        }
+        result = whole(args[0], args[1], piece)
+    } else if args.length() == 2 && args[0] == "hmac" {
         result = hmac(args[1])
+    } else {
+        printError(Usage)
+        exit(2)
     }
     match result {
         Ok => {}

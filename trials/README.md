@@ -31,15 +31,15 @@ and their tables are in [The library against Rust and Zig](../benchmarks/library
 `std/compression` and `std/zip` are trials of [the modules inside `std`](../interpreter/src/std/README.md)
 (choice 2964): their SG versions, and `jq`, `grep` and the HTTP server, name its types with no line. Those of text and data are
 measured together, and [their page](std/README.md) says why each case is there (choice 4302); those of bytes have
-[a page too](std/bytes.md) (choice 4316):
+[a page too](std/bytes.md) (choices 4316, 4317):
 
 | Module | What it is | Slice |
 |---|---|---|
 | [std/json](std/json) | A document read and walked, read and written back, a document a line read, and members looked up by their name; SG, Go and Rust | 149, choice 4302 |
 | [std/compression](std/compression) | 100 MB of a log compressed in gzip at levels 6 and 1 and opened, 99,640 records each compressed and opened in zlib, 100 MB that do not compress; SG, Go and Rust | 150, choice 4316 |
 | [std/zip](std/zip) | 100 MB written as 10,001 entries, the entries of an archive read, 100,000 entries listed, documents opened in memory for one entry, one of 100 MB copied out; SG, Go and Rust | 150, choice 4316 |
-| [std/hash](std/hash) | The SHA-256 of 100 MB, ten million hashes chained, an HMAC-SHA-256 of each of 921,952 lines | 151 |
-| [std/checksum](std/checksum) | The CRC-32 and the Adler-32 of 100 MB, the CRC-32 of each of 921,952 lines | 151 |
+| [std/hash](std/hash) | The SHA-256 and the SHA-512 of 100 MB, ten million hashes chained, an HMAC-SHA-256 of each of 921,952 lines; SG, Go and Rust | 151, choice 4317 |
+| [std/checksum](std/checksum) | The CRC-32 and the Adler-32 of 100 MB, the CRC-32 of each of 921,952 lines; SG, Go and Rust | 151, choice 4317 |
 | [std/encoding](std/encoding) | 100 MB written in Base64 and read back, ten million values of 32 bytes in hex and back, ten million tokens in the Base64 of URLs and back, five million values of a form percent-encoded and back; SG, Go and Rust | 152, choice 4306 |
 | [std/unicode](std/unicode) | The category of each character of 100 MB in many writings, each line into NFC and into NFD, each line checked to be NFC, its capitals, small letters, numbers and spaces counted, bytes looked at whether they are UTF-8; SG, Go and Rust | 152, choice 4304 |
 | [std/time](std/time) | Ten million moments written in ISO 8601, 100 MB of RFC 3339 read, a million moments in a time zone, the clock read ten million times, five million dates of HTTP written and read; SG, Go and Rust | 153, choice 4307 |
