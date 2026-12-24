@@ -1,0 +1,12 @@
+[package]
+name = "json-serde"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# The features of `serde_json` are those the site builds it with.
+[dependencies]
+anyhow = "1.0.105"
+md5 = "0.8.1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip", "preserve_order"] }

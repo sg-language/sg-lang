@@ -1,0 +1,37 @@
+// DNA held to patterns: how often nine short pieces stand in it, one way round or the other, and how long it is once
+// five more patterns were replaced one after another. The steps are those of ../rust/src/main.rs, which does the
+// two beside each other.
+
+nint lengthReplaced(shared string sequence) {
+    var changed = Regex.of("tHa[Nt]").replaceAll(sequence, "<4>")
+    changed = Regex.of("aND|caN|Ha[DS]|WaS").replaceAll(changed, "<3>")
+    changed = Regex.of("a[NSt]|BY").replaceAll(changed, "<2>")
+    changed = Regex.of("<[^>]*>").replaceAll(changed, "|")
+    changed = Regex.of("""\|[^|][^|]*\|""").replaceAll(changed, "-")
+    return changed.length()
+}
+
+async Result<void, IoError> main(List<string> args) {
+    var file = args.length() > 0 ? args[0].clone() : "25000_in"
+    var input = try await File.readTextAsync(file)
+    nint inputLength = input.length()
+    var sequence = new shared Regex.of(">[^\n]*\n|\n").replaceAll(input, "")
+    input = ""
+    var replacing = Task.run(lengthReplaced, share sequence)
+    var variants = List<string> {
+        "agggtaaa|tttaccct",
+        "[cgt]gggtaaa|tttaccc[acg]",
+        "a[act]ggtaaa|tttacc[agt]t",
+        "ag[act]gtaaa|tttac[agt]ct",
+        "agg[act]taaa|ttta[agt]cct",
+        "aggg[acg]aaa|ttt[cgt]ccct",
+        "agggt[cgt]aa|tt[acg]accct",
+        "agggta[cgt]a|t[acg]taccct",
+        "agggtaa[cgt]|[acg]ttaccct",
+    }
+    for variant in read variants {
+        print($"{variant} {Regex.of(variant).findAll(sequence).length()}")
+    }
+    print($"\n{inputLength}\n{sequence.length()}\n{await replacing}")
+    return Ok()
+}

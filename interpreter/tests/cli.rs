@@ -3530,6 +3530,15 @@ fn the_trials_of_the_public_benchmark() {
     std::fs::write(dir.join("dna.txt"), dna.1).unwrap();
     let counted = "T 31.200\nA 30.000\nC 19.500\nG 19.300\n\nTA 10.310\nTT 9.409\nAT 9.209\nAA 8.108\nAC 7.207\nTG 7.007\nGT 6.807\nCA 6.006\nCT 5.806\nGA 5.606\nAG 5.506\nTC 4.404\nGC 4.004\nCG 3.904\nCC 3.804\nGG 2.903\n\n8\tGGT\n2\tGGTA\n0\tGGTATT\n0\tGGTATTTTAATT\n0\tGGTATTTTAATTTATAGT\n";
     run_both_ways(&dir, &source("knucleotide"), "knucleotide", &[(vec!["dna.txt"], 0, counted.to_string())]);
+    // The answer of the site itself.
+    let sample = folder.join("json-serde").join("sample").to_string_lossy().into_owned();
+    let written = "9f8a9edb47ee2f885325cdc8a18591f4\n80bf2dee6461725c8200bfced3c695b7\n";
+    run_both_ways(&dir, &source("json-serde"), "json-serde", &[(vec![sample.as_str(), "10"], 0, written.to_string())]);
+    let dna = ran(&Command::new(program(&dir, "fasta")).arg("2000").current_dir(&dir).stdin(Stdio::null()).finished());
+    std::fs::write(dir.join("dna.txt"), dna.1).unwrap();
+    // The site asks for 25,000, which the interpreter reads fifteen times in 10 s.
+    let found = "agggtaaa|tttaccct 1\n[cgt]gggtaaa|tttaccc[acg] 0\na[act]ggtaaa|tttacc[agt]t 0\nag[act]gtaaa|tttac[agt]ct 0\nagg[act]taaa|ttta[agt]cct 3\naggg[acg]aaa|ttt[cgt]ccct 1\nagggt[cgt]aa|tt[acg]accct 0\nagggta[cgt]a|t[acg]taccct 1\nagggtaa[cgt]|[acg]ttaccct 2\n\n20411\n20000\n10807\n";
+    run_both_ways(&dir, &source("regex-redux"), "regex-redux", &[(vec!["dna.txt"], 0, found.to_string())]);
 }
 
 /// Builds the program `source` as `name` and runs each case (its words, its exit code, what it prints) with the
