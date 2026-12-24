@@ -20,6 +20,7 @@ output, and measures them (choices 1418, 1525-1532, 1540-1542, 4042). The module
     python3 trials/measure.py std/json_typed std/date std/process
     python3 trials/measure.py --check       only checked, nothing measured (what Linux runs)
     python3 trials/measure.py --closing     the second input of each case that has one, when a module is closed
+    python3 trials/measure.py --linux tasks on Linux, in the image `sg-server` (podman)
     python3 trials/measure.py --runs 1      one round instead of ten
     python3 trials/measure.py --tables FILE the tables again from the numbers of a run, nothing measured
     python3 trials/measure.py --self-test   the arithmetic of the tables held to numbers worked out by hand
@@ -1541,11 +1542,45 @@ def allocator_flags():
     return ["-DSG_MIMALLOC", made, "-Wl,-dead_strip" if MACOS else "-Wl,--gc-sections"]
 
 
+def go_builds(trial):
+    """The builds of Go of a trial: (its name, where its program lies in `trials/target`, the flags it is built with)."""
+    plain = Path(trial).name
+    return [(name, f"{trial}/{plain}-{name.lower().replace(' ', '-').replace('/', '-')}", flags)
+            for name, flags in [("Go", []), *GO_FLAGS.get(trial, [])]]
+
+
+def on_linux(script, argv, programs, results):
+    """Runs `script` on Linux, in a container of the image `sg-server` (`trials/server/Containerfile`) that has the
+    repository copied in, and brings the files of numbers it writes into `results`, a folder in `trials/target`, out into the
+    same folder here. Go is not in the image, so its programs are built here for it: `programs` says where each lies in
+    `trials/target`, the folder of its source and its flags."""
+    crossed = OUT / "linux-go"
+    shutil.rmtree(crossed, ignore_errors=True)
+    crossed.mkdir(parents=True)
+    for path, folder, flags in programs:
+        (crossed / path).parent.mkdir(parents=True, exist_ok=True)
+        run(["go", "build", *flags, "-o", crossed / path, "."], cwd=folder, env={**os.environ, "GOOS": "linux", "CGO_ENABLED": "0"})
+    (OUT / results).mkdir(parents=True, exist_ok=True)
+    here = machine()
+    outside = {"processor": here["machine"]["processor"], "system": here["machine"]["system"], "go": here["tools"]["go"]}
+    left = " ".join(f"--exclude=./{folder}" for folder in ("interpreter/target", "trials/target", "fuzz/target", "graphify-out"))
+    inner = (f"cd /src && tar --warning=no-file-changed {left} -cf - . | tar -xf - -C ~/work && cd ~/work && mkdir -p trials/target/{results} && "
+             f"cp -r /go/. trials/target/ && python3 {script} {' '.join(argv)}; code=$?; "
+             f"cp trials/target/{results}/*.json /results/ 2>/dev/null; cp trials/target/hung-*.txt /results/ 2>/dev/null; exit $code")
+    return subprocess.run(["podman", "run", "--rm", "-e", f"SG_TRIAL_OUTSIDE={json.dumps(outside)}", "-v", f"{ROOT}:/src:ro",
+                           "-v", f"{crossed}:/go:ro", "-v", f"{OUT / results}:/results",
+                           "-v", "sg-linux-target:/home/sg/work/interpreter/target", "-v", "sg-server-cargo:/home/sg/.cargo/registry",
+                           "localhost/sg-server", "bash", "-c", inner]).returncode
+
+
 def build(trial, only_sg=False, tuned=False):
     """The programs of a trial: name of the build -> path of its executable; with `only_sg`, the
     builds of SG alone, without Rust, Zig and the references (choice 2298); with `tuned`, each build
     of Rust once more with `TUNED`."""
     HOW.clear()
+    if not MACOS:
+        # Now, and not when several cases are checked at once and each would build it.
+        once()
     folder = TRIALS / trial
     out = OUT / trial
     out.mkdir(parents=True, exist_ok=True)
@@ -1586,9 +1621,11 @@ def build(trial, only_sg=False, tuned=False):
             built.update(REFERENCES[full]())
         return built
     if (folder / "go").exists():
-        for name, flags in [("Go", []), *GO_FLAGS.get(full, [])]:
-            built[name] = out / f"{trial}-{name.lower().replace(' ', '-').replace('/', '-')}"
-            run(["go", "build", *flags, "-o", built[name], "."], cwd=folder / "go")
+        for name, path, flags in go_builds(full):
+            built[name] = OUT / path
+            # Go is not in the image, so its programs were built outside for it (`on_linux`).
+            if shutil.which("go") or not built[name].exists():
+                run(["go", "build", *flags, "-o", built[name], "."], cwd=folder / "go")
             HOW[name] = " ".join(["go build", *flags])
     # A script that builds a crate may read every variable of the environment as text, as `aws-lc-sys`'s
     # does, and stop at `SG_TRIAL_BYTES`.
@@ -1753,14 +1790,20 @@ def kv_log():
 def run_once(program, args, stdin_path, capture, errors=None, cwd=None):
     """Runs a program once: (exit code, standard output or None, and its seconds on the clock, the seconds of the
     processor in the program and in the system for it, on every core together, and its peak memory in bytes).
-    With `errors`, a list, the standard error is added to it; with `cwd`, it runs in that folder."""
+    With `errors`, a list, the standard error is added to it; with `cwd`, it runs in that folder. On Linux the numbers
+    are those `trials/once.c` tells, since what `wait4` tells there of a child of Python counts the memory of Python."""
     stdin = open(stdin_path, "rb") if stdin_path else subprocess.DEVNULL
     stdout = subprocess.PIPE if capture else subprocess.DEVNULL
     # A file, not a pipe, so that a program writing much to both cannot wait on the other.
     stderr = tempfile.TemporaryFile() if errors is not None else subprocess.DEVNULL
     start = time.perf_counter()
     env = UTF8_ENVIRONMENT() if str(program) in NEEDS_UTF8_ENVIRONMENT else None
-    process = subprocess.Popen([program, *args], stdin=stdin, stdout=stdout, stderr=stderr, env=env, cwd=cwd)
+    told, tell = (None, None) if MACOS else os.pipe()
+    starter = [] if MACOS else [once(), str(tell)]
+    process = subprocess.Popen([*starter, program, *args], stdin=stdin, stdout=stdout, stderr=stderr, env=env, cwd=cwd,
+                               pass_fds=[] if MACOS else [tell])
+    if not MACOS:
+        os.close(tell)
     hung = []
     watch = threading.Timer(HUNG_SECONDS, report_hung, (process, [program, *args], hung))
     watch.start()
@@ -1778,9 +1821,22 @@ def run_once(program, args, stdin_path, capture, errors=None, cwd=None):
         stderr.seek(0)
         errors.append(stderr.read())
         stderr.close()
-    # macOS gives bytes, Linux kilobytes.
-    peak = usage.ru_maxrss if MACOS else usage.ru_maxrss * 1024
-    return process.returncode, output, {"seconds": seconds, "user": usage.ru_utime, "system": usage.ru_stime, "peak": peak}
+    if MACOS:
+        return process.returncode, output, {"seconds": seconds, "user": usage.ru_utime, "system": usage.ru_stime, "peak": usage.ru_maxrss}
+    with open(told) as pipe:
+        words = pipe.read().split()
+    if process.returncode != 0 or len(words) != 5:
+        sys.exit(f"  {starter[0]} ended with {process.returncode} and told {words}: {' '.join(map(str, [program, *args]))}")
+    status, seconds, user, system, kilobytes = map(float, words)
+    return os.waitstatus_to_exitcode(int(status)), output, {"seconds": seconds, "user": user, "system": system, "peak": int(kilobytes) * 1024}
+
+
+@functools.cache
+def once():
+    """The program that starts another and tells what the system says of it, `trials/once.c`, on Linux (choice 4124)."""
+    OUT.mkdir(parents=True, exist_ok=True)
+    run([os.environ.get("CC") or "cc", "-O2", "-Wall", TRIALS / "once.c", "-o", OUT / "once"])
+    return OUT / "once"
 
 
 def report_hung(process, command, hung):
@@ -1790,8 +1846,12 @@ def report_hung(process, command, hung):
     with open(path, "w") as f:
         f.write(" ".join(map(str, command)) + "\n\n")
         f.flush()
-        looks = [["sample", str(process.pid), "1"]] if MACOS else []
-        looks.append(["lsof", "-p", str(process.pid)])
+        if MACOS:
+            looks = [["sample", str(process.pid), "1"], ["lsof", "-p", str(process.pid)]]
+        else:
+            # The program is the child of `trials/once.c`; what each of its threads waits in, and its open files.
+            look = 'cd /proc/$(cat /proc/$0/task/$0/children) && cat status && for t in task/*; do echo $t $(cat $t/wchan $t/syscall); done; ls -l fd'
+            looks = [["sh", "-c", look, str(process.pid)]]
         for look in looks:
             try:
                 subprocess.run(look, stdout=f, stderr=subprocess.STDOUT, timeout=60)
@@ -2052,14 +2112,17 @@ def machine():
         info = Path("/proc/cpuinfo").read_text() if Path("/proc/cpuinfo").exists() else ""
         processor = next((l.split(":", 1)[1].strip() for l in info.splitlines() if l.startswith("model name")), platform.processor())
         power = None
+    # What `on_linux` tells of the machine the container runs on, whose processor the virtual one does not name.
+    outside = json.loads(os.environ.get("SG_TRIAL_OUTSIDE", "{}"))
     changed = said("git", "status", "--porcelain", "--untracked-files=no")
     commit = (said("git", "rev-parse", "HEAD") or "unknown") + (", with changes" if changed else "")
     return {
-        "machine": {"processor": processor, "architecture": platform.machine(), "cores": os.cpu_count(),
+        "machine": {"processor": outside.get("processor") or processor, "architecture": platform.machine(), "cores": os.cpu_count(),
                     "memory": os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"),
-                    "system": f"macOS {platform.mac_ver()[0]}" if MACOS else platform.platform(), "power": power},
+                    "system": f"macOS {platform.mac_ver()[0]}" if MACOS else platform.platform(), "power": power,
+                    **({"outside": f"a container in a virtual machine on {outside['system']}"} if outside else {})},
         "tools": {"sg": "another build, named by SG_COMPILER" if os.environ.get("SG_COMPILER") else commit,
-                  "cc": said(os.environ.get("CC") or "cc", "--version"), "go": said("go", "version"),
+                  "cc": said(os.environ.get("CC") or "cc", "--version"), "go": outside.get("go") or said("go", "version"),
                   "rust": said("rustc", "--version"), "zig": said("zig", "version")},
     }
 
@@ -2099,7 +2162,7 @@ def report(result):
         taken = middle(case, build)
         return show(taken) if taken else "fails" if build in case["fails"] else "—"
 
-    print(f"\n### {trial}" + (", the second inputs" if result.get("closing") else ""))
+    print(f"\n### {trial}" + (", the second inputs" if result.get("closing") else "") + f", on {result['machine']['system']}")
     rounds = max((r["round"] for c in cases for r in c["runs"]), default=0)
     shown = (lambda t: f"{t['seconds']:.3f} s, {t['processor']:.3f} s, {t['peak'] / 1048576:.1f} MB") if timed else \
         (lambda t: f"{t['peak'] / 1048576:.2f} MB")
@@ -2136,7 +2199,7 @@ def keep(result):
     """The numbers of a run in a file of their own, never over those of another."""
     folder = OUT / "results"
     folder.mkdir(parents=True, exist_ok=True)
-    path = folder / f"{result['trial'].replace('/', '-')}{'-closing' if result['closing'] else ''}-{result['taken'].replace(':', '').replace('-', '')}.json"
+    path = folder / f"{result['trial'].replace('/', '-')}{'' if MACOS else '-linux'}{'-closing' if result['closing'] else ''}-{result['taken'].replace(':', '').replace('-', '')}.json"
     path.write_text(json.dumps(result, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"  every run is in {path.relative_to(ROOT)}", file=sys.stderr, flush=True)
 
@@ -2158,6 +2221,9 @@ def self_test():
         found = behind(case, builds, what)
         assert math.isclose(found[0], ratio) and found[1] == name, (what, found)
     assert behind(case, ["SG", "Zig"], "seconds") is None
+    # What the system says of a program is of that program alone: of `sh`, not of the Python that started it.
+    code, output, used = run_once("/bin/sh", ["-c", "echo said; exit 3"], None, True)
+    assert (code, output) == (3, b"said\n") and used["seconds"] < 1 and 0 < used["peak"] < 8 << 20, (code, output, used)
     print("the arithmetic of the tables holds")
 
 
@@ -2170,9 +2236,10 @@ def main():
     parser.add_argument("--tables", nargs="+", metavar="FILE", help="the tables of runs kept, nothing measured")
     parser.add_argument("--self-test", action="store_true", help="only the arithmetic of the tables")
     parser.add_argument("--closing", action="store_true", help="the second input of each case in place of the first")
+    parser.add_argument("--linux", action="store_true", help="on Linux, in the image `sg-server`")
     parser.add_argument("--only", choices=["sg"], help="only the builds of SG, to hold one compiler to another")
     a = parser.parse_args()
-    if a.self_test:
+    if a.self_test and not a.linux:
         return self_test()
     if a.tables:
         for path in a.tables:
@@ -2183,6 +2250,10 @@ def main():
     trials = a.trials or [t for t in TRIALS_CASES if not a.closing or "closing" in TRIALS_CASES[t]]
     if a.closing and any("closing" not in TRIALS_CASES[t] for t in trials):
         sys.exit("only these have a second input: " + ", ".join(t for t in TRIALS_CASES if "closing" in TRIALS_CASES[t]))
+    if a.linux:
+        crossed = [t for t in trials if (TRIALS / t / "go").exists() and not a.self_test]
+        programs = [(path, TRIALS / t / "go", flags) for t in crossed for _, path, flags in go_builds(t)]
+        sys.exit(on_linux("trials/measure.py", [w for w in sys.argv[1:] if w != "--linux"], programs, "results"))
     os.environ["TZ"] = "Europe/Istanbul"
     for name in ("SG_LOG", "RUST_LOG", "SG_TRIAL_MISSING"):
         os.environ.pop(name, None)

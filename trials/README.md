@@ -137,7 +137,8 @@ python3 trials/measure.py --check       # only that the outputs are the same
 python3 trials/measure.py --tables FILE # the tables again, from the numbers a run kept in trials/target/results
 SG_COMPILER=path python3 trials/measure.py --only sg grep   # another build of sg, only the builds of SG
 python3 trials/memory.py                # what a service that lives long holds of memory (--linux: in podman)
-python3 trials/service.py               # how long a service asked at a steady rate lets its users wait
+python3 trials/service.py               # how long a service asked at a steady rate lets its users wait (--linux too)
+python3 trials/measure.py --linux tasks # a trial on Linux, in a container (podman)
 ```
 
 How the time, the memory, the size and the lines are taken, and how each language is built, is in

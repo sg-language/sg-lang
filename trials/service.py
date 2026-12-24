@@ -5,6 +5,7 @@ rate, whether the ones before are answered or not, and each answer is timed from
 Run from the repository's root:
 
     python3 trials/service.py               measured, five rounds
+    python3 trials/service.py --linux       the same on Linux in the image `sg-server` (podman), at six tenths of the rates
     python3 trials/service.py --closing     the second input, when the module is closed: a quiet hour, and one nearly full
     python3 trials/service.py --check       only that every build answers the same, at a low rate
     python3 trials/service.py --self-test   only the reading of what a program tells and the arithmetic of the tables
@@ -31,21 +32,27 @@ from measure import LINE
 
 OUT = measure.OUT / "service"
 SECONDS = 5
-# (what the tables call it, requests a second, which service). A tenth of the requests of `long` compute for 5 ms, all of
-# those of `short` for 0.2 ms, so the first input asks for ten and eight cores' work of the sixteen of the Mac these are
-# measured on. The second asks for a tenth of that, and for about all twelve of its fast cores.
-FIRST = [("a tenth compute 5 ms, 20,000 a second", 20_000, "long"),
-         ("each computes 0.2 ms, 40,000 a second", 40_000, "short")]
-SECOND = [("a tenth compute 5 ms, 2000 a second", 2000, "long"),
-          ("each computes 0.2 ms, 4000 a second", 4000, "short"),
-          ("a tenth compute 5 ms, 24,000 a second", 24_000, "long"),
-          ("each computes 0.2 ms, 56,000 a second", 56_000, "short")]
+# (requests a second on the Mac these are measured on, which service). A tenth of the requests of `long` compute for 5 ms,
+# all of those of `short` for 0.2 ms, so the first input asks for ten and eight cores' work of the Mac's sixteen. The second
+# asks for a tenth of that, and for about all twelve of its fast cores.
+FIRST = [(20_000, "long"), (40_000, "short")]
+SECOND = [(2000, "long"), (4000, "short"), (24_000, "long"), (56_000, "short")]
+# The Mac's twelve fast cores and four slow ones do the work of about thirteen and a half; the virtual machine Linux runs in has
+# eight. It is asked for the same share of what it can do (choice 4125).
+LINUX_SHARE = 0.6
+COMPUTES = {"long": "a tenth compute 5 ms", "short": "each computes 0.2 ms"}
 SMALL = [("small", 500, "long"), ("small", 500, "short")]
 TOLD = re.compile(r"microseconds: middle (\d+), 99% (\d+), 99\.9% (\d+), most (\d+)\n")
 # What the tables show of a run: (what, its key, how it is written, what it is divided by).
 SHOWN = [("Middle answer, ms", "middle", "{:.2f}", 1000), ("99% within, ms", "99%", "{:.2f}", 1000),
          ("99.9% within, ms", "99.9%", "{:.2f}", 1000), ("The longest, ms", "most", "{:.2f}", 1000),
          ("Time of the processor, s", "processor", "{:.2f}", 1), ("The most memory, MB", "peak", "{:.1f}", 1048576)]
+
+
+def cases_of(rates, share):
+    """[(what the tables call it, requests a second, which service)], at that share of the rates."""
+    asked = [(round(rate * share), which) for rate, which in rates]
+    return [(f"{COMPUTES[which]}, {rate if rate < 10_000 else f'{rate:,}'} a second", rate, which) for rate, which in asked]
 
 
 def told(text):
@@ -103,6 +110,8 @@ def self_test():
     def run(middle, processor):
         return {"middle": middle, "99%": 2 * middle, "99.9%": 3 * middle, "most": 4 * middle, "processor": processor, "peak": 1 << 20}
 
+    assert cases_of(FIRST, 1)[0] == ("a tenth compute 5 ms, 20,000 a second", 20_000, "long")
+    assert [rate for _, rate, _ in cases_of(SECOND, LINUX_SHARE)] == [1200, 2400, 14_400, 33_600]
     rounds = [[{"SG": run(m, 2.0), "SG checked": run(1, 0.1), "Go": run(100, 4.0), "Rust": run(200, 1.0)}] for m in (110, 150, 900)]
     rows = {row[0]: row[1:] for row in rows_of({"builds": ["SG", "SG checked", "Go", "Rust"], "rounds": rounds}, 0)}
     # The middle of three, against the best of Go and Rust in that number; the checked build of SG is not held to.
@@ -114,6 +123,7 @@ def self_test():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--linux", action="store_true", help="on Linux, in the image `sg-server`")
     parser.add_argument("--closing", action="store_true", help="the second input in place of the first")
     parser.add_argument("--check", action="store_true", help="only that every build answers the same")
     parser.add_argument("--self-test", action="store_true", help="only the reading and the arithmetic")
@@ -128,6 +138,9 @@ def main():
         for path in a.tables:
             report(json.loads(Path(path).read_text(encoding="utf-8")))
         return
+    if a.linux:
+        programs = [(path, measure.TRIALS / "tasks" / "go", flags) for _, path, flags in measure.go_builds("tasks")]
+        sys.exit(measure.on_linux("trials/service.py", [w for w in sys.argv[1:] if w != "--linux"], programs, "service"))
     seed = a.seed if a.seed is not None else random.SystemRandom().randrange(1 << 32)
     draw = random.Random(seed)
     measure.build_sg()
@@ -136,7 +149,7 @@ def main():
         round_of(built, SMALL, 1, draw)
         print("every build answers the same")
         return
-    cases = SECOND if a.closing else FIRST
+    cases = cases_of(SECOND if a.closing else FIRST, 1 if measure.MACOS else LINUX_SHARE)
     taken = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     rounds = []
     for i in range(a.rounds + 1):

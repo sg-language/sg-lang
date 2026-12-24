@@ -30,7 +30,6 @@ import concurrent.futures
 import ctypes
 import datetime
 import json
-import os
 import random
 import shutil
 import statistics
@@ -151,15 +150,12 @@ def live(program, words, at_work, wait=True):
         process.kill()
 
 
-def build(linux_go=False):
-    """The builds: name -> (path, how it was built). Go is not in the image, so its program for Linux is built outside."""
+def build():
+    """The builds: name -> (path, how it was built). Go is not in the image, so its program for Linux was built outside."""
     OUT.mkdir(parents=True, exist_ok=True)
     core = TRIALS / "core"
     sg = ("SG", OUT / "core-sg", [measure.SG, "build", core / "sg", "--release", "-o", OUT / "core-sg"], ROOT, "sg build --release")
     go = ("Go", OUT / "core-go", ["go", "build", "-o", OUT / "core-go", "."], core / "go", "go build")
-    if linux_go:
-        measure.run(go[2], cwd=go[3], env={**os.environ, "GOOS": "linux", "CGO_ENABLED": "0"})
-        return None
     rust = []
     for name, features in [("Rust", []), *measure.RUST_FEATURES["core"]]:
         for name, features in [(name, features), (f"{name} tuned", [*features, *measure.TUNED])]:
@@ -260,21 +256,6 @@ def report(result):
             print(f"| {what} | " + " | ".join(shown.format(middle[name]) for name in names) + f" | {told} |")
 
 
-def on_linux(argv):
-    """Runs this script in the image `sg-server`, the repository copied in; Go's program is built here for it."""
-    build(linux_go=True)
-    folder = measure.OUT / "memory-linux"
-    folder.mkdir(parents=True, exist_ok=True)
-    measure.fresh_copy(OUT / "core-go", folder / "core-go")
-    inner = ("cd /src && tar --exclude=./interpreter/target --exclude=./graphify-out --exclude=./trials/target --exclude=./fuzz/target "
-             "-cf - . | tar -xf - -C ~/work && cd ~/work && mkdir -p trials/target/memory/results && "
-             "cp /results/core-go trials/target/memory/ && python3 trials/memory.py " + " ".join(argv) +
-             " && cp trials/target/memory/results/* /results/")
-    return subprocess.run(["podman", "run", "--rm", "-v", f"{ROOT}:/src:ro", "-v", "sg-linux-target:/home/sg/work/interpreter/target",
-                           "-v", "sg-server-cargo:/home/sg/.cargo/registry", "-v", f"{folder}:/results",
-                           "localhost/sg-server", "bash", "-c", inner]).returncode
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--linux", action="store_true", help="on Linux, in the image `sg-server`")
@@ -293,7 +274,8 @@ def main():
         self_test()
         return 0
     if a.linux:
-        return on_linux([w for w in sys.argv[1:] if w != "--linux"])
+        return measure.on_linux("trials/memory.py", [w for w in sys.argv[1:] if w != "--linux"],
+                                [("memory/core-go", TRIALS / "core" / "go", [])], "memory/results")
     measure.build_sg()
     builds = build()
     if a.check:

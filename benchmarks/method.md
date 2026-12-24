@@ -101,6 +101,20 @@ was run).
   build is made for the one processor it runs on.
 - **The size** is that of the program stripped, and the lines those that are neither blank nor only a comment.
 
+**On Linux.** A module is measured on Linux and on macOS, and Linux counts first: it is where servers run, most of them in a
+container (choice 4126). `--linux` runs `measure.py`, `memory.py` and `service.py` in a container of the image
+`trials/server/Containerfile` makes, with the repository copied in and the ordinary limits of a container left as they are.
+
+- **The machine is a virtual one**, of eight processors, on the Mac the other tables are of. Its numbers are held to each other,
+  not to those of the Mac, and a table says of what it is.
+- **The builds.** SG's C is compiled by GCC there, as `cc` is GCC on most Linux systems; Rust is of the version the Mac has. Go is not
+  in the image: `go build` makes its programs outside, for Linux, without C, which none of them needs.
+- **The memory** of a program is told by [`trials/once.c`](../trials/once.c), which starts it (choice 4124). On Linux the largest resident set of a
+  process counts what the one that started it held, until it became a program of its own: started by Python, a program of 2 MB seems to hold 20.
+  The time on the clock is taken there too, from before the program was started until it had ended.
+- **A service is asked at six tenths of the rates** (choice 4125), since eight processors do about six tenths of the work of the Mac's
+  twelve fast cores and four slow ones.
+
 **What a service holds of memory while it lives** is measured by `trials/memory.py` (choice 4076): it tells a program on
 its input what to do, looks at it from outside while it works, the moment its work ends, a second later and ten seconds later, three
 times over, and checks that every build answers the same. On macOS it reads the footprint of the process, on Linux its
@@ -170,5 +184,6 @@ python3 trials/measure.py core --closing # the second input of each case
 python3 trials/measure.py --check       # only that the outputs are the same
 python3 trials/measure.py --tables FILE # the tables again, from the numbers of a run
 python3 trials/memory.py                # what a service that lives long holds of memory; --linux for Linux
-python3 trials/service.py               # how long a service lets its users wait, asked at a steady rate
+python3 trials/service.py               # how long a service lets its users wait, asked at a steady rate; --linux for Linux
+python3 trials/measure.py --linux tasks # a trial on Linux, in a container (podman)
 ```
