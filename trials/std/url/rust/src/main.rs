@@ -1,18 +1,19 @@
-// `url` in Rust, on the crate `url` (choices 4042 to 4045). See ../sg/url.sg for what it prints.
+// `url` in Rust, on the crate `url` (choices 4042 to 4045, 4306). See ../sg/url.sg for what it prints.
 
 use std::fs::File;
 use std::io::{self, BufRead, BufReader};
 use std::process::exit;
 use url::Url;
 
-const USAGE: &str = "usage: url parse FILE | resolve COUNT | build COUNT";
+const USAGE: &str = "usage: url parse FILE | resolve COUNT near|far | build COUNT plain|letters";
 const PAGE: &str = "https://docs.example.com/guide/start/index.html?lang=en";
-const LINKS: [&str; 8] = [
-    "install.html", "../api/list.html#items", "/search?q=x", "?lang=tr", "#top", "./../../a/b/../c", "images/logo.png",
-    "https://cdn.example.com/x.js",
-];
+const DEEP_PAGE: &str = "https://www.example.org/docs/2026/guides/setup/linux/server/index.html?lang=en&v=12#install";
+const NEAR: [&str; 8] = ["install.html", "../api/list.html#items", "/search?q=x", "?lang=tr", "#top", "./../../a/b/../c", "images/logo.png", "https://cdn.example.com/x.js"];
+const FAR: [&str; 8] = ["../../../../images/a.png", "../../..", "../../../../../../../../top.html", "https://www.example.com/a/b/c.html?x=1", "http://cdn.example.net:8080/lib.js", "./././changes.html", "one/two/three/../../four.html", "../././../x/../y/?q=1#z"];
 const PEOPLE: [&str; 8] = ["ada", "grace hopper", "a/b", "ayşe", "50%", "linus", "日本", "x?y#z"];
 const STATES: [&str; 8] = ["open", "open&paid", "a=b", "café", "x+y", "sent", "100%", "a/b"];
+const FAR_PEOPLE: [&str; 8] = ["Ayşe Yılmaz", "Łukasz Żółć", "Дмитрий", "山田太郎", "김민준", "Χρήστος", "Søren Ærø", "渋谷区神南一丁目"];
+const FAR_STATES: [&str; 8] = ["açık", "отправлен", "発送済み", "완료", "εξέλιξη", "übermäßig", "zrušeno", "çözüldü"];
 
 fn parse(path: &str) -> io::Result<()> {
     let mut reader = BufReader::with_capacity(65536, File::open(path)?);
@@ -26,7 +27,8 @@ fn parse(path: &str) -> io::Result<()> {
         count += 1;
         match Url::parse(line.trim_end_matches('\n')) {
             Ok(url) => {
-                hosts += url.host_str().map_or(0, str::len);
+                // An IPv6 host is given in its brackets, which SG and Go leave out.
+                hosts += url.host_str().map_or(0, |host| host.trim_matches(['[', ']']).len());
                 ports += url.port_or_known_default().unwrap_or(0) as u64;
                 paths += url.path().len();
                 queries += url.query().map_or(0, str::len);
@@ -61,11 +63,11 @@ impl Made {
     }
 }
 
-fn resolve(count: usize) {
-    let page = Url::parse(PAGE).expect("the page has an address");
+fn resolve(count: usize, page: &str, links: [&str; 8]) {
+    let page = Url::parse(page).expect("the page has an address");
     let mut made = Made::default();
     for i in 0..count {
-        match page.join(LINKS[i % 8]) {
+        match page.join(links[i % 8]) {
             Ok(url) => made.add(url.as_str()),
             Err(e) => {
                 eprintln!("url: {e}");
@@ -76,13 +78,13 @@ fn resolve(count: usize) {
     made.print();
 }
 
-fn build(count: usize) {
+fn build(count: usize, people: [&str; 8], states: [&str; 8]) {
     let shop = Url::parse("https://shop.example.com/users").expect("the shop has an address");
     let mut made = Made::default();
     for i in 0..count {
         let mut url = shop.clone();
-        url.path_segments_mut().expect("https has a path").extend([PEOPLE[i % 8], "orders"]);
-        url.query_pairs_mut().append_pair("page", &(i % 1000).to_string()).append_pair("status", STATES[i / 8 % 8]);
+        url.path_segments_mut().expect("https has a path").extend([people[i % 8], "orders"]);
+        url.query_pairs_mut().append_pair("page", &(i % 1000).to_string()).append_pair("status", states[i / 8 % 8]);
         made.add(url.as_str());
     }
     made.print();
@@ -90,20 +92,27 @@ fn build(count: usize) {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() == 2 && args[0] == "parse" {
-        if let Err(e) = parse(&args[1]) {
-            eprintln!("url: {}: {e}", args[1]);
-            exit(1);
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let count = |word: &str| word.parse::<i64>().ok().filter(|n| *n >= 0).map(|n| n as usize);
+    match words[..] {
+        ["parse", path] => {
+            if let Err(e) = parse(path) {
+                eprintln!("url: {path}: {e}");
+                exit(1);
+            }
         }
-        return;
+        [way, number, form] if let Some(count) = count(number) => match (way, form) {
+            ("resolve", "near") => resolve(count, PAGE, NEAR),
+            ("resolve", "far") => resolve(count, DEEP_PAGE, FAR),
+            ("build", "plain") => build(count, PEOPLE, STATES),
+            ("build", "letters") => build(count, FAR_PEOPLE, FAR_STATES),
+            _ => wrong(),
+        },
+        _ => wrong(),
     }
-    let known = args.len() == 2 && matches!(args[0].as_str(), "resolve" | "build");
-    match if known { args[1].parse::<i64>().unwrap_or(-1) } else { -1 } {
-        ..0 => {
-            eprintln!("{USAGE}");
-            exit(2);
-        }
-        count if args[0] == "resolve" => resolve(count as usize),
-        count => build(count as usize),
-    }
+}
+
+fn wrong() -> ! {
+    eprintln!("{USAGE}");
+    exit(2);
 }

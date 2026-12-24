@@ -1,32 +1,25 @@
-//! `encoding`: `std`'s hex and Base64 measured against `base64` and `hex` (choices 1553, 1629-1637,
-//! 1659, 1660). Four ways of using them:
+//! `encoding` in Rust, on `base64`, `hex` and `percent-encoding` (choices 1553, 1629-1637, 1659, 1660,
+//! 4306). See ../../sg/encoding.sg for the ways of using it and what it prints.
 //!
-//!     encoding encode FILE OUT    FILE in Base64, the standard alphabet, padded, written into OUT;
-//!                                 FILE is read 48 KB at a time (a multiple of three, so that the
-//!                                 pieces written one after another are one text)
-//!     encoding decode FILE OUT    FILE, a text in Base64, read back into bytes 64 KB of text at a
-//!                                 time and written into OUT
-//!     encoding hex COUNT          COUNT values of 32 bytes, each written as hex and read back
-//!     encoding tokens COUNT       COUNT tokens of 16 to 48 bytes, each written in the Base64 of URLs
-//!                                 and read back
-//!
-//! `encode` and `decode` print how many bytes they wrote. `hex` and `tokens` make their bytes with
-//! SplitMix64 from the seed 1 and print how many they made, how many characters the texts had, a
-//! sum of one character of each text and every last 8 bytes read back put together with XOR. A file
-//! that cannot be read or written is told on the standard error, with exit code 1, as is a text
-//! that is not Base64; a wrong use, with 2.
-//!
-//! Each crate is used the fastest way it offers, into buffers kept from one call to the next
+//! `base64` and `hex` are used the fastest way they offer, into buffers kept from one call to the next
 //! (`encode_slice`, `decode_slice`, `encode_to_slice`, `decode_to_slice`), not a new `String` or
-//! `Vec` for each.
+//! `Vec` for each; `percent` makes a new text each time, as Go's calls do.
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use std::fs::File;
-use std::io::{self, BufWriter, Read, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::process::exit;
 
-const USAGE: &str = "usage: encoding encode FILE OUT | decode FILE OUT | hex COUNT | tokens COUNT";
+const USAGE: &str = "usage: encoding encode FILE OUT | decode FILE OUT | encode-lines FILE OUT | decode-lines FILE OUT | hex COUNT SIZE | tokens COUNT LEAST MOST | percent COUNT plain|letters";
+/// What RFC 3986 does not leave as it is.
+const RESERVED: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
+const PLAIN: [&str; 8] = [
+    "ada lovelace", "istanbul", "7f3a9c2e41", "40,50;60", "what is new?", "report-final_v2.pdf", "news/2026/12",
+    "Please leave the parcel with the neighbour, thank you!",
+];
+const LETTERS: [&str; 8] = ["東京都渋谷区", "検索結果", "Москва", "новости", "Αθήνα", "서울특별시", "şığöüç", "北京市朝阳区建国路"];
 
 struct SplitMix(u64);
 
@@ -113,16 +106,63 @@ fn decode(path: &str, out: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn hex(count: u64) {
+fn encode_lines(path: &str, out: &str) -> io::Result<()> {
+    let mut source = File::open(path)?;
+    let mut target = BufWriter::with_capacity(65536, File::create(out)?);
+    let mut buffer = vec![0u8; 49152];
+    let mut text = vec![0u8; 1369];
+    let mut written = 0u64;
+    loop {
+        let count = read_full(&mut source, &mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        for piece in buffer[..count].chunks(1024) {
+            let length = STANDARD.encode_slice(piece, &mut text).unwrap();
+            text[length] = b'\n';
+            target.write_all(&text[..length + 1])?;
+            written += length as u64 + 1;
+        }
+    }
+    target.flush()?;
+    println!("bytes {written}");
+    Ok(())
+}
+
+fn decode_lines(path: &str, out: &str) -> io::Result<()> {
+    let mut source = BufReader::with_capacity(65536, File::open(path)?);
+    let mut target = BufWriter::with_capacity(65536, File::create(out)?);
+    let mut line = String::new();
+    let mut bytes = Vec::with_capacity(1024);
+    let mut written = 0u64;
+    loop {
+        line.clear();
+        if source.read_line(&mut line)? == 0 {
+            break;
+        }
+        bytes.clear();
+        if let Err(e) = STANDARD.decode_vec(line.trim_end_matches('\n'), &mut bytes) {
+            eprintln!("encoding: {path}: not Base64: {e}");
+            exit(1);
+        }
+        target.write_all(&bytes)?;
+        written += bytes.len() as u64;
+    }
+    target.flush()?;
+    println!("bytes {written}");
+    Ok(())
+}
+
+fn hex(count: u64, size: usize) {
     let mut random = SplitMix(1);
-    let mut value = [0u8; 32];
-    let mut text = [0u8; 64];
-    let mut back = [0u8; 32];
+    let mut value = vec![0u8; size];
+    let mut text = vec![0u8; size * 2];
+    let mut back = vec![0u8; size];
     let (mut digits, mut sum, mut all) = (0u64, 0u64, 0u64);
     for i in 0..count {
         random.fill(&mut value);
-        hex::encode_to_slice(value, &mut text).unwrap();
-        hex::decode_to_slice(text, &mut back).expect("hex reads back");
+        hex::encode_to_slice(&value, &mut text).unwrap();
+        hex::decode_to_slice(&text, &mut back).expect("hex reads back");
         digits += text.len() as u64;
         sum += text[(i % text.len() as u64) as usize] as u64;
         all ^= last_eight(&back);
@@ -130,14 +170,15 @@ fn hex(count: u64) {
     println!("values {count}\ndigits {digits}\nsum {sum}\nxor {all:016x}");
 }
 
-fn tokens(count: u64) {
+fn tokens(count: u64, least: usize, most: usize) {
     let mut random = SplitMix(1);
-    let mut token = [0u8; 48];
-    let mut text = [0u8; 64];
-    let mut back = [0u8; 48];
+    let mut token = vec![0u8; most];
+    let mut text = vec![0u8; most * 4 / 3 + 4];
+    let mut back = vec![0u8; most];
     let (mut characters, mut sum, mut all) = (0u64, 0u64, 0u64);
+    let lengths = (most - least + 1) as u64;
     for i in 0..count {
-        let length = 16 + (random.next() % 33) as usize;
+        let length = least + (random.next() % lengths) as usize;
         random.fill(&mut token[..length]);
         let written = URL_SAFE_NO_PAD.encode_slice(&token[..length], &mut text).unwrap();
         let read = URL_SAFE_NO_PAD.decode_slice(&text[..written], &mut back).expect("Base64 reads back");
@@ -148,23 +189,45 @@ fn tokens(count: u64) {
     println!("tokens {count}\ncharacters {characters}\nsum {sum}\nxor {all:016x}");
 }
 
+fn percent(count: u64, values: [&str; 8]) {
+    let (mut characters, mut bytes, mut sum) = (0usize, 0usize, 0u64);
+    for i in 0..count as usize {
+        let text = utf8_percent_encode(values[i % 8], RESERVED).to_string();
+        characters += text.len();
+        sum += text.as_bytes()[i % text.len()] as u64;
+        let back = percent_decode_str(&text).decode_utf8().expect("the value was text");
+        bytes += back.len();
+        sum += back.as_bytes()[i % back.len()] as u64;
+    }
+    println!("values {count}\ncharacters {characters}\nbytes {bytes}\nsum {sum}");
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let files = args.len() == 3 && (args[0] == "encode" || args[0] == "decode");
-    let counts = args.len() == 2 && (args[0] == "hex" || args[0] == "tokens");
-    if !files && !counts {
-        eprintln!("{USAGE}");
-        exit(2);
-    }
-    if counts {
-        let Ok(count) = args[1].parse::<u64>() else {
-            eprintln!("{USAGE}");
-            exit(2);
-        };
-        if args[0] == "hex" { hex(count) } else { tokens(count) }
-        return;
-    }
-    let result = if args[0] == "encode" { encode(&args[1], &args[2]) } else { decode(&args[1], &args[2]) };
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let number = |word: &str| word.parse::<i64>().ok().filter(|n| *n >= 0).map(|n| n as u64);
+    let result = match words[..] {
+        ["encode", path, out] => encode(path, out),
+        ["decode", path, out] => decode(path, out),
+        ["encode-lines", path, out] => encode_lines(path, out),
+        ["decode-lines", path, out] => decode_lines(path, out),
+        _ => {
+            // A value of less than 8 bytes has no last 8.
+            match (words.first(), words.get(1).and_then(|w| number(w)), &words[words.len().min(2)..]) {
+                (Some(&"hex"), Some(count), [size]) if number(size) >= Some(8) => hex(count, number(size).unwrap() as usize),
+                (Some(&"tokens"), Some(count), [least, most]) if number(least) >= Some(8) && number(most) >= number(least) => {
+                    tokens(count, number(least).unwrap() as usize, number(most).unwrap() as usize)
+                }
+                (Some(&"percent"), Some(count), ["plain"]) => percent(count, PLAIN),
+                (Some(&"percent"), Some(count), ["letters"]) => percent(count, LETTERS),
+                _ => {
+                    eprintln!("{USAGE}");
+                    exit(2);
+                }
+            }
+            return;
+        }
+    };
     if let Err(e) = result {
         eprintln!("encoding: {}: {e}", args[1]);
         exit(1);

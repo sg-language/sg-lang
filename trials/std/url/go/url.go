@@ -1,4 +1,4 @@
-// `url` in Go, on `net/url` (choices 4042 to 4045). See ../sg/url.sg for what it prints.
+// `url` in Go, on `net/url` (choices 4042 to 4045, 4306). See ../sg/url.sg for what it prints.
 package main
 
 import (
@@ -9,12 +9,16 @@ import (
 	"strconv"
 )
 
-const usage = "usage: url parse FILE | resolve COUNT | build COUNT"
+const usage = "usage: url parse FILE | resolve COUNT near|far | build COUNT plain|letters"
 const page = "https://docs.example.com/guide/start/index.html?lang=en"
+const deepPage = "https://www.example.org/docs/2026/guides/setup/linux/server/index.html?lang=en&v=12#install"
 
-var links = [8]string{"install.html", "../api/list.html#items", "/search?q=x", "?lang=tr", "#top", "./../../a/b/../c", "images/logo.png", "https://cdn.example.com/x.js"}
+var near = [8]string{"install.html", "../api/list.html#items", "/search?q=x", "?lang=tr", "#top", "./../../a/b/../c", "images/logo.png", "https://cdn.example.com/x.js"}
+var far = [8]string{"../../../../images/a.png", "../../..", "../../../../../../../../top.html", "https://www.example.com/a/b/c.html?x=1", "http://cdn.example.net:8080/lib.js", "./././changes.html", "one/two/three/../../four.html", "../././../x/../y/?q=1#z"}
 var people = [8]string{"ada", "grace hopper", "a/b", "ayşe", "50%", "linus", "日本", "x?y#z"}
 var states = [8]string{"open", "open&paid", "a=b", "café", "x+y", "sent", "100%", "a/b"}
+var farPeople = [8]string{"Ayşe Yılmaz", "Łukasz Żółć", "Дмитрий", "山田太郎", "김민준", "Χρήστος", "Søren Ærø", "渋谷区神南一丁目"}
+var farStates = [8]string{"açık", "отправлен", "発送済み", "완료", "εξέλιξη", "übermäßig", "zrušeno", "çözüldü"}
 
 func fail(code int, args ...any) {
 	fmt.Fprintln(os.Stderr, args...)
@@ -72,7 +76,7 @@ func (m *made) print() {
 	fmt.Printf("addresses %d\nbytes %d\nsum %d\n", m.count, m.bytes, m.sum)
 }
 
-func resolve(count int) {
+func resolve(count int, page string, links [8]string) {
 	base, err := url.Parse(page)
 	if err != nil {
 		fail(1, "url:", err)
@@ -89,7 +93,7 @@ func resolve(count int) {
 }
 
 // The text of each address, put together as Go's programs do, with its values escaped.
-func build(count int) {
+func build(count int, people, states [8]string) {
 	var m made
 	for i := range count {
 		m.add("https://shop.example.com/users/" + url.PathEscape(people[i%8]) + "/orders?page=" + strconv.Itoa(i%1000) +
@@ -99,22 +103,28 @@ func build(count int) {
 }
 
 func main() {
-	if len(os.Args) != 3 {
-		fail(2, usage)
-	}
-	if os.Args[1] == "parse" {
-		parse(os.Args[2])
+	args := os.Args[1:]
+	if len(args) == 2 && args[0] == "parse" {
+		parse(args[1])
 		return
 	}
-	count, err := strconv.Atoi(os.Args[2])
-	if err != nil || count < 0 {
-		fail(2, usage)
+	count := -1
+	if len(args) == 3 {
+		if n, err := strconv.Atoi(args[1]); err == nil {
+			count = n
+		}
 	}
-	switch os.Args[1] {
-	case "resolve":
-		resolve(count)
-	case "build":
-		build(count)
+	switch {
+	case count < 0:
+		fail(2, usage)
+	case args[0] == "resolve" && args[2] == "near":
+		resolve(count, page, near)
+	case args[0] == "resolve" && args[2] == "far":
+		resolve(count, deepPage, far)
+	case args[0] == "build" && args[2] == "plain":
+		build(count, people, states)
+	case args[0] == "build" && args[2] == "letters":
+		build(count, farPeople, farStates)
 	default:
 		fail(2, usage)
 	}
