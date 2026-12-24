@@ -1,4 +1,5 @@
-/* The lock and the condition of the runtime, `sg_mtx` and `sg_cnd`, on their own. `compiled_locks_alone` puts this after the
+/* The lock and the condition of the runtime, `sg_mtx` and `sg_cnd`, one thread that waits to be told
+   (`sg_sleeper`), and when the clock of delays is woken, on their own. `compiled_locks_alone` puts this after the
    C of a small program, whose `main` it renames, so what runs here is the text every program has. */
 #undef main
 enum { THREADS = 9, BLOCKS = 1500, ROUNDS = 3000 };
@@ -131,6 +132,101 @@ static SG_THREAD_MAIN(asks, unused) {
 }
 #endif
 
+/* A thread that waits to be told, on its own stack, which it leaves as soon as it is: its teller touches
+   nothing of it after. It is told awake, asleep and as it goes to sleep, and what its teller wrote before
+   is there. Every third wait is on the sleeper of the one before, told by two threads at once, which may
+   tell it once more than it waits. */
+enum { TOLD = 6000 };
+typedef struct { sg_sleeper sleeper; int item; int tellers; } told_place;
+static told_place* told_places[2];
+static void told_pause(int i) {
+    for (int k = 0; k < i % 23; k++) sg_pause_for(i % 9);
+    if (i % 41 == 0) sg_yield();
+}
+static SG_THREAD_MAIN(tells, arg) {
+    int mine = (int)(intptr_t)arg - 1;
+    for (int i = 0; i < TOLD; i++) {
+        if (i % 3 != 2 && i % 2 != mine) continue;
+        told_place* place;
+        while (!(place = __atomic_exchange_n(&told_places[mine], NULL, __ATOMIC_ACQUIRE))) sg_yield();
+        told_pause(i + mine);
+        (void)__atomic_add_fetch(&place->item, 1, __ATOMIC_RELAXED);
+        sg_sleeper_tell(&place->sleeper);
+        /* It waits for both of them to be done with it, where there are two. */
+        if (i % 3 == 2) (void)__atomic_sub_fetch(&place->tellers, 1, __ATOMIC_RELEASE);
+    }
+    return SG_THREAD_END;
+}
+static void told_wait(int i) {
+    told_place place = { .item = 0, .tellers = 0 };
+    sg_sleeper_init(&place.sleeper);
+    if (i % 3 != 2) {
+        __atomic_store_n(&told_places[i % 2], &place, __ATOMIC_RELEASE);
+        sg_sleeper_wait(&place.sleeper, "lock.c\n");
+        if (place.item != 1) hurt("what a teller wrote is not seen");
+    } else {
+        place.tellers = 2;
+        __atomic_store_n(&told_places[0], &place, __ATOMIC_RELEASE);
+        __atomic_store_n(&told_places[1], &place, __ATOMIC_RELEASE);
+        while (__atomic_load_n(&place.item, __ATOMIC_RELAXED) < 2) sg_sleeper_wait(&place.sleeper, "lock.c\n");
+        while (__atomic_load_n(&place.tellers, __ATOMIC_ACQUIRE)) sg_yield();
+    }
+    sg_sleeper_end(&place.sleeper);
+}
+static SG_THREAD_MAIN(is_told, unused) {
+    (void)unused;
+    for (int i = 0; i < TOLD; i++) told_wait(i);
+    return SG_THREAD_END;
+}
+
+/* The clock of delays sleeps for the first one, and is woken for a sooner one alone. */
+static int64_t clock_ended[2];
+static void clock_over(sg_delay* d) { (void)__atomic_add_fetch(&clock_ended[d->order % 2], 1, __ATOMIC_SEQ_CST); }
+static void clock_put(sg_delay* d, int64_t due) {
+    memset(d, 0, sizeof *d);
+    d->over = clock_over;
+    sg_clock_put_at(d, due, "lock.c\n");
+}
+/* The clock's lock is held, and let go until its thread sleeps for `due`. */
+static void clock_sleeps_for(int64_t due) {
+    while (sg_clock_until != due) {
+        sg_mtx_unlock(&sg_clock_lock);
+        sg_yield();
+        sg_mtx_lock(&sg_clock_lock);
+    }
+}
+static void clock_is_left(void) {
+    static sg_delay first, later[200], sooner, last;
+    int64_t hour = INT64_C(3600) * 1000000000, now = sg_now();
+    sg_mtx_lock(&sg_clock_lock);
+    clock_put(&first, now + hour);
+    clock_sleeps_for(now + hour);
+    for (int i = 0; i < 100; i++) {
+        clock_put(&later[i], now + hour + i);
+        if (sg_clock_until != now + hour) hurt("the clock is woken for a later delay");
+    }
+    /* The one it sleeps for is let go, and what comes then is first on the clock, but not sooner. */
+    sg_heap_remove(&first);
+    for (int i = 0; i < 100; i++) sg_heap_remove(&later[i]);
+    for (int i = 100; i < 200; i++) {
+        clock_put(&later[i], now + 2 * hour);
+        if (sg_heap[0] != &later[i] || sg_clock_until != now + hour) hurt("the clock is woken though it wakes sooner");
+        sg_heap_remove(&later[i]);
+    }
+    clock_put(&last, now + hour / 2);
+    if (sg_clock_until != 0) hurt("the clock is not woken for a sooner delay");
+    clock_sleeps_for(now + hour / 2);
+    sg_heap_remove(&last);
+    if (clock_ended[0] || clock_ended[1]) hurt("a delay ended before its time");
+    clock_put(&sooner, sg_now() + 2000000);
+    sg_mtx_unlock(&sg_clock_lock);
+    while (__atomic_load_n(&clock_ended[0], __ATOMIC_SEQ_CST) + __atomic_load_n(&clock_ended[1], __ATOMIC_SEQ_CST) == 0) sg_yield();
+    sg_mtx_lock(&sg_clock_lock);
+    if (sg_monotonic() < sooner.due) hurt("a delay ended before its time");
+    clock_sleeps_for(INT64_MAX);
+    sg_mtx_unlock(&sg_clock_lock);
+}
+
 int main(void) {
     for (int i = 0; i < BLOCKS; i++) {
         blocks[i] = malloc(sizeof(block));
@@ -154,6 +250,9 @@ int main(void) {
     turns = 20 * 3;
     run_all(keeps, 1, asks, 3);
 #endif
+
+    run_all(tells, 2, is_told, 1);
+    clock_is_left();
 
     sg_mtx_lock(&queue_lock);
     int64_t from = sg_monotonic();

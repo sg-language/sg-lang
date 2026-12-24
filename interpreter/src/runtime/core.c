@@ -1407,13 +1407,19 @@ __attribute__((always_inline, unused)) static inline void sg_probe_stack(size_t 
 /* One that waits for another thread first stays awake for about as long as a sleep and a wake take,
    and looks less and less often: after 2, 4, 8 ... pauses, `sg_looks()` times at most, which is
    none where the program has one core, since the other cannot run meanwhile. A pause of x86-64
-   takes as long as four and more of the others. */
+   takes as long as four and more of the others: `SG_LOOK_LOCK` is the look that comes after some 60
+   nanoseconds on both, the first at a lock another has (choice 4111). */
 #if defined(SG_LOOKS)
 /* Given by a test: 0 is a program with one core. */
 #elif defined(__x86_64__) || defined(__i386__)
 #define SG_LOOKS 8
 #else
 #define SG_LOOKS 10
+#endif
+#if defined(__x86_64__) || defined(__i386__)
+#define SG_LOOK_LOCK 0
+#else
+#define SG_LOOK_LOCK 2
 #endif
 static inline void sg_pause(void) {
 #if defined(__x86_64__) || defined(__i386__)
@@ -1451,6 +1457,7 @@ static inline void sg_mtx_init(sg_mtx* m) { InitializeSRWLock(m); }
 static inline void sg_mtx_destroy(sg_mtx* m) { (void)m; }
 static inline void sg_mtx_lock(sg_mtx* m) { AcquireSRWLockExclusive(m); }
 static inline void sg_mtx_unlock(sg_mtx* m) { ReleaseSRWLockExclusive(m); }
+static inline void sg_mtx_soon(sg_mtx* m) { (void)m; }
 static inline bool sg_mtx_trylock(sg_mtx* m) { return TryAcquireSRWLockExclusive(m) != 0; }
 typedef sg_mtx sg_core_mtx;
 #define SG_CORE_MTX_INIT SG_MTX_INIT
@@ -1625,7 +1632,9 @@ static void sg_nap_tell(sg_nap* n) {
 /* The lock (choice 4097). `word` is 0 while nobody has it and nobody waits, and 1 while one has it
    and nobody waits: taking it then, and giving it back, is one exchange. The other bits: 2, the
    list of those asleep is held, for a few instructions; 4, who has it hands it to the first asleep;
-   8 to 56, how many wait awake; and above them the address of the first asleep, whose `last` is the
+   8 to 56, how many wait awake, counted only while one sleeps, since the word is then not that of
+   nobody waiting, and each lock and unlock of the one that has it takes the longer way (choice
+   4111); and above them the address of the first asleep, whose `last` is the
    last. One that waits stays awake for a while (`sg_looks`), and looks less and less often, so that
    whoever has the lock has it in its own cache. One that gives the lock back takes the first out of
    the list and wakes it, but not while another waits awake: that one goes on without a call of the
@@ -1696,7 +1705,7 @@ static inline void sg_mtx_turn(sg_mtx* m, uintptr_t w) {
 }
 __attribute__((noinline)) static void sg_mtx_wait_for(sg_mtx* m) {
     uintptr_t awake = 0;
-    int looks = 0, most = sg_looks();
+    int looks = SG_LOOK_LOCK, most = sg_looks();
     int64_t since = 0;
     bool again = false;
     uintptr_t w = __atomic_load_n(&m->word, __ATOMIC_RELAXED);
@@ -1706,11 +1715,12 @@ __attribute__((noinline)) static void sg_mtx_wait_for(sg_mtx* m) {
             sg_mtx_turn(m, w);
             return;
         }
-        if (!awake && (w & SG_MTX_AWAKE) != SG_MTX_AWAKE) {
+        bool sleeps = sg_mtx_first(w) != NULL;
+        if (!awake && sleeps && (w & SG_MTX_AWAKE) != SG_MTX_AWAKE) {
             if (!__atomic_compare_exchange_n(&m->word, &w, w + SG_MTX_ONE, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) continue;
             awake = SG_MTX_ONE;
         }
-        if (awake && looks < most) {
+        if ((awake || !sleeps) && looks < most) {
             sg_pause_for(looks++);
             w = __atomic_load_n(&m->word, __ATOMIC_RELAXED);
             continue;
@@ -1726,7 +1736,7 @@ __attribute__((noinline)) static void sg_mtx_wait_for(sg_mtx* m) {
         if (sg_mtx_sleep(m, awake, again, again && now - since > SG_MTX_TURN)) return;
         /* The one that woke it counted it. */
         awake = SG_MTX_ONE;
-        looks = 0;
+        looks = SG_LOOK_LOCK;
         again = true;
         w = __atomic_load_n(&m->word, __ATOMIC_RELAXED);
     }
@@ -1774,6 +1784,11 @@ static inline void sg_mtx_unlock(sg_mtx* m) {
 }
 static inline bool sg_mtx_trylock(sg_mtx* m) {
     return !(__atomic_load_n(&m->word, __ATOMIC_RELAXED) & SG_MTX_TAKEN) && !(__atomic_fetch_or(&m->word, SG_MTX_TAKEN, __ATOMIC_ACQUIRE) & SG_MTX_TAKEN);
+}
+/* Before a lock that the one that has it is about to give back: whoever was told by it, at the end of
+   its block, does not write to the lock at once, which would send its unlock the longer way. */
+static inline void sg_mtx_soon(sg_mtx* m) {
+    if (__atomic_load_n(&m->word, __ATOMIC_RELAXED) & SG_MTX_TAKEN) sg_pause_for(SG_LOOK_LOCK);
 }
 /* The lock of what tells which thread has a core (`sg_spares_lock`, `sg_mes_lock`), which no condition goes with. A
    keen thread waits for it (`sg_thread_start_keen`) while one that computes may have it, and macOS may let that one wait for
@@ -2386,22 +2401,26 @@ static inline void sg_live_tell(int64_t* counted) {
 }
 /* A thread that waits to be told by a task, which it may be before it sleeps. It first looks for some
    microseconds whether it was, awake, since the one it waits for is often at work on another core,
-   and a sleep and a wake take longer than that; then it sleeps, counted (`sg_live_sleep`). The one
-   that tells it touches nothing of it once it has let go of the lock. */
-typedef struct { sg_mtx m; sg_cnd c; bool told; int64_t counted; } sg_sleeper;
+   and a sleep and a wake take longer than that; then it sleeps, counted (`sg_live_sleep`). One that is
+   told awake is told by one exchange, and only one asleep takes the lock (choice 4112). The one that
+   tells it touches nothing of it after the exchange, or once it has let go of the lock. */
+typedef struct { int state; bool woken; int64_t counted; sg_mtx m; sg_cnd c; } sg_sleeper;
+enum { SG_NOT_TOLD, SG_TOLD, SG_ASLEEP };
 __attribute__((unused)) static void sg_sleeper_init(sg_sleeper* s) {
+    s->state = SG_NOT_TOLD;
+    s->woken = false;
+    s->counted = 0;
     sg_mtx_init(&s->m);
     sg_cnd_init(&s->c);
-    s->told = false;
-    s->counted = 0;
 }
 __attribute__((unused)) static void sg_sleeper_end(sg_sleeper* s) {
     sg_mtx_destroy(&s->m);
     sg_cnd_destroy(&s->c);
 }
 __attribute__((unused)) static void sg_sleeper_tell(sg_sleeper* s) {
+    if (__atomic_exchange_n(&s->state, SG_TOLD, __ATOMIC_ACQ_REL) != SG_ASLEEP) return;
     sg_mtx_lock(&s->m);
-    __atomic_store_n(&s->told, true, __ATOMIC_RELAXED);
+    s->woken = true;
     sg_live_tell(&s->counted);
     sg_cnd_signal(&s->c);
     sg_mtx_unlock(&s->m);
@@ -2409,17 +2428,24 @@ __attribute__((unused)) static void sg_sleeper_tell(sg_sleeper* s) {
 /* Until it is told, once: it may wait again after. `lends`: by something other than the end of a task
    (`sg_tasks_lend`). */
 __attribute__((unused)) static void sg_sleeper_sleep(sg_sleeper* s, bool lends, const char* loc) {
-    for (int look = 0, most = sg_looks() - 2; look < most && !__atomic_load_n(&s->told, __ATOMIC_RELAXED); look++) sg_pause_for(look);
-    if (lends && !__atomic_load_n(&s->told, __ATOMIC_RELAXED)) sg_tasks_lend();
-    sg_mtx_lock(&s->m);
-    if (!s->told) {
-        int64_t counts = sg_live_sleep(loc);
-        s->counted = counts;
-        while (!s->told) sg_cnd_wait(&s->c, &s->m);
-        sg_live_woke(counts);
+    for (int look = 0, most = sg_looks() - 2; look < most && __atomic_load_n(&s->state, __ATOMIC_RELAXED) != SG_TOLD; look++) sg_pause_for(look);
+    if (__atomic_load_n(&s->state, __ATOMIC_ACQUIRE) != SG_TOLD) {
+        if (lends) sg_tasks_lend();
+        /* The lock is held from before it says that it sleeps until it does: its teller, which takes
+           the lock only then, finds it counted. */
+        sg_mtx_lock(&s->m);
+        int none = SG_NOT_TOLD;
+        if (__atomic_compare_exchange_n(&s->state, &none, SG_ASLEEP, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            int64_t counts = sg_live_sleep(loc);
+            s->counted = counts;
+            while (!s->woken) sg_cnd_wait(&s->c, &s->m);
+            s->woken = false;
+            sg_live_woke(counts);
+        }
+        sg_mtx_unlock(&s->m);
     }
-    s->told = false;
-    sg_mtx_unlock(&s->m);
+    /* What one that told it once more did before is seen, as what the first did is. */
+    (void)__atomic_exchange_n(&s->state, SG_NOT_TOLD, __ATOMIC_ACQUIRE);
 }
 __attribute__((unused)) static void sg_sleeper_wait(sg_sleeper* s, const char* loc) { sg_sleeper_sleep(s, true, loc); }
 /* The threads asleep on a condition that is broadcast, under its lock: the count of a broadcast

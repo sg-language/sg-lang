@@ -345,6 +345,8 @@ SG_COLD static _Noreturn void sg_lock_twice(const char* first, const char* secon
 /* The values of `lock ... when` taken again after a wait, in the order of their addresses, with
    the order of `values` kept: link `i` is in the list of value `i`. They are not one value twice. */
 static void sg_when_take(void** values, int count) {
+    /* The one that told this waiter is at the end of a `lock` block on one of them. */
+    if (count == 1) sg_mtx_soon(&sg_mutex_of(values[0])->m);
     uintptr_t last = 0;
     for (int k = 0; k < count; k++) {
         void* next = NULL;
