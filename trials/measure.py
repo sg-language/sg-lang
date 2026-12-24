@@ -750,7 +750,8 @@ def core_cases(which):
 # never changed for a result. The second input of `lock-when` was room for 1 until 24 December 2026: it was run while SG was
 # being mended, which a second input never is, so another that had not been run took its place (choice 4113). That of `group`,
 # 1000 tasks until the same day, went the same way (choice 4115), and so did those of the channels and of `timeout`, room for 1
-# and 1000 tasks (choice 4123).
+# and 1000 tasks (choice 4123). `await-when` was added that day, after its two programs in SG and Go had been timed; its rounds
+# are those of `lock-when` (choice 4132).
 TASKS_OPERATIONS = {
     "run": ("work given to another thread and waited for", (1, 20_000), (1000, 20), [(50, 2)]),
     "run-all": ("pieces of a millisecond on every core", (1000, 5), (100, 45), [(4, 2)]),
@@ -773,6 +774,7 @@ TASKS_OPERATIONS = {
     "lock-map": ("a map under a lock, many tasks", (16, 650_000), (2, 9_500_000), [(16, 1000)]),
     "atomic-shared": ("an atomic number many tasks add to", (16, 550_000), (2, 60_000_000), [(16, 1000)]),
     "lock-when": ("a queue under a lock, waited for", (100, 10_000_000), (2, 2_000_000), [(100, 10_000), (1, 1000)]),
+    "await-when": ("a queue under a lock, waited for by tasks", (100, 10_000_000), (5000, 10_000_000), [(100, 10_000), (1, 1000)]),
 }
 
 

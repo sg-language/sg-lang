@@ -44,6 +44,7 @@ async fn run(operation: String, count: i64, rounds: i64) -> Option<i64> {
         "lock-map" => sharing::lock_map(count, rounds).await,
         "atomic-shared" => sharing::atomic_shared(count, rounds).await,
         "lock-when" => sharing::lock_when(count, rounds).await,
+        "await-when" => sharing::await_when(count, rounds).await,
         _ => return None,
     })
 }

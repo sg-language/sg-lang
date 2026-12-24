@@ -3453,6 +3453,7 @@ fn the_trial_of_tasks() {
         ("delay-short", "3", "5", "15"), ("timeout", "3", "20", "63"), ("cancel", "50", "2", "48758"),
         ("lock-alone", "50", "2", "4238608162735194721"), ("lock-shared", "4", "200", "319600"), ("lock-map", "4", "200", "36038545"),
         ("atomic-shared", "4", "200", "800"), ("lock-when", "5", "200", "19900"),
+        ("await-when", "5", "200", "19900"),
     ];
     let mut cases: Vec<(Vec<&str>, i32, String)> = operations.iter().map(|&(name, count, rounds, answer)| (vec![name, count, rounds], 0, format!("{answer}\n"))).collect();
     let programs: [(&[&str], i32, &str); 6] = [

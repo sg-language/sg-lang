@@ -6,6 +6,7 @@ use crate::locks::{Condvar, Mutex, RwLock};
 use crate::starting::added_up;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
+use tokio::sync::Notify;
 
 // `lock-alone`: a lock nobody else wants.
 pub fn lock_alone(count: i64, rounds: i64) -> i64 {
@@ -113,4 +114,61 @@ pub async fn lock_when(count: i64, rounds: i64) -> i64 {
     });
     putting.await.unwrap();
     taking.await.unwrap()
+}
+
+// `await-when`: the list of `lock-when` between two tasks, which give their threads back while they wait: a lock and
+// `Notify`, as the documentation of Tokio makes a channel of them.
+#[derive(Default)]
+struct Shelf {
+    items: Mutex<Vec<i64>>,
+    filled: Notify,
+    emptied: Notify,
+}
+
+impl Shelf {
+    // Whether there was room for it.
+    fn add(&self, item: i64, most: usize) -> bool {
+        let mut items = self.items.lock();
+        if items.len() == most {
+            return false;
+        }
+        items.push(item);
+        true
+    }
+
+    fn take(&self) -> Option<i64> {
+        self.items.lock().pop()
+    }
+}
+
+async fn fills(shelf: Arc<Shelf>, most: usize, rounds: i64) {
+    for i in 0..rounds {
+        while !shelf.add(i, most) {
+            shelf.emptied.notified().await;
+        }
+        shelf.filled.notify_one();
+    }
+}
+
+async fn empties(shelf: Arc<Shelf>, rounds: i64) -> i64 {
+    let mut sum = 0;
+    for _ in 0..rounds {
+        let item = loop {
+            if let Some(item) = shelf.take() {
+                break item;
+            }
+            shelf.filled.notified().await;
+        };
+        sum += item;
+        shelf.emptied.notify_one();
+    }
+    sum
+}
+
+pub async fn await_when(count: i64, rounds: i64) -> i64 {
+    let shelf = Arc::new(Shelf::default());
+    let filling = tokio::spawn(fills(Arc::clone(&shelf), count as usize, rounds));
+    let sum = empties(shelf, rounds).await;
+    filling.await.unwrap();
+    sum
 }
