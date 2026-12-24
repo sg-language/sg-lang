@@ -1,0 +1,225 @@
+// An item goes straight to the one that waits for it, and that of a waiting sender goes into the
+// channel as another is taken out. None may be lost or come twice, those of one sender keep their
+// order, and nobody is left asleep beside room or an item: here senders and receivers of every kind,
+// a `select`, a task and a thread, wait on channels with room for one.
+struct Seen {
+    // The last item of each sender, by channel: one that sends into two keeps its order in each.
+    List<int> last
+    int count
+    long sum
+
+    // The items of sender `s` are s * 100000, s * 100000 + 1, ...
+    void add(ref this, int item, int channel) {
+        var s = item / 100000 * 2 + channel
+        while this.last.length() <= s {
+            this.last.add(-1)
+        }
+        if item <= this.last[s] {
+            print($"{item} after {this.last[s]}")
+        }
+        this.last[s] = item
+        this.count += 1
+        this.sum += item
+    }
+}
+
+async void sends(Sender<int> out, int from, int count) {
+    for i in from..from + count {
+        _ = await out.sendAsync(i)
+    }
+}
+
+async void offers(Sender<int> out, int from, int count) {
+    for i in from..from + count {
+        await select {
+            out.send(i) => {}
+            ended => return
+        }
+    }
+}
+
+void blocks(Sender<int> out, int from, int count) {
+    for i in from..from + count {
+        _ = out.send(i)
+    }
+}
+
+// Each number into whichever of two channels takes it.
+async void either(Sender<int> a, Sender<int> b, int from, int count) {
+    for i in from..from + count {
+        await select {
+            a.send(i) => {}
+            b.send(i) => {}
+            ended => return
+        }
+    }
+}
+
+async Seen takes(Channel<int> numbers) {
+    var seen = Seen { last = List<int>(), count = 0, sum = 0 }
+    while true {
+        var item = await numbers.receiveAsync()
+        if item is null {
+            return seen
+        }
+        seen.add(item, 0)
+    }
+}
+
+async Seen takesBoth(Channel<int> a, Channel<int> b) {
+    var seen = Seen { last = List<int>(), count = 0, sum = 0 }
+    while true {
+        await select {
+            a.receive() as x => seen.add(x, 0)
+            b.receive() as x => seen.add(x, 1)
+            ended => return seen
+        }
+    }
+}
+
+// The channel is full, a `select` waits to send and a task behind it: each item taken lets one of
+// them go on, and none is forgotten.
+async int roomPassedOn() {
+    var numbers = Channel<int>(1)
+    var first = numbers.sender()
+    _ = await first.sendAsync(1)
+    var offering = offers(numbers.sender(), 2, 1)
+    await Task.delay(1)
+    var sending = sends(first, 3, 1)
+    await Task.delay(1)
+    var sum = 0
+    for _ in 0..3 {
+        sum = sum * 10 + (await numbers.receiveAsync() ?? 0)
+    }
+    await offering
+    await sending
+    return sum
+}
+
+async int takesOne(Channel<int> numbers) {
+    return await select {
+        numbers.receive() as x => x
+        ended => 0
+    }
+}
+
+// Two wait to receive one item each, and two are sent: the second goes in as the first is taken out,
+// and the one that waits for it is told. `open` stays, since the last sender to go wakes them all.
+async int itemPassedOn() {
+    var numbers = Channel<int>(1)
+    var open = numbers.sender()
+    var one = takesOne(numbers.clone())
+    var other = takesOne(numbers.clone())
+    await Task.delay(1)
+    await sends(open.clone(), 1, 2)
+    var sum = await one + await other
+    _ = await open.sendAsync(0)
+    return sum
+}
+
+// Three that offer in a `select` and three that send, and one that takes.
+async void oneTakes(int count) {
+    var numbers = Channel<int>(1)
+    var group = TaskGroup()
+    for s in 0..3 {
+        group.add(offers(numbers.sender(), s * 200000, count))
+        group.add(sends(numbers.sender(), s * 200000 + 100000, count))
+    }
+    var seen = await takes(numbers)
+    await group.whenAll()
+    print($"one: {seen.count} items, sum {seen.sum}")
+}
+
+async void selectTakes(int count) {
+    var a = Channel<int>(1)
+    var b = Channel<int>(1)
+    var group = TaskGroup()
+    group.add(sends(a.sender(), 0, count))
+    group.add(offers(b.sender(), 100000, count))
+    group.add(either(a.sender(), b.sender(), 200000, count))
+    group.add(sends(b.sender(), 300000, count))
+    var thread = Task.run(blocks, a.sender(), 400000, count)
+    var seen = await takesBoth(a, b)
+    await group.whenAll()
+    await thread
+    print($"select: {seen.count} items, sum {seen.sum}")
+}
+
+async void manyTake(int count) {
+    var a = Channel<int>(1)
+    var b = Channel<int>(1)
+    var group = TaskGroup()
+    for s in 0..2 {
+        group.add(sends(a.sender(), s * 300000, count))
+        group.add(offers(b.sender(), s * 300000 + 100000, count))
+        group.add(either(a.sender(), b.sender(), s * 300000 + 200000, count))
+    }
+    var tasks = List<Task<Seen>>()
+    tasks.add(takes(a.clone()))
+    tasks.add(takes(b.clone()))
+    tasks.add(takesBoth(a.clone(), b.clone()))
+    tasks.add(takesBoth(b, a))
+    await group.whenAll()
+    var count2 = 0
+    long sum = 0
+    for seen in await Task.whenAll(tasks) {
+        count2 += seen.count
+        sum += seen.sum
+    }
+    print($"many: {count2} items, sum {sum}")
+}
+
+// Texts, for a receiver that gives up again and again: one it was handed is not lost with the wait.
+async void sendsTexts(Sender<string> out, int count) {
+    for i in 0..count {
+        _ = await out.sendAsync($"line {i}".toString())
+    }
+}
+
+async void givesUp(int count) {
+    var texts = Channel<string>(1)
+    var sender = sendsTexts(texts.sender(), count)
+    var next = 0
+    var turn = 0
+    while true {
+        turn += 1
+        var limit = CancellationSource()
+        var token = limit.token()
+        if turn % 3 == 0 {
+            limit.cancel()
+        }
+        var text = await select (token) {
+            texts.receive() as t => t
+            ended => break
+            cancelled => continue
+        }
+        if text != $"line {next}".toString() {
+            print($"{text} in place of line {next}")
+        }
+        next += 1
+    }
+    await sender
+    print($"gave up now and then: {next} texts")
+}
+
+async void main() {
+    var passed = 0
+    for _ in 0..20 {
+        var got = await roomPassedOn()
+        if got == 123 || got == 132 {
+            passed += 1
+        }
+    }
+    print($"room passed on: {passed}")
+    passed = 0
+    for _ in 0..20 {
+        if await itemPassedOn() == 3 {
+            passed += 1
+        }
+    }
+    print($"item passed on: {passed}")
+    await oneTakes(50)
+    await selectTakes(50)
+    await manyTake(50)
+    await givesUp(50)
+}

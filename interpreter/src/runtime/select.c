@@ -5,9 +5,15 @@ typedef struct {
     /* On a thread: its sleeper, made when a wait first goes in a list. */
     sg_sleeper* sleeper;
     bool slept;
+    /* An arm has been in the list of its channel. Most often none has, as the first one tried goes on. */
+    bool listed;
+    /* In the frame of an async function: as `fresh` of a wait. */
+    bool fresh;
     /* The wait of the arm chosen; -1: every channel has ended; -2: the token was cancelled. */
     int chosen;
     int state;
+    /* 1 while every arm waits and none has been handed to: who hands to an arm makes it 0. */
+    int open;
     /* Where it waits: the place of the panic when every task waits (`sg_awake`). */
     const char* loc;
 } sg_sel;
@@ -42,6 +48,8 @@ static inline void sg_sel_start(sg_sel* s, sg_chan_wait* waits, int* order, int 
     s->state = SG_WAITING;
     s->sleeper = NULL;
     s->slept = false;
+    s->listed = false;
+    s->open = 0;
     waits[0].token = token;
     waits[0].told = told;
 }
@@ -49,19 +57,9 @@ static inline void sg_sel_start(sg_sel* s, sg_chan_wait* waits, int* order, int 
 static int sg_sel_try(sg_chan* c, sg_chan_wait* w) {
     if (w->sends) {
         if (c->receivers == 0) return -1;
-        if (c->len == c->cap) return 0;
-        memcpy(sg_chan_slot(c, c->len), w->item, c->size);
-        c->len++;
-        sg_chan_wake(c, false, false);
-        return 1;
+        return sg_chan_put(c, w->item);
     }
-    if (c->len > 0) {
-        memcpy(w->item, sg_chan_slot(c, 0), c->size);
-        c->head = (c->head + 1) % c->cap;
-        c->len--;
-        sg_chan_wake(c, true, false);
-        return 1;
-    }
+    if (sg_chan_take(c, w->item)) return 1;
     return c->senders == 0 ? -1 : 0;
 }
 /* Every wait leaves the list it is in; one a waker took out first is marked. */
@@ -89,6 +87,16 @@ static void sg_sel_pass(sg_sel* s, int chosen) {
         sg_mtx_unlock(&w->chan->m);
     }
 }
+/* After a wait: the arm that was handed to, or -1, and from here on none is. That its item is there
+   is said by the mutex of its channel, which `sg_sel_unpark` takes. */
+static int sg_sel_handed(sg_sel* s) {
+    if (__atomic_exchange_n(&s->open, 0, __ATOMIC_ACQ_REL)) return -1;
+    sg_sel_unpark(s);
+    int chosen = 0;
+    while (!s->waits[chosen].handed) chosen++;
+    sg_sel_pass(s, chosen);
+    return chosen;
+}
 /* Whether the token of the select is cancelled, or its task let go (1692); the first wait goes
    on the token's list once. */
 static bool sg_sel_cut(sg_chan_wait* w) {
@@ -100,7 +108,7 @@ static bool sg_sel_cut(sg_chan_wait* w) {
    behind those not looked at yet, once (choice 4109). Each is taken out of the list it was put in
    the round before, tried, and, when it cannot go on, put back, all under one lock of its channel.
    The arm whose work is done, -1 when every channel has ended, -2 when the token is cancelled
-   (looked at once no arm could go on), otherwise -3 with every wait in its list. */
+   (looked at once no arm could go on), otherwise -3 with every wait in its list, open to be handed to. */
 static int sg_sel_round(sg_sel* s) {
     int n = s->n;
     for (int i = 0; i < n; i++) s->order[i] = i;
@@ -135,13 +143,17 @@ static int sg_sel_round(sg_sel* s) {
                 for (int j = 0; j < n; j++) s->waits[j].thread = s->sleeper;
                 s->slept = true;
             }
+            w->open = &s->open;
             sg_chan_list(w->chan, w);
             w->parked = true;
+            s->listed = true;
         }
         sg_mtx_unlock(&w->chan->m);
         if (r == 1) {
-            sg_sel_unpark(s);
-            sg_sel_pass(s, i);
+            if (s->listed) {
+                sg_sel_unpark(s);
+                sg_sel_pass(s, i);
+            }
             return i;
         }
         ended += r < 0;
@@ -156,6 +168,7 @@ static int sg_sel_round(sg_sel* s) {
         return SG_SEL_CANCELLED;
     }
     for (int i = 0; i < n; i++) s->waits[i].woke = false;
+    __atomic_store_n(&s->open, 1, __ATOMIC_RELEASE);
     return SG_SEL_WAIT;
 }
 /* `select` on a thread: the arm chosen, -1 or -2. The thread's sleeper is told it was not woken
@@ -170,6 +183,8 @@ static int sg_select(sg_sel* s) {
         r = sg_sel_round(s);
         if (r != SG_SEL_WAIT) break;
         sg_sleeper_wait(&z, s->loc);
+        r = sg_sel_handed(s);
+        if (r >= 0) break;
     }
     sg_chan_done(&s->waits[0]);
     if (s->slept) {
@@ -177,11 +192,10 @@ static int sg_select(sg_sel* s) {
     }
     return r;
 }
-/* `await select` in the frame of an async function: looked at where it starts and each time
-   the task is woken, until an arm is chosen (`chosen`). */
-static bool sg_sel_ready(sg_sel* s) {
-    if (s->state != SG_WAITING) return true;
-    int r = sg_sel_round(s);
+/* `await select` in the frame of an async function: looked at where it starts (`sg_sel_look`) and
+   each time the task is woken (`sg_sel_ready`), until an arm is chosen (`chosen`). */
+static bool sg_sel_look(sg_sel* s, int r) {
+    if (r < 0) r = sg_sel_round(s);
     if (r == SG_SEL_WAIT) {
         sg_job_waits(s->waits[0].d.job, s->loc);
         return false;
@@ -191,7 +205,12 @@ static bool sg_sel_ready(sg_sel* s) {
     sg_chan_done(&s->waits[0]);
     return true;
 }
+static bool sg_sel_ready(sg_sel* s) {
+    if (s->state != SG_WAITING) return true;
+    if (sg_chan_first(&s->fresh, s->waits[0].d.job)) return false;
+    return sg_sel_look(s, sg_sel_handed(s));
+}
 static inline void sg_sel_begin(sg_sel* s) {
     for (int i = 0; i < s->n; i++) s->waits[i].d.job = sg_job_now;
-    (void)sg_sel_ready(s);
+    s->fresh = !sg_sel_look(s, -1);
 }
