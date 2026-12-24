@@ -239,7 +239,7 @@ static void clock_is_left(void) {
     for (int i = 0; i < 100; i++) sg_heap_remove(&later[i]);
     for (int i = 100; i < 200; i++) {
         clock_put(&later[i], now + 2 * hour);
-        if (sg_heap[0] != &later[i] || sg_clock_until != now + hour) hurt("the clock is woken though it wakes sooner");
+        if (sg_delays.all[0] != &later[i] || sg_clock_until != now + hour) hurt("the clock is woken though it wakes sooner");
         sg_heap_remove(&later[i]);
     }
     clock_put(&last, now + hour / 2);
