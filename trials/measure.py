@@ -134,6 +134,9 @@ JSON_INPUTS = {
     **{f"{kind}": (kind, 100, f"{kind}-100.json", 2) for kind in ("texts", "measures", "tiny", "shuffled", "shuffled-lines", "late", "large")},
     **{f"small-{kind}": (kind, 2, f"{kind}-2.json", 2) for kind in ("texts", "measures", "tiny", "shuffled", "shuffled-lines", "late", "large")},
     "texts-10": ("texts", 10, "texts-10.json", 2),
+    # The second input of `std/compression`: an answer of 16 KB a line (choice 4316).
+    "pages": ("pages", 100, "pages-100.ndjson", 2),
+    "small-pages": ("pages", 2, "pages-2.ndjson", 2),
 }
 JSON_SEED = 1
 
@@ -151,6 +154,21 @@ OTHER_INPUTS = {
     "many": "many-100000.zip",
     "small-many": "many-1000.zip",
     "small-random": "random-2.bin",
+    # The second inputs of `std/compression` and `std/zip`, and those of their newer cases (choice 4316).
+    "silesia": "silesia.bin",
+    "silesia-gz": "silesia.bin.gz",
+    "zeros": "zeros-100.bin",
+    "small-zeros": "zeros-2.bin",
+    "mixed": "mixed-1000.zip",
+    "small-mixed": "mixed-60.zip",
+    "deep": "deep-100000.zip",
+    "small-deep": "deep-1000.zip",
+    "document": "document.zip",
+    "package": "package.zip",
+    "one-log": "one-log-100.zip",
+    "small-one-log": "one-log-2.zip",
+    "one-film": "one-film-100.zip",
+    "small-one-film": "one-film-2.zip",
     "random-b64": "random-100.b64",
     "small-random-b64": "random-2.b64",
     # The second inputs of `std/encoding`, of another seed, and each 1,024 bytes in a Base64 of their own (choice 4306).
@@ -224,6 +242,24 @@ URL_SEED = 1
 DECIMAL_SEED = 1
 ORDER_SEED = 1
 DOS_TIME = (2026, 11, 20, 13, 45, 30)
+# Silesia, the files compressors are held to one another by: texts, programs, pictures, tables and a database. They are their
+# authors' own and not kept here, so they are fetched the first time a case names them, from a commit that does not
+# change, and each is held to its SHA-256 (choice 4316).
+SILESIA = "https://raw.githubusercontent.com/zlib-ng/corpora/fd01e05b0e8d1736e7178427297f3790402d4bf4/silesia/"
+SILESIA_FILES = {
+    "dickens": "ed4ba0a1380a45ea8ecf3ac472eec9968a92946e0a413b9a82b13fca794d9496",
+    "mozilla": "657fc3764b0c75ac9de9623125705831ebbfbe08fed248df73bc2dc66e2a963b",
+    "mr": "68637ed52e3e4860174ed2dc0840ac77d5f1a60abbcb13770d5754e3774d53e6",
+    "nci": "fc63a31770947b8c2062d3b19ca94c00485a232bb91b502021948fee983e1635",
+    "ooffice": "e7ee013880d34dd5208283d0d3d91b07f442e067454276095ded14f322a656eb",
+    "osdb": "60f027179302ca3ad87c58ac90b6be72ec23588aaa7a3b7fe8ecc0f11def3fa3",
+    "reymont": "0eac0114a3dfe6e2ee1f345a0f79d653cb26c3bc9f0ed79238af4933422b7578",
+    "samba": "93ba07bc44d8267789c1d911992f40b089ffa2140b4a160fac11ccae9a40e7b2",
+    "sao": "c2d0ea2cc59d4c21b7fe43a71499342a00cbe530a1d5548770e91ecd6214adcc",
+    "webster": "9f8366f4895f9d11c53717e91b9c1e8f4e71d7c8442e76e5b98d2ac7728942de",
+    "x-ray": "7de9fce1405dc44ae5e6813ed21cd5751e761bd4265655a005d39b9685d1c9ad",
+    "xml": "0e82e54e695c1938e4193448022543845b33020c8be6bf3bf3ead2224903e08c",
+}
 # The files `core` reads: placeholder -> (the maker in `inputs/`, its arguments, file name). Those of seed 1
 # are measured, those of seed 2 are the second inputs (choice 4062), of another shape too. `dna-N` is what the
 # program `fasta` writes for N, which is the input the public benchmark gives `knucleotide`.
@@ -530,18 +566,81 @@ def kv_input(placeholder):
     return path
 
 
-def zip_of_parts(text):
-    """The archive `std/zip` writes: the text in parts of 10,000 bytes."""
-    return [(f"logs/part-{n:05d}.txt", text[at:at + 10000]) for n, at in enumerate(range(0, len(text), 10000))]
+def zip_of_parts(text, size):
+    """The archive `std/zip` writes: the text in parts of `size` bytes."""
+    return [(f"logs/part-{n:05d}.txt", text[at:at + size]) for n, at in enumerate(range(0, len(text), size))]
 
 
 def write_zip(path, entries):
+    """An archive of `entries`, each its name, its bytes and, where it is not deflated, `ZIP_STORED`."""
     import zipfile
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-        for name, data in entries:
+    partial = path.with_name(path.name + ".part")
+    with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+        for name, data, *method in entries:
             info = zipfile.ZipInfo(name, DOS_TIME)
-            info.compress_type = zipfile.ZIP_DEFLATED
+            info.compress_type = method[0] if method else zipfile.ZIP_DEFLATED
             z.writestr(info, data, compresslevel=6)
+    partial.rename(path)
+
+
+def zip_entries(placeholder):
+    """What an archive of the newer cases of `std/zip` holds (choice 4316), the same on every machine."""
+    from zipfile import ZIP_STORED
+    small = placeholder.startswith("small-")
+    kind = placeholder.removeprefix("small-")
+    rng = random.Random(f"zip-{kind}")
+    if kind == "one-log":
+        return [("server.log", (small_input() if small else text_input()).read_bytes())]
+    if kind == "one-film":
+        return [("film.mp4", other_input("small-bytes" if small else "bytes").read_bytes(), ZIP_STORED)]
+    if kind == "deep":
+        return [(f"Arşiv/2026/müşteri-{i // 10000:02d}/proje-{i // 1000 % 10}/ölçümler/日本支社/図面/Zeichnungen für Größe {i // 100 % 10}/"
+                 f"fotoğraf-{i:06d}.txt", f"entry {i}\n".encode()) for i in range(1000 if small else 100000)]
+    if kind == "mixed":
+        # Texts deflated and pictures, which are compressed already, stored, as the tools people pack with do.
+        texts = other_input("small-access" if small else "access").read_bytes()
+        pictures = other_input("small-bytes" if small else "bytes").read_bytes()
+        entries = []
+        for i in range(60 if small else 1000):
+            size = round(math.exp(rng.uniform(math.log(100), math.log(100_000 if small else 1_000_000))))
+            source = pictures if i % 2 else texts
+            at = rng.randrange(len(source) - size)
+            entries.append((f"photos/{i:04d}.jpg", source[at:at + size], ZIP_STORED) if i % 2 else (f"logs/{i:04d}.log", source[at:at + size]))
+        return entries
+    words = ("the order of a customer was sent on time and paid by card after we had found what was missing from their letter in "
+             "March while another office kept its own list with prices that nobody there could explain to us").split()
+
+    def text(size, before, after):
+        out = ""
+        while len(out) < size:
+            out += before + " ".join(rng.choices(words, k=rng.randrange(4, 30))) + after
+        return out.encode()
+
+    if kind == "package":
+        return [(f"package/dist/module-{i // 100:02d}/part-{i:04d}.js", text(rng.randrange(500, 4000), "exports.say(\"", "\")\n")) for i in range(2000)]
+    # A document as Word writes one: the text, and beside it what every document has.
+    paragraph = ('<w:p w:rsidR="00A77B3E"><w:pPr><w:spacing w:after="120"/></w:pPr><w:r><w:t xml:space="preserve">', "</w:t></w:r></w:p>")
+    sizes = {"[Content_Types].xml": 1500, "_rels/.rels": 600, "word/document.xml": 40000, "word/_rels/document.xml.rels": 1200,
+             "word/styles.xml": 30000, "word/settings.xml": 3000, "word/webSettings.xml": 600, "word/fontTable.xml": 1600,
+             "word/numbering.xml": 9000, "word/theme/theme1.xml": 8000, "word/footnotes.xml": 1500, "word/endnotes.xml": 1500,
+             "word/header1.xml": 1200, "word/footer1.xml": 1200, "word/comments.xml": 2500, "docProps/core.xml": 700,
+             "docProps/app.xml": 700, "docProps/custom.xml": 500, "customXml/item1.xml": 300}
+    return [*((name, text(size, *paragraph)) for name, size in sizes.items()), ("word/media/image1.jpeg", rng.randbytes(30000), ZIP_STORED)]
+
+
+def silesia():
+    """The files of Silesia one after another, each fetched and held to its SHA-256."""
+    import urllib.request
+
+    def fetched(name):
+        with urllib.request.urlopen(SILESIA + name, timeout=300) as answer:
+            data = answer.read()
+        if hashlib.sha256(data).hexdigest() != SILESIA_FILES[name]:
+            sys.exit(f"{SILESIA}{name} is not the file it was")
+        return data
+
+    with concurrent.futures.ThreadPoolExecutor(6) as pool:
+        return b"".join(pool.map(fetched, SILESIA_FILES))
 
 
 def base64_lines(source):
@@ -564,6 +663,15 @@ def other_input(placeholder):
             subprocess.run([maker, "2" if placeholder.startswith("small-") else "100", seed], stdout=f, check=True)
     elif placeholder in ("bytes-lines", "small-bytes-lines"):
         path.write_bytes(base64_lines(other_input(placeholder.removesuffix("-lines")).read_bytes()))
+    elif placeholder == "silesia":
+        data = silesia()
+        path.write_bytes(data)
+    elif placeholder == "silesia-gz":
+        path.write_bytes(gzip.compress(other_input("silesia").read_bytes(), compresslevel=6, mtime=0))
+    elif placeholder in ("zeros", "small-zeros"):
+        path.write_bytes(bytes(100_000_000 if placeholder == "zeros" else 2_000_000))
+    elif placeholder.removeprefix("small-") in ("mixed", "deep", "document", "package", "one-log", "one-film"):
+        write_zip(path, zip_entries(placeholder))
     elif placeholder == "bad-lines":
         path.write_bytes(b"QUJD\nQU!D\n")
     elif placeholder in ("random-b64", "small-random-b64"):
@@ -634,12 +742,11 @@ def other_input(placeholder):
         source = text_input() if placeholder == "text-gz" else small_input()
         path.write_bytes(gzip.compress(source.read_bytes(), compresslevel=6, mtime=0))
     elif placeholder == "records-lines":
-        json_input("lines")
         with open(path, "wb") as f:
-            subprocess.run([OUT / "json-input", "lines", "37", str(JSON_SEED)], stdout=f, check=True)
+            subprocess.run([json_maker(), "lines", "37", str(JSON_SEED)], stdout=f, check=True)
     elif placeholder in ("parts", "small-parts"):
         source = text_input() if placeholder == "parts" else small_input()
-        write_zip(path, zip_of_parts(source.read_bytes()))
+        write_zip(path, zip_of_parts(source.read_bytes(), 10000))
     else:
         count = 100000 if placeholder == "many" else 1000
         write_zip(path, [(f"dir-{i // 1000:03d}/file-{i:06d}.txt", f"entry {i}\n".encode()) for i in range(count)])
@@ -707,15 +814,20 @@ def jq_input(placeholder):
     raise KeyError(placeholder)
 
 
+def json_maker():
+    """The program that makes the documents, built again where it is older than its source, which gains a kind now and then."""
+    source, maker = TRIALS / "inputs" / "json.sg", OUT / "json-input"
+    if not maker.exists() or maker.stat().st_mtime < source.stat().st_mtime:
+        run([SG, "build", source, "--release", "-o", maker])
+    return maker
+
+
 def json_input(placeholder):
     kind, megabytes, name, *seed = JSON_INPUTS[placeholder]
     path = OUT / name
     if not path.exists():
-        maker = OUT / "json-input"
-        if not maker.exists():
-            run([SG, "build", TRIALS / "inputs" / "json.sg", "--release", "-o", maker])
         with open(path, "wb") as f:
-            subprocess.run([maker, kind, str(megabytes), str(*seed or [JSON_SEED])], stdout=f, check=True)
+            subprocess.run([json_maker(), kind, str(megabytes), str(*seed or [JSON_SEED])], stdout=f, check=True)
     return path
 
 
@@ -1120,33 +1232,67 @@ TRIALS_CASES = {
     "std/compression": {
         "check": [
             ("a small text, compressed", ["compress", "{small}", "{out}"], None, "gzip"),
+            ("a small text, compressed at level 1", ["fast", "{small}", "{out}"], None, "gzip"),
             ("an empty file, compressed", ["compress", "{empty}", "{out}"], None, "gzip"),
+            ("an empty file, compressed at level 1", ["fast", "{empty}", "{out}"], None, "gzip"),
+            ("bytes that do not compress, compressed at level 1", ["fast", "{small-random}", "{out}"], None, "gzip"),
+            ("zeros, compressed", ["compress", "{small-zeros}", "{out}"], None, "gzip"),
+            ("small records, compressed at level 1", ["fast", "{small-records}", "{out}"], None, "gzip"),
             ("a small text, opened", ["decompress", "{small-gz}"], None),
             ("records of a small file", ["records", "{small-lines}"], None, "stderr"),
+            ("answers of 16 KB", ["records", "{small-pages}"], None, "stderr"),
             ("not gzip", ["decompress", "{readme}"], None),
             ("a missing file", ["compress", "missing.txt", "{out}"], None),
             ("a wrong use", ["compress", "{small}"], None),
         ],
         "measure": [
             ("100 MB of a log, compressed", ["compress", "{text}", "{out}"], None, "gzip"),
+            ("100 MB of a log, compressed at level 1", ["fast", "{text}", "{out}"], None, "gzip"),
             ("100 MB of a log, opened", ["decompress", "{text-gz}"], None),
             ("99,640 records, each compressed and opened", ["records", "{records-lines}"], None, "stderr"),
             ("100 MB that do not compress, compressed", ["compress", "{random}", "{out}"], None, "gzip"),
         ],
+        "closing": [
+            ("the 211 MB of Silesia, compressed", ["compress", "{silesia}", "{out}"], None, "gzip"),
+            ("100 MB of records in JSON, compressed at level 1", ["fast", "{records}", "{out}"], None, "gzip"),
+            ("the 211 MB of Silesia, opened", ["decompress", "{silesia-gz}"], None),
+            ("6,153 answers of 16 KB, each compressed and opened", ["records", "{pages}"], None, "stderr"),
+            ("100 MB of zeros, compressed", ["compress", "{zeros}", "{out}"], None, "gzip"),
+        ],
     },
     "std/zip": {
         "check": [
-            ("a small archive, written", ["write", "{small}", "{out}"], None, "zip"),
+            ("a small archive, written", ["write", "{small}", "10000", "{out}"], None, "zip"),
+            ("an archive of large entries, written", ["write", "{small-access}", "600000", "{out}"], None, "zip"),
+            ("an archive of nothing, written", ["write", "{empty}", "10000", "{out}"], None, "zip"),
             ("a small archive, read", ["read", "{small-parts}"], None),
+            ("entries of many sizes, half of them stored, read", ["read", "{small-mixed}"], None),
             ("1,000 entries, listed", ["list", "{small-many}"], None),
+            ("1,000 entries deep in folders, listed", ["list", "{small-deep}"], None),
+            ("a document opened for one entry", ["open", "{document}", "3", "word/document.xml"], None),
+            ("a package of 2,000 files opened for one", ["open", "{package}", "3", "package/dist/module-15/part-1503.js"], None),
+            ("an entry stored in a document", ["open", "{document}", "3", "word/media/image1.jpeg"], None),
+            ("no such entry", ["open", "{document}", "3", "word/none.xml"], None),
+            ("one log, copied out", ["copy", "{small-one-log}", "{out}"], None, "first"),
+            ("one film, copied out", ["copy", "{small-one-film}", "{out}"], None, "first"),
             ("not an archive", ["read", "{readme}"], None),
             ("a missing archive", ["list", "missing.zip"], None),
             ("a wrong use", ["read"], None),
+            ("parts of no bytes", ["write", "{small}", "0", "{out}"], None),
         ],
         "measure": [
-            ("100 MB in 10,001 entries, written", ["write", "{text}", "{out}"], None, "zip"),
+            ("100 MB in 10,001 entries, written", ["write", "{text}", "10000", "{out}"], None, "zip"),
             ("10,001 entries, read", ["read", "{parts}"], None),
             ("100,000 entries, listed", ["list", "{many}"], None),
+            ("17,000 documents of 20 entries, each opened for one", ["open", "{document}", "17000", "word/document.xml"], None),
+            ("100 MB of a log, copied out", ["copy", "{one-log}", "{out}"], None, "first"),
+        ],
+        "closing": [
+            ("100 MB in 4 entries, written", ["write", "{access}", "26214400", "{out}"], None, "zip"),
+            ("1,000 entries of many sizes, half of them stored, read", ["read", "{mixed}"], None),
+            ("100,000 entries deep in folders, listed", ["list", "{deep}"], None),
+            ("1,300 packages of 2,000 files, each opened for one", ["open", "{package}", "1300", "package/dist/module-15/part-1503.js"], None),
+            ("100 MB stored, copied out", ["copy", "{one-film}", "{out}"], None, "first"),
         ],
     },
     "std/hash": {
@@ -1746,7 +1892,9 @@ RUST_FEATURES = {
 
 # The builds of Go beside the plain one, by the flags they are built with (choice 4047).
 GO_FLAGS = {"std/json": [("Go json/v2", ["-tags", "v2"])], "std/json_typed": [("Go json/v2", ["-tags", "v2"])],
-            "std/import": [("Go json/v2", ["-tags", "v2"])], "std/requests": [("Go json/v2", ["-tags", "v2"])]}
+            "std/import": [("Go json/v2", ["-tags", "v2"])], "std/requests": [("Go json/v2", ["-tags", "v2"])],
+            # The library people take in place of Go's for speed, with the same calls (choice 4316).
+            "std/compression": [("Go klauspost", ["-tags", "klauspost"])], "std/zip": [("Go klauspost", ["-tags", "klauspost"])]}
 
 # The files each build of Rust or Go leaves out of its lines, where one program holds two ways.
 LEFT_OUT = {
@@ -1755,6 +1903,8 @@ LEFT_OUT = {
     "std/json_typed": {"Go": {"json_v2.go"}, "Go json/v2": {"json_v1.go"}},
     "std/import": {"Go": {"json_v2.go"}, "Go json/v2": {"json_v1.go"}},
     "std/requests": {"Go": {"json_v2.go"}, "Go json/v2": {"json_v1.go"}},
+    "std/compression": {"Go": {"codec_klauspost.go"}, "Go klauspost": {"codec_std.go"}},
+    "std/zip": {"Go": {"codec_klauspost.go"}, "Go klauspost": {"codec_std.go"}},
     "std/command_line": {"Rust": {"with_lexopt.rs"}, "Rust lexopt": {"with_clap.rs"}},
 }
 
@@ -2184,6 +2334,7 @@ def verify(kind, args, error):
     """What a build wrote that the others may write another way, checked: (what it says, the
     note shown under the table, or None). `gzip`: `{out}` opens to the file compressed; `zip`:
     `{out}` is an archive whose every entry is the part of the file it should be, its CRC-32 right;
+    `first`: `{out}` is the first entry of the archive;
     `stderr`: the last word of the standard error, the bytes the program counted compressed;
     `base64`, `base64-lines`, `unbase64`, `unbase64-lines`, `nfc`, `nfd`, `address`, `same`, `upper`: `{out}` is what Python makes of
     the input."""
@@ -2202,6 +2353,11 @@ def verify(kind, args, error):
         same = out.read_bytes() == expected(kind, args[1])
         out.unlink()
         return f"what it wrote opens to its input: {same}".encode(), None
+    if kind == "first":
+        with zipfile.ZipFile(args[1]) as z:
+            same = out.read_bytes() == z.read(z.infolist()[0])
+        out.unlink()
+        return f"what it wrote opens to its input: {same}".encode(), None
     source = Path(args[1]).read_bytes()
     if kind == "gzip":
         try:
@@ -2211,7 +2367,7 @@ def verify(kind, args, error):
     else:
         try:
             with zipfile.ZipFile(out) as z:
-                same = z.testzip() is None and [(i.filename, z.read(i)) for i in z.infolist()] == zip_of_parts(source)
+                same = z.testzip() is None and [(i.filename, z.read(i)) for i in z.infolist()] == zip_of_parts(source, int(args[2]))
         except zipfile.BadZipFile as e:
             same = f"not an archive: {e}"
     out.unlink()

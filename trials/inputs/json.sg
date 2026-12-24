@@ -16,6 +16,10 @@
 //     late             a record a line, 20 KB of its history before the members a program asks for
 //     large            a record a line, of a megabyte each
 //
+// and, for the second input of `std/compression` (choice 4316):
+//
+//     pages            an answer a line, 44 records in each, 16 KB
+//
 // A record has whole numbers, numbers with a fraction, `true` and `false`, `null`, texts with
 // escapes and letters that are not ASCII, an array of texts, a nested object and an array of
 // objects. The polygons are in the shape of GeoJSON, as `canada.json` of the benchmarks of JSON:
@@ -255,9 +259,9 @@ void polygon(ref string out, ref Random random, long id) {
 
 void main(List<string> args) {
     var arrays = List<string> { "records", "numbers", "texts", "measures", "shuffled" }
-    var lined = List<string> { "lines", "tiny", "shuffled-lines", "late", "large" }
+    var lined = List<string> { "lines", "tiny", "shuffled-lines", "late", "large", "pages" }
     if args.length() != 3 || (!arrays.contains(args[0]) && !lined.contains(args[0])) {
-        printError("usage: json-input records|lines|numbers|texts|measures|tiny|shuffled|shuffled-lines|late|large <megabytes> <seed>")
+        printError("usage: json-input records|lines|numbers|texts|measures|tiny|shuffled|shuffled-lines|late|large|pages <megabytes> <seed>")
         exit(2)
     }
     var kind = read args[0]
@@ -295,6 +299,15 @@ void main(List<string> args) {
             late(ref out, ref random, id, 400, words, users, cities, events)
         } else if kind == "large" {
             late(ref out, ref random, id, 20_000, words, users, cities, events)
+        } else if kind == "pages" {
+            out.write($"{{\"page\":{count},\"of\":4096,\"items\":[")
+            for i in 0..44 {
+                if i > 0 {
+                    out.write(',')
+                }
+                record(ref out, ref random, id + (long)i, words, users, cities, events, false)
+            }
+            out.write("]}")
         } else {
             record(ref out, ref random, id, words, users, cities, events, kind == "texts")
         }
