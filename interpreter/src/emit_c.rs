@@ -17056,29 +17056,41 @@ impl<'a> Emitter<'a> {
         // statement, made in the condition with the lines it needs, and, when it owns
         // something, dropped with the statement's temporaries if it was made (choice 2344).
         // The flag is cleared by the drop, so a `while` that makes it again in its next round,
-        // or does not, drops each value once.
+        // or does not, drops each value once. What it was made from is kept as long, as after
+        // the first test of an `if`: the value may borrow from it.
         if let Some((mut decls, mut sets)) = late {
             let pre: String = self.pre.drain(before.0..).map(|line| format!("{line} ")).collect();
-            let (lets_go, post): (Vec<String>, Vec<String>) = self.post.drain(before.1..).partition(|line| lets_go_of_borrow(line));
+            let Some((places, pre)) = declared_first(&pre) else {
+                return Err(not_yet(expr.span, "an `is` with names on a value made this way after the first `&&` or `||`"));
+            };
+            for Place { owned, declared, name } in places {
+                decls.push(match owned.filter(|_| self.cleaned.contains(&name)) {
+                    Some(held) => format!("SG_OWNED({held}) {declared} = {{ 0 }}; (void)sg_move_{held}(&{name});"),
+                    None => format!("{declared};"),
+                });
+            }
+            let (lets_go, mut kept): (Vec<String>, Vec<String>) = self.post.drain(before.1..).partition(|line| lets_go_of_borrow(line));
             self.post.extend(lets_go);
-            let post: String = post.into_iter().rev().map(|line| format!("{line} ")).collect();
             let declared = self.owned(&ctype, &expr.ty, &temp);
             decls.push(match self.cleaned.contains(&temp) {
                 // Bytes that are all zero are a value of a type with `dispose`: it starts as moved out.
                 true => format!("{declared} = {{ 0 }}; (void){};", self.move_of(&expr.ty, &temp)),
                 false => format!("{ctype} {temp};"),
             });
-            let made = match self.droppable(&expr.ty) {
-                true => {
+            if self.droppable(&expr.ty) {
+                kept.push(self.drop_of(&expr.ty, &temp));
+            }
+            let made = match kept.is_empty() {
+                true => String::new(),
+                false => {
                     decls.push(format!("bool {temp}m = false;"));
-                    self.post.push(format!("if ({temp}m) {{ {temp}m = false; {} }}", self.drop_of(&expr.ty, &temp)));
+                    self.post.push(format!("if ({temp}m) {{ {temp}m = false; {} }}", newest_first(&kept)));
                     format!(" {temp}m = true;")
                 }
-                false => String::new(),
             };
-            sets.push(match (pre.is_empty() && post.is_empty(), made.is_empty()) {
-                (true, true) => format!("{temp} = {value}"),
-                _ => format!("({{ {pre}{temp} = {value};{made} {post}}})"),
+            sets.push(match pre.is_empty() && made.is_empty() {
+                true => format!("{temp} = {value}"),
+                false => format!("({{ {pre}{temp} = {value};{made} }})"),
             });
             self.late = Some((decls, sets));
             return Ok(temp);
@@ -21124,6 +21136,97 @@ pub(crate) fn holds_many(ty: &Ty) -> bool {
 /// do (choice 2351), since what was made later may borrow from what was made before it.
 fn newest_first(lines: &[String]) -> String {
     lines.iter().rev().map(String::as_str).collect::<Vec<_>>().join(" ")
+}
+
+/// A variable of C that lines written for a value declare.
+struct Place {
+    /// `string` of `SG_OWNED(string)` in front of it (see `owned`).
+    owned: Option<String>,
+    /// `sg_string sg_t4`, or `void* sg_t4[2]`.
+    declared: String,
+    name: String,
+}
+
+/// The variables that `lines` declare on a statement of their own, and the lines with each set
+/// where it was declared, to be declared before them: what the lines make then outlives the block
+/// they stand in. `None` where a declaration cannot be written so.
+fn declared_first(lines: &str) -> Option<(Vec<Place>, String)> {
+    let toks = c_tokens(lines);
+    let word = |at: usize| toks.get(at).map_or("", |tok| &lines[tok.1..tok.2]);
+    let kind = |at: usize| toks.get(at).map(|tok| tok.0);
+    let (mut places, mut out, mut copied) = (Vec::new(), String::new(), 0);
+    let (mut depth, mut starts, mut at) = (0, true, 0);
+    while at < toks.len() {
+        let statement = starts && depth == 0;
+        starts = false;
+        match toks[at].0 {
+            CTok::Punct(b'(' | b'[' | b'{') => depth += 1,
+            CTok::Punct(b')' | b']') => depth -= 1,
+            CTok::Punct(b'}') => {
+                depth -= 1;
+                starts = true;
+            }
+            CTok::Punct(b';') => starts = true,
+            CTok::Ident if statement => {
+                let begin = toks[at].1;
+                let marked = matches!(word(at), "SG_OWNED" | "SG_OWNED_LEFT");
+                let first = if marked { at + 4 } else { at };
+                // A type of one word or more, stars, and the name.
+                let (mut end, mut words) = (first, 0);
+                while let Some(next) = kind(end) {
+                    match next {
+                        CTok::Ident if !NOT_TYPES.contains(&word(end)) => words += 1,
+                        CTok::Punct(b'*') => {}
+                        _ => break,
+                    }
+                    end += 1;
+                }
+                let named = words >= 2 && end > first && kind(end - 1) == Some(CTok::Ident);
+                let sets = kind(end) == Some(CTok::Punct(b'=')) && kind(end + 1) != Some(CTok::Punct(b'='));
+                if named && (sets || matches!(kind(end), Some(CTok::Punct(b';' | b'[' | b',')))) {
+                    if word(first) == "__auto_type" || kind(end) == Some(CTok::Punct(b',')) {
+                        return None;
+                    }
+                    let mut after = end;
+                    if kind(end) == Some(CTok::Punct(b'[')) {
+                        while kind(after) != Some(CTok::Punct(b']')) {
+                            after += 1;
+                        }
+                        after += 1;
+                        // An array is only declared so: C sets none as a whole.
+                        if kind(after) != Some(CTok::Punct(b';')) {
+                            return None;
+                        }
+                    }
+                    let name = word(end - 1).to_string();
+                    let ty = lines[toks[first].1..toks[end - 1].1].trim();
+                    places.push(Place {
+                        owned: marked.then(|| word(at + 2).to_string()),
+                        declared: lines[toks[first].1..toks[after - 1].2].to_string(),
+                        name: name.clone(),
+                    });
+                    out.push_str(&lines[copied..begin]);
+                    if sets {
+                        out.push_str(&format!("{name} = "));
+                        // `T t = { 0 };` names no type where it is set.
+                        if kind(end + 1) == Some(CTok::Punct(b'{')) {
+                            out.push_str(&format!("({ty})"));
+                        }
+                        copied = toks[end + 1].1;
+                        at = end;
+                    } else {
+                        copied = toks[after].2;
+                        starts = true;
+                        at = after;
+                    }
+                }
+            }
+            _ => {}
+        }
+        at += 1;
+    }
+    out.push_str(&lines[copied..]);
+    Some((places, out))
 }
 
 /// Whether a line of `post` lets go of a borrow of a `shared checked` value (`new_guard`).
