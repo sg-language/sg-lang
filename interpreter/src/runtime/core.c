@@ -527,25 +527,30 @@ static inline bool sg_stack_short(void) {
 #ifndef SG_MAIN_STACK
 #define SG_MAIN_STACK (((size_t)1 << 30) - ((size_t)1 << 20))
 #endif
+/* That thread never ends by itself: once `main` is done it ends the process (choice 4119). What it has of its own
+   lies in lists that other threads read, as those of the runtime do until the process is gone, and the system frees it
+   as soon as a thread ends. */
 typedef int (*sg_main_fn)(int, char**);
-typedef struct { sg_main_fn f; int argc; char** argv; int code; } sg_main_call;
+typedef struct { sg_main_fn f; int argc; char** argv; } sg_main_call;
 /* What a thread that ran `main`, or a task, lets go of when that ends. */
 static void sg_thread_let_go(void);
 #if defined(_WIN32)
 #include <process.h>
 static unsigned __stdcall sg_main_thread(void* given) {
     sg_main_call* c = (sg_main_call*)given;
-    c->code = c->f(c->argc, c->argv);
+    int code = c->f(c->argc, c->argv);
     sg_thread_let_go();
+    sg_leave(code);
     return 0;
 }
 __attribute__((unused)) static int sg_main_on_stack(sg_main_fn f, int argc, char** argv) {
-    sg_main_call c = { f, argc, argv, 0 };
+    sg_main_call c = { f, argc, argv };
     uintptr_t h = _beginthreadex(NULL, (unsigned)SG_MAIN_STACK, sg_main_thread, &c, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
     if (!h) return sg_leaves_with(f(argc, argv));
     WaitForSingleObject((HANDLE)h, INFINITE);
     CloseHandle((HANDLE)h);
-    return sg_leaves_with(c.code);
+    /* (Not reached: the thread ended the process.) */
+    return 1;
 }
 #else
 #include <sys/resource.h>
@@ -561,12 +566,13 @@ static void* sg_main_thread(void* given) {
     sg_guard_thread();
     sg_stack_apart();
     sg_main_call* c = (sg_main_call*)given;
-    c->code = c->f(c->argc, c->argv);
+    int code = c->f(c->argc, c->argv);
     sg_thread_let_go();
+    sg_leave(code);
     return NULL;
 }
 __attribute__((unused)) static int sg_main_on_stack(sg_main_fn f, int argc, char** argv) {
-    sg_main_call c = { f, argc, argv, 0 };
+    sg_main_call c = { f, argc, argv };
     pthread_attr_t attr;
     pthread_t thread;
     if (pthread_attr_init(&attr) != 0) return f(argc, argv);
@@ -576,7 +582,8 @@ __attribute__((unused)) static int sg_main_on_stack(sg_main_fn f, int argc, char
     pthread_attr_destroy(&attr);
     if (code != 0) return f(argc, argv);
     pthread_join(thread, NULL);
-    return c.code;
+    /* (Not reached: the thread ended the process.) */
+    return 1;
 }
 #endif
 #endif
