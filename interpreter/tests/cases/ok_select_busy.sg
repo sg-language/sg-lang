@@ -1,0 +1,151 @@
+// `select` on channels that many tasks use at once, so that a round often finds the channel of an
+// arm locked by another and looks at the other arms first: each item is received once, and none
+// is lost. Tasks that await, and threads that block.
+
+async void sends(Sender<long> out, long from, long to) {
+    for i in from..to {
+        if !await out.sendAsync(i) {
+            return
+        }
+    }
+}
+
+struct Got {
+    long count
+    long sum
+}
+
+// Receives from four channels until all have ended.
+async Got takes(Channel<long> a, Channel<long> b, Channel<long> c, Channel<long> d) {
+    long count = 0
+    long sum = 0
+    while true {
+        var got = await select {
+            a.receive() as x => x
+            b.receive() as x => x
+            c.receive() as x => x
+            d.receive() as x => x
+            ended => -1
+        }
+        if got < 0 {
+            return Got { count = count, sum = sum }
+        }
+        count += 1
+        sum += got
+    }
+}
+
+// Passes on what comes from one channel to whichever of two has room.
+async void passes(Channel<long> from, Sender<long> left, Sender<long> right) {
+    while true {
+        var x = await from.receiveAsync()
+        if x is null {
+            return
+        }
+        long item = x
+        await select {
+            left.send(item) => {}
+            right.send(item) => {}
+            ended => return
+        }
+    }
+}
+
+async void tasks(long room, long each) {
+    var a = Channel<long>((nint)room)
+    var b = Channel<long>((nint)room)
+    var c = Channel<long>((nint)room)
+    var d = Channel<long>((nint)room)
+    var first = Channel<long>((nint)room)
+    var toFirst = first.sender()
+    var toA = a.sender()
+    var toB = b.sender()
+    var toC = c.sender()
+    var toD = d.sender()
+    var takers = List<Task<Got>>()
+    for _ in 0..4 {
+        takers.add(takes(a.clone(), b.clone(), c.clone(), d.clone()))
+    }
+    var group = TaskGroup()
+    // Eight that send, two for each channel but the last two, which get theirs through `passes`.
+    group.add(sends(toA.clone(), 0, each))
+    group.add(sends(toA, each, 2 * each))
+    group.add(sends(toB.clone(), 2 * each, 3 * each))
+    group.add(sends(toB, 3 * each, 4 * each))
+    for i in 4..8 {
+        group.add(sends(toFirst.clone(), i * each, (i + 1) * each))
+    }
+    for _ in 0..2 {
+        group.add(passes(first.clone(), toC.clone(), toD.clone()))
+    }
+    _ = await toFirst.sendAsync(8 * each)
+    toFirst = Channel<long>(1).sender()
+    toC = Channel<long>(1).sender()
+    toD = Channel<long>(1).sender()
+    await group.whenAll()
+    long count = 0
+    long sum = 0
+    for got in await Task.whenAll(takers) {
+        count += got.count
+        sum += got.sum
+    }
+    long all = 8 * each + 1
+    print($"room {room}: {count == all} {sum == all * (all - 1) / 2}")
+}
+
+long takesOnThread(Channel<long> a, Channel<long> b) {
+    long sum = 0
+    while true {
+        select {
+            a.receive() as x => sum += x
+            b.receive() as x => sum += x
+            ended => return sum
+        }
+    }
+}
+
+void sendsOnThread(Sender<long> a, Sender<long> b, long from, long to) {
+    for i in from..to {
+        long item = i
+        select {
+            a.send(item) => {}
+            b.send(item) => {}
+            ended => return
+        }
+    }
+}
+
+async void threads(long room, long each) {
+    var a = Channel<long>((nint)room)
+    var b = Channel<long>((nint)room)
+    var toA = a.sender()
+    var toB = b.sender()
+    var takers = List<Task<long>>()
+    for _ in 0..2 {
+        var left = a.clone()
+        var right = b.clone()
+        takers.add(Task.run(takesOnThread, left, right))
+    }
+    var group = TaskGroup()
+    for i in 0..3 {
+        var left = toA.clone()
+        var right = toB.clone()
+        group.add(Task.run(sendsOnThread, left, right, i * each, (i + 1) * each))
+    }
+    toA = Channel<long>(1).sender()
+    toB = Channel<long>(1).sender()
+    await group.whenAll()
+    long sum = 0
+    for got in await Task.whenAll(takers) {
+        sum += got
+    }
+    long all = 3 * each
+    print($"threads, room {room}: {sum == all * (all - 1) / 2}")
+}
+
+async void main() {
+    await tasks(1, 400)
+    await tasks(8, 2000)
+    await threads(1, 300)
+    await threads(8, 1500)
+}

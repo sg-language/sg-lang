@@ -96,10 +96,11 @@ static bool sg_sel_cut(sg_chan_wait* w) {
     if (w->told && !w->thread && sg_job_cut()) return true;
     return w->token && !w->linked && sg_chan_link(w);
 }
-/* One round: the arms in a random order, each taken out of the list it was put in the round
-   before, tried, and, when it cannot go on, put back, all under one lock of its channel. The arm whose work is done, -1 when
-   every channel has ended, -2 when the token is cancelled (looked at once no arm could go on),
-   otherwise -3 with every wait in its list. */
+/* One round: the arms in a random order, but one whose channel is locked by another just now goes
+   behind those not looked at yet, once (choice 4109). Each is taken out of the list it was put in
+   the round before, tried, and, when it cannot go on, put back, all under one lock of its channel.
+   The arm whose work is done, -1 when every channel has ended, -2 when the token is cancelled
+   (looked at once no arm could go on), otherwise -3 with every wait in its list. */
 static int sg_sel_round(sg_sel* s) {
     int n = s->n;
     for (int i = 0; i < n; i++) s->order[i] = i;
@@ -110,10 +111,17 @@ static int sg_sel_round(sg_sel* s) {
         s->order[j] = t;
     }
     int ended = 0;
+    /* From here on in the order are those whose lock is waited for. */
+    int busy = n - 1;
     for (int k = 0; k < n; k++) {
         int i = s->order[k];
+        while (k < busy && !sg_mtx_trylock(&s->waits[i].chan->m)) {
+            s->order[k] = s->order[busy];
+            s->order[busy--] = i;
+            i = s->order[k];
+        }
         sg_chan_wait* w = &s->waits[i];
-        sg_mtx_lock(&w->chan->m);
+        if (k >= busy) sg_mtx_lock(&w->chan->m);
         /* Out of the list of the round before, under the same lock as the try. */
         if (w->parked) {
             if (w->listed) sg_chan_unlist(w->chan, w);

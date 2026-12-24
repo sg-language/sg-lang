@@ -1,20 +1,23 @@
 typedef struct sg_chan_wait sg_chan_wait;
+/* The lock is in one line of the processor's cache, with what never changes, and what changes under
+   it is in the next: those that wait for the lock look at its line again and again, and would take
+   the other one from the thread that holds the lock (choice 4108). */
+#define SG_CHAN_LINE 64
 typedef struct sg_chan {
     sg_mtx m;
-    int64_t senders;
-    int64_t receivers;
     int64_t cap;
-    int64_t head;
-    int64_t len;
     size_t size;
-    bool aligned;
     void (*drop)(void*);
+    unsigned char* items;
+    _Alignas(SG_CHAN_LINE) int64_t head;
+    int64_t len;
     /* Who waits to send and who waits to receive, first come first woken. */
     sg_chan_wait* to_send;
     sg_chan_wait* to_send_last;
     sg_chan_wait* to_receive;
     sg_chan_wait* to_receive_last;
-    unsigned char* items;
+    int64_t senders;
+    int64_t receivers;
 } sg_chan;
 /* One that waits on a channel: a thread (`thread`) or the async task of `d.job`. `d` is what a
    token's cancel ends, on the list of the token while `d.token` is set. `item` is what is sent,
@@ -54,7 +57,7 @@ SG_COLD static _Noreturn void sg_chan_huge(int64_t cap, size_t size, const char*
 static sg_chan* sg_chan_new(int64_t cap, size_t size, size_t align, void (*drop)(void*), const char* loc) {
     if (cap < 1) sg_panicf(loc, "a channel has room for at least one item, and this is %lld", (long long)cap);
     if (size == 0) size = 1;
-    if (align < 16) align = 16;
+    if (align < SG_CHAN_LINE) align = SG_CHAN_LINE;
     size_t front = (sizeof(sg_chan) + align - 1) & ~(align - 1);
     if ((uint64_t)cap > (PTRDIFF_MAX - front) / size) sg_chan_huge(cap, size, loc);
     sg_chan* c = sg_alloc(front + (size_t)cap * size, align);
@@ -64,7 +67,6 @@ static sg_chan* sg_chan_new(int64_t cap, size_t size, size_t align, void (*drop)
     c->receivers = 1;
     c->cap = cap;
     c->size = size;
-    c->aligned = align > 16;
     c->drop = drop;
     c->items = (unsigned char*)c + front;
     return c;
@@ -128,8 +130,7 @@ static void sg_chan_free(sg_chan_left* left) {
     sg_chan_items(left);
 #endif
     sg_mtx_destroy(&c->m);
-    if (c->aligned) sg_aligned_free(c);
-    else free(c);
+    sg_aligned_free(c);
 }
 /* An end lets go. The last of its kind wakes every one that waits on the other side, which now
    goes on alone; the last of all frees the block and drops what is left in it. */
