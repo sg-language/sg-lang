@@ -136,3 +136,30 @@ async long lockWhen(long count, long rounds) {
     await putting
     return sum
 }
+
+// `await-when`: the list of `lock-when` between two async functions, which give their threads back while they wait.
+async void fills(shared locked Room room, long rounds) {
+    for i in 0..rounds {
+        await lock room as r when r.items.length() < r.most {
+            r.items.add(i)
+        }
+    }
+}
+
+async long empties(shared locked Room room, long rounds) {
+    long sum = 0
+    for _ in 0..rounds {
+        await lock room as r when r.items.length() > 0 {
+            sum += r.items.removeLast() ?? 0
+        }
+    }
+    return sum
+}
+
+async long awaitWhen(long count, long rounds) {
+    var room = new shared locked Room { items = List<long>(), most = (nint)count }
+    var filling = fills(share room, rounds)
+    long sum = await empties(share room, rounds)
+    await filling
+    return sum
+}

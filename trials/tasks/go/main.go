@@ -34,6 +34,7 @@ var operations = map[string]func(count, rounds int64) int64{
 	"lock-map":      lockMap,
 	"atomic-shared": atomicShared,
 	"lock-when":     lockWhen,
+	"await-when":    lockWhen, // a goroutine always gives its thread back while it waits
 }
 
 func wrongUse() {

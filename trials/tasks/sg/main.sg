@@ -37,6 +37,7 @@ async long? run(string operation, long count, long rounds) {
         "lock-map" => await lockMap(count, rounds)
         "atomic-shared" => await atomicShared(count, rounds)
         "lock-when" => await lockWhen(count, rounds)
+        "await-when" => await awaitWhen(count, rounds)
         _ => null
     }
 }

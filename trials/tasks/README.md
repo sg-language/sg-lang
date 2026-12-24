@@ -16,11 +16,11 @@ stands beside them. How anything here is measured is in [How it is measured](../
   tasks and a thousand, one pair of tasks and four hundred pairs. A scheduler that is quick with one is often slow with the
   other.
 - They are in [`measure.py`](../measure.py) (`TASKS_OPERATIONS`) with their sizes, and were merged before the first number
-  was taken (choice 4057). A case changed after that is named [below](#changed-since).
+  was taken (choice 4057), all but `await-when`. That one, and what was changed after, is named [below](#changed-since).
 
 Each program prints a number that follows from its work, which must be the same in all three; that also keeps a compiler
 from taking the work away. The rounds are such that SG took about 0.4 s on the day it was written (choice 4094); the
-work is the same for all three, and the rounds are never changed for a result. The **time of the processor** stands
+work is the same for all three, and the rounds are never changed for a result; `await-when` has those of `lock-when`. The **time of the processor** stands
 beside the time on the clock in every table, since here a program can win time by keeping many cores busy.
 
 ## The operations
@@ -69,6 +69,7 @@ once more.
 | `lock-map` | COUNT tasks look sessions up in one map of 100,000; every tenth time one is changed | The table every service has | **Favours Go and Rust in what they may do**: they take a lock that lets readers in together (`sync.RWMutex`, `RwLock`), as their people would; SG has one kind of lock |
 | `atomic-shared` | COUNT tasks add to one atomic number | Counters | `shared atomic`; `atomic.Int64`; `AtomicI64`. **Favours Rust**, which makes everyone write an order, and for a counter people write `Relaxed`; SG's call with no order written keeps the strictest, as Go's only one does |
 | `lock-when` | A list with room for COUNT under a lock; one puts numbers in and waits while it is full, the other takes them out and waits while it is empty | Waiting for a value to become something, without a channel | `lock … when`; `sync.Cond`; `Condvar`, on threads that may be held (`spawn_blocking`) |
+| `await-when` | The same list between two tasks that give their threads back while they wait | The same wait in a service, where a thread held is a thread the others miss | `await lock … when` in async functions; Go's program is that of `lock-when`, since a goroutine always gives its thread back; a `Mutex` and `tokio::sync::Notify`, as Tokio's documentation makes a channel of them. **Added after numbers were seen**, see [below](#changed-since) |
 
 `mixed`, SplitMix64 over a place, makes the numbers and the work, so they are the same in every language.
 
@@ -136,7 +137,14 @@ python3 trials/measure.py --linux tasks    # on Linux, in a container (podman); 
 
 ## Changed since
 
-The programs and the measured inputs: nothing. Eight of the second inputs, all on 24 December 2026, because the old ones were run while SG was being
+**One operation was added when its numbers were known**, `await-when`, on 24 December 2026 (choice
+[4132](../../design/decisions/2026-12-24.md#a-list-waited-for-by-tasks)). `lock-when` holds a thread for each of its two in SG and in Rust,
+while Go's goroutines give theirs back, and SG was behind Go in it on servers with Linux. The other way of SG had been timed there
+against Go's program: with room for 100 it was level with Go or ahead on four servers, with room for 1000 Go was ahead. So
+`lock-when` stays as it is and counts as before, and `await-when` stands beside it. It has the first input of `lock-when`, and its second is at the end where Go was
+ahead, with room for 5000, which had not been run when it was chosen.
+
+The other programs and the measured inputs: nothing. Eight of the second inputs, all on 24 December 2026, because the old ones were run while SG was being
 mended, and a second input is there to show a case nobody looked at. Those in their place had not been run when they were chosen.
 
 | Operation | Second input before | Now | Choice |
