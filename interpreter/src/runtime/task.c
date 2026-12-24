@@ -1400,7 +1400,7 @@ static void sg_pool_size(void) {
 }
 static uint32_t sg_ring_len(sg_worker* w) {
     uint32_t head = __atomic_load_n(&w->head, __ATOMIC_ACQUIRE);
-    return __atomic_load_n(&w->tail, __ATOMIC_ACQUIRE) - head;
+    return __atomic_load_n(&w->tail, __ATOMIC_SEQ_CST) - head;
 }
 static bool sg_worker_has(sg_worker* w) {
     return sg_ring_len(w) > 0 || __atomic_load_n(&w->slot, __ATOMIC_SEQ_CST) != NULL;
@@ -1408,10 +1408,11 @@ static bool sg_worker_has(sg_worker* w) {
 static bool sg_pool_idle(void) {
     return __atomic_load_n(&sg_pool_shared, __ATOMIC_RELAXED) == 0 && !(sg_worker_now && sg_worker_has(sg_worker_now));
 }
-/* This thread puts a task on the back of its ring, which has room. */
+/* This thread puts a task on the back of its ring, which has room. The store is in the one order of
+   all such operations (`SEQ_CST`), for `sg_pool_notify`. */
 static void sg_ring_put(sg_worker* w, uint32_t tail, sg_task* job) {
     __atomic_store_n(&w->ring[tail % SG_RING], job, __ATOMIC_RELAXED);
-    __atomic_store_n(&w->tail, tail + 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&w->tail, tail + 1, __ATOMIC_SEQ_CST);
 }
 /* The same when the ring may be full: then its first half and the task go on the shared queue. */
 static void sg_ring_push(sg_worker* w, sg_task* job) {
@@ -1436,7 +1437,7 @@ static void sg_ring_push(sg_worker* w, sg_task* job) {
         if (sg_pool_last) sg_pool_last->next = first;
         else sg_pool_first = first;
         sg_pool_last = last;
-        __atomic_add_fetch(&sg_pool_shared, SG_RING / 2 + 1, __ATOMIC_RELEASE);
+        __atomic_add_fetch(&sg_pool_shared, SG_RING / 2 + 1, __ATOMIC_SEQ_CST);
         sg_mtx_unlock(&sg_pool_lock);
         return;
     }
@@ -1541,10 +1542,19 @@ static void sg_pool_start(int i, const char* at) {
     if (code != 0) sg_refused(code, "the pool of async tasks", at ? at : "");
 }
 /* Work is there: one more thread searches, unless one does or none is asleep. The thread asleep
-   last is woken (in its loop of the network, or on its condition), or a new one started. */
+   last is woken (in its loop of the network, or on its condition), or a new one started.
+   The state is only read where nobody is to be woken (choice 4114): each task put on a ring comes
+   here, and written each time, as in Tokio, the word went from core to core for nothing. No wake is
+   lost. The task is put, and then the state is read here; the last thread that searches stops
+   (`sg_pool_park`, `sg_worker_main`) by writing the state, and then looks at the rings and the
+   shared queue; and all four are `SEQ_CST`. So either this thread sees that nobody searches, or that
+   one sees the task. */
 static void sg_pool_notify(const char* at) {
     int most = __atomic_load_n(&sg_pool_most, __ATOMIC_ACQUIRE);
-    uint64_t state = __atomic_fetch_add(&sg_pool_state, 0, __ATOMIC_SEQ_CST);
+    uint64_t state = __atomic_load_n(&sg_pool_state, __ATOMIC_SEQ_CST);
+    if (state >= SG_SEARCHING || (uint32_t)state >= (uint32_t)most) return;
+    /* It will be written: the line is taken for that at once. */
+    state = __atomic_fetch_add(&sg_pool_state, 0, __ATOMIC_SEQ_CST);
     if (state >= SG_SEARCHING || (uint32_t)state >= (uint32_t)most) return;
     sg_mtx_lock(&sg_pool_lock);
     state = __atomic_load_n(&sg_pool_state, __ATOMIC_SEQ_CST);
@@ -1578,7 +1588,7 @@ static void sg_pool_notify(const char* at) {
 /* Whether any task waits for a thread: the last thread to stop searching looks once more before
    it sleeps, since a task put meanwhile woke nobody. */
 static bool sg_pool_any_work(void) {
-    if (__atomic_load_n(&sg_pool_shared, __ATOMIC_ACQUIRE) > 0) return true;
+    if (__atomic_load_n(&sg_pool_shared, __ATOMIC_SEQ_CST) > 0) return true;
     int n = __atomic_load_n(&sg_pool_threads, __ATOMIC_ACQUIRE);
     for (int i = 0; i < n; i++) {
         if (sg_worker_has(&sg_workers[i])) return true;
@@ -1784,7 +1794,7 @@ static void sg_pool_put(sg_task* job) {
     if (sg_pool_last) sg_pool_last->next = job;
     else sg_pool_first = job;
     sg_pool_last = job;
-    __atomic_add_fetch(&sg_pool_shared, 1, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&sg_pool_shared, 1, __ATOMIC_SEQ_CST);
     sg_mtx_unlock(&sg_pool_lock);
     sg_pool_notify(at);
 }

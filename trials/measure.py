@@ -702,14 +702,15 @@ def core_cases(which):
 # tasks, how much room in a channel. The second input is the other end of the same thing: few tasks in place of many, or
 # many in place of few. The rounds are such that SG took about 0.4 s when the trial was written (choice 4094), and are
 # never changed for a result. The second input of `lock-when` was room for 1 until 24 December 2026: it was run while SG was
-# being mended, which a second input never is, so another that had not been run took its place (choice 4113).
+# being mended, which a second input never is, so another that had not been run took its place (choice 4113). That of `group`,
+# 1000 tasks until the same day, went the same way (choice 4115).
 TASKS_OPERATIONS = {
     "run": ("work given to another thread and waited for", (1, 20_000), (1000, 20), [(50, 2)]),
     "run-all": ("pieces of a millisecond on every core", (1000, 5), (100, 45), [(4, 2)]),
     "start-many": ("tasks alive at once", (1_000_000, 1), (1000, 800), [(1000, 2)]),
     "tree": ("tasks that start ten tasks each", (1_000_000, 9), (1000, 8500), [(1, 1), (1000, 2)]),
     "call": ("an async function that never waits", (1_000_000, 450), (1000, 450_000), [(100, 3)]),
-    "group": ("tasks of which a thousand run at once", (1_000_000, 2), (1000, 650), [(5000, 2)]),
+    "group": ("tasks of which a thousand run at once", (1_000_000, 2), (2000, 325), [(5000, 2)]),
     "when-any": ("the first of many tasks to end", (1000, 850), (10, 150_000), [(100, 2)]),
     "ping-pong": ("two tasks that ask and answer", (1, 2_500_000), (1000, 10_000), [(1, 1000), (10, 100)]),
     "stream": ("numbers through a channel", (100, 10_000_000), (1, 3_000_000), [(100, 10_000), (1, 1000)]),
@@ -734,10 +735,11 @@ def tasks_cases(which):
 
 # The programs of the public benchmark (choice 4060): name -> (the arguments it is checked with, those it is
 # measured with, the second ones). They are the site's own; its largest are measured, but where they run for
-# more than a few seconds or less than a tenth of one.
+# more than a few seconds or less than a tenth of one. The second one of `coro-prime-sieve` is not the site's: the 1000
+# it has there was run while SG was being mended (choice 4115).
 PUBLIC_PROGRAMS = {
     "binarytrees": (["6", "10"], ["18"], ["15"]),
-    "coro-prime-sieve": (["1", "100"], ["4000"], ["1000"]),
+    "coro-prime-sieve": (["1", "100"], ["4000"], ["8000"]),
     "fannkuch-redux": (["7", "9"], ["10"], ["11"]),
     "fasta": (["1000", "25000"], ["2500000"], ["250000"]),
     "knucleotide": (["{dna-25000}"], ["{dna-2500000}"], ["{dna-250000}"]),

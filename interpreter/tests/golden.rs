@@ -1886,14 +1886,90 @@ async void main() {
     ends_on_two_threads(PROGRAM, "long-task-leaves-its-slot", "heard 190\n", "the task that one busy with another had woken was not taken from it");
 }
 
+/// A thread of the pool that goes to sleep as a task is put for it sees the task, or whoever put it
+/// wakes the thread (choice 4114). In each round `drives` wakes two tasks, of which the first goes on
+/// the ring of its thread, and keeps the thread until one of them has run on the other, which goes to
+/// sleep at about that moment: the rounds begin after waits of many lengths, most of them short. The
+/// clock's thread, which looks at the rings and would hide a wake that is lost for a millisecond or
+/// more, does not look here. With the last look of the thread that goes to sleep left out, the program
+/// stopped within a hundred thousand rounds nearly every time. A pool of two threads.
+#[test]
+fn compiled_no_wake_of_the_pool_is_lost() {
+    const PROGRAM: &str = r#"async void answers(Channel<long> asked, shared atomic long done, Sender<long> back) {
+    while true {
+        var i = await asked.receiveAsync()
+        if i is null {
+            return
+        }
+        _ = done.fetchAdd(1)
+        _ = await back.sendAsync(i)
+    }
+}
+
+async long drives(long rounds) {
+    long zero = 0
+    var done = new shared atomic zero
+    var back = Channel<long>(4)
+    var first = Channel<long>(1)
+    var second = Channel<long>(1)
+    var toFirst = first.sender()
+    var toSecond = second.sender()
+    var tasks = TaskGroup()
+    tasks.add(answers(first, share done, back.sender()))
+    tasks.add(answers(second, share done, back.sender()))
+    long random = 1
+    long idled = 0
+    for round in 0..rounds {
+        random = (random * 1103515245 + 12345) % 2147483648
+        long most = 1
+        for _ in 0..random / 4096 % 13 {
+            most *= 2
+        }
+        long x = 1
+        for i in 0..random / 65536 % most {
+            x = (x * 31 + i) % 1000003
+        }
+        idled += x % 2
+        long before = done.load()
+        _ = await toFirst.sendAsync(round)
+        _ = await toSecond.sendAsync(round)
+        while done.load() == before {
+        }
+        for _ in 0..2 {
+            _ = await back.receiveAsync()
+        }
+    }
+    toFirst = Channel<long>(1).sender()
+    toSecond = Channel<long>(1).sender()
+    await tasks.whenAll()
+    return idled
+}
+
+async void main() {
+    long idled = await drives(200000)
+    print(idled > 0)
+}
+"#;
+    const WATCH: &str = "static bool sg_pool_watch(void) {\n";
+    let c = sg::emit_c(PROGRAM, "no-wake-is-lost.sg", true).unwrap();
+    assert_eq!(c.matches(WATCH).count(), 1, "the look of the clock's thread at the pool is not where this test leaves it out");
+    let c = c.replace(WATCH, &format!("{WATCH}    if (sg_pool_threads > 0) return true;\n"));
+    c_ends_on_two_threads(&c, "no-wake-is-lost", "true\n", "a task was put for a thread that went to sleep, and nobody woke it");
+}
+
 /// A program compiled as `stem` with a pool of two threads, held to what it prints and to ending
 /// within 20 seconds; `why` says what went wrong when it does not.
 fn ends_on_two_threads(program: &str, stem: &str, prints: &str, why: &str) {
+    c_ends_on_two_threads(&sg::emit_c(program, &format!("{stem}.sg"), true).unwrap(), stem, prints, why);
+}
+
+/// The same for a program in C.
+fn c_ends_on_two_threads(c: &str, stem: &str, prints: &str, why: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let work = root.join("target").join("compiled");
     std::fs::create_dir_all(&work).unwrap();
     let (c_file, binary) = (work.join(format!("{stem}.c")), program_at(&work, stem));
-    std::fs::write(&c_file, sg::emit_c(program, &format!("{stem}.sg"), true).unwrap()).unwrap();
+    std::fs::write(&c_file, c).unwrap();
     let cc = c_command().args(["-std=c11", "-O1", "-DSG_POOL_MOST=2"]).args(warnings("")).arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
     assert!(cc.status.success(), "the C compiler rejected {stem}:\n{}", String::from_utf8_lossy(&cc.stderr));
     let mut child = std::process::Command::new(&binary).stdout(std::process::Stdio::piped()).spawn().unwrap();
