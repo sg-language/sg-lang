@@ -293,6 +293,58 @@ static void asked_for(void) {
     balanced("the count is off after tasks asked for");
     if (sg_tasks_ahead) hurt("a task still counts as ahead of its turn");
 }
+/* One that is asked for runs ahead of its turn while a core has a task nobody waits for, and has its turn once somebody
+   waits for all of them (choice 4133), or as soon as one that nobody waits for has a core again. */
+static int64_t let_go;
+static int held;
+static void stays(sg_task* t) {
+    __atomic_add_fetch(&held, 1, __ATOMIC_SEQ_CST);
+    while (__atomic_load_n(&let_go, __ATOMIC_SEQ_CST) <= ((work*)t)->from) rest(100000);
+    ((work*)t)->gives = ((work*)t)->from + 1;
+}
+static void in_turn(void) {
+    int cores = sg_cores();
+    work* holds = calloc((size_t)cores, sizeof *holds);
+    if (!holds) hurt("no memory");
+    let_go = held = 0;
+    /* `main` lets go of its core, as at a look: nobody waits for `main`. */
+    __atomic_sub_fetch(&sg_awake, __atomic_exchange_n(&sg_me.counts, 1, __ATOMIC_SEQ_CST) - 1, __ATOMIC_SEQ_CST);
+    for (int i = 0; i < cores; i++) starts(&holds[i], stays, i);
+    while (__atomic_load_n(&held, __ATOMIC_SEQ_CST) < cores) rest(100000);
+    for (int i = 0; i < cores - 1; i++) __atomic_store_n(&holds[i].head.waited, true, __ATOMIC_RELAXED);
+    work own;
+    starts(&own, adds_one, 1);
+    if (!sg_task_ask(&own.head, SG_AHEAD) || own.head.state != SG_AHEAD) hurt("a task asked for did not go before one that nobody waits for");
+    if (ends(&own) != 2) hurt("a task ahead of its turn gave something else");
+    __atomic_store_n(&holds[cores - 1].head.waited, true, __ATOMIC_RELAXED);
+    starts(&own, adds_one, 2);
+    if (!sg_task_ask(&own.head, SG_AHEAD) || __atomic_load_n(&own.head.state, __ATOMIC_SEQ_CST) != SG_ASKED) hurt("a task went before others that somebody waits for too");
+    /* The first core that is free is its own. */
+    __atomic_store_n(&let_go, 1, __ATOMIC_SEQ_CST);
+    while (__atomic_load_n(&own.head.waiter, __ATOMIC_ACQUIRE) != SG_ENDED) rest(100000);
+    if (own.head.state != SG_CORE || ends(&own) != 3) hurt("a task in its turn gave something else");
+    /* The free core goes to `alone`, that nobody waits for, and the next to one asked for; then one more core goes to
+       `older`, which nobody waits for either and was started before `own`: that need not wait for its end. */
+    work alone, older;
+    starts(&alone, stays, cores);
+    while (__atomic_load_n(&held, __ATOMIC_SEQ_CST) < cores + 1) rest(100000);
+    __atomic_store_n(&alone.head.waited, true, __ATOMIC_RELAXED);
+    starts(&older, stays, cores);
+    starts(&own, adds_one, 3);
+    if (!sg_task_ask(&own.head, SG_AHEAD) || __atomic_load_n(&own.head.state, __ATOMIC_SEQ_CST) != SG_ASKED) hurt("a task went before others that somebody waits for, with one behind it that nobody does");
+    __atomic_store_n(&let_go, 2, __ATOMIC_SEQ_CST);
+    if (cores == 1) __atomic_store_n(&let_go, cores + 1, __ATOMIC_SEQ_CST);
+    while (__atomic_load_n(&own.head.waiter, __ATOMIC_ACQUIRE) != SG_ENDED) rest(100000);
+    if (cores > 1 && own.head.state != SG_AHEAD) hurt("a task asked for waited for the end of one that nobody waits for");
+    if (ends(&own) != 4) hurt("a task that went as another began gave something else");
+    __atomic_store_n(&let_go, cores + 1, __ATOMIC_SEQ_CST);
+    if (ends(&alone) != cores + 1 || ends(&older) != cores + 1) hurt("a task that nobody waited for gave something else");
+    for (int i = 0; i < cores; i++) {
+        if (ends(&holds[i]) != i + 1) hurt("a task that somebody waited for gave something else");
+    }
+    free(holds);
+    balanced("the count is off after tasks in their turn");
+}
 #endif
 
 int main(void) {
@@ -328,7 +380,10 @@ int main(void) {
 #if NO_LOOK
     /* One more in the place of `main`, which waits. */
     if (most_at_once > sg_cores() + 1) hurt("more tasks computed at once than there are cores");
-    for (int round = 0; round < 5; round++) asked_for();
+    for (int round = 0; round < 5; round++) {
+        asked_for();
+        in_turn();
+    }
 #else
     int turning = sg_cores() + 1 < MANY ? sg_cores() + 1 : MANY;
     for (int i = 0; i < turning; i++) starts(&all[i], turns_round, i);

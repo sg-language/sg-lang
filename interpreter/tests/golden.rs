@@ -2586,8 +2586,9 @@ fn compiled_main_stays_to_the_end() {
 /// many asleep as there are cores, the ones that end when no task comes or their stack was used deep, and a child of `fork`
 /// made while many run. And the tasks that wait for a core (choice 4100): no more compute at once than there are cores, one
 /// goes on where those before it wait, seen by the runtime or not, or never end, one that somebody waits for starts at once
-/// while the others stay in line (choice 4101), and the count of the cores is even after each. With a time of a fifth of a millisecond the threads end just as they are given a task, and cores are taken away
-/// just as their threads sleep and end.
+/// while the others stay in line (choice 4101), but not before others that somebody waits for too (choice 4133), and the
+/// count of the cores is even after each. With a time of a fifth of a millisecond the threads end just as they are given a
+/// task, and cores are taken away just as their threads sleep and end.
 #[test]
 fn compiled_spare_threads() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -2634,6 +2635,72 @@ fn compiled_spare_threads() {
     .flatten()
     .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Many async tasks that each await one of `Task.run`: no more of those compute at once than there are cores, since somebody
+/// waits for each (choice 4133). Twice as many did while each of them could run ahead of its turn, and all of them ended
+/// later. The clock's thread looks at none here, so all that may start one more is `main` before it sleeps: one round of
+/// twenty without that is enough.
+#[test]
+fn compiled_awaited_tasks_keep_their_turn() {
+    const PROGRAM: &str = r#"long computes(long steps, shared atomic long inside, shared atomic long most) {
+    long now = inside.fetchAdd(1) + 1
+    long seen = most.load()
+    while now > seen {
+        if most.compareExchange(seen, now) is Error(other) {
+            seen = other
+        } else {
+            seen = now
+        }
+    }
+    long x = steps
+    for i in 0..steps {
+        x = (x * 31 + i) % 1000003
+    }
+    _ = inside.fetchAdd(-1)
+    return x
+}
+
+async long asks(shared atomic long inside, shared atomic long most) {
+    await Task.delay(20)
+    return await Task.run(computes, 1000000, share inside, share most)
+}
+
+void main() {
+    long zero = 0
+    long sum = 0
+    for _ in 0..20 {
+        var inside = new shared atomic zero
+        var most = new shared atomic zero
+        var asked = List<Task<long>>()
+        for _ in 0..200 {
+            asked.add(asks(share inside, share most))
+        }
+        for x in Task.whenAll(asked).wait() {
+            sum += x
+        }
+        if most.load() <= Task.processorCount() {
+            print("in their turn")
+            return
+        }
+    }
+    print($"more at once than there are cores {sum}")
+}
+"#;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if let Err(error) = sg::cc::compiler() {
+        panic!("{error}: the back end cannot be tested");
+    }
+    let work = root.join("target").join("compiled-turns");
+    std::fs::create_dir_all(&work).unwrap();
+    let c_file = work.join("turns.c");
+    std::fs::write(&c_file, sg::emit_c(PROGRAM, "turns.sg", false).unwrap()).unwrap();
+    let binary = program_at(&work, "turns");
+    let built = c_command().args(["-std=c11", "-O1", "-DSG_TASKS_LOOK=3600000000000"]).arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
+    assert!(built.status.success(), "the C compiler rejected turns.c:\n{}", String::from_utf8_lossy(&built.stderr));
+    let ran = output_within(&mut std::process::Command::new(&binary), "turns");
+    let said = String::from_utf8_lossy(&ran.stdout).replace("\r\n", "\n");
+    assert!(ran.status.success() && said == "in their turn\n", "{}, wrote {said:?}\n{}", exit_line(ran.status.code()), String::from_utf8_lossy(&ran.stderr));
 }
 
 /// The end of a program while other threads want the lock of C's `stdout`, as a panic in another task does: by the end of
