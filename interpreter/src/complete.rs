@@ -749,8 +749,10 @@ fn closers_in(text: &str, start: usize, end: usize, line_end: usize) -> String {
     let brace = code_tokens.last().is_some_and(|token| token.tok == Tok::LBrace) || code_tokens.iter().enumerate().any(|(at, token)| token.tok == Tok::LBrace && !value_brace(&code_tokens, at));
     // An arm of a `match` or a `select` cut before its `=>`: the line it is in opens one.
     let opens = opener(text, line_start).map(str::trim).filter(|opener| opener.ends_with('{') && !tokens.iter().any(|token| token.tok == Tok::FatArrow));
-    let select = opens.is_some_and(|opener| ["select {", "select (", "await select "].iter().any(|word| opener.starts_with(word)) || [" select {", " select ("].iter().any(|word| opener.contains(word)));
-    let arm = opens.filter(|opener| select || opener.starts_with("match ") || opener.contains(" match ")).map(|_| {
+    // `print((select {`, `f(match kind {`: the word may stand right behind a `(`.
+    let has = |opener: &str, word: &str| opener.match_indices(word).any(|(at, _)| at == 0 || opener[..at].ends_with([' ', '(']));
+    let select = opens.is_some_and(|opener| has(opener, "select {") || has(opener, "select ("));
+    let arm = opens.filter(|opener| select || has(opener, "match ")).map(|_| {
         // An arm of a `select` is a call, `texts.receive()`: one whose name is being written
         // after a dot is called, and a name alone is what is received from.
         let rest = text[end..line_end].trim().is_empty();
@@ -766,7 +768,7 @@ fn closers_in(text: &str, start: usize, end: usize, line_end: usize) -> String {
     // cut before its comma is given one, so that the item below it is the next.
     let value = opener(text, line_start).is_some_and(opens_value);
     let code = format!("{}{}", &text[line_start..start], &text[end..line_end]);
-    let inner = [" match ", "(match ", " select ("].iter().filter_map(|word| code.find(word).map(|at| at + 1)).min();
+    let inner = [" match ", "(match ", " select (", "(select ("].iter().filter_map(|word| code.find(word).map(|at| at + 1)).min();
     let heads = ["if ", "else if ", "} else if ", "while ", "for ", "await for ", "match ", "lock ", "await lock ", "select (", "await select ("];
     // A line that ends with an operator goes on in the line below it, written further in.
     let goes_on = |code: &str| {
@@ -1626,6 +1628,9 @@ mod tests {
         assert_eq!(closed("match s {\n    Rect(w, h) when w|\n    _ => 0\n"), " => {}");
         assert_eq!(closed("select {\n    b.send(x|\n    ended => 0\n"), ") => {}");
         assert_eq!(closed("await select {\n    texts.r|\n"), "() => {}");
+        assert_eq!(closed("print((select {\n    texts.r|\n    ended => 0\n}) + 1)\n"), "() => {}");
+        assert_eq!(closed("print(select {\n    b.send(x|\n    ended => 0\n})\n"), ") => {}");
+        assert_eq!(closed("print(match s {\n    Rect(w, h) when w|\n    _ => 0\n})\n"), " => {}");
         assert_eq!(closed("match s {\n    One(x) => x|\n"), "");
         // A `match` inside a call, its arms below; what a `}` leaves open after its block.
         assert_eq!(closed("print(match read a|\n    _ => 0\n})\n"), " {");
