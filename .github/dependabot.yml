@@ -78,9 +78,11 @@ updates:
       - /trials/jq/rust
       - /trials/kv/rust
       - /trials/public/coro-prime-sieve/rust
+      - /trials/public/json-serde/rust
       - /trials/public/knucleotide/rust
       - /trials/public/lru/rust
       - /trials/public/mandelbrot/rust
+      - /trials/public/regex-redux/rust
       - /trials/public/spectral-norm/rust
       - /trials/server/files/rust
       - /trials/server/http/rust
@@ -94,6 +96,7 @@ updates:
       - /trials/std/decimal/rust
       - /trials/std/encoding/rust
       - /trials/std/hash/rust
+      - /trials/std/import/rust
       - /trials/std/json/rust
       - /trials/std/json_typed/rust
       - /trials/std/log/rust
@@ -101,12 +104,14 @@ updates:
       - /trials/std/process/rust
       - /trials/std/random/rust
       - /trials/std/regex/rust
+      - /trials/std/requests/rust
       - /trials/std/time/rust
       - /trials/std/tls/rust
       - /trials/std/unicode/rust
       - /trials/std/url/rust
       - /trials/std/uuid/rust
       - /trials/std/zip/rust
+      - /trials/tasks/rust
       - /trials/wc/rust
       - /interpreter/tests/std/regex/regex-suite/differ/rust
     schedule:
@@ -118,9 +123,13 @@ updates:
         patterns: ["*"]
   - package-ecosystem: gomod
     directories:
+      - /trials/std/compression/go
       - /trials/std/crypto/go
       - /trials/std/decimal/go
+      - /trials/std/import/go
+      - /trials/std/requests/go
       - /trials/std/unicode/go
+      - /trials/std/zip/go
     schedule:
       interval: monthly
     groups:
