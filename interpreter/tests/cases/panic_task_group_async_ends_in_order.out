@@ -1,0 +1,177 @@
+- 0
+  ~owned
+panic: stopped at 1
+  --> panic_task_group_async_ends_in_order.sg:66:5
+ 66 |     panic($"stopped at {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_async_ends_in_order.sg:231:19
+ 231 |         group.add(run((int)which))
+     |                   ^^^^^^^^^^^^^^^
+  ~inner
+  ~own
+  ~first
+  ~left
+  ~right
+- 1
+panic: stopped at 4
+  --> panic_task_group_async_ends_in_order.sg:66:5
+ 66 |     panic($"stopped at {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_async_ends_in_order.sg:231:19
+ 231 |         group.add(run((int)which))
+     |                   ^^^^^^^^^^^^^^^
+  ~last
+  ~left
+  ~right
+  ~first
+  ~outer
+- 2
+panic: stopped at 2
+  --> panic_task_group_async_ends_in_order.sg:66:5
+ 66 |     panic($"stopped at {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_async_ends_in_order.sg:231:19
+ 231 |         group.add(run((int)which))
+     |                   ^^^^^^^^^^^^^^^
+  ~left
+  ~right
+  ~first
+- 3
+panic: stopped at 3
+  --> panic_task_group_async_ends_in_order.sg:66:5
+ 66 |     panic($"stopped at {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_async_ends_in_order.sg:231:19
+ 231 |         group.add(run((int)which))
+     |                   ^^^^^^^^^^^^^^^
+  ~new
+  ~inner 0
+  ~inner 1
+  ~item 0
+  ~item 1
+  ~slot
+- 4
+panic: stopped at 4
+  --> panic_task_group_async_ends_in_order.sg:66:5
+ 66 |     panic($"stopped at {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_async_ends_in_order.sg:231:19
+ 231 |         group.add(run((int)which))
+     |                   ^^^^^^^^^^^^^^^
+  ~look at item 0
+  ~item 0
+  ~item 1
+- 5
+  ~right
+panic: stopped at 5
+  --> panic_task_group_async_ends_in_order.sg:66:5
+ 66 |     panic($"stopped at {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_async_ends_in_order.sg:231:19
+ 231 |         group.add(run((int)which))
+     |                   ^^^^^^^^^^^^^^^
+  ~first
+  ~chosen
+  ~left
+  ~read
+- 6
+panic: stopped at 6
+  --> panic_task_group_async_ends_in_order.sg:66:5
+ 66 |     panic($"stopped at {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_async_ends_in_order.sg:231:19
+ 231 |         group.add(run((int)which))
+     |                   ^^^^^^^^^^^^^^^
+  ~own
+  ~first
+- 7
+  ~right
+panic: stopped at 7
+  --> panic_task_group_async_ends_in_order.sg:66:5
+ 66 |     panic($"stopped at {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_async_ends_in_order.sg:231:19
+ 231 |         group.add(run((int)which))
+     |                   ^^^^^^^^^^^^^^^
+  ~inner
+  ~left
+  ~first
+  ~here
+  ~given
+- 8
+panic: stopped at 8
+  --> panic_task_group_async_ends_in_order.sg:66:5
+ 66 |     panic($"stopped at {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_async_ends_in_order.sg:231:19
+ 231 |         group.add(run((int)which))
+     |                   ^^^^^^^^^^^^^^^
+  ~first sent
+- 9
+panic: stopped at 4
+  --> panic_task_group_async_ends_in_order.sg:66:5
+ 66 |     panic($"stopped at {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_async_ends_in_order.sg:231:19
+ 231 |         group.add(run((int)which))
+     |                   ^^^^^^^^^^^^^^^
+  ~last
+  ~own
+  ~first
+- 10
+panic: stopped at 4
+  --> panic_task_group_async_ends_in_order.sg:66:5
+ 66 |     panic($"stopped at {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_async_ends_in_order.sg:231:19
+ 231 |         group.add(run((int)which))
+     |                   ^^^^^^^^^^^^^^^
+  ~last
+  ~own
+  ~first
+- on a thread, 0
+panic: stopped at 9
+  --> panic_task_group_async_ends_in_order.sg:66:5
+ 66 |     panic($"stopped at {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `sentOnAThread` started here:
+  --> panic_task_group_async_ends_in_order.sg:238:28
+ 238 |             0 => group.add(Task.run(sentOnAThread))
+     |                            ^^^^^^^^^^^^^^^^^^^^^^^
+  ~first sent
+- on a thread, 1
+panic: stopped at 4
+  --> panic_task_group_async_ends_in_order.sg:66:5
+ 66 |     panic($"stopped at {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `eitherOnAThread` started here:
+  --> panic_task_group_async_ends_in_order.sg:239:28
+ 239 |             1 => group.add(Task.run(eitherOnAThread, 0))
+     |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  ~last
+  ~own
+  ~first
+- on a thread, 2
+panic: stopped at 4
+  --> panic_task_group_async_ends_in_order.sg:66:5
+ 66 |     panic($"stopped at {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `eitherOnAThread` started here:
+  --> panic_task_group_async_ends_in_order.sg:240:28
+ 240 |             _ => group.add(Task.run(eitherOnAThread, 1))
+     |                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  ~last
+  ~own
+  ~first
+the end

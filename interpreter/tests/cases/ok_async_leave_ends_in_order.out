@@ -1,0 +1,76 @@
+  ~owned
+  ~x
+  ~deep
+  ~inner
+  ~own
+  ~first
+  ~left
+  ~right
+  ~outer
+from an arm: 5
+  ~x
+  ~first
+  ~newer
+  ~older
+with a task: 21
+  ~x
+  ~first
+  ~kept
+  ~item 0
+  ~x
+  ~first
+  ~kept
+  ~item 1
+from a loop: 34
+  ~eaten
+  ~a
+right: 6
+  ~own
+  ~eaten
+  ~4
+right, later: 6
+  ~first sent
+  ~older
+  ~second 1
+  ~in the way
+sent: 7
+  ~first sent
+b
+  ~older
+  ~second 1
+  ~in the way
+sent, later: 5
+  ~owned
+  ~x
+  ~deep
+  ~inner
+  ~own
+  ~first
+  ~left
+  ~right
+  ~outer
+from an arm: refused
+  ~x
+  ~first
+  ~newer
+  ~older
+with a task: refused
+  ~x
+  ~first
+  ~kept
+  ~item 0
+  ~item 1
+from a loop: refused
+  ~eaten
+right: refused
+  ~own
+  ~eaten
+right, later: refused
+  ~first sent
+  ~older
+  ~in the way
+sent: refused
+  ~first sent
+  ~older
+  ~in the way
+sent, later: refused

@@ -6304,11 +6304,17 @@ impl<'a> Emitter<'a> {
         })
     }
 
-    /// The `cleanup` attribute of a variable of a function that does not wait, in a program that
-    /// unwinds (`unwinds`), so that a panic unwinding through it drops what it holds.
+    /// The `cleanup` attribute of a variable, in a program that unwinds (`unwinds`), so that a
+    /// panic unwinding through it drops what it holds. In an async function it is the mark that
+    /// `owned` writes, which `hoisted` takes away from a variable of the frame: one declared
+    /// inside an expression is no variable of the frame.
     fn cleanup(&mut self, cname: &str, ty: &Ty) -> String {
-        if !self.unwinds || self.awaits.is_some() || !self.droppable(ty) {
+        if !self.unwinds || !self.droppable(ty) {
             return String::new();
+        }
+        if self.awaits.is_some() {
+            self.frame_dropped(cname, ty);
+            return format!(" {}", self.owned_mark(ty));
         }
         self.cleaned.insert(cname.to_string());
         format!(" __attribute__((cleanup(sg_drop_{})))", mangle(ty).expect("what is dropped has a C type"))
@@ -6323,11 +6329,16 @@ impl<'a> Emitter<'a> {
         if !self.unwinds || !self.droppable(ty) {
             return format!("{ctype} {temp}");
         }
-        let held = mangle(ty).expect("what is dropped has a C type");
         match self.awaits.is_some() {
             true => self.frame_dropped(temp, ty),
             false => _ = self.cleaned.insert(temp.to_string()),
         }
+        format!("{} {ctype} {temp}", self.owned_mark(ty))
+    }
+
+    /// The mark of a variable that a panic drops (see `owned`).
+    fn owned_mark(&mut self, ty: &Ty) -> String {
+        let held = mangle(ty).expect("what is dropped has a C type");
         // A task held inside an expression of an async function is let go as one of its frame is,
         // and the task waits for it once the panic has unwound it: its thread is not held.
         if self.awaits.is_some() && (matches!(ty, Ty::Task(_) | Ty::Group) || is_task_list(ty)) {
@@ -6341,9 +6352,9 @@ impl<'a> Emitter<'a> {
                     if is_task_list(ty) { "" } else { "*" }
                 );
             }
-            return format!("SG_OWNED_LEFT({held}) {ctype} {temp}");
+            return format!("SG_OWNED_LEFT({held})");
         }
-        format!("SG_OWNED({held}) {ctype} {temp}")
+        format!("SG_OWNED({held})")
     }
 
     /// The mark in front of a value a helper was given and panics with, before the value is in its
@@ -9522,10 +9533,18 @@ impl<'a> Emitter<'a> {
             let line = self.frame_drop("sg_f->sg_ret", ty);
             let _ = writeln!(text, "    if (sg_f->sg_gives) {line}");
         }
-        for (cname, ty) in drops.iter().rev() {
-            if !fields.iter().any(|field| field.name == *cname) && !params.iter().any(|(_, param)| param == cname) {
-                continue;
+        // What it was given first, and then its variables as the body has them. One declared inside
+        // an expression is none of its own: C drops it (`owned`).
+        let mut held: Vec<(usize, &(String, Ty))> = Vec::new();
+        for drop in &drops {
+            match fields.iter().find(|field| field.name == drop.0) {
+                _ if params.iter().any(|(_, param)| *param == drop.0) => held.push((0, drop)),
+                Some(field) => held.push((field.first + 1, drop)),
+                None => {}
             }
+        }
+        held.sort_by_key(|(first, _)| *first);
+        for (_, (cname, ty)) in held.into_iter().rev() {
             // A borrow of a `shared checked` value (see `new_guard`).
             if *ty == Ty::Void {
                 let _ = writeln!(text, "    sg_unlend(&{cname});");
@@ -10201,10 +10220,19 @@ impl<'a> Emitter<'a> {
     /// The line that declares a name a block owns (the item of a round, a value an arm takes
     /// apart), with the cleanup that drops it where a panic unwinds, as the variables of the
     /// block are: dropped by a line at the end of the block alone, it would end before them, and
-    /// one that borrows from it would look at it gone. Only a line that declares the name with
-    /// its value gets it: one declared first and set later may be left unset.
+    /// one that borrows from it would look at it gone. A name declared first and set later starts
+    /// as a variable whose value was moved out, since it may be left unset.
     fn owned_name(&mut self, local: &Local, mut line: String) -> String {
         if local.drop.is_none() && !local.gone {
+            // `A(x) or B(x)` declares the name first, and sets it where the value has it.
+            let first = format!(" {};", local.cname);
+            if let Some(at) = line.find(&first) {
+                let attr = self.cleanup(&local.cname, &local.ty);
+                if !attr.is_empty() {
+                    line.replace_range(at..at + first.len(), &format!(" {}{attr} = {{ 0 }}; (void){};", local.cname, self.move_of(&local.ty, &local.cname)));
+                }
+                return line;
+            }
             let declared = format!(" {} = ", local.cname);
             if let Some(at) = line.find(&declared) {
                 let attr = self.cleanup(&local.cname, &local.ty);
@@ -11935,7 +11963,7 @@ impl<'a> Emitter<'a> {
             let (mut test, mut decls, first) = self.chain(cond, true)?;
             // A panic drops the variables of C newest first: what a later part of the chain made
             // is declared after what the first made.
-            if decls.iter().any(|line| line.starts_with("SG_OWNED(")) {
+            if decls.iter().any(|line| line.starts_with("SG_OWNED")) {
                 self.pre.append(&mut decls);
             }
             // What the names look at stays as long as they do. What a first part without names
@@ -12430,10 +12458,10 @@ impl<'a> Emitter<'a> {
         let held = self.temp();
         self.flush_pre(&pad, out);
         let _ = writeln!(out, "{pad}{{");
-        // A condition may panic with no arm chosen yet: the cleanup of the subject drops it then.
-        // In an async function it is a variable of the frame, which does (below).
+        // A condition may panic with no arm chosen yet: the cleanup of the subject drops it then,
+        // or the frame of an async function.
         let guarded = arms.iter().any(|arm| arm.guard.is_some());
-        let declared = match guarded && !*borrowed && self.awaits.is_none() {
+        let declared = match guarded && !*borrowed {
             true => self.owned(&ctype, &subject.ty, &held),
             false => format!("{ctype} {held}"),
         };
@@ -12638,6 +12666,8 @@ impl<'a> Emitter<'a> {
         let mut setup: Vec<String> = Vec::new();
         // For each arm: the wait it is, the slot of its item, the type of the item.
         let mut slots: Vec<Option<(usize, String, Ty)>> = Vec::new();
+        let mut items = Vec::new();
+        self.scopes.push(Vec::new());
         let mut wait = 0;
         for arm in arms {
             let Some(call) = arm.op.call() else {
@@ -12665,7 +12695,9 @@ impl<'a> Emitter<'a> {
                     }
                     let value = self.value_as(&args[0], &item)?;
                     self.flush_pre(&inner, out);
-                    setup.push(format!("{held} {slot} = {value};"));
+                    // What a later arm computes may panic or leave: the item is dropped then.
+                    setup.push(format!("{} = {value};", self.owned(&held, &item, &slot)));
+                    items.push(Local { name: String::new(), cname: slot.clone(), ty: (*item).clone(), gone: false, drop: None });
                     (true, format!("&{slot}"))
                 }
                 SelectOp::Ended | SelectOp::Cancelled => unreachable!("an arm with a channel"),
@@ -12675,8 +12707,10 @@ impl<'a> Emitter<'a> {
             for line in setup.drain(..) {
                 let _ = writeln!(out, "{inner}{line}");
             }
+            self.scopes.last_mut().expect("the scope of the items").append(&mut items);
             wait += 1;
         }
+        self.scopes.pop();
         let kept = self.hold_for_arms(dest);
         // The place of a wait is the word, as the interpreter shows it.
         let word = Span::new(expr.span.start, expr.span.start + if *awaited { "await select".len() } else { "select".len() });
@@ -12698,9 +12732,9 @@ impl<'a> Emitter<'a> {
         // The items computed for the arms that send and were not chosen end here.
         for (wait, slot, item) in slots.iter().zip(arms).filter_map(|(slot, arm)| matches!(arm.op, SelectOp::Send { kept: false, .. }).then_some(slot.as_ref()).flatten()) {
             if self.droppable(item) {
-                // The channel has the item of the arm chosen: the frame, which drops the slot as a
-                // panic unwinds it, finds it empty.
-                let sent = match self.unwinds && self.awaits.is_some() {
+                // The channel has the item of the arm chosen: a panic, which drops the slot, finds it
+                // empty.
+                let sent = match self.unwinds {
                     true => format!(" else {{ (void){}; }}", self.move_of(item, slot)),
                     false => String::new(),
                 };
@@ -12800,11 +12834,12 @@ impl<'a> Emitter<'a> {
     /// after the line `start`, which declares what `dest` names.
     fn branch_before(&mut self, expr: &'a Expr, head: bool, start: &str, dest: &Dest) -> Res<()> {
         // What the statement keeps so far is freed on every way out of an arm. Not first
-        // in its statement, a way out also drops what `in_order` keeps before it, at the
-        // marks of this line (choice 2340).
-        let drop = self.made_so_far(!head).join(" ");
+        // in its statement, or in the first part of a right side of `??` that is not, a way out
+        // also drops what `in_order` keeps before it, at the marks of this line (choice 2340).
+        let unwind = std::mem::take(&mut self.unwind) || !head;
+        let drop = self.made_so_far(unwind).join(" ");
         let (pre, post) = (std::mem::take(&mut self.pre), std::mem::take(&mut self.post));
-        let kept = !post.is_empty() || !head;
+        let kept = !post.is_empty() || unwind;
         if kept {
             self.scopes.push(vec![Local { name: String::new(), cname: String::new(), ty: Ty::Void, gone: false, drop: Some(drop) }]);
         }
@@ -12823,7 +12858,7 @@ impl<'a> Emitter<'a> {
         self.post.extend(arms);
         written?;
         // A way out of an arm leaves the part: what comes before it is kept under names.
-        if self.ways_out > ways_out && !head {
+        if self.ways_out > ways_out && unwind {
             self.exits += 1;
         }
         // On a side that runs only sometimes, what the arms moved is not certain.
@@ -17114,15 +17149,15 @@ impl<'a> Emitter<'a> {
                 return Err(not_yet(expr.span, "an `is` with names on a value made this way after the first `&&` or `||`"));
             };
             for Place { owned, declared, name } in places {
-                decls.push(match owned.filter(|_| self.cleaned.contains(&name)) {
-                    Some(held) => format!("SG_OWNED({held}) {declared} = {{ 0 }}; (void)sg_move_{held}(&{name});"),
+                decls.push(match owned {
+                    Some((mark, held)) => format!("{mark}({held}) {declared} = {{ 0 }}; (void)sg_move_{held}(&{name});"),
                     None => format!("{declared};"),
                 });
             }
             let (lets_go, mut kept): (Vec<String>, Vec<String>) = self.post.drain(before.1..).partition(|line| lets_go_of_borrow(line));
             self.post.extend(lets_go);
             let declared = self.owned(&ctype, &expr.ty, &temp);
-            decls.push(match self.cleaned.contains(&temp) {
+            decls.push(match self.unwinds && self.droppable(&expr.ty) {
                 // Bytes that are all zero are a value of a type with `dispose`: it starts as moved out.
                 true => format!("{declared} = {{ 0 }}; (void){};", self.move_of(&expr.ty, &temp)),
                 false => format!("{ctype} {temp};"),
@@ -17974,9 +18009,14 @@ impl<'a> Emitter<'a> {
                 if self.awaits.is_some() {
                     // In an async function the rest of the way out is written after the body,
                     // where a task it has to await on the way can be awaited.
+                    // What ends before the first that is awaited ends here: a name of an arm
+                    // written inside an expression is no variable of the frame, and none is there
+                    // after the body.
+                    let mut now = self.drops(self.floor());
+                    let later = now.split_off(now.iter().position(|line| line.contains("SG_RESUME(")).unwrap_or(now.len()));
                     let label = format!("sg_x{}", self.exit_blocks.len());
                     let mut block = format!("{label}:;\n");
-                    for line in self.drops(self.floor()) {
+                    for line in later {
                         let _ = writeln!(block, "    {line}");
                     }
                     // The body of a loop that waits gives the value to the function around it,
@@ -17986,18 +18026,18 @@ impl<'a> Emitter<'a> {
                             body.leaves.set(true);
                             let _ = writeln!(block, "    {}", code_line(2, true));
                             exit.insert(if loses { 0 } else { exit.len() }, format!("sg_yr{} = {returned};", body.id));
-                            exit.push(format!("goto {label};"));
                         }
                         None if loses => {
                             block.push_str("    return true;\n");
                             exit.insert(0, format!("sg_f->sg_ret = {returned}; sg_f->sg_gives = true;"));
-                            exit.push(format!("goto {label};"));
                         }
                         None => {
                             block.push_str("    return true;\n");
-                            exit.push(format!("sg_f->sg_ret = {returned}; goto {label};"));
+                            exit.push(format!("sg_f->sg_ret = {returned};"));
                         }
                     }
+                    exit.extend(now);
+                    exit.push(format!("goto {label};"));
                     self.exit_blocks.push(block);
                 } else {
                     let drops = self.drops(self.floor());
@@ -20649,6 +20689,9 @@ struct Field {
     /// `[4]` for an array, otherwise empty.
     array: String,
     kept: Kept,
+    /// Where the body first has it, by token: where it is declared, or, for a borrow of a
+    /// `shared checked` value, which is declared before the body, where it is lent.
+    first: usize,
 }
 
 /// The body of an async function as it runs from its frame: the text, the variables it
@@ -20873,11 +20916,16 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
                     }
                     j += 1;
                 }
+                // `sg_string v SG_OWNED(string) = ...`: a mark behind the name goes as one in front does.
+                let mut named = j.saturating_sub(1);
+                if words >= 3 && matches!(word(named), "SG_OWNED" | "SG_OWNED_LEFT") {
+                    (named, j) = (named - 1, j + 3);
+                }
                 let assigns = kind(j) == Some(CTok::Punct(b'=')) && kind(j + 1) != Some(CTok::Punct(b'='));
-                let declares = words >= 2 && kind(j - 1) == Some(CTok::Ident) && (assigns || matches!(kind(j), Some(CTok::Punct(b';' | b'[' | b','))));
+                let declares = words >= 2 && kind(named) == Some(CTok::Ident) && (assigns || matches!(kind(j), Some(CTok::Punct(b';' | b'[' | b','))));
                 if declares {
-                    let name = word(j - 1).to_string();
-                    let ty = body[start..toks[j - 1].1].trim().to_string();
+                    let name = word(named).to_string();
+                    let ty = body[start..toks[named].1].trim().to_string();
                     if ty.starts_with("__auto_type") || kind(j) == Some(CTok::Punct(b',')) {
                         return Err(usize::MAX);
                     }
@@ -20896,13 +20944,16 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
                     match fields.iter().find(|field| field.name == name) {
                         Some(field) if field.ty != ty || field.array != array => return Err(usize::MAX),
                         Some(_) => {}
-                        None => fields.push(Field { ty: ty.clone(), name: name.clone(), array, kept: Kept::Frame }),
+                        None => fields.push(Field { ty: ty.clone(), name: name.clone(), array, kept: Kept::Frame, first: 0 }),
                     }
                     let block = stack.last().map_or(0, |(_, block)| *block);
-                    decls.push(Decl { name, at: j - 1, block });
+                    decls.push(Decl { name, at: named, block });
                     if assigns {
                         // `T x = v;` becomes `x = v;`, and `T x = { ... };` becomes `x = (T){ ... };`.
-                        edits.push((start, toks[j - 1].1, String::new()));
+                        edits.push((start, toks[named].1, String::new()));
+                        if named + 1 < j {
+                            edits.push((toks[named + 1].1, toks[j - 1].2, String::new()));
+                        }
                         if kind(j + 1) == Some(CTok::Punct(b'{')) {
                             edits.push((toks[j + 1].1, toks[j + 1].1, format!("({ty})")));
                         }
@@ -20970,6 +21021,8 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
     let within = |name: &str, at: usize| decls.iter().any(|decl| decl.name == name && decl.at <= at && at < blocks[decl.block].1);
     for field in &mut fields {
         let name = field.name.as_str();
+        let used = uses.get(name).map_or(&[][..], Vec::as_slice);
+        field.first = used.get(usize::from(field.ty == "sg_guard")).or(used.first()).copied().unwrap_or(0);
         let number = field.array.is_empty() && NUMBER_TYPES.contains(&field.ty.as_str());
         let alone = !addressed.contains(name) && uses.get(name).is_none_or(|used| used.iter().all(|&at| within(name, at)));
         field.kept = match number && alone {
@@ -21187,8 +21240,8 @@ fn newest_first(lines: &[String]) -> String {
 
 /// A variable of C that lines written for a value declare.
 struct Place {
-    /// `string` of `SG_OWNED(string)` in front of it (see `owned`).
-    owned: Option<String>,
+    /// `SG_OWNED` and `string` of the `SG_OWNED(string)` in front of it (see `owned`).
+    owned: Option<(String, String)>,
     /// `sg_string sg_t4`, or `void* sg_t4[2]`.
     declared: String,
     name: String,
@@ -21248,7 +21301,7 @@ fn declared_first(lines: &str) -> Option<(Vec<Place>, String)> {
                     let name = word(end - 1).to_string();
                     let ty = lines[toks[first].1..toks[end - 1].1].trim();
                     places.push(Place {
-                        owned: marked.then(|| word(at + 2).to_string()),
+                        owned: marked.then(|| (word(at).to_string(), word(at + 2).to_string())),
                         declared: lines[toks[first].1..toks[after - 1].2].to_string(),
                         name: name.clone(),
                     });
