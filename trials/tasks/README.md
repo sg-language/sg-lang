@@ -132,4 +132,10 @@ python3 trials/service.py                  # the service asked at a steady rate;
 
 ## Changed since
 
-Nothing.
+The programs and the measured inputs: nothing. Two of the second inputs, both on 24 December 2026, because the old ones were run while SG was being
+mended, and a second input is there to show a case nobody looked at. Those in their place had not been run when they were chosen.
+
+| Operation | Second input before | Now | Choice |
+|---|---|---|---|
+| `lock-when` | room for 1 | room for 2 | [4113](../../design/decisions/2026-12-24.md#the-clock-is-left-asleep) |
+| `group` | 1000 tasks | 2000 tasks | [4115](../../design/decisions/2026-12-24.md#a-word-that-is-read-not-written) |

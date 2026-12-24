@@ -16,6 +16,7 @@ typedef struct {
     sg_mtx m;
 #if SG_WHEN
     uintptr_t waiters;
+    sg_owe* owe;
 #endif
 } __attribute__((aligned(16))) sg_mutex;
 static sg_mtx sg_alive_lock __attribute__((unused)) = SG_MTX_INIT;
@@ -54,16 +55,26 @@ static inline sg_mutex* sg_mutex_of(void* p) { return (sg_mutex*)sg_rc_of(p) - 1
    each value it waits for; a thread waits on its own condition (`sg_sleeper`), an async task is woken
    to run again. The lowest bit of `waiters` is a lock of the list alone, held only inside these
    functions and never while code of the program runs, so that an owner that lets go can wake
-   the waiters, also while its own task holds the value in a `lock` block. */
-typedef struct sg_when_link { struct sg_when_link* next; sg_sleeper* thread; sg_task* job; } sg_when_link;
-static inline sg_when_link* sg_when_hold(sg_mutex* mx) {
+   the waiters, also while its own task holds the value in a `lock` block.
+   A thread that waits alone for one value stays awake at first, and is not told at the end of a `lock` block (choice 4120): the
+   one that changed the value mostly goes on with it, it puts more into a queue, and were the other to come at
+   once, the two would want the lock at the same moments and take it from each other's cache. The value is marked as
+   changed (`SG_WHEN_CHANGED`), which touches nothing of the one that waits, and that one is owed a word (`owe`), given as
+   the one that changed it waits itself. The one that waits looks for the mark now and then, and before it
+   sleeps. `SG_WHEN_TELL`: one in the list is told at the end of a block, since it sleeps, or is a task, or not alone. */
+#define SG_WHEN_HELD ((uintptr_t)1)
+#define SG_WHEN_CHANGED ((uintptr_t)2)
+#define SG_WHEN_TELL ((uintptr_t)4)
+typedef struct sg_when_link { _Alignas(8) struct sg_when_link* next; sg_sleeper* thread; sg_task* job; } sg_when_link;
+static inline sg_when_link* sg_when_first(uintptr_t list) { return (sg_when_link*)(list & ~(uintptr_t)7); }
+static inline uintptr_t sg_when_hold(sg_mutex* mx) {
     for (;;) {
         uintptr_t list = __atomic_load_n(&mx->waiters, __ATOMIC_RELAXED);
-        if (!(list & 1) && __atomic_compare_exchange_n(&mx->waiters, &list, list | 1, true, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return (sg_when_link*)list;
+        if (!(list & SG_WHEN_HELD) && __atomic_compare_exchange_n(&mx->waiters, &list, list | SG_WHEN_HELD, true, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return list;
         sg_yield();
     }
 }
-static inline void sg_when_let(sg_mutex* mx, sg_when_link* list) { __atomic_store_n(&mx->waiters, (uintptr_t)list, __ATOMIC_RELEASE); }
+static inline void sg_when_let(sg_mutex* mx, uintptr_t list) { __atomic_store_n(&mx->waiters, list, __ATOMIC_RELEASE); }
 /* Each waiter of the list looks at its condition again. Done while the list is held: a waiter
    takes it off the other lists it is in only after this, and only then lets its link go. */
 static void sg_when_wake(sg_when_link* l) {
@@ -74,21 +85,30 @@ static void sg_when_wake(sg_when_link* l) {
         l = next;
     }
 }
-/* A `lock` block on the value ends: those that wait for it look again. */
+/* A `lock` block on the value ends, and it is not marked as changed yet: those that wait for it look again. */
 SG_COLD static void sg_when_ended(void* p) {
     sg_mutex* mx = sg_mutex_of(p);
-    sg_when_wake(sg_when_hold(mx));
-    sg_when_let(mx, NULL);
+    uintptr_t list = sg_when_hold(mx);
+    if (list && !(list & SG_WHEN_TELL)) {
+        if (sg_owed != mx->owe) {
+            sg_owe_pay();
+            sg_owed = mx->owe;
+        }
+        sg_when_let(mx, list | SG_WHEN_CHANGED);
+        return;
+    }
+    sg_when_wake(sg_when_first(list));
+    sg_when_let(mx, 0);
 }
 /* An owner lets go, or one that looks at the value: those that wait for it look again, since
    one of them may now be the only owner. True if it was the last of its kind. */
 static bool sg_when_let_go(void* p, int64_t* count) {
     sg_mutex* mx = sg_mutex_of(p);
-    sg_when_link* list = sg_when_hold(mx);
+    uintptr_t list = sg_when_hold(mx);
     bool last = __atomic_fetch_sub(count, 1, __ATOMIC_ACQ_REL) == 1;
     if (!last && list) {
-        sg_when_wake(list);
-        list = NULL;
+        sg_when_wake(sg_when_first(list));
+        list = 0;
     }
     sg_when_let(mx, list);
     return last;
@@ -319,7 +339,8 @@ static inline void sg_take(void* p) {
    an owner that lets go, which only takes from it. */
 static inline void sg_give(void* p) {
 #if SG_WHEN
-    if (__builtin_expect(__atomic_load_n(&sg_mutex_of(p)->waiters, __ATOMIC_RELAXED) != 0, 0)) sg_when_ended(p);
+    uintptr_t list = __atomic_load_n(&sg_mutex_of(p)->waiters, __ATOMIC_RELAXED);
+    if (__builtin_expect(list != 0, 0) && !(list & SG_WHEN_CHANGED)) sg_when_ended(p);
 #endif
     SG_HELD(-1);
     sg_mtx_unlock(&sg_mutex_of(p)->m);
@@ -371,11 +392,17 @@ static void sg_when_on(sg_when_link* links, void** values, int count, sg_sleeper
     bool alone = counted;
     for (int i = 0; i < count; i++) {
         sg_mutex* mx = sg_mutex_of(values[i]);
-        sg_when_link* list = sg_when_hold(mx);
+        uintptr_t list = sg_when_hold(mx);
         sg_rc* rc = sg_rc_of(values[i]);
         alone = alone && __atomic_load_n(&rc->strong, __ATOMIC_ACQUIRE) == 1 && __atomic_load_n(&rc->weak, __ATOMIC_ACQUIRE) == 1;
-        links[i] = (sg_when_link){ list, thread, thread ? NULL : sg_job_now };
-        sg_when_let(mx, &links[i]);
+        if (list & SG_WHEN_CHANGED) {
+            /* The one in the list looks at the value now. A word this thread owes it comes once the lock is given back. */
+            if (sg_owed != mx->owe) (void)__atomic_fetch_add(&mx->owe->words, 1, __ATOMIC_RELEASE);
+            list = 0;
+        }
+        links[i] = (sg_when_link){ sg_when_first(list), thread, thread ? NULL : sg_job_now };
+        if (thread) mx->owe = sg_owe_of_me();
+        sg_when_let(mx, (uintptr_t)&links[i] | (list || !thread || count > 1 ? SG_WHEN_TELL : 0));
     }
     if (alone) sg_when_alone(what, hint, loc);
 }
@@ -384,22 +411,56 @@ static void sg_when_on(sg_when_link* links, void** values, int count, sg_sleeper
 static void sg_when_off(sg_when_link* links, void** values, int count) {
     for (int i = 0; i < count; i++) {
         sg_mutex* mx = sg_mutex_of(values[i]);
-        sg_when_link* list = sg_when_hold(mx);
-        sg_when_link** at = &list;
+        /* Nobody is in the list, and whoever took this one out is done with it. */
+        if (__atomic_load_n(&mx->waiters, __ATOMIC_ACQUIRE) == 0) continue;
+        uintptr_t list = sg_when_hold(mx);
+        sg_when_link* first = sg_when_first(list);
+        sg_when_link** at = &first;
         while (*at && *at != &links[i]) at = &(*at)->next;
         if (*at) *at = links[i].next;
-        sg_when_let(mx, list);
+        sg_when_let(mx, first ? (uintptr_t)first | (list & 7) : 0);
     }
+}
+/* A thread in the lists waits, with the locks let go: until it is told, or given its word, or finds the mark of a value it waits for
+   alone. It looks at the mark, which takes the lock's line from who has it, once in about two microseconds
+   (`SG_LOOKS_CHANGED`), and stays awake as long as any sleeper does. */
+#if defined(__x86_64__) || defined(__i386__)
+#define SG_LOOKS_CHANGED 32
+#else
+#define SG_LOOKS_CHANGED 64
+#endif
+static void sg_when_rest(sg_when_link* links, sg_sleeper* w, uint32_t words, void** values, int count, const char* at) {
+    if (count > 1) {
+        sg_sleeper_wait(w, at);
+        return;
+    }
+    sg_owe_pay();
+    sg_mutex* mx = sg_mutex_of(values[0]);
+    sg_owe* owe = sg_owe_of_me();
+    int most = sg_looks() - 2;
+    for (int look = 1, last = most > 0 ? 1 << most : 0; look < last; look++) {
+        if (__atomic_load_n(&owe->words, __ATOMIC_ACQUIRE) != words || __atomic_load_n(&w->state, __ATOMIC_ACQUIRE) == SG_TOLD) return;
+        if (look % SG_LOOKS_CHANGED == 0 && (__atomic_load_n(&mx->waiters, __ATOMIC_RELAXED) & SG_WHEN_CHANGED)) return;
+        sg_pause_for(0);
+    }
+    /* It sleeps only if it is still in the list: one that was taken out was told, or its word is on the way. */
+    uintptr_t list = sg_when_hold(mx);
+    sg_when_link* l = sg_when_first(list);
+    while (l && l != &links[0]) l = l->next;
+    bool sleeps = l && !(list & SG_WHEN_CHANGED);
+    sg_when_let(mx, sleeps ? list | SG_WHEN_TELL : list);
+    if (sleeps) sg_sleeper_rest(w, true, at);
 }
 /* `lock ... when` on a thread: the locks are let go and the thread sleeps until a waker tells it,
    then takes them again. */
 static void sg_when_sleep(sg_when_link* links, void** values, int count, bool counted, const char* what, const char* hint, const char* loc, const char* at) {
     sg_sleeper w;
     sg_sleeper_init(&w);
+    uint32_t words = __atomic_load_n(&sg_owe_of_me()->words, __ATOMIC_RELAXED);
     sg_when_on(links, values, count, &w, counted, what, hint, loc);
     SG_HELD(-count);
     for (int i = 0; i < count; i++) sg_mtx_unlock(&sg_mutex_of(values[i])->m);
-    sg_sleeper_wait(&w, at);
+    sg_when_rest(links, &w, words, values, count, at);
     sg_when_take(values, count);
     sg_when_off(links, values, count);
     sg_sleeper_end(&w);
@@ -410,6 +471,7 @@ static void sg_when_wait(sg_when_link* links, void** values, int count, bool cou
     sg_when_on(links, values, count, NULL, counted, what, hint, loc);
     SG_HELD(-count);
     for (int i = 0; i < count; i++) sg_mtx_unlock(&sg_mutex_of(values[i])->m);
+    sg_owe_pay();
     sg_job_waits(links[0].job, at);
 }
 #endif

@@ -1,0 +1,179 @@
+// A thread that waits in `lock ... when`, awake, is not told at the end of each `lock` block that changes the value: whoever changed it
+// goes on, and gives the other its turn as it waits itself, for whatever that is (choice 4120). No change is missed: with more
+// threads than cores, where one that waits falls asleep at any moment; where the one that changed the value waits for another
+// value, or for none and only computes; where several wait for one value, a task among them, or one for two values; and
+// where the wait can be cancelled.
+
+struct Room {
+    List<long> items
+    nint most
+}
+
+void puts(shared locked Room room, long rounds, int work) {
+    for i in 0..rounds {
+        lock room as r when r.items.length() < r.most {
+            r.items.add(i)
+        }
+        if work > 0 {
+            spin(work)
+        }
+    }
+}
+
+long takes(shared locked Room room, long rounds, int work) {
+    long sum = 0
+    for _ in 0..rounds {
+        lock room as r when r.items.length() > 0 {
+            sum += r.items.removeLast() ?? 0
+        }
+        if work > 0 {
+            spin(work)
+        }
+    }
+    return sum
+}
+
+async long takesAsync(shared locked Room room, long rounds) {
+    long sum = 0
+    for _ in 0..rounds {
+        await lock room as r when r.items.length() > 0 {
+            sum += r.items.removeLast() ?? 0
+        }
+    }
+    return sum
+}
+
+// Computes for a while, and waits for nothing.
+void spin(int work) {
+    var random = Random.fromSeed(work)
+    long sum = 0
+    for _ in 0..work {
+        sum += random.nextLong(0, 9)
+    }
+    if sum < 0 {
+        print("never")
+    }
+}
+
+// Rooms of several sizes, each with one that puts in and one that takes out, all at once.
+void queues(long pairs, long rounds, int putsWork, int takesWork) {
+    var putting = List<Task<void>>()
+    var taking = List<Task<long>>()
+    for i in 0..pairs {
+        var room = new shared locked Room { items = List<long>(), most = (nint)(i % 5 + 1) }
+        putting.add(Task.run(puts, share room, rounds, putsWork))
+        taking.add(Task.run(takes, share room, rounds, takesWork))
+    }
+    long sum = 0
+    for one in Task.whenAll(taking).wait() {
+        sum += one
+    }
+    Task.whenAll(putting).wait()
+    print($"{pairs} rooms: {sum}")
+}
+
+// An answer is waited for on another value than the one the question went into.
+void answers(shared locked List<long> asked, shared locked List<long> answered, long rounds) {
+    for _ in 0..rounds {
+        long got = 0
+        lock asked as a when a.length() > 0 {
+            got = a.removeLast() ?? 0
+        }
+        lock answered as b {
+            b.add(got + 1)
+        }
+    }
+}
+
+long asks(long rounds) {
+    var asked = new shared locked List<long>()
+    var answered = new shared locked List<long>()
+    var other = Task.run(answers, share asked, share answered, rounds)
+    long sum = 0
+    for i in 0..rounds {
+        lock asked as a {
+            a.add(i)
+        }
+        lock answered as b when b.length() > 0 {
+            sum += b.removeLast() ?? 0
+        }
+    }
+    other.wait()
+    return sum
+}
+
+// Waits for two values at once, which two others change.
+long both(shared locked List<long> left, shared locked List<long> right, long rounds) {
+    long sum = 0
+    for _ in 0..rounds {
+        lock left as l, right as r when l.length() > 0 && r.length() > 0 {
+            sum += (l.removeLast() ?? 0) + (r.removeLast() ?? 0)
+        }
+    }
+    return sum
+}
+
+void adds(shared locked List<long> list, long rounds) {
+    for i in 0..rounds {
+        lock list as l {
+            l.add(i)
+        }
+    }
+}
+
+long takesUnlessCancelled(shared locked Room room, long rounds, CancellationToken token) {
+    long sum = 0
+    for _ in 0..rounds {
+        lock (token) room as r when r.items.length() > 0 {
+            sum += r.items.removeLast() ?? 0
+        } cancelled {
+            sum = -1
+        }
+    }
+    return sum
+}
+
+void main() {
+    queues(40, 150, 0, 0)
+    queues(4, 100, 300, 0)
+    queues(4, 100, 0, 300)
+
+    var asking = List<Task<long>>()
+    for _ in 0..20 {
+        asking.add(Task.run(asks, 150))
+    }
+    long sum = 0
+    for one in Task.whenAll(asking).wait() {
+        sum += one
+    }
+    print($"questions: {sum}")
+
+    // Three threads and a task wait for one value.
+    var room = new shared locked Room { items = List<long>(), most = 3 }
+    var putting = Task.run(puts, share room, 800, 0)
+    var third = takesAsync(share room, 200)
+    var first = Task.run(takes, share room, 200, 0)
+    var second = Task.run(takes, share room, 200, 50)
+    var fourth = Task.run(takes, share room, 200, 0)
+    print($"four that take: {first.wait() + second.wait() + third.wait() + fourth.wait()}")
+    putting.wait()
+
+    var left = new shared locked List<long>()
+    var right = new shared locked List<long>()
+    var pairs = Task.run(both, share left, share right, 300)
+    var addsLeft = Task.run(adds, share left, 300)
+    var addsRight = Task.run(adds, share right, 300)
+    print($"two values: {pairs.wait()}")
+    addsLeft.wait()
+    addsRight.wait()
+
+    var source = CancellationSource()
+    var held = new shared locked Room { items = List<long>(), most = 2 }
+    var filling = Task.run(puts, share held, 300, 0)
+    print($"with a token: {takesUnlessCancelled(share held, 300, source.token())}")
+    filling.wait()
+    var stopping = Task.run(takesUnlessCancelled, share held, 1, source.token())
+    spin(1000)
+    source.cancel()
+    print($"cancelled: {stopping.wait()}")
+}
