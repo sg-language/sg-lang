@@ -3978,6 +3978,223 @@ fn the_trials_of_import_and_requests() {
     }
 }
 
+/// The program that puts a file away in parts (choice 4320), run small, interpreted and compiled: the manifest of a text of
+/// 37,732 bytes in parts of 16,000 is the one Python makes with `hashlib` and `zlib`, each part has its file and its line of
+/// the log, and a part that is changed, cut short, another one or not there is found when the folder is checked.
+#[test]
+fn the_trial_of_backup() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_trial_of_backup");
+    let (source, built) = std_trial(&dir, "backup");
+    let lines: String = (0..600)
+        .map(|i| format!("{i} sent to şehir {}{}", "x".repeat(i % 90), if i % 50 == 0 { "\r\n" } else { "\n" }))
+        .collect();
+    std::fs::write(dir.join("text.log"), lines + "the last line, without its end").unwrap();
+    std::fs::write(dir.join("empty.log"), "").unwrap();
+    let compiled = |args: &[&str]| {
+        ran(&Command::new(&built).args(args).env_remove("SG_LOG").current_dir(&dir).stdin(Stdio::null()).finished())
+    };
+    let interpreted = |args: &[&str]| {
+        let mut words = vec![source.as_str()];
+        words.extend_from_slice(args);
+        ran(&Command::new(env!("CARGO_BIN_EXE_sg")).args(words).env_remove("SG_LOG").current_dir(&dir).stdin(Stdio::null()).finished())
+    };
+    let parts = [
+        (16000, "c41272d2", "b90c9a2b8c9db78f4225996bf1124c7b049548f93028055274471058088ace4b"),
+        (16000, "1039b196", "496013e5c1241fa23dc88739a811e0d2365ca81ac7563640039a2cd717e2aae8"),
+        (5732, "890b7865", "ed7135c53d976664af417cfce7eeef307da7fc473b9b18ce2950dc592bbb8a1b"),
+    ];
+    let listed = parts.map(|(bytes, crc32, sha256)| format!(r#"{{"bytes":{bytes},"crc32":"{crc32}","sha256":"{sha256}"}}"#)).join(",");
+    let manifest = format!(r#"{{"bytes":37732,"parts":[{listed}]}}"#);
+    let whole = "parts 3\ndamaged 0\nbytes 37732\nmanifest 5178453be820d3f84b8d0d230d6b117f593d863f938b441b1f3d746c35c92d34\n";
+    let runs: [(&str, &Run<'_>); 2] = [("interpreted", &interpreted), ("compiled", &compiled)];
+    for (way, run) in runs {
+        let (code, output, error) = run(&["make", "text.log", "16000", way]);
+        assert_eq!((code, output.as_str()), (0, whole), "{way}: {error}");
+        let folder = dir.join(way);
+        assert_eq!(std::fs::read_to_string(folder.join("manifest.json")).unwrap(), manifest, "{way}");
+        let mut names: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        assert_eq!(names, ["manifest.json", "part-00000.gz", "part-00001.gz", "part-00002.gz"], "{way}");
+        let told: Vec<&str> = error.lines().collect();
+        assert_eq!(told.len(), 3, "{way}: {error}");
+        for (number, (line, (bytes, crc32, sha256))) in told.iter().zip(parts).enumerate() {
+            let fields = format!(r#""fields":{{"part":{number},"bytes":{bytes},"crc32":"{crc32}","sha256":"{sha256}"}}}}"#);
+            assert!(line.contains(r#""level":"info""#) && line.ends_with(&fields), "{way}: {line}");
+        }
+        assert_eq!(run(&["check", way]), (0, whole.to_string(), String::new()), "{way}");
+        // Each part damaged another way: a byte changed, cut short, and the whole gzip of another part.
+        let packed: Vec<Vec<u8>> = names[1..].iter().map(|name| std::fs::read(folder.join(name)).unwrap()).collect();
+        let mut changed = packed[0].clone();
+        let middle = changed.len() / 2;
+        changed[middle] ^= 0x10;
+        std::fs::write(folder.join("part-00000.gz"), changed).unwrap();
+        std::fs::write(folder.join("part-00001.gz"), &packed[1][..packed[1].len() / 2]).unwrap();
+        std::fs::write(folder.join("part-00002.gz"), &packed[1]).unwrap();
+        let end = "manifest 5178453be820d3f84b8d0d230d6b117f593d863f938b441b1f3d746c35c92d34\n";
+        let all = format!("damaged part-00000.gz\ndamaged part-00001.gz\ndamaged part-00002.gz\nparts 3\ndamaged 3\nbytes 0\n{end}");
+        let (code, output, error) = run(&["check", way]);
+        assert_eq!((code, output), (1, all), "{way}: {error}");
+        assert_eq!(error.lines().filter(|line| line.contains(r#""level":"warn""#)).count(), 3, "{way}: {error}");
+        // Two of them put back, and the one in the middle taken away.
+        std::fs::write(folder.join("part-00000.gz"), &packed[0]).unwrap();
+        std::fs::write(folder.join("part-00002.gz"), &packed[2]).unwrap();
+        std::fs::remove_file(folder.join("part-00001.gz")).unwrap();
+        let (code, output, error) = run(&["check", way]);
+        assert_eq!((code, output), (1, format!("damaged part-00001.gz\nparts 3\ndamaged 1\nbytes 21732\n{end}")), "{way}: {error}");
+        let none = "parts 0\ndamaged 0\nbytes 0\nmanifest e9d7d139aee169040a00574065ba6006689dbe68691d57668638da6223d3bcf8\n";
+        assert_eq!(run(&["make", "empty.log", "16000", "none"]), (0, none.to_string(), String::new()), "{way}");
+        // The arguments, and the exit code.
+        let refused: [(&[&str], i32); 5] = [
+            (&["make", "missing.log", "16000", "other"], 1),
+            (&["check", "missing"], 1),
+            (&["make", "text.log", "0", "other"], 2),
+            (&["check"], 2),
+            (&["open", way], 2),
+        ];
+        for (args, expected) in refused {
+            let (code, output, error) = run(args);
+            assert_eq!((code, output.as_str()), (expected, ""), "{way}, {args:?}: {error}");
+            assert!(!error.is_empty(), "{way}, {args:?}");
+        }
+    }
+}
+
+/// The program that receives documents (choice 4320), run small, interpreted and compiled: two whole ones, of which one has the
+/// most entries that are let in, and one body for each way an upload is refused. The signatures are Python's `hmac`, and so are the
+/// sums that are printed, from the bytes of the same bodies.
+#[test]
+fn the_trial_of_upload() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_trial_of_upload");
+    let (source, built) = std_trial(&dir, "upload");
+    // An archive of entries that are stored, or that say they are compressed from `claimed` bytes.
+    type Entry<'a> = (String, &'a [u8], Option<u32>);
+    let archive = |entries: &[Entry<'_>]| -> Vec<u8> {
+        let crc32 = |data: &[u8]| {
+            !data.iter().fold(!0u32, |crc, &byte| (0..8).fold(crc ^ u32::from(byte), |c, _| (c >> 1) ^ (0xEDB8_8320 & (c & 1).wrapping_neg())))
+        };
+        let (mut out, mut central) = (Vec::new(), Vec::new());
+        for (name, data, claimed) in entries {
+            let mut head = Vec::new();
+            for field in [20u16, 0x800, if claimed.is_some() { 8 } else { 0 }, 0, 0x5A21] {
+                head.extend(field.to_le_bytes());
+            }
+            for field in [crc32(data), data.len() as u32, claimed.unwrap_or(data.len() as u32), name.len() as u32] {
+                head.extend(field.to_le_bytes());
+            }
+            let at = out.len() as u32;
+            out.extend([b"PK\x03\x04".as_slice(), &head, name.as_bytes(), data].concat());
+            central.extend([b"PK\x01\x02\x14\x00".as_slice(), &head, &[0; 10], &at.to_le_bytes(), name.as_bytes()].concat());
+        }
+        let count = (entries.len() as u16).to_le_bytes();
+        let end = [(central.len() as u32).to_le_bytes(), (out.len() as u32).to_le_bytes()].concat();
+        [out.as_slice(), &central, b"PK\x05\x06\0\0\0\0", &count, &count, &end, &[0; 2]].concat()
+    };
+    let bytes: Vec<u8> = (0..=255).collect();
+    let types: Entry<'_> = ("[Content_Types].xml".to_string(), b"<Types/>", None);
+    let document: Vec<Entry<'_>> = vec![
+        types.clone(),
+        ("word/document.xml".to_string(), "<w:p>Merhaba dünya</w:p>".as_bytes(), None),
+        ("word/media/image1.png".to_string(), &bytes, None),
+    ];
+    let with = |more: Vec<Entry<'static>>| archive(&document.iter().cloned().chain(more).collect::<Vec<_>>());
+    let icons = |count: usize| (0..count).map(|i| (format!("word/media/{i}.svg"), b"".as_slice(), None)).collect();
+    let whole = archive(&document);
+    let mut changed = whole.clone();
+    let word = whole.windows(7).position(|w| w == b"Merhaba").unwrap();
+    changed[word] = b'N';
+    // The name of the body, its bytes, and its signature under the key.
+    let bodies: [(&str, Vec<u8>, &str); 10] = [
+        ("whole.docx", whole.clone(), "f142927ec82babb2df1205b3ed652a320324ca3c4c39d8ffc3abeddc9cf1174b"),
+        ("full.docx", with(icons(997)), "84764d3822527a4fb58abff2092e196cfd2a09192dfc60230df14160443c6291"),
+        ("many.docx", with(icons(998)), "ae93d9eca0e7a3397196df46e0b160e31c8062197d64d481fbaec1cfa93fec83"),
+        ("cut.docx", whole[..200].to_vec(), "07854abd4e7f27a0269a2c7a81b7097998f326d8627999df476ae7d5d567326c"),
+        ("letter.pdf", b"%PDF-1.7\n% no archive".to_vec(), "2c29d768529126e66e9af1eab8ac95c4f7c479b7b07633e736a45d1ce77c14d2"),
+        ("changed.docx", changed, "4dd8792322ffbb03f5135a7204fd78b741ad0460dc2ba4fcd474d505cc267866"),
+        (
+            "leads-out.docx",
+            with(vec![("../../etc/cron.d/job".to_string(), b"* * * * *", None)]),
+            "75529e3153e705c5fd5dd459a24adbd0c80d7dcf9e19d05dcd8934c629ec29bf",
+        ),
+        (
+            "bomb.docx",
+            with(vec![("word/embeddings/sheet1.bin".to_string(), &[0; 9], Some(60_000_000))]),
+            "20fa200271f3ed23b9b2e9c6a946476c32f8305079865626a307e63fe0bed06d",
+        ),
+        (
+            "latin.docx",
+            archive(&[types.clone(), ("word/document.xml".to_string(), b"<w:p>d\xfcnya</w:p>", None)]),
+            "01564c10eb3913dd094631272d7e9d74ac18b4d09d67951eb93c08ddb5f3b492",
+        ),
+        (
+            "sheet.xlsx",
+            archive(&[types, ("xl/workbook.xml".to_string(), b"<workbook/>", None)]),
+            "e018cb11cb9f2d0409fd9d9ba98918e6b208c7018ae3355b93a66f020297a787",
+        ),
+    ];
+    let inbox = dir.join("inbox");
+    std::fs::create_dir_all(&inbox).unwrap();
+    std::fs::write(inbox.join("key"), "the key both sides hold").unwrap();
+    let mut requests = String::new();
+    for (name, body, signature) in &bodies {
+        std::fs::write(inbox.join(name), body).unwrap();
+        requests += &format!("sha256={signature} {name}\n");
+    }
+    // The signature of another body, one cut short, one that is no hex and one that says nothing of how it was made.
+    let signature = bodies[0].2;
+    requests += &format!("sha256={} whole.docx\nsha256={} whole.docx\n", bodies[1].2, &signature[..62]);
+    requests += &format!("sha256=x{} whole.docx\n{signature} whole.docx\n", &signature[1..]);
+    std::fs::write(inbox.join("requests.txt"), requests).unwrap();
+    let compiled = |args: &[&str]| {
+        ran(&Command::new(&built).args(args).env_remove("SG_LOG").current_dir(&dir).stdin(Stdio::null()).finished())
+    };
+    let interpreted = |args: &[&str]| {
+        let mut words = vec![source.as_str()];
+        words.extend_from_slice(args);
+        ran(&Command::new(env!("CARGO_BIN_EXE_sg")).args(words).env_remove("SG_LOG").current_dir(&dir).stdin(Stdio::null()).finished())
+    };
+    let runs: [(&str, &Run<'_>); 2] = [("interpreted", &interpreted), ("compiled", &compiled)];
+    for (way, run) in runs {
+        // Every upload once, and then all of them once more.
+        let once = "201 2\n400 5\n401 4\n413 2\n422 1\nentries 1003\ntext 50\nnames a205cbc606d19dd2\nanswers 40127\n";
+        let twice = "201 4\n400 10\n401 8\n413 4\n422 2\nentries 2006\ntext 100\nnames 440b978c0da33ba4\nanswers 80254\n";
+        let (code, output, error) = run(&["14", "inbox"]);
+        assert_eq!((code, output.as_str()), (0, once), "{way}: {error}");
+        let told: Vec<&str> = error.lines().collect();
+        assert_eq!(told.len(), 14, "{way}: {error}");
+        let kept = r#""fields":{"upload":0,"status":201,"why":"kept","bytes":653,"entries":3,"sha256":"0dae49d704ca1bcadcb317e2f5b757561b36fc253438a0d7b7388a4f958d752d"}}"#;
+        assert!(told[0].ends_with(kept), "{way}: {}", told[0]);
+        let reasons = [
+            (2, "the archive has too many entries"),
+            (3, "the body is not a whole archive"),
+            (4, "the body is not a whole archive"),
+            (5, "the body is not a whole archive"),
+            (6, "a name in the archive leads out of it"),
+            (7, "the archive opens into too much"),
+            (8, "the text is not one"),
+            (9, "the archive has no text"),
+            (10, "the signature is not that of the body"),
+            (13, "the signature is not that of the body"),
+        ];
+        for (upload, why) in reasons {
+            assert!(told[upload].contains(&format!(r#""why":"{why}""#)), "{way}: {}", told[upload]);
+        }
+        let (code, output, error) = run(&["28", "inbox"]);
+        assert_eq!((code, output.as_str()), (0, twice), "{way}: {error}");
+        // The arguments, and the exit code.
+        for (args, expected) in [(["10", "missing"], 1), (["often", "inbox"], 2), (["-1", "inbox"], 2)] {
+            let (code, output, error) = run(&args);
+            assert_eq!((code, output.as_str()), (expected, ""), "{way}, {args:?}: {error}");
+            assert!(!error.is_empty(), "{way}, {args:?}");
+        }
+    }
+}
+
 /// A way of running a program: the exit code, the output and the standard error.
 type Run<'a> = dyn Fn(&[&str]) -> (i32, String, String) + 'a;
 

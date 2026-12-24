@@ -88,6 +88,7 @@ updates:
       - /trials/server/http/rust
       - /trials/server/http/conformance/hyper
       - /trials/server/resp/rust
+      - /trials/std/backup/rust
       - /trials/std/checksum/rust
       - /trials/std/command_line/rust
       - /trials/std/compression/rust
@@ -109,6 +110,7 @@ updates:
       - /trials/std/time/rust
       - /trials/std/tls/rust
       - /trials/std/unicode/rust
+      - /trials/std/upload/rust
       - /trials/std/url/rust
       - /trials/std/uuid/rust
       - /trials/std/zip/rust
@@ -124,6 +126,7 @@ updates:
         patterns: ["*"]
   - package-ecosystem: gomod
     directories:
+      - /trials/std/backup/go
       - /trials/std/compression/go
       - /trials/std/crypto/go
       - /trials/std/decimal/go
@@ -131,6 +134,7 @@ updates:
       - /trials/std/log/go
       - /trials/std/requests/go
       - /trials/std/unicode/go
+      - /trials/std/upload/go
       - /trials/std/zip/go
     schedule:
       interval: monthly

@@ -1,0 +1,190 @@
+// `backup`: a large file put away in parts, as a program does each night with what must not be lost (choice 4320). Five of
+// the modules that take bytes at once, each as often as such a program needs it:
+//
+//     backup make FILE SIZE FOLDER    FILE cut into parts of SIZE bytes, each compressed in gzip at level 6 into a file
+//                                     of its own, `part-00000.gz` and on in FOLDER, and what is known of them written
+//                                     into `manifest.json` there; then what `check` does
+//     backup check FOLDER             each part opened again and held to what the manifest says of it
+//
+// A part goes through once, 64 KB at a time: from the file into a writer that adds up its SHA-256 and its CRC-32 and hands
+// it on to the compressor, which hands it on to the file of the part. So the memory is that of a piece, whatever the size
+// of the file and of its parts. The manifest has the size and the two sums of each part, in their order, and no size of
+// what is compressed, which each compressor makes its own. A part that is missing, cannot be opened or is another than the
+// manifest says is damaged. Each part written, and each that is damaged, is told by a line of JSON of the log on the
+// standard error.
+//
+// What is printed is the name of each part that is damaged, how many parts there are and how many of them are damaged, the
+// bytes of the others, and the SHA-256 of the manifest, which says in one line what the whole backup holds. A damaged
+// part, or a file that cannot be read or written, gives exit code 1; a wrong use, 2.
+
+const nint Piece = 65536
+const string Usage = "usage: backup make FILE SIZE FOLDER | backup check FOLDER"
+
+// What is known of a part before it is compressed.
+struct Part : IEncodable, IDecodable, IEquatable {
+    long bytes
+    string crc32
+    string sha256
+}
+
+struct Manifest : IEncodable, IDecodable {
+    long bytes
+    List<Part> parts
+}
+
+// What is added up of the bytes of a part.
+struct Sums {
+    long bytes
+    Crc32 crc32
+    Sha256 sha256
+
+    void add(ref this, read byte[] piece) {
+        this.bytes += piece.length()
+        this.crc32.update(piece)
+        this.sha256.update(piece)
+    }
+
+    Part part(read this) {
+        return Part { bytes = this.bytes, crc32 = $"{this.crc32.value():x8}".toString(), sha256 = Hex.encode(this.sha256.finish()) }
+    }
+}
+
+Sums noSums() {
+    return Sums { bytes = 0, crc32 = Crc32(), sha256 = Sha256() }
+}
+
+// A writer that adds up what it is given and hands it on to another one.
+struct Summed : IWriter {
+    Sums sums
+    IWriter* inner
+
+    public Result<void, IoError> writeBytes(ref this, read byte[] bytes) {
+        this.sums.add(bytes)
+        return this.inner.writeBytes(bytes)
+    }
+
+    public Result<void, IoError> flush(ref this) {
+        return this.inner.flush()
+    }
+
+    public Result<void, IoError> close(this) {
+        return this.inner.close()
+    }
+
+    // Closes it, and gives what it added up.
+    Result<Part, IoError> finish(this) {
+        var part = this.sums.part()
+        try this.inner.close()
+        return Ok(part)
+    }
+}
+
+// At most `most` bytes of any reader into any writer, a piece at a time.
+Result<void, IoError> copy(ref IReader source, ref IWriter target, long most, ref byte[] buffer) {
+    long left = most
+    while left > 0 {
+        nint got = try source.readBytes(ref buffer[..(nint)left.min(buffer.length())])
+        if got == 0 {
+            break
+        }
+        try target.writeBytes(buffer[..got])
+        left -= got
+    }
+    return Ok()
+}
+
+void toldWritten(nint part, long bytes, read string crc32, read string sha256) {
+    Log.info($"part {part} has {bytes} bytes, CRC-32 {crc32}, SHA-256 {sha256}")
+}
+
+void toldDamaged(nint part, read string why) {
+    Log.warn($"part {part} is damaged: {why}")
+}
+
+string nameOf(nint number) {
+    return $"part-{number:d5}.gz".toString()
+}
+
+Result<void, IoError> make(read string path, long size, read string folder) {
+    var source = try File.open(path)
+    long length = (try source.info()).size
+    try Directory.createAll(folder)
+    var buffer = byte[Piece]
+    var manifest = Manifest { bytes = 0, parts = List<Part>() }
+    for number in 0..(nint)((length + size - 1) / size) {
+        var file = try File.create(Path.join(folder, nameOf(number)))
+        var target = Summed { sums = noSums(), inner = new Gzip.writer(new file, 6) }
+        try copy(ref source, ref target, size, ref buffer)
+        var part = try target.finish()
+        toldWritten(number, part.bytes, part.crc32, part.sha256)
+        manifest.bytes += part.bytes
+        manifest.parts.add(part)
+    }
+    var text = Json.encode(manifest) ?? panic("a manifest is JSON")
+    return File.writeText(Path.join(folder, "manifest.json"), text)
+}
+
+// What a part holds, opened no further than a byte past the `bytes` it should have.
+Result<Part, CompressError> opened(read string path, long bytes, ref byte[] buffer) {
+    // A manifest somebody else wrote may say anything, also less than nothing.
+    var reader = Gzip.reader(new (try File.open(path)), bytes.max(0))
+    var sums = noSums()
+    while true {
+        nint got = try reader.readSome(ref buffer)
+        if got == 0 {
+            return Ok(sums.part())
+        }
+        sums.add(buffer[..got])
+    }
+}
+
+// Whether every part is what the manifest says.
+Result<bool, IoError> check(read string folder) {
+    var text = try File.readBytes(Path.join(folder, "manifest.json"))
+    var manifest = Json.decodeBytes<Manifest>(text) ?? return Error(IoError.InvalidData)
+    var buffer = byte[Piece]
+    long damaged = 0
+    long whole = 0
+    for number in 0..manifest.parts.length() {
+        var part = read manifest.parts[number]
+        var why = match opened(Path.join(folder, nameOf(number)), part.bytes, ref buffer) {
+            Ok(found) => found == part ? "" : "it holds something else"
+            Error(cause) => $"{cause}".toString()
+        }
+        if why == "" {
+            whole += part.bytes
+        } else {
+            damaged += 1
+            print($"damaged {nameOf(number)}")
+            toldDamaged(number, why)
+        }
+    }
+    print($"parts {manifest.parts.length()}\ndamaged {damaged}\nbytes {whole}\nmanifest {Hex.encode(Sha256.of(text))}")
+    return Ok(damaged == 0)
+}
+
+Result<bool, IoError> makeAndCheck(read string path, long size, read string folder) {
+    try make(path, size, folder)
+    return check(folder)
+}
+
+void main(List<string> args) {
+    Log.setFormat(LogFormat.Json)
+    long size = args.length() == 4 && args[0] == "make" ? long.parse(args[2]) ?? 0 : 0
+    bool checks = args.length() == 2 && args[0] == "check"
+    if size < 1 && !checks {
+        printError(Usage)
+        exit(2)
+    }
+    match checks ? check(args[1]) : makeAndCheck(args[1], size, args[3]) {
+        Ok(whole) => {
+            if !whole {
+                exit(1)
+            }
+        }
+        Error(cause) => {
+            printError($"backup: {args[1]}: {cause}")
+            exit(1)
+        }
+    }
+}

@@ -1,0 +1,22 @@
+[package]
+name = "backup"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# The crates of the trials of each module, as their pages show them, and `serde` for the manifest (choice 4320). With the
+# feature `fast`, what people turn on for speed: the port of zlib-ng to Rust behind `flate2`, and the lines of the log
+# written by the thread of `tracing-appender`.
+[dependencies]
+crc32fast = "1.5.6"
+flate2 = "1"
+hex = "0.4.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11.3"
+tracing = "0.1.45"
+tracing-appender = { version = "0.2.6", optional = true }
+tracing-subscriber = { version = "0.3.24", features = ["json"] }
+
+[features]
+fast = ["flate2/zlib-rs", "dep:tracing-appender"]
