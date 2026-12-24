@@ -1,7 +1,8 @@
 // A thread that waits in `lock ... when`, awake, is not told at the end of each `lock` block that changes the value: whoever changed it
 // goes on, and gives the other its turn as it waits itself, for whatever that is (choice 4120). No change is missed: with more
 // threads than cores, where one that waits falls asleep at any moment; where the one that changed the value waits for another
-// value, or for none and only computes; where several wait for one value, a task among them, or one for two values; and
+// value, or for none and only computes; where it changes the value over and over, for which the one that waits stays back
+// (choice 4131), and then only computes; where several wait for one value, a task among them, or one for two values; and
 // where the wait can be cancelled.
 
 struct Room {
@@ -72,6 +73,32 @@ void queues(long pairs, long rounds, int putsWork, int takesWork) {
     print($"{pairs} rooms: {sum}")
 }
 
+// Puts all its numbers in, one after another, and then only computes: nothing it waits for tells the one that takes them.
+void putsThenComputes(shared locked Room room, long rounds) {
+    puts(share room, rounds, 0)
+    spin(300)
+}
+
+// As many numbers as it takes one that stays back to come, and more, with one or two that take them.
+void overAndOver(long lists, long step, long takers) {
+    var putting = List<Task<void>>()
+    var taking = List<Task<long>>()
+    for i in 0..lists {
+        var room = new shared locked Room { items = List<long>(), most = nint.MaxValue }
+        long each = i * step + 1
+        for _ in 0..takers {
+            taking.add(Task.run(takes, share room, each, 0))
+        }
+        putting.add(Task.run(putsThenComputes, share room, each * takers))
+    }
+    long sum = 0
+    for one in Task.whenAll(taking).wait() {
+        sum += one
+    }
+    Task.whenAll(putting).wait()
+    print($"{lists} lists, {takers} that take: {sum}")
+}
+
 // An answer is waited for on another value than the one the question went into.
 void answers(shared locked List<long> asked, shared locked List<long> answered, long rounds) {
     for _ in 0..rounds {
@@ -137,6 +164,8 @@ void main() {
     queues(40, 150, 0, 0)
     queues(4, 100, 300, 0)
     queues(4, 100, 0, 300)
+    overAndOver(30, 40, 1)
+    overAndOver(20, 20, 2)
 
     var asking = List<Task<long>>()
     for _ in 0..20 {
