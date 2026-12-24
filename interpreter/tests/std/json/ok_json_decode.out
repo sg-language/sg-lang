@@ -479,6 +479,44 @@ error of the value, 2, at line 1, column 4: $[1]: is not a text its type reads (
   WrongKind: $[3]: must be a whole number (line 1, column 9)
 error of the value, 1, at line 1, column 10: $.first: is not a text its type reads (line 1, column 10)
   InvalidText: $.first: is not a text its type reads (line 1, column 10)
+-- arrays of a length, wherever a value is
+ok [1, 2, 3]
+error of the value, 1, at line 1, column 5: $: is of another length than its type (line 1, column 5)
+  WrongLength: $: is of another length than its type (line 1, column 5)
+error of the value, 1, at line 1, column 8: $: is of another length than its type (line 1, column 8)
+  WrongLength: $: is of another length than its type (line 1, column 8)
+error of the value, 1, at line 1, column 1: $: must be an array (line 1, column 1)
+  WrongKind: $: must be an array (line 1, column 1)
+ok [1, 2, 3]
+error of the value, 1, at line 1, column 1: $: is of another length than its type (line 1, column 1)
+  WrongLength: $: is of another length than its type (line 1, column 1)
+ok [[[1.5, -2], [3, 4]], [], [[0, 1000]]]
+error of the value, 5, at line 1, column 10: $[1]: is of another length than its type (line 1, column 10), and 4 more
+  WrongLength: $[1]: is of another length than its type (line 1, column 10)
+  WrongLength: $[2]: is of another length than its type (line 1, column 17)
+  WrongKind: $[3][1]: must be a number (line 1, column 23)
+  WrongKind: $[4]: must be an array (line 1, column 28)
+  Null: $[5]: must not be null (line 1, column 30)
+error of the value, 2, at line 1, column 17: $[1][1]: must be a string (line 1, column 17), and 1 more
+  WrongKind: $[1][1]: must be a string (line 1, column 17)
+  WrongLength: $[2]: is of another length than its type (line 1, column 29)
+error of the value, 1, at line 1, column 17: $.c: is of another length than its type (line 1, column 17)
+  WrongLength: $.c: is of another length than its type (line 1, column 17)
+ok [[1, null], [null, 2]]
+error of the value, 1, at line 1, column 43: $[1][0].x: is missing (line 1, column 43)
+  Missing: $[1][0].x: is missing (line 1, column 43)
+ok Boxed { value = [1, 2], more = [[3, 4], [5, 6]] }
+ok Boxed { value = [["a"], ["b"]], more = [[["c"], ["d"]]] }
+ok {"lines":[[[1.0,2.0]]],"rows":{"a":[1,2,3]},"place":[1.0,2.0],"grid":[[1,2,3],[4,5,6]],"pair":[[1,2],"x"],"keys":["AQI=","AwQ="],"hosts":["fwAAAQ=="],"sides":[[{"x":1,"name":"none"},{"x":2,"name":"b"}]],"names":["a","b"]}
+error of the value, 8, at line 1, column 14: $.lines[0][0]: is of another length than its type (line 1, column 14), and 7 more
+  WrongLength: $.lines[0][0]: is of another length than its type (line 1, column 14)
+  WrongLength: $.rows.a: is of another length than its type (line 1, column 37)
+  WrongLength: $.grid[0]: is of another length than its type (line 1, column 66)
+  WrongLength: $.pair[0]: is of another length than its type (line 1, column 87)
+  WrongLength: $.keys[1]: is of another length than its type (line 1, column 109)
+  WrongLength: $.hosts[0]: is of another length than its type (line 1, column 126)
+  Missing: $.sides[0][0].x: is missing (line 1, column 159)
+  WrongLength: $.names: is of another length than its type (line 1, column 194)
 -- the options
 ok Order { id = 1, customer = "Ada", lines = [], note = null, counts = {}, shape = null }
 error of the text: line 1, column 34: nested deeper than 1

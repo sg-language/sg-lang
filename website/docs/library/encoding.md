@@ -412,7 +412,7 @@ What each type asks the decoder for:
 | `string` | `readString` |
 | `List<byte>`, `byte[N]` | `readBytes`; bytes of another length than a `byte[N]` holds are `WrongLength` |
 | `List<T>`, `HashSet<T>`, a tuple of 2 to 8 items | `beginList`, and each item after `nextItem`; an item of a set given twice is `Twice`, a tuple of another length `WrongLength` |
-| `T[N]` | A list of exactly `N` items, each read in its place |
+| `T[N]` | A list of exactly `N` items, each read in its place; one of another length is `WrongLength` |
 | `HashMap<K, V>` | `beginMap`, and each key and its value after `nextEntry`; a key given twice is `Twice` |
 | `T?` | `readNull`, and the value when it is not `null` |
 | `T*`, `shared T` | The value it will point to |
@@ -428,10 +428,11 @@ What each type asks the decoder for:
 | `Duration` | `readSpecial` with [`SpecialKind.Duration`](#specialvalue-and-specialkind) first, which a format with times of its own answers; then, in a format people read, its text as `format` writes it, by [`Duration.parse`](time.md); in another, its nanoseconds by `readLong` |
 | `SocketAddress` | Its text, by `SocketAddress.parse`, in every format |
 
-A text that is not of its type is `InvalidText`. An array of a length, `T[N]`, is read only as a field of a struct or
-of a variant, and only when its item has a zero value to start from: a number, a `bool`, a `string`, a `T?`, a
-collection, a `flags enum`, or a struct or a tuple of such. An array of enums, of `char`s or of arrays, or one inside a
-list, is an error at its type that says to hold the items in a `List<T>`, which reads as many as the input gives.
+A text that is not of its type is `InvalidText`. An array of a length, `T[N]`, is read wherever a value is, as a field,
+an item of a list (`List<double[2]>`), the value of a map or an item of another array, when its items have a zero value
+to start from: a number, a `bool`, a `string`, a `T?`, a collection, a `flags enum`, or a struct, a tuple or an array of
+such. An array of enums or of `char`s is an error at its type that says to hold the items in a `List<T>`, which reads as
+many as the input gives; so is an array of structs given to a generic struct of the program, `Holder<Point[2]>`.
 
 A type made by a `create` of its own is not read field by field, since a value read so would be made without what
 `create` sees to: one that names `IDecodable` writes its own `decode`, which reads the fields and gives them to

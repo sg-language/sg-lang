@@ -385,6 +385,57 @@ struct Even : IDecodable, IFormattable {
     }
 }
 
+// Arrays of a length where no field of their own holds them (choice 4314): the items of a list, the
+// values of a map, what a `T?`, a box and a tuple hold, and arrays of arrays.
+struct Corner : IDecodable, IEncodable, IFormattable {
+    int x
+    string name = "none"
+}
+
+struct Shapes : IDecodable, IEncodable {
+    List<List<double[2]>> lines
+    HashMap<string, int[3]> rows
+    double[2]? place
+    int[2][3] grid
+    (int[2], string) pair
+    byte[2][2] keys
+    List<byte[4]> hosts
+    List<Corner[2]> sides
+    string[2]* names
+}
+
+struct Boxed<T> : IDecodable, IEncodable, IFormattable {
+    T value
+    List<T> more
+}
+
+void shapes(read string text) {
+    match Json.decode<Shapes>(text) {
+        Ok(value) => print($"ok {Json.encode(value) ?? "not written"}")
+        Error(e) => wrong(e)
+    }
+}
+
+void arrays() {
+    got<int[3]>("[1,2,3]")
+    got<int[3]>("[1,2]")
+    got<int[3]>("[1,2,3,4]")
+    got<int[3]>("7")
+    got<byte[3]>("\"AQID\"")
+    got<byte[3]>("\"AQI=\"")
+    got<List<List<double[2]>>>("[[[1.5,-2],[3,4]],[],[[0,1e3]]]")
+    // The first error of each array, and the rest of the list after it.
+    got<List<double[2]>>("""[[1,2],[3],[4,5,6],[7,"x"],8,null,[9,10]]""")
+    got<List<string[2]>>("""[["a","b"],["c",5],["d","e","f"],["g","h"]]""")
+    got<HashMap<string, string[1]>>("""{"a":["b"],"c":[]}""")
+    got<List<int?[2]>>("[[1,null],[null,2]]")
+    got<List<Corner[2]>>("""[[{"x":1,"name":"a"},{"x":2}],[{"name":"b"},{"x":3}]]""")
+    got<Boxed<int[2]>>("""{"value":[1,2],"more":[[3,4],[5,6]]}""")
+    got<Boxed<string[2][1]>>("""{"value":[["a"],["b"]],"more":[[["c"],["d"]]]}""")
+    shapes("""{"lines":[[[1,2]]],"rows":{"a":[1,2,3]},"place":[1,2],"grid":[[1,2,3],[4,5,6]],"pair":[[1,2],"x"],"keys":["AQI=","AwQ="],"hosts":["fwAAAQ=="],"sides":[[{"x":1},{"x":2,"name":"b"}]],"names":["a","b"]}""")
+    shapes("""{"lines":[[[1]]],"rows":{"a":[1,2,3,4]},"place":null,"grid":[[1,2],[3,4,5]],"pair":[[1],"x"],"keys":["AQI=","AwQF"],"hosts":["fwAAAQE="],"sides":[[{"name":"a"},{"x":2,"name":"b"}]],"names":["a"]}""")
+}
+
 void main() {
     print("-- every row of the table, written and read back")
     back(Numbers { tiny = -128, octet = 255, small = -32768, smallUnsigned = 65535, whole = -2147483648, wholeUnsigned = 4294967295, large = long.MinValue, largeUnsigned = 18446744073709551615, index = -1, count = 7, half = 0.1, quarter = 0.25, letter = 'é', done = true, owner = (UserId)42 })
@@ -791,6 +842,9 @@ void main() {
     got<Even>("-2")
     got<List<Even>>("[2,3,-4,\"x\",6]")
     got<Pair<Even>>("""{"first":3,"second":-1}""")
+
+    print("-- arrays of a length, wherever a value is")
+    arrays()
 
     print("-- the options")
     got<Order>("""{"id":1,"customer":"Ada"}""", JsonOptions { maxDepth = 1 })

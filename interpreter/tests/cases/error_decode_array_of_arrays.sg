@@ -1,6 +1,7 @@
-// Each item of an array of arrays is an array, which is read only as a field (choice 3220).
+// The items of an array of arrays are those of its innermost array, which start at their zero
+// (choice 4314): a `char` has none.
 struct Board : IDecodable {
-    int[2][3] grid
+    char[2][3] grid
 }
 
 void main() {}

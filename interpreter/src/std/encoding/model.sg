@@ -813,12 +813,46 @@ Result<void, DecodeError> decodeNullableField<T, D>(ref D from, ref T? into, ref
 }
 
 // A field that is a `T[N]` (choice 3220), read into its local, `into`, which holds its default or
-// every item at its zero: a list of as many items, each read into its place. A list of another
-// length is `WrongLength`.
+// every item at its zero.
 Result<void, DecodeError> decodeArrayField<T, D>(ref D from, ref T[] into, ref bool named, ref DecodeError? kept) where T : IDecodable where D : IDecoder {
     if try twice(ref from, ref named, ref kept) {
         return Ok()
     }
+    return arrayItems<T, D>(ref from, ref into, ref kept)
+}
+
+// A field that is a `byte[N]`, read as bytes (choice 3220).
+Result<void, DecodeError> decodeBytesField<D>(ref D from, ref byte[] into, ref bool named, ref DecodeError? kept) where D : IDecoder {
+    if try twice(ref from, ref named, ref kept) {
+        return Ok()
+    }
+    return arrayBytes(ref from, ref into, ref kept)
+}
+
+// A `T[N]` anywhere else, an item of a list, the value of a map or what a `T?` holds (choice 4314),
+// read into `into`, which holds every item at its zero.
+Result<void, DecodeError> decodeArray<T, D>(ref D from, ref T[] into) where T : IDecodable where D : IDecoder {
+    DecodeError? kept = null
+    try arrayItems<T, D>(ref from, ref into, ref kept)
+    if kept is not null {
+        return Error(kept)
+    }
+    return Ok()
+}
+
+// A `byte[N]` anywhere else, read as bytes.
+Result<void, DecodeError> decodeByteArray<D>(ref D from, ref byte[] into) where D : IDecoder {
+    DecodeError? kept = null
+    try arrayBytes(ref from, ref into, ref kept)
+    if kept is not null {
+        return Error(kept)
+    }
+    return Ok()
+}
+
+// The items of a `T[N]`: a list of as many, each read into its place. A list of another length is
+// `WrongLength`.
+Result<void, DecodeError> arrayItems<T, D>(ref D from, ref T[] into, ref DecodeError? kept) where T : IDecodable where D : IDecoder {
     _ = try from.beginList()
     nint count = 0
     while try from.nextItem() {
@@ -837,11 +871,8 @@ Result<void, DecodeError> decodeArrayField<T, D>(ref D from, ref T[] into, ref b
     return Ok()
 }
 
-// A field that is a `byte[N]`, read as bytes (choice 3220): as many as it holds, or `WrongLength`.
-Result<void, DecodeError> decodeBytesField<D>(ref D from, ref byte[] into, ref bool named, ref DecodeError? kept) where D : IDecoder {
-    if try twice(ref from, ref named, ref kept) {
-        return Ok()
-    }
+// The bytes of a `byte[N]`: as many as it holds, or `WrongLength`.
+Result<void, DecodeError> arrayBytes<D>(ref D from, ref byte[] into, ref DecodeError? kept) where D : IDecoder {
     match from.readBytes() {
         Ok(bytes) => {
             if bytes.length() == into.length() {

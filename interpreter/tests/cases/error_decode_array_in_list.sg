@@ -1,6 +1,12 @@
-// An array of a length is read only as a field, not as an item of a list (choice 3220).
+// An array of a length in a list is read as one that is a field (choice 4314): its items start at
+// their zero, and an enum has none.
+enum Status : IDecodable {
+    Active
+    Closed
+}
+
 struct Table : IDecodable {
-    List<int[3]> rows
+    List<Status[3]> rows
 }
 
 void main() {}

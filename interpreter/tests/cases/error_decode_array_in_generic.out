@@ -1,0 +1,10 @@
+error: `decode` asks for an `IDecodable` type as `T`, and `Holder<Spot[2]>` is not `IDecodable`
+  a `Holder` is `IDecodable` when its types are, and `Spot[2]` is not
+  an array given to a generic type is read when its items are numbers, `bool`s, texts, `T?`s, collections, or tuples or arrays of these
+  --> error_decode_array_in_generic.sg:13:23
+ 13 |     print(Json.decode<Holder<Spot[2]>>("{}") is Ok(_))
+    |                       ^^^^^^^^^^^^^^^
+  asked for here:
+  --> <built-in>/std/json/json.sg:817:99
+ 817 |     public Result<T, JsonError> decode<T>(read string text, JsonOptions options = JsonOptions {}) where T : IDecodable {
+     |                                                                                                   ^^^^^^^^^^^^^^^^^^^^

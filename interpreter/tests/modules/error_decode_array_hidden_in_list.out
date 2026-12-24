@@ -1,0 +1,11 @@
+error: `decode` asks for an `IDecodable` type as `T`, and `List<parts.Point[2]>` is not `IDecodable`
+  the items of a `parts.Point[2]` start at their zero before each is read
+  `parts.Point`, whose field `y` is not public here, has no zero value
+  --> error_decode_array_hidden_in_list.sg:6:23
+ 6 |     print(Json.decode<List<parts.Point[2]>>("[]") is Ok(_))
+   |                       ^^^^^^^^^^^^^^^^^^^^
+  asked for here:
+  --> <built-in>/std/json/json.sg:817:99
+ 817 |     public Result<T, JsonError> decode<T>(read string text, JsonOptions options = JsonOptions {}) where T : IDecodable {
+     |                                                                                                   ^^^^^^^^^^^^^^^^^^^^
+  hint: a `List<parts.Point>` holds as many items as the input gives

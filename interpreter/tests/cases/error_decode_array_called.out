@@ -1,0 +1,7 @@
+error: a `HashMap<string, Status[2]>` cannot be read from a format: it is not `IDecodable`
+  the items of a `Status[2]` start at their zero before each is read
+  `Status`, an enum, has no zero value
+  --> error_decode_array_called.sg:8:12
+ 8 |     return HashMap<string, Status[2]>.decode(ref from)
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: a `List<Status>` holds as many items as the input gives

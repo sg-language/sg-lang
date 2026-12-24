@@ -1,0 +1,11 @@
+// So is one whose `decode` is called (choice 4314).
+enum Status : IDecodable {
+    Active
+    Closed
+}
+
+Result<HashMap<string, Status[2]>, DecodeError> statesOf<D>(ref D from) where D : IDecoder {
+    return HashMap<string, Status[2]>.decode(ref from)
+}
+
+void main() {}
