@@ -2907,9 +2907,9 @@ fn trial_inputs(dir: &Path) -> (Vec<u8>, Vec<u8>) {
     (text, lines[..end].to_vec())
 }
 
-/// The trial of `std`'s compression (choices 1642, 1646-1649), run small: the SG program,
-/// interpreted and compiled, writes the same gzip of the text, opens it back into the text, and
-/// counts the records of the lines as they are, each compressed in zlib and opened again.
+/// The trial of `std`'s compression (choices 1642, 1646-1649, 4316), run small: the SG program,
+/// interpreted and compiled, writes the same gzip of the text at level 6 and at level 1, opens both back into the
+/// text, and counts the records of the lines as they are, each compressed in zlib and opened again.
 #[test]
 fn the_trial_of_compression() {
     if !has_compiler() {
@@ -2934,6 +2934,13 @@ fn the_trial_of_compression() {
     assert_eq!((opened.status.code(), &opened.stdout), (Some(0), &text), "opened, interpreted");
     let opened = compiled(&["decompress", "interpreted.gz"]);
     assert_eq!((opened.status.code(), &opened.stdout), (Some(0), &text), "opened, compiled");
+    assert_eq!(ran(&sg(&dir, &[source.as_str(), "fast", "text.log", "interpreted-1.gz"])), said);
+    assert_eq!(ran(&compiled(&["fast", "text.log", "compiled-1.gz"])), said);
+    let quick = std::fs::read(dir.join("compiled-1.gz")).unwrap();
+    assert_eq!(std::fs::read(dir.join("interpreted-1.gz")).unwrap(), quick, "the same gzip at level 1, interpreted and compiled");
+    assert!(quick.len() > packed.len() && quick.len() < text.len() / 2, "level 1 compresses, and less than level 6");
+    let opened = compiled(&["decompress", "interpreted-1.gz"]);
+    assert_eq!((opened.status.code(), &opened.stdout), (Some(0), &text), "opened, of level 1");
     let count = lines.iter().filter(|&&b| b == b'\n').count();
     let bytes = lines.len() - count;
     let interpreted = ran(&sg(&dir, &[source.as_str(), "records", "lines.json"]));
@@ -2943,9 +2950,9 @@ fn the_trial_of_compression() {
     assert_eq!(ran(&compiled(&["compress", "text.log"])).0, 2, "a wrong use");
 }
 
-/// The trial of `std`'s zip archives (choices 1643, 1650, 1652), run small: the SG program,
+/// The trial of `std`'s zip archives (choices 1643, 1650, 1652, 4316), run small: the SG program,
 /// interpreted and compiled, writes the same archive of the text in parts of 10,000 bytes, reads
-/// every entry back and lists them.
+/// every entry back, lists them, opens the archive several times for one of them and copies the first out.
 #[test]
 fn the_trial_of_zip() {
     if !has_compiler() {
@@ -2960,14 +2967,25 @@ fn the_trial_of_zip() {
     assert_eq!(ran(&sg(&dir, &["build", &source, "--release", "-o", &built])), (0, String::new(), String::new()));
     let compiled = |args: &[&str]| ran(&Command::new(&built).args(args).current_dir(&dir).stdin(Stdio::null()).finished());
     let said = (0, "entries 20\nbytes 200000\n".to_string(), String::new());
-    assert_eq!(ran(&sg(&dir, &[source.as_str(), "write", "text.log", "interpreted.zip"])), said);
-    assert_eq!(compiled(&["write", "text.log", "compiled.zip"]), said);
+    assert_eq!(ran(&sg(&dir, &[source.as_str(), "write", "text.log", "10000", "interpreted.zip"])), said);
+    assert_eq!(compiled(&["write", "text.log", "10000", "compiled.zip"]), said);
     assert_eq!(std::fs::read(dir.join("interpreted.zip")).unwrap(), std::fs::read(dir.join("compiled.zip")).unwrap(), "the same archive");
     assert_eq!(ran(&sg(&dir, &[source.as_str(), "read", "compiled.zip"])), said);
     assert_eq!(compiled(&["read", "interpreted.zip"]), said);
     let listed: String = (0..20).map(|i| format!("logs/part-{i:05}.txt 10000\n")).collect();
     assert_eq!(ran(&sg(&dir, &[source.as_str(), "list", "compiled.zip"])), (0, listed.clone(), String::new()));
     assert_eq!(compiled(&["list", "compiled.zip"]), (0, listed, String::new()));
+    let thrice = (0, "entries 3\nbytes 30000\n".to_string(), String::new());
+    assert_eq!(ran(&sg(&dir, &[source.as_str(), "open", "compiled.zip", "3", "logs/part-00007.txt"])), thrice);
+    assert_eq!(compiled(&["open", "compiled.zip", "3", "logs/part-00007.txt"]), thrice);
+    let one = (0, "entries 1\nbytes 10000\n".to_string(), String::new());
+    assert_eq!(ran(&sg(&dir, &[source.as_str(), "copy", "compiled.zip", "interpreted.txt"])), one);
+    assert_eq!(compiled(&["copy", "interpreted.zip", "compiled.txt"]), one);
+    for copied in ["interpreted.txt", "compiled.txt"] {
+        assert_eq!(std::fs::read(dir.join(copied)).unwrap(), &text[..10000], "the first entry, {copied}");
+    }
+    assert_eq!(compiled(&["open", "compiled.zip", "3", "logs/none.txt"]).0, 1, "no such entry");
+    assert_eq!(compiled(&["write", "text.log", "0", "none.zip"]).0, 2, "parts of no bytes");
     assert_eq!(compiled(&["read", "text.log"]).0, 1, "not an archive");
     assert_eq!(compiled(&["read"]).0, 2, "a wrong use");
 }
