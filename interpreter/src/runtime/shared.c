@@ -423,12 +423,17 @@ static void sg_when_off(sg_when_link* links, void** values, int count) {
     }
 }
 /* A thread in the lists waits, with the locks let go: until it is told, or given its word, or finds the mark of a value it waits for
-   alone. It looks at the mark, which takes the lock's line from who has it, once in about two microseconds
-   (`SG_LOOKS_CHANGED`), and stays awake as long as any sleeper does. */
+   alone. A look at the mark takes the lock's line from who has it, so it comes once in a while, each time after twice as long
+   (`SG_WHEN_LOOK` at first). One that finds the mark takes it away and looks again a moment later (`SG_WHEN_AGAIN`). If it is not
+   there again, the value was changed and is left alone, and the thread takes the lock. If it is, the other goes on with the value, block
+   after block, and is about to wait itself once a queue is full or empty: this thread stays back, or both would want the lock at the
+   same moments all that while (choice 4131). It does so for 20 to 50 microseconds at most, `SG_WHEN_LONGEST` doublings of what any
+   sleeper stays awake.
+   One that took its mark away does not sleep before it has looked at the value. */
 #if defined(__x86_64__) || defined(__i386__)
-#define SG_LOOKS_CHANGED 32
+enum { SG_WHEN_LOOK = 32, SG_WHEN_AGAIN = 4, SG_WHEN_LONGEST = 4 };
 #else
-#define SG_LOOKS_CHANGED 64
+enum { SG_WHEN_LOOK = 128, SG_WHEN_AGAIN = 8, SG_WHEN_LONGEST = 3 };
 #endif
 static void sg_when_rest(sg_when_link* links, sg_sleeper* w, uint32_t words, void** values, int count, const char* at) {
     if (count > 1) {
@@ -438,12 +443,31 @@ static void sg_when_rest(sg_when_link* links, sg_sleeper* w, uint32_t words, voi
     sg_owe_pay();
     sg_mutex* mx = sg_mutex_of(values[0]);
     sg_owe* owe = sg_owe_of_me();
-    int most = sg_looks() - 2;
-    for (int look = 1, last = most > 0 ? 1 << most : 0; look < last; look++) {
+    int most = sg_looks() - 2, last = most > 0 ? 1 << most : 0;
+    int next = SG_WHEN_LOOK;
+    bool again = false;
+    for (int look = 1; look < last; look++) {
         if (__atomic_load_n(&owe->words, __ATOMIC_ACQUIRE) != words || __atomic_load_n(&w->state, __ATOMIC_ACQUIRE) == SG_TOLD) return;
-        if (look % SG_LOOKS_CHANGED == 0 && (__atomic_load_n(&mx->waiters, __ATOMIC_RELAXED) & SG_WHEN_CHANGED)) return;
+        if (look == next) {
+            bool marked = __atomic_load_n(&mx->waiters, __ATOMIC_RELAXED) & SG_WHEN_CHANGED;
+            if (again) {
+                if (!marked) return;
+                again = false;
+                next = (next - SG_WHEN_AGAIN) * 2;
+            } else if (marked) {
+                /* Only its own mark: another may have come into the list meanwhile, in the place of this one. */
+                uintptr_t mine = (uintptr_t)&links[0] | SG_WHEN_CHANGED;
+                if (!__atomic_compare_exchange_n(&mx->waiters, &mine, (uintptr_t)&links[0], false, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) return;
+                again = true;
+                next += SG_WHEN_AGAIN;
+                last = 1 << (most + SG_WHEN_LONGEST);
+            } else {
+                next *= 2;
+            }
+        }
         sg_pause_for(0);
     }
+    if (again) return;
     /* It sleeps only if it is still in the list: one that was taken out was told, or its word is on the way. */
     uintptr_t list = sg_when_hold(mx);
     sg_when_link* l = sg_when_first(list);
