@@ -1,7 +1,7 @@
 # std: text and data
 
-The modules of `std` that read, check, change and write text and data, each alone, in SG, Go and Rust: `json`, `regex` and
-`unicode` so far, and `encoding`, `url`, `uuid`, `decimal` and `time` after them (choice 4302). How anything here is measured is in
+The modules of `std` that read, check, change and write text and data, each alone, in SG, Go and Rust: `json`, `regex`,
+`unicode`, `encoding`, `url` and `uuid` so far, and `decimal` and `time` after them (choice 4302). How anything here is measured is in
 [How it is measured](../../benchmarks/method.md); the core stands in [`core`](../core/README.md), tasks in
 [`tasks`](../tasks/README.md).
 
@@ -137,12 +137,99 @@ crate most programs have (choice 1659), each also [tuned](../../benchmarks/metho
 **Left out:** NFKC and NFKD, which are the same work with a larger table, and characters as a reader sees them (grapheme clusters), which
 neither SG nor the standard libraries of Go and Rust have.
 
+## encoding
+
+Bytes as text: `Base64`, `Hex` and `Percent` of `std.encoding`; `encoding/base64`, `encoding/hex` and `net/url` in Go;
+`base64`, `hex` and `percent-encoding`, the crate `url` is on, in Rust.
+
+| Operation | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `encode` | A file written in Base64 | A picture in a mail or in a document of JSON | 100 MB of bytes that do not repeat, 48 KB at a time | `encode-lines`: each 1 KB in a Base64 of its own, as small files and keys come. What a call costs shows, and each ends in `==`, which a long text does once |
+| `decode` | Base64 read back into the file | The other side of the same | The 133 MB of it, 64 KB at a time | `decode-lines`: the lines of 1 KB |
+| `hex` | A value written in hex and read back | The name of a file by its SHA-256, a key in a configuration | Values of 32 bytes | Values of 1 MB: the digits alone, with no call to pay for |
+| `tokens` | A token written in the Base64 of URLs, with no padding, and read back | A session or a reset sent in an address or a header, on every request | Tokens of 16 to 48 bytes | Of 768 to 1,280 bytes, as a JWT with its claims is |
+| `percent` **new** | A value percent-encoded and read back as text | Every search, name and return address put into a link | Eight values of a form in turn, five with a space or a sign to encode and three with none | Eight in Japanese, Chinese, Korean, Russian, Greek and Turkish, of which every byte becomes three |
+
+The bytes come from [`inputs/bytes.sg`](../inputs/bytes.sg), of the seed 1 and for the lines of the seed 2; the values of `hex` and `tokens`
+are made by each program, the same in all. What is written into a file must be what Python's `base64` makes.
+
+**Whom it favours, and what to know.**
+
+- **All but `percent` write into buffers they keep** from one call to the next, in each language by the calls it has for that
+  (`encodeInto`, `Encode`, `encode_slice`), so that what is measured is the encoding and not the memory for it.
+- **`percent` makes a new text each time**, since Go has no call that writes into one of the program's. Where a value has nothing to encode, Go
+  gives it back as it is, and Rust borrows it when it is read back; SG makes a new one in both.
+- **`percent` favours Go a little**: SG and Rust look whether what was read back is UTF-8, which Go leaves to the program.
+- **The signs in `percent` are those all three encode.** Go's `PathEscape` leaves `$ & + = : @` as they are and its `QueryEscape` writes a space
+  as `+`, so none of the six is there and `PathEscape` is what is called.
+- **Go passes over ends of lines in Base64**, and SG and Rust refuse them. No text here has one inside.
+
+**Left out:** Base32 and the Base64 of mail with a line every 76 characters, which few programs write themselves, and readers of
+Base64 in the wide instructions of one processor (`base64-simd`).
+
+## url
+
+Addresses: `Url` of `std.http`, `net/url` in Go, the crate `url` in Rust, on which `reqwest` stands.
+
+| Operation | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `parse` | An address read, and its host, port, path, query and fragment asked for | Every request a client sends and every link a crawler, a proxy or a log has | A million of 80 bytes: names and IPv4 addresses, ports, some letters written `%C5%9F` | 100,000 of 1 to 2 KB, nearly all of it a query of what is to be followed, as links in mails have, and a host in four an IPv6 address: how the time grows with the length |
+| `resolve` | A link put on the address of its page | Following a link or a redirect | Eight links of a page two folders deep in turn, one of them a whole address | Eight links of a page six folders deep: `../../../..`, more `..` than there are folders, `./` inside the path, two whole addresses |
+| `build` | An address made from a name and two values, each encoded for its place | Calling another service | Eight names and eight states, most of them ASCII | Names and states in Turkish, Polish, Russian, Japanese, Korean, Greek and others, most of whose bytes become three |
+
+The addresses come from [`inputs/url.sg`](../inputs/url.sg), of the seed 1 and, `long`, of the seed 2. They are written as each of the three
+writes them again, so that none has more to change than the others.
+
+**Whom it favours, and what to know.**
+
+- **`build` favours Go**, which puts texts together, as its people do, and never looks whether the whole is an address. SG
+  reads the address it made once more, and Rust builds it from its parts.
+- **Each reads an address by rules of its own.** Rust follows the browsers, which mend what is wrong; SG follows RFC 3986 and refuses it; Go
+  is the most lenient. The inputs have nothing that is read in two ways.
+- **An IPv6 host has its brackets in Rust** and none in SG and Go; the program in Rust takes them off before it counts.
+- **`resolve` reads the link first in SG and Go**, and Rust's `join` does both at once. What is measured is the way from the text of the
+  link to the whole address.
+
+**Left out:** a value asked for by its name in a query, which `std.http` does for a request and is measured with it, and
+names of hosts past ASCII (IDNA), which SG and Go refuse or leave as they are.
+
+## uuid
+
+Names of 128 bits: `Uuid` of `std.uuid`, `uuid` of Go's library, the crate `uuid` of Rust.
+
+| Operation | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `v4` | An id of random bits | The id of a request, of an upload | One after another | Into a list, 1,000 at a time, as the rows of one insert are made |
+| `v7` | An id that begins with the time | The key of a row, in the order rows are made | One after another | The same lists |
+| `write` | An id written as text | Every answer, log and address that names a row | Into a text of 36 characters, made empty for each | 1,000 with commas into one text, as a query with `IN (...)` or a list in an answer has them |
+| `read` | An id read from its text | Every request that names one | 1,024 good texts in turn, small letters | In capitals, and one in four no id: a wrong letter, one character too few or too many, a hyphen missing. What a refusal costs shows |
+| `sort` | Ids put in order | Rows brought together from several places | 5,000,000 of version 4: no order at all | 10,000,000 of version 7 from machines whose clocks are a few milliseconds apart: nearly in order, as such rows are |
+
+The ids of `write`, `read` and `sort` are made by each program, the same in all. Those of `v4` and `v7` differ from run to run, so
+each program says whether they name their version, whether their bits look random and whether their time is right.
+
+**The builds.** Rust is built once more with the feature `fast-rng`, which its page names for a program that makes many (choice
+4044), each also [tuned](../../benchmarks/method.md). All of them count.
+
+**Whom it favours, and what to know.**
+
+- **Where the random bytes come from is most of `v4` and `v7`.** SG and the plain build of Rust ask the system for each id. Go
+  has a generator of its own between the system and the program, and so has `fast-rng`. All four are safe for a key, and the way each library
+  gives them is what its people get.
+- **Go and Rust make each id of version 7 greater than the last one**, for which they take a lock all threads share. SG promises
+  the order of the clock alone, which favours it.
+- **`read` in Rust works out what was wrong** with a text it refuses, and says where; SG says where, and Go only that it was wrong.
+- **`write` leaves the choice of small letters or capitals to nobody**: all three write small ones.
+
+**Left out:** versions 1, 3, 5 and 6, which SG reads and does not make, and the other forms Go and Rust read (in braces, with
+no hyphens), which SG refuses.
+
 ## Running
 
 ```sh
-python3 trials/measure.py std/json std/json_typed std/regex std/unicode            # checked, then measured
-python3 trials/measure.py std/json std/json_typed std/regex std/unicode --closing  # the second inputs
-python3 trials/measure.py std/json std/json_typed std/regex std/unicode --check    # only that every build says the same
+python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid            # checked, then measured
+python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid --closing  # the second inputs
+python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid --check    # only that every build says the same
 ```
 
 ## Changed since
@@ -151,3 +238,7 @@ python3 trials/measure.py std/json std/json_typed std/regex std/unicode --check 
   of their bits since then, for Go's sake (above). The work is that of an addition for each number, as before.
 - **`regex`** took its patterns for `split` and `hostile` from its own text until 24 December 2026, and takes them from the command line since
   then, and `fields`, `check` and `compile` are told which of two inputs they have. The first inputs are the same as before.
+- **`encoding`** made the bytes of `hex` and `tokens` one at a time in SG and eight at a time in Rust until 24 December 2026; all three make
+  them eight at a time since then. The bytes are the same. `hex` is told the size of its values and `tokens` the least and the most of theirs.
+- **`uuid read`** ended at the first text that was no id until 24 December 2026, and counts them since then; the first input has none.
+  `uuid`, `url resolve` and `url build` are told which of two inputs they have, and the first ones are the same as before.

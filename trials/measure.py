@@ -152,6 +152,12 @@ OTHER_INPUTS = {
     "small-random": "random-2.bin",
     "random-b64": "random-100.b64",
     "small-random-b64": "random-2.b64",
+    # The second inputs of `std/encoding`, of another seed, and each 1,024 bytes in a Base64 of their own (choice 4306).
+    "bytes": "bytes-100.bin",
+    "small-bytes": "bytes-2.bin",
+    "bytes-lines": "bytes-100-lines.b64",
+    "small-bytes-lines": "bytes-2-lines.b64",
+    "bad-lines": "bytes-bad-lines.b64",
     "unicode": "unicode-100.txt",
     "small-unicode": "unicode-2.txt",
     "unicode-nfd": "unicode-100-nfd.txt",
@@ -171,6 +177,9 @@ OTHER_INPUTS = {
     "small-time": "time-2.txt",
     "urls": "urls-1000000.txt",
     "small-urls": "urls-1000.txt",
+    # The second input of `std/url`, of another seed and of a shape of its own (choice 4306).
+    "long-urls": "urls-long-100000.txt",
+    "small-long-urls": "urls-long-1000.txt",
     "bad-url": "url-bad.txt",
     "amounts": "amounts-10000000.txt",
     "small-amounts": "amounts-1000.txt",
@@ -522,17 +531,28 @@ def write_zip(path, entries):
             z.writestr(info, data, compresslevel=6)
 
 
+def base64_lines(source):
+    """Each 1,024 bytes of `source` in a Base64 of their own, one a line."""
+    import base64
+    return b"".join(base64.b64encode(source[at:at + 1024]) + b"\n" for at in range(0, len(source), 1024))
+
+
 def other_input(placeholder):
     import gzip
     path = OUT / OTHER_INPUTS[placeholder]
     if path.exists():
         return path
-    if placeholder in ("random", "small-random"):
+    if placeholder in ("random", "small-random", "bytes", "small-bytes"):
         maker = OUT / "bytes-input"
         if not maker.exists():
             run([SG, "build", TRIALS / "inputs" / "bytes.sg", "--release", "-o", maker])
         with open(path, "wb") as f:
-            subprocess.run([maker, "100" if placeholder == "random" else "2", "1"], stdout=f, check=True)
+            seed = "1" if placeholder.endswith("random") else str(SECOND_SEED)
+            subprocess.run([maker, "2" if placeholder.startswith("small-") else "100", seed], stdout=f, check=True)
+    elif placeholder in ("bytes-lines", "small-bytes-lines"):
+        path.write_bytes(base64_lines(other_input(placeholder.removesuffix("-lines")).read_bytes()))
+    elif placeholder == "bad-lines":
+        path.write_bytes(b"QUJD\nQU!D\n")
     elif placeholder in ("random-b64", "small-random-b64"):
         import base64
         source = other_input(placeholder.removesuffix("-b64"))
@@ -567,13 +587,15 @@ def other_input(placeholder):
         with open(path, "wb") as f:
             count = "10000000" if placeholder == "addresses" else "1000"
             subprocess.run([maker, count, str(ADDRESS_SEED)], stdout=f, check=True)
-    elif placeholder in ("urls", "small-urls", "amounts", "small-amounts"):
+    elif placeholder in ("urls", "small-urls", "long-urls", "small-long-urls", "amounts", "small-amounts"):
         kind, seed = ("url", URL_SEED) if placeholder.endswith("urls") else ("decimal", DECIMAL_SEED)
-        maker = OUT / f"{kind}-input"
+        # A maker of before the long addresses knows none.
+        maker = OUT / (f"{kind}-long-input" if "long" in placeholder else f"{kind}-input")
         if not maker.exists():
             run([SG, "build", TRIALS / "inputs" / f"{kind}.sg", "--release", "-o", maker])
         with open(path, "wb") as f:
-            subprocess.run([maker, path.stem.split("-")[1], str(seed)], stdout=f, check=True)
+            words = [str(SECOND_SEED), "long"] if "long" in placeholder else [str(seed)]
+            subprocess.run([maker, path.stem.split("-")[-1], *words], stdout=f, check=True)
     elif placeholder == "bad-url":
         path.write_bytes(b"https://example.com/a\nhttps://exa mple.com/\n")
     elif placeholder == "bad-amount":
@@ -1154,17 +1176,35 @@ TRIALS_CASES = {
             ("2 MB, written in Base64", ["encode", "{small-random}", "{out}"], None, "base64"),
             ("an empty file, written in Base64", ["encode", "{empty}", "{out}"], None, "base64"),
             ("2.7 MB of Base64, read back", ["decode", "{small-random-b64}", "{out}"], None, "unbase64"),
-            ("1,000 values, in hex and back", ["hex", "1000"], None),
-            ("1,000 tokens, in Base64 for URLs and back", ["tokens", "1000"], None),
+            ("each 1 KB of 2 MB, written in Base64", ["encode-lines", "{small-bytes}", "{out}"], None, "base64-lines"),
+            ("an empty file, each 1 KB written in Base64", ["encode-lines", "{empty}", "{out}"], None, "base64-lines"),
+            ("lines of Base64, read back", ["decode-lines", "{small-bytes-lines}", "{out}"], None, "unbase64-lines"),
+            ("1,000 values, in hex and back", ["hex", "1000", "32"], None),
+            ("3 values of 1 MB, in hex and back", ["hex", "3", "1000000"], None),
+            ("values of 9 bytes, in hex and back", ["hex", "10", "9"], None),
+            ("1,000 tokens, in Base64 for URLs and back", ["tokens", "1000", "16", "48"], None),
+            ("1,000 tokens of about 1 KB, in Base64 for URLs and back", ["tokens", "1000", "768", "1280"], None),
+            ("1,000 values of a form, percent-encoded and back", ["percent", "1000", "plain"], None),
+            ("1,000 values past ASCII, percent-encoded and back", ["percent", "1000", "letters"], None),
             ("not Base64", ["decode", "{readme}", "{out}"], None),
+            ("a line that is not Base64", ["decode-lines", "{bad-lines}", "{out}"], None),
             ("a missing file", ["encode", "missing.bin", "{out}"], None),
-            ("a wrong use", ["hex", "many"], None),
+            ("a wrong use", ["hex", "many", "32"], None),
+            ("tokens of more at the least than at the most", ["tokens", "10", "48", "16"], None),
         ],
         "measure": [
             ("100 MB, written in Base64", ["encode", "{random}", "{out}"], None, "base64"),
             ("133 MB of Base64, read back", ["decode", "{random-b64}", "{out}"], None, "unbase64"),
-            ("10,000,000 values of 32 bytes, in hex and back", ["hex", "10000000"], None),
-            ("10,000,000 tokens, in Base64 for URLs and back", ["tokens", "10000000"], None),
+            ("10,000,000 values of 32 bytes, in hex and back", ["hex", "10000000", "32"], None),
+            ("10,000,000 tokens, in Base64 for URLs and back", ["tokens", "10000000", "16", "48"], None),
+            ("5,000,000 values of a form, percent-encoded and back", ["percent", "5000000", "plain"], None),
+        ],
+        "closing": [
+            ("each 1 KB of 100 MB, written in a Base64 of its own", ["encode-lines", "{bytes}", "{out}"], None, "base64-lines"),
+            ("97,657 lines of Base64, each read back", ["decode-lines", "{bytes-lines}", "{out}"], None, "unbase64-lines"),
+            ("200 values of 1 MB, in hex and back", ["hex", "200", "1000000"], None),
+            ("500,000 tokens of about 1 KB, in Base64 for URLs and back", ["tokens", "500000", "768", "1280"], None),
+            ("5,000,000 values past ASCII, percent-encoded and back", ["percent", "5000000", "letters"], None),
         ],
     },
     "std/unicode": {
@@ -1242,36 +1282,58 @@ TRIALS_CASES = {
     },
     "std/uuid": {
         "check": [
-            ("1,000 of version 4", ["v4", "1000"], None),
-            ("1,000 of version 7", ["v7", "1000"], None),
-            ("1,000 written", ["write", "1000"], None),
-            ("2,000 read", ["read", "2000"], None),
-            ("1,000 in order", ["sort", "1000"], None),
-            ("3 in order", ["sort", "3"], None),
-            ("none", ["sort", "0"], None),
-            ("a wrong use", ["v5", "10"], None),
+            ("1,000 of version 4", ["v4", "1000", "alone"], None),
+            ("2,500 of version 4 in lists of 1,000", ["v4", "2500", "batches"], None),
+            ("1,000 of version 7", ["v7", "1000", "alone"], None),
+            ("2,500 of version 7 in lists of 1,000", ["v7", "2500", "batches"], None),
+            ("1,000 written", ["write", "1000", "alone"], None),
+            ("2,500 written, 1,000 in one text", ["write", "2500", "batches"], None),
+            ("2,000 read", ["read", "2000", "good"], None),
+            ("2,000 in capitals read, one in four no id", ["read", "2000", "mixed"], None),
+            ("1,000 in order", ["sort", "1000", "v4"], None),
+            ("1,000 of version 7 in order", ["sort", "1000", "v7"], None),
+            ("3 in order", ["sort", "3", "v4"], None),
+            ("none", ["sort", "0", "v4"], None),
+            ("a wrong use", ["v5", "10", "alone"], None),
+            ("a wrong form", ["read", "10", "batches"], None),
         ],
         "measure": [
-            ("10,000,000 of version 4", ["v4", "10000000"], None),
-            ("10,000,000 of version 7", ["v7", "10000000"], None),
-            ("50,000,000 written", ["write", "50000000"], None),
-            ("50,000,000 read", ["read", "50000000"], None),
-            ("5,000,000 in order", ["sort", "5000000"], None),
+            ("10,000,000 of version 4", ["v4", "10000000", "alone"], None),
+            ("10,000,000 of version 7", ["v7", "10000000", "alone"], None),
+            ("50,000,000 written", ["write", "50000000", "alone"], None),
+            ("50,000,000 read", ["read", "50000000", "good"], None),
+            ("5,000,000 in order", ["sort", "5000000", "v4"], None),
+        ],
+        "closing": [
+            ("2,500,000 of version 4 in lists of 1,000", ["v4", "2500000", "batches"], None),
+            ("10,000,000 of version 7 in lists of 1,000", ["v7", "10000000", "batches"], None),
+            ("20,000,000 written, 1,000 in one text", ["write", "20000000", "batches"], None),
+            ("10,000,000 in capitals read, one in four no id", ["read", "10000000", "mixed"], None),
+            ("10,000,000 of version 7, nearly in order, in order", ["sort", "10000000", "v7"], None),
         ],
     },
     "std/url": {
         "check": [
             ("1,000 addresses", ["parse", "{small-urls}"], None),
             ("an address that is none", ["parse", "{bad-url}"], None),
-            ("1,000 links", ["resolve", "1000"], None),
-            ("6,400 made", ["build", "6400"], None),
+            ("1,000 long addresses", ["parse", "{small-long-urls}"], None),
+            ("1,000 links", ["resolve", "1000", "near"], None),
+            *((f"{count} links of a page deep in folders", ["resolve", str(count), "far"], None) for count in (1, 2, 3, 4, 5, 6, 7, 8, 1000)),
+            ("6,400 made", ["build", "6400", "plain"], None),
+            ("6,400 made from letters past ASCII", ["build", "6400", "letters"], None),
             ("a missing file", ["parse", "missing.txt"], None),
-            ("a wrong use", ["build", "many"], None),
+            ("a wrong use", ["build", "many", "plain"], None),
+            ("a wrong form", ["build", "10", "far"], None),
         ],
         "measure": [
             ("1,000,000 addresses read", ["parse", "{urls}"], None),
-            ("5,000,000 links put on a page", ["resolve", "5000000"], None),
-            ("5,000,000 made from values", ["build", "5000000"], None),
+            ("5,000,000 links put on a page", ["resolve", "5000000", "near"], None),
+            ("5,000,000 made from values", ["build", "5000000", "plain"], None),
+        ],
+        "closing": [
+            ("100,000 addresses of 1 to 2 KB read", ["parse", "{long-urls}"], None),
+            ("2,500,000 links put on a page deep in folders", ["resolve", "2500000", "far"], None),
+            ("1,000,000 made from letters past ASCII", ["build", "1000000", "letters"], None),
         ],
     },
     "std/decimal": {
@@ -1957,7 +2019,8 @@ def report_hung(process, command, hung):
 @functools.cache
 def expected(kind, path):
     """What Python makes of the input of a case whose `{out}` must be exactly that: its Base64
-    (`base64`), the bytes of its Base64 (`unbase64`), its NFC or NFD (`nfc`, `nfd`), each of its
+    (`base64`), each 1,024 bytes of it in a Base64 of their own (`base64-lines`), the bytes of its Base64
+    (`unbase64`) or of the one on each of its lines (`unbase64-lines`), its NFC or NFD (`nfc`, `nfd`), each of its
     addresses as `ipaddress` writes it (`address`), the input itself (`same`), or the input with
     its small letters of ASCII as capitals (`upper`)."""
     import base64
@@ -1977,8 +2040,12 @@ def expected(kind, path):
         return "".join(written(line) for line in source.decode().splitlines()).encode()
     if kind == "base64":
         return base64.b64encode(source)
+    if kind == "base64-lines":
+        return base64_lines(source)
     if kind == "unbase64":
         return base64.b64decode(source, validate=True)
+    if kind == "unbase64-lines":
+        return b"".join(base64.b64decode(line, validate=True) for line in source.splitlines())
     return unicodedata.normalize(kind.upper(), source.decode()).encode()
 
 
@@ -2006,7 +2073,7 @@ def verify(kind, args, error):
     note shown under the table, or None). `gzip`: `{out}` opens to the file compressed; `zip`:
     `{out}` is an archive whose every entry is the part of the file it should be, its CRC-32 right;
     `stderr`: the last word of the standard error, the bytes the program counted compressed;
-    `base64`, `unbase64`, `nfc`, `nfd`, `address`, `same`, `upper`: `{out}` is what Python makes of
+    `base64`, `base64-lines`, `unbase64`, `unbase64-lines`, `nfc`, `nfd`, `address`, `same`, `upper`: `{out}` is what Python makes of
     the input."""
     import gzip
     import zipfile
@@ -2019,7 +2086,7 @@ def verify(kind, args, error):
     if not out.exists():
         return b"nothing written", "-"
     size = out.stat().st_size
-    if kind in ("base64", "unbase64", "nfc", "nfd", "address", "same", "upper"):
+    if kind in ("base64", "base64-lines", "unbase64", "unbase64-lines", "nfc", "nfd", "address", "same", "upper"):
         same = out.read_bytes() == expected(kind, args[1])
         out.unlink()
         return f"what it wrote opens to its input: {same}".encode(), None

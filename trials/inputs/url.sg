@@ -1,9 +1,13 @@
-// Addresses for the trial `std/url`: `url COUNT SEED` writes COUNT of them, one a line, made by
-// SplitMix64 from SEED (choice 4043). Each is `https`, one in four `http`, a host of a name or, one
+// Addresses for the trial `std/url`: `url COUNT SEED [long]` writes COUNT of them, one a line, made by
+// SplitMix64 from SEED (choices 4043, 4306). Each is `https`, one in four `http`, a host of a name or, one
 // in sixteen, of an IPv4 address, a port on one in four, a path of 0 to 6 segments, some with
 // letters written `%C5%9F`, a query of 0 to 5 pairs, and on one in eight a fragment. They are
 // written as each of the languages writes them again, so that none of them has more to change:
 // `https://api.example.com:8443/orders/4711/caf%C3%A9?page=3&sort=price#top`.
+//
+// Those of `long` are what a link in a mail or an advertisement brings: 1 to 2 KB, nearly all of it a query of
+// what is to be followed (ids of 40 to 120 characters, an address inside the address), and a host in
+// four is an IPv6 address, written as RFC 5952 writes it.
 
 struct SplitMix {
     ulong state
@@ -22,15 +26,47 @@ struct SplitMix {
     }
 }
 
+// One of the long addresses.
+void writeLong(ref string line, ref SplitMix random, read List<string> hosts) {
+    var names = List<string> { "utm_source", "utm_campaign", "gclid", "fbclid", "msclkid", "_ga", "ref", "redirect", "session", "variant" }
+    const string Letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    line.write("https://")
+    if random.below(4) == 0 {
+        line.write($"[2001:db8::{1 + random.below(65535):x}:{1 + random.below(65535):x}]")
+    } else {
+        line.write(hosts[(nint)random.below(8)])
+    }
+    if random.below(4) == 0 {
+        line.write($":{1024 + random.below(60000)}")
+    }
+    line.write($"/campaigns/{random.below(1000000)}/open")
+    nint target = 1000 + (nint)random.below(1000)
+    var first = true
+    while line.length() < target {
+        line.write(first ? '?' : '&')
+        first = false
+        line.write(names[(nint)random.below(10)])
+        line.write('=')
+        if random.below(4) == 0 {
+            line.write($"https%3A%2F%2Fshop.example.org%2Fproducts%2F{random.below(1000000)}%3Fcolour%3Dblue%26size%3D{random.below(60)}")
+        } else {
+            for _ in 0..40 + random.below(81) {
+                nint at = (nint)random.below(64)
+                line.write(Letters[at..at + 1])
+            }
+        }
+    }
+}
+
 void main(List<string> args) {
     long count = -1
     long seed = -1
-    if args.length() == 2 {
+    if args.length() == 2 || (args.length() == 3 && args[2] == "long") {
         count = long.parse(args[0]) ?? -1
         seed = long.parse(args[1]) ?? -1
     }
     if count < 0 || seed < 0 {
-        printError("usage: url COUNT SEED")
+        printError("usage: url COUNT SEED [long]")
         exit(2)
     }
     var hosts = List<string> { "example.com", "api.example.com", "shop.example.org", "cdn.static.example.net", "www.example.com.tr", "a.io", "news-of-the-day.example.co.uk", "localhost" }
@@ -41,6 +77,11 @@ void main(List<string> args) {
     var line = string.withCapacity(512)
     for _ in 0..count {
         line.clear()
+        if args.length() == 3 {
+            writeLong(ref line, ref random, hosts)
+            print(line)
+            continue
+        }
         line.write(random.below(4) == 0 ? "http://" : "https://")
         if random.below(16) == 0 {
             line.write($"10.{random.below(256)}.{random.below(256)}.{random.below(256)}")
