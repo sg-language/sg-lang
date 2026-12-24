@@ -2406,6 +2406,29 @@ static inline void sg_live_tell(int64_t* counted) {
         *counted = 0;
     }
 }
+#if SG_WHEN
+/* A thread that waits awake for a value to change (`lock ... when`) is owed a word by the one that changed it (`sg_owed`), who
+   gives it as it begins to wait itself, for whatever that is: until then it mostly goes on with the value (see
+   `sg_when_ended`, choice 4120). A word is a number that goes up, in a place that is never let go of, since the
+   one it is for may be gone by then; more threads than places share them, and a word that was for another
+   only has one look at its value for nothing. */
+typedef struct { _Alignas(128) uint32_t words; } sg_owe;
+enum { SG_OWES = 64 };
+static sg_owe sg_owes[SG_OWES];
+static uint32_t sg_owes_given;
+static _Thread_local sg_owe* sg_owe_mine;
+static _Thread_local sg_owe* sg_owed;
+static sg_owe* sg_owe_of_me(void) {
+    if (!sg_owe_mine) sg_owe_mine = &sg_owes[__atomic_fetch_add(&sg_owes_given, 1, __ATOMIC_RELAXED) % SG_OWES];
+    return sg_owe_mine;
+}
+static void sg_owe_pay(void) {
+    sg_owe* owe = sg_owed;
+    if (!owe) return;
+    sg_owed = NULL;
+    (void)__atomic_fetch_add(&owe->words, 1, __ATOMIC_RELEASE);
+}
+#endif
 /* A thread that waits to be told by a task, which it may be before it sleeps. It first looks for some
    microseconds whether it was, awake, since the one it waits for is often at work on another core,
    and a sleep and a wake take longer than that; then it sleeps, counted (`sg_live_sleep`). One that is
@@ -2432,10 +2455,9 @@ __attribute__((unused)) static void sg_sleeper_tell(sg_sleeper* s) {
     sg_cnd_signal(&s->c);
     sg_mtx_unlock(&s->m);
 }
-/* Until it is told, once: it may wait again after. `lends`: by something other than the end of a task
-   (`sg_tasks_lend`). */
-__attribute__((unused)) static void sg_sleeper_sleep(sg_sleeper* s, bool lends, const char* loc) {
-    for (int look = 0, most = sg_looks() - 2; look < most && __atomic_load_n(&s->state, __ATOMIC_RELAXED) != SG_TOLD; look++) sg_pause_for(look);
+/* It sleeps until it is told, if it was not yet, once: it may wait again after. `lends`: by something other than the end of
+   a task (`sg_tasks_lend`). */
+__attribute__((unused)) static void sg_sleeper_rest(sg_sleeper* s, bool lends, const char* loc) {
     if (__atomic_load_n(&s->state, __ATOMIC_ACQUIRE) != SG_TOLD) {
         if (lends) sg_tasks_lend();
         /* The lock is held from before it says that it sleeps until it does: its teller, which takes
@@ -2453,6 +2475,14 @@ __attribute__((unused)) static void sg_sleeper_sleep(sg_sleeper* s, bool lends, 
     }
     /* What one that told it once more did before is seen, as what the first did is. */
     (void)__atomic_exchange_n(&s->state, SG_NOT_TOLD, __ATOMIC_ACQUIRE);
+}
+/* The same, awake at first. */
+__attribute__((unused)) static void sg_sleeper_sleep(sg_sleeper* s, bool lends, const char* loc) {
+#if SG_WHEN
+    sg_owe_pay();
+#endif
+    for (int look = 0, most = sg_looks() - 2; look < most && __atomic_load_n(&s->state, __ATOMIC_RELAXED) != SG_TOLD; look++) sg_pause_for(look);
+    sg_sleeper_rest(s, lends, loc);
 }
 __attribute__((unused)) static void sg_sleeper_wait(sg_sleeper* s, const char* loc) { sg_sleeper_sleep(s, true, loc); }
 /* The threads asleep on a condition that is broadcast, under its lock: the count of a broadcast

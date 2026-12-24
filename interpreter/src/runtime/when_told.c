@@ -68,10 +68,11 @@ static bool sg_when_sleep_told(sg_when_link* links, void** values, int count, bo
     t->thread = &w;
     bool cancelled = sg_when_told_link(t);
     if (!cancelled) {
+        uint32_t words = __atomic_load_n(&sg_owe_of_me()->words, __ATOMIC_RELAXED);
         sg_when_on(links, values, count, &w, false, what, hint, loc);
         SG_HELD(-count);
         for (int i = 0; i < count; i++) sg_mtx_unlock(&sg_mutex_of(values[i])->m);
-        sg_sleeper_wait(&w, at);
+        sg_when_rest(links, &w, words, values, count, at);
         sg_when_take(values, count);
         sg_when_off(links, values, count);
     }
