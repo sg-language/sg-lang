@@ -1,0 +1,11 @@
+error: `decode` asks for an `IDecodable` type as `T`, and `List<Shape[2]>` is not `IDecodable`
+  the items of a `Shape[2]` start at their zero before each is read
+  `Shape`, a union, has no zero value
+  --> error_decode_array_given.sg:8:23
+ 8 |     print(Json.decode<List<Shape[2]>>("[]") is Ok(_))
+   |                       ^^^^^^^^^^^^^^
+  asked for here:
+  --> <built-in>/std/json/json.sg:817:99
+ 817 |     public Result<T, JsonError> decode<T>(read string text, JsonOptions options = JsonOptions {}) where T : IDecodable {
+     |                                                                                                   ^^^^^^^^^^^^^^^^^^^^
+  hint: a `List<Shape>` holds as many items as the input gives

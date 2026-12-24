@@ -1,0 +1,7 @@
+// So of an array in a list (choice 4314): its zero is told where the type is written, and a struct
+// with a field its module keeps to itself has none outside that module.
+use parts
+
+void main() {
+    print(Json.decode<List<parts.Point[2]>>("[]") is Ok(_))
+}

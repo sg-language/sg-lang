@@ -8,3 +8,4 @@ error UnknownVariant
 after 77
 Missing Point.y at word 30
 UnknownVariant at word 69
+[[Point { x = 1, y = 2 }, Point { x = 3, y = 4 }]]

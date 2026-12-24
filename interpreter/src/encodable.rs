@@ -615,7 +615,8 @@ pub(crate) struct ReadType<'r> {
 /// error of a field that does not stop the reading is kept, the first one, and the rest is read,
 /// so that the decoder finds every error of the value at once (choice 3194). A `T[N]` holds its
 /// items from the start, its default or each at its zero, and the list the input gives is read
-/// into their places (`decodeArrayField`, choice 3220). A field the input leaves out is `null`
+/// into their places (`decodeArrayField`, choice 3220); one that is no field is made by the
+/// checker (`decode_made`, choice 4314). A field the input leaves out is `null`
 /// when it is a `T?`, takes its default when it has one, and is `Missing` otherwise. What a
 /// variant of a union carries is read so; an enum is read as the place of its variant among its
 /// names, and a `flags enum` as the list of its flags, a flag the set has already, alone or in a

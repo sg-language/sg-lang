@@ -1,0 +1,9 @@
+// A type given to a function that reads one is held to the same (choice 4314).
+union Shape : IDecodable {
+    Round(int size)
+    Flat
+}
+
+void main() {
+    print(Json.decode<List<Shape[2]>>("[]") is Ok(_))
+}

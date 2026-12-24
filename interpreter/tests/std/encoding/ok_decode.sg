@@ -717,7 +717,7 @@ union Maybe<T> : IEncodable, IDecodable {
     None
 }
 
-// Arrays of a length, read only as fields (choice 3220): as many items as the type says, each
+// Arrays of a length as fields (choice 3220): as many items as the type says, each
 // filled in where it starts at its zero.
 struct Arrays : IEncodable, IDecodable {
     int[3] numbers

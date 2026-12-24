@@ -389,7 +389,7 @@ impl Said {
             "IEquatable" => has(ty, self, true),
             "IHashable" => has(ty, self, false) && !matches!(ty, Ty::Ptr(_) | Ty::Nullable(_) | Ty::Shared(..) | Ty::Weak(..)),
             "IEncodable" => can_encode(ty, self),
-            "IDecodable" => can_decode(ty, self),
+            "IDecodable" => can_decode(ty, self, Zeroed::Plain),
             _ => match ty {
                 Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Char | Ty::Str => true,
                 Ty::Struct(name) | Ty::Enum(name) => self.contains(name),
@@ -1224,6 +1224,11 @@ fn lacks(diag: Diag, names: &Names, src: &str, name: &str, interface: &str) -> D
             let Some(arg) = known.args.iter().find(|arg| !said.has(arg)) else { return diag };
             let short = short_name(base_name(name));
             let diag = diag.note(format!("a `{short}` is `{interface}` when its types are, and `{arg}` is not"));
+            // `Zeroed::Plain`: the array is read anywhere else.
+            let diag = match undecodable(arg, &said, Zeroed::Given).is_none() && interface == "IDecodable" {
+                true => diag.note("an array given to a generic type is read when its items are numbers, `bool`s, texts, `T?`s, collections, or tuples or arrays of these"),
+                false => diag,
+            };
             return match peel(arg) {
                 Ty::Struct(inner) | Ty::Enum(inner) => lacks(diag, names, src, inner, interface),
                 _ => diag,
@@ -7481,6 +7486,9 @@ struct Zeros<'z> {
     structs: &'z Structs,
     enums: &'z Enums,
     module: &'z str,
+    /// Every type is seen from inside: a zero made in a copy of a generic function, whose types the
+    /// code that gave them has answered for (`Zeroed::Given`).
+    given: bool,
 }
 
 impl Zeros<'_> {
@@ -7519,7 +7527,7 @@ impl Zeros<'_> {
                 // A struct of another module is built field by field where every field is
                 // `public` (`built_here`); `DateTime`, `Duration` and `Instant` are made by their
                 // functions, so that a field forgotten never holds a date nobody chose (3154).
-                if !sees_inside(self.module, name) {
+                if !self.given && !sees_inside(self.module, name) {
                     match (std_made(name, info), info.open.iter().position(|open| !open)) {
                         (true, _) => return named("made by its functions"),
                         (false, Some(position)) => return named(&format!("whose field `{}` is not public here", info.fields[position].0)),
@@ -9370,7 +9378,7 @@ fn words_read<'d>(name: &str, fields: impl Iterator<Item = (&'d FieldDecl, &'d (
         if field.default.is_some() {
             continue;
         }
-        let zeros = Zeros { structs: sets.structs, enums: sets.enums, module: module_of(name) };
+        let zeros = Zeros { structs: sets.structs, enums: sets.enums, module: module_of(name), given: false };
         if let Some(why) = zeros.no_zero(ty, &mut Vec::new()) {
             let written = &sets.src[field.ty.span.start..field.ty.span.end];
             // No value of a type parameter can be written as a default; a `T?` starts at `null`.
@@ -9524,7 +9532,7 @@ where
     // `decode` of its own, which gives them to `create` (choice 3215).
     if sets.decodable.contains(name) {
         match written.iter().find(|func| func.name == "decode") {
-            Some(func) if func.made => all_decodable(name, kept(), sets.decodable, &Zeros { structs: sets.structs, enums: sets.enums, module: module_of(name) }, sets.names)?,
+            Some(func) if func.made => all_decodable(name, kept(), sets.decodable, &Zeros { structs: sets.structs, enums: sets.enums, module: module_of(name), given: false }, sets.names)?,
             Some(func) => decode_written(&this_ty, func, &methods["decode"], sets.names.carriers.contains_key(base_name(name)))?,
             None if methods.contains_key("create") => {
                 let short = short_name(base_name(name));
@@ -9814,6 +9822,9 @@ fn writes_for_the_compiler(name: &str) -> bool {
             | "decodeNullableField"
             | "decodeArrayField"
             | "decodeBytesField"
+            // And a `T[N]` that is no field (choice 4314).
+            | "decodeArray"
+            | "decodeByteArray"
             | "keep"
             // And a field that borrows from the input, in a type that does (choice 3224).
             | "twice"
@@ -9891,37 +9902,55 @@ fn map_key(key: &Ty, said: &Said) -> bool {
     }
 }
 
-/// Whether a value of this type can be read from a format (choices 3191, 3212), anywhere but as a
-/// field, the one place a `T[N]` is read (choice 3220).
-fn can_decode(ty: &Ty, decodable: &Said) -> bool {
-    undecodable(ty, decodable, None).is_none()
+/// What tells whether the items of a `T[N]` that is read have a zero, which it holds before each is
+/// read into its place (choices 3220, 4314).
+#[derive(Clone, Copy)]
+enum Zeroed<'z> {
+    /// In the code that names the type, which sees what a value of it is built of.
+    Here(&'z Zeros<'z>),
+    /// Of a type given to a generic struct, where no code is at hand: the types whose zero is plain
+    /// to see, so not a struct.
+    Plain,
+    /// In a copy of a generic function, whose types the code that gave them has answered for.
+    Given,
+}
+
+impl Zeroed<'_> {
+    fn has(self, item: &Ty) -> bool {
+        match self {
+            Zeroed::Here(zeros) => zeros.no_zero(item, &mut Vec::new()).is_none(),
+            Zeroed::Plain => match item {
+                Ty::Int(_) | Ty::Float(_) | Ty::Bool | Ty::Str | Ty::Nullable(_) | Ty::List(_) | Ty::Map(..) | Ty::Set(_) => true,
+                Ty::Array(item, _) => self.has(item),
+                Ty::Tuple(items, _) => items.iter().all(|item| self.has(item)),
+                item => is_decimal(item),
+            },
+            Zeroed::Given => true,
+        }
+    }
+}
+
+/// Whether a value of this type can be read from a format (choices 3191, 3212).
+fn can_decode(ty: &Ty, decodable: &Said, zeroed: Zeroed) -> bool {
+    undecodable(ty, decodable, zeroed).is_none()
 }
 
 /// What stands in the way of reading a value of `ty` from a format, as `unencodable` tells it
 /// of writing: the model reads what it writes, but a slice, which only looks at items, and an
-/// array anywhere but in a field, of items with a zero to fill it first (choice 3220). `field`:
-/// the value is a field of a struct or what a variant of a union carries, with what tells which
-/// items have a zero there.
-fn undecodable<'t>(ty: &'t Ty, decodable: &Said, field: Option<&Zeros>) -> Option<(&'t Ty, bool)> {
+/// array of items with no zero to fill it first (choices 3220, 4314).
+fn undecodable<'t>(ty: &'t Ty, decodable: &Said, zeroed: Zeroed) -> Option<(&'t Ty, bool)> {
     match ty {
         Ty::Int(_) | Ty::Float(_) | Ty::Distinct(..) | Ty::Bool | Ty::Char | Ty::Str => None,
         Ty::Struct(name) | Ty::Enum(name) if decodable.contains(name) || of_the_model(name) => None,
         Ty::Param(_, bounds) if bounds.has("IDecodable") => None,
-        Ty::Ptr(inner) | Ty::Shared(inner, _) | Ty::Nullable(inner) => undecodable(inner, decodable, None),
-        Ty::List(item) | Ty::Set(item) => undecodable(item, decodable, None),
-        Ty::Array(item, _) if field.is_some_and(|zeros| filled_in_place(item, zeros)) => undecodable(item, decodable, None),
+        Ty::Ptr(inner) | Ty::Shared(inner, _) | Ty::Nullable(inner) => undecodable(inner, decodable, zeroed),
+        Ty::List(item) | Ty::Set(item) => undecodable(item, decodable, zeroed),
+        Ty::Array(item, _) if zeroed.has(item) => undecodable(item, decodable, zeroed),
         Ty::Map(key, _) if !map_key(key, decodable) => Some((key, true)),
-        Ty::Map(key, value) => undecodable(key, decodable, None).or_else(|| undecodable(value, decodable, None)),
-        Ty::Tuple(items, _) if items.len() <= TUPLE_ITEMS_ENCODED => items.iter().find_map(|item| undecodable(item, decodable, None)),
+        Ty::Map(key, value) => undecodable(key, decodable, zeroed).or_else(|| undecodable(value, decodable, zeroed)),
+        Ty::Tuple(items, _) if items.len() <= TUPLE_ITEMS_ENCODED => items.iter().find_map(|item| undecodable(item, decodable, zeroed)),
         _ => Some((ty, false)),
     }
-}
-
-/// Whether the items of a `T[N]` field have a zero, which the array holds before each is read
-/// (choice 3220): not a `char`, a distinct type, an enum, a union, nor a struct that holds one,
-/// none of which has a zero; nor an array, which is read only as a field.
-fn filled_in_place(item: &Ty, zeros: &Zeros) -> bool {
-    !matches!(item, Ty::Array(..)) && zeros.no_zero(item, &mut Vec::new()).is_none()
 }
 
 /// Without a `decode` of its own, an `IDecodable` type is read field by field, so each field is
@@ -9942,33 +9971,28 @@ fn all_decodable<'d>(name: &str, fields: impl Iterator<Item = (&'d FieldDecl, &'
                 }
             }
         }
-        let Some((inner, key)) = undecodable(ty, decodable, Some(zeros)) else { continue };
+        let Some((inner, key)) = undecodable(ty, decodable, Zeroed::Here(zeros)) else { continue };
         let diag = Diag::error(field.ty.span, format!("`{short}` cannot be read from a format field by field: `{}` is a `{ty}`, which is not `IDecodable`", field.name));
-        // An array that is the field itself is read in place, when its items have a zero.
-        return Err(not_decodable_why(diag, inner, key, true, (inner == ty).then_some(zeros)));
+        return Err(not_decodable_why(diag, inner, key, true, zeros));
     }
     Ok(())
 }
 
 /// Why a value is not read from a format, as `not_encodable_why` tells it of writing. `field`: the
-/// value is a field; `zeros`, where the array that stands in the way is the field itself, what tells
-/// which items have a zero.
-fn not_decodable_why(diag: Diag, inner: &Ty, key: bool, field: bool, zeros: Option<&Zeros>) -> Diag {
-    // An array is read as a list of as many items, which a format gives as they come.
-    let lists = || format!("a `{}` holds as many items as the input gives", as_lists(inner));
-    match (inner, zeros) {
-        (Ty::Array(..), None) => diag.note(format!("a `{inner}` is read only as a field, of a struct or of a variant of a union")).hint(lists()),
-        (Ty::Array(item, _), Some(_)) if matches!(**item, Ty::Array(..)) => diag.note(format!("each item of a `{inner}` is an array, which is read only as a field")).hint(lists()),
-        (Ty::Array(item, _), Some(zeros)) => {
+/// value is a field; `zeros` tells which items of an array have a zero.
+fn not_decodable_why(diag: Diag, inner: &Ty, key: bool, field: bool, zeros: &Zeros) -> Diag {
+    match inner {
+        Ty::Array(item, _) => {
             let diag = diag.note(format!("the items of a `{inner}` start at their zero before each is read"));
             let diag = match zeros.no_zero(item, &mut Vec::new()) {
                 Some(why) => diag.note(why.said()),
                 None => diag,
             };
-            diag.hint(lists())
+            // An array is read as a list of as many items, which a format gives as they come.
+            diag.hint(format!("a `{}` holds as many items as the input gives", as_lists(inner)))
         }
-        (Ty::Slice(item), _) => diag.note("a slice looks at items that are somewhere else, and a value read owns what it holds").hint(format!("a `List<{item}>` owns its items")),
-        (Ty::Struct(inner) | Ty::Enum(inner), _) if !key && inner != INSTANT => {
+        Ty::Slice(item) => diag.note("a slice looks at items that are somewhere else, and a value read owns what it holds").hint(format!("a `List<{item}>` owns its items")),
+        Ty::Struct(inner) | Ty::Enum(inner) if !key && inner != INSTANT => {
             let short = short_name(base_name(inner));
             match field {
                 true => diag.hint(format!("make `{short}` `IDecodable` too, or write `decode` yourself")),
@@ -11021,6 +11045,9 @@ struct LoopCx {
 
 struct Checker<'a> {
     names: &'a Names,
+    /// The zero of an array that is read is being made, of types the code that named them sees
+    /// (`Zeros::given`).
+    given_zero: bool,
     /// What each variable that keeps a `$"..."` (choice 2343) keeps, by the `id` of the
     /// variable: made into a type where one is asked for, or lent as a `Template<R>`
     /// (proposal 9 of the template).
@@ -11553,6 +11580,7 @@ impl<'a> Checker<'a> {
             carried: Vec::new(),
             arm: None,
             unsafe_at: None,
+            given_zero: false,
             kept_lines: HashMap::new(),
             arm_texts: HashMap::new(),
             lent_templates: HashSet::new(),
@@ -12264,7 +12292,7 @@ impl<'a> Checker<'a> {
     /// Whether the code being checked sees what the type `owner` keeps to its module
     /// (`sees_inside`): there it sees every field and function, elsewhere only the `public` ones.
     fn inside(&self, owner: &str) -> bool {
-        sees_inside(self.module, owner)
+        self.given_zero || sees_inside(self.module, owner)
     }
 
     /// Whether a `match` here ends with `_` on the union or enum `owner` (choice 3153): it is
@@ -12731,7 +12759,15 @@ impl<'a> Checker<'a> {
 
     /// What tells which types have a zero value in the module of this code.
     fn zeros(&self) -> Zeros<'_> {
-        Zeros { structs: self.structs, enums: self.enums, module: self.module }
+        Zeros { structs: self.structs, enums: self.enums, module: self.module, given: self.given_zero }
+    }
+
+    /// What tells whether the items of an array that is read have a zero (choice 4314).
+    fn zeroed<'z>(&self, zeros: &'z Zeros<'z>) -> Zeroed<'z> {
+        match COPY.with(|copy| copy.borrow().is_some()) {
+            true => Zeroed::Given,
+            false => Zeroed::Here(zeros),
+        }
     }
 
     /// The zero value of `ty`, which `no_zero` found it has, where a literal at `span` leaves a
@@ -20058,7 +20094,9 @@ impl<'a> Checker<'a> {
                 Ok(expr.ty.clone())
             }
             // Put in by the checker with its type, where a literal leaves a field out.
-            ExprKind::Zero(_) => unreachable!("a zero value is put in by the checker, which checks nothing twice"),
+            // Put in by the checker, whole: that of an array that is read stands in a `match` that
+            // is checked after it (`decode_made`).
+            ExprKind::Zero(_) => Ok(expr.ty.clone()),
             // A lambda given where a `read Func` goes takes the type of the `Func`; its body is
             // checked once the call is (`lambda_bodies`).
             ExprKind::Lambda(lambda) => {
@@ -24597,6 +24635,11 @@ impl<'a> Checker<'a> {
                     ("IFormattable", Err(why), other) if !matches!(other, Ty::Struct(_) | Ty::Enum(_) | Ty::Param(..)) => diag.note(why.msg),
                     _ => diag,
                 };
+                // An array inside the type whose items have no zero to start from (choice 4314).
+                let zeros = self.zeros();
+                if let ("IDecodable", Some((array @ Ty::Array(..), key))) = (interface, undecodable(ty, &self.names.decodable, self.zeroed(&zeros))) {
+                    return Err(not_decodable_why(diag, array, key, false, &zeros));
+                }
                 // What of the type cannot go to another task, as the thread rule tells it.
                 if let ("ISendable", Some((part, held))) = (interface, stays(ty, self.structs, self.enums, self.names, &mut Vec::new())) {
                     let what = if part == *ty { String::new() } else { format!("it holds a `{part}`{held}: ") };
@@ -24732,7 +24775,7 @@ impl<'a> Checker<'a> {
             },
             "IFormattable" => self.printable(ty, at).is_ok(),
             "IEncodable" => can_encode(ty, &self.names.encodable),
-            "IDecodable" => can_decode(ty, &self.names.decodable),
+            "IDecodable" => can_decode(ty, &self.names.decodable, self.zeroed(&self.zeros())),
             "ISendable" => stays(ty, self.structs, self.enums, self.names, &mut Vec::new()).is_none(),
             _ => false,
         }
@@ -24982,9 +25025,9 @@ impl<'a> Checker<'a> {
         if args.len() != 1 {
             return Err(Diag::error(expr.span, format!("`decode` takes 1 argument, the decoder, and {} are given", args.len())));
         }
-        if let Some((inner, key)) = undecodable(&ty, &self.names.decodable, None) {
+        if let Some((inner, key)) = undecodable(&ty, &self.names.decodable, self.zeroed(&self.zeros())) {
             let diag = Diag::error(recv.span, format!("a `{ty}` cannot be read from a format: it is not `IDecodable`"));
-            return Err(not_decodable_why(diag, inner, key, false, None));
+            return Err(not_decodable_why(diag, inner, key, false, &self.zeros()));
         }
         let Some((from, decoder)) = self.decoder_given(&args[0])? else {
             self.names.back_to(notes);
@@ -25049,6 +25092,33 @@ impl<'a> Checker<'a> {
             Ty::Shared(inner, false) => model("decodeShared", &[inner]),
             Ty::Shared(inner, true) => model("decodeSharedChecked", &[inner]),
             Ty::Tuple(items, _) => model(&format!("decodeTuple{}", items.len()), &items.iter().collect::<Vec<_>>()),
+            // Read in its place, each item from its zero (choice 4314):
+            // `match true { _ => { T[N] value = <zero>  match decodeArray(ref from, ref value) {
+            // Ok => Ok(value)  Error(code) => Error(code) } } }`.
+            Ty::Array(item, _) => {
+                self.given_zero = true;
+                let zero = self.zero_of(&ty, expr.span);
+                self.given_zero = false;
+                let var = |name: &str| at(ExprKind::Var(name.to_string()));
+                let of = |variant: &str, value: Expr| at(ExprKind::Call { name: variant.to_string(), name_span: *name_span, args: vec![value], callee: Callee::Plain });
+                let arm = |kind: PatternKind, body: Block, value: Expr| Arm { pattern: Pattern { kind, span: expr.span }, guard: None, body, value: Some(value), span: expr.span };
+                let result = |variant: &str, bound: Option<PatternKind>| PatternKind::Variant { name: variant.to_string(), args: bound.map(|kind| vec![Pattern { kind, span: expr.span }]), index: 0 };
+                let mut read = match **item {
+                    Ty::Int(IntTy::Byte) => model("decodeByteArray", &[]),
+                    _ => model("decodeArray", &[item]),
+                };
+                if let ExprKind::Call { args, .. } = &mut read.kind {
+                    args.push(at(ExprKind::Borrow { mutable: true, expr: Box::new(var(MADE_VALUE)) }));
+                }
+                let arms = vec![
+                    arm(result("Ok", None), Vec::new(), of("Ok", var(MADE_VALUE))),
+                    arm(result("Error", Some(PatternKind::Bind(MADE_CODE.to_string()))), Vec::new(), of("Error", var(MADE_CODE))),
+                ];
+                let filled = at(ExprKind::Match { subject: Box::new(read), arms, borrowed: false });
+                let held = StmtKind::Let { ty: Some(written_type(&ty, recv.span)), name: MADE_VALUE.to_string(), name_span: *name_span, init: zero?, unpack: None };
+                let held = Stmt { kind: held, span: expr.span };
+                at(ExprKind::Match { subject: Box::new(at(ExprKind::Bool(true))), arms: vec![arm(PatternKind::Wildcard, vec![held], filled)], borrowed: false })
+            }
             // A kind of the model of its own (choice 3205), or its text; a `Duration` and a
             // `SocketAddress`, by a function of the model (choices 3216, 3217).
             Ty::Struct(full) if of_the_model(full) => model(&format!("decode{}", special_name(full)), &[]),

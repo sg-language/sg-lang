@@ -1,0 +1,14 @@
+// A generic struct is `IDecodable` when its types are. An array given to one is when its items are
+// of the language: whether a struct has a zero is told where its code is seen (choice 4314).
+struct Spot : IDecodable {
+    int x
+}
+
+struct Holder<T> : IDecodable {
+    T value
+}
+
+void main() {
+    print(Json.decode<Holder<int[2]>>("{}") is Ok(_))
+    print(Json.decode<Holder<Spot[2]>>("{}") is Ok(_))
+}

@@ -1,6 +1,7 @@
-error: `Board` cannot be read from a format field by field: `grid` is an `int[2][3]`, which is not `IDecodable`
-  each item of an `int[2][3]` is an array, which is read only as a field
-  --> error_decode_array_of_arrays.sg:3:5
- 3 |     int[2][3] grid
-   |     ^^^^^^^^^
-  hint: a `List<List<int>>` holds as many items as the input gives
+error: `Board` cannot be read from a format field by field: `grid` is a `char[2][3]`, which is not `IDecodable`
+  the items of a `char[2][3]` start at their zero before each is read
+  `char` has no zero value
+  --> error_decode_array_of_arrays.sg:4:5
+ 4 |     char[2][3] grid
+   |     ^^^^^^^^^^
+  hint: a `List<List<char>>` holds as many items as the input gives

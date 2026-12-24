@@ -25,3 +25,9 @@ public union Kept<T> : IEncodable, IDecodable {
     One(T value)
     None
 }
+
+// Arrays of a type with a hidden field, in a list: whether it has a zero is told here, and its zero
+// is made in the code that reads the list (choice 4314).
+public Result<List<Point[2]>, JsonError> sidesOf(read string text) {
+    return Json.decode<List<Point[2]>>(text)
+}

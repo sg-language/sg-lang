@@ -247,8 +247,9 @@ compiler, not text in a tag or the arguments of an attribute.
    each rule is a code of `DecodeError`: a member left out is `Missing`, a `null` outside a `T?` is `Null`, a member
    twice `Twice`, a value of another kind `WrongKind` and a number that does not fit `OutOfRange` (choice 3213). An item
    given twice to a `HashSet`, a key given twice to a `HashMap` and a flag given twice are `Twice` too, where serde and
-   .NET keep one of them without a word (3219). An array of a length, `T[N]`, is read only as a field and only when its
-   item has a zero value, and a list of another length is `WrongLength` (3220). The body of `decode` is built where it
+   .NET keep one of them without a word (3219). An array of a length, `T[N]`, is read when its item has a zero
+   value, only as a field at first and wherever a value is since 24 December 2026
+   ([4314](../../decisions/2026-12-24.md#an-array-of-a-length-read-anywhere)), and a list of another length is `WrongLength` (3220). The body of `decode` is built where it
    is checked, from the types of the fields as they are known there, so each copy of a generic type has its own.
 
 7. **The names of a type are a table made while compiling,** one for each type that names one of the two interfaces:
