@@ -19,6 +19,7 @@ output, and measures them (choices 1418, 1525-1532, 1540-1542, 4042). The module
     python3 trials/measure.py std/crypto std/tls
     python3 trials/measure.py std/json_typed std/date std/process
     python3 trials/measure.py std/import std/requests
+    python3 trials/measure.py std/backup std/upload
     python3 trials/measure.py --check       only checked, nothing measured (what Linux runs)
     python3 trials/measure.py --closing     the second input of each case that has one, when a module is closed
     python3 trials/measure.py --linux tasks on Linux, in the image `sg-server` (podman)
@@ -41,7 +42,8 @@ their text, must be the same everywhere (1670, 4319). Every program runs with `T
 without `SG_LOG` or `RUST_LOG` (1668, 1670). The addresses `std/net` writes into `{out}` are held to what Python's
 `ipaddress` writes of each line of the input (1681). `kv` runs in a folder made anew before each run, empty or
 with a log Python wrote (`{kvdir}`), and the log it leaves is held to be the same, byte for byte, in every
-build (1845); a case marked `once` is measured once after its warming run, being the disk's time (1849). `hashsum`
+build (1845); `backup` is given a folder that is not there yet, and what it writes into it is opened by Python and held to
+the input, with its manifest and its log (4320); a case marked `once` is measured once after its warming run, being the disk's time (1849). `hashsum`
 runs in the folder of its inputs, each `{hs:NAME}` being every file of the folder `NAME` there, given by its
 name in that folder so that 20,000 of them stay within the length of a command line; the system's
 `sha256sum` is measured beside it for reference, and left out of a case marked `pool`, which gives `-j`
@@ -223,6 +225,12 @@ OTHER_INPUTS = {
     "small-orders": "orders-2.ndjson",
     "rough-orders": "orders-rough-1000.ndjson",
     "small-rough-orders": "orders-rough-2.ndjson",
+    # What `std/backup` and `std/upload` get (choice 4320): the second input of the first, and folders.
+    "noise": "bytes-1000.bin",
+    "damaged-backup": "backup-damaged",
+    "uploads": "uploads",
+    "rough-uploads": "uploads-rough",
+    "small-rough-uploads": "uploads-rough-small",
     "addresses": "addresses-10000000.txt",
     "small-addresses": "addresses-1000.txt",
     # The hostile inputs of `jq` (1808), made here by Python.
@@ -618,25 +626,150 @@ def zip_entries(placeholder):
             at = rng.randrange(len(source) - size)
             entries.append((f"photos/{i:04d}.jpg", source[at:at + size], ZIP_STORED) if i % 2 else (f"logs/{i:04d}.log", source[at:at + size]))
         return entries
-    words = ("the order of a customer was sent on time and paid by card after we had found what was missing from their letter in "
-             "March while another office kept its own list with prices that nobody there could explain to us").split()
-
-    def text(size, before, after):
-        out = ""
-        while len(out) < size:
-            out += before + " ".join(rng.choices(words, k=rng.randrange(4, 30))) + after
-        return out.encode()
-
     if kind == "package":
-        return [(f"package/dist/module-{i // 100:02d}/part-{i:04d}.js", text(rng.randrange(500, 4000), "exports.say(\"", "\")\n")) for i in range(2000)]
-    # A document as Word writes one: the text, and beside it what every document has.
+        return [(f"package/dist/module-{i // 100:02d}/part-{i:04d}.js", some_text(rng, rng.randrange(500, 4000), "exports.say(\"", "\")\n")) for i in range(2000)]
+    return document_entries(rng, 40000, 30000)
+
+
+WORDS = ("the order of a customer was sent on time and paid by card after we had found what was missing from their letter in "
+         "March while another office kept its own list with prices that nobody there could explain to us").split()
+
+
+def some_text(rng, size, before, after):
+    """At least `size` bytes of words drawn from `rng`, 4 to 29 of them at a time between `before` and `after`."""
+    out = ""
+    while len(out) < size:
+        out += before + " ".join(rng.choices(WORDS, k=rng.randrange(4, 30))) + after
+    return out.encode()
+
+
+def document_entries(rng, text, *pictures):
+    """The entries of a document as Word writes one: a text of `text` bytes, what every document has beside it, and pictures of so
+    many bytes, which are compressed already and stored."""
+    from zipfile import ZIP_STORED
     paragraph = ('<w:p w:rsidR="00A77B3E"><w:pPr><w:spacing w:after="120"/></w:pPr><w:r><w:t xml:space="preserve">', "</w:t></w:r></w:p>")
-    sizes = {"[Content_Types].xml": 1500, "_rels/.rels": 600, "word/document.xml": 40000, "word/_rels/document.xml.rels": 1200,
+    sizes = {"[Content_Types].xml": 1500, "_rels/.rels": 600, "word/document.xml": text, "word/_rels/document.xml.rels": 1200,
              "word/styles.xml": 30000, "word/settings.xml": 3000, "word/webSettings.xml": 600, "word/fontTable.xml": 1600,
              "word/numbering.xml": 9000, "word/theme/theme1.xml": 8000, "word/footnotes.xml": 1500, "word/endnotes.xml": 1500,
              "word/header1.xml": 1200, "word/footer1.xml": 1200, "word/comments.xml": 2500, "docProps/core.xml": 700,
              "docProps/app.xml": 700, "docProps/custom.xml": 500, "customXml/item1.xml": 300}
-    return [*((name, text(size, *paragraph)) for name, size in sizes.items()), ("word/media/image1.jpeg", rng.randbytes(30000), ZIP_STORED)]
+    return [*((name, some_text(rng, size, *paragraph)) for name, size in sizes.items()),
+            *((f"word/media/image{i + 1}.jpeg", rng.randbytes(size), ZIP_STORED) for i, size in enumerate(pictures))]
+
+
+def write_uploads(folder, kind):
+    """What `std/upload` is given (choice 4320): a key, the bodies, and a line for each upload with the signature that came with it
+    and the name of its body. `uploads` has 16 documents, all of them good. The others have 32 uploads, of which every fourth
+    is refused, for eight reasons in turn; in `rough-uploads` the documents are of 2 MB."""
+    import hmac
+    import io
+    import zipfile
+    rng = random.Random(f"upload-{kind}")
+    key = rng.randbytes(32)
+    (folder / "key").write_bytes(key)
+
+    def packed(entries):
+        write_zip(folder / "made.zip", entries)
+        data = (folder / "made.zip").read_bytes()
+        (folder / "made.zip").unlink()
+        return data
+
+    def document():
+        if kind == "uploads":
+            return document_entries(rng, rng.randrange(20000, 60000), rng.randrange(10000, 50000))
+        return document_entries(rng, 1_000_000, *[375_000] * 5) if kind == "rough-uploads" else document_entries(rng, 40000, 30000)
+
+    whole = [document() for _ in range(16 if kind == "uploads" else 8)]
+    bodies = {f"{i:02d}.docx": packed(entries) for i, entries in enumerate(whole)}
+    # Each upload: the name of its body, and the one whose signature it has.
+    uploads = [(name, name) for name in bodies]
+    if kind != "uploads":
+        changed = bytearray(bodies["02.docx"])
+        text = zipfile.ZipFile(io.BytesIO(changed)).getinfo("word/document.xml")
+        # A byte in the middle of what the text is compressed into.
+        changed[text.header_offset + 30 + len(text.filename) + text.compress_size // 2] ^= 0x10
+        entries = whole[3]
+        bodies |= {
+            "cut.docx": bodies["01.docx"][:len(bodies["01.docx"]) * 3 // 5],
+            "letter.pdf": b"%PDF-1.7\n" + rng.randbytes(len(bodies["01.docx"])),
+            "changed.docx": bytes(changed),
+            "leads-out.docx": packed([*entries, ("../../.ssh/authorized_keys", b"ssh-ed25519 AAAA\n")]),
+            "many.docx": packed([*entries, *((f"word/media/icon-{i:04d}.svg", b"<svg/>") for i in range(1000))]),
+            "bomb.docx": packed([*entries, ("word/embeddings/sheet1.bin", bytes(60_000_000))]),
+            "sheet.xlsx": packed([(name.replace("word/", "xl/"), *rest) for name, *rest in entries]),
+        }
+        wrong = [("00.docx", "01.docx"), *((name, name) for name in list(bodies)[8:])]
+        good = [uploads[i % 8] for i in range(24)]
+        uploads = [wrong[i // 4] if i % 4 == 3 else good[i - i // 4] for i in range(32)]
+    for name, body in bodies.items():
+        (folder / name).write_bytes(body)
+    signed = {name: hmac.new(key, body, hashlib.sha256).hexdigest() for name, body in bodies.items()}
+    (folder / "requests.txt").write_text("".join(f"sha256={signed[signature]} {name}\n" for name, signature in uploads))
+
+
+def backup_name(number):
+    return f"part-{number:05d}.gz"
+
+
+@functools.cache
+def backup_parts(path, size):
+    """What `std/backup` writes down of each part of a file, worked out by Python: its bytes, its CRC-32 and its SHA-256."""
+    import zlib
+    parts = []
+    with open(path, "rb") as f:
+        while data := f.read(size):
+            parts.append({"bytes": len(data), "crc32": f"{zlib.crc32(data):08x}", "sha256": hashlib.sha256(data).hexdigest()})
+    return parts
+
+
+def backup_manifest(parts):
+    return json.dumps({"bytes": sum(part["bytes"] for part in parts), "parts": parts}, separators=(",", ":")).encode()
+
+
+def write_damaged_backup(folder):
+    """A backup of the small text in seven parts, of which the first and the last are whole: a byte of the second is changed, the
+    third is cut short, the fourth is a whole gzip of something else, the fifth is not there and the sixth opens into a byte
+    too many (choice 4320)."""
+    import gzip
+    size = 300_000
+    text = small_input().read_bytes()
+    parts = backup_parts(str(small_input()), size)
+    packed = [gzip.compress(text[at:at + size], 6, mtime=0) for at in range(0, len(text), size)]
+    changed = bytearray(packed[1])
+    changed[len(changed) // 2] ^= 0x10
+    packed[1:6] = [bytes(changed), packed[2][:len(packed[2]) // 2], packed[0], None, gzip.compress(text[5 * size:6 * size] + b"x", 6, mtime=0)]
+    for number, data in enumerate(packed):
+        if data is not None:
+            (folder / backup_name(number)).write_bytes(data)
+    (folder / "manifest.json").write_bytes(backup_manifest(parts))
+
+
+def backup_holds(source, size, folder, error):
+    """Whether `folder` is a backup of the file `source` in parts of `size` bytes: each part opens into its bytes, the manifest is
+    what Python makes of them, nothing else is there, and the log has a line for each part that says the same."""
+    import gzip
+    import zlib
+    parts = backup_parts(source, size)
+
+    def opens(number):
+        size, crc, sha = 0, 0, hashlib.sha256()
+        try:
+            with gzip.open(folder / backup_name(number)) as f:
+                while data := f.read(1 << 20):
+                    size += len(data)
+                    crc = zlib.crc32(data, crc)
+                    sha.update(data)
+        except (OSError, EOFError, zlib.error):
+            return False
+        return {"bytes": size, "crc32": f"{crc:08x}", "sha256": sha.hexdigest()} == parts[number]
+
+    if sorted(path.name for path in folder.iterdir()) != ["manifest.json", *map(backup_name, range(len(parts)))]:
+        return False
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        whole = all(pool.map(opens, range(len(parts))))
+    said = "".join(json.dumps({"time": "2026-12-25T00:00:00Z", "level": "info", "msg": "part written", "part": number, **part}) + "\n"
+                   for number, part in enumerate(parts))
+    return whole and (folder / "manifest.json").read_bytes() == backup_manifest(parts) and log_lines(error) == log_lines(said.encode())
 
 
 def silesia():
@@ -678,13 +811,14 @@ def other_input(placeholder):
     path = OUT / OTHER_INPUTS[placeholder]
     if path.exists():
         return path
-    if placeholder in ("random", "small-random", "bytes", "small-bytes"):
+    if placeholder in ("random", "small-random", "bytes", "small-bytes", "noise"):
         maker = OUT / "bytes-input"
         if not maker.exists():
             run([SG, "build", TRIALS / "inputs" / "bytes.sg", "--release", "-o", maker])
         with open(path, "wb") as f:
             seed = "1" if placeholder.endswith("random") else str(SECOND_SEED)
-            subprocess.run([maker, "2" if placeholder.startswith("small-") else "100", seed], stdout=f, check=True)
+            megabytes = "2" if placeholder.startswith("small-") else "1000" if placeholder == "noise" else "100"
+            subprocess.run([maker, megabytes, seed], stdout=f, check=True)
     elif placeholder in ("bytes-lines", "small-bytes-lines"):
         path.write_bytes(base64_lines(other_input(placeholder.removesuffix("-lines")).read_bytes()))
     elif placeholder == "silesia":
@@ -754,6 +888,15 @@ def other_input(placeholder):
         with open(path, "wb") as f:
             words = [str(SECOND_SEED), "rough"] if "rough" in placeholder else [str(ORDER_SEED), "plain"]
             subprocess.run([maker, path.stem.split("-")[-1], *words], stdout=f, check=True)
+    elif placeholder.endswith("uploads") or placeholder == "damaged-backup":
+        partial = path.with_name(path.name + ".part")
+        shutil.rmtree(partial, ignore_errors=True)
+        partial.mkdir()
+        if placeholder == "damaged-backup":
+            write_damaged_backup(partial)
+        else:
+            write_uploads(partial, placeholder)
+        partial.rename(path)
     elif placeholder == "bad-url":
         path.write_bytes(b"https://example.com/a\nhttps://exa mple.com/\n")
     elif placeholder == "bad-time":
@@ -1806,6 +1949,40 @@ TRIALS_CASES = {
             ("7,000 orders of 20 KB, one in four refused", ["7000", "280", "mixed"], None),
         ],
     },
+    "std/backup": {
+        "check": [
+            ("2 MB of orders in parts of 300,000 bytes", ["make", "{small-orders}", "300000", "{out}"], None, "backup"),
+            ("2 MB that do not compress in parts of 64 KB", ["make", "{small-bytes}", "65536", "{out}"], None, "backup"),
+            ("a file smaller than a part", ["make", "{small}", "67108864", "{out}"], None, "backup"),
+            ("an empty file", ["make", "{empty}", "1000", "{out}"], None, "backup"),
+            ("a backup with five damaged parts of seven", ["check", "{damaged-backup}"], None),
+            ("a folder with no manifest", ["check", "missing"], None),
+            ("a missing file", ["make", "missing.ndjson", "1000", "{out}"], None),
+            ("parts of no bytes", ["make", "{small}", "0", "{out}"], None),
+            ("a wrong use", ["check"], None),
+        ],
+        "measure": [
+            ("1 GB of orders in 15 parts of 64 MB", ["make", "{orders}", "67108864", "{out}"], None, "backup"),
+        ],
+        "closing": [
+            ("1 GB that does not compress in 954 parts of 1 MB", ["make", "{noise}", "1048576", "{out}"], None, "backup"),
+        ],
+    },
+    "std/upload": {
+        "check": [
+            ("320 documents", ["320", "{uploads}"], None, "log"),
+            ("320 documents, one in four refused", ["320", "{small-rough-uploads}"], None, "log"),
+            ("no uploads", ["0", "{uploads}"], None, "log"),
+            ("a missing folder", ["10", "missing"], None),
+            ("a wrong use", ["often", "{uploads}"], None),
+        ],
+        "measure": [
+            ("5,000 documents of 50 KB received and answered", ["5000", "{uploads}"], None, "log"),
+        ],
+        "closing": [
+            ("160 documents of 2 MB, one in four refused", ["160", "{rough-uploads}"], None, "log"),
+        ],
+    },
     "std/process": {
         "check": [
             ("10 runs", ["run", "10"], None),
@@ -2006,6 +2183,10 @@ RUST_FEATURES = {
     "std/random": [("Rust thread-rng", ["--features", "thread-rng"])],
     # The lines written by a thread of their own, many at once (choice 4319).
     "std/log": [("Rust appender", ["--features", "appender"])],
+    # The port of zlib-ng and the thread of the log together, and for `upload` the tokens of `rand::rng()` and Microsoft's
+    # allocator too (choice 4320).
+    "std/backup": [("Rust fast", ["--features", "fast"])],
+    "std/upload": [("Rust fast", ["--features", "fast"])],
     # The library of C and assembly rustls takes by itself, with `ring`'s calls (choice 4046).
     "std/crypto": [("Rust aws-lc-rs", ["--no-default-features", "--features", "aws-lc-rs"])],
     # Its page names the feature for a program that makes many (choice 4044).
@@ -2020,7 +2201,9 @@ GO_FLAGS = {"std/json": [("Go json/v2", ["-tags", "v2"])], "std/json_typed": [("
             # The library people take in place of Go's for speed, with the same calls (choice 4316).
             "std/compression": [("Go klauspost", ["-tags", "klauspost"])], "std/zip": [("Go klauspost", ["-tags", "klauspost"])],
             # The log people take in place of Go's for speed, with its buffer (choice 4319).
-            "std/log": [("Go zap", ["-tags", "zap"])]}
+            "std/log": [("Go zap", ["-tags", "zap"])],
+            # Both together (choice 4320).
+            "std/backup": [("Go fast", ["-tags", "fast"])], "std/upload": [("Go fast", ["-tags", "fast"])]}
 
 # The files each build of Rust or Go leaves out of its lines, where one program holds two ways.
 LEFT_OUT = {
@@ -2034,6 +2217,8 @@ LEFT_OUT = {
     "std/checksum": {"Rust": {"with_simd.rs"}, "Rust simd-adler32": {"with_adler2.rs"}},
     "std/random": {"Rust": {"with_thread.rs"}, "Rust thread-rng": {"with_sys.rs"}},
     "std/log": {"Rust": {"with_appender.rs"}, "Rust appender": {"with_log.rs"}, "Go": {"with_zap.go"}, "Go zap": {"with_slog.go"}},
+    "std/backup": {"Rust": {"with_appender.rs"}, "Rust fast": {"with_subscriber.rs"}, "Go": {"with_fast.go"}, "Go fast": {"with_std.go"}},
+    "std/upload": {"Rust": {"with_fast.rs"}, "Rust fast": {"with_plain.rs"}, "Go": {"with_fast.go"}, "Go fast": {"with_std.go"}},
     "std/command_line": {"Rust": {"with_lexopt.rs"}, "Rust lexopt": {"with_clap.rs"}},
 }
 
@@ -2320,6 +2505,14 @@ def kv_prepare(kind):
         (store / "log.new").write_bytes(b"half of a compaction")
 
 
+def prepare(kind, args):
+    """What a case needs before each run: the folder of `kv`, or none at all where `backup` will write its own."""
+    if kind and kind[0] == "kv":
+        kv_prepare(kind)
+    elif kind == ["backup"]:
+        shutil.rmtree(args[-1], ignore_errors=True)
+
+
 def kv_log():
     """What a run of `kv` left: its log, held as its SHA-256 and its length."""
     log = OUT / "kv" / "store" / "log"
@@ -2513,6 +2706,7 @@ def verify(kind, args, error):
     `{out}` is an archive whose every entry is the part of the file it should be, its CRC-32 right;
     `first`: `{out}` is the first entry of the archive;
     `log`: the standard error is lines of a log, held to what they say, and their size is told;
+    `backup`: `{out}` is a folder with the parts of the file, the manifest Python makes of them, and a line of the log for each;
     `stderr`: the last word of the standard error, the bytes the program counted compressed;
     `base64`, `base64-lines`, `unbase64`, `unbase64-lines`, `nfc`, `nfd`, `address`, `same`, `upper`: `{out}` is what Python makes of
     the input."""
@@ -2526,6 +2720,11 @@ def verify(kind, args, error):
     out = Path(args[-1])
     if not out.exists():
         return b"nothing written", "-"
+    if kind == "backup":
+        same = backup_holds(args[1], int(args[2]), out, error)
+        size = sum(path.stat().st_size for path in out.iterdir())
+        shutil.rmtree(out)
+        return f"what it wrote opens to its input: {same}".encode(), f"{size:,} bytes"
     size = out.stat().st_size
     if kind in ("base64", "base64-lines", "unbase64", "unbase64-lines", "nfc", "nfd", "address", "same", "upper"):
         same = out.read_bytes() == expected(kind, args[1])
@@ -2591,8 +2790,7 @@ def check_case(trial, built, notes, name, args, stdin_path, kind):
     results = {}
     for build, path in built.items():
         errors = []
-        if kind and kind[0] == "kv":
-            kv_prepare(kind)
+        prepare(kind, args)
         if left_out(kind, build):
             continue
         code, output = run_once(path, BUILD_ARGS.get(build, []) + args, stdin_path, True, errors, TRIAL_CWD.get(trial), zone_of(kind))[:2]
@@ -2659,8 +2857,7 @@ def measure(trial, built, cases, runs, seed):
         for turn in range((1 if "once" in kind else runs) + 1):
             order.shuffle(builds)
             for build in list(builds):
-                if kind and kind[0] == "kv":
-                    kv_prepare(kind)
+                prepare(kind, args)
                 code, _, used = run_once(built[build], BUILD_ARGS.get(build, []) + args, stdin_path, False, errors, TRIAL_CWD.get(trial), zone_of(kind))
                 if code != 0 and build in LOOSE | REFERENCE_NAMES:
                     # A reference that fails a case is shown so, not counted.
@@ -2673,6 +2870,8 @@ def measure(trial, built, cases, runs, seed):
                     errors.clear()
                 if turn > 0:
                     case["runs"].append({"round": turn, "build": build, **used})
+        if kind == ["backup"]:
+            shutil.rmtree(args[-1], ignore_errors=True)
         case["runs"] = [r for r in case["runs"] if r["build"] not in case["fails"]]
         for build in built:
             taken = middle(case, build)

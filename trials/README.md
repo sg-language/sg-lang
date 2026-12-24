@@ -31,7 +31,7 @@ and their tables are in [The library against Rust and Zig](../benchmarks/library
 `std/compression` and `std/zip` are trials of [the modules inside `std`](../interpreter/src/std/README.md)
 (choice 2964): their SG versions, and `jq`, `grep` and the HTTP server, name its types with no line. Those of text and data are
 measured together, and [their page](std/README.md) says why each case is there (choice 4302); those of bytes have
-[a page too](std/bytes.md) (choices 4316-4318):
+[a page too](std/bytes.md) (choices 4316-4320):
 
 | Module | What it is | Slice |
 |---|---|---|
@@ -56,6 +56,8 @@ measured together, and [their page](std/README.md) says why each case is there (
 | [std/date](std/date) | Fifty million days read from their text, written, moved by days and by months, and as many times of day read and moved on; SG, Go and Rust | choices 4047, 4307 |
 | [std/import](std/import) | 1 GB of orders in JSON, one a line, read, checked and summed by day and currency, the wrong ones counted; eight modules of `std` at once; SG, Go and Rust | choice 4310 |
 | [std/requests](std/requests) | A hundred and fifty thousand orders answered in memory, from the token and the address to the answer in JSON; the same eight modules; SG, Go and Rust | choice 4311 |
+| [std/backup](std/backup) | 1 GB cut into parts, each compressed into a file of its own with its CRC-32 and its SHA-256 in a manifest, then opened again and held to it; five modules of `std` at once; SG, Go and Rust | choice 4320 |
+| [std/upload](std/upload) | Five thousand documents received in memory, from the signature of the body and the archive in it to the answer in gzip; seven modules of `std` at once; SG, Go and Rust | choice 4320 |
 | [std/process](std/process) | Programs run one after another and from 8 tasks at once, gigabytes read from the pipe of one and sent through one and back; SG, Go and Rust | choice 4047 |
 | [std/net](std/net) | Echoes of 64 bytes to 64 KB, 1,000 connections at once, 50,000 one after another, 1 GB one way, 100 MB in lines, datagrams, ten million addresses read and written; async and blocking | 154 |
 

@@ -2,7 +2,8 @@
 
 The modules of `std` that take bytes and make other bytes of them, whatever they mean, each alone, in SG, Go and Rust:
 `compression` and its `zip` (choice 4316), `hash` and `checksum` (choice 4317), `streams`, which hand bytes on, and `random`, which makes
-them (choice 4318). With them stands `log`, whose lines leave a program from all of its tasks at once (choice 4319). The modules of text and data have [a page of their own](README.md), and how anything here is
+them (choice 4318). With them stands `log`, whose lines leave a program from all of its tasks at once (choice 4319). [Two programs](#two-programs) then have
+many of them at once (choice 4320). The modules of text and data have [a page of their own](README.md), and how anything here is
 measured is in [How it is measured](../../benchmarks/method.md).
 
 ## Why these
@@ -18,8 +19,8 @@ measured is in [How it is measured](../../benchmarks/method.md).
 - **A log is written by every request and read by hardly anybody**, so what a line costs is paid all day for the one hour somebody looks.
 - **Each is the call people know**: that of Go's library, or of the crate nearly every program of Rust takes for it, written as its
   documentation shows it, with nothing tuned.
-- They are in [`measure.py`](../measure.py), `std/compression`, `std/zip`, `std/hash`, `std/checksum`, `std/streams`, `std/random` and `std/log`, with
-  their inputs.
+- They are in [`measure.py`](../measure.py), `std/compression`, `std/zip`, `std/hash`, `std/checksum`, `std/streams`, `std/random`, `std/log`, `std/backup`
+  and `std/upload`, with their inputs.
 
 **What had been seen before.** Twenty-four of the thirty-four cases were run between 21 November and 6 December 2026, in SG and Rust; what they told is in
 [the library](../../benchmarks/library.md). So their first inputs are not new to us. New are the operations marked so below and **all
@@ -241,12 +242,62 @@ no JSON, so the lines of JSON are `tracing`'s in both builds of Rust. Both of Ru
 **Left out:** a log written into a file by the library, which in SG is the same writer; a log sent over the network (`Log.sendTo`), which stands with the network; and what SG does not have: a log that keeps one
 line in a hundred (sampling), and files that are turned over by the library.
 
+## Two programs
+
+`backup` has five of the seven modules at once and `upload` all of them, each as often as such a program calls it (choice 4320), so that a table says what is left of a difference where a
+call has the share of the work it has in a program. Both are new, and nothing of either had been measured when its cases were settled but how long SG takes for
+`upload`, once, which the number of uploads was chosen by.
+
+| Program | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `backup` **new** | Cuts a file into parts, each compressed in gzip into a file of its own, and writes a manifest with the size, the CRC-32 and the SHA-256 of each. Then it opens every part again and holds it to the manifest | What a program does each night with what must not be lost, and what one does that sends a large file to a store, which takes it in parts and wants the sum of each. A backup nobody has opened is none, so it opens it. **The memory is worth a look**: whatever the size of the file and of its parts, it should be that of a piece of 64 KB | 1 GB of orders in JSON in 15 parts of 64 MB | 1 GB that does not compress in 954 parts of 1 MB: what is being kept is mostly pictures and films, and with so many parts it counts what a part costs, a file made and opened, a compressor begun, a line of the log |
+| `upload` **new** | Answers uploads in memory, on one thread: the signature of the body, its hash, the archive opened and held to its limits, the text in it read, a link with a token, an answer in JSON in gzip, a line of the log | What a service does that takes documents from people, or from another service that signs what it sends (a webhook), between the bytes that come in and those that go out. The network, which hides it in a load test, is not there | 5,000 documents of 32 to 64 KB, 16 in turn, none refused | 160 of 2 MB, one in four refused, each for one of eight reasons in turn: signed as another body is, cut short, no archive at all, a byte of its text changed, a name that leads out of the folder, more than 1,000 entries, 60 MB of zeros packed into 58 KB, no text in it. What a refusal costs, and bodies whose bytes count and not their number |
+
+**What each asks of the modules**, for a part of `backup` and an upload:
+
+| Module | `backup` | `upload` |
+|---|---|---|
+| `streams` | Each piece of 64 KB goes to a writer of the program's own, which adds it up and hands it on to the compressor, which hands it on to a file | The archive reads the body as it would read a file |
+| `hash` | The SHA-256 of what is written, and of what is opened | The HMAC-SHA-256 of the body, held to the signature in a time that tells nothing, and its SHA-256, the name it is kept under |
+| `checksum` | The CRC-32 of both, and the one gzip has inside | The one the archive has of its text, and the one of the answer's gzip |
+| `compression` | Gzip at level 6, what people get who say nothing, and opened again | An answer of 1 KB in gzip at level 6 |
+| `zip` | | An archive of 20 entries opened, the name and the size of each looked at, one entry read |
+| `random` | | 32 bytes nobody can guess, for the link |
+| `log` | A line of JSON with four fields | One with six |
+
+The orders are those of [`import`](README.md#two-programs), and the bytes that do not compress come from [`inputs/`](../inputs), of the seed 2. The documents are made by
+`measure.py` from a seed, with what Word puts into one: a text of 20 to 60 KB, styles, a theme, a picture. They lie in a folder with the key and the list of the uploads, and are
+read before the first is answered. There are as many uploads of the first input as SG answers in about 0.4 s, as for `requests`: 244 MB of bodies. Those of the second
+are 320 MB.
+
+**The builds.** Each language is built once as people get it, and once with what they turn on for speed, all of it together, since a program that is written for speed takes all of it. Go has its library with `slog`,
+and `klauspost/compress` with `zap` and its buffer. Rust has `flate2` and `zip` as they come with the lines of `tracing-subscriber`, and then `flate2` with `zlib-rs` and the
+thread of `tracing-appender`, told to leave out none; in `upload` also tokens of `rand::rng()` and Microsoft's allocator, `mimalloc`, which SG brings by itself. Both of Rust's are also
+[tuned](../../benchmarks/method.md). All of them count.
+
+**Whom it favours, and what to know.**
+
+- **What is compressed is each library's own**, so the programs print nothing that depends on it: the sums are those of the plain bytes, and the length of an answer is the one its gzip says it opens to. Before anything is timed,
+  Python opens each part `backup` wrote, holds it to its share of the file, and the manifest to the one it makes itself. How many bytes the parts have stands under the table.
+- **Go keeps its compressor** from one part and one answer to the next, by the call it has for it (`Reset`). SG has no such call, and neither has the `GzEncoder` of `flate2`, so both begin a new one each time, which counts for something with an answer
+  of 1 KB. Go and Rust also take the key of the signature in once, and SG for each body.
+- **The names in an answer** are lent from the archive in Rust and shared in Go. In SG a struct that lends is not written as JSON by itself, so its program copies them.
+- **A name that leads out of the folder** is refused by SG as it opens an archive. Go and Rust let it through and have a call to look at it (`filepath.IsLocal`, `enclosed_name`), which their programs make. The three do not draw the line at the same
+  place: `/etc/passwd` is refused by SG and Go, and taken by `enclosed_name` for `etc/passwd`; `C:/x` is refused by SG alone, and by Go on Windows; two entries of one name are refused by SG alone. No input has one of these.
+- **No upload is wrong in two ways**, since each program looks at a body in the order its library makes natural, and would give another of the two reasons.
+- **All three hold what is opened to its limit.** The sizes an archive says are added up before anything is opened, and the text is opened no further than the size it says it has, by a limit that is given in SG and Rust and by the library itself in Go.
+- **Two threads are at work in some builds.** SG and `tracing-appender` write the log from a thread of its own, and Go has its collector. The time of the processor, which stands in the table beside the other, says what that came to.
+- **A line of the log tells the hash of a body and never its token**, as a service should have it. The lines are read by `measure.py` and held to say the same in all of them, as for [`log`](#log).
+
+**Left out:** the network, and many uploads at once, which the servers are for; a disk that is asked to have written (`fsync`), which would be the disk's time and not the program's; a backup that keeps only what
+changed; and one that is encrypted, which stands in [`crypto`](../README.md).
+
 ## Running
 
 ```sh
-python3 trials/measure.py std/compression std/zip std/hash std/checksum std/streams std/random std/log            # checked, then measured
-python3 trials/measure.py std/compression std/zip std/hash std/checksum std/streams std/random std/log --closing  # the second inputs
-python3 trials/measure.py std/compression std/zip std/hash std/checksum std/streams std/random std/log --check    # only that every build says the same
+python3 trials/measure.py std/compression std/zip std/hash std/checksum std/streams std/random std/log std/backup std/upload            # checked, then measured
+python3 trials/measure.py std/compression std/zip std/hash std/checksum std/streams std/random std/log std/backup std/upload --closing  # the second inputs
+python3 trials/measure.py std/compression std/zip std/hash std/checksum std/streams std/random std/log std/backup std/upload --check    # only that every build says the same
 ```
 
 ## Changed since

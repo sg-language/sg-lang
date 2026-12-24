@@ -1,0 +1,232 @@
+// `upload`: what a service does with a document it is sent, between the body it receives and the answer it gives, with no
+// network and on one thread (choice 4320). The seven modules that take bytes at once, each as often as such a
+// service needs it:
+//
+//     upload COUNT FOLDER    COUNT uploads answered, those of FOLDER in turn
+//
+// FOLDER has `key`, the secret both sides hold, and `requests.txt`, a line for each upload: the signature that came with
+// it, `sha256=` and 64 digits, a space, and the name of the file in FOLDER with its body, an archive in zip as Word writes
+// one. `../../../measure.py` makes it.
+//
+// Each body is received into bytes of its own. Its HMAC-SHA-256 is held to the signature in a time that tells nothing
+// (401). Its SHA-256 is the name it is kept under. The archive is opened (400), and has at most 1,000 entries that open
+// into at most 50 MB (413), none with a name that leads out of the folder it would be put in (400). `word/document.xml` is
+// there (422) and is read, its CRC-32 right and its bytes a text (400). The answer is JSON compressed in gzip at level 6:
+// the name, a link with a token of 32 random bytes, and what is inside. One line of JSON of the log on the standard error
+// tells of each upload.
+//
+// What is printed is how many answers of each status there were, the entries and the bytes of text of the documents that
+// were kept, the sum of the first eight bytes of their names, and the bytes of all answers, as each gzip says at its end
+// how many it holds: a token differs from run to run, and what is compressed from one compressor to the next. A FOLDER
+// that cannot be read is told on the standard error, with exit code 1; a wrong use, with 2.
+
+const long MostEntries = 1000
+const long MostUnpacked = 50_000_000
+const string Text = "word/document.xml"
+
+struct Request {
+    string signature
+    // The place of its body in the list of them.
+    nint body
+}
+
+struct Inbox {
+    List<byte> key
+    List<Request> requests
+    List<List<byte>> bodies
+}
+
+// Why an upload is refused.
+union Refusal {
+    NotSigned
+    Archive(ZipError cause)
+    TooMany
+    TooLarge
+    NoText
+    NotText
+
+    int status(read this) {
+        return match this {
+            NotSigned => 401
+            Archive(_) => 400
+            TooMany => 413
+            TooLarge => 413
+            NoText => 422
+            NotText => 400
+        }
+    }
+
+    string why(read this) {
+        return match this {
+            NotSigned => "the signature is not that of the body"
+            Archive(InsecurePath(_)) => "a name in the archive leads out of it"
+            Archive(_) => "the body is not a whole archive"
+            TooMany => "the archive has too many entries"
+            TooLarge => "the archive opens into too much"
+            NoText => "the archive has no text"
+            NotText => "the text is not one"
+        }
+    }
+}
+
+// An archive that holds to the rules, and the bytes of its text.
+struct Document {
+    ZipReader archive
+    List<byte> text
+}
+
+struct Entry : IEncodable {
+    string name
+    long size
+}
+
+struct Kept : IEncodable {
+    string name
+    string link
+    long bytes
+    long text
+    List<Entry> entries
+}
+
+struct Problem : IEncodable {
+    int status
+    string error
+}
+
+struct Answer {
+    int status
+    long entries
+    long text
+    ulong id
+    List<byte> packed
+}
+
+// Whether the signature is that of the body under the key.
+bool isSigned(read byte[] key, read string signature, read byte[] body) {
+    var sent = Hex.decode(signature.stripPrefix("sha256=") ?? return false) ?? return false
+    return Bytes.equalInConstantTime(Hmac.sha256(key, body), sent)
+}
+
+// The document a body is, or why it is none.
+Result<Document, Refusal> documentOf(List<byte> body) {
+    // It looks at every name as it opens an archive, and refuses one that leads out.
+    var archive = try ZipReader.of(new MemoryReader(body))
+    if archive.entries().length() > MostEntries {
+        return Error(Refusal.TooMany)
+    }
+    long unpacked = 0
+    for entry in archive.entries() {
+        unpacked += entry.size
+    }
+    if unpacked > MostUnpacked {
+        return Error(Refusal.TooLarge)
+    }
+    nint at = archive.entries().findIndex(entry => entry.name == Text) ?? return Error(Refusal.NoText)
+    var entry = archive.entries()[at].clone()
+    var text = try archive.readBytes(entry, (nint)entry.size)
+    if string.fromUtf8(text) is Error(_) {
+        return Error(Refusal.NotText)
+    }
+    return Ok(Document { archive = archive, text = text })
+}
+
+List<byte> packed<T>(read T value) where T : IEncodable {
+    var text = Json.encode(value) ?? panic("an answer is JSON")
+    return Gzip.compress(text.asBytes(), 6)
+}
+
+// A line of the log for each upload, kept or refused.
+void told(long upload, int status, read string why, long bytes, long entries, read string sha256) {
+    Log.info($"upload {upload} gave {status}, {why}: {bytes} bytes, {entries} entries, SHA-256 {sha256}")
+}
+
+Answer refused(long upload, read Refusal refusal, long bytes, read string name) {
+    int status = refusal.status()
+    var why = refusal.why()
+    told(upload, status, why, bytes, 0, name)
+    return Answer { status = status, entries = 0, text = 0, id = 0, packed = packed(Problem { status = status, error = why }) }
+}
+
+Answer accepted(long upload, read Document document, long bytes, string name, ulong id) {
+    var entries = List<Entry>.withCapacity(document.archive.entries().length())
+    for entry in document.archive.entries() {
+        entries.add(Entry { name = entry.name.clone(), size = entry.size })
+    }
+    long count = entries.length()
+    long text = document.text.length()
+    told(upload, 201, "kept", bytes, count, name)
+    var link = $"https://files.example.com/d/{SecureRandom.hexString(64)}".toString()
+    var kept = Kept { name = name, link = link, bytes = bytes, text = text, entries = entries }
+    return Answer { status = 201, entries = count, text = text, id = id, packed = packed(kept) }
+}
+
+Answer answered(read byte[] key, read string signature, List<byte> body, long upload) {
+    long bytes = body.length()
+    if !isSigned(key, signature, body) {
+        return refused(upload, Refusal.NotSigned, bytes, "")
+    }
+    var hash = Sha256.of(body)
+    var name = Hex.encode(hash)
+    match documentOf(body) {
+        Ok(document) => return accepted(upload, document, bytes, name, ulong.fromBigEndian(hash[..8]))
+        Error(refusal) => return refused(upload, refusal, bytes, name)
+    }
+}
+
+Result<Inbox, IoError> inboxOf(read string folder) {
+    var names = List<string>()
+    var inbox = Inbox { key = try File.readBytes(Path.join(folder, "key")), requests = List<Request>(), bodies = List<List<byte>>() }
+    var reader = try File.open(Path.join(folder, "requests.txt"))
+    var line = ""
+    while try reader.readLine(ref line) {
+        nint space = line.indexOf(' ') ?? return Error(IoError.InvalidData)
+        var name = line[space + 1..]
+        nint body = names.findIndex(known => known == name) ?? names.length()
+        if body == names.length() {
+            names.add(name.clone())
+            inbox.bodies.add(try File.readBytes(Path.join(folder, name)))
+        }
+        inbox.requests.add(Request { signature = line[..space].clone(), body = body })
+    }
+    return inbox.requests.length() == 0 ? Error(IoError.InvalidData) : Ok(inbox)
+}
+
+void serve(long count, read Inbox inbox) {
+    Log.setFormat(LogFormat.Json)
+    var statuses = List<int> { 201, 400, 401, 413, 422 }
+    var answers = List<long>.repeat(0, statuses.length())
+    long entries = 0
+    long text = 0
+    ulong ids = 0
+    long bytes = 0
+    for upload in 0..count {
+        var request = read inbox.requests[(nint)(upload % inbox.requests.length())]
+        // Received: a body is bytes of its own, as a server reads it from a connection.
+        var body = inbox.bodies[request.body].clone()
+        var answer = answered(inbox.key, request.signature, body, upload)
+        answers[statuses.indexOf(answer.status) ?? panic("a status is one of five")] += 1
+        entries += answer.entries
+        text += answer.text
+        ids = ids.wrappingAdd(answer.id)
+        bytes += uint.fromLittleEndian(answer.packed[answer.packed.length() - 4..])
+    }
+    for k in 0..statuses.length() {
+        print($"{statuses[k]} {answers[k]}")
+    }
+    print($"entries {entries}\ntext {text}\nnames {ids:x16}\nanswers {bytes}")
+}
+
+void main(List<string> args) {
+    long count = args.length() == 2 ? long.parse(args[0]) ?? -1 : -1
+    if count < 0 {
+        printError("usage: upload COUNT FOLDER")
+        exit(2)
+    }
+    match inboxOf(args[1]) {
+        Ok(inbox) => serve(count, inbox)
+        Error(cause) => {
+            printError($"upload: {args[1]}: {cause}")
+            exit(1)
+        }
+    }
+}
