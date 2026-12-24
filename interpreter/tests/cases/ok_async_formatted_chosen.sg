@@ -1,0 +1,75 @@
+// A `$"..."` chosen by a `?:`, a `match` or a `select` in a line that waits (choice 4300): the
+// line chosen is a text of its own until the statement ends, since other tasks write theirs
+// while it waits.
+struct Spot : IFormattable {
+    int port
+
+    public void format(read this, ref Formatter f) {
+        f.write(this.port % 2 == 0 ? $"even{this.port}" : $"odd{this.port}")
+    }
+}
+
+async int size(read string text) {
+    await Task.delay(1)
+    return (int)text.length()
+}
+
+async Result<int, string> sizeOrNot(read string text, int k) {
+    await Task.delay(1)
+    if k % 3 == 0 {
+        return Error($"no size for {k}".toString())
+    }
+    return Ok((int)text.length())
+}
+
+async Result<string, string> refused(read string name, read Spot to, int k) {
+    return Ok($"{to} {(k % 2 == 0 ? $"{name} {try await sizeOrNot(name, k)} {to}" : $"{to} alone")} {await size(name)}".toString())
+}
+
+async List<string> job(int k) {
+    var name = $"name{k}".toString()
+    var to = Spot { port = k }
+    var lines = List<string>()
+    for round in 0..4 {
+        lines.add((round % 2 == 0 ? $"{name} {await size(name)} {to}" : $"{to} {round}").toString())
+        lines.add($"{(round > 1 ? $"{to} {await size("abc")}" : $"-"),12} {await size("ab")} {(k > 4 ? $"{to}" : $"{name}")}".toString())
+        match await refused(name, to, k + round) {
+            Ok(line) => lines.add(line)
+            Error(why) => lines.add(why)
+        }
+    }
+    return lines
+}
+
+async void give(Sender<int> numbers, Sender<string> texts) {
+    _ = await numbers.sendAsync(7)
+    await Task.delay(20)
+    _ = await texts.sendAsync("seven".clone())
+}
+
+async void chosenBySelect() {
+    var numbers = Channel<int>(1)
+    var texts = Channel<string>(1)
+    var giver = give(numbers.sender(), texts.sender())
+    for round in 0..3 {
+        print(await select {
+            numbers.receive() as n => $"round {round}, a number: {n + 1}"
+            texts.receive() as text => $"round {round}, a text: {text}, {await size(text)}"
+            ended => $"round {round}, the end"
+        })
+    }
+    await giver
+}
+
+async void main() {
+    var jobs = List<Task<List<string>>>()
+    for k in 0..8 {
+        jobs.add(job(k))
+    }
+    for lines in await Task.whenAll(jobs) {
+        for line in lines {
+            print(line)
+        }
+    }
+    await chosenBySelect()
+}

@@ -25,6 +25,9 @@ SYNOPSIS
      $"{(c ? a : b)}"
             inside { } of a formatted text it is put in parentheses
 
+     print(c ? $"{n} left" : $"none")
+            one of two formatted texts, where a text is written
+
      c ? or c ? a : at the end of a line
             the expression goes on in the next line
 
@@ -174,6 +177,7 @@ EXAMPLES
              var count = 3
              print($"{count} {(count == 1 ? "file" : "files")}")
              print($"{(count > 2 ? 255 : 0):X4}")
+             print(count == 0 ? $"none left" : $"{count} left, {count - 1} after this one")
          }
 
          -1
@@ -183,11 +187,14 @@ EXAMPLES
          quiet
          3 files
          00FF
+         3 left, 2 after this one
 
      A chain is tried from the left, and the first condition that holds picks
      its value. Each line of sizeOf ends with :, so the return goes on. || and
      ?? are computed before the ?, and + needs the parentheses. In the last
-     line the parentheses end the ?:, and :X4 after them is the format.
+     line but one the parentheses end the ?:, and :X4 after them is the
+     format. The last line chooses between two formatted texts: only the
+     values of the one chosen are computed, and no string is made.
 
    With is
          union Shape {

@@ -51,6 +51,8 @@ has no name, a right side of `&&`, `||` or `??` that needs a text or a list for 
 message with a struct in it on the right of `??`.
 Since the twenty-eighth slice a `match` gives its value inside a larger expression, and `try` and
 `?? return` stand after an argument or a field that owns memory and has no name.
+Since 24 December 2026 a `?:`, a `match` or a `select` chooses between `$"..."` texts where a text is written:
+the arm writes its line into the scratch block in its turn (choice 4300).
 Since the thirty-first slice arrays and slices: `T[N]` in a variable, a field, a variant, a parameter and
 a return type, built in its three forms, copied or moved as its items ask; `read T[]` and `ref T[]` from
 a list, an array or a range of either; `x[i]`, `length`, `get`, `indexOf`, `contains`, `==`, `print` and

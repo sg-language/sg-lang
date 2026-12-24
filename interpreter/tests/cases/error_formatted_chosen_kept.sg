@@ -1,0 +1,31 @@
+// A `$"..."` that a `?:` or a `match` chooses is written where it is chosen (choice 4300), so a value
+// with no name and a name of the arm may stand in it. Kept in a variable it is written later, when
+// both are gone.
+union Shape {
+    Named(string name)
+    Empty
+}
+
+void taken(Shape shape) {
+    print(match shape {
+        Named(name) => $"took {name}"
+        Empty => $"nothing"
+    })
+}
+
+void keptOfAnArm(Shape shape) {
+    var line = match shape {
+        Named(name) => $"took {name}"
+        Empty => $"nothing"
+    }
+    print(line)
+}
+
+void keptWithNoName(int n) {
+    print(n > 2 ? $"sum {n + 1}" : $"none")
+    var line = n > 2 ? $"sum {n + 1}" : $"none"
+    print(line)
+}
+
+void main() {
+}

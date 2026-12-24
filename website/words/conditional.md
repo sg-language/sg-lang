@@ -17,6 +17,7 @@ learn: ../docs/learn/book/02-values.md#bool-and-char
 | `r is not Ok(v) ? -1 : v` | the second arm sees the names of an `is not` |
 | `f ?? false ? a : b`, `x > 0 \|\| y > 0 ? a : b` | it binds more loosely than every other operator, `??` too |
 | `$"{(c ? a : b)}"` | inside `{ }` of a formatted text it is put in parentheses |
+| `print(c ? $"{n} left" : $"none")` | one of two formatted texts, where a text is written |
 | `c ?` or `c ? a :` at the end of a line | the expression goes on in the next line |
 
 ## What it means
@@ -168,6 +169,7 @@ void main() {
     var count = 3
     print($"{count} {(count == 1 ? "file" : "files")}")
     print($"{(count > 2 ? 255 : 0):X4}")
+    print(count == 0 ? $"none left" : $"{count} left, {count - 1} after this one")
 }
 ```
 
@@ -179,11 +181,13 @@ reduced price
 quiet
 3 files
 00FF
+3 left, 2 after this one
 ```
 
 A chain is tried from the left, and the first condition that holds picks its value. Each line of `sizeOf` ends
 with `:`, so the `return` goes on. `||` and `??` are computed before the `?`, and `+` needs the parentheses. In the
-last line the parentheses end the `?:`, and `:X4` after them is the format.
+last line but one the parentheses end the `?:`, and `:X4` after them is the format. The last line chooses between two
+formatted texts: only the values of the one chosen are computed, and no `string` is made.
 
 ### With `is`
 

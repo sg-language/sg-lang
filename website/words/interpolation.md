@@ -14,6 +14,7 @@ library: ../docs/library/string.md#writing-values-into-text
 | `$"{name} is {age}"` | values written into a text |
 | `$"{age + 2}"`, `$"{xs.length()}"` | any expression in the braces |
 | `$"{(c ? a : b)}"` | `?:` in parentheses, since a `:` starts the format |
+| `print(c ? $"{x} files" : $"none")` | one of two texts, chosen by a `?:`, a `match` or a `select` where it is written |
 | `{x,8}`, `{x,-8}` | a width: spaces in front, or after |
 | `{n:x}`, `{n:X4}`, `{n:b8}`, `{n:D3}` | an integer in hex, in binary, with at least so many digits |
 | `{d:F2}`, `{d:e3}`, `{d:g}` | a fractional number: digits after the point, with an exponent, the shorter of the two |
@@ -42,7 +43,13 @@ A `$"..."` borrows its values until it is written. Kept in a variable, `var line
 like `read name`: until the last use of `line`, `name` is not moved or changed, and a value with no name, as
 `{n + 1}` or `{make()}`, cannot be kept, since it is gone when the line ends. A number or a text written in the
 braces is kept as it is. `.toString()` writes the text out at once, and keeps no borrow. `sg build` does not
-compile yet a kept `$"..."` that names a field that borrows, or a value of a `shared checked`.
+compile yet a kept `$"..."` that names a field that borrows, a value of a `shared checked`, or one that a `?:` or a
+`match` chooses.
+
+Where a text is written, a `?:`, a `match` or a `select` may choose between more than one:
+`print(count == 1 ? $"one file in {dir}" : $"{count} files in {dir}")`. Only the values of the one chosen are
+computed, and it is written in its turn: inside another `$"..."`, before the values after it are computed. Each is a
+`$"..."`, one without a value too: `c ? $"{n} left" : $"none"`.
 
 A `$"..."` given where a struct that names `IFromTemplate` is asked for is not a text either: the struct is
 made from it at once, given each piece of the text and each value apart, so a value that holds a quote or a `/`
