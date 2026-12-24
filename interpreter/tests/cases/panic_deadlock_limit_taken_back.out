@@ -1,0 +1,5 @@
+1
+panic: every task waits, and nothing is left that could end a wait
+  --> panic_deadlock_limit_taken_back.sg:4:18
+ 4 |     return await inbox.receiveAsync() ?? 0
+   |                  ^^^^^^^^^^^^^^^^^^^^

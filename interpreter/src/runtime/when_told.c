@@ -3,7 +3,7 @@
    sleep; an async task once, in its frame, until the wait is over (`sg_when_told_done`). A token
    that is `CancellationToken.None` is NULL: the wait is the one without a token. */
 typedef struct { sg_delay d; sg_cancel* token; sg_sleeper* thread; bool linked; } sg_when_told;
-/* A cancel, under the clock's lock: the token has taken the wait off its list already. */
+/* A cancel, under the clock's lock and the token's: the token has taken the wait off its list already. */
 static void sg_when_cut(sg_delay* d) {
     sg_when_told* t = (sg_when_told*)d;
     d->token = NULL;
@@ -23,35 +23,13 @@ static void sg_when_told_init(sg_when_told* t, sg_cancel* token) {
 /* The wait goes on the list of its token: true when the token is cancelled already. */
 static bool sg_when_told_link(sg_when_told* t) {
     t->linked = true;
-    sg_mtx_lock(&sg_clock_lock);
-    bool cancelled = t->token->cancelled;
-    if (!cancelled) {
-        sg_mtx_lock(&t->token->lock);
-        t->d.token = t->token;
-        t->d.prev = NULL;
-        t->d.next = t->token->first;
-        if (t->token->first) t->token->first->prev = &t->d;
-        t->token->first = &t->d;
-        sg_mtx_unlock(&t->token->lock);
-    }
-    sg_mtx_unlock(&sg_clock_lock);
-    return cancelled;
+    return sg_token_link(&t->d, t->token);
 }
 /* The wait is over: it leaves its token's list, unless a cancel took it off. */
 static void sg_when_told_done(sg_when_told* t) {
     if (!t->linked) return;
     t->linked = false;
-    sg_mtx_lock(&sg_clock_lock);
-    sg_delay* d = &t->d;
-    if (d->token) {
-        sg_mtx_lock(&d->token->lock);
-        if (d->prev) d->prev->next = d->next;
-        else d->token->first = d->next;
-        if (d->next) d->next->prev = d->prev;
-        sg_mtx_unlock(&d->token->lock);
-        d->token = NULL;
-    }
-    sg_mtx_unlock(&sg_clock_lock);
+    sg_token_unlink(&t->d, t->token);
 }
 /* The condition fails, with the values locked, on a thread: true, with them still locked, when the
    token is cancelled; else the thread sleeps until a `lock` block on one of them ends or the token

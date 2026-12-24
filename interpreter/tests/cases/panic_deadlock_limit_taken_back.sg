@@ -1,0 +1,18 @@
+// A limit of time that was taken back wakes no one: with every task waiting and no limit left, the
+// panic comes at once, though a limit is not counted among what could end a wait (choice 4136).
+async int waits(Channel<int> inbox) {
+    return await inbox.receiveAsync() ?? 0
+}
+
+async void main() {
+    var inbox = Channel<int>(1)
+    var out = inbox.sender()
+    _ = await out.sendAsync(1)
+    var limit = CancellationSource.after(60000)
+    if await inbox.receiveAsync(limit.token()) is Ok(got) {
+        print(got ?? 0)
+    }
+    _ = limit
+    print(await waits(inbox))
+    _ = await out.sendAsync(2)
+}

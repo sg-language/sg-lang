@@ -1,0 +1,112 @@
+// Limits of time set and taken back by many tasks at once: each thread keeps its own on the clock
+// (choice 4136), so a source is also let go on another thread than the one that set it, moved to a sooner or a later time
+// there, cancelled with the one it is linked to, and let go as its time comes.
+async void answers(Channel<int> asked, Sender<int> given) {
+    while true {
+        var x = await asked.receiveAsync()
+        if x is null {
+            return
+        }
+        _ = await given.sendAsync(x + 1)
+    }
+}
+
+// Every answer comes before its limit, which is taken back.
+async int asks(Sender<int> ask, Channel<int> given, int rounds) {
+    var x = 0
+    for _ in 0..rounds {
+        _ = await ask.sendAsync(x)
+        var limit = CancellationSource.after(60000)
+        match await given.receiveAsync(limit.token()) {
+            Ok(got) => x = got ?? -1000000
+            Error(_) => return -1
+        }
+    }
+    return x
+}
+
+async int cut(CancellationToken token) {
+    return await Task.delay(60000, token) is Error(_) ? 1 : 0
+}
+
+// Limits that come: one as it was set, one moved sooner, one of a source linked to it.
+async int comes(int rounds) {
+    var cuts = 0
+    for _ in 0..rounds {
+        var plain = CancellationSource.after(1)
+        cuts += await cut(plain.token())
+        var sooner = CancellationSource.after(60000)
+        sooner.cancelAfter(1)
+        cuts += await cut(sooner.token())
+        var outer = CancellationSource.after(1)
+        var inner = CancellationSource.linked(outer.token())
+        inner.cancelAfter(60000)
+        cuts += await cut(inner.token())
+    }
+    return cuts
+}
+
+// Sources set here and let go by whoever receives them, some as their time comes.
+async void sets(Sender<CancellationSource> out, int count) {
+    for i in 0..count {
+        var source = CancellationSource.after(i % 3 == 0 ? 1 : 60000)
+        if i % 3 == 1 {
+            source.cancelAfter(120000)
+        }
+        _ = await out.sendAsync(source)
+    }
+}
+
+async int letsGo(Channel<CancellationSource> given) {
+    var count = 0
+    while true {
+        var source = await given.receiveAsync()
+        if source is null {
+            return count
+        }
+        if count % 5 == 4 {
+            source.cancelAfter(1)
+        }
+        count += 1
+    }
+}
+
+async void main() {
+    var answering = TaskGroup()
+    var asking = List<Task<int>>()
+    for _ in 0..40 {
+        var asked = Channel<int>(1)
+        var given = Channel<int>(1)
+        var ask = asked.sender()
+        answering.add(answers(asked, given.sender()))
+        asking.add(asks(ask, given, 50))
+    }
+    var coming = List<Task<int>>()
+    for _ in 0..20 {
+        coming.add(comes(5))
+    }
+    var setting = TaskGroup()
+    var going = List<Task<int>>()
+    for _ in 0..8 {
+        var between = Channel<CancellationSource>(4)
+        setting.add(sets(between.sender(), 100))
+        going.add(letsGo(between))
+    }
+    var sum = 0
+    for last in await Task.whenAll(asking) {
+        sum += last
+    }
+    print($"{sum} answers in time")
+    var cuts = 0
+    for some in await Task.whenAll(coming) {
+        cuts += some
+    }
+    print($"{cuts} limits came")
+    var gone = 0
+    for some in await Task.whenAll(going) {
+        gone += some
+    }
+    print($"{gone} let go elsewhere")
+    await answering.whenAll()
+    await setting.whenAll()
+}

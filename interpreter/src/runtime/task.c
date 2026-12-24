@@ -2253,6 +2253,8 @@ typedef struct sg_cancel {
     sg_delay clock;
     int64_t armed;
     int64_t want;
+    /* Where its own delay goes on the clock: written as it goes there first, and the same from then on. */
+    struct sg_limits* limits;
     /* A source made by `CancellationSource.linked` (1775): the source of the token it was
        given, which it holds, and `link`, its place on that source's list, which cancels it with
        that source. NULL for any other source, which pays nothing for it. */
@@ -2262,8 +2264,9 @@ typedef struct sg_cancel {
     bool linked;
     /* The lock of `first`, the list of what looks at the source, and of `cancelled` becoming 1.
        A cancel holds the clock's lock and then this one; a wait for a socket, linked to the
-       token before each read or send of a server, takes this one alone (1874), so that waits
-       on different tokens do not take one lock of the whole program in turn. A linked source's
+       token before each read or send of a server, takes this one alone (1874), and so does one
+       for a channel, a group or a value (4137), so that waits on different tokens do not take
+       one lock of the whole program in turn. A linked source's
        lock is taken after its parent's, and the lock of a socket's slot after both. */
     sg_mtx lock;
 } sg_cancel;
@@ -2287,12 +2290,26 @@ static bool sg_clock_started = false;
    while it is held, so the clock can be told whatever lock a thread holds. A task is woken with the
    clock's lock held (a cancel) or a channel's, and may then have to tell it (`sg_watch_slot`). */
 static sg_mtx sg_clock_door = SG_MTX_INIT;
-static sg_delay** sg_heap = NULL;
-static int64_t sg_heap_len = 0;
-static int64_t sg_heap_cap = 0;
-static int64_t sg_clock_order = 0;
-/* When the clock's thread looks at the heap next by itself, under the clock's lock: 0 while it is
-   awake, which looks before it sleeps. Only a delay due before that wakes it (choice 4110). */
+/* Delays on the clock, the one that ends first at the top. */
+typedef struct { sg_delay** all; int64_t len; int64_t cap; int64_t order; } sg_heap;
+/* Every delay but those of the sources that cancel themselves, under the clock's lock. */
+static sg_heap sg_delays = { NULL, 0, 0, 0 };
+/* The delays of the sources that cancel themselves (choice 4136). Nearly every limit of time is taken
+   back before it comes, so a program sets and takes back one for each request, on every thread: under
+   the clock's lock the threads waited for each other most of the time. So a thread puts its limits in a
+   heap that has its own lock, which another wants only where a source is let go on another thread or its
+   time has come. `soonest` is when the first of them is due, 0 while there is none, for the clock to read
+   without the lock. The lock is taken after any other, and none is taken under it. A limit is not in the
+   count of what could end a wait (`sg_awake`), which every thread would write to for each: they are asked
+   for where that count comes to none (`sg_limits_left`). */
+#define SG_LIMITS 64
+typedef struct sg_limits { _Alignas(128) sg_mtx lock; int64_t soonest; sg_heap heap; } sg_limits;
+static sg_limits sg_limits_all[SG_LIMITS];
+/* The threads that were given a heap: the first 64 have one each, the others share them. */
+static int sg_limits_given = 0;
+static _Thread_local sg_limits* sg_limits_mine = NULL;
+/* When the clock's thread looks at the heaps next by itself: 0 while it is awake, which looks before
+   it sleeps. Only a delay due before that wakes it (choice 4110). */
 static int64_t sg_clock_until = 0;
 /* The clock of delays is the clock of `Instant` (`sg_monotonic`): on macOS `CLOCK_UPTIME_RAW`,
    which stops while the machine sleeps, as Linux's `CLOCK_MONOTONIC` and the interpreter's clock
@@ -2326,47 +2343,83 @@ static int64_t sg_now_late(void) {
 static inline int64_t sg_now_late(void) { return sg_now(); }
 #endif
 static inline bool sg_sooner(const sg_delay* a, const sg_delay* b) { return a->due < b->due || (a->due == b->due && a->order < b->order); }
-static inline void sg_heap_set(int64_t i, sg_delay* d) { sg_heap[i] = d; d->at = i; }
-static void sg_heap_up(int64_t i) {
-    sg_delay* d = sg_heap[i];
+static inline void sg_heap_set(sg_heap* h, int64_t i, sg_delay* d) { h->all[i] = d; d->at = i; }
+static void sg_heap_up(sg_heap* h, int64_t i) {
+    sg_delay* d = h->all[i];
     while (i > 0) {
         int64_t parent = (i - 1) / 2;
-        if (!sg_sooner(d, sg_heap[parent])) break;
-        sg_heap_set(i, sg_heap[parent]);
+        if (!sg_sooner(d, h->all[parent])) break;
+        sg_heap_set(h, i, h->all[parent]);
         i = parent;
     }
-    sg_heap_set(i, d);
+    sg_heap_set(h, i, d);
 }
-static void sg_heap_down(int64_t i) {
-    sg_delay* d = sg_heap[i];
+static void sg_heap_down(sg_heap* h, int64_t i) {
+    sg_delay* d = h->all[i];
     for (;;) {
         int64_t child = 2 * i + 1;
-        if (child >= sg_heap_len) break;
-        if (child + 1 < sg_heap_len && sg_sooner(sg_heap[child + 1], sg_heap[child])) child++;
-        if (!sg_sooner(sg_heap[child], d)) break;
-        sg_heap_set(i, sg_heap[child]);
+        if (child >= h->len) break;
+        if (child + 1 < h->len && sg_sooner(h->all[child + 1], h->all[child])) child++;
+        if (!sg_sooner(h->all[child], d)) break;
+        sg_heap_set(h, i, h->all[child]);
         i = child;
     }
-    sg_heap_set(i, d);
+    sg_heap_set(h, i, d);
 }
-/* A delay on the clock holds one of the count of what could end a wait (`sg_awake`). The clock
-   takes the first off (`sg_heap_take`), ends it and only then lets go of its count; any other
-   thread that takes one off is counted itself, or is the clock ending another delay. */
-static void sg_heap_take(sg_delay* d) {
+/* Puts a delay, whose `due` is written, in the heap: whether it is the first to end. */
+static bool sg_heap_put(sg_heap* h, sg_delay* d) {
+    d->order = h->order++;
+    if (!h->all) SG_KEPT(1);
+    if (h->len == h->cap) h->all = sg_grow(h->all, &h->cap, sizeof *h->all, _Alignof(__typeof__(*h->all)));
+    sg_heap_set(h, h->len, d);
+    h->len++;
+    sg_heap_up(h, h->len - 1);
+    return d->at == 0;
+}
+/* A delay on the clock holds one of the count of what could end a wait (`sg_awake`), but a limit of a
+   source does not (`sg_limits`). The clock takes the first off (`sg_heap_take`: whether it was there),
+   ends it and only then lets go of its count; any other thread that takes one off is counted itself, or
+   is the clock ending another delay. */
+static bool sg_heap_take(sg_heap* h, sg_delay* d) {
     int64_t i = d->at;
     d->at = -1;
     /* A delay from before a `fork`, in the child, is on no clock. */
-    if (i >= sg_heap_len || sg_heap[i] != d) return;
-    sg_heap_len--;
-    if (i == sg_heap_len) return;
-    sg_delay* moved = sg_heap[sg_heap_len];
-    sg_heap_set(i, moved);
-    sg_heap_up(i);
-    sg_heap_down(moved->at);
+    if (i >= h->len || h->all[i] != d) return false;
+    h->len--;
+    if (i == h->len) return true;
+    sg_delay* moved = h->all[h->len];
+    sg_heap_set(h, i, moved);
+    sg_heap_up(h, i);
+    sg_heap_down(h, moved->at);
+    return true;
 }
 static void sg_heap_remove(sg_delay* d) {
-    sg_heap_take(d);
+    (void)sg_heap_take(&sg_delays, d);
     sg_outside_end();
+}
+/* The heap of limits that is this thread's. */
+static sg_limits* sg_limits_here(void) {
+    if (!sg_limits_mine) sg_limits_mine = &sg_limits_all[(unsigned)__atomic_fetch_add(&sg_limits_given, 1, __ATOMIC_SEQ_CST) % SG_LIMITS];
+    return sg_limits_mine;
+}
+/* The heap whose first limit is due before every other's, and when; NULL if there is no limit. */
+static sg_limits* sg_limits_first(int64_t* due) {
+    int given = __atomic_load_n(&sg_limits_given, __ATOMIC_SEQ_CST);
+    sg_limits* first = NULL;
+    *due = INT64_MAX;
+    for (int i = 0; i < given && i < SG_LIMITS; i++) {
+        int64_t soonest = __atomic_load_n(&sg_limits_all[i].soonest, __ATOMIC_SEQ_CST);
+        if (soonest == 0 || soonest >= *due) continue;
+        *due = soonest;
+        first = &sg_limits_all[i];
+    }
+    return first;
+}
+/* The lock of `l` is held: a limit leaves the heap. */
+static void sg_limits_take(sg_limits* l, sg_delay* d) {
+    bool first = d->at == 0;
+    if (!sg_heap_take(&l->heap, d)) return;
+    if (first) __atomic_store_n(&l->soonest, l->heap.len ? l->heap.all[0]->due : 0, __ATOMIC_RELEASE);
 }
 /* The clock's lock is held, and the lock of the delay's token when it has one (`sg_cancel`). The
    delay may be freed by `over`. A task that awaits the delay sees it over and then takes the
@@ -2391,12 +2444,20 @@ static void sg_delay_end(sg_delay* d, int how) {
     sg_delay_end_listed(d, how);
     if (token) sg_mtx_unlock(&token->lock);
 }
-/* The clock's lock is held, and let go while it sleeps: from `now` for `ns`, or until it is told of a
-   sooner delay (`ns` below zero: only that). On Windows a timer of high resolution keeps the
+/* The clock's lock is held, and let go while it sleeps: from `now` to `until`, or until it is told of a
+   sooner delay (`INT64_MAX`: only that). On Windows a timer of high resolution keeps the
    time, and an event tells it; the time of a condition variable is counted there in ticks of the
    system's timer, about 16 ms. What it was told before it sleeps is not lost: it does not sleep. */
-static void sg_clock_sleep(int64_t now, int64_t ns) {
-    sg_clock_until = ns < 0 ? INT64_MAX : now + ns;
+static void sg_clock_sleep(int64_t now, int64_t until) {
+    int64_t ns = until == INT64_MAX ? -1 : until - now;
+    __atomic_store_n(&sg_clock_until, until, __ATOMIC_SEQ_CST);
+    /* A thread writes when its limit is due and then reads `sg_clock_until`: either it reads what was
+       written here, or its limit is seen here. */
+    int64_t limit;
+    if (sg_limits_first(&limit) && limit < until) {
+        __atomic_store_n(&sg_clock_until, 0, __ATOMIC_SEQ_CST);
+        return;
+    }
 #if defined(_WIN32)
     HANDLE both[2] = { sg_clock_told, sg_clock_timer };
     DWORD count = 1;
@@ -2420,7 +2481,7 @@ static void sg_clock_sleep(int64_t now, int64_t ns) {
     sg_mtx_unlock(&sg_clock_door);
     sg_mtx_lock(&sg_clock_lock);
 #endif
-    sg_clock_until = 0;
+    __atomic_store_n(&sg_clock_until, 0, __ATOMIC_SEQ_CST);
 }
 /* The clock is told to look: of a delay sooner than the one it sleeps for, or of the watch. */
 static inline void sg_clock_poke(void) {
@@ -2432,6 +2493,31 @@ static inline void sg_clock_poke(void) {
     sg_cnd_signal(&sg_clock_wait);
     sg_mtx_unlock(&sg_clock_door);
 #endif
+}
+/* The clock is told of a delay due before the time it sleeps to. */
+static inline void sg_clock_sooner(int64_t due) {
+    int64_t until = __atomic_load_n(&sg_clock_until, __ATOMIC_SEQ_CST);
+    while (due < until) {
+        if (__atomic_compare_exchange_n(&sg_clock_until, &until, 0, true, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+            sg_clock_poke();
+            return;
+        }
+    }
+}
+/* No thread is awake: whether a limit is left, whose source could still wake one. One that is over holds
+   one of the count while its source is cancelled, and whoever comes to none after that asks again. Where none
+   is seen here one may have been set and taken back meanwhile: the clock's thread, which alone ends them,
+   tells (`sg_clock_none`). */
+static bool sg_limits_left(void) {
+    int64_t due;
+    if (!__atomic_load_n(&sg_limits_given, __ATOMIC_SEQ_CST) || !__atomic_load_n(&sg_clock_started, __ATOMIC_ACQUIRE)) return false;
+    if (!sg_limits_first(&due)) sg_clock_poke();
+    return true;
+}
+/* On the clock's thread: no thread is awake, so none sets a limit, and none is left. */
+static void sg_clock_none(void) {
+    int64_t due;
+    if ((uint32_t)__atomic_load_n(&sg_awake, __ATOMIC_SEQ_CST) == 0 && !sg_limits_first(&due)) sg_deadlock(NULL);
 }
 /* The watch of the pool (see `sg_pool_watch`), under the clock's lock: when it looks next (-1: not
    until it is asked to, `sg_watch_idle`), how often, and how long no thread has been awake. With
@@ -2504,6 +2590,21 @@ static inline void sg_watch_slot(sg_worker* w) {
     __atomic_store_n(&w->ran_seen, w->ran, __ATOMIC_RELAXED);
     sg_watch_wake();
 }
+/* The clock's lock is held: the first limit of `l`, if it is due by now, cancels its source. It is
+   counted from before it leaves the heap until its source is cancelled. */
+static void sg_limits_over(sg_limits* l, int64_t now) {
+    sg_mtx_lock(&l->lock);
+    sg_delay* d = l->heap.len ? l->heap.all[0] : NULL;
+    if (!d || d->due > now) {
+        sg_mtx_unlock(&l->lock);
+        return;
+    }
+    sg_outside_hold();
+    sg_limits_take(l, d);
+    sg_mtx_unlock(&l->lock);
+    sg_delay_end(d, SG_OVER);
+    sg_outside_end();
+}
 static SG_THREAD_MAIN(sg_clock_main, unused) {
     (void)unused;
     sg_mtx_lock(&sg_clock_lock);
@@ -2529,27 +2630,36 @@ static SG_THREAD_MAIN(sg_clock_main, unused) {
             continue;
         }
         int64_t look = sg_watch_at < 0 || (sg_tasks_at >= 0 && sg_tasks_at < sg_watch_at) ? sg_tasks_at : sg_watch_at;
-        if (sg_heap_len == 0) {
-            sg_clock_sleep(now, look < 0 ? -1 : look - now);
-            continue;
+        int64_t due;
+        sg_limits* limits = sg_limits_first(&due);
+        sg_delay* first = sg_delays.len ? sg_delays.all[0] : NULL;
+        if (first && first->due <= due) {
+            due = first->due;
+            limits = NULL;
         }
-        sg_delay* first = sg_heap[0];
-        if (first->due <= now) {
-            sg_heap_take(first);
+        if (due > now) {
+            if (!limits && __atomic_load_n(&sg_limits_given, __ATOMIC_SEQ_CST)) sg_clock_none();
+            sg_clock_sleep(now, look >= 0 && look < due ? look : due);
+        } else if (limits) {
+            sg_limits_over(limits, now);
+        } else {
+            (void)sg_heap_take(&sg_delays, first);
             sg_delay_end(first, SG_OVER);
             sg_outside_end();
-        } else {
-            sg_clock_sleep(now, (look >= 0 && look < first->due ? look : first->due) - now);
         }
     }
     return SG_THREAD_END;
 }
 #if !defined(_WIN32)
 /* A child of `fork` has no thread of the clock: it starts its own, and what the tasks of the other
-   threads waited for is not on it. Its list is made anew: another thread may have been changing it. */
+   threads waited for is not on it. Its heaps are made anew: another thread may have been changing one. */
 static void sg_clock_forked(void) {
-    sg_heap = NULL;
-    sg_heap_len = sg_heap_cap = 0;
+    sg_delays = (sg_heap){ NULL, 0, 0, 0 };
+    for (int i = 0; i < SG_LIMITS; i++) {
+        sg_mtx_init(&sg_limits_all[i].lock);
+        sg_limits_all[i].soonest = 0;
+        sg_limits_all[i].heap = (sg_heap){ NULL, 0, 0, 0 };
+    }
     sg_mtx_init(&sg_clock_lock);
     sg_mtx_init(&sg_clock_door);
     sg_clock_told = sg_clock_started = false;
@@ -2588,17 +2698,8 @@ static void sg_watch_start(const char* loc) {
 static void sg_clock_put_at(sg_delay* d, int64_t due, const char* loc) {
     sg_clock_start(loc);
     d->due = due;
-    d->order = sg_clock_order++;
-    if (!sg_heap) SG_KEPT(1);
-    if (sg_heap_len == sg_heap_cap) sg_heap = sg_grow(sg_heap, &sg_heap_cap, sizeof *sg_heap, _Alignof(__typeof__(*sg_heap)));
-    sg_heap_set(sg_heap_len, d);
-    sg_heap_len++;
     sg_outside_hold();
-    sg_heap_up(sg_heap_len - 1);
-    if (due < sg_clock_until) {
-        sg_clock_until = 0;
-        sg_clock_poke();
-    }
+    if (sg_heap_put(&sg_delays, d)) sg_clock_sooner(due);
 }
 static void sg_clock_put(sg_delay* d, int64_t ms, const char* loc) {
     sg_clock_put_at(d, sg_now() + ms * 1000000, loc);
@@ -2709,8 +2810,8 @@ static void sg_cancel_less_held(sg_cancel* c);
    variable, token or linked source is left to look at it. It leaves the clock and is freed now,
    not when its time comes (a server that sets a source of each connection to 60 seconds would
    otherwise keep every connection's source, and its place on the clock, that long).
-   A reference that may be the last but the clock's is let go under the clock's lock
-   (`sg_cancel_last`), and nothing of the source is read after it is let go: once it is, the
+   A reference that may be the last but the clock's is let go under the lock of the heap the source's
+   delay is in (`sg_cancel_last`), and nothing of the source is read after it is let go: once it is, the
    clock may cancel the source and free it at any moment. Any other reference goes in one
    atomic step, without a lock. */
 static inline void sg_cancel_less(sg_cancel* c) {
@@ -2731,6 +2832,33 @@ static inline sg_cancel* sg_move_source(sg_cancel** p) { sg_cancel* c = *p; *p =
 #define sg_drop_token sg_drop_source
 #define sg_move_token sg_move_source
 static inline bool sg_cancelled(const sg_cancel* c) { return c && __atomic_load_n(&c->cancelled, __ATOMIC_ACQUIRE); }
+/* A wait goes on the list of the token it looks at: true when the token is cancelled already. It takes
+   the token's lock alone, as a wait for a socket does (1874, 4137), and so does the end of the wait: a cancel
+   holds that lock from before it says it is one until it has gone over the list. */
+static bool sg_token_link(sg_delay* d, sg_cancel* token) {
+    sg_mtx_lock(&token->lock);
+    bool cancelled = token->cancelled;
+    if (!cancelled) {
+        d->token = token;
+        d->prev = NULL;
+        d->next = token->first;
+        if (token->first) token->first->prev = d;
+        token->first = d;
+    }
+    sg_mtx_unlock(&token->lock);
+    return cancelled;
+}
+/* The wait is over: it leaves the list, unless a cancel took it off, which is done with it then. */
+static void sg_token_unlink(sg_delay* d, sg_cancel* token) {
+    sg_mtx_lock(&token->lock);
+    if (d->token) {
+        if (d->prev) d->prev->next = d->next;
+        else token->first = d->next;
+        if (d->next) d->next->prev = d->prev;
+        d->token = NULL;
+    }
+    sg_mtx_unlock(&token->lock);
+}
 static void sg_cancel_link_over(sg_delay* d);
 /* The clock's lock is held, and no source's: a linked source leaves its parent's list, if it is
    still there (under the parent's lock), and lets its parent go. A source cancelled with its
@@ -2826,45 +2954,77 @@ static void sg_cancel_free(sg_cancel* c, bool held) {
     sg_mtx_destroy(&c->lock);
     free(c);
 }
-/* A reference to a source on the clock goes, which may leave the clock its only holder. Under
-   the clock's lock the clock is not in the middle of cancelling the source (it does that under
-   the lock): it holds the source on its heap, and so has not taken it off to cancel it, or has
-   let it go already. The reference let go here kept the source alive until the lock was held. */
+/* A reference to a source goes, if the source's delay is in its heap (else false, and nothing is
+   done): there the clock holds a reference and has not begun to cancel the source, since it takes the
+   delay out first. Where only the clock's is left besides, both go in one step, so that a cancel of
+   the source's parent (`sg_cancel_held`) takes none of its own on a source that is being freed. */
+static bool sg_cancel_less_timed(sg_cancel* c, bool held) {
+    sg_limits* l = c->limits;
+    sg_mtx_lock(&l->lock);
+    if (c->clock.at < 0) {
+        sg_mtx_unlock(&l->lock);
+        return false;
+    }
+    int64_t refs = __atomic_load_n(&c->refs, __ATOMIC_RELAXED);
+    while (!__atomic_compare_exchange_n(&c->refs, &refs, refs == 2 ? 0 : refs - 1, true, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {}
+    if (refs == 2) sg_limits_take(l, &c->clock);
+    sg_mtx_unlock(&l->lock);
+    if (refs == 2) {
+        SG_KEPT(-1);
+        sg_cancel_free(c, held);
+    }
+    return true;
+}
+/* A reference to a source on the clock goes, which may leave the clock its only holder. Where the
+   clock has taken the source's delay out it is in the middle of cancelling it, under its lock: once
+   that lock is had, it has put the delay back or let the source go. The reference let go here kept
+   the source alive until then. */
 static void sg_cancel_last(sg_cancel* c) {
+    if (sg_cancel_less_timed(c, false)) return;
+    SG_WAKE_PAUSE();
     sg_mtx_lock(&sg_clock_lock);
     sg_cancel_less_held(c);
     sg_mtx_unlock(&sg_clock_lock);
 }
 static void sg_cancel_less_held(sg_cancel* c) {
-    int64_t left = __atomic_sub_fetch(&c->refs, 1, __ATOMIC_ACQ_REL);
-    if (left == 0) {
-        sg_cancel_free(c, true);
-    } else if (left == 1 && c->clock.at >= 0) {
-        /* On the heap, the clock holds a reference: the one left is the clock's. */
-        sg_heap_remove(&c->clock);
-        __atomic_store_n(&c->armed, 0, __ATOMIC_SEQ_CST);
-        __atomic_store_n(&c->refs, 0, __ATOMIC_RELEASE);
-        SG_KEPT(-1);
-        sg_cancel_free(c, true);
-    }
+    if (__atomic_load_n(&c->armed, __ATOMIC_SEQ_CST) != 0 && sg_cancel_less_timed(c, true)) return;
+    if (__atomic_sub_fetch(&c->refs, 1, __ATOMIC_ACQ_REL) == 0) sg_cancel_free(c, true);
 }
 static void sg_cancel_now(sg_cancel* c) {
     sg_mtx_lock(&sg_clock_lock);
     sg_cancel_held(c);
     sg_mtx_unlock(&sg_clock_lock);
 }
+/* The source's own delay goes on the clock for the moment `due`. */
+static void sg_limits_put(sg_cancel* c, int64_t due, const char* loc) {
+    sg_clock_start(loc);
+    if (!c->limits) c->limits = sg_limits_here();
+    sg_limits* l = c->limits;
+    sg_mtx_lock(&l->lock);
+    c->clock.state = SG_WAITING;
+    c->clock.due = due;
+    bool first = sg_heap_put(&l->heap, &c->clock);
+    if (first) __atomic_store_n(&l->soonest, due, __ATOMIC_SEQ_CST);
+    sg_mtx_unlock(&l->lock);
+    if (first) sg_clock_sooner(due);
+}
+/* The clock's lock is held: the delay is taken back, for another time. */
+static void sg_cancel_disarm(sg_cancel* c) {
+    sg_mtx_lock(&c->limits->lock);
+    sg_limits_take(c->limits, &c->clock);
+    sg_mtx_unlock(&c->limits->lock);
+}
 /* The clock's lock is held, and the source's own delay is not on the clock: it goes there for
    the moment `want` says, and stays there until that moment holds still (see `sg_cancel`). */
 static void sg_cancel_arm(sg_cancel* c, const char* loc) {
     for (;;) {
         int64_t want = __atomic_load_n(&c->want, __ATOMIC_SEQ_CST);
-        c->clock.state = SG_WAITING;
-        sg_clock_put_at(&c->clock, want, loc);
+        sg_limits_put(c, want, loc);
         __atomic_store_n(&c->armed, want, __ATOMIC_SEQ_CST);
         /* A `cancelAfter` that wrote a sooner time while `armed` was being changed saw the old
            `armed` and went on; it is seen here. */
         if (__atomic_load_n(&c->want, __ATOMIC_SEQ_CST) >= want) return;
-        sg_heap_remove(&c->clock);
+        sg_cancel_disarm(c);
     }
 }
 static void sg_cancel_clock_over(sg_delay* d) {
@@ -2882,7 +3042,8 @@ static void sg_cancel_clock_over(sg_delay* d) {
     /* The clock's lock is held: a linked source leaves its parent's list without taking it. */
     if (__atomic_sub_fetch(&c->refs, 1, __ATOMIC_ACQ_REL) == 0) sg_cancel_free(c, true);
 }
-/* `CancellationSource.after(ms)`: the clock holds the source until it cancels it. */
+/* `CancellationSource.after(ms)`: the clock holds the source until it cancels it. No one else knows
+   the source yet, so it goes on the clock without the clock's lock. */
 static sg_cancel* sg_cancel_after(int32_t ms, const char* loc) {
     if (ms < 0) sg_panicf(loc, "`CancellationSource.after(%d)`: a time is not negative", (int)ms);
     sg_cancel* c = sg_cancel_new();
@@ -2893,10 +3054,8 @@ static sg_cancel* sg_cancel_after(int32_t ms, const char* loc) {
     c->refs = 2;
     SG_KEPT(1);
     c->clock.over = sg_cancel_clock_over;
-    c->want = sg_now() + (int64_t)ms * 1000000;
-    sg_mtx_lock(&sg_clock_lock);
-    sg_cancel_arm(c, loc);
-    sg_mtx_unlock(&sg_clock_lock);
+    c->armed = c->want = sg_now() + (int64_t)ms * 1000000;
+    sg_limits_put(c, c->want, loc);
     return c;
 }
 /* `source.cancelAfter(ms)` (1720): the source cancels itself `ms` from now, in place of the time
@@ -2915,15 +3074,14 @@ static void sg_cancel_after_again(sg_cancel* c, int32_t ms, const char* loc) {
     if (ms == 0) {
         sg_cancel_held(c);
     } else if (!c->cancelled) {
-        if (c->clock.at >= 0) {
-            if (c->clock.due > __atomic_load_n(&c->want, __ATOMIC_SEQ_CST)) {
-                sg_heap_remove(&c->clock);
-                sg_cancel_arm(c, loc);
-            }
-        } else if (__atomic_load_n(&c->armed, __ATOMIC_SEQ_CST) == 0) {
+        armed = __atomic_load_n(&c->armed, __ATOMIC_SEQ_CST);
+        if (armed == 0) {
             (void)sg_cancel_more(c);
             SG_KEPT(1);
             c->clock.over = sg_cancel_clock_over;
+            sg_cancel_arm(c, loc);
+        } else if (armed > __atomic_load_n(&c->want, __ATOMIC_SEQ_CST)) {
+            sg_cancel_disarm(c);
             sg_cancel_arm(c, loc);
         }
     }
@@ -3060,7 +3218,7 @@ typedef struct sg_tgroup_wait {
     int cut;
     int state;
 } sg_tgroup_wait;
-/* A cancel, under the clock's lock: the token has taken the wait off its list already. */
+/* A cancel, under the clock's lock and the token's: the token has taken the wait off its list already. */
 static void sg_tgroup_cancel(sg_delay* d) {
     sg_tgroup_wait* w = (sg_tgroup_wait*)d;
     d->token = NULL;
@@ -3091,34 +3249,11 @@ static void sg_tgroup_wait_init(sg_tgroup_wait* w, sg_tgroup* g, bool all, bool 
 static bool sg_tgroup_link(sg_tgroup_wait* w) {
     if (!w->token || w->linked) return false;
     w->linked = true;
-    sg_mtx_lock(&sg_clock_lock);
-    bool cancelled = w->token->cancelled;
-    if (!cancelled) {
-        sg_mtx_lock(&w->token->lock);
-        w->d.token = w->token;
-        w->d.prev = NULL;
-        w->d.next = w->token->first;
-        if (w->token->first) w->token->first->prev = &w->d;
-        w->token->first = &w->d;
-        sg_mtx_unlock(&w->token->lock);
-    }
-    sg_mtx_unlock(&sg_clock_lock);
-    return cancelled;
+    return sg_token_link(&w->d, w->token);
 }
 /* The wait is over: it leaves its token's list. A cancel that is waking it is done before. */
 static void sg_tgroup_unlink(sg_tgroup_wait* w) {
-    if (!w->linked) return;
-    sg_mtx_lock(&sg_clock_lock);
-    sg_delay* d = &w->d;
-    if (d->token) {
-        sg_mtx_lock(&d->token->lock);
-        if (d->prev) d->prev->next = d->next;
-        else d->token->first = d->next;
-        if (d->next) d->next->prev = d->prev;
-        sg_mtx_unlock(&d->token->lock);
-        d->token = NULL;
-    }
-    sg_mtx_unlock(&sg_clock_lock);
+    if (w->linked) sg_token_unlink(&w->d, w->token);
 }
 /* Whether the wait is to stop: its token is cancelled, or the task waiting was let go. */
 static inline bool sg_tgroup_stop(sg_tgroup_wait* w) {

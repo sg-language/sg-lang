@@ -913,7 +913,7 @@ def core_cases(which):
 # never changed for a result. The second input of `lock-when` was room for 1 until 24 December 2026: it was run while SG was
 # being mended, which a second input never is, so another that had not been run took its place (choice 4113). That of `group`,
 # 1000 tasks until the same day, went the same way (choice 4115), and so did those of the channels and of `timeout`, room for 1
-# and 1000 tasks (choice 4123). `await-when` was added that day, after its two programs in SG and Go had been timed; its rounds
+# and 1000 tasks (choice 4123); `timeout` had 400 pairs then until 25 December (choice 4138). `await-when` was added that day, after its two programs in SG and Go had been timed; its rounds
 # are those of `lock-when` (choice 4132).
 TASKS_OPERATIONS = {
     "run": ("work given to another thread and waited for", (1, 20_000), (1000, 20), [(50, 2)]),
@@ -930,7 +930,7 @@ TASKS_OPERATIONS = {
     "select": ("the first of two channels to have something", (100, 2_500_000), (3, 1_500_000), [(100, 10_000), (1, 1000)]),
     "delay-many": ("tasks that wait two seconds at once", (1_000_000, 1), (10_000, 1), [(1000, 1)]),
     "delay-short": ("a millisecond waited, again and again", (1, 300), (1000, 250), [(10, 20)]),
-    "timeout": ("answers waited for with a limit of time", (1, 850_000), (400, 2000), [(3, 200)]),
+    "timeout": ("answers waited for with a limit of time", (1, 850_000), (10_000, 80), [(3, 200)]),
     "cancel": ("tasks that wait an hour, cancelled", (100_000, 20), (100, 15_000), [(1000, 2)]),
     "lock-alone": ("a lock nobody else wants", (1000, 85_000), (1, 85_000_000), [(100, 7)]),
     "lock-shared": ("a lock many tasks want", (16, 2_500_000), (2, 30_000_000), [(16, 1000)]),
