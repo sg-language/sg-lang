@@ -395,9 +395,8 @@
   (`Tue, 18 Nov 2026 09:30:05 GMT`) and the names of the months, minutes and hours in the text of a `Duration`
   (`1m30s`), `Task.delay` given a `Duration`, `abs` and `dividedBy` on a `Duration`, the number of a day of the
   week and an order of the days. A pattern of your own (`yyyy-MM-dd`, `%Y`) is not taken (1306).
-- **Of random numbers**: shuffling a list and picking one of its items (`xs.shuffle(ref r)`,
-  `r.choose(xs)`) wait for a built-in method (nothing generic is in the library yet, choice 2833);
-  Fisher-Yates is four lines (`ok_random_seeded` has it). `nextFloat`, numbers of a normal distribution (`nextGaussian`), and `split` to give a task a
+- **Of random numbers**: picking one of the items of a list (`r.choose(xs)`; `xs[r.nextInt(0, (int)xs.length())]`
+  does it), `nextFloat`, numbers of a normal distribution (`nextGaussian`), and `split` to give a task a
   generator of its own that does not overlap.
 - **Of values that are never read**: a value written over before it is read (`x = 1` then `x = 2`), or given
   after the last read, passes; Rust warns on both, with a look at every path. A list only added to is read by

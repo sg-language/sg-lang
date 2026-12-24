@@ -1,0 +1,68 @@
+// `r.shuffle(ref items)` puts the items in an order the seed decides, each order as likely as the
+// others (choice 4315). What it prints is what the same steps give in Python, on every system.
+
+// It ends once, wherever it has been moved to.
+struct Card : IDisposable {
+    string name
+
+    public void dispose(ref this) {
+        print($"end {this.name}")
+    }
+}
+
+// Lent on: the caller's items change places.
+void mix<T>(ref T[] items, ref Random r) {
+    r.shuffle(ref items)
+}
+
+void main() {
+    var r = Random.fromSeed(42)
+    var names = List<string> { "ada", "bea", "cem", "dua", "eda" }
+    r.shuffle(ref names)
+    print(names)
+    var numbers = int[8] { 1, 2, 3, 4, 5, 6, 7, 8 }
+    r.shuffle(ref numbers)
+    print(numbers)
+    // Part of a list: what lies beside it stays.
+    var part = List<int> { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 }
+    r.shuffle(ref part[2..8])
+    print(part)
+    mix(ref part, ref r)
+    print(part)
+
+    // The six orders of three items, sixty thousand times.
+    var counts = int[6]
+    for _ in 0..60000 {
+        var three = int[3] { 0, 1, 2 }
+        r.shuffle(ref three)
+        counts[three[0] * 2 + (three[1] > three[2] ? 1 : 0)] += 1
+    }
+    print(counts)
+
+    // A longer list keeps each of its items once.
+    var many = List<int>()
+    for i in 0..10000 {
+        many.add(i)
+    }
+    r.shuffle(ref many)
+    print(many[..6])
+    many.sort()
+    var same = true
+    for i in 0..10000 {
+        same = same && many[i] == i
+    }
+    print(same)
+
+    // Nothing is drawn for no item, or one.
+    var none = List<int>()
+    var one = List<int> { 7 }
+    var first = Random.fromSeed(9)
+    first.shuffle(ref none)
+    first.shuffle(ref one)
+    var second = Random.fromSeed(9)
+    print($"{none} {one} {first.nextUlong() == second.nextUlong()}")
+
+    var cards = List<Card> { Card { name = "a" }, Card { name = "b" }, Card { name = "c" } }
+    r.shuffle(ref cards)
+    print("shuffled")
+}
