@@ -51,8 +51,9 @@ the best build of either.
 - **The memory of what grows** (a list of 8 MB, 18.2 MB held against 11.7; a text, 16.1 against 9.5, macOS). **Why**: our
   allocator keeps the blocks a list left as it grew. In [a service that lives long](core.md#a-service-that-lives-long),
   which uses such blocks again, SG holds the least of all.
-- **The memory of a program that has done nothing yet** (1.5 MB against Rust's 1.3 on macOS, 3.8 against 1.7 on Linux;
-  Rust with `mimalloc` 1.7 and 5.9). **Why**: not looked into; the allocator SG has in it is `mimalloc` as well.
+- **The memory of a program that has done nothing yet** (1.5 MB against Rust's 1.3 on macOS, 1.8 against 1.7 on Linux;
+  Rust with `mimalloc` 1.7 and 5.9). **Why**: the allocator SG has in it is `mimalloc` as well, whose
+  tables take, with the first blocks, some 170 KB on Linux.
 
 ## The library
 

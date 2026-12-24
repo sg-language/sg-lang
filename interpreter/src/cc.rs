@@ -389,7 +389,7 @@ fn kept(key: &str, extension: &str, source: &str, make: impl FnOnce(&Path, &Path
 /// cache it is compiled in `work`. On an error `cc` is as it was, and the program has the
 /// allocator of the system.
 pub fn allocator(cc: &mut std::process::Command, work: &Path) -> Result<(), String> {
-    use crate::mimalloc::{FILES, FLAGS};
+    use crate::mimalloc::{FILES, FLAGS, PAGES};
     let compiler = cc.get_program().to_owned();
     let flags = allocator_flags(cc.get_args());
     let mut sum = crate::sha256::Sha256::default();
@@ -398,7 +398,8 @@ pub fn allocator(cc: &mut std::process::Command, work: &Path) -> Result<(), Stri
         sum.update(&[0]);
     }
     let said = identity(&compiler)?;
-    for part in [said.as_str()].into_iter().chain(FLAGS.iter().copied()).chain(FILES.iter().flat_map(|(path, text)| [*path, *text])) {
+    let pages = cfg!(target_os = "linux").then_some(PAGES);
+    for part in [said.as_str()].into_iter().chain(FLAGS.iter().copied()).chain(FILES.iter().chain(&pages).flat_map(|(path, text)| [*path, *text])) {
         sum.update(part.as_bytes());
         sum.update(&[0]);
     }
@@ -410,13 +411,17 @@ pub fn allocator(cc: &mut std::process::Command, work: &Path) -> Result<(), Stri
             let path = top.join(path);
             std::fs::create_dir_all(path.parent().unwrap_or(&top)).and_then(|()| std::fs::write(&path, text)).map_err(|error| format!("cannot write {}: {error}", path.display()))
         };
-        for (path, text) in FILES {
+        for (path, text) in FILES.iter().chain(&pages) {
             write(path, text)?;
         }
         let object = top.join("mimalloc.o");
         // Its own folders come first, whatever a variable of the environment adds.
         let mut compile = std::process::Command::new(&compiler);
-        compile.args(&flags).args(FLAGS).arg("-I").arg(top.join("include")).arg("-I").arg(top.join("src")).arg("-c").arg("-o").arg(&object).arg(top.join("src").join("static.c"));
+        compile.args(&flags).args(FLAGS);
+        if let Some((path, _)) = pages {
+            compile.arg("-include").arg(top.join(path));
+        }
+        compile.arg("-I").arg(top.join("include")).arg("-I").arg(top.join("src")).arg("-c").arg("-o").arg(&object).arg(top.join("src").join("static.c"));
         let run = |command: &mut std::process::Command| match command.stdin(std::process::Stdio::null()).output() {
             Ok(output) if output.status.success() => Ok(()),
             Ok(output) => Err(first_lines(&output.stderr)),

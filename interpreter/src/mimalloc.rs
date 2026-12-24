@@ -11,6 +11,9 @@ include!(concat!(env!("OUT_DIR"), "/mimalloc_files.rs"));
 /// The licence of the files (MIT), which goes with the compiler.
 pub const LICENSE: &str = include_str!("runtime/mimalloc/LICENSE");
 
+/// Compiled in front of the files on Linux: which pages it asks the system for (choice 4128).
+pub(crate) const PAGES: (&str, &str) = ("mimalloc_pages.h", include_str!("runtime/mimalloc_pages.h"));
+
 /// How it is compiled: as its own build for release does, without its profiler, and reading no
 /// variable of the environment, since the memory of a program of SG is not for who starts it to
 /// set. On Windows it is compiled as C++, as its own build does there: its C asks for
