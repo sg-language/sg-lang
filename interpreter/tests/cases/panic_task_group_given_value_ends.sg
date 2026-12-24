@@ -1,0 +1,313 @@
+// A `dispose` that panics while the value of a `match`, a `?:`, a `??` or a `select` is on its way out,
+// or the value a variable starts with: the one that panicked ends whole, then the value on its way, which
+// is the newest, and then what is left, the newest first (choices 4082, 4083). Each case runs in a group
+// of its own.
+struct Slot : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        print($"  ~{this.name}")
+        if this.name.startsWith("bad") {
+            panic("the end of a slot")
+        }
+    }
+
+    nint size(read this) {
+        return this.name.length()
+    }
+
+    Slot next(read this, string name) {
+        return open(name)
+    }
+}
+
+struct Pair : IDisposable {
+    Slot a
+    Slot b
+
+    void dispose(ref this) {
+        print($"  ~pair of {this.a.name}")
+        if this.a.name.startsWith("worse") {
+            panic("the end of a pair")
+        }
+    }
+}
+
+union Held {
+    One(Slot slot)
+    Two(Slot a, Slot b)
+    None
+}
+
+struct Box {
+    Slot slot
+}
+
+struct Both {
+    Slot a
+    Slot b
+}
+
+struct Room {
+    Channel<Slot> items
+    Slot door
+}
+
+Slot open(string name) {
+    return Slot { name = name }
+}
+
+Pair pair(string name) {
+    return Pair { a = open(name.clone()), b = open($"b of {name}".toString()) }
+}
+
+Held one(string name) {
+    return Held.One(open(name))
+}
+
+Held two(string a, string b) {
+    return Held.Two(open(a), open(b))
+}
+
+Slot? none() {
+    return null
+}
+
+Slot given(nint n) {
+    return open($"given {n}".toString())
+}
+
+Slot pass(Slot a, nint n) {
+    return a
+}
+
+List<Slot> listed(nint n) {
+    var slots = List<Slot>()
+    slots.add(given(n))
+    return slots
+}
+
+Both both(string a, string b) {
+    return Both { a = open(a), b = open(b) }
+}
+
+nint look(Slot a, nint n) {
+    return a.size() + n
+}
+
+Slot returnedPast() {
+    var old = open("old")
+    var parts = both("bad", "part")
+    return given(old.size() + parts.b.size())
+}
+
+Pair returned() {
+    var old = open("old")
+    var worse = pair("worse")
+    return pair($"given {old.size() + worse.a.size()}".toString())
+}
+
+void run(int which) {
+    var name = open("name")
+    match which {
+        // What the arm made with no name panics: a name of the arm is left.
+        0 => print(pass(match one("own") {
+            One(slot) => given(slot.size() + open("bad arm").size())
+            _ => open("other")
+        }, 1).name)
+        // A name of the arm panics, and another is left.
+        1 => print(pass(match two("left", "bad") {
+            Two(a, b) => given(a.size() + b.size())
+            _ => open("other")
+        }, 1).name)
+        // What the subject was made from panics, and more of it is left.
+        2 => print(pass(match open("subject").next("bad").size() {
+            3 => open("given")
+            _ => open("other")
+        }, 1).name)
+        // Two with no name in the same arm.
+        3 => print(pass(name.size() == 4 ? given(open("left").size() + open("bad").size()) : open("other"), 1).name)
+        4 => print(pass(none() ?? given(open("left").size() + open("bad").size()), 1).name)
+        5 => print(pass(none() ?? (name.size() == 4 ? given(open("left").size() + open("bad").size()) : open("other")), 1).name)
+        // Into a variable, a `T?`, a field and a variable that has a value.
+        6 => {
+            var kept = match one("own") {
+                One(slot) => given(slot.size() + open("bad arm").size())
+                _ => open("other")
+            }
+            print(kept.name)
+        }
+        7 => {
+            Slot? kept = match one("own") {
+                One(slot) => given(slot.size() + open("bad arm").size())
+                _ => null
+            }
+            print(kept is null)
+        }
+        8 => {
+            var box = Box { slot = open("before") }
+            box.slot = match one("own") {
+                One(slot) => given(slot.size() + open("bad arm").size())
+                _ => open("other")
+            }
+            print(box.slot.name)
+        }
+        9 => {
+            var kept = open("before")
+            kept = match open("subject").next("bad").size() {
+                3 => open("given")
+                _ => open("other")
+            }
+            print(kept.name)
+        }
+        // One `match` in another: the inner arm panics, and then the outer one.
+        10 => print(pass(match one("outer") {
+            One(slot) => match two("left", "bad") {
+                Two(a, b) => given(a.size() + b.size() + slot.size())
+                _ => open("other")
+            }
+            _ => open("other")
+        }, 1).name)
+        11 => print(pass(match two("outer left", "bad outer") {
+            Two(a, b) => match one("inner") {
+                One(c) => given(a.size() + b.size() + c.size())
+                _ => open("other")
+            }
+            _ => open("other")
+        }, 1).name)
+        // Behind a `when`.
+        12 => print(pass(match two("left", "bad") {
+            Two(a, b) when a.size() + open("guard").size() > 0 => given(a.size() + b.size())
+            _ => open("other")
+        }, 1).name)
+        // The one that panics has parts of its own, which end before the value on its way.
+        13 => print(pass(match open("left").size() + pair("worse").a.size() {
+            9 => open("given")
+            _ => open("other")
+        }, 1).name)
+        14 => print(returned().a.name)
+        // The value a variable starts with, and the collection of a `for`.
+        15 => {
+            var kept = given(open("left").size() + open("bad").size())
+            print(kept.name)
+        }
+        16 => {
+            for slot in listed(open("left").size() + open("bad").size()) {
+                print(slot.name)
+            }
+        }
+        // A field of a value with no `dispose` of its own panics: its other field ends with it.
+        17 => print(pass(match open("left").size() + both("bad", "part").b.size() {
+            8 => open("given")
+            _ => open("other")
+        }, 1).name)
+        18 => print(returnedPast().name)
+        // What is older than the `match` ends after all the `match` had.
+        19 => print(look(open("first"), pass(match one("own") {
+            One(slot) => given(slot.size() + open("bad arm").size())
+            _ => open("other")
+        }, 1).size()))
+        20 => print(look(open("first"), pass(match open("subject").size() {
+            7 => given(open("bad arm").size())
+            _ => open("other")
+        }, 1).size()))
+        // Nothing panics: the value goes on, and ends in its place.
+        21 => print(pass(match two("left", "right") {
+            Two(a, b) => given(a.size() + b.size() + open("arm").size())
+            _ => open("other")
+        }, 1).name)
+        22 => print(pass(none() ?? given(open("left").size() + open("right").size()), 1).name)
+        _ => {}
+    }
+}
+
+async Slot later(string name) {
+    await Task.delay(0)
+    return open(name)
+}
+
+async Room room(string name, string item) {
+    var items = Channel<Slot>(4)
+    var tx = items.sender()
+    _ = await tx.sendAsync(open(item))
+    return Room { items = items, door = open(name) }
+}
+
+async void waits(int which) {
+    await Task.delay(0)
+    var name = open("name")
+    match which {
+        0 => print(pass(match one("own") {
+            One(slot) => given(slot.size() + (await later("bad arm")).size())
+            _ => open("other")
+        }, 1).name)
+        1 => print(pass(match two("left", "bad") {
+            Two(a, b) => given(a.size() + b.size() + (await later("arm")).size())
+            _ => open("other")
+        }, 1).name)
+        2 => print(pass(match (await later("subject")).next("bad").size() {
+            3 => await later("given")
+            _ => open("other")
+        }, 1).name)
+        3 => print(pass(name.size() == 4 ? given(open("left").size() + (await later("bad")).size()) : open("other"), 1).name)
+        4 => {
+            var kept = none() ?? given(open("left").size() + (await later("bad")).size())
+            print(kept.name)
+        }
+        5 => {
+            var kept = match one("own") {
+                One(slot) => given(slot.size() + (await later("bad arm")).size())
+                _ => open("other")
+            }
+            print(kept.name)
+        }
+        6 => {
+            var kept = open("before")
+            kept = match (await later("subject")).next("bad").size() {
+                3 => open("given")
+                _ => open("other")
+            }
+            print(kept.name)
+        }
+        7 => print(pass(match two("outer left", "bad outer") {
+            Two(a, b) => match one("inner") {
+                One(c) => given(a.size() + b.size() + c.size() + (await later("arm")).size())
+                _ => open("other")
+            }
+            _ => open("other")
+        }, 1).name)
+        8 => {
+            var kept = given(open("left").size() + (await later("bad")).size())
+            print(kept.name)
+        }
+        9 => print(pass(await select {
+            (await room("door", "item")).items.receive() as slot => given(slot.size() + open("bad arm").size())
+            ended => open("ended")
+        }, 1).name)
+        10 => print(pass(await select {
+            (await room("bad door", "item")).items.receive() as slot => given(slot.size())
+            ended => open("ended")
+        }, 1).name)
+        11 => print(pass(match two("left", "right") {
+            Two(a, b) => given(a.size() + b.size() + (await later("arm")).size())
+            _ => open("other")
+        }, 1).name)
+        _ => {}
+    }
+}
+
+async void main() {
+    for which in 0..23 {
+        print($"- {which}")
+        var group = TaskGroup()
+        group.add(Task.run(run, which))
+        await group.whenAll()
+    }
+    for which in 0..12 {
+        print($"- waits, {which}")
+        var group = TaskGroup()
+        group.add(waits(which))
+        await group.whenAll()
+    }
+    print("after the groups")
+}
