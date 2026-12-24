@@ -1,0 +1,245 @@
+// A panic in an async function, in a task under a `TaskGroup`, ends what it goes past the newest first, as in
+// a function that does not wait: the variables of its frame, what an arm inside an expression named, the
+// item of a round, a name two patterns give, and what a `select` was about to send.
+
+struct Slot : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        printError($"  ~{this.name}")
+    }
+
+    nint size(read this) {
+        return this.name.length()
+    }
+}
+
+// What it looks at is there until it has ended.
+struct Look<from source> : IDisposable {
+    read Slot at
+
+    void dispose(ref this) {
+        printError($"  ~look at {this.at.name}")
+    }
+
+    nint size(read this) {
+        return this.at.size()
+    }
+}
+
+union Held {
+    One(Slot slot)
+    Two(Slot a, Slot b)
+    None
+}
+
+union Either {
+    Left(Slot slot)
+    Right(Slot slot, nint n)
+}
+
+Slot open(string name) {
+    return Slot { name = name }
+}
+
+Held one(string name) {
+    return Held.One(open(name))
+}
+
+Held two(string a, string b) {
+    return Held.Two(open(a), open(b))
+}
+
+Either either(string name, nint n) {
+    return n > 0 ? Either.Left(open(name)) : Either.Right(open(name), n)
+}
+
+nint look(Slot a, nint n) {
+    return a.size() + n
+}
+
+nint seen(Look a, nint n) {
+    return a.size() + n
+}
+
+nint stop(nint n) {
+    panic($"stopped at {n}")
+}
+
+async nint later(nint n) {
+    await Task.delay(0)
+    return n
+}
+
+async nint sizeLater(string text) {
+    await Task.delay(0)
+    return text.length()
+}
+
+Task<nint> given(Slot a, Task<nint> task, nint n) {
+    print(a.size() + n)
+    return task
+}
+
+async nint calls(read Func<Slot, async nint> f) {
+    return await f(open("given"))
+}
+
+async void armInAnExpression() {
+    if two("left", "right") is Two(a, _) && a.size() + look(open("first"), match two("own", "owned") {
+            Two(b, _) => {
+                var inner = open("inner")
+                b.size() + inner.size() + stop(1)
+            }
+            _ => 0
+    }) >= 0 {
+        print("in")
+    }
+}
+
+async void conditionInAnExpression() {
+    if one("outer") is One(a) && a.size() + look(open("first"), match two("left", "right") {
+            Two(b, _) when b.size() + stop(open("last").size()) > 0 => b.size()
+            _ => 0
+    }) >= 0 {
+        print("in")
+    }
+}
+
+async void chosenByAnIs() {
+    print(look(open("first"), two("left", "right") is Two(a, b) && a.size() + b.size() > 0 ? stop(2) : 0))
+}
+
+async void itemOfARound() {
+    var slots = List<Slot> { open("slot") }
+    for item in (List<Slot> { open("item 0"), open("item 1") }) {
+        for inner in (List<Slot> { open("inner 0"), open("inner 1") }) {
+            slots[stop(await later(3)) * 0] = open("new")
+            print(inner.size())
+        }
+        print(item.size())
+    }
+    print(slots.length())
+}
+
+async void looksAtTheItem() {
+    for item in (List<Slot> { open($"item {0}".toString()), open($"item {1}".toString()) }) {
+        print(seen(Look { at = item }, stop(await later(4))))
+    }
+}
+
+async void namesOfAnArm() {
+    match read one("read") {
+        One(a) => {
+            print(match two("left", "right") {
+                Two(b, _) => {
+                    var chosen = (a.size() > 0 ? open("chosen") : open("other"))
+                    b.size() + chosen.size() + look(open("first"), match stop(5) {
+                        77 => 2
+                        _ => await later(1)
+                    })
+                }
+                _ => 0
+            })
+        }
+        _ => {}
+    }
+}
+
+async void taskOfAnArm() {
+    var task = given(open("first"), match one("own") {
+        One(a) => {
+            var task = sizeLater("task")
+            _ = a.size() + stop(6)
+            task
+        }
+        _ => sizeLater("other")
+    }, 1)
+    print(await task)
+}
+
+async void inALambda() {
+    print(await calls((slot) => {
+        var here = open("here")
+        await Task.delay(0)
+        return look(open("first"), match two("left", "right") {
+            Two(a, _) => {
+                var inner = open("inner")
+                a.size() + inner.size() + slot.size() + here.size() + stop(7)
+            }
+            _ => 0
+        })
+    }))
+}
+
+async void sentLater() {
+    var a = Channel<Slot>(1)
+    var b = Channel<Slot>(1)
+    var toA = a.sender()
+    var toB = b.sender()
+    await select {
+        toA.send(open("first sent")) => print("a")
+        toB.send(open($"second {stop(8)}".toString())) => print("b")
+        ended => print("ended")
+    }
+}
+
+void sentOnAThread() {
+    var a = Channel<Slot>(1)
+    var b = Channel<Slot>(1)
+    var toA = a.sender()
+    var toB = b.sender()
+    select {
+        toA.send(open("first sent")) => print("a")
+        toB.send(open($"second {stop(9)}".toString())) => print("b")
+        ended => print("ended")
+    }
+}
+
+async void eitherOfTwo(nint n) {
+    print(look(open("first"), match either("own", n) {
+        Left(slot) or Right(slot, _) => slot.size() + stop(open("last").size())
+    }))
+}
+
+void eitherOnAThread(nint n) {
+    print(look(open("first"), match either("own", n) {
+        Left(slot) or Right(slot, _) => slot.size() + stop(open("last").size())
+    }))
+}
+
+async void run(int which) {
+    match which {
+        0 => await armInAnExpression()
+        1 => await conditionInAnExpression()
+        2 => await chosenByAnIs()
+        3 => await itemOfARound()
+        4 => await looksAtTheItem()
+        5 => await namesOfAnArm()
+        6 => await taskOfAnArm()
+        7 => await inALambda()
+        8 => await sentLater()
+        9 => await eitherOfTwo(0)
+        _ => await eitherOfTwo(1)
+    }
+}
+
+async void main() {
+    for which in 0..11 {
+        printError($"- {which}")
+        var group = TaskGroup()
+        group.add(run((int)which))
+        await group.whenAll()
+    }
+    for which in 0..3 {
+        printError($"- on a thread, {which}")
+        var group = TaskGroup()
+        match which {
+            0 => group.add(Task.run(sentOnAThread))
+            1 => group.add(Task.run(eitherOnAThread, 0))
+            _ => group.add(Task.run(eitherOnAThread, 1))
+        }
+        await group.whenAll()
+    }
+    printError("the end")
+}
