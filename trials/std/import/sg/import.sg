@@ -1,0 +1,226 @@
+// `import`: a file of orders read, checked and summed, as a program does that takes over what a shop gives
+// each night (choice 4310). Eight modules of `std` at once, each as often as such a program needs it:
+//
+//     import FILE    an order in JSON on each line of FILE, as `../../../inputs/orders.sg` makes them
+//
+// A line is refused when it is not such JSON, when its id is not a UUID, its moment none of RFC 3339 or its amounts no
+// numbers, and when its address of mail does not hold to a pattern, its currency is not one of four, an item has no
+// article or a quantity below 1, the amount is not the sum of the items, the referrer is not an address of `http` or
+// `https`, or the note is longer than 4,000 bytes. What is taken is counted by its day in UTC and its currency,
+// by the site it came from and by the customer, whose name is put into NFC first, so that one written on a Mac is no other.
+//
+// What is printed is one document of JSON: how many orders were taken and refused, the numbers of the first ten
+// lines refused and the sum of all of them, the smallest and the greatest id, the days with their totals, and the ten sites
+// and the ten customers with the most orders. A file that cannot be read is told on the standard error, with exit
+// code 1; a wrong use, with 2.
+
+const nint LongestNote = 4000
+
+// An amount that JSON holds as a text, `"12.50"`: a `decimal` is a number there, and a text is refused for one (3899).
+struct Money : ICopyable, IDecodable, IEncodable {
+    decimal amount
+
+    public Result<Money, DecodeError> decode<D>(ref D from) where D : IDecoder {
+        var amount = decimal.parse(try from.readString()) ?? return Error(DecodeError.InvalidText)
+        return Ok(Money { amount = amount })
+    }
+
+    public void encode<E>(read this, ref E to) where E : IEncoder {
+        to.writeString($"{this.amount:F2}".toString())
+    }
+}
+
+struct Item : IDecodable {
+    string sku
+    long quantity
+    Money price
+}
+
+struct Order : IDecodable {
+    Uuid id
+    DateTimeOffset at
+    string name
+    string email
+    string currency
+    Money amount
+    string? referrer
+    List<Item> items
+    string? note
+}
+
+struct DayAndCurrency : ICopyable, IEquatable, IHashable {
+    Date day
+    nint currency
+}
+
+struct Total {
+    long orders
+    decimal amount
+}
+
+struct Counts {
+    long orders
+    long refused
+    List<long> refusedFirst
+    long refusedSum
+    Uuid? least
+    Uuid? most
+    long direct
+    HashMap<DayAndCurrency, Total> days
+    HashMap<string, long> sites
+    HashMap<string, long> customers
+}
+
+// What each order is held to.
+struct Rules {
+    Regex email
+    List<string> currencies
+}
+
+struct DayTotal : IEncodable {
+    string day
+    string currency
+    long orders
+    Money amount
+}
+
+struct Most : IEncodable {
+    string name
+    long orders
+}
+
+struct Summary : IEncodable {
+    long orders
+    long refused
+    List<long> refusedFirst
+    long refusedSum
+    string least
+    string most
+    long direct
+    long siteCount
+    long customerCount
+    List<DayTotal> days
+    List<Most> sites
+    List<Most> customers
+}
+
+// Whether the items of an order are ones and make its amount.
+bool itemsHold(read Order order) {
+    decimal sum = 0
+    for item in read order.items {
+        if item.sku.length() == 0 || item.quantity < 1 {
+            return false
+        }
+        sum += item.price.amount * item.quantity
+    }
+    return order.items.length() > 0 && sum == order.amount.amount
+}
+
+// Counts an order; `false`, and nothing counted, for one that is refused.
+bool take(ref Counts counts, read Rules rules, read Order order) {
+    if !rules.email.isMatch(order.email) || (order.note?.length() ?? 0) > LongestNote || !itemsHold(order) {
+        return false
+    }
+    nint currency = rules.currencies.indexOf(order.currency) ?? return false
+    var referrer = read order.referrer
+    if referrer is null {
+        counts.direct += 1
+    } else {
+        var from = Url.parse(referrer) ?? return false
+        if !from.isAbsolute() {
+            return false
+        }
+        var site = counts.sites.getOrAdd(from.host(), 0)
+        site += 1
+    }
+    counts.orders += 1
+    var day = counts.days.getOrAdd(DayAndCurrency { day = order.at.toUtc().date(), currency = currency }, Total { orders = 0, amount = 0 })
+    day.orders += 1
+    day.amount += order.amount.amount
+    var customer = counts.customers.getOrAdd(Unicode.normalize(order.name, NormalizationForm.C), 0)
+    customer += 1
+    if (counts.least ?? order.id) >= order.id {
+        counts.least = order.id
+    }
+    if (counts.most ?? order.id) <= order.id {
+        counts.most = order.id
+    }
+    return true
+}
+
+// The ten names with the most orders, the first by name where two have as many.
+List<Most> ten(HashMap<string, long> counted) {
+    var all = List<Most>.withCapacity(counted.length())
+    for entry in counted {
+        all.add(Most { name = entry.key, orders = entry.value })
+    }
+    all.sortBy((a, b) => a.orders == b.orders ? a.name.compare(b.name) : b.orders.compare(a.orders))
+    while all.length() > 10 {
+        _ = all.removeLast()
+    }
+    return all
+}
+
+string textOf(Uuid? id) {
+    return id is null ? "".clone() : $"{id}".toString()
+}
+
+Summary summaryOf(Counts counts, read Rules rules) {
+    var days = List<DayTotal>.withCapacity(counts.days.length())
+    for entry in counts.days {
+        days.add(DayTotal {
+            day = $"{entry.key.day}".toString(), currency = rules.currencies[entry.key.currency].clone(), orders = entry.value.orders,
+            amount = Money { amount = entry.value.amount },
+        })
+    }
+    days.sortBy((a, b) => a.day == b.day ? a.currency.compare(b.currency) : a.day.compare(b.day))
+    return Summary {
+        orders = counts.orders, refused = counts.refused, refusedFirst = counts.refusedFirst, refusedSum = counts.refusedSum,
+        least = textOf(counts.least), most = textOf(counts.most),
+        direct = counts.direct, siteCount = counts.sites.length(), customerCount = counts.customers.length(), days = days,
+        sites = ten(counts.sites), customers = ten(counts.customers),
+    }
+}
+
+Result<Counts, IoError> countsOf(read string path, read Rules rules) {
+    var counts = Counts {
+        orders = 0, refused = 0, refusedFirst = List<long>(), refusedSum = 0, least = null, most = null, direct = 0,
+        days = HashMap<DayAndCurrency, Total>(), sites = HashMap<string, long>(), customers = HashMap<string, long>(),
+    }
+    var reader = try File.open(path)
+    var line = List<byte>()
+    long number = 0
+    while try reader.readLineBytes(ref line) {
+        number += 1
+        bool taken = match Json.decodeBytes<Order>(line) {
+            Ok(order) => take(ref counts, rules, order)
+            Error(_) => false
+        }
+        if !taken {
+            counts.refused += 1
+            counts.refusedSum += number
+            if counts.refusedFirst.length() < 10 {
+                counts.refusedFirst.add(number)
+            }
+        }
+    }
+    return Ok(counts)
+}
+
+void main(List<string> args) {
+    if args.length() != 1 {
+        printError("usage: import FILE")
+        exit(2)
+    }
+    var rules = Rules {
+        email = Regex.of("""^[a-z0-9._+-]{1,64}@([a-z0-9-]+\.)+[a-z]{2,10}$"""),
+        currencies = List<string> { "EUR", "GBP", "TRY", "USD" },
+    }
+    match countsOf(args[0], rules) {
+        Ok(counts) => print(Json.encode(summaryOf(counts, rules)) ?? panic("a summary is JSON"))
+        Error(e) => {
+            printError($"import: {args[0]}: {e}")
+            exit(1)
+        }
+    }
+}

@@ -1,7 +1,8 @@
 # std: text and data
 
 The modules of `std` that read, check, change and write text and data, each alone, in SG, Go and Rust: `json`, `regex`,
-`unicode`, `encoding`, `url`, `uuid`, `decimal` and `time` (choice 4302). How anything here is measured is in
+`unicode`, `encoding`, `url`, `uuid`, `decimal` and `time` (choice 4302). [Two programs](#two-programs) then have
+all of them at once. How anything here is measured is in
 [How it is measured](../../benchmarks/method.md); the core stands in [`core`](../core/README.md), tasks in
 [`tasks`](../tasks/README.md).
 
@@ -11,7 +12,8 @@ The modules of `std` that read, check, change and write text and data, each alon
   text and leave as text. A service that answers in a millisecond often spends most of it here.
 - **Each is the call people know**: that of Go's library, or of the crate nearly every program of Rust takes for it, written as its
   documentation shows it, with nothing tuned.
-- **Each runs alone**, in a process of its own, so that a slow one cannot hide behind the others.
+- **Each runs alone**, in a process of its own, so that a slow one cannot hide behind the others. The two programs ask the other
+  question: what is left of a difference where each call has the share of the work it has in a program.
 - They are in [`measure.py`](../measure.py), `std/json` and the others, with their inputs.
 
 **What had been seen before.** Most of these trials are older than the module's turn, and were run once or twice between 21
@@ -306,12 +308,59 @@ type for them: a day is a `time.Time` at midnight of UTC, as its people write it
   SG and `chrono` stop at the end of February.
 - **`parse` in Rust also takes spaces** around the parts of a day, which SG and Go refuse, and works for it.
 
+## Two programs
+
+A call that is five times slower costs a program nothing where the program hardly makes it, and one that is a tenth slower costs it a tenth where it
+does little else. `import` and `requests` have the eight modules at once, each as often as such a program calls it (choices 4310,
+4311). Both are new, and nothing of either had been measured when its cases were settled but how long SG takes, which the number of requests was chosen by.
+
+| Program | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `import` **new** | Reads a file of orders, holds each to its rules, adds up what it takes by day and currency, counts sites and customers, and writes a summary in JSON | What a program does at night with what another gave: a report, a migration, a step before the database. A line that is wrong is counted and must not stop it. **The memory is worth a look**: a file of any size should take that of one line and of the sums | 1 GB, 2.4 million orders of 420 bytes, a line in a hundred wrong | 1 GB with notes of 30 to 120 words, one in four an escape, and three lines in ten wrong: what a refusal costs, and what is read for nothing |
+| `requests` **new** | Answers orders in memory, on one thread: the token, the address, the body, the sums, the answer | What a service does between the bytes that come in and those that go out. The network, which hides it in a load test, is not there | Orders of 300 bytes, answers of 750, none refused | Orders of 20 KB, one in four refused, each for one of eight reasons in turn: ended or wrong tokens, addresses there are none of, bodies cut short, prices with a comma |
+
+**What each asks of the modules**, for an order of `import` and a request of `requests`:
+
+| Module | `import` | `requests` |
+|---|---|---|
+| `json` | An order of nine members with 1 to 5 items read into its type; one summary written | The claims and the order read, the answer written |
+| `regex` | The address of mail held to a pattern | The same |
+| `unicode` | The customer's name put into NFC, one in three written as a Mac writes it | The same, one in two |
+| `encoding` | | The claims and the signature read out of the Base64 of URLs |
+| `url` | The referrer read for its host; one order in four has none | The address read, and its path taken apart |
+| `uuid` | The id read, and compared | The shop and the customer read, an id of version 7 made, five written |
+| `decimal` | The prices read, multiplied and added, and held to the amount | The same, with a coupon and a tax rounded half to even, and all of them written |
+| `time` | The moment read with its offset, and its day in UTC | The clock read, and the time written |
+
+The orders of `import` come from [`inputs/orders.sg`](../inputs/orders.sg), of the seed 1 and, `rough`, of the seed 2; the requests are made by each
+program, 64 in turn, the same in all. There are as many requests as SG answers in about 0.4 s, as for `json_typed request`.
+
+**The builds.** Go has `encoding/json` and `encoding/json/v2`, as for `json`; Rust has `serde_json` and the crates of the
+modules above, with ICU4X for NFC, each also [tuned](../../benchmarks/method.md). All of them count.
+
+**Whom it favours, and what to know.**
+
+- **Each reads an order into texts of its own.** SG and Rust could lend them from the line, as `json_typed part` does, and most programs do not begin so.
+  The types read themselves where the library or the crate offers it: an id and a moment in all three, an amount in Go and Rust, an address in Rust alone.
+- **Amounts are texts in JSON** (`"12.50"`), as services that handle money write them, since a number may become a `double` on its
+  way. `rust_decimal` writes itself so. A `decimal` of SG is a number in JSON and refuses a text, so its programs have a small type of their own, `Money`, that
+  reads the text and writes it. Go would write one without its last zero, so its program makes a text of two places. Both make a text for each amount
+  written, which Rust does not, and that favours Rust a little.
+- **What is wrong is wrong for all three.** Go's `net/url` takes nearly any text as an address and its JSON leaves a missing member empty, so the program in Go asks
+  for the scheme and the host, as SG's and Rust's do for what their types let through. No input has a line that one language would take and another refuse.
+- **`requests` does not hold the token's signature to its key.** That is a hash, and hashes are measured in a module of their own. It is
+  read and its length looked at, which no service could leave it at.
+- **The answer holds the time in whole seconds** and an id of random bits, which differ from run to run. They stand at its beginning, and the sum the
+  programs print looks at the last 200 bytes.
+
+**Left out:** the same on many threads and over a network, which is what `tasks` and the servers are for, and a database behind it.
+
 ## Running
 
 ```sh
-python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid std/decimal std/time std/date            # checked, then measured
-python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid std/decimal std/time std/date --closing  # the second inputs
-python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid std/decimal std/time std/date --check    # only that every build says the same
+python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid std/decimal std/time std/date std/import std/requests            # checked, then measured
+python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid std/decimal std/time std/date std/import std/requests --closing  # the second inputs
+python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/encoding std/url std/uuid std/decimal std/time std/date std/import std/requests --check    # only that every build says the same
 ```
 
 ## Changed since

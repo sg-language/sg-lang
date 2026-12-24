@@ -18,6 +18,7 @@ output, and measures them (choices 1418, 1525-1532, 1540-1542, 4042). The module
     python3 trials/measure.py std/uuid std/url std/decimal std/regex
     python3 trials/measure.py std/crypto std/tls
     python3 trials/measure.py std/json_typed std/date std/process
+    python3 trials/measure.py std/import std/requests
     python3 trials/measure.py --check       only checked, nothing measured (what Linux runs)
     python3 trials/measure.py --closing     the second input of each case that has one, when a module is closed
     python3 trials/measure.py --linux tasks on Linux, in the image `sg-server` (podman)
@@ -190,6 +191,11 @@ OTHER_INPUTS = {
     "amounts": "amounts-10000000.txt",
     "small-amounts": "amounts-1000.txt",
     "bad-amount": "amount-bad.txt",
+    # The two of `std/import`, the second of another seed and of a shape of its own (choice 4310).
+    "orders": "orders-1000.ndjson",
+    "small-orders": "orders-2.ndjson",
+    "rough-orders": "orders-rough-1000.ndjson",
+    "small-rough-orders": "orders-rough-2.ndjson",
     "addresses": "addresses-10000000.txt",
     "small-addresses": "addresses-1000.txt",
     # The hostile inputs of `jq` (1808), made here by Python.
@@ -216,6 +222,7 @@ ADDRESS_SEED = 1
 KEYS_DIR = OUT / "keys"
 URL_SEED = 1
 DECIMAL_SEED = 1
+ORDER_SEED = 1
 DOS_TIME = (2026, 11, 20, 13, 45, 30)
 # The files `core` reads: placeholder -> (the maker in `inputs/`, its arguments, file name). Those of seed 1
 # are measured, those of seed 2 are the second inputs (choice 4062), of another shape too. `dna-N` is what the
@@ -603,6 +610,13 @@ def other_input(placeholder):
             run([SG, "build", TRIALS / "inputs" / f"{kind}.sg", "--release", "-o", maker])
         with open(path, "wb") as f:
             words = [str(SECOND_SEED), "long"] if "long" in placeholder else [str(seed)]
+            subprocess.run([maker, path.stem.split("-")[-1], *words], stdout=f, check=True)
+    elif placeholder.endswith("orders"):
+        maker = OUT / "orders-input"
+        if not maker.exists():
+            run([SG, "build", TRIALS / "inputs" / "orders.sg", "--release", "-o", maker])
+        with open(path, "wb") as f:
+            words = [str(SECOND_SEED), "rough"] if "rough" in placeholder else [str(ORDER_SEED), "plain"]
             subprocess.run([maker, path.stem.split("-")[-1], *words], stdout=f, check=True)
     elif placeholder == "bad-url":
         path.write_bytes(b"https://example.com/a\nhttps://exa mple.com/\n")
@@ -1512,6 +1526,38 @@ TRIALS_CASES = {
             ("50,000,000 times of day in whole seconds read and moved on", ["times", "50000000", "near"], None),
         ],
     },
+    "std/import": {
+        "check": [
+            ("2 MB of orders", ["{small-orders}"], None),
+            ("2 MB of orders, three in ten wrong", ["{small-rough-orders}"], None),
+            ("an empty file", ["{empty}"], None),
+            ("lines that are no orders", ["{readme}"], None),
+            ("a missing file", ["missing.ndjson"], None),
+            ("a wrong use", [], None),
+        ],
+        "measure": [
+            ("1 GB of orders read, checked and summed", ["{orders}"], None),
+        ],
+        "closing": [
+            ("1 GB of orders with long notes, three in ten wrong", ["{rough-orders}"], None),
+        ],
+    },
+    "std/requests": {
+        "check": [
+            ("2,000 orders of three items", ["2000", "3", "good"], None),
+            ("2,000 orders of three items, one in four refused", ["2000", "3", "mixed"], None),
+            ("500 orders of 280 items", ["500", "280", "good"], None),
+            ("500 orders of 280 items, one in four refused", ["500", "280", "mixed"], None),
+            ("a wrong use", ["often", "3", "good"], None),
+            ("a wrong form", ["10", "3", "some"], None),
+        ],
+        "measure": [
+            ("150,000 orders of 300 bytes answered", ["150000", "3", "good"], None),
+        ],
+        "closing": [
+            ("7,000 orders of 20 KB, one in four refused", ["7000", "280", "mixed"], None),
+        ],
+    },
     "std/process": {
         "check": [
             ("10 runs", ["run", "10"], None),
@@ -1694,12 +1740,15 @@ RUST_FEATURES = {
 }
 
 # The builds of Go beside the plain one, by the flags they are built with (choice 4047).
-GO_FLAGS = {"std/json": [("Go json/v2", ["-tags", "v2"])], "std/json_typed": [("Go json/v2", ["-tags", "v2"])]}
+GO_FLAGS = {"std/json": [("Go json/v2", ["-tags", "v2"])], "std/json_typed": [("Go json/v2", ["-tags", "v2"])],
+            "std/import": [("Go json/v2", ["-tags", "v2"])], "std/requests": [("Go json/v2", ["-tags", "v2"])]}
 
 # The files each build of Rust or Go leaves out of its lines, where one program holds two ways.
 LEFT_OUT = {
     "std/json": {"Go": {"json_v2.go"}, "Go json/v2": {"json_v1.go"}},
     "std/json_typed": {"Go": {"json_v2.go"}, "Go json/v2": {"json_v1.go"}},
+    "std/import": {"Go": {"json_v2.go"}, "Go json/v2": {"json_v1.go"}},
+    "std/requests": {"Go": {"json_v2.go"}, "Go json/v2": {"json_v1.go"}},
     "std/command_line": {"Rust": {"with_lexopt.rs"}, "Rust lexopt": {"with_clap.rs"}},
 }
 

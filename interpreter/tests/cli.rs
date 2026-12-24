@@ -3852,6 +3852,69 @@ fn the_trials_of_json_typed_date_and_process() {
     }
 }
 
+/// The two programs that have the modules of text and data at once (choices 4310, 4311): `trials/std/import` over
+/// three orders and one for each way a line is wrong, and `trials/std/requests`, print what Rust prints.
+#[test]
+fn the_trials_of_import_and_requests() {
+    if !has_compiler() {
+        return;
+    }
+    let dir = work("the_trials_of_import_and_requests");
+    // An order of two items, of which each line changes what it is about.
+    let order = |from: &str, to: &str| {
+        let whole = r#"{"id":"019b9a5e-7c00-7abc-8def-0123456789ab","at":"2026-01-07T01:30:00.250+03:00","name":"Ayşe Çelik","email":"ada17@example.com","currency":"TRY","amount":"37.75","referrer":"https://www.example.com/a/caf%C3%A9?q=x#top","items":[{"sku":"SKU-1","quantity":2,"price":"12.50"},{"sku":"SKU-22","quantity":3,"price":"4.25"}],"note":null}"#;
+        assert!(whole.contains(from), "{from}");
+        whole.replacen(from, to, 1)
+    };
+    let long = format!("\"note\":\"{}\"", "ş".repeat(2001));
+    let lines = [
+        order("", ""),
+        // The same customer as a Mac writes the name, on the next day in UTC, from another site.
+        order("01:30:00.250+03:00\",\"name\":\"Ayşe Çelik", "20:00:00-05:00\",\"name\":\"Ays\u{327}e C\u{327}elik").replace("www.", "news."),
+        order("\"https://www.example.com/a/caf%C3%A9?q=x#top\"", "null").replace("019b9a5e", "019b9a5d").replace("null}", "\"a \\\"gift\\\"\\n\"}"),
+        order("],\"note\":null}", ""),
+        order("0123456789ab", "0123456789ax"),
+        order("ada17@example.com", "ada17.example.com"),
+        order("37.75", "37,75"),
+        order("37.75", "37.76"),
+        order("2026-01-07", "2026-02-30"),
+        order(".250+03:00", ""),
+        order("TRY", "XXX"),
+        order("https://www.example.com/a/caf%C3%A9?q=x#top", "android-app://com.example.shop/"),
+        order("https://www.example.com/a/caf%C3%A9?q=x#top", "www.example.com/offers"),
+        order("\"quantity\":3", "\"quantity\":0"),
+        order("\"note\":null", &long),
+    ];
+    std::fs::write(dir.join("orders.ndjson"), lines.join("\n") + "\n").unwrap();
+    std::fs::write(dir.join("empty.ndjson"), "").unwrap();
+    // The trial, its arguments, its exit code and what it prints.
+    let cases: [(&str, &[&str], i32, &str); 8] = [
+        ("import", &["orders.ndjson"], 0, concat!(r#"{"orders":3,"refused":12,"refusedFirst":[4,5,6,7,8,9,10,11,12,13],"refusedSum":114,"least":"019b9a5d-7c00-7abc-8def-0123456789ab","most":"019b9a5e-7c00-7abc-8def-0123456789ab","direct":1,"siteCount":2,"customerCount":1,"days":[{"day":"2026-01-06","currency":"TRY","orders":2,"amount":"75.50"},{"day":"2026-01-08","currency":"TRY","orders":1,"amount":"37.75"}],"sites":[{"name":"news.example.com","orders":1},{"name":"www.example.com","orders":1}],"customers":[{"name":"Ayşe Çelik","orders":3}]}"#, "\n")),
+        ("import", &["empty.ndjson"], 0, concat!(r#"{"orders":0,"refused":0,"refusedFirst":[],"refusedSum":0,"least":"","most":"","direct":0,"siteCount":0,"customerCount":0,"days":[],"sites":[],"customers":[]}"#, "\n")),
+        ("import", &["missing.ndjson"], 1, ""),
+        ("import", &[], 2, ""),
+        ("requests", &["100", "3", "good"], 0, "201 100\n400 0\n401 0\n403 0\n404 0\n422 0\nbytes 75425\nsum 6626\ntotals 857670.93\n"),
+        ("requests", &["100", "3", "mixed"], 0, "201 75\n400 6\n401 7\n403 3\n404 6\n422 3\nbytes 57848\nsum 7375\ntotals 685660.56\n"),
+        ("requests", &["100", "0", "good"], 2, ""),
+        ("requests", &["100", "3", "some"], 2, ""),
+    ];
+    let trials: Vec<(&str, (String, String))> = std::thread::scope(|s| {
+        let built: Vec<_> = ["import", "requests"].into_iter().map(|m| (m, s.spawn(|| std_trial(&dir, m)))).collect();
+        built.into_iter().map(|(m, b)| (m, b.join().unwrap())).collect()
+    });
+    for (trial, args, code, expected) in cases {
+        let (source, built) = &trials.iter().find(|(name, _)| *name == trial).unwrap().1;
+        let mut words = vec![source.as_str()];
+        words.extend_from_slice(args);
+        let interpreted = ran(&sg(&dir, &words));
+        let compiled = ran(&Command::new(built).args(args).current_dir(&dir).stdin(Stdio::null()).finished());
+        for (way, (exit, printed, error)) in [("interpreted", interpreted), ("compiled", compiled)] {
+            assert_eq!((exit, printed.as_str()), (code, expected), "{trial} {args:?}, {way}: {error}");
+            assert_eq!(error.is_empty(), code == 0, "{trial} {args:?}, {way}: {error}");
+        }
+    }
+}
+
 /// A way of running a program: the exit code, the output and the standard error.
 type Run<'a> = dyn Fn(&[&str]) -> (i32, String, String) + 'a;
 
