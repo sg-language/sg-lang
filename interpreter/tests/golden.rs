@@ -2373,6 +2373,44 @@ fn compiled_locks_alone() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The thread of `main` is in lists of the runtime that others read until the process is gone: as the process ends,
+/// `tests/runtime/ends.c` reads them, after the C of a small program with tasks.
+#[test]
+fn compiled_main_stays_to_the_end() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if let Err(error) = sg::cc::compiler() {
+        panic!("{error}: the back end cannot be tested");
+    }
+    let work = root.join("target").join("compiled-ends");
+    std::fs::create_dir_all(&work).unwrap();
+    let program = "int one() {\n    return 1\n}\n\nvoid main() {\n    print(Task.run(one).wait())\n}\n";
+    let runtime = sg::emit_c(program, "ends.sg", true).unwrap();
+    let own = std::fs::read_to_string(root.join("tests/runtime/ends.c")).unwrap();
+    let c_file = work.join("ends.c");
+    std::fs::write(&c_file, format!("{runtime}\n{own}")).unwrap();
+    // (the label, the flags)
+    let mut builds: Vec<(&str, Vec<String>)> = vec![("plain", vec!["-O2".to_string()])];
+    if std::env::var_os("SG_NO_SANITIZERS").is_none() {
+        builds.push(("address", [vec!["-O1".to_string()], sanitizer_flags(&work)].concat()));
+        if !cfg!(windows) {
+            builds.push(("thread", ["-O1", "-fsanitize=thread", BLOCK_SITES].map(String::from).to_vec()));
+        }
+    }
+    let failures: Vec<String> = in_parallel(&builds, |(label, flags)| {
+        let binary = program_at(&work, &format!("ends-{label}"));
+        let mut cc = c_command();
+        let built = cc.args(["-std=c11", "-g"]).args(flags).arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
+        assert!(built.status.success(), "the C compiler rejected ends.c ({label}):\n{}", String::from_utf8_lossy(&built.stderr));
+        let run = output_within(&mut std::process::Command::new(&binary), &format!("ends-{label}"));
+        let actual = format!("{}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr)).replace('\r', "");
+        (actual != "1\nlooked\n" || !run.status.success()).then(|| format!("--- the end of `main` ({label}), {}\n{actual}", exit_line(run.status.code())))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// The threads of `Task.run` on their own (`tests/runtime/spare.c`), after the C of a small program with tasks. Those that
 /// wait for the next task (choice 4099): one thread for tasks one after another, one for each of those that wait at once, as
 /// many asleep as there are cores, the ones that end when no task comes or their stack was used deep, and a child of `fork`
