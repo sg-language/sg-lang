@@ -343,9 +343,8 @@ modules above, with ICU4X for NFC, each also [tuned](../../benchmarks/method.md)
 - **Each reads an order into texts of its own.** SG and Rust could lend them from the line, as `json_typed part` does, and most programs do not begin so.
   The types read themselves where the library or the crate offers it: an id and a moment in all three, an amount in Go and Rust, an address in Rust alone.
 - **Amounts are texts in JSON** (`"12.50"`), as services that handle money write them, since a number may become a `double` on its
-  way. `rust_decimal` writes itself so. A `decimal` of SG is a number in JSON and refuses a text, so its programs have a small type of their own, `Money`, that
-  reads the text and writes it. Go would write one without its last zero, so its program makes a text of two places. Both make a text for each amount
-  written, which Rust does not, and that favours Rust a little.
+  way, and all three read them so. `rust_decimal` writes itself so too. SG writes a `decimal` as a number, and Go would write one without its last zero, so
+  the programs in SG and Go make a text of two places for each amount written, which Rust does not in `requests`, and that favours Rust a little.
 - **What is wrong is wrong for all three.** Go's `net/url` takes nearly any text as an address and its JSON leaves a missing member empty, so the program in Go asks
   for the scheme and the host, as SG's and Rust's do for what their types let through. No input has a line that one language would take and another refuse.
 - **`requests` does not hold the token's signature to its key.** That is a hash, and hashes are measured in a module of their own. It is
@@ -376,3 +375,6 @@ python3 trials/measure.py std/json std/json_typed std/regex std/unicode std/enco
 - **`time format` and `time local`** had fractions of a second that end in a zero until 24 December 2026, one in ten. The last digit of
   those is 1 since then, for Go's sake (above). `decimal`, `time` and `date` are told which of two inputs they have, and the other first
   inputs are the same as before.
+- **`import` and `requests`** read their amounts in SG through a small type of the program until 24 December 2026, since JSON refused a text
+  where a `decimal` is read. They read them as a `decimal` since then ([4312](../../design/decisions/2026-12-24.md#an-amount-written-as-a-text)).
+  The languages had not been measured against one another on them.

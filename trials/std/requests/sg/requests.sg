@@ -31,14 +31,10 @@ struct Claims : IDecodable {
     long exp
 }
 
-// An amount that JSON holds as a text, `"12.50"`: a `decimal` is a number there, and a text is refused for one (3899).
-struct Money : ICopyable, IDecodable, IEncodable {
+// An amount the answer holds as a text, `"12.50"`, as the order does: `Json.encode` writes a `decimal` as a number, and
+// `Json.decode` reads one from either (4312).
+struct Money : ICopyable, IEncodable {
     decimal amount
-
-    public Result<Money, DecodeError> decode<D>(ref D from) where D : IDecoder {
-        var amount = decimal.parse(try from.readString()) ?? return Error(DecodeError.InvalidText)
-        return Ok(Money { amount = amount })
-    }
 
     public void encode<E>(read this, ref E to) where E : IEncoder {
         to.writeString($"{this.amount:F2}".toString())
@@ -49,7 +45,7 @@ struct Item : IDecodable {
     string sku
     string name
     long quantity
-    Money price
+    decimal price
 }
 
 struct Order : IDecodable {
@@ -219,7 +215,7 @@ Uuid? shopOf(read string address) {
 
 bool holds(read Regex email, read Order order) {
     for item in read order.items {
-        if item.sku.length() == 0 || item.quantity < 1 || item.quantity > 100 || item.price.amount <= 0 {
+        if item.sku.length() == 0 || item.quantity < 1 || item.quantity > 100 || item.price <= 0 {
             return false
         }
     }
@@ -245,9 +241,9 @@ Answer accepted(Order order, Uuid customerId, Uuid shop, DateTime now) {
     decimal net = 0
     var lines = List<Line>.withCapacity(order.items.length())
     for item in order.items {
-        decimal total = item.price.amount * item.quantity
+        decimal total = item.price * item.quantity
         net += total
-        lines.add(Line { sku = item.sku, name = item.name, quantity = item.quantity, price = item.price, total = money(total) })
+        lines.add(Line { sku = item.sku, name = item.name, quantity = item.quantity, price = money(item.price), total = money(total) })
     }
     decimal discount = (net * taken).round(2, Rounding.HalfEven)
     decimal tax = ((net - discount) * 0.20).round(2, Rounding.HalfEven)

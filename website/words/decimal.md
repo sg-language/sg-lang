@@ -53,9 +53,10 @@ change only how one is written, `12.50`, never with an exponent. `round` names i
 `{d:F2}` rounds a tie to the even digit, and no other letter is taken.
 
 In a format it is a kind of its own: JSON writes it as a number with its digits, `12.50`, and reads a number into it
-exactly, never through a `double`; a number it does not hold is an error at its place, never rounded. A command of a
-database takes it as a decimal parameter, and SQLite, which has none, as its text, so a column of SQLite that keeps
-one is declared `TEXT` ([Encoding](../docs/library/encoding.md#specialvalue-and-specialkind),
+exactly, never through a `double`, and a string of one, `"12.50"`, as many services write money; a number it does not
+hold is an error at its place, never rounded. A command of a database takes it as a decimal parameter, and SQLite,
+which has none, as its text, so a column of SQLite that keeps one is declared `TEXT`
+([Encoding](../docs/library/encoding.md#specialvalue-and-specialkind),
 [SQL](../docs/library/sql.md#reading-a-value-as-a-type)).
 
 A `decimal` is not `atomic`, not an item of a `vector`, and not in a signature of C, which has no such type: give C

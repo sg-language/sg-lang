@@ -604,7 +604,8 @@ struct JsonDecoder<from source> : IDecoder {
     }
 
     // A decimal is a number, read from its digits exactly and never through a `double` (choice
-    // 3899): one a `decimal` does not hold is `OutOfRange`, never rounded. A UUID is a string of
+    // 3899), or a string of one, as services write money, which `decimal.parse` reads (choice
+    // 4312): one a `decimal` does not hold is `OutOfRange`, never rounded. A UUID is a string of
     // RFC 9562's text, a date one of RFC 3339's `full-date` and a time of day one `TimeOfDay.parse`
     // reads, read here so that one that is not says what it must be (choices 3911, 3927). JSON has
     // no other kind of its own: a moment is its text, which the next call reads.
@@ -646,6 +647,15 @@ struct JsonDecoder<from source> : IDecoder {
             return Ok(null)
         }
         var found = this.take()
+        if found == JsonFound.String {
+            var written = try this.written()
+            var parsed = this.s.escaped ? decimal.parse(try this.owned()) : decimal.parse(written)
+            match parsed {
+                Ok(number) => return Ok(SpecialValue.Decimal(number))
+                Error(OutOfRange) => return Error(this.problem(DecodeError.OutOfRange, JsonWantDecimal))
+                Error(_) => return Error(this.problem(DecodeError.InvalidText, JsonWantDecimal))
+            }
+        }
         if found != JsonFound.Number {
             return Error(this.other(found, JsonWantDecimal))
         }
