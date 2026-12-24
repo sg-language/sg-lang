@@ -1,0 +1,10 @@
+- 0
+  ~owned
+panic: stopped at 1
+  --> panic_task_group_async_ends_in_order.sg:66:5
+ 66 |     panic($"stopped at {n}")
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_async_ends_in_order.sg:231:19
+ 231 |         group.add(run((int)which))
+     |                   ^^^^^^^^^^^^^^^
