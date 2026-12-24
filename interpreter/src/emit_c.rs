@@ -892,6 +892,25 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         kept_types: Vec::new(),
         kept_records: Vec::new(),
     };
+    let typed = || {
+        let structs = prog.structs.iter().map(|decl| (&decl.name, &decl.methods));
+        structs.chain(prog.enums.iter().map(|decl| (&decl.name, &decl.methods)))
+    };
+    // Which functions take where they were called from, before any type is written: the table of a map or a set is
+    // written with the type of a field that holds one, and what shows its keys is told by this (`show_placed`).
+    let methods = typed().flat_map(|(owner, methods)| methods.iter().map(move |method| (method, Some(owner.as_str()))));
+    for (func, owner) in prog.funcs.iter().map(|func| (func, None)).chain(methods) {
+        if func.foreign.is_some() || !tracks(sources, func, owner) {
+            continue;
+        }
+        let name = owner.map_or_else(|| func.name.clone(), |owner| format!("{owner}.{}", func.name));
+        if !func.is_async || func.yields {
+            emitter.tracked.insert(owner.map_or_else(|| format!("f_{}", cname(&name)), |owner| method_cname(owner, &func.name)));
+        } else if !prog.left_out.contains(&name) {
+            emitter.tracked.extend([format!("a_init_{}", cname(&name)), format!("a_start_{}", cname(&name))]);
+        }
+    }
+
     // Every struct and enum is named first, so that a type can point at itself or at a later
     // one. Then the types themselves, each after the types it holds by value.
     for decl in &prog.structs {
@@ -940,22 +959,12 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         } else if func.is_async && !func.yields {
             let _ = writeln!(emitter.types, "typedef struct F_{name} F_{name};");
             emitter.made.insert("tasks".to_string());
-            if tracks(sources, func, None) {
-                emitter.tracked.extend([format!("a_init_{name}"), format!("a_start_{name}")]);
-            }
             emitter.sigs.insert(format!("a_init_{name}"), params.clone());
             emitter.sigs.insert(format!("a_start_{name}"), params);
         } else {
-            if tracks(sources, func, None) {
-                emitter.tracked.insert(format!("f_{name}"));
-            }
             emitter.sigs.insert(format!("f_{name}"), params);
         }
     }
-    let typed = || {
-        let structs = prog.structs.iter().map(|decl| (&decl.name, &decl.methods));
-        structs.chain(prog.enums.iter().map(|decl| (&decl.name, &decl.methods)))
-    };
     for (owner, methods) in typed() {
         for method in methods {
             let params = method.params.iter().map(|param| emitter.written(&param.ty)).collect::<Res<Vec<Ty>>>()?;
@@ -968,15 +977,9 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
                 let _ = writeln!(emitter.types, "typedef struct F_{name} F_{name};");
                 emitter.made.insert("tasks".to_string());
                 emitter.async_methods.insert(format!("{owner}.{}", method.name));
-                if tracks(sources, method, Some(owner)) {
-                    emitter.tracked.extend([format!("a_init_{name}"), format!("a_start_{name}")]);
-                }
                 emitter.sigs.insert(format!("a_init_{name}"), params.clone());
                 emitter.sigs.insert(format!("a_start_{name}"), params);
                 continue;
-            }
-            if tracks(sources, method, Some(owner)) {
-                emitter.tracked.insert(method_cname(owner, &method.name));
             }
             emitter.sigs.insert(method_cname(owner, &method.name), params);
         }

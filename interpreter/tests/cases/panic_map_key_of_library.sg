@@ -1,0 +1,18 @@
+// The key that is not there is written in the panic also where the map is in a field, whose table is
+// written with the type that has it.
+
+struct Shop : ICopyable, IEquatable, IHashable {
+    Date day
+    int number
+}
+
+struct Counts {
+    HashMap<Shop, long> shops
+}
+
+void main() {
+    var counts = Counts { shops = HashMap<Shop, long>() }
+    var shop = Shop { day = Date.of(2026, 1, 7) ?? panic("a day"), number = 1 }
+    print(counts.shops.length())
+    print(counts.shops[shop])
+}
