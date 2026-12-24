@@ -3118,10 +3118,10 @@ fn the_trial_of_encoding() {
     }
 }
 
-/// The trial of the contracts of a stream (choices 2944 to 2954), run small: the SG program,
-/// interpreted and compiled, copies the text file to file through `IReader` and `IWriter` 64 KB and
-/// 16 bytes at a time, through a reader that wraps any reader and gives small letters as capitals,
-/// and adds up its bytes read from a reader of the program over memory.
+/// The trial of the contracts of a stream (choices 2944 to 2954, 4318), run small: the SG program, interpreted and
+/// compiled, copies a text file to file through `IReader` and `IWriter` in pieces of one byte to more than all of it,
+/// through one reader that gives small letters as capitals and through three in one another, and adds up its bytes read
+/// from a reader of the program over memory, called and awaited.
 #[test]
 fn the_trial_of_streams() {
     if !has_compiler() {
@@ -3130,10 +3130,8 @@ fn the_trial_of_streams() {
     let dir = work("the_trial_of_streams");
     let (text, _) = trial_inputs(&dir);
     std::fs::write(dir.join("text.log"), &text).unwrap();
-    let trials = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("trials");
-    let source = trials.join("std").join("streams").join("sg").join("streams.sg").to_string_lossy().into_owned();
-    let built = program(&dir, "streams").to_string_lossy().into_owned();
-    assert_eq!(ran(&sg(&dir, &["build", &source, "--release", "-o", &built])), (0, String::new(), String::new()));
+    std::fs::write(dir.join("empty.log"), "").unwrap();
+    let (source, built) = std_trial(&dir, "streams");
     let compiled = |args: &[&str]| ran(&Command::new(&built).args(args).current_dir(&dir).stdin(Stdio::null()).finished());
     let interpreted = |args: &[&str]| {
         let mut words = vec![source.as_str()];
@@ -3142,22 +3140,26 @@ fn the_trial_of_streams() {
     };
     let copied = (0, format!("{}\n", text.len()), String::new());
     let capitals = text.to_ascii_uppercase();
-    for (mode, expected) in [("copy", &text), ("small", &text), ("wrap", &capitals)] {
-        assert_eq!(interpreted(&[mode, "text.log", "interpreted.out"]), copied, "{mode}, interpreted");
-        assert_eq!(compiled(&[mode, "text.log", "compiled.out"]), copied, "{mode}, compiled");
-        assert!(std::fs::read(dir.join("interpreted.out")).unwrap() == *expected, "{mode}: what the interpreter wrote");
-        assert!(std::fs::read(dir.join("compiled.out")).unwrap() == *expected, "{mode}: what the compiled program wrote");
+    let copies = [("copy", "65536", &text), ("copy", "16", &text), ("copy", "1", &text), ("copy", "1000000", &text), ("wrap", "1", &capitals), ("wrap", "3", &capitals)];
+    for (mode, number, expected) in copies {
+        assert_eq!(interpreted(&[mode, "text.log", number, "interpreted.out"]), copied, "{mode} {number}, interpreted");
+        assert_eq!(compiled(&[mode, "text.log", number, "compiled.out"]), copied, "{mode} {number}, compiled");
+        assert!(std::fs::read(dir.join("interpreted.out")).unwrap() == *expected, "{mode} {number}: what the interpreter wrote");
+        assert!(std::fs::read(dir.join("compiled.out")).unwrap() == *expected, "{mode} {number}: what the compiled program wrote");
     }
     let sum: u64 = text.iter().map(|byte| u64::from(*byte)).sum();
     let added = (0, format!("{} {sum}\n", text.len()), String::new());
-    assert_eq!(interpreted(&["memory", "text.log"]), added);
-    assert_eq!(compiled(&["memory", "text.log"]), added);
-    std::fs::write(dir.join("empty.log"), "").unwrap();
-    assert_eq!(compiled(&["copy", "empty.log", "compiled.out"]), (0, "0\n".to_string(), String::new()));
-    assert_eq!(compiled(&["memory", "empty.log"]), (0, "0 0\n".to_string(), String::new()));
-    assert_eq!(compiled(&["memory", "missing.log"]).0, 1, "a missing file");
-    assert_eq!(interpreted(&["memory", "missing.log"]).0, 1, "a missing file, interpreted");
-    assert_eq!(compiled(&["sum", "text.log"]).0, 2, "a wrong use");
+    for (mode, piece) in [("memory", "64"), ("memory", "7"), ("async", "4096"), ("async", "64")] {
+        assert_eq!(interpreted(&[mode, "text.log", piece]), added, "{mode} {piece}, interpreted");
+        assert_eq!(compiled(&[mode, "text.log", piece]), added, "{mode} {piece}, compiled");
+        assert_eq!(compiled(&[mode, "empty.log", piece]), (0, "0 0\n".to_string(), String::new()), "{mode} {piece}, an empty file");
+        assert_eq!(compiled(&[mode, "missing.log", piece]).0, 1, "{mode}, a missing file");
+        assert_eq!(interpreted(&[mode, "missing.log", piece]).0, 1, "{mode}, a missing file, interpreted");
+    }
+    assert_eq!(compiled(&["copy", "empty.log", "16", "compiled.out"]), (0, "0\n".to_string(), String::new()));
+    for wrong in [&["sum", "text.log", "64"][..], &["memory", "text.log", "0"], &["copy", "text.log", "16"], &["memory"]] {
+        assert_eq!(compiled(wrong).0, 2, "{wrong:?}, a wrong use");
+    }
 }
 
 /// The trial of the categories (`std`) and the normal forms (the package `unicode` since 2287) of
@@ -3400,7 +3402,7 @@ fn the_trials_of_command_line_environment_and_path() {
     }
 }
 
-/// The trial of `std`'s random numbers (choices 1667, 1669), run small, interpreted and compiled.
+/// The trial of `std`'s random numbers (choices 1667, 1669, 4315, 4318), run small, interpreted and compiled.
 /// What it prints does not depend on the numbers drawn; that they are those of the reference code
 /// of xoshiro256** seeded with SplitMix64, as `rand_xoshiro`'s, is held by `ok_random_seeded`.
 #[test]
@@ -3416,17 +3418,29 @@ fn the_trial_of_random() {
         words.extend_from_slice(args);
         ran(&sg(&dir, &words))
     };
-    let cases: [(&[&str], &str); 4] = [
+    let cases: [(&[&str], &str); 13] = [
         (&["numbers", "1000"], "numbers 1000\nbits near half true\n"),
-        (&["range", "1000"], "numbers 1000\nbars 1000\nevery bar near true\n"),
-        (&["fill", "1"], "bytes 1048576\nmean near true\n"),
-        (&["tokens", "10"], "tokens 10\ncharacters 640\nhex true\n"),
+        (&["mixed", "1000"], "rounds 1000\ndice near true\nhits near true\nheads near true\n"),
+        (&["range", "1000", "thousand"], "numbers 1000\nbars 1000\nevery bar near true\n"),
+        (&["range", "1000", "wide"], "numbers 1000\nbars 1000\nevery bar near true\n"),
+        (&["fill", "1", "65536"], "bytes 1048576\nmean near true\n"),
+        (&["fill", "1", "64"], "bytes 1048576\nmean near true\n"),
+        (&["doubles", "1000"], "numbers 1000\nmean near true\n"),
+        (&["pi", "1000"], "points 1000\ninside near true\n"),
+        (&["shuffle", "1000", "1"], "items 1000\ntimes 1\nsum 499500\nstayed near true\n"),
+        (&["shuffle", "52", "100"], "items 52\ntimes 100\nsum 132600\nstayed near true\n"),
+        (&["tokens", "10", "32"], "tokens 10\ncharacters 640\nhex true\n"),
+        (&["tokens", "10", "16"], "tokens 10\ncharacters 320\nhex true\n"),
+        (&["codes", "1000", "6"], "codes 1000\nevery first digit near true\n"),
     ];
     for (args, expected) in cases {
         assert_eq!(interpreted(args), (0, expected.to_string(), String::new()), "{args:?}, interpreted");
         assert_eq!(compiled(args), (0, expected.to_string(), String::new()), "{args:?}, compiled");
     }
-    assert_eq!(compiled(&["numbers", "many"]).0, 2, "a wrong use");
+    assert_eq!(compiled(&["codes", "1000", "12"]), (0, "codes 1000\nevery first digit near true\n".to_string(), String::new()));
+    for wrong in [&["numbers", "many"][..], &["range", "1000"], &["fill", "1", "3"], &["codes", "1000", "8"], &["tokens", "10", "0"]] {
+        assert_eq!(compiled(wrong).0, 2, "{wrong:?}, a wrong use");
+    }
 }
 
 /// The trial of `core` (choice 4059), run small, interpreted and compiled: each operation, 60 items twice, gives the

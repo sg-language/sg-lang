@@ -1,17 +1,32 @@
-// `random`: `std`'s random numbers measured (choices 1553, 1629-1637, 1667, 1669). Four ways of
-// using them:
+// `random`: `std`'s random numbers measured (choices 1553, 1629-1637, 1667, 1669, 4315, 4318). The
+// ways of using them:
 //
-//     random numbers COUNT    COUNT numbers of 64 bits from `Random.fromSeed(1)`
-//     random range COUNT      COUNT numbers from 0 up to 1000, without 1000, counted in a histogram
-//     random fill MEGABYTES   MEGABYTES megabytes of random bytes, 64 KB at a time into one buffer
-//     random tokens COUNT     COUNT tokens of 64 hex digits (32 bytes) from the random bytes of the
-//                             system
+//     random numbers COUNT            COUNT numbers of 64 bits from `Random.fromSeed(1)`
+//     random mixed COUNT              COUNT times a die, a chance of one in four and a coin, from
+//                                     `Random.fromSystem()`
+//     random range COUNT thousand     COUNT numbers from 0 up to 1000, without 1000, counted in a histogram
+//     random range COUNT wide         COUNT numbers from 0 up to 2^62 + 1, without it, in a histogram of
+//                                     1000 bars too
+//     random fill MEGABYTES PIECE     MEGABYTES megabytes of random bytes, PIECE at a time into one buffer
+//     random doubles COUNT            COUNT numbers from 0 up to 1, added up
+//     random pi COUNT                 COUNT points in a square, and how many of them lie in the circle
+//     random shuffle ITEMS TIMES      ITEMS numbers put in another order TIMES times
+//     random tokens COUNT BYTES       COUNT tokens of BYTES random bytes of the system each, in hex digits
+//     random codes COUNT 6            COUNT codes of six digits from the random bytes of the system
+//     random codes COUNT 12           COUNT codes of twelve
 //
 // The generators are not the same in each language, so nothing printed depends on the numbers drawn,
-// only on whether they look random: how many were drawn, and whether the bits set (`numbers`), each
-// bar of the histogram (`range`) and the mean of every 64th byte (`fill`) lie within six standard
-// deviations of what they should be; `tokens` prints how many characters the tokens had and whether
-// all were hex digits. A wrong use is told on the standard error, with exit code 2.
+// only on whether they look random: how many were drawn, and whether what was counted lies within six
+// standard deviations of what it should be: the bits set (`numbers`), what fell (`mixed`), each bar of
+// the histogram (`range`, and one for each first digit in `codes`), the mean of every 64th byte of each
+// piece (`fill`), the sum (`doubles`), the points in the circle (`pi`) and the numbers that kept their
+// place (`shuffle`); `shuffle` prints what all the numbers add up to as well, and `tokens` how many
+// characters the tokens had and whether all were hex digits. A wrong use is told on the standard
+// error, with exit code 2.
+
+const string Usage = "usage: random numbers COUNT | mixed COUNT | range COUNT thousand|wide | fill MEGABYTES PIECE | doubles COUNT | pi COUNT | shuffle ITEMS TIMES | tokens COUNT BYTES | codes COUNT 6|12"
+// Just past a power of two.
+const long Wide = 4611686018427387905
 
 void numbers(long count) {
     var random = Random.fromSeed(1)
@@ -24,49 +39,127 @@ void numbers(long count) {
     print($"numbers {count}\nbits near half {off * off <= 36 * 16 * count}")
 }
 
-void range(long count) {
-    var random = Random.fromSeed(1)
-    var bars = long[1000]
+void mixed(long count) {
+    var random = Random.fromSystem()
+    long eyes = 0
+    long hits = 0
+    long heads = 0
     for _ in 0..count {
-        bars[(nint)random.nextInt(0, 1000)] += 1
+        eyes += random.nextInt(1, 7)
+        if random.nextDouble() < 0.25 {
+            hits += 1
+        }
+        if random.nextBool() {
+            heads += 1
+        }
     }
-    // Each bar: count / 1000 on average, with a variance of about as much.
-    long expected = count / 1000
-    bool near = true
+    // A die: 3.5 on average, with a variance of 35 / 12; a chance of a quarter: of 3 / 16; a coin: of 1 / 4.
+    long offEyes = 2 * eyes - 7 * count
+    long offHits = 4 * hits - count
+    long offHeads = 2 * heads - count
+    print($"rounds {count}\ndice near {offEyes * offEyes <= 420 * count}\nhits near {offHits * offHits <= 108 * count}\nheads near {offHeads * offHeads <= 36 * count}")
+}
+
+// Each bar: expected on average, with a variance of about as much.
+bool near(read long[] bars, long expected) {
     for bar in bars {
         long off = bar - expected
         if off * off > 36 * expected + 36 {
-            near = false
+            return false
         }
     }
-    print($"numbers {count}\nbars 1000\nevery bar near {near}")
+    return true
 }
 
-void fill(long megabytes) {
+void range(long count, bool wide) {
     var random = Random.fromSeed(1)
-    var buffer = byte[65536]
-    long rounds = megabytes * 16
+    var bars = long[1000]
+    if wide {
+        for _ in 0..count {
+            bars[(nint)(random.nextLong(0, Wide) / (Wide / 1000 + 1))] += 1
+        }
+    } else {
+        for _ in 0..count {
+            bars[(nint)random.nextInt(0, 1000)] += 1
+        }
+    }
+    print($"numbers {count}\nbars 1000\nevery bar near {near(bars, count / 1000)}")
+}
+
+void fill(long megabytes, nint piece) {
+    var random = Random.fromSeed(1)
+    var buffer = List<byte>.repeat(0, piece)
+    long rounds = megabytes * 1048576 / piece
     long sum = 0
     long seen = 0
     for _ in 0..rounds {
-        random.fill(ref buffer)
+        random.fill(ref buffer[..])
         nint at = 0
-        while at < 65536 {
+        while at < piece {
             sum += buffer[at]
+            seen += 1
             at += 64
         }
-        seen += 1024
     }
     // The mean of a byte is 127.5, its variance 5461.25: 2 × sum - 255 × seen within six deviations.
     long off = 2 * sum - 255 * seen
-    print($"bytes {rounds * 65536}\nmean near {off * off <= 786420 * seen}")
+    print($"bytes {rounds * piece}\nmean near {off * off <= 786420 * seen}")
 }
 
-void tokens(long count) {
+void doubles(long count) {
+    var random = Random.fromSeed(1)
+    double sum = 0.0
+    for _ in 0..count {
+        sum += random.nextDouble()
+    }
+    // A half on average, with a variance of 1 / 12.
+    double off = sum - (double)count / 2.0
+    print($"numbers {count}\nmean near {off * off <= 3.0 * (double)count}")
+}
+
+void pi(long count) {
+    var random = Random.fromSeed(1)
+    long inside = 0
+    for _ in 0..count {
+        var x = random.nextDouble()
+        var y = random.nextDouble()
+        if x * x + y * y < 1.0 {
+            inside += 1
+        }
+    }
+    // A quarter of pi on average, with a variance of 0.16855.
+    double off = (double)inside - 0.7853981633974483 * (double)count
+    print($"points {count}\ninside near {off * off <= 6.0677 * (double)count}")
+}
+
+void shuffle(int count, long times) {
+    var random = Random.fromSeed(1)
+    var items = List<int>.withCapacity(count)
+    for i in 0..count {
+        items.add(i)
+    }
+    long sum = 0
+    long stayed = 0
+    for _ in 0..times {
+        random.shuffle(ref items)
+        for i in 0..count {
+            var item = items[i]
+            sum += item
+            if item == i {
+                stayed += 1
+            }
+        }
+    }
+    // One number of a list keeps its place on average, with a variance of one, however long the list is.
+    long off = stayed - times
+    print($"items {count}\ntimes {times}\nsum {sum}\nstayed near {off * off <= 36 * times + 36}")
+}
+
+void tokens(long count, int bytes) {
     long characters = 0
     bool hex = true
     for _ in 0..count {
-        var token = SecureRandom.hexString(64)
+        var token = SecureRandom.hexString(2 * bytes)
         characters += token.length()
         for c in token.asBytes() {
             if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
@@ -77,24 +170,59 @@ void tokens(long count) {
     print($"tokens {count}\ncharacters {characters}\nhex {hex}")
 }
 
-void main(List<string> args) {
-    bool known = args.length() == 2 &&
-        (args[0] == "numbers" || args[0] == "range" || args[0] == "fill" || args[0] == "tokens")
-    long count = -1
-    if known {
-        count = long.parse(args[1]) ?? -1
-    }
-    if count < 0 {
-        printError("usage: random numbers COUNT | range COUNT | fill MEGABYTES | tokens COUNT")
-        exit(2)
-    }
-    if args[0] == "numbers" {
-        numbers(count)
-    } else if args[0] == "range" {
-        range(count)
-    } else if args[0] == "fill" {
-        fill(count)
+void codes(long count, bool twelve) {
+    var bars = long[10]
+    if twelve {
+        for _ in 0..count {
+            bars[(nint)(SecureRandom.nextLong(0, 1_000_000_000_000) / 100_000_000_000)] += 1
+        }
     } else {
-        tokens(count)
+        for _ in 0..count {
+            bars[(nint)(SecureRandom.nextInt(0, 1_000_000) / 100_000)] += 1
+        }
+    }
+    print($"codes {count}\nevery first digit near {near(bars, count / 10)}")
+}
+
+void wrong() {
+    printError(Usage)
+    exit(2)
+}
+
+void main(List<string> args) {
+    long count = args.length() > 1 ? long.parse(args[1]) ?? -1 : -1
+    if count < 0 {
+        wrong()
+    }
+    if args.length() == 2 {
+        if args[0] == "numbers" {
+            numbers(count)
+        } else if args[0] == "mixed" {
+            mixed(count)
+        } else if args[0] == "doubles" {
+            doubles(count)
+        } else if args[0] == "pi" {
+            pi(count)
+        } else {
+            wrong()
+        }
+        return
+    }
+    if args.length() != 3 {
+        wrong()
+    }
+    int second = int.parse(args[2]) ?? -1
+    if args[0] == "range" && (args[2] == "thousand" || args[2] == "wide") {
+        range(count, args[2] == "wide")
+    } else if args[0] == "fill" && second > 0 && 1048576 % second == 0 {
+        fill(count, second)
+    } else if args[0] == "shuffle" && second >= 0 && count <= int.MaxValue {
+        shuffle((int)count, second)
+    } else if args[0] == "tokens" && second > 0 && second <= 1024 {
+        tokens(count, second)
+    } else if args[0] == "codes" && (second == 6 || second == 12) {
+        codes(count, second == 12)
+    } else {
+        wrong()
     }
 }

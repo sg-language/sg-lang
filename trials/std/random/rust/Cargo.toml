@@ -5,8 +5,13 @@ edition = "2024"
 publish = false
 
 # `rand` as people use it, with its default features, and `rand_xoshiro` for the generator SG has,
-# xoshiro256** seeded with SplitMix64 (choice 1667); `hex` writes the tokens.
+# xoshiro256** seeded with SplitMix64 (choice 1667); `hex` writes the tokens. What is secret comes from
+# the system each time, as in SG; with the feature `thread-rng` from `rand::rng()`, the generator `rand`
+# keeps for each thread, seeds from the system and holds to be good enough for it (choice 4318).
 [dependencies]
-rand = "0.10.4"
+rand = "0.10.5"
 rand_xoshiro = "0.8.2"
 hex = "0.4.3"
+
+[features]
+thread-rng = []

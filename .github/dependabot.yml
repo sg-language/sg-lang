@@ -105,6 +105,7 @@ updates:
       - /trials/std/random/rust
       - /trials/std/regex/rust
       - /trials/std/requests/rust
+      - /trials/std/streams/rust
       - /trials/std/time/rust
       - /trials/std/tls/rust
       - /trials/std/unicode/rust

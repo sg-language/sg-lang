@@ -4,7 +4,8 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-# Only the standard library: `Read` and `Write` behind `dyn`, a file behind `BufReader` and
-# `BufWriter`, as people write it.
+# The standard library for `Read` and `Write` behind `dyn`, a file behind `BufReader` and
+# `BufWriter`, as people write it; and `tokio` for the contracts that are awaited, which the
+# library does not have (choice 4318).
 [dependencies]
-
+tokio = { version = "1.55.0", features = ["io-util", "rt-multi-thread"] }
