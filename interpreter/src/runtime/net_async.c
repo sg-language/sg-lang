@@ -450,7 +450,7 @@ static int sg_slot_arm(int fd, sg_slot* s, int bit) {
         int code = 0;
         sg_mtx_lock(&sg_loop_lock);
         if (!lead->afds) {
-            HANDLE* afds = calloc((size_t)sg_pool_most, sizeof *afds);
+            HANDLE* afds = calloc((size_t)sg_pool.most, sizeof *afds);
             if (!afds) abort();
             SG_KEPT(1);
             __atomic_store_n(&lead->afds, afds, __ATOMIC_RELEASE);

@@ -1953,8 +1953,77 @@ async void main() {
     const WATCH: &str = "static bool sg_pool_watch(void) {\n";
     let c = sg::emit_c(PROGRAM, "no-wake-is-lost.sg", true).unwrap();
     assert_eq!(c.matches(WATCH).count(), 1, "the look of the clock's thread at the pool is not where this test leaves it out");
-    let c = c.replace(WATCH, &format!("{WATCH}    if (sg_pool_threads > 0) return true;\n"));
+    let c = c.replace(WATCH, &format!("{WATCH}    if (sg_pool.threads > 0) return true;\n"));
     c_ends_on_two_threads(&c, "no-wake-is-lost", "true\n", "a task was put for a thread that went to sleep, and nobody woke it");
+}
+
+/// Of the tasks that wait on the queue the threads of the pool share, the one woken last goes first,
+/// three in a row at most, and then the oldest (choice 4116). `main` wakes them, a thread outside the
+/// pool, of whose three threads two are held to the end. The third is let go when 0 and 1 wait, and
+/// each task from 1 on keeps it until the next one waits too: so 0, the oldest, stands behind three.
+#[test]
+fn compiled_newest_from_outside_goes_first() {
+    const PROGRAM: &str = r#"async void holds(Channel<long> gate, shared atomic long held, shared atomic long letGo, long until) {
+    _ = await gate.receiveAsync()
+    _ = held.fetchAdd(1)
+    while letGo.load() < until {
+    }
+}
+
+async void runs(long number, Channel<long> gate, shared atomic long started, shared atomic long woken, Sender<long> order) {
+    _ = await gate.receiveAsync()
+    _ = await order.sendAsync(number)
+    if number > 0 {
+        started.store(number)
+        while woken.load() <= number {
+        }
+    }
+}
+
+void main() {
+    long zero = 0
+    var held = new shared atomic zero
+    var letGo = new shared atomic zero
+    var started = new shared atomic zero
+    var woken = new shared atomic zero
+    var order = Channel<long>(8)
+    var tasks = TaskGroup()
+    var gates = List<Sender<long>>()
+    for i in 0..3 {
+        var gate = Channel<long>(1)
+        gates.add(gate.sender())
+        tasks.add(holds(gate, share held, share letGo, i == 0 ? 1 : 2))
+    }
+    for number in 0..6 {
+        var gate = Channel<long>(1)
+        gates.add(gate.sender())
+        tasks.add(runs(number, gate, share started, share woken, order.sender()))
+    }
+    for i in 0..3 {
+        _ = gates[i].send(0)
+        while held.load() <= i {
+        }
+    }
+    _ = gates[3].send(0)
+    _ = gates[4].send(0)
+    letGo.store(1)
+    for number in 1..6 {
+        while started.load() < number {
+        }
+        if number < 5 {
+            _ = gates[number + 4].send(0)
+        }
+        woken.store(number + 1)
+    }
+    for _ in 0..6 {
+        print($"{order.receive() ?? -1}")
+    }
+    letGo.store(2)
+    tasks.whenAll().wait()
+}
+"#;
+    let c = sg::emit_c(PROGRAM, "newest-goes-first.sg", true).unwrap();
+    c_ends_on_threads(&c, 3, "newest-goes-first", "1\n2\n3\n0\n4\n5\n", "a task that waited for a thread of the pool got none");
 }
 
 /// A program compiled as `stem` with a pool of two threads, held to what it prints and to ending
@@ -1965,12 +2034,17 @@ fn ends_on_two_threads(program: &str, stem: &str, prints: &str, why: &str) {
 
 /// The same for a program in C.
 fn c_ends_on_two_threads(c: &str, stem: &str, prints: &str, why: &str) {
+    c_ends_on_threads(c, 2, stem, prints, why);
+}
+
+/// The same with a pool of so many threads.
+fn c_ends_on_threads(c: &str, threads: usize, stem: &str, prints: &str, why: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let work = root.join("target").join("compiled");
     std::fs::create_dir_all(&work).unwrap();
     let (c_file, binary) = (work.join(format!("{stem}.c")), program_at(&work, stem));
     std::fs::write(&c_file, c).unwrap();
-    let cc = c_command().args(["-std=c11", "-O1", "-DSG_POOL_MOST=2"]).args(warnings("")).arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
+    let cc = c_command().args(["-std=c11", "-O1"]).arg(format!("-DSG_POOL_MOST={threads}")).args(warnings("")).arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
     assert!(cc.status.success(), "the C compiler rejected {stem}:\n{}", String::from_utf8_lossy(&cc.stderr));
     let mut child = std::process::Command::new(&binary).stdout(std::process::Stdio::piped()).spawn().unwrap();
     let started = std::time::Instant::now();
