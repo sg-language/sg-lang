@@ -1281,7 +1281,10 @@ SG_COLD static _Noreturn void sg_when_any_empty(const char* loc) {
    wait for the end of a long task (in Tokio the slot is the thread's own). A task woken outside
    the pool (the main thread, a thread of `Task.run`, the clock, the threads of input and output)
    goes on the queue the threads share, under a lock, and so does half a ring that is full. Every
-   61 tasks a thread looks there first, and at its loop of the network.
+   61 tasks a thread looks there first, and at its loop of the network. The task woken last from
+   outside goes first there (choice 4116): where the clock wakes many at once and each computes, one
+   that starts others at every turn would else come after all it started at the turn before, late,
+   and so start more at once, which wait the longer.
    A program on the network has a loop of the network for each thread of the pool (1708, see
    `NET_ASYNC_RUNTIME`), and every thread is started when the loops open. A socket goes on the loop
    of the thread that holds the fewest the first time a task waits for it, and stays there (1710),
@@ -1315,7 +1318,7 @@ typedef struct sg_worker {
     _Alignas(64) uint32_t tail;
     sg_task* slot;
     sg_task* ring[SG_RING];
-    /* Under `sg_pool_lock`: the thread is asleep (on `sg_pool_asleep`; read atomically by the
+    /* Under `sg_pool.lock`: the thread is asleep (on `sg_pool.asleep`; read atomically by the
        watch), waiting on its loop of the network, and woken to search. */
     _Alignas(64) sg_cnd wake;
     struct sg_worker* next_asleep;
@@ -1342,18 +1345,29 @@ typedef struct sg_worker {
     int64_t used;
 #endif
 } sg_worker;
-static sg_mtx sg_pool_lock = SG_MTX_INIT;
-/* The queue the threads share, and its length, read without the lock. */
-static sg_task* sg_pool_first = NULL;
-static sg_task* sg_pool_last = NULL;
-static int64_t sg_pool_shared = 0;
-static sg_worker* sg_workers = NULL;
-static int sg_pool_threads = 0;
-static int sg_pool_most = 0;
-static sg_worker* sg_pool_asleep = NULL;
-/* The threads that search (the high half) and the threads that are not asleep (the low half),
-   in one word, so that both are seen at once. */
-static uint64_t sg_pool_state = 0;
+/* What the threads of the pool share, in three parts, each in lines of the cache of its own (choice
+   4117): with the one next to the other, how fast tasks woke each other hung on where the compiler had
+   put them. */
+static struct {
+    /* The lock, and the threads that sleep, under it. The state is the threads that search (the
+       high half) and the threads that are not asleep (the low half), in one word, so that both are
+       seen at once. */
+    _Alignas(128) sg_mtx lock;
+    uint64_t state;
+    sg_worker* asleep;
+    /* The queue the threads share, under the lock: the task woken last from outside the pool, which
+       goes first, and the others in order; how many went first in a row while others waited; and
+       its length, read without the lock. */
+    _Alignas(128) sg_task* newest;
+    sg_task* first;
+    sg_task* last;
+    int64_t shared;
+    int ahead;
+    /* The threads, those that were started and as many as there may be: written as the pool begins. */
+    _Alignas(128) sg_worker* workers;
+    int threads;
+    int most;
+} sg_pool = { .lock = SG_MTX_INIT };
 #define SG_SEARCHING ((uint64_t)1 << 32)
 /* A thread of the pool asleep in a round of its loop of the network (`sg_pool_park`) is counted
    awake (`sg_awake`) once the loop answers, before it wakes the tasks that waited for a socket,
@@ -1380,7 +1394,7 @@ static void sg_watch_wake(void);
 static inline void sg_watch_slot(sg_worker* w);
 /* Under the lock: the threads the pool may have, the number of cores. */
 static void sg_pool_size(void) {
-    if (sg_workers) return;
+    if (sg_pool.workers) return;
 #ifdef SG_POOL_MOST
     /* For the tests alone: a pool of one or two threads is soon busy everywhere. */
     int most = SG_POOL_MOST;
@@ -1395,8 +1409,8 @@ static void sg_pool_size(void) {
         sg_cnd_init(&all[i].wake);
         all[i].rand = 0x9e3779b9u * (uint32_t)(i + 1);
     }
-    sg_workers = all;
-    __atomic_store_n(&sg_pool_most, most, __ATOMIC_RELEASE);
+    sg_pool.workers = all;
+    __atomic_store_n(&sg_pool.most, most, __ATOMIC_RELEASE);
 }
 static uint32_t sg_ring_len(sg_worker* w) {
     uint32_t head = __atomic_load_n(&w->head, __ATOMIC_ACQUIRE);
@@ -1406,7 +1420,7 @@ static bool sg_worker_has(sg_worker* w) {
     return sg_ring_len(w) > 0 || __atomic_load_n(&w->slot, __ATOMIC_SEQ_CST) != NULL;
 }
 static bool sg_pool_idle(void) {
-    return __atomic_load_n(&sg_pool_shared, __ATOMIC_RELAXED) == 0 && !(sg_worker_now && sg_worker_has(sg_worker_now));
+    return __atomic_load_n(&sg_pool.shared, __ATOMIC_RELAXED) == 0 && !(sg_worker_now && sg_worker_has(sg_worker_now));
 }
 /* This thread puts a task on the back of its ring, which has room. The store is in the one order of
    all such operations (`SEQ_CST`), for `sg_pool_notify`. */
@@ -1433,12 +1447,12 @@ static void sg_ring_push(sg_worker* w, sg_task* job) {
             else first = t;
             last = t;
         }
-        sg_mtx_lock(&sg_pool_lock);
-        if (sg_pool_last) sg_pool_last->next = first;
-        else sg_pool_first = first;
-        sg_pool_last = last;
-        __atomic_add_fetch(&sg_pool_shared, SG_RING / 2 + 1, __ATOMIC_SEQ_CST);
-        sg_mtx_unlock(&sg_pool_lock);
+        sg_mtx_lock(&sg_pool.lock);
+        if (sg_pool.last) sg_pool.last->next = first;
+        else sg_pool.first = first;
+        sg_pool.last = last;
+        __atomic_add_fetch(&sg_pool.shared, SG_RING / 2 + 1, __ATOMIC_SEQ_CST);
+        sg_mtx_unlock(&sg_pool.lock);
         return;
     }
 }
@@ -1477,32 +1491,41 @@ static sg_task* sg_ring_steal(sg_worker* w, sg_worker* from) {
         }
     }
 }
-/* The first task of the shared queue; with `more`, this thread's share of the rest goes on its
-   ring as well (the queue over the threads, half a ring at most). */
+/* The next task of the shared queue; with `more`, this thread's share of the rest goes on its
+   ring as well (the queue over the threads, half a ring at most). The task woken last goes first
+   (choice 4116), as the one in a thread's slot does, and three in a row at most. The look every 61
+   tasks (`more` false) is for those that wait long, and takes the oldest. */
 static sg_task* sg_pool_take_shared(sg_worker* w, bool more) {
-    if (__atomic_load_n(&sg_pool_shared, __ATOMIC_ACQUIRE) == 0) return NULL;
-    sg_mtx_lock(&sg_pool_lock);
-    sg_task* job = sg_pool_first;
+    if (__atomic_load_n(&sg_pool.shared, __ATOMIC_ACQUIRE) == 0) return NULL;
+    sg_mtx_lock(&sg_pool.lock);
+    sg_task* job = sg_pool.newest;
+    if (job && (!sg_pool.first || (more && sg_pool.ahead < SG_LIFO_MOST))) {
+        sg_pool.newest = NULL;
+        sg_pool.ahead = sg_pool.first ? sg_pool.ahead + 1 : 0;
+    } else {
+        job = sg_pool.first;
+        if (job) sg_pool.first = job->next;
+        sg_pool.ahead = 0;
+    }
     if (job) {
         int64_t n = 1;
         if (more) {
             int64_t room = SG_RING - (int64_t)sg_ring_len(w);
-            n = __atomic_load_n(&sg_pool_shared, __ATOMIC_ACQUIRE) / __atomic_load_n(&sg_pool_threads, __ATOMIC_ACQUIRE) + 1;
+            n = __atomic_load_n(&sg_pool.shared, __ATOMIC_ACQUIRE) / __atomic_load_n(&sg_pool.threads, __ATOMIC_ACQUIRE) + 1;
             if (n > SG_RING / 2) n = SG_RING / 2;
             if (n > room + 1) n = room + 1;
         }
-        sg_pool_first = job->next;
         uint32_t tail = __atomic_load_n(&w->tail, __ATOMIC_RELAXED);
-        for (int64_t i = 1; i < n && sg_pool_first; i++) {
-            sg_task* t = sg_pool_first;
-            sg_pool_first = t->next;
+        for (int64_t i = 1; i < n && sg_pool.first; i++) {
+            sg_task* t = sg_pool.first;
+            sg_pool.first = t->next;
             sg_ring_put(w, tail++, t);
-            __atomic_sub_fetch(&sg_pool_shared, 1, __ATOMIC_RELEASE);
+            __atomic_sub_fetch(&sg_pool.shared, 1, __ATOMIC_RELEASE);
         }
-        if (!sg_pool_first) sg_pool_last = NULL;
-        __atomic_sub_fetch(&sg_pool_shared, 1, __ATOMIC_RELEASE);
+        if (!sg_pool.first) sg_pool.last = NULL;
+        __atomic_sub_fetch(&sg_pool.shared, 1, __ATOMIC_RELEASE);
     }
-    sg_mtx_unlock(&sg_pool_lock);
+    sg_mtx_unlock(&sg_pool.lock);
     return job;
 }
 /* Under the lock: thread `i` of the pool starts, searching. */
@@ -1512,9 +1535,9 @@ static sg_task* sg_pool_take_shared(sg_worker* w, bool more) {
    ones used of the processor since the last look. */
 static int64_t sg_pool_keen(bool may) {
     int64_t spent = 0;
-    int n = __atomic_load_n(&sg_pool_threads, __ATOMIC_ACQUIRE);
+    int n = __atomic_load_n(&sg_pool.threads, __ATOMIC_ACQUIRE);
     for (int i = 0; i < n; i++) {
-        sg_worker* w = &sg_workers[i];
+        sg_worker* w = &sg_pool.workers[i];
         sg_used_of of = __atomic_load_n(&w->of, __ATOMIC_ACQUIRE);
         if (!of) continue;
         uint32_t ran = __atomic_load_n(&w->ran, __ATOMIC_RELAXED);
@@ -1530,14 +1553,14 @@ static int64_t sg_pool_keen(bool may) {
 }
 #endif
 static void sg_pool_start(int i, const char* at) {
-    __atomic_store_n(&sg_pool_threads, i + 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&sg_pool.threads, i + 1, __ATOMIC_RELEASE);
     sg_thread thread;
 #if defined(__APPLE__)
     bool keen = sg_tasks_crowd();
-    sg_workers[i].keen = keen;
-    int code = keen ? sg_thread_start_keen(&thread, sg_worker_main, &sg_workers[i]) : sg_thread_start(&thread, sg_worker_main, &sg_workers[i], true);
+    sg_pool.workers[i].keen = keen;
+    int code = keen ? sg_thread_start_keen(&thread, sg_worker_main, &sg_pool.workers[i]) : sg_thread_start(&thread, sg_worker_main, &sg_pool.workers[i], true);
 #else
-    int code = sg_thread_start_keen(&thread, sg_worker_main, &sg_workers[i]);
+    int code = sg_thread_start_keen(&thread, sg_worker_main, &sg_pool.workers[i]);
 #endif
     if (code != 0) sg_refused(code, "the pool of async tasks", at ? at : "");
 }
@@ -1547,51 +1570,51 @@ static void sg_pool_start(int i, const char* at) {
    here, and written each time, as in Tokio, the word went from core to core for nothing. No wake is
    lost. The task is put, and then the state is read here; the last thread that searches stops
    (`sg_pool_park`, `sg_worker_main`) by writing the state, and then looks at the rings and the
-   shared queue; and all four are `SEQ_CST`. So either this thread sees that nobody searches, or that
-   one sees the task. */
+   shared queue, as one does that goes to sleep while nobody searches; and all four are `SEQ_CST`. So
+   either this thread sees that nobody searches and one sleeps, or that one sees the task. */
 static void sg_pool_notify(const char* at) {
-    int most = __atomic_load_n(&sg_pool_most, __ATOMIC_ACQUIRE);
-    uint64_t state = __atomic_load_n(&sg_pool_state, __ATOMIC_SEQ_CST);
+    int most = __atomic_load_n(&sg_pool.most, __ATOMIC_ACQUIRE);
+    uint64_t state = __atomic_load_n(&sg_pool.state, __ATOMIC_SEQ_CST);
     if (state >= SG_SEARCHING || (uint32_t)state >= (uint32_t)most) return;
     /* It will be written: the line is taken for that at once. */
-    state = __atomic_fetch_add(&sg_pool_state, 0, __ATOMIC_SEQ_CST);
+    state = __atomic_fetch_add(&sg_pool.state, 0, __ATOMIC_SEQ_CST);
     if (state >= SG_SEARCHING || (uint32_t)state >= (uint32_t)most) return;
-    sg_mtx_lock(&sg_pool_lock);
-    state = __atomic_load_n(&sg_pool_state, __ATOMIC_SEQ_CST);
+    sg_mtx_lock(&sg_pool.lock);
+    state = __atomic_load_n(&sg_pool.state, __ATOMIC_SEQ_CST);
     if (state >= SG_SEARCHING || (uint32_t)state >= (uint32_t)most) {
-        sg_mtx_unlock(&sg_pool_lock);
+        sg_mtx_unlock(&sg_pool.lock);
         return;
     }
-    sg_worker* w = sg_pool_asleep;
-    __atomic_add_fetch(&sg_pool_state, SG_SEARCHING + 1, __ATOMIC_SEQ_CST);
+    sg_worker* w = sg_pool.asleep;
+    __atomic_add_fetch(&sg_pool.state, SG_SEARCHING + 1, __ATOMIC_SEQ_CST);
     sg_live_up();
     if (w) {
-        sg_pool_asleep = w->next_asleep;
+        sg_pool.asleep = w->next_asleep;
         __atomic_store_n(&w->asleep, false, __ATOMIC_SEQ_CST);
         __atomic_store_n(&w->notified, true, __ATOMIC_RELEASE);
         bool driving = w->driving;
         if (!driving) sg_cnd_signal(&w->wake);
-        sg_mtx_unlock(&sg_pool_lock);
-        if (driving) sg_pool_kick((int)(w - sg_workers));
+        sg_mtx_unlock(&sg_pool.lock);
+        if (driving) sg_pool_kick((int)(w - sg_pool.workers));
         return;
     }
-    int i = sg_pool_threads;
+    int i = sg_pool.threads;
     if (i >= most) {
-        __atomic_sub_fetch(&sg_pool_state, SG_SEARCHING + 1, __ATOMIC_SEQ_CST);
-        sg_mtx_unlock(&sg_pool_lock);
+        __atomic_sub_fetch(&sg_pool.state, SG_SEARCHING + 1, __ATOMIC_SEQ_CST);
+        sg_mtx_unlock(&sg_pool.lock);
         sg_live_down(NULL);
         return;
     }
     sg_pool_start(i, at);
-    sg_mtx_unlock(&sg_pool_lock);
+    sg_mtx_unlock(&sg_pool.lock);
 }
 /* Whether any task waits for a thread: the last thread to stop searching looks once more before
    it sleeps, since a task put meanwhile woke nobody. */
 static bool sg_pool_any_work(void) {
-    if (__atomic_load_n(&sg_pool_shared, __ATOMIC_SEQ_CST) > 0) return true;
-    int n = __atomic_load_n(&sg_pool_threads, __ATOMIC_ACQUIRE);
+    if (__atomic_load_n(&sg_pool.shared, __ATOMIC_SEQ_CST) > 0) return true;
+    int n = __atomic_load_n(&sg_pool.threads, __ATOMIC_ACQUIRE);
     for (int i = 0; i < n; i++) {
-        if (sg_worker_has(&sg_workers[i])) return true;
+        if (sg_worker_has(&sg_pool.workers[i])) return true;
     }
     return false;
 }
@@ -1599,18 +1622,18 @@ static bool sg_pool_any_work(void) {
    it may: half the threads search at most), then on the shared queue. */
 static sg_task* sg_pool_steal(sg_worker* w, bool* searching) {
     if (!*searching) {
-        uint64_t state = __atomic_load_n(&sg_pool_state, __ATOMIC_SEQ_CST);
-        if (2 * (state >> 32) >= (uint64_t)__atomic_load_n(&sg_pool_most, __ATOMIC_ACQUIRE)) return NULL;
-        __atomic_add_fetch(&sg_pool_state, SG_SEARCHING, __ATOMIC_SEQ_CST);
+        uint64_t state = __atomic_load_n(&sg_pool.state, __ATOMIC_SEQ_CST);
+        if (2 * (state >> 32) >= (uint64_t)__atomic_load_n(&sg_pool.most, __ATOMIC_ACQUIRE)) return NULL;
+        __atomic_add_fetch(&sg_pool.state, SG_SEARCHING, __ATOMIC_SEQ_CST);
         *searching = true;
     }
-    int n = __atomic_load_n(&sg_pool_threads, __ATOMIC_ACQUIRE);
+    int n = __atomic_load_n(&sg_pool.threads, __ATOMIC_ACQUIRE);
     w->rand ^= w->rand << 13;
     w->rand ^= w->rand >> 17;
     w->rand ^= w->rand << 5;
     uint32_t start = w->rand % (uint32_t)n;
     for (int i = 0; i < n; i++) {
-        sg_worker* from = &sg_workers[(start + (uint32_t)i) % (uint32_t)n];
+        sg_worker* from = &sg_pool.workers[(start + (uint32_t)i) % (uint32_t)n];
         if (from == w) continue;
         sg_task* job = sg_ring_steal(w, from);
         if (!job && __atomic_load_n(&from->slot, __ATOMIC_ACQUIRE)) job = __atomic_exchange_n(&from->slot, NULL, __ATOMIC_ACQ_REL);
@@ -1631,7 +1654,7 @@ static bool sg_pool_round(sg_worker* l, bool wait) {
     if (wait && __atomic_load_n(&l->notified, __ATOMIC_ACQUIRE)) wait = false;
     bool was = sg_driving_now;
     sg_driving_now = true;
-    sg_pool_poll((int)(l - sg_workers), wait);
+    sg_pool_poll((int)(l - sg_pool.workers), wait);
     sg_driving_now = was;
     __atomic_add_fetch(&l->rounds, 1, __ATOMIC_RELEASE);
     __atomic_store_n(&l->polling, 0, __ATOMIC_RELEASE);
@@ -1641,27 +1664,30 @@ static bool sg_pool_round(sg_worker* l, bool wait) {
    program without one, until it is woken to search or its loop wakes tasks for it. It says
    whether it searches. */
 static bool sg_pool_park(sg_worker* w, bool searching) {
-    sg_mtx_lock(&sg_pool_lock);
-    uint64_t before = __atomic_fetch_sub(&sg_pool_state, (searching ? SG_SEARCHING : 0) + 1, __ATOMIC_SEQ_CST);
+    sg_mtx_lock(&sg_pool.lock);
+    uint64_t before = __atomic_fetch_sub(&sg_pool.state, (searching ? SG_SEARCHING : 0) + 1, __ATOMIC_SEQ_CST);
     __atomic_store_n(&w->asleep, true, __ATOMIC_RELAXED);
     __atomic_store_n(&w->notified, false, __ATOMIC_RELEASE);
-    w->next_asleep = sg_pool_asleep;
-    sg_pool_asleep = w;
-    sg_mtx_unlock(&sg_pool_lock);
-    if (searching && before >> 32 == 1 && sg_pool_any_work()) sg_pool_notify(NULL);
+    w->next_asleep = sg_pool.asleep;
+    sg_pool.asleep = w;
+    sg_mtx_unlock(&sg_pool.lock);
+    /* A last look where no thread searches now, whether this one did or not (choice 4118). One that
+       did not, as enough others did when it had nothing left, was still counted awake when they
+       stopped: a task put since then found every thread awake and nobody searching, and woke none. */
+    if (before >> 32 == (searching ? 1 : 0) && sg_pool_any_work()) sg_pool_notify(NULL);
     /* Counted asleep only after that look: a task put while this thread searched woke nobody,
        and the thread that put it may be asleep by now. */
     sg_live_idle();
-    sg_mtx_lock(&sg_pool_lock);
+    sg_mtx_lock(&sg_pool.lock);
     for (;;) {
         if (w->notified) {
-            sg_mtx_unlock(&sg_pool_lock);
+            sg_mtx_unlock(&sg_pool.lock);
             if (sg_pool_poll) sg_watch_wake();
             return true;
         }
         if (__atomic_load_n(&sg_pool_poll, __ATOMIC_ACQUIRE)) {
             w->driving = true;
-            sg_mtx_unlock(&sg_pool_lock);
+            sg_mtx_unlock(&sg_pool.lock);
             /* In the tests a pause here gives the clock's watch time to be in a round of this
                loop when the thread is woken (see `sg_pool_round`). */
             SG_LINGER();
@@ -1670,7 +1696,7 @@ static bool sg_pool_park(sg_worker* w, bool searching) {
             while (!sg_pool_round(w, true)) sg_pause();
             bool up = sg_drive_up;
             sg_drive_up = false;
-            sg_mtx_lock(&sg_pool_lock);
+            sg_mtx_lock(&sg_pool.lock);
             w->driving = false;
             if (w->notified || !sg_worker_has(w)) {
                 /* Counted by whoever told it, or asleep again: the count the answer of the loop
@@ -1679,21 +1705,21 @@ static bool sg_pool_park(sg_worker* w, bool searching) {
                 continue;
             }
             /* The loop woke tasks for this thread: it is awake again, not searching. */
-            for (sg_worker** p = &sg_pool_asleep; *p; p = &(*p)->next_asleep) {
+            for (sg_worker** p = &sg_pool.asleep; *p; p = &(*p)->next_asleep) {
                 if (*p == w) {
                     *p = w->next_asleep;
                     break;
                 }
             }
             __atomic_store_n(&w->asleep, false, __ATOMIC_SEQ_CST);
-            __atomic_add_fetch(&sg_pool_state, 1, __ATOMIC_SEQ_CST);
+            __atomic_add_fetch(&sg_pool.state, 1, __ATOMIC_SEQ_CST);
             if (!up) sg_live_up();
-            sg_mtx_unlock(&sg_pool_lock);
+            sg_mtx_unlock(&sg_pool.lock);
             sg_watch_wake();
             if (sg_ring_len(w) > SG_SHARE_AT) sg_pool_notify(NULL);
             return false;
         }
-        sg_cnd_wait(&w->wake, &sg_pool_lock);
+        sg_cnd_wait(&w->wake, &sg_pool.lock);
     }
 }
 /* The next task of this thread: its slot, its ring, the shared queue; the shared queue first
@@ -1755,7 +1781,7 @@ static SG_THREAD_MAIN(sg_worker_main, self) {
         bool wake = false;
         if (searching) {
             searching = false;
-            wake = __atomic_fetch_sub(&sg_pool_state, SG_SEARCHING, __ATOMIC_SEQ_CST) >> 32 == 1 && sg_pool_any_work();
+            wake = __atomic_fetch_sub(&sg_pool.state, SG_SEARCHING, __ATOMIC_SEQ_CST) >> 32 == 1 && sg_pool_any_work();
         }
         /* Nobody waits on this thread's loop while it runs the task, which may be long: it looks
            every 61 tasks, and the clock's thread looks when it does not (`sg_pool_watch`). */
@@ -1788,58 +1814,62 @@ static void sg_pool_put(sg_task* job) {
         return;
     }
     const char* at = job->at;
-    sg_mtx_lock(&sg_pool_lock);
+    sg_mtx_lock(&sg_pool.lock);
     sg_pool_size();
-    job->next = NULL;
-    if (sg_pool_last) sg_pool_last->next = job;
-    else sg_pool_first = job;
-    sg_pool_last = job;
-    __atomic_add_fetch(&sg_pool_shared, 1, __ATOMIC_SEQ_CST);
-    sg_mtx_unlock(&sg_pool_lock);
+    sg_task* before = sg_pool.newest;
+    sg_pool.newest = job;
+    if (before) {
+        before->next = NULL;
+        if (sg_pool.last) sg_pool.last->next = before;
+        else sg_pool.first = before;
+        sg_pool.last = before;
+    }
+    __atomic_add_fetch(&sg_pool.shared, 1, __ATOMIC_SEQ_CST);
+    sg_mtx_unlock(&sg_pool.lock);
     sg_pool_notify(at);
 }
 /* The threads the pool has, a loop of the network for each (see `NET_ASYNC_RUNTIME`). */
 static int sg_pool_count(void) {
-    sg_mtx_lock(&sg_pool_lock);
+    sg_mtx_lock(&sg_pool.lock);
     sg_pool_size();
-    int most = sg_pool_most;
-    sg_mtx_unlock(&sg_pool_lock);
+    int most = sg_pool.most;
+    sg_mtx_unlock(&sg_pool.lock);
     return most;
 }
 /* The loops of the network are open (`poll` and `kick`): every thread of the pool starts, since a
    socket may go on the loop of any, and those asleep on their condition go to wait on their loop. */
 static void sg_pool_drive(void (*poll)(int i, bool wait), void (*kick)(int i), const char* at) {
-    sg_mtx_lock(&sg_pool_lock);
+    sg_mtx_lock(&sg_pool.lock);
     sg_pool_size();
     __atomic_store_n(&sg_pool_kick, kick, __ATOMIC_RELEASE);
     __atomic_store_n(&sg_pool_poll, poll, __ATOMIC_SEQ_CST);
-    for (sg_worker* w = sg_pool_asleep; w; w = w->next_asleep) sg_cnd_signal(&w->wake);
-    while (sg_pool_threads < sg_pool_most) {
-        __atomic_add_fetch(&sg_pool_state, SG_SEARCHING + 1, __ATOMIC_SEQ_CST);
+    for (sg_worker* w = sg_pool.asleep; w; w = w->next_asleep) sg_cnd_signal(&w->wake);
+    while (sg_pool.threads < sg_pool.most) {
+        __atomic_add_fetch(&sg_pool.state, SG_SEARCHING + 1, __ATOMIC_SEQ_CST);
         sg_live_up();
-        sg_pool_start(sg_pool_threads, at);
+        sg_pool_start(sg_pool.threads, at);
     }
-    sg_mtx_unlock(&sg_pool_lock);
+    sg_mtx_unlock(&sg_pool.lock);
 }
 /* The socket that goes on a loop now goes on that of the thread with the fewest, this thread's
    when it has no more than the others (1710); the count is its owner's until it is closed. */
 static int sg_pool_place(void) {
-    int n = __atomic_load_n(&sg_pool_most, __ATOMIC_ACQUIRE);
-    int start = sg_worker_now ? (int)(sg_worker_now - sg_workers) : 0;
+    int n = __atomic_load_n(&sg_pool.most, __ATOMIC_ACQUIRE);
+    int start = sg_worker_now ? (int)(sg_worker_now - sg_pool.workers) : 0;
     int best = start;
     int64_t fewest = INT64_MAX;
     for (int k = 0; k < n; k++) {
         int i = (start + k) % n;
-        int64_t c = __atomic_load_n(&sg_workers[i].sockets, __ATOMIC_RELAXED);
+        int64_t c = __atomic_load_n(&sg_pool.workers[i].sockets, __ATOMIC_RELAXED);
         if (c < fewest) {
             fewest = c;
             best = i;
         }
     }
-    __atomic_add_fetch(&sg_workers[best].sockets, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&sg_pool.workers[best].sockets, 1, __ATOMIC_RELAXED);
     return best;
 }
-static void sg_pool_unplace(int i) { __atomic_sub_fetch(&sg_workers[i].sockets, 1, __ATOMIC_RELAXED); }
+static void sg_pool_unplace(int i) { __atomic_sub_fetch(&sg_pool.workers[i].sockets, 1, __ATOMIC_RELAXED); }
 /* The watch, on the clock's thread (1711, 4091): a thread that has begun no task since the watch
    looked last, and holds others in its slot or its ring, has one more thread woken to take them;
    and the loop of one that is awake and has had no round since is looked at without waiting, and
@@ -1848,10 +1878,10 @@ static void sg_pool_unplace(int i) { __atomic_sub_fetch(&sg_workers[i].sockets, 
    again soon if so, later and later if not. */
 static bool sg_pool_watch(void) {
     bool driven = __atomic_load_n(&sg_pool_poll, __ATOMIC_SEQ_CST) != NULL;
-    int n = __atomic_load_n(&sg_pool_threads, __ATOMIC_ACQUIRE);
+    int n = __atomic_load_n(&sg_pool.threads, __ATOMIC_ACQUIRE);
     bool awake = false;
     for (int i = 0; i < n; i++) {
-        sg_worker* w = &sg_workers[i];
+        sg_worker* w = &sg_pool.workers[i];
         uint32_t ran = __atomic_load_n(&w->ran, __ATOMIC_RELAXED);
         if (sg_worker_has(w)) {
             awake = true;
@@ -2320,7 +2350,7 @@ static void sg_watch_wake(void) {
    slots before it sleeps. */
 static inline void sg_watch_slot(sg_worker* w) {
     if (!__atomic_load_n(&sg_watch_idle, __ATOMIC_SEQ_CST)) return;
-    if ((uint32_t)__atomic_load_n(&sg_pool_state, __ATOMIC_SEQ_CST) >= (uint32_t)__atomic_load_n(&sg_pool_most, __ATOMIC_ACQUIRE)) return;
+    if ((uint32_t)__atomic_load_n(&sg_pool.state, __ATOMIC_SEQ_CST) >= (uint32_t)__atomic_load_n(&sg_pool.most, __ATOMIC_ACQUIRE)) return;
     __atomic_store_n(&w->ran_seen, w->ran, __ATOMIC_RELAXED);
     sg_watch_wake();
 }
