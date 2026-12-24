@@ -1,0 +1,78 @@
+// A `try` or a `?? return` in the middle of a line, inside an arm of a `?:` or a `match` that is itself in
+// the middle of a line (choice 2340): the values that both lines hold with no name yet, texts and lists on
+// the heap, are let go on the way out.
+struct Word {
+    string text
+
+    nint eat(this, nint n) {
+        return this.text.length() + n
+    }
+}
+
+struct Row {
+    List<string> words
+
+    nint eat(this, nint n) {
+        return this.words.length() + n
+    }
+}
+
+Word word(string text) {
+    return Word { text = $"{text}, long enough to be on the heap".toString() }
+}
+
+Row row(string text) {
+    return Row { words = List<string> { $"{text}, long enough to be on the heap".toString(), $"{text} again, on the heap too".toString() } }
+}
+
+Result<nint, string> few(nint n) {
+    if n > 2 {
+        return Error($"{n} is too many".toString())
+    }
+    return Ok(n)
+}
+
+nint? found(nint n) {
+    return n > 2 ? null : n
+}
+
+Result<nint, string> conditional(nint n) {
+    return Ok(1 + word("a").eat(n > 0 ? 2 + word("b").eat(try few(n)) : 0))
+}
+
+Result<nint, string> matched(nint n) {
+    return Ok(1 + row("a").eat(match n {
+        0 => 0
+        1 => 2 + word("b").eat(1)
+        _ => 2 + row("b").eat(try few(n))
+    }))
+}
+
+Result<nint, string> nested(nint n) {
+    return Ok(1 + word("a").eat(n > 0 ? 2 + row("b").eat(match n {
+        1 => 0
+        _ => 3 + word("c").eat(try few(n)) + word("d").eat(try few(n + 1))
+    }) : 0))
+}
+
+nint missing(nint n) {
+    return 1 + word("a").eat(n > 0 ? 2 + row("b").eat(found(n) ?? return -1) : 0)
+}
+
+async Result<nint, string> later(nint n) {
+    await Task.delay(0)
+    return Ok(1 + word("a").eat(n > 0 ? 2 + word("b").eat(try few(n)) : 0))
+}
+
+string told(Result<nint, string> result) {
+    return match result {
+        Ok(n) => $"{n}".toString()
+        Error(text) => text
+    }
+}
+
+void main() {
+    for n in 0..5 {
+        print($"{n}: {told(conditional(n))}, {told(matched(n))}, {told(nested(n))}, {missing(n)}, {told(later(n).wait())}")
+    }
+}

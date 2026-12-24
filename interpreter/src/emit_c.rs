@@ -797,6 +797,8 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         kept_lines: HashMap::new(),
         kept_places: HashMap::new(),
         unwind: false,
+        line: 0,
+        lines: 0,
         head: false,
         hoist: None,
         exits: 0,
@@ -2170,10 +2172,6 @@ fn names_variable(expr: &Expr, name: &str) -> bool {
     found
 }
 
-/// Where the way out of a `try` or `?? return` written in its turn drops the values kept before
-/// it (see `Emitter::leave_in_turn`).
-const UNWIND: &str = "/*sg_unwind*/";
-
 /// How a line starts that gives room of the scratch block back.
 const SCRATCH_BACK: &str = "sg_scratch_back(";
 
@@ -3516,8 +3514,13 @@ struct Emitter<'a> {
     kept_places: HashMap<*const Expr, String>,
     /// The `try` or `?? return` about to be written is computed on a line of its own, in its
     /// turn, though not first in its statement (choice 2340): its way out starts with the mark
-    /// `UNWIND`, where `in_order` puts the drops of what it names before it.
+    /// of its line (`unwind_mark`), where `in_order` puts the drops of what it names before it.
     unwind: bool,
+    /// The number of the line being written, and how many there were. A `match`, a `?:` or a
+    /// `select` inside a larger expression writes its arms as lines of their own, and a way out of
+    /// an arm goes past what each of the lines around it keeps.
+    line: usize,
+    lines: usize,
     /// The expression about to be written is computed while nothing that would have to be
     /// freed is waiting in its statement: no value that owns something has been computed
     /// before it and is still unnamed. Only there can `try` and `?? return` leave the function,
@@ -12740,22 +12743,31 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Where a way out written in its turn drops the values that the line being written keeps
+    /// before it (see `leave_in_turn`).
+    fn unwind_mark(&self) -> String {
+        format!("/*sg_unwind {}*/", self.line)
+    }
+
     /// A `match`, a `?:` or a `select` inside a larger expression, written before the statement
     /// after the line `start`, which declares what `dest` names.
     fn branch_before(&mut self, expr: &'a Expr, head: bool, start: &str, dest: &Dest) -> Res<()> {
         let (pre, post) = (std::mem::take(&mut self.pre), std::mem::take(&mut self.post));
         // What the statement keeps so far is freed on every way out of an arm. Not first
         // in its statement, a way out also drops what `in_order` keeps before it, at the
-        // mark `UNWIND` (choice 2340).
+        // mark of this line (choice 2340).
         let kept = !post.is_empty() || !head;
         if kept {
-            let mut drop = if head { String::new() } else { format!("{UNWIND} ") };
+            let mut drop = if head { String::new() } else { format!("{} ", self.unwind_mark()) };
             drop.push_str(&newest_first(&post));
             self.scopes.push(vec![Local { name: String::new(), cname: String::new(), ty: Ty::Void, gone: false, drop: Some(drop) }]);
         }
         let (ways_out, gone) = (self.ways_out, self.gone());
         let mut text = format!("{start}\n");
+        self.lines += 1;
+        let line = std::mem::replace(&mut self.line, self.lines);
         let written = self.branch_stmt(expr, dest, 1, &mut text);
+        self.line = line;
         if kept {
             self.scopes.pop();
         }
@@ -13630,7 +13642,7 @@ impl<'a> Emitter<'a> {
 
     /// A `try` or a `?? return` in a part of a statement that is not computed first (choice
     /// 2340): computed on a line of its own before the statement, in its turn. `in_order` keeps
-    /// what comes before it under names, and its way out, which starts with the mark `UNWIND`,
+    /// what comes before it under names, and its way out, which starts with the mark of its line,
     /// drops what of those owns something; what has a name already is dropped as at any way out.
     fn leave_in_turn(&mut self, expr: &'a Expr) -> Res<String> {
         self.unwind = true;
@@ -13704,20 +13716,28 @@ impl<'a> Emitter<'a> {
             }
             // A way out of a part after a kept value drops it, newest first (choice 2340): the
             // value is not taken over before the parts after it are computed.
+            let mark = self.unwind_mark();
             for (kept, drop) in owned {
-                let marked = format!("{UNWIND} {drop}");
+                let marked = format!("{mark} {drop}");
                 for (index, part) in parts.iter_mut().enumerate().skip(kept + 1) {
                     if !part.leaves {
                         continue;
                     }
                     let (start, end) = (part.pre.0 + shifts[index], part.pre.1 + shifts[index]);
                     for line in &mut self.pre[start..end] {
-                        if line.contains(UNWIND) {
-                            *line = line.replace(UNWIND, &marked);
+                        if line.contains(&mark) {
+                            *line = line.replace(&mark, &marked);
                         }
                     }
-                    if part.value.contains(UNWIND) {
-                        part.value = part.value.replace(UNWIND, &marked);
+                    // In an async function the way out of an arm goes on after the body.
+                    for (at, block) in self.exit_blocks.iter_mut().enumerate().filter(|(_, block)| block.contains(&mark)) {
+                        let way = format!("goto sg_x{at};");
+                        if part.value.contains(&way) || self.pre[start..end].iter().any(|line| line.contains(&way)) {
+                            *block = block.replace(&mark, &marked);
+                        }
+                    }
+                    if part.value.contains(&mark) {
+                        part.value = part.value.replace(&mark, &marked);
                     }
                 }
             }
@@ -17718,7 +17738,7 @@ impl<'a> Emitter<'a> {
                 // The error of a `Result` is dropped: the `return` gives one of its own.
                 let mut pending = Vec::new();
                 if unwind {
-                    pending.push(UNWIND.to_string());
+                    pending.push(self.unwind_mark());
                 }
                 if let (true, Ty::Result(_, error)) = (*on_result, &left.ty) {
                     if self.droppable(error) {
@@ -17739,7 +17759,7 @@ impl<'a> Emitter<'a> {
             // that can wait or leave the function runs in an `if` of its own before the
             // statement, as on the right of `&&` and `||`.
             // Not first in its statement, it is computed there in its turn (choice 2340), and a
-            // way out on the right drops what was kept before it (`UNWIND`).
+            // way out on the right drops what was kept before it (`unwind_mark`).
             ExprKind::Coalesce { left, right, on_result } if may_leave_or_wait(right) => {
                 let error = match (&left.ty, on_result) {
                     (Ty::Result(_, error), true) => Some(&**error),
@@ -17856,7 +17876,7 @@ impl<'a> Emitter<'a> {
                     TryKind::Result(_) if self.in_test => {
                         let Ty::Result(_, error) = &inner.ty else { return Err(not_yet(expr.span, "`try` on this in a test")) };
                         let cause = format!("{temp}.u.v1.m_cause");
-                        let mut exit: Vec<String> = unwind.then(|| UNWIND.to_string()).into_iter().collect();
+                        let mut exit: Vec<String> = unwind.then(|| self.unwind_mark()).into_iter().collect();
                         exit.push(match &**error {
                             Ty::Str => format!("sg_test_failed(sg_view(&{cause}));"),
                             other => {
@@ -17889,7 +17909,7 @@ impl<'a> Emitter<'a> {
                 // What is returned is made of the opened value alone, so it can be written last,
                 // unless what is dropped before it may panic: the error is then held by a name, or
                 // by the frame.
-                let mut exit: Vec<String> = unwind.then(|| UNWIND.to_string()).into_iter().collect();
+                let mut exit: Vec<String> = unwind.then(|| self.unwind_mark()).into_iter().collect();
                 exit.extend(self.post.iter().rev().cloned());
                 let loses = matches!(kind, TryKind::Result(_)) && self.loses(&ret, !exit.is_empty());
                 if self.awaits.is_some() {
