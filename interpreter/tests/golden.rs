@@ -1891,7 +1891,8 @@ async void main() {
 /// the ring of its thread, and keeps the thread until one of them has run on the other, which goes to
 /// sleep at about that moment: the rounds begin after waits of many lengths, most of them short. The
 /// clock's thread, which looks at the rings and would hide a wake that is lost for a millisecond or
-/// more, does not look here. With the last look of the thread that goes to sleep left out, the program
+/// more, does not look here; and no thread rests before it goes to sleep, which would find the task too
+/// (choice 4129). With the last look of the thread that goes to sleep left out, the program
 /// stopped within a hundred thousand rounds nearly every time. A pool of two threads.
 /// It runs once more with 20 microseconds before a thread that did not search goes to sleep, where
 /// the other may stop searching and put a task: the program stopped 23 times of 24 while only a thread
@@ -1961,12 +1962,175 @@ async void main() {
     const WATCH: &str = "static bool sg_pool_watch(void) {\n";
     let c = sg::emit_c(PROGRAM, "no-wake-is-lost.sg", true).unwrap();
     assert_eq!(c.matches(WATCH).count(), 1, "the look of the clock's thread at the pool is not where this test leaves it out");
-    let c = c.replace(WATCH, &format!("{WATCH}    if (sg_pool.threads > 0) return true;\n"));
+    let c = format!("#define SG_POOL_REST 0\n{}", c.replace(WATCH, &format!("{WATCH}    if (sg_pool.threads > 0) return true;\n")));
     c_ends_on_two_threads(&c, "no-wake-is-lost", "true\n", "a task was put for a thread that went to sleep, and nobody woke it");
     const PARK: &str = "static bool sg_pool_park(sg_worker* w, bool searching) {\n";
     assert_eq!(c.matches(PARK).count(), 1, "a thread of the pool does not go to sleep where this test has it wait");
     let c = c.replace(PARK, &format!("{PARK}    for (int64_t end = sg_monotonic() + 20000; !searching && sg_monotonic() < end;) sg_pause();\n"));
     c_ends_on_two_threads(&c, "no-wake-is-lost-slowly", "true\n", "a task was put for a thread that went to sleep without a search, and nobody woke it");
+}
+
+/// A task from outside the pool ends the rest of a thread of the pool (choice 4129), which here would last
+/// ten seconds. A pool of two threads: in each round one runs a hundred brief tasks, beside which the other
+/// rests, and then computes until the task has run that `main` puts, after waits of many lengths.
+/// Without the word to the one that rests the first round took the ten seconds. It runs once more with 20
+/// microseconds between the last search of a thread and its rest, where `main` finds nobody to tell:
+/// with no look at the shared queue after that, a round took them in each run.
+#[cfg(not(windows))]
+#[test]
+fn compiled_a_task_from_outside_ends_a_rest() {
+    const PROGRAM: &str = r#"async void echoes(Channel<long> asked, Sender<long> back) {
+    while true {
+        var i = await asked.receiveAsync()
+        if i is null {
+            return
+        }
+        _ = await back.sendAsync(i)
+    }
+}
+
+async void answers(Channel<long> asked, shared atomic long done) {
+    while true {
+        var i = await asked.receiveAsync()
+        if i is null {
+            return
+        }
+        done.store(i)
+    }
+}
+
+async void drives(shared atomic long ready, shared atomic long done, shared atomic long stop) {
+    var asked = Channel<long>(1)
+    var back = Channel<long>(1)
+    var ask = asked.sender()
+    var tasks = TaskGroup()
+    tasks.add(echoes(asked, back.sender()))
+    long round = 0
+    while stop.load() == 0 {
+        round += 1
+        for i in 0..100 {
+            _ = await ask.sendAsync(i)
+            _ = await back.receiveAsync()
+        }
+        ready.store(round)
+        while done.load() < round {
+        }
+    }
+    ask = Channel<long>(1).sender()
+    await tasks.whenAll()
+}
+
+void main() {
+    long zero = 0
+    var ready = new shared atomic zero
+    var done = new shared atomic zero
+    var stop = new shared atomic zero
+    var asked = Channel<long>(1)
+    var ask = asked.sender()
+    var tasks = TaskGroup()
+    tasks.add(answers(asked, share done))
+    tasks.add(drives(share ready, share done, share stop))
+    long random = 1
+    long idled = 0
+    long longest = 0
+    var start = Instant.now()
+    for round in 1..30001 {
+        while ready.load() < round {
+        }
+        random = (random * 1103515245 + 12345) % 2147483648
+        long most = 1
+        for _ in 0..random / 4096 % 13 {
+            most *= 2
+        }
+        long x = 1
+        for i in 0..random / 65536 % most {
+            x = (x * 31 + i) % 1000003
+        }
+        idled += x % 2
+        if round == 30000 || start.elapsed().nanoseconds() > 5000000000 {
+            stop.store(1)
+        }
+        var sent = Instant.now()
+        _ = ask.send(round)
+        while done.load() < round {
+        }
+        long took = sent.elapsed().nanoseconds()
+        longest = took > longest ? took : longest
+        if stop.load() == 1 {
+            break
+        }
+    }
+    ask = Channel<long>(1).sender()
+    tasks.whenAll().wait()
+    print(idled >= 0 && longest < 5000000000)
+}
+"#;
+    const WHY: &str = "a task from outside the pool waited while a thread rested";
+    let c = format!("#define SG_POOL_REST 10000000000\n{}", sg::emit_c(PROGRAM, "ends-a-rest.sg", true).unwrap());
+    c_ends_on_two_threads(&c, "ends-a-rest", "true\n", WHY);
+    const RESTS: &str = "    sg_nap_init(&nap);\n    sg_nap* none = NULL;\n";
+    assert_eq!(c.matches(RESTS).count(), 1, "a thread of the pool does not begin to rest where this test has it wait");
+    let c = c.replace(RESTS, &format!("{RESTS}    for (int64_t end = sg_monotonic() + 20000; sg_monotonic() < end;) sg_pause();\n"));
+    c_ends_on_two_threads(&c, "ends-a-rest-slowly", "true\n", WHY);
+}
+
+/// No thread of the pool rests beside tasks that each compute for a while: the next wave of them needs it at once
+/// (choice 4129), nor between waves of sixteen that compute for ten microseconds each, where the few short tasks at
+/// the end of a wave once passed for all of it. The program ends with 3 where one rests. Beside tasks that only pass
+/// items on, one does.
+#[cfg(not(windows))]
+#[test]
+fn compiled_nobody_rests_beside_long_tasks() {
+    const PROGRAM: &str = r#"long computed(long place, long steps) {
+    ulong x = (ulong)place
+    for _ in 0..steps {
+        x = (x ^ (x >> 31)).wrappingMultiply(0x9E3779B97F4A7C15).wrappingAdd(1)
+    }
+    return (long)(x & 1023)
+}
+async void works(Channel<long> jobs, Sender<long> answers, long steps) {
+    while true {
+        var job = await jobs.receiveAsync()
+        if job is null {
+            return
+        }
+        _ = await answers.sendAsync(computed(job, steps))
+    }
+}
+async void main(List<string> args) {
+    long parts = long.parse(args[0]) ?? 0
+    long steps = long.parse(args[1]) ?? 0
+    long rounds = long.parse(args[2]) ?? 0
+    var jobs = Channel<long>((nint)parts)
+    var out = jobs.sender()
+    var answers = Channel<long>((nint)parts)
+    var group = TaskGroup()
+    for _ in 0..parts {
+        group.add(works(jobs.clone(), answers.sender(), steps))
+    }
+    long sum = 0
+    for r in 0..rounds {
+        for i in 0..parts {
+            _ = await out.sendAsync(r + i)
+        }
+        for _ in 0..parts {
+            sum += await answers.receiveAsync() ?? 0
+        }
+    }
+    out = Channel<long>(1).sender()
+    await group.whenAll()
+    print(sum)
+}
+"#;
+    const RESTS: &str = "sg_nap_sleep(&nap, SG_POOL_REST)";
+    let c = sg::emit_c(PROGRAM, "nobody-rests.sg", true).unwrap();
+    assert_eq!(c.matches(RESTS).count(), 1, "a thread of the pool does not rest where this test ends the program");
+    let c = c.replace(RESTS, "(_exit(3), false)");
+    let program = compile_c_on_threads(&c, 4, "nobody-rests");
+    for (parts, steps, rounds, ends_with) in [("4", "100000", "200", 0), ("16", "8000", "4000", 0), ("4", "0", "1000000", 3)] {
+        let ran = std::process::Command::new(&program).args([parts, steps, rounds]).output().unwrap();
+        assert_eq!(ran.status.code(), Some(ends_with), "{parts} parts of {steps} steps each");
+    }
 }
 
 /// Of the tasks that wait on the queue the threads of the pool share, the one woken last goes first,
@@ -2049,8 +2213,8 @@ fn c_ends_on_two_threads(c: &str, stem: &str, prints: &str, why: &str) {
     c_ends_on_threads(c, 2, stem, prints, why);
 }
 
-/// The same with a pool of so many threads.
-fn c_ends_on_threads(c: &str, threads: usize, stem: &str, prints: &str, why: &str) {
+/// The program of this C, with a pool of so many threads.
+fn compile_c_on_threads(c: &str, threads: usize, stem: &str) -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let work = root.join("target").join("compiled");
     std::fs::create_dir_all(&work).unwrap();
@@ -2058,6 +2222,12 @@ fn c_ends_on_threads(c: &str, threads: usize, stem: &str, prints: &str, why: &st
     std::fs::write(&c_file, c).unwrap();
     let cc = c_command().args(["-std=c11", "-O1"]).arg(format!("-DSG_POOL_MOST={threads}")).args(warnings("")).arg("-o").arg(&binary).args(c_input(&c_file)).args(system_libs(&work)).output().unwrap();
     assert!(cc.status.success(), "the C compiler rejected {stem}:\n{}", String::from_utf8_lossy(&cc.stderr));
+    binary
+}
+
+/// The same with a pool of so many threads.
+fn c_ends_on_threads(c: &str, threads: usize, stem: &str, prints: &str, why: &str) {
+    let binary = compile_c_on_threads(c, threads, stem);
     let mut child = std::process::Command::new(&binary).stdout(std::process::Stdio::piped()).spawn().unwrap();
     let started = std::time::Instant::now();
     let status = loop {

@@ -80,7 +80,16 @@ static sg_chan* sg_chan_new(int64_t cap, size_t size, size_t align, void (*drop)
     c->items = (unsigned char*)c + front;
     return c;
 }
-static inline unsigned char* sg_chan_slot(sg_chan* c, int64_t i) { return c->items + (size_t)((c->head + i) % c->cap) * c->size; }
+/* (No division: it takes as long as a lock on many processors of x86-64.) */
+static inline unsigned char* sg_chan_slot(sg_chan* c, int64_t i) {
+    int64_t at = c->head + i;
+    return c->items + (size_t)(at < c->cap ? at : at - c->cap) * c->size;
+}
+/* An item goes in or comes out. Most are one word, which is copied here and not by a call. */
+static inline void sg_chan_copy(void* to, const void* from, size_t size) {
+    if (__builtin_expect(size == 8, 1)) memcpy(to, from, 8);
+    else memcpy(to, from, size);
+}
 /* The mutex is held: the wait goes last in its list. */
 static void sg_chan_list(sg_chan* c, sg_chan_wait* w) {
     sg_chan_wait** first = w->sends ? &c->to_send : &c->to_receive;
@@ -183,7 +192,7 @@ static __attribute__((noinline)) void sg_chan_fill(sg_chan* c) {
 SG_CHAN_PART bool sg_chan_put(sg_chan* c, void* item) {
     if (c->to_receive && c->len == 0 && sg_chan_give(c, item)) return true;
     if (c->len == c->cap) return false;
-    memcpy(sg_chan_slot(c, c->len), item, c->size);
+    sg_chan_copy(sg_chan_slot(c, c->len), item, c->size);
     c->len++;
     sg_chan_wake(c, false, false);
     return true;
@@ -191,10 +200,19 @@ SG_CHAN_PART bool sg_chan_put(sg_chan* c, void* item) {
 /* The mutex is held: the first item comes out; false when there is none. */
 SG_CHAN_PART bool sg_chan_take(sg_chan* c, void* item) {
     if (c->len == 0) return false;
-    memcpy(item, sg_chan_slot(c, 0), c->size);
-    c->head = (c->head + 1) % c->cap;
+    sg_chan_copy(item, sg_chan_slot(c, 0), c->size);
+    c->head = c->head + 1 == c->cap ? 0 : c->head + 1;
     c->len--;
     if (c->to_send) sg_chan_fill(c);
+    return true;
+}
+/* A send or a receive the channel lets go on at once, as it does most of them, is done here, before anything is
+   made to wait by (choice 4130): whether it was. If not, the mutex stays held. The one that asks has an
+   end of the channel, which is there until after the unlock. */
+static bool sg_chan_now(sg_chan* c, bool sends, void* item) {
+    sg_mtx_lock(&c->m);
+    if (!(sends ? c->receivers != 0 && sg_chan_put(c, item) : sg_chan_take(c, item))) return false;
+    sg_mtx_unlock_kept(&c->m);
     return true;
 }
 /* One more end: a `Sender` (`sends`) or one more `Channel`. */
@@ -271,7 +289,7 @@ static void sg_chan_cut(sg_delay* d) {
     }
 }
 static void sg_chan_wait_init(sg_chan_wait* w, sg_chan* c, bool sends, void* item, sg_cancel* token, sg_sleeper* thread) {
-    memset(w, 0, sizeof *w);
+    sg_zero(w, sizeof *w);
     w->d.job = thread ? NULL : sg_job_now;
     w->d.over = sg_chan_cut;
     w->d.at = -1;
@@ -329,12 +347,12 @@ static void sg_chan_done(sg_chan_wait* w) {
    first. A channel that lets the wait go on is not left for a cancel. A sent item the channel
    does not take is dropped. */
 static int sg_chan_block(sg_chan* c, bool sends, void* item, sg_cancel* token, const char* loc) {
+    if (sg_chan_now(c, sends, item)) return 1;
     sg_sleeper s;
     sg_chan_wait w;
     sg_chan_wait_init(&w, c, sends, item, token, &s);
     bool slept = false;
     int result;
-    sg_mtx_lock(&c->m);
     for (;;) {
         if (sg_chan_try(c, &w)) {
             result = w.gave;
@@ -370,12 +388,11 @@ static int sg_chan_block(sg_chan* c, bool sends, void* item, sg_cancel* token, c
 static inline int sg_chan_send(sg_chan* c, void* item, sg_cancel* token, const char* loc) { return sg_chan_block(c, true, item, token, loc); }
 static inline int sg_chan_receive(sg_chan* c, void* out, sg_cancel* token, const char* loc) { return sg_chan_block(c, false, out, token, loc); }
 /* `await sender.sendAsync(item)`, `await channel.receiveAsync()`, in the frame of the async
-   function: the work is looked at where it starts (`sg_chan_look`) and each time the task is woken
-   (`sg_chan_ready`), until it is done (SG_OVER, with `gave`) or cancelled (SG_CANCELLED). */
-static bool sg_chan_look(sg_chan_wait* w) {
+   function: the work is looked at where it starts (`sg_chan_start`) and each time the task is woken
+   (`sg_chan_ready`), until it is done (SG_OVER, with `gave`) or cancelled (SG_CANCELLED). The first of
+   the two below has the mutex, and lets go of it. */
+static bool sg_chan_look_held(sg_chan_wait* w) {
     sg_chan* c = w->chan;
-    sg_mtx_lock(&c->m);
-    if (w->listed) sg_chan_unlist(c, w);
     bool done = true;
     if (w->handed || sg_chan_try(c, w)) {
         w->state = SG_OVER;
@@ -385,10 +402,16 @@ static bool sg_chan_look(sg_chan_wait* w) {
     } else {
         done = false;
     }
-    sg_mtx_unlock(&c->m);
+    sg_mtx_unlock_kept(&c->m);
     if (done) sg_chan_done(w);
     else sg_job_waits(w->d.job, w->loc);
     return done;
+}
+static bool sg_chan_look(sg_chan_wait* w) {
+    sg_chan* c = w->chan;
+    sg_mtx_lock(&c->m);
+    if (w->listed) sg_chan_unlist(c, w);
+    return sg_chan_look_held(w);
 }
 /* The task asks whether its wait is over right after the look that put it in the list. Unless one woke
    it meanwhile a second look would see the same, so it waits at once; a wake that comes after this has
@@ -406,9 +429,18 @@ static bool sg_chan_ready(sg_chan_wait* w) {
     sg_chan_done(w);
     return true;
 }
-static inline void sg_chan_start(sg_chan_wait* w, sg_chan* c, bool sends, void* item, bool told, sg_cancel* token, const char* loc) {
+__attribute__((noinline)) static void sg_chan_start_wait(sg_chan_wait* w, sg_chan* c, bool sends, void* item, bool told, sg_cancel* token, const char* loc) {
     sg_chan_wait_init(w, c, sends, item, token, NULL);
     w->told = told;
     w->loc = loc;
-    w->fresh = !sg_chan_look(w);
+    w->fresh = !sg_chan_look_held(w);
+}
+/* Of a wait that is over at once only how it went is written, and nothing else is read. */
+static inline void sg_chan_start(sg_chan_wait* w, sg_chan* c, bool sends, void* item, bool told, sg_cancel* token, const char* loc) {
+    if (__builtin_expect(sg_chan_now(c, sends, item), 1)) {
+        w->state = SG_OVER;
+        w->gave = 1;
+        return;
+    }
+    sg_chan_start_wait(w, c, sends, item, told, token, loc);
 }
