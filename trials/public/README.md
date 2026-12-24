@@ -35,7 +35,7 @@ not a character changed; only those of SG are ours.
   `coro-prime-sieve` joined on 23 December 2026 with the module of tasks: 5 in 0.27 s, 3-m in 0.42 s, 3 in 0.56 s, 4 in
   1.64 s, 1 in 2.92 s (Rust; medians of five).
 - **The inputs** are the site's: its largest where that runs for no more than a few seconds. The second inputs are
-  others of its own.
+  others of its own, but for `coro-prime-sieve`, which has 8000 (see [Changed since](#changed-since)).
 - **The programs of SG** follow the steps of the Rust program in the same order.
 
 ## What to know before reading the tables
@@ -75,3 +75,5 @@ python3 trials/measure.py public/nbody     # one
 
 - **`coro-prime-sieve`** was added on 23 December 2026 (choice 4096), before SG's program had been measured. The
   programs of the core stayed as they were.
+- Its second input is 8000 since 24 December 2026 (choice 4115). The 1000 it had was run while SG was being mended, which a
+  second input never is.
