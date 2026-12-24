@@ -45,7 +45,7 @@ measured together, and [their page](std/README.md) says why each case is there (
 | [std/time](std/time) | Ten million moments written in ISO 8601, 100 MB of RFC 3339 read, a million moments in a time zone, the clock read ten million times, five million dates of HTTP written and read; SG, Go and Rust | 153, choice 4307 |
 | [std/random](std/random) | A hundred million numbers, as many in a range and from 0 to 1, 100 MB of bytes, ten million numbers shuffled, a million tokens and a million codes of the system's bytes; SG, Go and Rust | 153, choice 4318 |
 | [std/streams](std/streams) | 100 MB copied through the contracts of a stream, 64 KB and 16 bytes at a time and through a reader that wraps another; bytes in memory added up through them, called and awaited; SG, Go and Rust | choices 2944-2954, 4318 |
-| [std/log](std/log) | A million lines, a hundred million that are off, a million from four tasks | 153 |
+| [std/log](std/log) | A million lines, a hundred million that are off, a million from four tasks, half a million lines of JSON with ten fields, and as many of a logger that has them; SG, Go and Rust | 153, choice 4319 |
 | [std/uuid](std/uuid) | Ten million ids of version 4 and of version 7 made, fifty million written and fifty million read, five million put in order; SG, Go and Rust | choices 4042, 4306 |
 | [std/url](std/url) | A million addresses read and taken apart, five million links put on the address of a page, five million addresses made from values; SG, Go and Rust | choices 4042, 4306 |
 | [std/decimal](std/decimal) | Ten million amounts read, a hundred million additions, twenty million lines of an invoice with their tax rounded, ten million divisions, twenty million written; SG, Go and Rust | choices 4042, 4307 |

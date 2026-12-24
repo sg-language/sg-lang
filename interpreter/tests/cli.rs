@@ -3981,9 +3981,11 @@ fn the_trials_of_import_and_requests() {
 /// A way of running a program: the exit code, the output and the standard error.
 type Run<'a> = dyn Fn(&[&str]) -> (i32, String, String) + 'a;
 
-/// The trial of `std`'s log (choices 1667, 1670), run small, interpreted and compiled: each line
-/// on the standard error is a time to the millisecond, `INFO ` and the message; the lines of four
-/// tasks are whole lines, every message there once; a line that is off writes nothing.
+/// The trial of `std`'s log (choices 1667, 1670, 4319), run small, interpreted and compiled: each line
+/// on the standard error is a time to the millisecond, `INFO ` and the message, or one of JSON with the
+/// values of its template and of its logger under `fields`; the lines of several tasks are whole lines,
+/// every message there once; a line that is off, by its level or its category, writes nothing and makes
+/// nothing of what it would have said.
 #[test]
 fn the_trial_of_log() {
     if !has_compiler() {
@@ -4020,20 +4022,73 @@ fn the_trial_of_log() {
         seen.sort();
         seen
     };
+    // The lines of JSON after their time, which is held to its form.
+    let json = |error: &str| -> Vec<String> {
+        error
+            .lines()
+            .map(|line| {
+                let rest = line.strip_prefix("{\"time\":\"").unwrap_or_else(|| panic!("{line:?}"));
+                assert_eq!((&rest[4..5], &rest[10..11], &rest[23..26]), ("-", "T", "Z\","), "{line:?}");
+                rest[26..].to_string()
+            })
+            .collect()
+    };
     let runs: [&Run<'_>; 2] = [&interpreted, &compiled];
     for run in runs {
-        let (code, output, error) = run(&["lines", "3"]);
+        let (code, output, error) = run(&["lines", "3", "short"]);
         assert_eq!((code, output.as_str()), (0, "lines 3\n"));
         assert_eq!(messages(&error), ["request 0 took 0 ms", "request 1 took 7 ms", "request 2 took 14 ms"]);
-        assert_eq!(run(&["off", "1000"]), (0, "lines 0 of 1000\nsum 499500\n".to_string(), String::new()));
-        let (code, output, error) = run(&["tasks", "100"]);
-        assert_eq!((code, output.as_str()), (0, "lines 100\n"));
-        let mut expected: Vec<String> =
-            (0..4).flat_map(|task| (0..25).map(move |i| format!("task {task} request {i} took {} ms", i * 7 % 1000))).collect();
-        expected.sort();
-        assert_eq!(messages(&error), expected);
+        // A tab somebody else sent is written as `\t`; letters past ASCII and quotes as they are.
+        let (code, output, error) = run(&["lines", "5", "long"]);
+        assert_eq!((code, output.as_str()), (0, "lines 5\n"));
+        let long = messages(&error);
+        assert!(long[0].starts_with("request 0 from Mozilla/5.0 (Macintosh; "), "{long:?}");
+        assert!(long[0].ends_with(r#" "Şirket Tarayıcısı"\tsürüm 4.1 (kurumsal; İstanbul)"#), "{long:?}");
+        assert_eq!(long[4], long[0].replace("request 0 ", "request 4 "));
+        assert_eq!(run(&["off", "1000", "program"]), (0, "lines 0 of 1000\nsum 499500\n".to_string(), String::new()));
+        // The text of a line that is off is never made.
+        assert_eq!(run(&["off", "1000", "category"]), (0, "lines 0 of 1000\ndescribed 0\nsum 499500\n".to_string(), String::new()));
+        // The last task takes what is left over.
+        for (count, many, shares) in [("100", "4", vec![25; 4]), ("100", "7", vec![14, 14, 14, 14, 14, 14, 16]), ("3", "1", vec![3])] {
+            let (code, output, error) = run(&["tasks", count, many]);
+            assert_eq!((code, output), (0, format!("lines {count}\n")));
+            let mut expected: Vec<String> = shares
+                .iter()
+                .enumerate()
+                .flat_map(|(task, &share)| (0..share).map(move |i| format!("task {task} request {i} took {} ms", i * 7 % 1000)))
+                .collect();
+            expected.sort();
+            assert_eq!(messages(&error), expected);
+        }
+        let (code, output, error) = run(&["fields", "2", "short"]);
+        assert_eq!((code, output.as_str()), (0, "lines 2\n"));
+        assert_eq!(
+            json(&error)[1],
+            r#""level":"info","message":"POST /orders/1842 gave 201 in 7.125 ms: 31 bytes to 198.51.100.23, user 1 with okhttp/4.12, trace 00f067aa0ba902b7, cached false","#.to_string()
+                + r#""template":"{method} {path} gave {status} in {ms} ms: {bytes} bytes to {client}, user {user} with {agent}, trace {trace}, cached {cached}","#
+                + r#""fields":{"method":"POST","path":"/orders/1842","status":201,"ms":7.125,"bytes":31,"client":"198.51.100.23","user":1,"agent":"okhttp/4.12","trace":"00f067aa0ba902b7","cached":false}}"#
+        );
+        let (code, output, error) = run(&["fields", "2", "long"]);
+        assert_eq!((code, output.as_str()), (0, "lines 2\n"));
+        assert!(json(&error)[1].contains(r#"Mobile Safari/537.36 \"買い物\"\tアプリ 12.4.1","trace":"00f067aa0ba902b7","cached":false}}"#), "{error}");
+        let (code, output, error) = run(&["context", "2", "ten"]);
+        assert_eq!((code, output.as_str()), (0, "lines 2\n"));
+        assert_eq!(
+            json(&error)[1],
+            r#""level":"info","category":"shop.http","message":"request 1 took 7 ms","template":"request {request} took {ms} ms","#.to_string()
+                + r#""fields":{"request":1,"ms":7,"service":"orders","version":"4.12.0","host":"ist-web-07","region":"eu-central-1","zone":"eu-central-1b","#
+                + r#""pid":4821,"shard":12,"canary":false,"weight":0.25,"trace":"4bf92f3577b34da6"}}"#
+        );
+        let (code, output, error) = run(&["context", "1", "two"]);
+        assert_eq!((code, output.as_str()), (0, "lines 1\n"));
+        assert_eq!(
+            json(&error),
+            [r#""level":"info","category":"shop.http","message":"served","template":"served","fields":{"service":"orders","version":"4.12.0"}}"#]
+        );
     }
-    assert_eq!(compiled(&["lines", "many"]).0, 2, "a wrong use");
+    for wrong in [&["lines", "many", "short"][..], &["lines", "3"], &["tasks", "3", "0"], &["fields", "3", "ten"], &["context", "3", "short"]] {
+        assert_eq!(compiled(wrong).0, 2, "a wrong use: {wrong:?}");
+    }
 }
 
 /// The trial of the network (choices 1678-1682), run small, interpreted and compiled, async and

@@ -4,7 +4,15 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
-# `log` and `env_logger` as people use them, with their default features (choice 1667).
+# `log` and `env_logger` as people use them, with their default features (choice 1667), and `tracing` with
+# `tracing-subscriber` for the lines of JSON, which `env_logger` does not write; each line is written by itself. With the
+# feature `appender` all of it is `tracing`, and `tracing-appender` writes the lines on a thread of its own (choice 4319).
 [dependencies]
-log = "0.4.35"
 env_logger = "0.11.12"
+log = "0.4.35"
+tracing = "0.1.45"
+tracing-appender = { version = "0.2.6", optional = true }
+tracing-subscriber = { version = "0.3.24", features = ["json"] }
+
+[features]
+appender = ["dep:tracing-appender"]

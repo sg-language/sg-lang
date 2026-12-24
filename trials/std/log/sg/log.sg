@@ -1,19 +1,59 @@
-// `log`: `std`'s log measured (choices 1553, 1629-1637, 1667, 1670). Three ways of using it:
+// `log`: `std`'s log measured (choices 1553, 1629-1637, 1667, 1670, 4319). Five ways of using it:
 //
-//     log lines COUNT    COUNT lines at the level Info, `request 12 took 84 ms`
-//     log off COUNT      COUNT lines at the level Debug while the log writes from Info: none is
-//                        written, and the text of none is made
-//     log tasks COUNT    four tasks at once, each writing a quarter of COUNT lines at the level
-//                        Info, `task 2 request 12 took 84 ms`
+//     log lines COUNT short|long     COUNT lines at the level Info, `request 12 took 84 ms`; `long`,
+//                                    `request 12 from ` and the name of a browser of about 190 bytes,
+//                                    with quotes, a tab and letters past ASCII
+//     log off COUNT program|category COUNT lines at the level Debug while the log writes from Info:
+//                                    none is written, and the text of none is made; `category`, the
+//                                    log writes from Debug, and the category of the lines from Info,
+//                                    and what the lines would say takes long to make
+//     log tasks COUNT TASKS          TASKS tasks at once, each writing its share of COUNT lines at
+//                                    the level Info, `task 2 request 12 took 84 ms`
+//     log fields COUNT short|long    COUNT lines of JSON, each with ten fields of its own; `long`,
+//                                    two of them texts of about 200 bytes
+//     log context COUNT ten|two      COUNT lines of JSON of a logger that was given ten fields once,
+//                                    `request 12 took 84 ms`; `two`, two fields, and `served`
 //
 // The lines go to the standard error, each `2026-11-21T20:15:03.123Z INFO  ` and the message, one
 // whole line from one call. Each prints on the standard output how many lines it wrote (`off`, how
-// many it did not, and the sum of the numbers it would have written). A wrong use is told on the
-// standard error, with exit code 2.
+// many it did not, how often it made what `category` says, and the sum of the numbers it would have
+// written). A wrong use is told on the standard error, with exit code 2.
+
+List<string> agents(bool longer) {
+    if longer {
+        return List<string> {
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0 \"Şirket Tarayıcısı\"\tsürüm 4.1 (kurumsal; İstanbul)",
+            "Mozilla/5.0 (Linux; Android 16; SM-S938B Build/BP2A.250605.031; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/143.0.7499.52 Mobile Safari/537.36 \"買い物\"\tアプリ 12.4.1",
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 \"Épicerie du marché\"\tversion 7.3 (build 2291; fr_FR; scale 3.00)",
+            "Mozilla/5.0 (compatible; \"Жучок\"\t2.1; +https://bot.example.com/about; crawl-delay 10; contact robots@example.com) AppleWebKit/537.36 (KHTML, like Gecko; HeadlessChrome/143.0.0.0)"
+        }
+    }
+    return List<string> { "curl/8.9", "okhttp/4.12", "Go-http-client/2.0", "node" }
+}
+
+List<string> paths(bool longer) {
+    if longer {
+        return List<string> {
+            "/search?q=%C3%A7ay+barda%C4%9F%C4%B1&sort=price&from=0&to=2500&colour=blue&colour=green&size=small&size=large&seller=all&in_stock=true&shipping=free&view=grid&page=17&per_page=48&ref=campaign-2026-12",
+            "/api/v2/shops/istanbul-kadikoy/products/1842/reviews?include=author%2Cphotos%2Canswers&rating=4%2C5&language=tr%2Cen&sort=newest&cursor=eyJpZCI6MTg0MiwidCI6MTc5ODExNjgyOH0%3D&limit=50&fields=title%2Ctext",
+            "/files/2026/12/24/exports/orders-2026-12-01-to-2026-12-24-all-branches-with-returns-and-discounts.csv?signature=2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae&expires=1798203600&download=1",
+            "/login?next=%2Faccount%2Forders%2F1842%3Ftab%3Dinvoices%26print%3D1&error=session_expired&locale=tr-TR&utm_source=newsletter&utm_medium=email&utm_campaign=yeni-y%C4%B1l&utm_content=button-2&device=4f53cda18c2b"
+        }
+    }
+    return List<string> { "/", "/orders/1842", "/products?page=2", "/basket" }
+}
 
 void lines(long count) {
     for i in 0..count {
         Log.info($"request {i} took {i * 7 % 1000} ms")
+    }
+    print($"lines {count}")
+}
+
+void longLines(long count) {
+    var names = agents(true)
+    for i in 0..count {
+        Log.info($"request {i} from {names[(nint)(i % 4)]}")
     }
     print($"lines {count}")
 }
@@ -27,6 +67,26 @@ void off(long count) {
     print($"lines 0 of {count}\nsum {sum}")
 }
 
+// What a line that looks for a mistake says: all of an order.
+string described(read List<string> items, ref long times) {
+    times += 1
+    return string.join(", ", items)
+}
+
+void offCategory(long count) {
+    Log.setLevel(LogLevel.Debug)
+    Log.setLevelOf("shop.orders", LogLevel.Info)
+    var log = Log.of("shop.orders")
+    var items = paths(true)
+    long times = 0
+    long sum = 0
+    for i in 0..count {
+        log.debug($"order {i} has {described(items, ref times)}")
+        sum += i * 7 % 1000
+    }
+    print($"lines 0 of {count}\ndescribed {times}\nsum {sum}")
+}
+
 long work(long task, long count) {
     for i in 0..count {
         Log.info($"task {task} request {i} took {i * 7 % 1000} ms")
@@ -34,31 +94,94 @@ long work(long task, long count) {
     return count
 }
 
-void tasks(long count) {
-    var a = Task.run(work, 0, count / 4)
-    var b = Task.run(work, 1, count / 4)
-    var c = Task.run(work, 2, count / 4)
-    var d = Task.run(work, 3, count - count / 4 * 3)
-    long written = a.wait() + b.wait() + c.wait() + d.wait()
+void tasks(long count, long many) {
+    var running = List<Task<long>>()
+    for task in 0..many {
+        // The last one takes what is left over.
+        running.add(Task.run(work, task, task < many - 1 ? count / many : count - count / many * (many - 1)))
+    }
+    long written = 0
+    for part in Task.whenAll(running).wait() {
+        written += part
+    }
     print($"lines {written}")
 }
 
+void fields(long count, bool longer) {
+    Log.setFormat(LogFormat.Json)
+    var methods = List<string> { "GET", "POST", "PUT", "DELETE" }
+    var allPaths = paths(longer)
+    var statuses = List<int> { 200, 201, 204, 404 }
+    var clients = List<string> { "203.0.113.7", "198.51.100.23", "192.0.2.144", "2001:db8::17" }
+    var allAgents = agents(longer)
+    var traces = List<string> { "4bf92f3577b34da6", "00f067aa0ba902b7", "a3ce929d0e0e4736", "53995c3f42cd8ad8" }
+    for i in 0..count {
+        nint at = (nint)(i % 4)
+        var method = read methods[at]
+        var path = read allPaths[at]
+        int status = statuses[at]
+        double ms = (double)(i * 7 % 1000) + 0.125
+        long bytes = i * 31 % 100_000
+        var client = read clients[at]
+        long user = i % 10_007
+        var agent = read allAgents[at]
+        var trace = read traces[at]
+        bool cached = i % 3 == 0
+        Log.info($"{method} {path} gave {status} in {ms} ms: {bytes} bytes to {client}, user {user} with {agent}, trace {trace}, cached {cached}")
+    }
+    print($"lines {count}")
+}
+
+void contextOfTen(long count) {
+    Log.setFormat(LogFormat.Json)
+    var log = Log.of("shop.http").with("service", "orders").with("version", "4.12.0").with("host", "ist-web-07")
+        .with("region", "eu-central-1").with("zone", "eu-central-1b").with("pid", 4821).with("shard", 12)
+        .with("canary", false).with("weight", 0.25).with("trace", "4bf92f3577b34da6")
+    for request in 0..count {
+        long ms = request * 7 % 1000
+        log.info($"request {request} took {ms} ms")
+    }
+    print($"lines {count}")
+}
+
+void contextOfTwo(long count) {
+    Log.setFormat(LogFormat.Json)
+    var log = Log.of("shop.http").with("service", "orders").with("version", "4.12.0")
+    for _ in 0..count {
+        log.info($"served")
+    }
+    print($"lines {count}")
+}
+
 void main(List<string> args) {
-    bool known = args.length() == 2 && (args[0] == "lines" || args[0] == "off" || args[0] == "tasks")
-    long count = -1
-    if known {
-        count = long.parse(args[1]) ?? -1
-    }
-    if count < 0 {
-        printError("usage: log lines COUNT | off COUNT | tasks COUNT")
-        exit(2)
-    }
+    var way = args.length() == 3 ? $"{args[0]} {args[2]}".toString() : ""
+    long count = args.length() == 3 ? long.parse(args[1]) ?? -1 : -1
+    long many = args.length() == 3 && args[0] == "tasks" ? long.parse(args[2]) ?? -1 : -1
     Log.setLevel(LogLevel.Info)
-    if args[0] == "lines" {
+    if count < 0 {
+        wrong()
+    } else if way == "lines short" {
         lines(count)
-    } else if args[0] == "off" {
+    } else if way == "lines long" {
+        longLines(count)
+    } else if way == "off program" {
         off(count)
+    } else if way == "off category" {
+        offCategory(count)
+    } else if many > 0 && many <= 1024 {
+        tasks(count, many)
+    } else if way == "fields short" || way == "fields long" {
+        fields(count, way == "fields long")
+    } else if way == "context ten" {
+        contextOfTen(count)
+    } else if way == "context two" {
+        contextOfTwo(count)
     } else {
-        tasks(count)
+        wrong()
     }
+}
+
+void wrong() {
+    printError("usage: log lines COUNT short|long | off COUNT program|category | tasks COUNT TASKS | fields COUNT short|long | context COUNT ten|two")
+    exit(2)
 }
