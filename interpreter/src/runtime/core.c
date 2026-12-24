@@ -1465,6 +1465,7 @@ static inline void sg_mtx_destroy(sg_mtx* m) { (void)m; }
 static inline void sg_mtx_lock(sg_mtx* m) { AcquireSRWLockExclusive(m); }
 static inline void sg_mtx_unlock(sg_mtx* m) { ReleaseSRWLockExclusive(m); }
 static inline void sg_mtx_soon(sg_mtx* m) { (void)m; }
+#define sg_mtx_unlock_kept sg_mtx_unlock
 static inline bool sg_mtx_trylock(sg_mtx* m) { return TryAcquireSRWLockExclusive(m) != 0; }
 typedef sg_mtx sg_core_mtx;
 #define SG_CORE_MTX_INIT SG_MTX_INIT
@@ -1791,6 +1792,18 @@ static inline void sg_mtx_unlock(sg_mtx* m) {
 }
 static inline bool sg_mtx_trylock(sg_mtx* m) {
     return !(__atomic_load_n(&m->word, __ATOMIC_RELAXED) & SG_MTX_TAKEN) && !(__atomic_fetch_or(&m->word, SG_MTX_TAKEN, __ATOMIC_ACQUIRE) & SG_MTX_TAKEN);
+}
+/* A lock given back by one that keeps what it is in until after the call, as the end of a `lock` block does: its value is
+   owned by, or lent to, the code around the block. It takes its bit out of the word and leaves the others, which costs less than
+   an exchange that compares (choice 4127). One that went to sleep between the look and that is not woken by it, so it takes the
+   lock once more, to give it back in the longer way; where another has taken it meanwhile, that one's word tells it of the
+   sleeper. */
+__attribute__((noinline)) static void sg_mtx_unlock_late(sg_mtx* m) {
+    if (sg_mtx_trylock(m)) sg_mtx_unlock_wanted(m);
+}
+static inline void sg_mtx_unlock_kept(sg_mtx* m) {
+    if (__builtin_expect(__atomic_load_n(&m->word, __ATOMIC_RELAXED) != SG_MTX_TAKEN, 0)) sg_mtx_unlock_wanted(m);
+    else if (__builtin_expect(__atomic_fetch_sub(&m->word, SG_MTX_TAKEN, __ATOMIC_RELEASE) != SG_MTX_TAKEN, 0)) sg_mtx_unlock_late(m);
 }
 /* Before a lock that the one that has it is about to give back: whoever was told by it, at the end of
    its block, does not write to the lock at once, which would send its unlock the longer way. */

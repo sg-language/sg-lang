@@ -26,7 +26,9 @@ static SG_THREAD_MAIN(lets_go, unused) {
         for (int k = 0; k < 3; k++) {
             sg_mtx_lock(&b->lock);
             b->sum++;
-            sg_mtx_unlock(&b->lock);
+            /* This thread is still counted among those that have the block. */
+            if (k % 2) sg_mtx_unlock(&b->lock);
+            else sg_mtx_unlock_kept(&b->lock);
         }
         sg_mtx_lock(&b->lock);
         bool last = --b->left == 0;
@@ -103,7 +105,8 @@ static SG_THREAD_MAIN(uneven, which) {
         if (x % 100 == 0) {
             for (int k = 0; k < 4; k++) sg_pause_for(SG_LOOKS);
         }
-        sg_mtx_unlock(&uneven_lock);
+        if (i % 2) sg_mtx_unlock(&uneven_lock);
+        else sg_mtx_unlock_kept(&uneven_lock);
     }
     return SG_THREAD_END;
 }
@@ -120,6 +123,32 @@ static SG_THREAD_MAIN(keeps, unused) {
         sg_mtx_unlock(&uneven_lock);
     }
     return SG_THREAD_END;
+}
+/* One goes to sleep just as the lock is given back by one that keeps it, after that one's look at the word (`sg_mtx_unlock_kept`):
+   it is woken, by that one, for there is nobody else who would, or by another that took the lock meanwhile. */
+static sg_mtx kept_lock = SG_MTX_INIT;
+static int kept_times;
+static SG_THREAD_MAIN(sleeps_late, unused) {
+    (void)unused;
+    sg_mtx_lock(&kept_lock);
+    kept_times++;
+    sg_mtx_unlock_kept(&kept_lock);
+    return SG_THREAD_END;
+}
+static void gives_back_late(bool taken_meanwhile) {
+    sg_thread late[2];
+    int before = kept_times, count = taken_meanwhile ? 2 : 1;
+    sg_mtx_lock(&kept_lock);
+    for (int i = 0; i < count; i++) {
+        if (sg_thread_start(&late[i], sleeps_late, NULL, false) != 0) hurt("no thread");
+    }
+    while (!sg_mtx_first(__atomic_load_n(&kept_lock.word, __ATOMIC_RELAXED))) sg_yield();
+    if (__atomic_fetch_sub(&kept_lock.word, SG_MTX_TAKEN, __ATOMIC_RELEASE) == SG_MTX_TAKEN) hurt("nobody sleeps");
+    if (taken_meanwhile) sg_mtx_lock(&kept_lock);
+    sg_mtx_unlock_late(&kept_lock);
+    if (taken_meanwhile) sg_mtx_unlock_kept(&kept_lock);
+    for (int i = 0; i < count; i++) sg_thread_join(late[i]);
+    if (kept_times != before + count) hurt("two had a lock that was given back late at once");
 }
 static SG_THREAD_MAIN(asks, unused) {
     (void)unused;
@@ -249,6 +278,7 @@ int main(void) {
 #if !defined(_WIN32)
     turns = 20 * 3;
     run_all(keeps, 1, asks, 3);
+    for (int i = 0; i < 200; i++) gives_back_late(i % 2);
 #endif
 
     run_all(tells, 2, is_told, 1);
@@ -263,7 +293,7 @@ int main(void) {
     sg_cnd_destroy(&has_room);
     sg_cnd_destroy(&has_some);
 #if !defined(_WIN32)
-    if (queue_lock.word || uneven_lock.word || has_room.first || has_some.first) hurt("a lock is left taken");
+    if (queue_lock.word || uneven_lock.word || kept_lock.word || has_room.first || has_some.first) hurt("a lock is left taken");
 #endif
     puts("ok");
     return 0;
