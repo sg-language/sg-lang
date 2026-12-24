@@ -13,7 +13,7 @@ stands beside them. How anything here is measured is in [How it is measured](../
   threads set, no capacity a program would not name, no turn given away by hand.
 - **Each runs alone**, in a process of its own, so that a slow one cannot hide behind the others.
 - **The number of tasks is a word of the command**, and the first input and the second lie at the two ends of it: a million
-  tasks and a thousand, one pair of tasks and a thousand pairs. A scheduler that is quick with one is often slow with the
+  tasks and a thousand, one pair of tasks and four hundred pairs. A scheduler that is quick with one is often slow with the
   other.
 - They are in [`measure.py`](../measure.py) (`TASKS_OPERATIONS`) with their sizes, and were merged before the first number
   was taken (choice 4057). A case changed after that is named [below](#changed-since).
@@ -45,8 +45,8 @@ once more.
 
 | Operation | What it does | Why it is here | SG, Go, Rust, and what to know |
 |---|---|---|---|
-| `ping-pong` | COUNT pairs of tasks, of which one asks and the other answers | A task woken by another, the commonest event in a program of tasks. One pair cannot use two cores; a thousand pairs can | `Channel`; `chan`; `tokio::sync::mpsc`; room for one |
-| `stream` | One task sends numbers to another, through a channel with room for COUNT | A reader and a worker. With room for 100 a task sleeps seldom, with room for one each time | The same |
+| `ping-pong` | COUNT pairs of tasks, of which one asks and the other answers | A task woken by another, the commonest event in a program of tasks. One pair cannot use two cores; hundreds can | `Channel`; `chan`; `tokio::sync::mpsc`; room for one |
+| `stream` | One task sends numbers to another, through a channel with room for COUNT | A reader and a worker. With room for 100 a task sleeps seldom, with room for three again and again | The same |
 | `many-senders` | COUNT tasks send to one | Many who write one log or one connection | The same, room for 100 |
 | `workers` | One task sends jobs, COUNT tasks take them from one channel | The pool of workers every service has | Rust takes `async-channel`, since Tokio's channel has one receiver |
 | `select` | One task receives from two channels at once, each with room for COUNT | Work, or the word to stop, whichever comes | `select`; `select`; `tokio::select!` |
@@ -132,10 +132,13 @@ python3 trials/service.py                  # the service asked at a steady rate;
 
 ## Changed since
 
-The programs and the measured inputs: nothing. Two of the second inputs, both on 24 December 2026, because the old ones were run while SG was being
+The programs and the measured inputs: nothing. Eight of the second inputs, all on 24 December 2026, because the old ones were run while SG was being
 mended, and a second input is there to show a case nobody looked at. Those in their place had not been run when they were chosen.
 
 | Operation | Second input before | Now | Choice |
 |---|---|---|---|
 | `lock-when` | room for 1 | room for 2 | [4113](../../design/decisions/2026-12-24.md#the-clock-is-left-asleep) |
 | `group` | 1000 tasks | 2000 tasks | [4115](../../design/decisions/2026-12-24.md#a-word-that-is-read-not-written) |
+| `stream`, `select` | room for 1 | room for 3 | [4123](../../design/decisions/2026-12-24.md#an-item-goes-to-the-one-that-waits) |
+| `ping-pong`, `timeout` | 1000 pairs | 400 pairs | [4123](../../design/decisions/2026-12-24.md#an-item-goes-to-the-one-that-waits) |
+| `many-senders`, `workers` | 1000 tasks | 400 tasks | [4123](../../design/decisions/2026-12-24.md#an-item-goes-to-the-one-that-waits) |

@@ -44,11 +44,20 @@ struct sg_chan_wait {
        taken out of it by a waker. */
     bool parked;
     bool woke;
+    /* What was waited for was done by one of the other kind (`sg_chan_hand`). */
+    bool handed;
+    /* Put in its list by the first look, and not looked at since (`sg_chan_first`). */
+    bool fresh;
     int cut;
     int state;
     int gave;
-    /* Where an async task waits: the place of the panic when every task waits (`sg_awake`). */
-    const char* loc;
+    union {
+        /* Where an async task waits: the place of the panic when every task waits (`sg_awake`). */
+        const char* loc;
+        /* Of a `select`, which keeps that place itself: whether an arm may still be handed to, one
+           word for all its arms. Beside `loc`, since a `select` clears a wait for each arm. */
+        int* open;
+    };
 };
 SG_COLD static _Noreturn void sg_chan_huge(int64_t cap, size_t size, const char* loc) {
     sg_panicf(loc, "a channel with room for %lld items of %llu bytes does not fit in memory", (long long)cap, (unsigned long long)size);
@@ -109,6 +118,85 @@ static void sg_chan_wake(sg_chan* c, bool sends, bool all) {
         if (!all) return;
     }
 }
+/* The mutex is held: whether the work of a wait may be done for it. Of the arms of a `select` one
+   alone may be, and only while all of them wait: the one that closes `open` has that right. */
+static inline bool sg_chan_may_hand(sg_chan_wait* w) {
+    if (!w->parked) return true;
+#ifdef SG_PAUSE_WAKES
+    /* Two times of three as if the `select` were still putting its arms in their lists, where it is
+       woken in place of being handed to: a moment too short for a test to meet. */
+    static uint32_t asked = 0;
+    if (__atomic_fetch_add(&asked, 1, __ATOMIC_RELAXED) % 3) return false;
+#endif
+    int open = 1;
+    return __atomic_load_n(w->open, __ATOMIC_RELAXED)
+        && __atomic_compare_exchange_n(w->open, &open, 0, false, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+}
+/* The mutex is held, and the item is where it goes: the wait is over, and the one woken has nothing
+   left to do here (choice 4121). `handed` is the last that is touched of the wait: a task that sees
+   it goes on without the mutex, and its frame may be gone. */
+static void sg_chan_hand(sg_chan* c, sg_chan_wait* w) {
+    sg_chan_unlist(c, w);
+    w->gave = 1;
+    if (w->thread) {
+        sg_sleeper_tell(w->thread);
+    } else {
+        SG_WAKE_PAUSE();
+        sg_wake(w->d.job);
+    }
+    __atomic_store_n(&w->handed, 1, __ATOMIC_RELEASE);
+}
+/* The mutex is held, and the ring is empty: the item goes to the one that waits for it, if that is
+   alone. Of many that wait each would be given one, and the sender would never wait for room: a
+   thousand would run at once on every core, in place of a few after each other where they are.
+   The item takes no room, so where its sender was woken for room, the next one is told of it. */
+static __attribute__((noinline)) bool sg_chan_give(sg_chan* c, void* item) {
+    sg_chan_wait* w = c->to_receive;
+    if (w->next || !sg_chan_may_hand(w)) return false;
+    memcpy(w->item, item, c->size);
+    sg_chan_hand(c, w);
+    sg_chan_wake(c, true, false);
+    return true;
+}
+/* The mutex is held, and an item was taken out of the ring: that of the first that waits to send
+   goes in at the end. Not where another waits to receive: that one would have to be woken as well,
+   for the item that went in, and the two would part to two cores. There the one that sends is woken
+   alone, and wakes the other as it puts its item in. */
+static __attribute__((noinline)) void sg_chan_fill(sg_chan* c) {
+    sg_chan_wait* w = c->to_send;
+    if (c->to_receive || !sg_chan_may_hand(w)) {
+        sg_chan_wake(c, true, false);
+        return;
+    }
+    memcpy(sg_chan_slot(c, c->len), w->item, c->size);
+    c->len++;
+    sg_chan_hand(c, w);
+}
+/* Each of the two below stands in two places. GCC makes calls of them, which costs a channel with room
+   for many up to 9 in 100; Clang chooses well by itself, and forced it is the slower by 6. */
+#if defined(__GNUC__) && !defined(__clang__)
+#define SG_CHAN_PART __attribute__((always_inline)) static inline
+#else
+#define SG_CHAN_PART static inline
+#endif
+/* The mutex is held: the item goes in, to one that waits or in the ring; false when it is full. */
+SG_CHAN_PART bool sg_chan_put(sg_chan* c, void* item) {
+    if (c->to_receive && c->len == 0 && sg_chan_give(c, item)) return true;
+    if (c->len == c->cap) return false;
+    memcpy(sg_chan_slot(c, c->len), item, c->size);
+    c->len++;
+    sg_chan_wake(c, false, false);
+    return true;
+}
+/* The mutex is held: the first item comes out; false when there is none. */
+SG_CHAN_PART bool sg_chan_take(sg_chan* c, void* item) {
+    if (c->len == 0) return false;
+    memcpy(item, sg_chan_slot(c, 0), c->size);
+    c->head = (c->head + 1) % c->cap;
+    c->len--;
+    if (c->to_send) sg_chan_fill(c);
+    return true;
+}
 /* One more end: a `Sender` (`sends`) or one more `Channel`. */
 static sg_chan* sg_chan_more(sg_chan* c, bool sends) {
     sg_mtx_lock(&c->m);
@@ -156,19 +244,12 @@ static bool sg_chan_try(sg_chan* c, sg_chan_wait* w) {
             w->dropped = w->item;
             return true;
         }
-        if (c->len == c->cap) return false;
-        memcpy(sg_chan_slot(c, c->len), w->item, c->size);
-        c->len++;
+        if (!sg_chan_put(c, w->item)) return false;
         w->gave = 1;
-        sg_chan_wake(c, false, false);
         return true;
     }
-    if (c->len > 0) {
-        memcpy(w->item, sg_chan_slot(c, 0), c->size);
-        c->head = (c->head + 1) % c->cap;
-        c->len--;
+    if (sg_chan_take(c, w->item)) {
         w->gave = 1;
-        sg_chan_wake(c, true, false);
         return true;
     }
     if (c->senders == 0) {
@@ -273,6 +354,10 @@ static int sg_chan_block(sg_chan* c, bool sends, void* item, sg_cancel* token, c
         sg_mtx_unlock(&c->m);
         sg_sleeper_wait(&s, loc);
         sg_mtx_lock(&c->m);
+        if (w.handed) {
+            result = w.gave;
+            break;
+        }
         if (w.listed) sg_chan_unlist(c, &w);
     }
     sg_mtx_unlock(&c->m);
@@ -285,15 +370,14 @@ static int sg_chan_block(sg_chan* c, bool sends, void* item, sg_cancel* token, c
 static inline int sg_chan_send(sg_chan* c, void* item, sg_cancel* token, const char* loc) { return sg_chan_block(c, true, item, token, loc); }
 static inline int sg_chan_receive(sg_chan* c, void* out, sg_cancel* token, const char* loc) { return sg_chan_block(c, false, out, token, loc); }
 /* `await sender.sendAsync(item)`, `await channel.receiveAsync()`, in the frame of the async
-   function: the work is looked at where it starts and each time the task is woken
+   function: the work is looked at where it starts (`sg_chan_look`) and each time the task is woken
    (`sg_chan_ready`), until it is done (SG_OVER, with `gave`) or cancelled (SG_CANCELLED). */
-static bool sg_chan_ready(sg_chan_wait* w) {
-    if (w->state != SG_WAITING) return true;
+static bool sg_chan_look(sg_chan_wait* w) {
     sg_chan* c = w->chan;
     sg_mtx_lock(&c->m);
     if (w->listed) sg_chan_unlist(c, w);
     bool done = true;
-    if (sg_chan_try(c, w)) {
+    if (w->handed || sg_chan_try(c, w)) {
         w->state = SG_OVER;
     } else if (sg_chan_park(c, w)) {
         w->state = SG_CANCELLED;
@@ -306,9 +390,25 @@ static bool sg_chan_ready(sg_chan_wait* w) {
     else sg_job_waits(w->d.job, w->loc);
     return done;
 }
+/* The task asks whether its wait is over right after the look that put it in the list. Unless one woke
+   it meanwhile a second look would see the same, so it waits at once; a wake that comes after this has
+   the task run again (choice 4122). */
+static inline bool sg_chan_first(bool* fresh, sg_task* job) {
+    if (!*fresh) return false;
+    *fresh = false;
+    return __atomic_load_n(&job->state, __ATOMIC_ACQUIRE) == SG_RUNNING;
+}
+static bool sg_chan_ready(sg_chan_wait* w) {
+    if (w->state != SG_WAITING) return true;
+    if (sg_chan_first(&w->fresh, w->d.job)) return false;
+    if (!__atomic_load_n(&w->handed, __ATOMIC_ACQUIRE)) return sg_chan_look(w);
+    w->state = SG_OVER;
+    sg_chan_done(w);
+    return true;
+}
 static inline void sg_chan_start(sg_chan_wait* w, sg_chan* c, bool sends, void* item, bool told, sg_cancel* token, const char* loc) {
     sg_chan_wait_init(w, c, sends, item, token, NULL);
     w->told = told;
     w->loc = loc;
-    (void)sg_chan_ready(w);
+    w->fresh = !sg_chan_look(w);
 }
