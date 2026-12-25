@@ -3420,9 +3420,8 @@ fn the_trial_of_time() {
     }
 }
 
-/// The trials of `std`'s command line, environment and paths (choices 1795-1802), run small: the SG
-/// programs, interpreted and compiled, print what `clap`, `std::env` and `std::path` print for the
-/// same words.
+/// The trials of `std`'s command line, environment and paths (choices 1795-1802, 4322), run small: the SG programs,
+/// interpreted and compiled, print what those of Go and Rust print for the same words.
 #[test]
 fn the_trials_of_command_line_environment_and_path() {
     if !has_compiler() {
@@ -3463,8 +3462,12 @@ fn the_trials_of_command_line_environment_and_path() {
                 (vec!["read", "SG_TRIAL_TEXT", "1000"], "reads 1000\nbytes 24000\n"),
             ],
             _ => vec![
-                (vec!["many", "1000"], "paths 1000\nbytes 23559\nnames 9045\nextensions 3271 in 849\nfolders 13514\n"),
-                (vec!["many", "1000", "join"], "paths 1000\nbytes 23559\nnames 9045\nextensions 3271 in 849\nfolders 13514\n"),
+                (vec!["push", "1000", "usual"], "paths 1000\nbytes 23484\nnames 8970\nextensions 3175 in 821\nfolders 13514\n"),
+                (vec!["join", "1000", "usual"], "paths 1000\nbytes 23484\nnames 8970\nextensions 3175 in 821\nfolders 13514\n"),
+                (vec!["push", "1000", "deep"], "paths 1000\nbytes 275806\nnames 19049\nextensions 3500 in 861\nfolders 255757\n"),
+                (vec!["join", "1000", "deep"], "paths 1000\nbytes 275806\nnames 19049\nextensions 3500 in 861\nfolders 255757\n"),
+                (vec!["inside", "2000", "usual"], "names 2000\nrefused 192\nbytes 65646\n"),
+                (vec!["inside", "2000", "deep"], "names 2000\nrefused 166\nbytes 527410\n"),
             ],
         };
         // A path is joined with `\` on Windows, and a variable there holds UTF-16.
@@ -3473,6 +3476,10 @@ fn the_trials_of_command_line_environment_and_path() {
                 vec!["show", "logs/report.txt", "/report.txt", "café/日本.tar.gz", "./build.sg"],
                 "logs/report.txt: report.txt .txt logs logs/report.txt/more.txt\n/report.txt: report.txt .txt / /report.txt/more.txt\n\
                  café/日本.tar.gz: 日本.tar.gz .gz café café/日本.tar.gz/more.txt\n./build.sg: build.sg .sg . ./build.sg/more.txt\n",
+            ));
+            cases.push((
+                vec!["safe", "2026/report.txt", "../report.txt", "/etc/passwd", "a/../../report.txt", ""],
+                "2026/report.txt: /srv/uploads/2026/report.txt\n../report.txt: refused\n/etc/passwd: refused\na/../../report.txt: refused\n: refused\n",
             ));
         }
         if cfg!(unix) && module == "environment" {
@@ -3486,7 +3493,7 @@ fn the_trials_of_command_line_environment_and_path() {
         let wrong: &[&str] = match module {
             "command_line" => &["--verbos", "zip", "src"],
             "environment" => &["read", "SG_TRIAL_TEXT", "many"],
-            _ => &["many", "1000", "glue"],
+            _ => &["push", "1000", "wide"],
         };
         assert_eq!(compiled(wrong).0, 2, "{module}: a wrong use");
         assert_eq!(interpreted(wrong).0, 2, "{module}: a wrong use, interpreted");

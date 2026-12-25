@@ -1,6 +1,7 @@
 # std: the system
 
-The modules of `std` that ask the system for what it keeps and what it runs, each alone, in SG, Go and Rust. The first is `files`, with its folders (choice 4321).
+The modules of `std` that ask the system for what it keeps and what it runs, each alone, in SG, Go and Rust: `files`, with its folders
+(choice 4321), and `path`, `environment` and `command_line` (choice 4322).
 The modules of [text and data](README.md) and those of [bytes](bytes.md) have pages of their own, and how anything here is measured is in
 [How it is measured](../../benchmarks/method.md).
 
@@ -10,12 +11,15 @@ The modules of [text and data](README.md) and those of [bytes](bytes.md) have pa
 - **The work is the system's, and the way to it is the library's.** One read costs the system the same in every language. How many times it is asked, how much is
   copied on the way and what is made for each name is up to the library, and that is what is measured here.
 - **Many small files are not one large one.** With one the bytes count; with many the opening, the asking and the closing do. So each stands here for itself.
-- **Each is the call people know**: that of Go's library and of Rust's, or of the crate nearly every program of Rust takes where its library has none, written as its documentation shows it, with nothing
+- **A path is made for every file and every page asked for**, a variable and a command line are read when a program begins. They are small, and stand here because each is in every program, and because a tool that
+  is started a thousand times by a script pays for its beginning a thousand times.
+- **Each is the call people know**: that of Go's library and of Rust's, or of the package or crate nearly every program takes where the library has none, written as its documentation shows it, with nothing
   tuned.
-- They are in [`measure.py`](../measure.py), `std/files`, with their inputs.
+- They are in [`measure.py`](../measure.py), `std/files`, `std/path`, `std/environment` and `std/command_line`, with their inputs.
 
-**What had been seen before.** Nothing: no case of `files` had been run in any of the three languages when it was put here, but to see that they say the same and to choose how many times each does its work.
-The second inputs are not run while SG is mended (choice 4057).
+**What had been seen before.** Of `files` nothing: no case of it had been run in any of the three languages when it was put here, but to see that they say the same and to choose how many times each does its work.
+Paths pushed and joined, a variable read and a usual command line were run in SG and Rust on 23 November 2026, the last two for their memory alone; what they told is in [the library](../../benchmarks/library.md). Those
+of paths have other names in them since, and `inside` is new, as are all three in Go. **The second inputs** are not run while SG is mended (choice 4057).
 
 ## files
 
@@ -69,6 +73,68 @@ about 2 GB, and may be deleted at any time.
 whose time is the system's, and which was [held to `inotifywait` and `fswatch`](../../design/decisions/2026-11-27.md#slice-199) where it was built; locks of files, links and modes, which a program asks for once; and the
 search for a pattern in many files, which is [`grep`](../README.md).
 
+## path
+
+`Path` of `std.files`; `path/filepath` in Go; `std::path` in Rust. A path is a text in all three, and none of these calls asks the system anything.
+
+| Operation | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `push` | A path built from its folders and a name, a part after another onto one text, then taken apart into its name, its extension and its folder | A program that walks a folder, unpacks an archive or answers with a file does it for each one | 5,000,000 paths of one to four folders with short names, a fifth of them from the root | 1,000,000 paths of eight to fifteen folders, whose names are long and past ASCII: the bytes copied, and the way back to the last `/`, are what is left |
+| `join` | The same, but each part joined into a new text | How most code is written, since it needs no text to add to: `Path.join(folder, name)` | The same paths | The same deep paths: each part copies all that is before it once more |
+| `inside` **new** | A name from outside joined to a folder, unless it leads out of it | A file asked for, a form with a file, an entry of an archive: the check that is forgotten | 10,000,000 names, a thousand over and over, one in ten of which leads out, by a `..`, by a `/` before it or by more `..` than it has folders | 2,000,000 deep names: whoever asks part by part, or letter by letter, does so for 250 bytes |
+
+The parts are drawn from lists in the program, by the same small generator from the seed 1, and what the paths came to is printed: their bytes, and those of each kind of part.
+
+**The builds.** Go has one. Rust has one, and the same [tuned](../../benchmarks/method.md). Both count.
+
+**Whom it favours, and what to know.**
+
+- **Go has no call that adds to a path where it lies.** Whoever has all the parts gives them to `filepath.Join` at once, so that is its `push`. It makes one text of them, of the length they need, where SG's and Rust's
+  grows with each part.
+- **`filepath.Join` cleans what it joined**, taking `.`, `..` and `//` out of it, each time. SG and Rust join what they are given as it is written. In `join` Go so looks at the whole path once for each part.
+- **`inside` favours Go and Rust, on purpose of SG's.** Go has `filepath.IsLocal`. Rust has no call, and its program is the one people write: every part of the name must be an ordinary one (`Component::Normal`). SG's
+  `Path.joinInside` refuses more, the same on every system: names Windows would take for something else (`CON`, `a:b`, `a.`), empty parts and characters of control. So it looks at each character. What is refused here is
+  refused by all three.
+- **Rust gives an extension without its `.`**, which its program counts, so that the bytes are the same. Where the three take a path apart in ways of their own (`a/file.`, `logs/`), nothing is measured; the
+  differences stand in [the library](../../benchmarks/library.md#path).
+
+## environment
+
+`Environment.get` of `std.os`; `os.LookupEnv` in Go; `std::env::var` in Rust.
+
+| Operation | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `read` | One variable read, over and over | Settings of a service come this way. A program should read them once, when it begins; many read them at each request, and it should not matter | A list of folders of 63 bytes, 5,000,000 times | A value of 4 KB, a certificate or a list of rights, in the middle of a thousand variables, 1,000,000 times: Kubernetes gives a program seven for each service beside it, and whoever looks for one from the first to the last goes past five hundred |
+
+**The builds.** Go has one. Rust has one, and the same tuned. Both count.
+
+**Whom it favours, and what to know.**
+
+- **It favours Go**, which puts the variables into a map when the first is asked for, and gives a value where it lies. SG and Rust look through them all, as C's `getenv` does, and give a new text each time, which is the program's
+  own. Rust also takes a lock, since its library can set a variable while another thread reads one; SG has no call that sets one.
+- **SG and Rust look whether the value is UTF-8**, and Go does not. SG gives a value that is not as text too, with a character for each such byte (choice 1950), and Rust says it is none.
+
+## command_line
+
+`CommandLine` of `std.commandline`; [`pflag`](https://github.com/spf13/pflag) in Go, the parser under Cobra, which `docker`, `kubectl` and `gh` are written with; [`clap`](https://github.com/clap-rs/clap) in Rust, with its
+`derive`. The program is the front of a packer of files, `pack [OPTIONS] FORMAT FOLDER [FILES]...`: four flags, three options, two words in their places and the rest. It packs nothing, and prints what it read.
+
+| Operation | What it does | Why it is here | First input | Second input, and why |
+|---|---|---|---|---|
+| `usual` | The program started, its command line read, what it read printed | A tool in a script, in a build, in `xargs`: started for each file, it has to begin and to end quickly | `-vfn --level=9 -o out.zip zip src -xa*.tmp --exclude *.log notes.txt -- -odd.txt -`: every way people write one, 1,000 starts | The same with `--exlude`: the error, with the option it takes to be meant, and the exit code 2 |
+| `words` | The same with a long command line | `tool *` in a full folder, and `xargs` | 10,000 names of files, 300 starts | `--exclude` with a pattern 10,000 times, 300 starts: values of an option in place of words, twice as many |
+
+**The builds.** Go has one, `pflag`: the `flag` of its own library reads neither `-vfn` nor `-xa*.tmp`, and stops at the first word that is no option. Rust has `clap`, as most of its programs do, and once more
+[`lexopt`](https://github.com/blyxxyz/lexopt), a parser as small as SG's, with the help written by hand (choice 1796); each also tuned. All of them count.
+
+**Whom it favours, and what to know.**
+
+- **What is measured is mostly the start of a program.** To read thirteen words takes a few microseconds, and the system needs hundreds of times that to begin a program and to clear up after it. That is what the user of a tool waits for, and here
+  a language shows what it does before `main` and how large its programs are.
+- **The program is started by [`once.c`](../once.c), one after another** (choice 4322), and the times are those of all the starts together. The memory is the mean of theirs.
+- **Each checks as much as its library does.** `clap` and SG look for the option that was meant, when one is not known; `lexopt` and `pflag` do not, but `pflag` writes the whole help beside the error, where the others write a few lines.
+- **The help is each library's own**, so only the exit code of `--help` is held to be the same.
+
 ## Running
 
 ```sh
@@ -76,3 +142,5 @@ python3 trials/measure.py std/files            # checked, then measured
 python3 trials/measure.py std/files --closing  # the second inputs
 python3 trials/measure.py std/files --check    # only that every build says the same
 ```
+
+`std/path`, `std/environment` and `std/command_line` in the place of `std/files` do the same.

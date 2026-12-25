@@ -91,6 +91,8 @@ was run).
 - **What is taken**, of each run: the time on the clock; the time of the processor, in the program and in the system
   for it, on every core together, so that a collector or a pool working beside the program is counted; and the most
   memory it held (its peak resident set). The tables show the median, and the lowest and the highest time.
+- **A program that is over in a moment** is started many times, one after another, by [`trials/once.c`](../trials/once.c) (choice 4322): a program that
+  only reads its command line. Its case says how many times, the times are those of all the starts together, and the memory is the mean of theirs.
 - **What is kept.** Every run's numbers, the seed, the machine, the versions of the tools and the command that built
   each program go into one file, and the tables are made from that file alone: `--tables FILE` makes them again.
 - **How each is built.** SG with `sg build --release`, and once more with its arithmetic checked (the C of `sg emit-c`

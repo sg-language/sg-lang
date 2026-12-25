@@ -1,5 +1,5 @@
 //! `command_line`: `std`'s command line measured against `clap` and `lexopt` (choices 1553, 1637,
-//! 1795-1798). The program is the front of a packer of files, `pack [OPTIONS] FORMAT FOLDER
+//! 1795-1798, 4322). The program is the front of a packer of files, `pack [OPTIONS] FORMAT FOLDER
 //! [FILES]...`: four flags, three options (`--exclude` may be given again), two words in their
 //! places and the rest. It packs nothing; it prints what it read, one line for each name:
 //!

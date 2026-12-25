@@ -1,5 +1,5 @@
 //! `environment`: `std`'s variables of the environment measured against `std::env` (choices 1553,
-//! 1637, 1795, 1799). Two ways of using them:
+//! 1637, 1795, 1799, 4322). Two ways of using them:
 //!
 //!     environment get NAME...          each variable as text: `NAME value`, `NAME missing`, or
 //!                                      `NAME not text` when what it holds is not UTF-8

@@ -52,15 +52,17 @@ name in that folder so that 20,000 of them stay within the length of a command l
 (1857), as Go is of one marked `no Go`, where its library has no call for what is asked (4305). A help each library words its own way is held
 only to its exit code (1798). `std/environment` reads `SG_TRIAL_TEXT` and `SG_TRIAL_BYTES` (not
 UTF-8, which each language answers its own way), which every program is given, and `SG_TRIAL_MISSING`,
-which none is (1799). A trial written in SG
+which none is (1799); a case marked `crowded` has a thousand variables more, one of them of 4 KB (4322). The work of
+`std/command_line` is over in microseconds, so a case marked `1000 starts` starts its program so many times, one after
+another, and shows the time of all of them and the mean of their memory; one marked `refused` must end with the code of a wrong
+use (4322). A trial written in SG
 alone, as every trial is from slice 180 on, has no `go/` and no `rust/`: it is measured against the C program
 it mirrors, its reference, held to its output as the builds are (`lox` against clox, and both with the place in
 the code in a local variable: `SG --ip-local` is SG run with a flag of its own, choice 1894).
 Measured:
 the time on the clock, the time of the processor (in the program and in the system for it, on every core
 together) and the most memory held (the peak resident set, all three from `wait4`), the size of the program
-once stripped, and its lines that are neither blank nor only a comment; for the command line and the
-environment neither time is shown (1553, 1801). A round runs each build once, in an order drawn anew for each
+once stripped, and its lines that are neither blank nor only a comment. A round runs each build once, in an order drawn anew for each
 round from a seed the run prints; one round warms up, ten count, and the median is shown with the lowest and
 the highest beside it (choices 4045, 4053). Every run's numbers, the machine, the tools and how each program
 was built go into `trials/target/results/`, and the tables are made from that file alone. The last table
@@ -1243,6 +1245,10 @@ def public_cases(program):
             for part, inputs in zip(("check", "measure", "closing"), PUBLIC_PROGRAMS[program])}
 
 
+# The command line of `std/command_line` as people write one: letters put together, values behind `=`, behind the letter and in the
+# next word, words between the options, and a `--` after which nothing is an option.
+USUAL_LINE = ["-vfn", "--level=9", "-o", "out.zip", "zip", "src", "-xa*.tmp", "--exclude", "*.log", "notes.txt", "--", "-odd.txt", "-"]
+
 # Each trial: the cases that are only checked (small, or the ways it fails), and those that are
 # also measured. A case is (name, arguments, file given as the input or None). `{text}` and
 # `{small}` stand for the inputs.
@@ -2325,38 +2331,61 @@ TRIALS_CASES = {
             ("an option that is not one", ["--verbos", "zip", "src"], None),
             ("a word missing", ["-v", "zip"], None),
             ("an option with no value", ["zip", "src", "--output"], None),
+            ("three patterns, one of them empty", ["zip", "src", "-x", "a", "--exclude=", "-xb c"], None),
+            ("the help", ["--help"], None, "own"),
         ],
         "measure": [
-            ("a usual command line", ["-vfn", "--level=9", "-o", "out.zip", "zip", "src", "-xa*.tmp",
-                                      "--exclude", "*.log", "notes.txt", "--", "-odd.txt", "-"], None),
-            ("10,000 words", ["--dry-run", "zip", "src", *[f"file-{i}.txt" for i in range(10000)]], None),
-            ("the help", ["--help"], None, "own"),
+            ("a usual command line, 1,000 starts", USUAL_LINE, None, "1000 starts"),
+            ("10,000 words, 300 starts", ["--dry-run", "zip", "src", *[f"file-{i}.txt" for i in range(10000)]], None, "300 starts"),
+        ],
+        "closing": [
+            ("the usual command line with an option misspelled, 1,000 starts", ["--exlude" if w == "--exclude" else w for w in USUAL_LINE], None,
+             "1000 starts", "refused"),
+            ("10,000 patterns given one by one, 300 starts",
+             ["--dry-run", "zip", "src", *[w for i in range(10000) for w in ("--exclude", f"*.{i}")]], None, "300 starts"),
         ],
     },
     "std/environment": {
         "check": [
             ("a variable there and missing", ["get", "SG_TRIAL_TEXT", "SG_TRIAL_MISSING"], None),
-            # Text in SG, its bytes written as characters from U+10FF80 (1950), and refused by Rust and Zig.
+            # Text in SG, its bytes written as characters from U+10FF80 (1950), the bytes themselves in Go, and refused by Rust.
             ("a variable that is not UTF-8", ["get", "SG_TRIAL_BYTES"], None, "own"),
+            ("one of a thousand variables", ["get", "SG_TRIAL_LONG", "SG_TRIAL_TEXT"], None, "crowded"),
+            ("a variable that is not there, read", ["read", "SG_TRIAL_MISSING", "1000"], None),
             ("a wrong use", ["read", "SG_TRIAL_TEXT", "many"], None),
         ],
         "measure": [
-            ("one variable", ["get", "SG_TRIAL_TEXT"], None),
-            ("a variable read 1,000,000 times", ["read", "SG_TRIAL_TEXT", "1000000"], None),
+            ("a variable read 5,000,000 times", ["read", "SG_TRIAL_TEXT", "5000000"], None),
+        ],
+        "closing": [
+            ("a variable of 4 KB among a thousand, read 1,000,000 times", ["read", "SG_TRIAL_LONG", "1000000"], None, "crowded"),
         ],
     },
     "std/path": {
         "check": [
-            ("paths a program meets", ["show", "logs/report.txt", "/report.txt", "café/日本.tar.gz",
-                                       "a/b/README", "/usr/local/lib/libz.so.1", "./build.sg"], None),
-            ("1,000 paths", ["many", "1000"], None),
-            ("1,000 paths, joined", ["many", "1000", "join"], None),
-            ("a wrong use", ["many", "all"], None),
-            ("a wrong way", ["many", "1000", "glue"], None),
+            ("paths a program meets", ["show", "logs/report.txt", "/report.txt", "café/日本.tar.gz", "a/b/README", "/usr/local/lib/libz.so.1"], None),
+            # Go takes the `./` away where it joins.
+            ("a path that begins where the program runs", ["show", "./build.sg"], None, "no Go"),
+            ("names from outside", ["safe", "report.txt", "2026/çağrı/report.txt", "..a/b..c", "../report.txt", "/etc/passwd", "a/../../report.txt", "a/b/../../..",
+                                    "..", ""], None),
+            ("1,000 paths, a part after another", ["push", "1000", "usual"], None),
+            ("1,000 paths, each part into a new text", ["join", "1000", "usual"], None),
+            ("1,000 deep paths, a part after another", ["push", "1000", "deep"], None),
+            ("1,000 deep paths, each part into a new text", ["join", "1000", "deep"], None),
+            ("2,000 names from outside", ["inside", "2000", "usual"], None),
+            ("2,000 deep names from outside", ["inside", "2000", "deep"], None),
+            ("a wrong use", ["push", "all", "usual"], None),
+            ("a wrong way", ["glue", "1000", "usual"], None),
         ],
         "measure": [
-            ("1,000,000 paths built and taken apart", ["many", "1000000", "push"], None),
-            ("the same, SG joining each part into a new text", ["many", "1000000", "join"], None),
+            ("5,000,000 paths built and taken apart", ["push", "5000000", "usual"], None),
+            ("the same, each part joined into a new text", ["join", "5000000", "usual"], None),
+            ("10,000,000 names from outside", ["inside", "10000000", "usual"], None),
+        ],
+        "closing": [
+            ("1,000,000 deep paths past ASCII, built and taken apart", ["push", "1000000", "deep"], None),
+            ("the same, each part joined into a new text", ["join", "1000000", "deep"], None),
+            ("2,000,000 deep names from outside", ["inside", "2000000", "deep"], None),
         ],
     },
 }
@@ -2416,8 +2445,6 @@ LEFT_OUT = {
     "std/command_line": {"Rust": {"with_lexopt.rs"}, "Rust lexopt": {"with_clap.rs"}},
 }
 
-# The trials whose time is not shown, only their memory and size (1553, 1801).
-NO_TIME = {"std/command_line", "std/environment"}
 # The folder a trial's programs run in, where it is not the one `measure.py` runs in.
 TRIAL_CWD = {"hashsum": OUT / "hashsum-inputs", "giftool": GIFTOOL_DIR, "public/json-serde": TRIALS / "public" / "json-serde"}
 
@@ -2720,25 +2747,27 @@ def kv_log():
     return f"log {len(data)} bytes, {hashlib.sha256(data).hexdigest()}".encode()
 
 
-def run_once(program, args, stdin_path, capture, errors=None, cwd=None, zone=None):
+def run_once(program, args, stdin_path, capture, errors=None, cwd=None, more=None, starts=1):
     """Runs a program once: (exit code, standard output or None, and its seconds on the clock, the seconds of the
     processor in the program and in the system for it, on every core together, and its peak memory in bytes).
-    With `errors`, a list, the standard error is added to it; with `cwd`, it runs in that folder, and with `zone` in that
-    time zone. On Linux the numbers
-    are those `trials/once.c` tells, since what `wait4` tells there of a child of Python counts the memory of Python."""
+    With `errors`, a list, the standard error is added to it; with `cwd`, it runs in that folder, and with `more` it is given
+    those variables beside the others. With `starts` it runs that many times, one after another: the seconds are those of all of
+    them and the memory is the mean. Then, and on Linux always, the numbers are those `trials/once.c` tells, since what `wait4`
+    tells on Linux of a child of Python counts the memory of Python."""
     stdin = open(stdin_path, "rb") if stdin_path else subprocess.DEVNULL
     stdout = subprocess.PIPE if capture else subprocess.DEVNULL
     # A file, not a pipe, so that a program writing much to both cannot wait on the other.
     stderr = tempfile.TemporaryFile() if errors is not None else subprocess.DEVNULL
     start = time.perf_counter()
     env = UTF8_ENVIRONMENT() if str(program) in NEEDS_UTF8_ENVIRONMENT else None
-    if zone:
-        env = {**(env or os.environ), "TZ": zone}
-    told, tell = (None, None) if MACOS else os.pipe()
-    starter = [] if MACOS else [once(), str(tell)]
+    if more:
+        env = {**(env or os.environ), **more}
+    direct = MACOS and starts == 1
+    told, tell = (None, None) if direct else os.pipe()
+    starter = [] if direct else [once(), str(tell), str(starts)]
     process = subprocess.Popen([*starter, program, *args], stdin=stdin, stdout=stdout, stderr=stderr, env=env, cwd=cwd,
-                               pass_fds=[] if MACOS else [tell])
-    if not MACOS:
+                               pass_fds=[] if direct else [tell])
+    if not direct:
         os.close(tell)
     hung = []
     watch = threading.Timer(HUNG_SECONDS, report_hung, (process, [program, *args], hung))
@@ -2757,7 +2786,7 @@ def run_once(program, args, stdin_path, capture, errors=None, cwd=None, zone=Non
         stderr.seek(0)
         errors.append(stderr.read())
         stderr.close()
-    if MACOS:
+    if direct:
         return process.returncode, output, {"seconds": seconds, "user": usage.ru_utime, "system": usage.ru_stime, "peak": usage.ru_maxrss}
     with open(told) as pipe:
         words = pipe.read().split()
@@ -2769,7 +2798,7 @@ def run_once(program, args, stdin_path, capture, errors=None, cwd=None, zone=Non
 
 @functools.cache
 def once():
-    """The program that starts another and tells what the system says of it, `trials/once.c`, on Linux (choice 4124)."""
+    """The program that starts another and tells what the system says of it, `trials/once.c` (choices 4124, 4322)."""
     OUT.mkdir(parents=True, exist_ok=True)
     run([os.environ.get("CC") or "cc", "-O2", "-Wall", TRIALS / "once.c", "-o", OUT / "once"])
     return OUT / "once"
@@ -2977,9 +3006,35 @@ def left_out(kind, build):
     return "pool" in kind and build in REFERENCE_NAMES or "no Go" in kind and build.split()[0] == "Go"
 
 
-def zone_of(kind):
-    """The time zone a case runs in where it names one of its own, `TZ=...` (choice 4308)."""
-    return next((word[3:] for word in kind if str(word).startswith("TZ=")), None)
+def surroundings(kind):
+    """The variables a case is given beside those of every other: the time zone it names, `TZ=...` (choice 4308), and those of a
+    machine with many where it is marked `crowded` (choice 4322)."""
+    return {**{"TZ": word[3:] for word in kind if str(word).startswith("TZ=")}, **(crowd() if "crowded" in kind else {})}
+
+
+def starts_of(kind):
+    """How many times a case starts its program, `1000 starts`; once where it does not say (choice 4322)."""
+    return next((int(word.split()[0]) for word in kind if str(word).endswith(" starts")), 1)
+
+
+@functools.cache
+def crowd():
+    """A thousand variables, as Kubernetes gives a program: seven for each service of its namespace, here in an order of the
+    seed 2; and among them, in the middle, `SG_TRIAL_LONG`, of 4 KB."""
+    order = random.Random(SECOND_SEED)
+    names = [f"{a}_{b}" for a in ("ORDERS", "PAYMENTS", "USERS", "SEARCH", "MAIL", "BILLING", "STOCK", "REPORTS", "GATEWAY", "MEDIA", "EVENTS", "CATALOG")
+             for b in ("API", "DB", "CACHE", "WORKER", "ADMIN", "QUEUE", "PROXY", "WEB", "AUTH", "SYNC", "LOG", "METRICS")][:143]
+    held = {}
+    for name in names:
+        host = f"10.96.{order.randrange(256)}.{order.randrange(1, 255)}"
+        held |= {f"{name}_SERVICE_HOST": host, f"{name}_SERVICE_PORT": "8080", f"{name}_PORT": f"tcp://{host}:8080", f"{name}_PORT_8080_TCP": f"tcp://{host}:8080",
+                 f"{name}_PORT_8080_TCP_PROTO": "tcp", f"{name}_PORT_8080_TCP_PORT": "8080", f"{name}_PORT_8080_TCP_ADDR": host}
+    given = list(held.items())
+    order.shuffle(given)
+    given = given[:999]
+    letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/"
+    given.insert(len(given) // 2, ("SG_TRIAL_LONG", "".join(order.choices(letters, k=4096))))
+    return dict(given)
 
 
 def check_case(trial, built, notes, name, args, stdin_path, kind):
@@ -2991,14 +3046,14 @@ def check_case(trial, built, notes, name, args, stdin_path, kind):
         prepare(kind, args)
         if left_out(kind, build):
             continue
-        code, output = run_once(path, BUILD_ARGS.get(build, []) + args, stdin_path, True, errors, TRIAL_CWD.get(trial), zone_of(kind))[:2]
+        code, output = run_once(path, BUILD_ARGS.get(build, []) + args, stdin_path, True, errors, TRIAL_CWD.get(trial), surroundings(kind))[:2]
         if kind and kind[0] == "kv":
             output += kv_log()
         elif kind == ["written"]:
             output += left_behind(Path(args[-1]))
         elif kind == ["own"]:
             output = b""
-        elif kind in (["pool"], ["no Go"]) or zone_of(kind):
+        elif kind in (["pool"], ["no Go"]) or surroundings(kind) or starts_of(kind) > 1:
             pass
         elif kind == ["quirk"]:
             # jq takes what the three refuse (its quirks, in `trials/jq/README.md`).
@@ -3058,13 +3113,14 @@ def measure(trial, built, cases, runs, seed):
             order.shuffle(builds)
             for build in list(builds):
                 prepare(kind, args)
-                code, _, used = run_once(built[build], BUILD_ARGS.get(build, []) + args, stdin_path, False, errors, TRIAL_CWD.get(trial), zone_of(kind))
+                code, _, used = run_once(built[build], BUILD_ARGS.get(build, []) + args, stdin_path, False, errors, TRIAL_CWD.get(trial),
+                                         surroundings(kind), starts_of(kind))
                 if code != 0 and build in LOOSE | REFERENCE_NAMES:
                     # A reference that fails a case is shown so, not counted.
                     case["fails"].append(build)
                     builds.remove(build)
                     continue
-                if code != 0:
+                if code != (2 if "refused" in kind else 0):
                     sys.exit(f"  FAILED {trial} / {name}: {build} gave exit {code}")
                 if errors:
                     errors.clear()
@@ -3179,7 +3235,6 @@ def source_lines(trial, builds):
 def report(result):
     """The tables of one trial, made from the numbers kept and from nothing else."""
     trial, builds, cases = result["trial"], list(result["builds"]), result["cases"]
-    timed = trial not in NO_TIME
 
     def table(title, columns, rows):
         print(f"\n{title}\n\n| Case | " + " | ".join(columns) + " |")
@@ -3193,17 +3248,14 @@ def report(result):
 
     print(f"\n### {trial}" + (", the second inputs" if result.get("closing") else "") + f", on {result['machine']['system']}")
     rounds = max((r["round"] for c in cases for r in c["runs"]), default=0)
-    shown = (lambda t: f"{t['seconds']:.3f} s, {t['processor']:.3f} s, {t['peak'] / 1048576:.1f} MB") if timed else \
-        (lambda t: f"{t['peak'] / 1048576:.2f} MB")
+    shown = lambda t: f"{t['seconds']:.3f} s, {t['processor']:.3f} s, {t['peak'] / 1048576:.1f} MB"
     sizes = [("Size, stripped", [f"{b['size'] / 1024:.0f} KB" if b["size"] else "—" for b in result["builds"].values()]),
              ("Lines", [str(b["lines"] or "—") for b in result["builds"].values()])]
-    table(f"The time, the time of the processor, and the most memory held: medians of {rounds}." if timed else
-          f"The most memory held: medians of {rounds}.", builds,
+    table(f"The time, the time of the processor, and the most memory held: medians of {rounds}.", builds,
           [(c["name"], [cell(c, b, shown) for b in builds]) for c in cases] + sizes)
-    if timed:
-        table("The lowest and the highest time.", builds,
-              [(c["name"], [cell(c, b, lambda t: f"{t['lowest']:.3f} to {t['highest']:.3f} s") for b in builds]) for c in cases])
-    held = {"seconds": "Time", "processor": "Processor", "peak": "Memory"} if timed else {"peak": "Memory"}
+    table("The lowest and the highest time.", builds,
+          [(c["name"], [cell(c, b, lambda t: f"{t['lowest']:.3f} to {t['highest']:.3f} s") for b in builds]) for c in cases])
+    held = {"seconds": "Time", "processor": "Processor", "peak": "Memory"}
     rows, lost = [], 0
     for c in cases:
         cells = []
@@ -3254,10 +3306,17 @@ def self_test():
     assert [b for b in [*builds, "Go json/v2"] if left_out(["no Go"], b)] == ["Go", "Go json/v2"]
     assert not any(left_out(kind, b) for kind in ([], ["nfc"]) for b in builds)
     # A case runs in the time zone it names, with the rest of its surroundings as they are, and in that of the trials without one.
-    assert (zone_of(["TZ=America/New_York"]), zone_of([]), zone_of(["nfc"])) == ("America/New_York", None, None)
+    assert (surroundings(["TZ=America/New_York"]), surroundings([]), surroundings(["nfc"])) == ({"TZ": "America/New_York"}, {}, {})
     os.environ["TZ"] = "Europe/Istanbul"
-    for zone, there in ((None, b"Europe/Istanbul"), ("America/New_York", b"America/New_York")):
-        assert run_once("/bin/sh", ["-c", 'echo "$TZ ${PATH:+found}"'], None, True, zone=zone)[1] == there + b" found\n"
+    for kind, there in (([], b"Europe/Istanbul"), (["TZ=America/New_York"], b"America/New_York")):
+        assert run_once("/bin/sh", ["-c", 'echo "$TZ ${PATH:+found}"'], None, True, more=surroundings(kind))[1] == there + b" found\n"
+    more = surroundings(["crowded"])
+    assert len(more) == 1000 and list(more)[499] == "SG_TRIAL_LONG" and len(more["SG_TRIAL_LONG"]) == 4096
+    assert run_once("/bin/sh", ["-c", "echo ${#SG_TRIAL_LONG} ${PATH:+found}"], None, True, more=more)[1] == b"4096 found\n"
+    # A program started many times: the times of all its runs, the memory of one, and the code each of them gave.
+    code, _, used = run_once("/bin/sh", ["-c", "sleep 0.01; exit 2"], None, False, starts=20)
+    assert (code, starts_of(["20 starts", "refused"]), starts_of(["own"])) == (2, 20, 1)
+    assert 0.2 <= used["seconds"] < 5 and 0 < used["peak"] < 8 << 20, used
     # What the system says of a program is of that program alone: of `sh`, not of the Python that started it.
     code, output, used = run_once("/bin/sh", ["-c", "echo said; exit 3"], None, True)
     assert (code, output) == (3, b"said\n") and used["seconds"] < 1 and 0 < used["peak"] < 8 << 20, (code, output, used)
