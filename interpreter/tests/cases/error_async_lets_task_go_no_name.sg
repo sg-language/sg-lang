@@ -1,0 +1,23 @@
+async void tell(int id) {
+    await Task.delay(1)
+    print(id)
+}
+
+int? find(int id) {
+    return id > 0 ? id : null
+}
+
+int keep(read TaskGroup group, Task<void> task, int n) {
+    group.add(task)
+    return n
+}
+
+Result<int, string> add(read TaskGroup group, int id) {
+    return Ok(keep(group, tell(id), find(id) ?? return Error("no")))
+}
+
+async void main() {
+    var group = TaskGroup()
+    _ = add(group, 0)
+    await group.whenAll()
+}

@@ -3487,6 +3487,7 @@ fn declare(prog: &mut Program, src: &str, tests: bool, record: Option<Recorder>)
     CALLED.with(|found| found.borrow_mut().clear());
     ITER_LOOPS.with(|found| found.borrow_mut().clear());
     LENT_CALLS.with(|found| found.borrow_mut().clear());
+    LET_GO.with(|found| found.borrow_mut().clear());
     LAMBDAS.with(|count| count.set(0));
     FOUND_RESULTS.with(|found| found.borrow_mut().clear());
     TYPE_ARGS.with(|found| found.borrow_mut().clear());
@@ -5218,7 +5219,8 @@ fn bodies(prog: &mut Program, decls: &Decls, src: &str, tests: bool) -> Vec<Diag
             let held = |name: &String| if enums.contains_key(name) { Ty::Enum(name.clone()) } else { Ty::Struct(name.clone()) };
             fields.insert(interface.clone(), types.iter().map(held).collect());
         }
-        if let Err(diag) = crate::waits::check(prog, &fields) {
+        let let_go = LET_GO.with(|found| std::mem::take(&mut *found.borrow_mut()));
+        if let Err(diag) = crate::waits::check(prog, &fields, &let_go) {
             found.at(diag);
         }
         if let Err(diag) = crate::lent::check(prog) {
@@ -7981,6 +7983,8 @@ thread_local! {
     /// is: the function it is in, the one it calls, whether it only gives the parameter on, and
     /// where (choice 3020).
     static LENT_CALLS: std::cell::RefCell<Vec<(usize, usize, bool, Span)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Every way out with an error that lets a task go in code that is not async (choice 4353).
+    static LET_GO: std::cell::RefCell<Vec<crate::waits::LetGo>> = const { std::cell::RefCell::new(Vec::new()) };
     /// How many lambdas have been checked: the number of the next, less one (`Lambda::id`).
     static LAMBDAS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// What each lambda read to find the type it returns was found to return (choice 3036), by
@@ -10701,6 +10705,17 @@ fn same_loan(a: &Loan, b: &Loan) -> bool {
     a.root == b.root && a.path == b.path && a.mutable == b.mutable && a.held == b.held
 }
 
+/// A task, a list of tasks or a `TaskGroup` that an expression has made and holds while the rest
+/// of it is computed: `save(1)` while `next()` of `both(save(1), next())` is.
+struct InHand {
+    span: Span,
+    ty: Ty,
+    /// How many scopes were open where it was made.
+    scopes: usize,
+    /// The arms it was made in, as `Point` keeps them.
+    branches: Vec<(usize, usize)>,
+}
+
 /// Where in the function something happens: its position, the branches of `if` and `match`
 /// it is in, and the loops around it.
 #[derive(Clone, Default)]
@@ -11035,6 +11050,7 @@ struct Saved {
     type_args: usize,
     iter_loops: usize,
     lent_calls: usize,
+    let_go: usize,
     wanted: usize,
     windows: std::collections::BTreeMap<(usize, usize), Vec<WindowCheck>>,
     lambdas: usize,
@@ -11169,6 +11185,9 @@ struct Checker<'a> {
     /// The tuple written on the right of `var (a, b) = (f(), g())`, or one written inside it, until
     /// it is met: its items get names at once, so they may be tasks (choice 4352).
     apart: std::cell::Cell<Option<Span>>,
+    /// The tasks the expressions around the one being checked hold, each made and not given on
+    /// yet, the oldest first (choice 4354).
+    in_hand: Vec<InHand>,
     /// The call the head of the `for` being checked is, where one of an iterator function may
     /// stand (choice 2866), until that call is met.
     iter_head: std::cell::Cell<Option<Span>>,
@@ -11591,6 +11610,7 @@ impl<'a> Checker<'a> {
             lambda: None,
             ret_found: false,
             apart: std::cell::Cell::new(None),
+            in_hand: Vec::new(),
             iter_head: std::cell::Cell::new(None),
             iter_found: std::cell::Cell::new(false),
             iter_callee: std::cell::Cell::new(0),
@@ -11929,7 +11949,62 @@ impl<'a> Checker<'a> {
             };
             return Err(diag.hint(hint));
         }
-        Ok(())
+        match exit.and_then(|exit| Some((self.left_in_hand(from)?, exit))) {
+            Some((held, exit)) => Err(self.unwaited_in_hand(held, exit)),
+            None => Ok(()),
+        }
+    }
+
+    /// The task the expressions around this place hold, made in the scopes from `from` on, which
+    /// a way out from here would leave (choice 4354).
+    fn left_in_hand(&self, from: usize) -> Option<&InHand> {
+        // What an arm holds is not there in another arm of the same expression.
+        let here = |held: &InHand| held.branches.iter().all(|(node, arm)| !self.borrows.branches.iter().any(|(other, taken)| other == node && taken != arm));
+        self.in_hand.iter().find(|held| held.scopes > from && here(held))
+    }
+
+    /// Notes a way out with an error from code that is not async, the `try` or the `return` at
+    /// `at`, that lets a task go: it is waited for there, and that holds the thread (choice
+    /// 4353). `key`: the expression by which `waits` finds it in the body.
+    fn lets_go(&self, key: Span, at: Span, word: &'static str) {
+        if self.is_async || self.in_test {
+            return;
+        }
+        let base = self.lambda.map_or(0, |(_, base)| base);
+        let named = self.scopes[base..].iter().flat_map(|scope| &scope.vars).find(|var| keeps_tasks(&var.declared) && (var.moved.whole.is_none() || var.moved.partly));
+        let what = match (named, self.left_in_hand(base)) {
+            (Some(var), _) => match var.declared {
+                Ty::Task(_) => format!("`{}`", var.name),
+                _ => format!("the tasks of `{}`", var.name),
+            },
+            (None, Some(held)) => match held.ty {
+                Ty::Task(_) => "a task with no name".to_string(),
+                _ => "tasks with no name".to_string(),
+            },
+            (None, None) => return,
+        };
+        LET_GO.with(|found| found.borrow_mut().push(crate::waits::LetGo { key, at, word, what }));
+    }
+
+    /// A task that the line holds, given no name yet or given on already, is not waited for at
+    /// this way out.
+    fn unwaited_in_hand(&self, held: &InHand, (span, word): (Span, &str)) -> Diag {
+        let text = &self.src[held.span.start..held.span.end];
+        let named = self.var_named(text).is_some();
+        let (what, at, starts) = match (&held.ty, named) {
+            (Ty::Task(_), true) => (format!("`{text}` is"), "the task is given on here, and what takes it has not begun", "start the task"),
+            (Ty::Task(_), false) => ("a task with no name is".to_string(), "the task comes from here", "start the task"),
+            (Ty::Group, true) => (format!("the tasks of `{text}` are"), "the group is given on here, and what takes it has not begun", "start the tasks"),
+            (Ty::Group, false) => ("the tasks of a group with no name are".to_string(), "the group comes from here", "start the tasks"),
+            (_, true) => (format!("the tasks in `{text}` are"), "the list is given on here, and what takes it has not begun", "start the tasks"),
+            (_, false) => ("the tasks in a list with no name are".to_string(), "the list comes from here", "start the tasks"),
+        };
+        let diag = Diag::error(span, format!("{what} not waited for at this `{word}`")).related(held.span, at);
+        let diag = match word {
+            "exit" => diag.note("`exit` ends the program at once, and would cut the task off"),
+            _ => diag.note("every task is waited for: its error is not lost, and no work is cut off"),
+        };
+        diag.hint(format!("compute what may leave on a line of its own first, and {starts} after it"))
     }
 
     /// A value that ends with `disposeAsync` ends only in an async function, which awaits it where
@@ -14873,7 +14948,10 @@ impl<'a> Checker<'a> {
 
     fn stmt(&mut self, stmt: &mut Stmt) -> Res<()> {
         let from = self.borrows.next_id;
-        self.stmt_within(stmt)?;
+        let held = self.in_hand.len();
+        let result = self.stmt_within(stmt);
+        self.in_hand.truncate(held);
+        result?;
         self.unnamed_over(from, stmt.span.end);
         Ok(())
     }
@@ -16097,9 +16175,15 @@ impl<'a> Checker<'a> {
         // An exit with an error is let go, as an exit through `try` is: the error the caller
         // gets is the one that counts, and the writer's buffer is written as it ends.
         let error = value.as_ref().is_some_and(|value| matches!(&value.kind, ExprKind::Call { name, .. } if name == "Error"));
-        self.returned_value(value, span)?;
-        if !error {
-            self.unclosed(self.lambda.map_or(0, |(_, base)| base), Some((span, "return")))?;
+        let at = value.as_ref().map_or(span, |value| value.span);
+        let held = self.in_hand.len();
+        let given = self.returned_value(value, span);
+        // The value itself goes to the caller.
+        self.in_hand.truncate(held);
+        given?;
+        match error {
+            true => self.lets_go(at, span, "return"),
+            false => self.unclosed(self.lambda.map_or(0, |(_, base)| base), Some((span, "return")))?,
         }
         self.ended_unawaited(self.lambda.map_or(0, |(_, base)| base), Some((span, "return")))
     }
@@ -16410,6 +16494,7 @@ impl<'a> Checker<'a> {
             type_args: TYPE_ARGS.with(|list| list.borrow().len()),
             iter_loops: ITER_LOOPS.with(|list| list.borrow().len()),
             lent_calls: LENT_CALLS.with(|list| list.borrow().len()),
+            let_go: LET_GO.with(|list| list.borrow().len()),
             wanted: WANTED.with(|list| list.borrow().len()),
             windows: WINDOWS.with(|windows| windows.borrow().clone()),
             lambdas: LAMBDAS.with(std::cell::Cell::get),
@@ -16432,6 +16517,7 @@ impl<'a> Checker<'a> {
         TYPE_ARGS.with(|list| list.borrow_mut().truncate(saved.type_args));
         ITER_LOOPS.with(|list| list.borrow_mut().truncate(saved.iter_loops));
         LENT_CALLS.with(|list| list.borrow_mut().truncate(saved.lent_calls));
+        LET_GO.with(|list| list.borrow_mut().truncate(saved.let_go));
         WANTED.with(|list| list.borrow_mut().truncate(saved.wanted));
         WINDOWS.with(|windows| *windows.borrow_mut() = saved.windows);
         LAMBDAS.with(|count| count.set(saved.lambdas));
@@ -19509,8 +19595,11 @@ impl<'a> Checker<'a> {
         let mark = self.borrows.touched.len();
         let stored = self.borrows.stored.len();
         self.carried.push(carried_parts(expr));
+        let held = self.in_hand.len();
         let found = self.expr_untyped(expr, expected);
         self.carried.pop();
+        // What its parts held is in its value now, or was waited for.
+        self.in_hand.truncate(held);
         let mut ty = found?;
         // A type found is held to what a type written is (choice 4352). A tuple looks at its items
         // itself, and one taken apart is in no name the program can write.
@@ -19568,6 +19657,9 @@ impl<'a> Checker<'a> {
             if let Some(&to) = self.callees.borrow().get(&expr.span.start).filter(|_| passes) {
                 LENT_CALLS.with(|found| found.borrow_mut().push((self.me, to, true, expr.span)));
             }
+        }
+        if keeps_tasks(&ty) {
+            self.in_hand.push(InHand { span: expr.span, ty: ty.clone(), scopes: self.scopes.len(), branches: self.borrows.branches.clone() });
         }
         Ok(ty)
     }
@@ -21831,6 +21923,7 @@ impl<'a> Checker<'a> {
     /// gives the value or returns `null`.
     fn try_expr(&mut self, inner: &mut Expr, kind: &mut TryKind, span: Span) -> Res<Ty> {
         let ty = self.try_expr_in(inner, kind, span)?;
+        self.lets_go(span, span, "try");
         // The way out with the error ends what the function holds.
         self.ended_unawaited(self.lambda.map_or(0, |(_, base)| base), Some((span, "try")))?;
         Ok(ty)

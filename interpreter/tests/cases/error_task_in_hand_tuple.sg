@@ -1,0 +1,17 @@
+async int save(int id) {
+    await Task.delay(1)
+    return id
+}
+
+int? find(int id) {
+    return id > 0 ? id : null
+}
+
+async int store(int id) {
+    var (task, n) = (save(id), find(id) ?? return 7)
+    return await task + n
+}
+
+async void main() {
+    print(await store(0))
+}

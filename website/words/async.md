@@ -38,7 +38,9 @@ one of them. Work that must hold a thread runs apart with `await Task.run(work, 
 
 A task started without `await` follows the rule of every task: what it is given owns all it holds, so no
 borrow goes to it, and a `shared` value goes as one more owner. `await f(xs)` ends before the caller goes
-on, so it may borrow. Every task is waited for, on every path, with `await` or with `wait`.
+on, so it may borrow. Every task is waited for, on every path, with `await` or with `wait`. An exit with an error
+(`try`, `return Error(...)`) lets the tasks go that are left, and awaits them. A function that is not async waits for
+them there and holds its thread, so a call of one that may do so is an error in an async function too.
 
 An async function goes by its name to a `read Func<..., async R>` parameter of another async function, which awaits it
 where it calls it, as it goes to a lambda that awaits ([`x => ...`](lambda.md)). Kept in a variable, a field or a

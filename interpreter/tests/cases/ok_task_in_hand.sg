@@ -1,0 +1,120 @@
+// What a line holds when it is left: a way out with an error lets a task go (357), and these leave
+// none behind (choices 4353, 4354).
+async int save(int id) {
+    await Task.delay(1)
+    return id
+}
+
+async void tell(int id) {
+    await Task.delay(1)
+}
+
+int? find(int id) {
+    return id > 0 ? id : null
+}
+
+Result<int, string> check(int id) {
+    return id > 0 ? Ok(id) : Error("no")
+}
+
+async int both(Task<int> task, int n) {
+    return await task + n
+}
+
+int add(Task<int> task, int n) {
+    return task.wait() + n
+}
+
+Result<int, string> keep(read TaskGroup group, int id) {
+    var n = try check(id)
+    group.add(tell(id))
+    return Ok(n)
+}
+
+int give(read TaskGroup group, int id) {
+    group.add(tell(id))
+    return id
+}
+
+// A group that is lent is its owner's to wait for.
+int lent(read TaskGroup group, int id) {
+    return give(group, find(id) ?? return -1)
+}
+
+// The task of one arm is not there in the other.
+Task<int> either(int id) {
+    return id > 1 ? save(id) : save(find(id) ?? return save(-1))
+}
+
+async int arms(int id) {
+    var task = match check(id) {
+        Ok(n) => save(n)
+        Error(_) => { return -1 }
+    }
+    return await task
+}
+
+// What leaves comes before the task.
+async int before(int id) {
+    var n = find(id) ?? return -1
+    return await both(save(id), n)
+}
+
+async int turned(int id) {
+    var (n, task) = (find(id) ?? return -1, save(id))
+    return await task + n
+}
+
+// Left with an error: the task is let go, and awaited there.
+async Result<int, string> letGo(int id) {
+    return Ok(await both(save(id), find(id) ?? return Error("let go")))
+}
+
+Result<int, string> letGoHere(int id) {
+    return Ok(add(save(id), try check(id)))
+}
+
+// A loop and a lambda inside the line are left, not the line.
+async int inside(int id) {
+    return await both(save(id), match check(id) {
+        Ok(n) => {
+            int total = 0
+            for i in 0..n {
+                if i == 1 {
+                    continue
+                }
+                if i == 3 {
+                    break
+                }
+                total += i
+            }
+            total
+        }
+        Error(_) => List<int> { 1, 2, 3 }.map(n => {
+            if n == 2 {
+                return 20
+            }
+            return n
+        }).sum()
+    })
+}
+
+async void run() {
+    print($"{await either(2)} {await either(1)} {await either(0)}")
+    print($"{await arms(1)} {await arms(0)}")
+    print($"{await before(1)} {await before(0)}")
+    print($"{await turned(1)} {await turned(0)}")
+    print($"{(await letGo(1)) ?? -2} {(await letGo(0)) ?? -2}")
+    print($"{await inside(5)} {await inside(0)}")
+    var group = TaskGroup()
+    print($"{keep(group, 1) ?? -2} {keep(group, 0) ?? -2}")
+    print($"{lent(group, 1)} {lent(group, 0)}")
+    await group.whenAll()
+    // On a thread of its own it may wait for what it lets go.
+    print($"{(await Task.run(letGoHere, 0)) ?? -2}")
+}
+
+void main() {
+    run().wait()
+    print($"{letGoHere(1) ?? -2} {letGoHere(0) ?? -2}")
+}

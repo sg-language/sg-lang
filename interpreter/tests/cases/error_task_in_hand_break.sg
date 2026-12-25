@@ -1,0 +1,25 @@
+async int save(int id) {
+    await Task.delay(1)
+    return id
+}
+
+Result<int, string> check(int id) {
+    return id > 0 ? Ok(id) : Error("no")
+}
+
+int both(List<Task<int>> tasks, int n) {
+    int total = n
+    for one in Task.whenAll(tasks).wait() {
+        total += one
+    }
+    return total
+}
+
+void main() {
+    for id in 0..3 {
+        print(both(List<Task<int>> { save(id) }, match check(id) {
+            Ok(n) => n
+            Error(_) => { break }
+        }))
+    }
+}

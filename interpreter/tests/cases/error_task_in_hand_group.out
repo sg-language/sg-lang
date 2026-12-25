@@ -1,0 +1,10 @@
+error: the tasks of a group with no name are not waited for at this `return`
+  every task is waited for: its error is not lost, and no work is cut off
+  --> error_task_in_hand_group.sg:22:47
+ 22 |     return await whole(begin(id), find(id) ?? return 7)
+    |                                               ^^^^^^^^
+  the group comes from here:
+  --> error_task_in_hand_group.sg:22:24
+ 22 |     return await whole(begin(id), find(id) ?? return 7)
+    |                        ^^^^^^^^^
+  hint: compute what may leave on a line of its own first, and start the tasks after it

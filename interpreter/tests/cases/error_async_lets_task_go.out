@@ -1,0 +1,10 @@
+error: `add` holds the thread until it is done, and an async function does not hold its thread
+  the tasks of async functions share a few threads: one that holds its thread keeps the others from running
+  --> error_async_lets_task_go.sg:20:9
+ 20 |     _ = add(group, 0)
+    |         ^^^
+  `add` waits here for `task`, which this `try` lets go:
+  --> error_async_lets_task_go.sg:13:13
+ 13 |     var n = try check(id)
+    |             ^^^^^^^^^^^^^
+  hint: start the task after the last line that may leave with an error, or make `add` async: it then awaits the task there

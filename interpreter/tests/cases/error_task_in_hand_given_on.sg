@@ -1,0 +1,22 @@
+// `task` is given on, and `both` never begins.
+async int save(int id) {
+    await Task.delay(1)
+    return id
+}
+
+int? find(int id) {
+    return id > 0 ? id : null
+}
+
+async int both(Task<int> task, int n) {
+    return await task + n
+}
+
+async int store(int id) {
+    var task = save(id)
+    return await both(task, find(id) ?? return 7)
+}
+
+async void main() {
+    print(await store(0))
+}

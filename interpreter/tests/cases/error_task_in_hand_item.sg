@@ -1,0 +1,18 @@
+// The first item is made when the second one leaves.
+async int save(int id) {
+    await Task.delay(1)
+    return id
+}
+
+int? find(int id) {
+    return id > 0 ? id : null
+}
+
+nint store(int id) {
+    var tasks = List<Task<int>> { save(1), save(find(id) ?? return 7) }
+    return Task.whenAll(tasks).wait().length()
+}
+
+void main() {
+    print(store(0))
+}
