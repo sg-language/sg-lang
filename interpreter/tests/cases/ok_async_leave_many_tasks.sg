@@ -1,0 +1,138 @@
+// Many async functions leave with an error at the same moment, each past a task that has no name yet. The task is awaited
+// and holds no thread: there are more of them than threads, and with each thread held nothing was left to end a wait.
+
+const int Many = 300
+
+union Pair {
+    Two(int a, int b)
+    None
+}
+
+Pair two(int n) {
+    return Pair.Two(n, n)
+}
+
+Result<int, string> no(int n) {
+    return n >= 0 ? Error("refused") : Ok(n)
+}
+
+int? none(int n) {
+    return n >= 0 ? null : n
+}
+
+async int slow(int n) {
+    await Task.delay(20)
+    return n
+}
+
+Task<int> pass(Task<int> task, int n) {
+    if n < 0 {
+        print(n)
+    }
+    return task
+}
+
+async int both(Task<int> task, int n) {
+    return await task + n
+}
+
+async int all(List<Task<int>> tasks, int n) {
+    int total = n
+    for one in await Task.whenAll(tasks) {
+        total += one
+    }
+    return total
+}
+
+async Result<int, string> anArgument(int n) {
+    return Ok(await both(slow(n), try no(n)))
+}
+
+async Result<int, string> aTuple(int n) {
+    var (task, count) = (slow(n), try no(n))
+    return Ok(await task + count)
+}
+
+async Result<int, string> anItem(int n) {
+    return Ok(await all(List<Task<int>> { slow(n), slow(try no(n)) }, 1))
+}
+
+async Result<int, string> aList(int n) {
+    return Ok(await all(List<Task<int>> { slow(n), slow(n) }, try no(n)))
+}
+
+async Result<int, string> aReturn(int n) {
+    return Ok(await both(slow(n), none(n) ?? return Error("left")))
+}
+
+async int? aNull(int n) {
+    return await both(slow(n), try none(n))
+}
+
+async Result<int, string> onTheRight(int n) {
+    return Ok(await both(slow(n), none(n) ?? try no(n)))
+}
+
+async Result<int, string> fromAnArm(int n) {
+    return Ok(await both(slow(n), match no(n) {
+        Ok(value) => value
+        Error(_) => {
+            return Error("left")
+        }
+    }))
+}
+
+async Result<int, string> insideACondition(int n) {
+    var tasks = List<Task<int>>()
+    if two(n) is Two(a, _) && a + match none(n) {
+        null => {
+            tasks.add(pass(slow(n), try no(n)))
+            1
+        }
+        _ => 0
+    } > 0 {
+        return Ok(await all(tasks, 1))
+    }
+    return Ok(await all(tasks, 0))
+}
+
+async Result<int, string> aNameLeftByReturn(int n) {
+    var named = slow(n)
+    var got = 1 + (none(n) ?? return Error("left"))
+    return Ok(got + await named)
+}
+
+async bool leaves(int which, int n) {
+    return match which {
+        0 => await anArgument(n) is Error(_)
+        1 => await aTuple(n) is Error(_)
+        2 => await anItem(n) is Error(_)
+        3 => await aList(n) is Error(_)
+        4 => await aReturn(n) is Error(_)
+        5 => await aNull(n) is null
+        6 => await onTheRight(n) is Error(_)
+        7 => await fromAnArm(n) is Error(_)
+        8 => await insideACondition(n) is Error(_)
+        _ => await aNameLeftByReturn(n) is Error(_)
+    }
+}
+
+// Each waits a moment first, so that none leaves on the thread that starts them.
+async bool later(int which, int n) {
+    await Task.delay(1)
+    return await leaves(which, n)
+}
+
+async void main() {
+    for which in 0..10 {
+        var tasks = List<Task<bool>>()
+        for n in 0..Many {
+            tasks.add(later(which, n))
+        }
+        int left = 0
+        for one in await Task.whenAll(tasks) {
+            left += one ? 1 : 0
+        }
+        print($"{which}: {left}")
+    }
+}

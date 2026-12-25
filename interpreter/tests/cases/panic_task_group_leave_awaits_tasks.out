@@ -1,0 +1,153 @@
+0
+  ~newer
+  ~slow 1
+  ~older
+  ~the error
+  ~outer
+1
+  ~newer
+  ~slow 1
+  ~older
+  ~the error
+  ~outer
+2
+  ~newer
+  ~slow 1
+  ~older
+  ~the error
+  ~outer
+3
+  ~newer
+  ~the error
+  ~older
+  ~outer
+before the names
+the end
+panic: older did not end
+  --> panic_task_group_leave_awaits_tasks.sg:14:13
+ 14 |             panic($"{this.name} did not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_leave_awaits_tasks.sg:106:19
+ 106 |         group.add(run(which))
+     |                   ^^^^^^^^^^
+panic: older did not end
+  --> panic_task_group_leave_awaits_tasks.sg:14:13
+ 14 |             panic($"{this.name} did not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_leave_awaits_tasks.sg:106:19
+ 106 |         group.add(run(which))
+     |                   ^^^^^^^^^^
+panic: older did not end
+  --> panic_task_group_leave_awaits_tasks.sg:14:13
+ 14 |             panic($"{this.name} did not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_leave_awaits_tasks.sg:106:19
+ 106 |         group.add(run(which))
+     |                   ^^^^^^^^^^
+panic: newer did not end
+  --> panic_task_group_leave_awaits_tasks.sg:14:13
+ 14 |             panic($"{this.name} did not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `run` started here:
+  --> panic_task_group_leave_awaits_tasks.sg:106:19
+ 106 |         group.add(run(which))
+     |                   ^^^^^^^^^^
+panic:  did not end
+  --> panic_task_group_leave_awaits_tasks.sg:14:13
+ 14 |             panic($"{this.name} did not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `beforeTheNames` started here:
+  --> panic_task_group_leave_awaits_tasks.sg:112:19
+ 112 |         group.add(beforeTheNames(n))
+     |                   ^^^^^^^^^^^^^^^^^
+panic:  did not end
+  --> panic_task_group_leave_awaits_tasks.sg:14:13
+ 14 |             panic($"{this.name} did not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `beforeTheNames` started here:
+  --> panic_task_group_leave_awaits_tasks.sg:112:19
+ 112 |         group.add(beforeTheNames(n))
+     |                   ^^^^^^^^^^^^^^^^^
+panic:  did not end
+  --> panic_task_group_leave_awaits_tasks.sg:14:13
+ 14 |             panic($"{this.name} did not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `beforeTheNames` started here:
+  --> panic_task_group_leave_awaits_tasks.sg:112:19
+ 112 |         group.add(beforeTheNames(n))
+     |                   ^^^^^^^^^^^^^^^^^
+panic:  did not end
+  --> panic_task_group_leave_awaits_tasks.sg:14:13
+ 14 |             panic($"{this.name} did not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `beforeTheNames` started here:
+  --> panic_task_group_leave_awaits_tasks.sg:112:19
+ 112 |         group.add(beforeTheNames(n))
+     |                   ^^^^^^^^^^^^^^^^^
+panic:  did not end
+  --> panic_task_group_leave_awaits_tasks.sg:14:13
+ 14 |             panic($"{this.name} did not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `beforeTheNames` started here:
+  --> panic_task_group_leave_awaits_tasks.sg:112:19
+ 112 |         group.add(beforeTheNames(n))
+     |                   ^^^^^^^^^^^^^^^^^
+panic:  did not end
+  --> panic_task_group_leave_awaits_tasks.sg:14:13
+ 14 |             panic($"{this.name} did not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `beforeTheNames` started here:
+  --> panic_task_group_leave_awaits_tasks.sg:112:19
+ 112 |         group.add(beforeTheNames(n))
+     |                   ^^^^^^^^^^^^^^^^^
+panic:  did not end
+  --> panic_task_group_leave_awaits_tasks.sg:14:13
+ 14 |             panic($"{this.name} did not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `beforeTheNames` started here:
+  --> panic_task_group_leave_awaits_tasks.sg:112:19
+ 112 |         group.add(beforeTheNames(n))
+     |                   ^^^^^^^^^^^^^^^^^
+panic:  did not end
+  --> panic_task_group_leave_awaits_tasks.sg:14:13
+ 14 |             panic($"{this.name} did not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `beforeTheNames` started here:
+  --> panic_task_group_leave_awaits_tasks.sg:112:19
+ 112 |         group.add(beforeTheNames(n))
+     |                   ^^^^^^^^^^^^^^^^^
+panic:  did not end
+  --> panic_task_group_leave_awaits_tasks.sg:14:13
+ 14 |             panic($"{this.name} did not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `beforeTheNames` started here:
+  --> panic_task_group_leave_awaits_tasks.sg:112:19
+ 112 |         group.add(beforeTheNames(n))
+     |                   ^^^^^^^^^^^^^^^^^
+panic:  did not end
+  --> panic_task_group_leave_awaits_tasks.sg:14:13
+ 14 |             panic($"{this.name} did not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `beforeTheNames` started here:
+  --> panic_task_group_leave_awaits_tasks.sg:112:19
+ 112 |         group.add(beforeTheNames(n))
+     |                   ^^^^^^^^^^^^^^^^^
+panic:  did not end
+  --> panic_task_group_leave_awaits_tasks.sg:14:13
+ 14 |             panic($"{this.name} did not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `beforeTheNames` started here:
+  --> panic_task_group_leave_awaits_tasks.sg:112:19
+ 112 |         group.add(beforeTheNames(n))
+     |                   ^^^^^^^^^^^^^^^^^
+panic:  did not end
+  --> panic_task_group_leave_awaits_tasks.sg:14:13
+ 14 |             panic($"{this.name} did not end")
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  in the task `beforeTheNames` started here:
+  --> panic_task_group_leave_awaits_tasks.sg:112:19
+ 112 |         group.add(beforeTheNames(n))
+     |                   ^^^^^^^^^^^^^^^^^

@@ -1,0 +1,226 @@
+// A way out with an error from the middle of a line of an async function goes past a task that has no name yet.
+// It is let go and awaited in its turn, as one with a name is: what is newer has ended before it, and what is
+// older ends after it, so each `slow` writes its line between the two.
+
+struct Slot : IDisposable {
+    string name
+
+    void dispose(ref this) {
+        print($"  ~{this.name}")
+    }
+
+    int size(read this) {
+        return 3
+    }
+}
+
+union Pair {
+    Two(int a, int b)
+    None
+}
+
+Slot open(string name) {
+    return Slot { name = name }
+}
+
+Pair two(int n) {
+    return Pair.Two(n, n)
+}
+
+Result<int, string> no(int n) {
+    return n > 0 ? Error($"refused {n}".toString()) : Ok(n)
+}
+
+int? none(int n) {
+    return n > 0 ? null : n
+}
+
+async int slow(int n) {
+    var held = open($"slow {n}".toString())
+    await Task.delay(5)
+    return n + held.size()
+}
+
+async void tell(int n) {
+    await Task.delay(5)
+    if n > 0 {
+        print($"  told {n}")
+    }
+}
+
+async int quiet(int n) {
+    await Task.delay(5)
+    return n
+}
+
+Task<void> pass(Task<void> task, int n) {
+    if n > 0 {
+        print("never here")
+    }
+    return task
+}
+
+TaskGroup grouped(int n) {
+    var group = TaskGroup()
+    group.add(tell(n))
+    return group
+}
+
+int sum(Slot slot, int n) {
+    return slot.size() + n
+}
+
+async int both(Slot older, Task<int> task, Slot newer, int n) {
+    return await task + older.size() + newer.size() + n
+}
+
+async int all(Slot older, List<Task<int>> tasks, int n) {
+    int total = older.size() + n
+    for one in await Task.whenAll(tasks) {
+        total += one
+    }
+    return total
+}
+
+async int whole(Slot older, TaskGroup group, int n) {
+    await group.whenAll()
+    return older.size() + n
+}
+
+async Result<int, string> anArgument(int n) {
+    var outer = open("outer")
+    return Ok(outer.size() + await both(open("older"), slow(n), open("newer"), try no(n)))
+}
+
+async Result<int, string> aTuple(int n) {
+    var (older, task, count) = (open("older"), slow(n), try no(n))
+    return Ok(older.size() + await task + count)
+}
+
+async Result<int, string> anItem(int n) {
+    return Ok(await all(open("older"), List<Task<int>> { slow(n), slow(try no(n)) }, 1))
+}
+
+async Result<int, string> aList(int n) {
+    return Ok(await all(open("older"), List<Task<int>> { slow(n) }, try no(n)))
+}
+
+async Result<int, string> aGroup(int n) {
+    return Ok(await whole(open("older"), grouped(n), try no(n)))
+}
+
+async Result<int, string> aReturn(int n) {
+    return Ok(await both(open("older"), slow(n), open("newer"), none(n) ?? return Error("left")))
+}
+
+async int? aNull(int n) {
+    return await both(open("older"), slow(n), open("newer"), try none(n))
+}
+
+async Result<int, string> onTheRight(int n) {
+    var got = await both(open("older"), slow(n), open("newer"), none(n) ?? try no(n))
+    return Ok(got)
+}
+
+async Result<int, string> fromAnArm(int n) {
+    var got = await both(open("older"), slow(n), open("newer"), match no(n) {
+        Ok(value) => value
+        Error(text) => {
+            var inner = open("inner")
+            print($"  {text}, {inner.size()}")
+            return Error("left")
+        }
+    })
+    return Ok(got)
+}
+
+async Result<int, string> fromATryInAnArm(int n) {
+    var got = await both(open("older"), slow(n), open("newer"), n > 0 ? sum(open("inner"), try no(n)) : 0)
+    return Ok(got)
+}
+
+// One with a name, older than what the line made, is awaited after it.
+async Result<int, string> besideAName(int n) {
+    var first = open("first")
+    var named = quiet(n)
+    var got = await both(open("older"), slow(n), open("newer"), try no(n))
+    return Ok(got + first.size() + await named)
+}
+
+async Result<int, string> aNameLeftByReturn(int n) {
+    var older = open("older")
+    var named = slow(n)
+    var got = 1 + (none(n) ?? return Error("left"))
+    return Ok(got + older.size() + await named)
+}
+
+// Inside a condition with names nothing can be awaited: what is left there is awaited after the body.
+async Result<int, string> insideACondition(read TaskGroup group, int n) {
+    var outer = open("outer")
+    if two(n) is Two(a, _) && a + match none(n) {
+        null => {
+            var older = open("older")
+            group.add(pass(tell(n), try no(n)))
+            older.size()
+        }
+        _ => 0
+    } > 0 {
+        return Ok(outer.size())
+    }
+    return Ok(0)
+}
+
+async Result<int, string> aNameInsideACondition(read TaskGroup group, int n) {
+    if two(n) is Two(a, _) && a + match none(n) {
+        null => {
+            var older = open("older")
+            var task = tell(n)
+            var newer = open("newer")
+            var count = try no(n)
+            group.add(pass(task, count))
+            older.size() + newer.size()
+        }
+        _ => 0
+    } > 0 {
+        return Ok(1)
+    }
+    return Ok(0)
+}
+
+async Result<int, string> inARound(int n) {
+    int total = 0
+    for i in 0..3 {
+        var item = open($"item {i}".toString())
+        total += item.size() + await both(open("older"), slow(i), open("newer"), try no(i))
+    }
+    return Ok(total + n)
+}
+
+void show(string what, Result<int, string> result) {
+    match result {
+        Ok(n) => print($"{what}: gave {n}")
+        Error(text) => print($"{what}: {text}")
+    }
+}
+
+async void main() {
+    for n in (List<int> { 1, 0 }) {
+        show("an argument", await anArgument(n))
+        show("a tuple", await aTuple(n))
+        show("an item", await anItem(n))
+        show("a list", await aList(n))
+        show("a group", await aGroup(n))
+        show("a return", await aReturn(n))
+        print($"a null: {await aNull(n) is null}")
+        show("on the right", await onTheRight(n))
+        show("from an arm", await fromAnArm(n))
+        show("from a try in an arm", await fromATryInAnArm(n))
+        show("beside a name", await besideAName(n))
+        show("a name left by return", await aNameLeftByReturn(n))
+        var group = TaskGroup()
+        show("inside a condition", await insideACondition(group, n))
+        show("a name inside a condition", await aNameInsideACondition(group, n))
+        await group.whenAll()
+        show("in a round", await inARound(n))
+    }
+}

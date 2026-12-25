@@ -1,0 +1,116 @@
+// A way out from the middle of a line of an async function awaits a task with no name, and then a `dispose` of what
+// is older panics, in a task under a `TaskGroup`: the error it was leaving with ends too, and what is older still.
+// So does a panic past a tuple that has a task and whose names do not have it yet: no thread is held.
+
+struct Slot : IDisposable {
+    string name
+    bool bad
+
+    void dispose(ref this) {
+        if this.name.length() > 0 {
+            print($"  ~{this.name}")
+        }
+        if this.bad {
+            panic($"{this.name} did not end")
+        }
+    }
+
+    int size(read this) {
+        return 3
+    }
+}
+
+Slot open(string name) {
+    return Slot { name = name, bad = false }
+}
+
+Slot bad(string name) {
+    return Slot { name = name, bad = true }
+}
+
+Result<int, Slot> no(int n) {
+    return n > 0 ? Error(open("the error")) : Ok(n)
+}
+
+int? none(int n) {
+    return n > 0 ? null : n
+}
+
+async int slow(int n) {
+    var held = open($"slow {n}".toString())
+    await Task.delay(5)
+    return n + held.size()
+}
+
+async int quiet(int n, int time) {
+    await Task.delay(time)
+    return n
+}
+
+async int alone(Task<int> task) {
+    return await task
+}
+
+async int both(Slot older, Task<int> task, Slot newer, int n) {
+    return await task + older.size() + newer.size() + n
+}
+
+async Result<int, Slot> byTry(int n) {
+    var outer = open("outer")
+    return Ok(outer.size() + await both(bad("older"), slow(n), open("newer"), try no(n)))
+}
+
+async Result<int, Slot> byReturn(int n) {
+    var outer = open("outer")
+    return Ok(outer.size() + await both(bad("older"), slow(n), open("newer"), none(n) ?? return Error(open("the error"))))
+}
+
+async Result<int, Slot> fromAnArm(int n) {
+    var outer = open("outer")
+    var got = await both(bad("older"), slow(n), open("newer"), match none(n) {
+        null => {
+            return Error(open("the error"))
+        }
+        _ => 1
+    })
+    return Ok(got + outer.size())
+}
+
+// What is newer than the task panics, before the task is awaited: compiled code waits for it once all has ended.
+async Result<int, Slot> beforeTheTask(int n) {
+    var outer = open("outer")
+    return Ok(outer.size() + await both(open("older"), quiet(n, 5), bad("newer"), try no(n)))
+}
+
+// `bad` ends with the line, once the tuple is made and before `task` and `n` have what it holds. The thread it would
+// hold may be the one that looks at the clock, so it is done more than once.
+async void beforeTheNames(int n) {
+    var (task, count) = (quiet(n, 8), await alone(quiet(n, 7)) + bad("").size())
+    print($"never here: {await task + count}")
+}
+
+async void run(int which) {
+    var ok = match which {
+        0 => await byTry(1) is Ok(_)
+        1 => await byReturn(1) is Ok(_)
+        2 => await fromAnArm(1) is Ok(_)
+        _ => await beforeTheTask(1) is Ok(_)
+    }
+    print($"never here: {ok}")
+}
+
+async void main() {
+    for which in 0..4 {
+        print($"{which}")
+        var group = TaskGroup()
+        group.add(run(which))
+        await group.whenAll()
+    }
+    print("before the names")
+    for n in 0..12 {
+        var group = TaskGroup()
+        group.add(beforeTheNames(n))
+        await group.whenAll()
+    }
+    print("the end")
+}

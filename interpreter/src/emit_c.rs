@@ -874,7 +874,8 @@ pub fn emit(prog: &mut Program, sources: &Sources, checked: bool, tests: bool) -
         iter_machine: false,
         iter_frame: None,
         written_in: String::new(),
-        exit_blocks: Vec::new(),
+        ways: Vec::new(),
+        drop_places: std::cell::RefCell::new(HashMap::new()),
         frames: Vec::new(),
         closing: std::cell::RefCell::new(None),
         ending_starts: String::new(),
@@ -3711,9 +3712,11 @@ struct Emitter<'a> {
     body_names: HashMap<usize, String>,
     /// The name in C of the function or the test being written, which such a body is named after.
     written_in: String,
-    /// The ways out of the async function being written that leave from inside an expression
-    /// (`try`): written after its body, where the tasks it still has to await can be awaited.
-    exit_blocks: Vec<String>,
+    /// The ways out of the async function being written (see `way_out`).
+    ways: Vec<WayOut>,
+    /// What the async function being written drops by name (see `drop_of`): the type of each place,
+    /// and the statement that drops it.
+    drop_places: std::cell::RefCell<HashMap<String, (Ty, String)>>,
     /// The frames of the async functions: the name, the C struct, the frames it holds by value,
     /// and the type of the task it becomes, written after every frame.
     frames: Vec<(String, String, Vec<String>, String)>,
@@ -6372,26 +6375,33 @@ impl<'a> Emitter<'a> {
         let held = mangle(ty).expect("what is dropped has a C type");
         // A task held inside an expression of an async function is let go as one of its frame is,
         // and the task waits for it once the panic has unwound it: its thread is not held.
-        if self.awaits.is_some() && (matches!(ty, Ty::Task(_) | Ty::Group) || is_task_list(ty)) {
-            self.left_glue(ty, &held);
-            if self.made.insert(format!("lost {held}")) {
-                let _ = writeln!(self.glue_protos, "__attribute__((unused)) static void sg_lost_{held}(sg_{held}{}* v);", if is_task_list(ty) { "" } else { "*" });
-                let _ = writeln!(self.glue, "static bool sg_lost_done_{held}(void* place) {{ if (!sg_left_done_{held}(place)) return false; (free)(place); return true; }}");
-                let _ = writeln!(
-                    self.glue,
-                    "__attribute__((unused)) static void sg_lost_{held}(sg_{held}{0}* v) {{ if (sg_panic_now != 2) return; sg_{held}{0}* kept = (malloc)(sizeof *kept); if (!kept) abort(); *kept = *v; sg_left_put(kept, sg_left_cut_{held}, sg_lost_done_{held}); }}",
-                    if is_task_list(ty) { "" } else { "*" }
-                );
-            }
+        if self.awaits.is_some() && holds_tasks(ty) {
+            self.lost_glue(ty, &held);
             return format!("SG_OWNED_LEFT({held})");
         }
         format!("SG_OWNED({held})")
     }
 
+    /// How a task, a group or a list of tasks in a place that goes away as a panic unwinds is let go
+    /// and waited for the async way (see `left_glue`): it is kept in a place of its own until then.
+    fn lost_glue(&mut self, ty: &Ty, held: &str) {
+        self.left_glue(ty, held);
+        if !self.made.insert(format!("lost {held}")) {
+            return;
+        }
+        let star = if is_task_list(ty) { "" } else { "*" };
+        let _ = writeln!(self.glue_protos, "__attribute__((unused)) static void sg_lost_{held}(sg_{held}{star}* v);");
+        let _ = writeln!(self.glue, "static bool sg_lost_done_{held}(void* place) {{ if (!sg_left_done_{held}(place)) return false; (free)(place); return true; }}");
+        let _ = writeln!(
+            self.glue,
+            "__attribute__((unused)) static void sg_lost_{held}(sg_{held}{star}* v) {{ if (sg_panic_now != 2) return; sg_{held}{star}* kept = (malloc)(sizeof *kept); if (!kept) abort(); *kept = *v; sg_left_put(kept, sg_left_cut_{held}, sg_lost_done_{held}); }}"
+        );
+    }
+
     /// The mark in front of a value a helper was given and panics with, before the value is in its
     /// place: it is dropped as the panic unwinds. A task is not: no helper waits for one.
     fn lost_mark(&self, ty: &Ty) -> String {
-        match self.unwinds && self.droppable(ty) && !matches!(ty, Ty::Task(_) | Ty::Group) && !is_task_list(ty) {
+        match self.unwinds && self.droppable(ty) && !holds_tasks(ty) {
             true => format!("SG_OWNED({}) ", mangle(ty).expect("what is dropped has a C type")),
             false => String::new(),
         }
@@ -6419,13 +6429,16 @@ impl<'a> Emitter<'a> {
         // in its frame does not drop it again; and the frame drops each such place it has.
         if self.unwinds && self.awaits.is_some() {
             self.frame_dropped(place, ty);
-            return format!("SG_DROP_OUT({name}, {place});");
         }
         // So does one with a cleanup, which finds nothing after it.
-        if self.cleaned.contains(place) {
-            return format!("SG_DROP_OUT({name}, {place});");
+        let line = match (self.unwinds && self.awaits.is_some()) || self.cleaned.contains(place) {
+            true => format!("SG_DROP_OUT({name}, {place});"),
+            false => format!("sg_drop_{name}(&{place});"),
+        };
+        if self.awaits.is_some() && is_c_name(place) && !self.drop_places.borrow().contains_key(place) {
+            self.drop_places.borrow_mut().insert(place.to_string(), (ty.clone(), line.clone()));
         }
-        format!("sg_drop_{name}(&{place});")
+        line
     }
 
     /// `new` put into `place`, and the value that was there dropped. In a program that unwinds the
@@ -6447,9 +6460,8 @@ impl<'a> Emitter<'a> {
     /// A place of the frame of the async function being written that holds what it drops: one
     /// of its variables, which `a_unwind_...` drops as a panic unwinds the frame.
     fn frame_dropped(&self, place: &str, ty: &Ty) {
-        let named = place.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && place.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
         let mut drops = self.frame_drops.borrow_mut();
-        if named && !drops.iter().any(|(cname, _)| cname == place) {
+        if is_c_name(place) && !drops.iter().any(|(cname, _)| cname == place) {
             drops.push((place.to_string(), ty.clone()));
         }
     }
@@ -9328,7 +9340,8 @@ impl<'a> Emitter<'a> {
         self.awaits = Some(vec![func.name_span]);
         // A lambda written in it is named after its machine.
         self.written_in = format!("a_poll_{name}");
-        self.exit_blocks.clear();
+        self.ways.clear();
+        self.drop_places.borrow_mut().clear();
         self.frame_drops.borrow_mut().clear();
         if self.unwinds {
             for local in &self.scopes[0] {
@@ -9350,14 +9363,13 @@ impl<'a> Emitter<'a> {
                 body.push_str("    return true;\n");
             }
         }
-        for block in std::mem::take(&mut self.exit_blocks) {
-            body.push_str(&block);
-        }
+        let body = if written.is_ok() { self.ways_out_written(body) } else { Ok(body) };
         self.scopes.clear();
         *self.closing.get_mut() = None;
         self.at = false;
         let awaits = self.awaits.take().expect("set above");
         written?;
+        let body = body?;
         // The borrows of `shared checked` values, one on each line.
         let mut guards = String::new();
         for guard in std::mem::take(&mut self.guard_decls) {
@@ -9491,7 +9503,7 @@ impl<'a> Emitter<'a> {
             empty.push_str(" sg_zero(f, sizeof *f);");
             for (cname, ty) in self.frame_drops.borrow().iter() {
                 let unset = hoisted.fields.iter().any(|field| field.name == *cname) && !params.iter().any(|(_, param)| param == cname);
-                if unset && *ty != Ty::Void && !matches!(ty, Ty::Task(_) | Ty::Group) && !is_task_list(ty) {
+                if unset && *ty != Ty::Void && !holds_tasks(ty) {
                     let _ = write!(empty, " (void){};", self.move_of(ty, &format!("f->{cname}")));
                 }
             }
@@ -9593,11 +9605,29 @@ impl<'a> Emitter<'a> {
     /// The C statement of `frame_unwind` for one place of the frame.
     fn frame_drop(&mut self, place: &str, ty: &Ty) -> String {
         let held = mangle(ty).expect("what is dropped has a C type");
-        if matches!(ty, Ty::Task(_) | Ty::Group) || is_task_list(ty) {
+        if holds_tasks(ty) {
             self.left_glue(ty, &held);
             return format!("sg_left_put(&{place}, sg_left_cut_{held}, sg_left_done_{held});");
         }
-        format!("sg_drop_{held}(&{place});")
+        // The tuple of a `var (task, n) = ...` has its tasks until its names do: what ends with the
+        // line may panic before that.
+        let mut lines = String::new();
+        for (member, part) in self.tuple_tasks(ty) {
+            let (part_held, part_place) = (mangle(&part).expect("what is dropped has a C type"), format!("{place}.{member}"));
+            self.lost_glue(&part, &part_held);
+            let _ = write!(lines, "sg_lost_{part_held}(&{part_place}); (void){}; ", self.move_of(&part, &part_place));
+        }
+        lines + &format!("sg_drop_{held}(&{place});")
+    }
+
+    /// The members of a tuple that hold tasks, which no other struct has.
+    fn tuple_tasks(&self, ty: &Ty) -> Vec<(String, Ty)> {
+        let Ty::Struct(name) = ty else { return Vec::new() };
+        if !is_tuple_struct(ty) {
+            return Vec::new();
+        }
+        let fields = self.structs[name.as_str()].fields.iter();
+        fields.filter_map(|field| self.written(&field.ty).ok().filter(holds_tasks).map(|part| (format!("m_{}", field.name), part))).collect()
     }
 
     /// How a frame that unwinds lets go of a task, a group or a list of tasks it holds, and waits
@@ -10085,8 +10115,14 @@ impl<'a> Emitter<'a> {
         Ok(format!("({{ {pre}{ctype} {temp} = {value}; {post}{temp}; }})"))
     }
 
-    /// The drops for every variable in the scopes from `from` on, innermost and newest first.
+    /// The drops for every variable in the scopes from `from` on, innermost and newest first, where a
+    /// statement can stand: an async function awaits there a task that is still in one.
     fn drops(&self, from: usize) -> Vec<String> {
+        self.dropped(from).into_iter().map(|line| self.awaited_drop(&line).unwrap_or(line)).collect()
+    }
+
+    /// The same as they are, for `way_out`.
+    fn dropped(&self, from: usize) -> Vec<String> {
         let mut lines = Vec::new();
         // A writer dropped inside a `lock` block is closed once the lock is let go.
         let mut locks = self.scopes.iter().flatten().filter(|local| local.name == "lock").count();
@@ -10110,32 +10146,7 @@ impl<'a> Emitter<'a> {
                             closes = true;
                         }
                     }
-                    // A task is waited for on the way out, which is a way out with an error; an async
-                    // function awaits it. It is let go first, so that a wait in it that can say so
-                    // ends (1691).
-                    None if !local.gone && matches!(local.ty, Ty::Task(_)) && self.awaits.is_some() => {
-                        let task = &local.cname;
-                        lines.push(format!(
-                            "if ({task}) {{ sg_task_cut(&{task}->head); }} SG_RESUME(0); if ({task} && !sg_ready(&{task}->head, NULL)) {{ return false; }} {}",
-                            self.drop_of(&local.ty, task)
-                        ));
-                    }
-                    // So is a group of tasks, all of them.
-                    None if !local.gone && local.ty == Ty::Group && self.awaits.is_some() => {
-                        let group = &local.cname;
-                        lines.push(format!(
-                            "if ({group}) {{ sg_tgroup_cut({group}); }} SG_RESUME(0); if ({group} && !sg_tgroup_settled({group})) {{ return false; }} {}",
-                            self.drop_of(&local.ty, group)
-                        ));
-                    }
-                    // So is a list of tasks, all of them.
-                    None if !local.gone && is_task_list(&local.ty) && self.awaits.is_some() => {
-                        let list = &local.cname;
-                        lines.push(format!(
-                            "sg_cut_tasks((void* const*){list}.ptr, {list}.len); SG_RESUME(0); if (!sg_group_all({list}.group, (void* const*){list}.ptr, {list}.len, NULL)) {{ return false; }} {}",
-                            self.drop_of(&local.ty, list)
-                        ));
-                    }
+                    None if !local.gone && self.awaits.is_some() && holds_tasks(&local.ty) => lines.push(self.drop_of(&local.ty, &local.cname)),
                     // A variable a panic drops by its cleanup is dropped here as well, emptied as a
                     // move empties it, so that what ends on a way out ends in the order of its
                     // variables, newest first, with the values the cleanup alone would drop after
@@ -10160,6 +10171,188 @@ impl<'a> Emitter<'a> {
             lines.extend(self.closing_line());
         }
         lines
+    }
+
+    /// Where an async function goes past a task that nothing waits for, a way out with an error, it
+    /// awaits it in its turn. The task is let go first, so that a wait in it that can say so ends
+    /// (1691). So is a group of tasks and a list of them, all of them. `line` is the statement that
+    /// drops one; of any other statement there is nothing to await.
+    fn awaited_drop(&self, line: &str) -> Option<String> {
+        self.awaits.as_ref()?;
+        let places = self.drop_places.borrow();
+        let place = dropped_place(line)?;
+        let (ty, _) = places.get(place).filter(|(ty, own)| own == line && holds_tasks(ty))?;
+        Some(match ty {
+            Ty::Task(_) => format!("if ({place}) {{ sg_task_cut(&{place}->head); }} SG_RESUME(0); if ({place} && !sg_ready(&{place}->head, NULL)) {{ return false; }} {line}"),
+            Ty::Group => format!("if ({place}) {{ sg_tgroup_cut({place}); }} SG_RESUME(0); if ({place} && !sg_tgroup_settled({place})) {{ return false; }} {line}"),
+            _ => format!("sg_cut_tasks((void* const*){place}.ptr, {place}.len); SG_RESUME(0); if (!sg_group_all({place}.group, (void* const*){place}.ptr, {place}.len, NULL)) {{ return false; }} {line}"),
+        })
+    }
+
+    /// Whether an async function may have to wait on the way out that drops `lines`: for a task, or
+    /// for one that `in_order` still puts at a mark of the line.
+    fn may_wait(&self, lines: &[String]) -> bool {
+        self.awaits.is_some() && lines.iter().any(|line| line.contains(UNWIND_MARK) || self.drops_a_task(line))
+    }
+
+    fn drops_a_task(&self, text: &str) -> bool {
+        self.drop_places.borrow().values().any(|(ty, line)| holds_tasks(ty) && text.contains(line.as_str()))
+    }
+
+    /// The lines of a way out: `lines`, what it does and drops, and then `leaves`, which leaves. In an
+    /// async function they stand between two marks until the body is whole (`ways_out_written`): only then
+    /// is it known what `in_order` keeps before them, and whether a task is among it, which has to be
+    /// awaited. `after`: what leaves is written after the body in any case.
+    fn way_out(&mut self, mut lines: Vec<String>, leaves: String, after: bool) -> Vec<String> {
+        if self.awaits.is_none() {
+            lines.push(leaves);
+            return lines;
+        }
+        let way = self.ways.len();
+        self.ways.push(WayOut { leaves, after });
+        let (start, end) = (format!("{WAY_MARK}out {way}*/"), format!("{WAY_MARK}end {way}*/"));
+        match lines.first_mut() {
+            Some(first) => {
+                first.insert_str(0, &start);
+                lines.push(end);
+            }
+            None => lines.push(start + &end),
+        }
+        lines
+    }
+
+    /// The drops at the end of the innermost block. A task has been waited for by then on every path, and
+    /// is named here only where the block may have given it away. Inside an expression, where nothing can
+    /// be awaited, it is then just dropped (`way_out_split`).
+    fn block_ends(&mut self) -> Vec<String> {
+        let lines = self.dropped(self.scopes.len() - 1);
+        if self.awaits.is_none() || !lines.iter().any(|line| self.drops_a_task(line)) {
+            return lines;
+        }
+        let mut lines = self.way_out(lines, String::new(), false);
+        let end = lines.pop().expect("a way out has an end");
+        lines.last_mut().expect("one of them drops a task").push_str(&end);
+        lines
+    }
+
+    /// How an async function gives `value` before what a way out drops: the statement that keeps it,
+    /// and the one that leaves once all is dropped. `loses`: what is dropped may panic, and the value
+    /// then ends too (`frame_unwind`).
+    fn gives_first(&self, value: &str, loses: bool) -> (String, String) {
+        // The body of a loop that waits gives the value to the function around it, and says so
+        // by its number (choice 3043).
+        if let Some(body) = self.body_fns.last() {
+            body.leaves.set(true);
+            return (format!("sg_yr{} = {value};", body.id), code_line(2, body.machine));
+        }
+        let gives = if loses { " sg_f->sg_gives = true;" } else { "" };
+        (format!("sg_f->sg_ret = {value};{gives}"), "return true;".to_string())
+    }
+
+    /// The body of an async function with its ways out as C has them (`way_out`), the last to be
+    /// done to it.
+    ///
+    /// A way out that goes past a task awaits it, and C comes back to such a place only where a
+    /// statement can stand. A way out that is a statement awaits it in its place. One inside an
+    /// expression (`try`, `?? return`) does what it can there, and goes on after the body from the
+    /// first task on. A variable declared inside an expression is none of the frame, and is not
+    /// there after the body: what it holds is moved to one that is.
+    fn ways_out_written(&mut self, text: String) -> Res<String> {
+        let ways = std::mem::take(&mut self.ways);
+        if ways.is_empty() {
+            return Ok(text);
+        }
+        // What is written after the body, by the number of its label.
+        let labels: Vec<usize> = ways.iter().scan(0, |next, way| Some(std::mem::replace(next, *next + usize::from(way.after)))).collect();
+        let mut after: std::collections::BTreeMap<usize, String> = std::collections::BTreeMap::new();
+        let mut next = ways.iter().filter(|way| way.after).count();
+        let mut inside: Option<Inside> = None;
+        // The ways out the text at hand is in, each with where it starts and its text so far.
+        let mut open: Vec<(usize, usize, String)> = Vec::new();
+        let mut done = String::with_capacity(text.len());
+        let mut at = 0;
+        while let Some(start) = text[at..].find(WAY_MARK).map(|found| at + found) {
+            let mark = start + WAY_MARK.len();
+            let end = mark + text[mark..].find("*/").expect("a mark ends");
+            open.last_mut().map_or(&mut done, |(.., so_far)| so_far).push_str(&text[at..start]);
+            at = end + 2;
+            let (kind, way) = text[mark..end].split_once(' ').expect("a mark has a number");
+            let way: usize = way.parse().expect("a mark has a number");
+            if kind == "out" {
+                open.push((way, start, String::new()));
+                continue;
+            }
+            let (opened, start, lines) = open.pop().expect("a way out starts before it ends");
+            assert_eq!(opened, way, "a way out ends where it starts");
+            let WayOut { leaves, after: always } = &ways[way];
+            let waits = lines.contains("SG_RESUME(0)") || self.drops_a_task(&lines);
+            let mut written = None;
+            if waits {
+                let inside = inside.get_or_insert_with(|| Inside::of(&text));
+                written = match inside.holds(start) {
+                    true => self.way_out_split(&lines, leaves, inside)?,
+                    false => Some((self.way_out_here(&lines), None)),
+                };
+            }
+            let (mut here, later) = written.unwrap_or((lines, None));
+            match (later, *always) {
+                (None, false) => here.push_str(leaves),
+                (later, _) => {
+                    let block = format!("{}    {leaves}\n", later.unwrap_or_default());
+                    // The number of a `try` is its own, unless its line is written twice.
+                    let own = always.then_some(labels[way]).filter(|label| after.get(label).is_none_or(|written| *written == block));
+                    let label = own.unwrap_or(next);
+                    next += usize::from(own.is_none());
+                    let _ = write!(here, "goto sg_x{label};");
+                    after.insert(label, block);
+                }
+            }
+            open.last_mut().map_or(&mut done, |(.., so_far)| so_far).push_str(&here);
+        }
+        done.push_str(&text[at..]);
+        for (label, block) in after {
+            let _ = write!(done, "sg_x{label}:;\n{block}");
+        }
+        Ok(done)
+    }
+
+    /// A way out that stands where a statement can: it awaits each task in its place.
+    fn way_out_here(&self, lines: &str) -> String {
+        let (mut here, mut at) = (String::new(), 0);
+        for (start, end) in c_statements(lines) {
+            if let Some(awaited) = self.awaited_drop(&lines[start..end]) {
+                here.push_str(&lines[at..start]);
+                here.push_str(&awaited);
+                at = end;
+            }
+        }
+        here.push_str(&lines[at..]);
+        here
+    }
+
+    /// A way out inside an expression: what it does there, and what after the body. Nothing where it
+    /// cannot go on there: it leaves with something C has only here.
+    fn way_out_split(&mut self, lines: &str, leaves: &str, inside: &Inside) -> Res<Option<(String, Option<String>)>> {
+        let statements = c_statements(lines);
+        let waits = |line: &str| line.contains("SG_RESUME(0)") || self.awaited_drop(line).is_some();
+        let Some(first) = statements.iter().position(|&(start, end)| waits(&lines[start..end])) else { return Ok(None) };
+        if !leaves.ends_with("return true;") || inside.names(leaves) {
+            return Ok(None);
+        }
+        let (mut here, mut later) = (lines[..statements[first].0].to_string(), String::new());
+        for &(start, end) in &statements[first..] {
+            let mut line = lines[start..end].to_string();
+            if inside.names(&line) {
+                let held = dropped_place(&line).and_then(|place| self.drop_places.borrow().get(place).filter(|(_, own)| *own == line).map(|(ty, _)| (place.to_string(), ty.clone())));
+                let Some((place, ty)) = held else { return Ok(None) };
+                let (ctype, kept) = (self.ctype(&ty, Span::new(0, 0))?, self.temp());
+                let _ = write!(here, "{kept} = {}; ", self.move_of(&ty, &place));
+                let _ = writeln!(later, "    {ctype} {kept};");
+                line = self.drop_of(&ty, &kept);
+            }
+            let _ = writeln!(later, "    {}", self.awaited_drop(&line).unwrap_or(line));
+        }
+        Ok(Some((here, Some(later))))
     }
 
     /// Which variables are known to be moved out, to come back to after a part of the
@@ -10240,7 +10433,7 @@ impl<'a> Emitter<'a> {
         self.stmts(block, depth, out)?;
         if !ends_by_leaving(block) {
             let pad = "    ".repeat(depth);
-            for line in self.drops(self.scopes.len() - 1) {
+            for line in self.block_ends() {
                 let _ = writeln!(out, "{pad}{line}");
             }
         }
@@ -11033,7 +11226,7 @@ impl<'a> Emitter<'a> {
             }
             StmtKind::Return(Some(value)) if branches(bare(value)) => self.branch_stmt(bare(value), &Dest::Return, depth, out)?,
             StmtKind::Return(value) => {
-                for line in self.return_lines(value.as_ref().map(bare), &[], stmt.span)? {
+                for line in self.return_lines(value.as_ref().map(bare), None, stmt.span)? {
                     let _ = writeln!(out, "{pad}{line}");
                 }
             }
@@ -11065,9 +11258,8 @@ impl<'a> Emitter<'a> {
     /// already computed.
     fn leave_lines(&mut self, value: Option<&str>) -> Vec<String> {
         self.ways_out += 1;
-        let mut lines = self.drops(self.floor());
-        lines.push(self.return_line(value));
-        lines
+        let (lines, leaves) = (self.dropped(self.floor()), self.return_line(value));
+        self.way_out(lines, leaves, false)
     }
 
     /// The lines that end the iterator function being written because the loop it gives to
@@ -11080,14 +11272,12 @@ impl<'a> Emitter<'a> {
                 let machine = self.body_fns.last().expect("found above").machine;
                 self.body_fns.last().expect("found above").leaves.set(true);
                 let mut lines = vec![format!("sg_yl{id} = {code};")];
-                lines.extend(self.drops(base));
-                lines.push(code_line(3, machine));
-                lines
+                lines.extend(self.dropped(base));
+                self.way_out(lines, code_line(3, machine), false)
             }
             None => {
-                let mut lines = self.drops(0);
-                lines.push(code_line(code, self.copy_machine()));
-                lines
+                let (lines, leaves) = (self.dropped(0), code_line(code, self.copy_machine()));
+                self.way_out(lines, leaves, false)
             }
         }
     }
@@ -11238,7 +11428,7 @@ impl<'a> Emitter<'a> {
                 let kept = (
                     self.awaits.replace(vec![iter.span]),
                     std::mem::replace(&mut self.written_in, format!("a_poll_{machine_name}")),
-                    std::mem::take(&mut self.exit_blocks),
+                    std::mem::take(&mut self.ways),
                     std::mem::take(&mut *self.frame_drops.borrow_mut()),
                     std::mem::take(&mut self.cleaned),
                     self.closing.get_mut().take(),
@@ -11276,20 +11466,22 @@ impl<'a> Emitter<'a> {
         if written.is_ok() && !ends_by_leaving(body) {
             let _ = writeln!(text, "    {}", code_line(0, body_machine));
         }
-        let machine = kept.map(|(awaits, written_in, exit_blocks, frame_drops, cleaned, closing, guard_decls)| {
-            for block in std::mem::take(&mut self.exit_blocks) {
-                text.push_str(&block);
+        let mut whole = Ok(());
+        let machine = kept.map(|(awaits, written_in, ways, frame_drops, cleaned, closing, guard_decls)| {
+            if written.is_ok() {
+                whole = self.ways_out_written(std::mem::take(&mut text)).map(|done| text = done);
             }
             let guards: String = std::mem::replace(&mut self.guard_decls, guard_decls).iter().map(|guard| format!("    sg_guard {guard} = {{ 0 }};\n")).collect();
             let waited = std::mem::replace(&mut self.awaits, awaits).expect("set above");
             let own_drops = std::mem::replace(&mut *self.frame_drops.borrow_mut(), frame_drops);
             self.written_in = written_in;
-            self.exit_blocks = exit_blocks;
+            self.ways = ways;
             self.cleaned = cleaned;
             let own_closing = std::mem::replace(self.closing.get_mut(), closing);
             (guards, waited, own_drops, own_closing)
         });
         written?;
+        whole?;
         if machine.is_none() {
             let guards: Vec<String> = self.guard_decls.drain(guards_before..).collect();
             text.insert_str(0, &self.guard_line(&guards));
@@ -11597,7 +11789,7 @@ impl<'a> Emitter<'a> {
         let pre = std::mem::take(&mut self.pre);
         let post = std::mem::take(&mut self.post);
         let written_in = std::mem::replace(&mut self.written_in, format!("a_poll_{name}"));
-        let exit_blocks = std::mem::take(&mut self.exit_blocks);
+        let ways = std::mem::take(&mut self.ways);
         let frame_drops = std::mem::take(&mut *self.frame_drops.borrow_mut());
         let cleaned = std::mem::take(&mut self.cleaned);
         let closing = self.closing.get_mut().take();
@@ -11610,12 +11802,12 @@ impl<'a> Emitter<'a> {
             self.frame_dropped(cname, ty);
         }
         let mut text = String::new();
-        let result = self.block_with(&lambda.body, 1, &mut text, names);
+        let mut result = self.block_with(&lambda.body, 1, &mut text, names);
         if result.is_ok() && !ends_by_leaving(&lambda.body) && *ret == Ty::Void {
             text.push_str("    return true;\n");
         }
-        for block in std::mem::take(&mut self.exit_blocks) {
-            text.push_str(&block);
+        if result.is_ok() {
+            result = self.ways_out_written(std::mem::take(&mut text)).map(|done| text = done);
         }
         let guards: String = std::mem::take(&mut self.guard_decls).iter().map(|guard| format!("    sg_guard {guard} = {{ 0 }};\n")).collect();
         let waited = self.awaits.take().expect("set above");
@@ -11633,7 +11825,7 @@ impl<'a> Emitter<'a> {
         self.pre = pre;
         self.post = post;
         self.written_in = written_in;
-        self.exit_blocks = exit_blocks;
+        self.ways = ways;
         self.cleaned = cleaned;
         let own_closing = std::mem::replace(self.closing.get_mut(), closing);
         self.guard_decls = guard_decls;
@@ -11755,9 +11947,7 @@ impl<'a> Emitter<'a> {
         let target = named.map_or(self.loops.len().saturating_sub(1), |at| self.loop_names[at].index);
         if let Some(body) = self.body_fns.last().filter(|body| target <= body.loops) {
             let (base, own) = (body.base, target == body.loops);
-            for line in self.drops(base) {
-                let _ = writeln!(out, "{pad}{line}");
-            }
+            let lines = self.dropped(base);
             self.ways_out += 1;
             let code = match (own, leaves) {
                 (true, false) => 0,
@@ -11776,7 +11966,9 @@ impl<'a> Emitter<'a> {
                 self.body_fns.last().expect("found above").leaves.set(true);
             }
             let machine = self.body_fns.last().expect("found above").machine;
-            let _ = writeln!(out, "{pad}{}", code_line(code, machine));
+            for line in self.way_out(lines, code_line(code, machine), false) {
+                let _ = writeln!(out, "{pad}{line}");
+            }
             return;
         }
         // What the loop body declared ends here, and with a name, what the bodies of the
@@ -11785,26 +11977,24 @@ impl<'a> Emitter<'a> {
             Some(at) => self.loops[self.loop_names[at].index],
             None => *self.loops.last().expect("the checker allows these only in a loop"),
         };
-        for line in self.drops(from) {
-            let _ = writeln!(out, "{pad}{line}");
-        }
+        let lines = self.dropped(from);
         self.ways_out += 1;
-        match (leaves, named, &self.break_to) {
+        let goes = match (leaves, named, &self.break_to) {
             (_, Some(at), _) => {
                 let to = if leaves { &mut self.loop_names[at].end } else { &mut self.loop_names[at].next };
                 to.1 = true;
-                let _ = writeln!(out, "{pad}goto {};", to.0);
+                format!("goto {};", to.0)
             }
             (true, None, Some((label, _))) => {
-                let _ = writeln!(out, "{pad}goto {label};");
+                let goes = format!("goto {label};");
                 self.break_to = Some((label.clone(), true));
+                goes
             }
-            (true, None, None) => {
-                let _ = writeln!(out, "{pad}break;");
-            }
-            (false, None, _) => {
-                let _ = writeln!(out, "{pad}continue;");
-            }
+            (true, None, None) => "break;".to_string(),
+            (false, None, _) => "continue;".to_string(),
+        };
+        for line in self.way_out(lines, goes, false) {
+            let _ = writeln!(out, "{pad}{line}");
         }
     }
 
@@ -12847,7 +13037,7 @@ impl<'a> Emitter<'a> {
     /// Where a way out written in its turn drops the values that `in_order` keeps before it in the
     /// line being written, of those written when `post` had this many lines (see `leave_in_turn`).
     fn unwind_mark(&self, made: usize) -> String {
-        format!("/*sg_unwind {} {made}*/", self.line)
+        format!("{UNWIND_MARK}{} {made}*/", self.line)
     }
 
     /// What a way out drops of the line being written, the newest first (choice 2351): what it
@@ -12984,7 +13174,7 @@ impl<'a> Emitter<'a> {
     /// Drops the names of an arm, and then sends the value it gave where `given` says (see
     /// `arm_value`).
     fn end_arm(&mut self, given: Option<String>, pad: &str, out: &mut String) {
-        for line in self.drops(self.scopes.len() - 1).into_iter().chain(given) {
+        for line in self.block_ends().into_iter().chain(given) {
             let _ = writeln!(out, "{pad}{line}");
         }
     }
@@ -13031,7 +13221,7 @@ impl<'a> Emitter<'a> {
                 self.flush_post(&pad, out);
             }
             Dest::Return => {
-                for line in self.return_lines(Some(value), &[], value.span)? {
+                for line in self.return_lines(Some(value), None, value.span)? {
                     let _ = writeln!(out, "{pad}{line}");
                 }
             }
@@ -13097,7 +13287,7 @@ impl<'a> Emitter<'a> {
     /// The lines of a `return`: the value is ready before anything it may be made from is
     /// dropped. `pending`: what the statement around it still has to drop, when the `return`
     /// stands inside an expression (`x ?? return y`). Uses up the lines waiting in `pre` and `post`.
-    fn return_lines(&mut self, value: Option<&'a Expr>, pending: &[String], span: Span) -> Res<Vec<String>> {
+    fn return_lines(&mut self, value: Option<&'a Expr>, pending: Option<&[String]>, span: Span) -> Res<Vec<String>> {
         self.ways_out += 1;
         let ret = self.ret.clone();
         let value = match value {
@@ -13105,30 +13295,32 @@ impl<'a> Emitter<'a> {
             None => None,
         };
         let mut lines = std::mem::take(&mut self.pre);
-        let post: Vec<String> = std::mem::take(&mut self.post).into_iter().rev().collect();
-        let loses = self.loses(&ret, !post.is_empty() || !pending.is_empty());
-        let drops = self.drops(self.floor());
-        match value {
-            Some(value) if !drops.is_empty() || !post.is_empty() || !pending.is_empty() => {
+        let mut ends: Vec<String> = std::mem::take(&mut self.post).into_iter().rev().collect();
+        ends.extend(pending.unwrap_or_default().iter().cloned());
+        let loses = self.loses(&ret, !ends.is_empty());
+        ends.extend(self.dropped(self.floor()));
+        // One that may wait for a task gives its value first, as a `try` does: what is done after
+        // the task reaches no variable of the expression it left.
+        let first = self.may_wait(&ends) || (pending.is_some() && ends.iter().any(|line| line.contains("SG_RESUME(0)")));
+        let leaves = match value {
+            Some(value) if first => {
+                let (given, leaves) = self.gives_first(&value, loses);
+                ends.insert(0, given);
+                leaves
+            }
+            Some(value) if !ends.is_empty() => {
                 let (ctype, temp) = (self.ctype(&ret, span)?, self.temp());
                 let (made, given) = match loses {
                     true => (self.owned(&ctype, &ret, &temp), self.move_of(&ret, &temp)),
                     false => (format!("{ctype} {temp}"), temp),
                 };
                 lines.push(format!("{made} = {value};"));
-                lines.extend(post);
-                lines.extend(pending.iter().cloned());
-                lines.extend(drops);
-                lines.push(self.return_line(Some(&given)));
+                self.return_line(Some(&given))
             }
-            Some(value) => lines.push(self.return_line(Some(&value))),
-            None => {
-                lines.extend(post);
-                lines.extend(pending.iter().cloned());
-                lines.extend(drops);
-                lines.push(self.return_line(None));
-            }
-        }
+            Some(value) => self.return_line(Some(&value)),
+            None => self.return_line(None),
+        };
+        lines.extend(self.way_out(ends, leaves, false));
         Ok(lines)
     }
 
@@ -13841,13 +14033,6 @@ impl<'a> Emitter<'a> {
                     for line in &mut self.pre[start..end] {
                         if line.contains(&mark) {
                             *line = line.replace(&mark, &marked);
-                        }
-                    }
-                    // In an async function the way out of an arm goes on after the body.
-                    for (at, block) in self.exit_blocks.iter_mut().enumerate().filter(|(_, block)| block.contains(&mark)) {
-                        let way = format!("goto sg_x{at};");
-                        if part.value.contains(&way) || self.pre[start..end].iter().any(|line| line.contains(&way)) {
-                            *block = block.replace(&mark, &marked);
                         }
                     }
                     if part.value.contains(&mark) {
@@ -17875,7 +18060,7 @@ impl<'a> Emitter<'a> {
                 pending.extend(made);
                 // What the `return` moves is moved only on that way out.
                 let before = self.gone();
-                let exit = self.return_lines(returned.as_deref(), &pending, right.span);
+                let exit = self.return_lines(returned.as_deref(), Some(&pending), right.span);
                 self.set_gone(&before);
                 (self.pre, self.post) = (pre, post);
                 let opened = self.open(&left.ty, &temp, value, exit?, left.span)?;
@@ -18041,36 +18226,11 @@ impl<'a> Emitter<'a> {
                 if self.awaits.is_some() {
                     // In an async function the rest of the way out is written after the body,
                     // where a task it has to await on the way can be awaited.
-                    // What ends before the first that is awaited ends here: a name of an arm
-                    // written inside an expression is no variable of the frame, and none is there
-                    // after the body.
-                    let mut now = self.drops(self.floor());
-                    let later = now.split_off(now.iter().position(|line| line.contains("SG_RESUME(")).unwrap_or(now.len()));
-                    let label = format!("sg_x{}", self.exit_blocks.len());
-                    let mut block = format!("{label}:;\n");
-                    for line in later {
-                        let _ = writeln!(block, "    {line}");
-                    }
-                    // The body of a loop that waits gives the value to the function around it,
-                    // and says so by its number (choice 3043).
-                    match self.body_fns.last() {
-                        Some(body) => {
-                            body.leaves.set(true);
-                            let _ = writeln!(block, "    {}", code_line(2, true));
-                            exit.insert(if loses { 0 } else { exit.len() }, format!("sg_yr{} = {returned};", body.id));
-                        }
-                        None if loses => {
-                            block.push_str("    return true;\n");
-                            exit.insert(0, format!("sg_f->sg_ret = {returned}; sg_f->sg_gives = true;"));
-                        }
-                        None => {
-                            block.push_str("    return true;\n");
-                            exit.push(format!("sg_f->sg_ret = {returned};"));
-                        }
-                    }
-                    exit.extend(now);
-                    exit.push(format!("goto {label};"));
-                    self.exit_blocks.push(block);
+                    let at = if loses || self.may_wait(&exit) { 0 } else { exit.len() };
+                    let (given, leaves) = self.gives_first(&returned, loses);
+                    exit.insert(at, given);
+                    exit.extend(self.dropped(self.floor()));
+                    exit = self.way_out(exit, leaves, true);
                 } else {
                     let drops = self.drops(self.floor());
                     let given = match loses {
@@ -20820,6 +20980,150 @@ fn c_tokens(text: &str) -> Vec<(CTok, usize, usize)> {
     out
 }
 
+/// Where a way out written in its turn drops what `in_order` keeps before it (`unwind_mark`), and
+/// where a way out of an async function starts and ends (`way_out`). No text of a program has the
+/// second in C, which writes that byte as an escape.
+const UNWIND_MARK: &str = "/*sg_unwind ";
+const WAY_MARK: &str = "/*\u{1}";
+
+/// A way out of an async function: the C that leaves once all is dropped, and whether that is
+/// written after the body in any case (see `way_out`).
+struct WayOut {
+    leaves: String,
+    after: bool,
+}
+
+/// What of the body of an async function lies inside its expressions (`({ ... })`), where C cannot
+/// come back to: from where to where each is, and the names declared there.
+struct Inside {
+    spans: Vec<(usize, usize)>,
+    names: HashSet<String>,
+}
+
+impl Inside {
+    fn of(body: &str) -> Inside {
+        let toks = c_tokens(body);
+        let mut made = Inside { spans: Vec::new(), names: HashSet::new() };
+        // Whether each bracket that is open starts an expression with statements, and is no `(` or `[`.
+        let mut stack: Vec<(bool, bool)> = Vec::new();
+        let mut within = 0;
+        let mut at_start = true;
+        let mut i = 0;
+        while i < toks.len() {
+            let (tok, start, end) = toks[i];
+            let statement = at_start && within > 0 && stack.last().is_some_and(|(_, block)| *block);
+            at_start = false;
+            match tok {
+                CTok::Punct(b'{') => {
+                    let expression = i > 0 && toks[i - 1].0 == CTok::Punct(b'(');
+                    if expression && within == 0 {
+                        made.spans.push((start, body.len()));
+                    }
+                    within += usize::from(expression);
+                    stack.push((expression, true));
+                    at_start = true;
+                }
+                CTok::Punct(b'}') => {
+                    if stack.pop().is_some_and(|(expression, _)| expression) {
+                        within -= 1;
+                        if within == 0 {
+                            made.spans.last_mut().expect("it was opened").1 = end;
+                        }
+                    }
+                    at_start = true;
+                }
+                CTok::Punct(b'(' | b'[') => stack.push((false, false)),
+                CTok::Punct(b')' | b']') => _ = stack.pop(),
+                CTok::Punct(b';' | b':') => at_start = true,
+                CTok::Ident if statement && matches!(&body[start..end], "SG_OWNED" | "SG_OWNED_LEFT") => {
+                    at_start = true;
+                    i += 4;
+                    continue;
+                }
+                CTok::Ident if statement => {
+                    // That of `closing_line` goes where its line goes.
+                    let name = declared(body, &toks, i).map(|(named, _)| &body[toks[named].1..toks[named].2]);
+                    made.names.extend(name.filter(|name| *name != "sg_en").map(str::to_string));
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        made
+    }
+
+    fn holds(&self, at: usize) -> bool {
+        self.spans.iter().any(|&(start, end)| start <= at && at < end)
+    }
+
+    /// Whether the C text has one of the names.
+    fn names(&self, text: &str) -> bool {
+        c_tokens(text).iter().any(|&(tok, start, end)| tok == CTok::Ident && self.names.contains(&text[start..end]))
+    }
+}
+
+/// The declaration that starts at the token `at`: a type of one word or more, stars, and the name,
+/// followed by `=`, `;`, `[` or `,`. Gives the token of the name, and the one after it.
+fn declared(text: &str, toks: &[(CTok, usize, usize)], at: usize) -> Option<(usize, usize)> {
+    let word = |index: usize| toks.get(index).map_or("", |tok| &text[tok.1..tok.2]);
+    let kind = |index: usize| toks.get(index).map(|tok| tok.0);
+    let (mut j, mut words) = (at, 0);
+    while let Some(next) = kind(j) {
+        match next {
+            CTok::Ident if !NOT_TYPES.contains(&word(j)) => words += 1,
+            CTok::Punct(b'*') => {}
+            _ => break,
+        }
+        j += 1;
+    }
+    // `sg_string v SG_OWNED(string) = ...`: a mark behind the name goes as one in front does.
+    let mut named = j.saturating_sub(1);
+    if words >= 3 && matches!(word(named), "SG_OWNED" | "SG_OWNED_LEFT") {
+        (named, j) = (named - 1, j + 3);
+    }
+    let assigns = kind(j) == Some(CTok::Punct(b'=')) && kind(j + 1) != Some(CTok::Punct(b'='));
+    let declares = words >= 2 && kind(named) == Some(CTok::Ident) && (assigns || matches!(kind(j), Some(CTok::Punct(b';' | b'[' | b','))));
+    declares.then_some((named, j))
+}
+
+/// The statements of a piece of C, each from its first token to its end: a `;`, or the `}` of a
+/// block.
+fn c_statements(text: &str) -> Vec<(usize, usize)> {
+    let (mut found, mut first, mut depth) = (Vec::new(), None, 0usize);
+    for (tok, start, end) in c_tokens(text) {
+        let from = *first.get_or_insert(start);
+        match tok {
+            CTok::Punct(b'(' | b'[' | b'{') => depth += 1,
+            CTok::Punct(b')' | b']' | b'}') => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth == 0 && matches!(tok, CTok::Punct(b';' | b'}')) {
+            found.push((from, end));
+            first = None;
+        }
+    }
+    found
+}
+
+/// Whether the C text is a name alone, and no other place.
+fn is_c_name(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Whether what ends with a value of the type is one or more tasks, which it then waits for.
+fn holds_tasks(ty: &Ty) -> bool {
+    matches!(ty, Ty::Task(_) | Ty::Group) || is_task_list(ty)
+}
+
+/// The place that a statement written by `drop_of` drops.
+fn dropped_place(line: &str) -> Option<&str> {
+    let place = match line.strip_prefix("SG_DROP_OUT(") {
+        Some(rest) => rest.split_once(", ")?.1,
+        None => line.strip_prefix("sg_drop_")?.split_once("(&")?.1,
+    };
+    place.strip_suffix(");").filter(|place| is_c_name(place))
+}
+
 /// The room of the frame of an async function where its calls of the network wait (`sg_net_op`,
 /// 330 bytes): one for all of them, since one waits at a time, as the frame's fields of the same
 /// name and type are one field (`hoisted`).
@@ -20938,25 +21242,8 @@ fn hoisted(body: &str, params: &[(String, String)], fixed: &[String]) -> Result<
                 continue;
             }
             CTok::Ident if statement => {
-                // A type of one word or more, stars, and the name, followed by `=`, `;` or `[`.
-                let mut j = i;
-                let mut words = 0;
-                while let Some(next) = kind(j) {
-                    match next {
-                        CTok::Ident if !NOT_TYPES.contains(&word(j)) => words += 1,
-                        CTok::Punct(b'*') => {}
-                        _ => break,
-                    }
-                    j += 1;
-                }
-                // `sg_string v SG_OWNED(string) = ...`: a mark behind the name goes as one in front does.
-                let mut named = j.saturating_sub(1);
-                if words >= 3 && matches!(word(named), "SG_OWNED" | "SG_OWNED_LEFT") {
-                    (named, j) = (named - 1, j + 3);
-                }
-                let assigns = kind(j) == Some(CTok::Punct(b'=')) && kind(j + 1) != Some(CTok::Punct(b'='));
-                let declares = words >= 2 && kind(named) == Some(CTok::Ident) && (assigns || matches!(kind(j), Some(CTok::Punct(b';' | b'[' | b','))));
-                if declares {
+                if let Some((named, j)) = declared(body, &toks, i) {
+                    let assigns = kind(j) == Some(CTok::Punct(b'='));
                     let name = word(named).to_string();
                     let ty = body[start..toks[named].1].trim().to_string();
                     if ty.starts_with("__auto_type") || kind(j) == Some(CTok::Punct(b',')) {
