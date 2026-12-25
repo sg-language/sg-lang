@@ -58,8 +58,11 @@ In an async function, awaited, each with a token that may come last:
 A stream is read through `ref`, since what comes is taken from it, and written through `read`, so that it sends
 while its reader borrows it. The reader holds that borrow, so a `readBytes` while the reader is still used is an
 error of the compiler. A line or a text the reader reads that is longer than 64 KB, or than the `limit` given, is
-`LineTooLong`, and so is every read after it. Neither `writeBytes` nor `reader()` goes through a `shared` stream,
-which several tasks may own. A write after `closeSending()` is `ConnectionReset`, as is one after the other side
+`LineTooLong`, and so is every read after it. Neither `writeBytes` nor `reader()` goes through a `shared` stream or
+one inside a `shared` value, which several tasks may own: [`split()`](#both-ways-at-once) gives one task the reading
+and another the writing, and tasks that all have something to say send it over a `Channel` to the one that writes. A
+function that is lent the stream with `read` is not told who owns it, so there the program sees to it that one task
+writes at a time. A write after `closeSending()` is `ConnectionReset`, as is one after the other side
 has gone; a second `closeSending()` does nothing. `setKeepAlive` rounds the time up to whole seconds, and a time
 of none is `InvalidInput`. `closeSending`, `setNoDelay`, `setKeepAlive` and the two addresses wait for nothing,
 so an async function calls them as they are.

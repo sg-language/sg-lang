@@ -1,0 +1,5 @@
+error: a reader cannot read `visitor.conn`, a connection inside a `shared` value: several tasks could read it at once
+  a connection is read by one task at a time; for one task that reads and another that sends, `split()` gives a connection up as its two halves
+  --> error_net_reader_shared_field.sg:9:18
+ 9 |     var reader = visitor.conn.reader()
+   |                  ^^^^^^^^^^^^

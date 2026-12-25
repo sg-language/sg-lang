@@ -1,0 +1,5 @@
+error: `writeBytes` cannot go through `visitor.conn`, a connection inside a `shared` value: several tasks could send on it at once
+  a connection is sent on by one task at a time; for one task that reads and another that sends, `split()` gives a connection up as its two halves
+  --> error_net_send_shared_field.sg:9:9
+ 9 |     try visitor.conn.writeBytes("hello".asBytes())
+   |         ^^^^^^^^^^^^

@@ -1,5 +1,5 @@
 error: a reader cannot read a `shared` connection: several tasks could read it at once
-  a connection read by one task and sent on by another is not here yet
+  a connection is read by one task at a time; for one task that reads and another that sends, `split()` gives a connection up as its two halves
   --> error_net_reader_shared.sg:3:18
  3 |     var reader = conn.reader()
    |                  ^^^^

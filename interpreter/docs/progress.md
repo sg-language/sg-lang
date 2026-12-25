@@ -1468,3 +1468,6 @@ A connection is split in two ([choices 4336 to 4339](../../design/decisions/2026
 `stream.split()` of a `TcpStream`, a `UnixStream` or a `TlsStream` over one gives a half that reads and a half that writes,
 each for a task of its own, so that a proxy carries both ways at once. The halves of TLS share no lock: what the reading one
 finds that the other side has to be told, the writing one sends.
+
+A connection inside a `shared` value is neither written nor read through it, as a `shared` connection is not
+([choice 4351](../../design/decisions/2026-12-25.md#a-connection-inside-a-shared-value)): each owner of the value could, at once.
