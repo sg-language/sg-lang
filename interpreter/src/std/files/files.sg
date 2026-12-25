@@ -1,5 +1,5 @@
-// Folders, and what the system knows of a file: `Directory`, `DirectoryEntry`, `FileInfo` and
-// `FileKind`; `File.info(path)`, `File.linkInfo(path)`, `File.exists(path)`, `File.createTempPath()`,
+// Folders, and what the system knows of a file: `Directory`, `DirectoryEntry`, `DirectoryWalk`,
+// `FileInfo` and `FileKind`; `File.info(path)`, `File.linkInfo(path)`, `File.exists(path)`, `File.createTempPath()`,
 // `File.openTemp()` and `File.mapRead(path)` (`MappedFile`) are done here too, and `SeekFrom`, which
 // `seek` takes, is here; `DirectoryRoot` is a folder that paths from outside do not lead out of.
 // Written in SG and brought
@@ -352,6 +352,15 @@ public struct Directory {
             at += 1
         }
         return Ok(entries)
+    }
+
+    // Goes through what the folder holds and what the folders in it hold, however deep, a name at a
+    // time (choices 4327 to 4330): `while try walk.next()`. Nothing is read before the first `next`.
+    public DirectoryWalk walk(read string path) {
+        return DirectoryWalk {
+            open = List<WalkedFolder>(), whole = path.clone(), belowAt = path.length(), nameAt = path.length(),
+            found = FileKind.Directory, entering = true, folder = path.clone()
+        }
     }
 
     // Whether the path names a folder, a link followed.
@@ -798,6 +807,136 @@ List<DirectoryEntry> entriesOf(read List<string> names, read List<byte> kinds) {
         at += 1
     }
     return entries
+}
+
+// A folder a walk is in: its path, what it holds, and the next of its names to give.
+struct WalkedFolder {
+    string path
+    List<string> names
+    List<byte> kinds
+    nint at
+}
+
+// What `Directory.walk` gives: it stands at one name at a time, and `next` takes it to the next one.
+//
+//     var walk = Directory.walk("site")
+//     while try walk.next() {
+//         if walk.name() == ".git" {
+//             walk.skip()
+//             continue
+//         }
+//         print(walk.path())
+//     }
+//
+// A folder comes before what it holds, and the names of a folder in the order of their bytes, as
+// `Directory.list` gives them. A link is a name, and what it points at is not gone into; the path of
+// the folder walked is found as any path is, a link followed. A folder is read when the walk goes into
+// it, whole, and is not held open: a file made or deleted meanwhile may be missed or come though it is
+// gone. The walk goes by path, so another program that can write into the folder can lead it out by a
+// link put where a folder was: such a folder is opened with `Directory.openRoot`.
+// Before the first `next` and after the last the walk stands at the folder itself: `path` is the folder
+// as it was given, `name` and `below` are empty.
+public struct DirectoryWalk {
+    // The folders the walk is in, the innermost last.
+    List<WalkedFolder> open
+    // The path of the name it stands at, one text written anew for each, and where the name and what
+    // is under the folder walked start in it.
+    string whole
+    nint belowAt
+    nint nameAt
+    FileKind found
+    // The next `next` goes into the folder the walk stands at.
+    bool entering
+    // The folder walked, as it was given.
+    string folder
+
+    // Goes to the next name, into the folder it stands at first: false when there is none left. A folder
+    // that cannot be read is the error, and the walk goes on after it with the `next` that follows.
+    public Result<bool, IoError> next(ref this) {
+        if this.entering {
+            this.entering = false
+            var names = List<string>()
+            var kinds = List<byte>()
+            try System.list(this.whole, ref names, ref kinds)
+            this.enter(names, kinds)
+        }
+        return Ok(this.step())
+    }
+
+    // `next` for an async function: a folder is read on a thread of input and output while the task
+    // waits. A cancel is `IoError.Cancelled`, and leaves the folder for the `next` that follows.
+    public async Result<bool, IoError> nextAsync(ref this, read CancellationToken token = CancellationToken.None) {
+        try token.check()
+        if this.entering {
+            var names = List<string>()
+            var kinds = List<byte>()
+            match await System.listAsync(this.whole, ref names, ref kinds, token) {
+                Ok => this.entering = false
+                Error(cause) => {
+                    this.entering = cause is Cancelled(_)
+                    return Error(cause)
+                }
+            }
+            this.enter(names, kinds)
+        }
+        return Ok(this.step())
+    }
+
+    // Does not go into the folder the walk stands at; at anything else it changes nothing.
+    public void skip(ref this) {
+        this.entering = false
+    }
+
+    // The path of the name: the folder walked, as it was given, joined with `below`.
+    public read string path(read this) {
+        return this.whole
+    }
+
+    // The path under the folder walked: `css/site.css` in `site` (`css\site.css` on Windows).
+    public read string below(read this) {
+        return this.whole[this.belowAt..]
+    }
+
+    // The name alone.
+    public read string name(read this) {
+        return this.whole[this.nameAt..]
+    }
+
+    // What it is, a link not followed.
+    public FileKind kind(read this) {
+        return this.found
+    }
+
+    void enter(ref this, List<string> names, List<byte> kinds) {
+        this.open.add(WalkedFolder { path = this.whole.clone(), names = names, kinds = kinds, at = 0 })
+    }
+
+    bool step(ref this) {
+        while this.open.length() > 0 {
+            var top = ref this.open[^1]
+            if top.at < top.names.length() {
+                var name = read top.names[top.at]
+                this.whole.clear()
+                this.whole.write(top.path)
+                Path.push(ref this.whole, name)
+                this.nameAt = this.whole.length() - name.length()
+                this.found = kindOf(top.kinds[top.at])
+                top.at += 1
+                if this.open.length() == 1 {
+                    this.belowAt = this.nameAt
+                }
+                this.entering = this.found == FileKind.Directory
+                return true
+            }
+            _ = this.open.removeLast()
+        }
+        this.whole.clear()
+        this.whole.write(this.folder)
+        this.belowAt = this.whole.length()
+        this.nameAt = this.belowAt
+        this.found = FileKind.Directory
+        return false
+    }
 }
 
 // What a `DirectoryWatcher` was told of a name under its folder. The path is the folder as it was

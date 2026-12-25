@@ -1,0 +1,32 @@
+site:
+  Zebra Zebra File
+  css css Directory
+  css/a.css a.css File
+  css/print print Directory
+  css/print/b.css b.css File
+  empty empty Directory
+  images images Directory
+  images/one two.png one two.png File
+  images/ü.png ü.png File
+  index.html index.html File
+  link link Link
+  z z Directory
+  z/last last File
+with a separator:
+  a.css a.css File
+  print print Directory
+  print/b.css b.css File
+through a link:
+  kept.txt kept.txt File
+empty:
+before: [] [] Directory true
+bytes 76
+after: [] [] Directory true
+again: false
+skipped: Zebra css empty images one two.png ü.png index.html link z last
+skipped at the start: false
+broken: Zebra css a.css print b.css empty images (images: true) index.html link z last
+index.html: {dir}/site/index.html: not a folder
+then: false
+missing: {dir}/site/missing: not found
+then: false

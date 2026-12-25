@@ -180,32 +180,22 @@ Result<void, IoError> list(read string folder, long times) {
     return Ok()
 }
 
-struct Totals {
-    long files
-    long folders
-    long bytes
-}
-
-Result<void, IoError> walkInto(read string folder, ref Totals totals) {
-    for entry in try Directory.list(folder) {
-        var path = Path.join(folder, entry.name)
-        if entry.kind == FileKind.Directory {
-            totals.folders += 1
-            try walkInto(path, ref totals)
-        } else {
-            totals.files += 1
-            totals.bytes += (try File.linkInfo(path)).size
+Result<void, IoError> walk(read string folder, long times) {
+    long files = 0
+    long folders = 0
+    long bytes = 0
+    for _ in 0..times {
+        var walk = Directory.walk(folder)
+        while try walk.next() {
+            if walk.kind() == FileKind.Directory {
+                folders += 1
+            } else {
+                files += 1
+                bytes += (try File.linkInfo(walk.path())).size
+            }
         }
     }
-    return Ok()
-}
-
-Result<void, IoError> walk(read string folder, long times) {
-    var totals = Totals { files = 0, folders = 0, bytes = 0 }
-    for _ in 0..times {
-        try walkInto(folder, ref totals)
-    }
-    print($"files {totals.files}\nfolders {totals.folders}\nbytes {totals.bytes}")
+    print($"files {files}\nfolders {folders}\nbytes {bytes}")
     return Ok()
 }
 

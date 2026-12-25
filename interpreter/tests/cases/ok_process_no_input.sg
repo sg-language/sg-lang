@@ -1,0 +1,37 @@
+// `noInput`: the program finds its input at its end, where it would read the input of this one. The last
+// word for a stream is the one that counts. The program started is `sg-test-tool` (tests/tool), whose
+// words are its steps.
+Command upper() {
+    var command = Command("sg-test-tool")
+    command.arg("upper")
+    return command
+}
+
+Result<void, ProcessError> main() {
+    var run = upper()
+    run.noInput()
+    try run.run()
+    print("run: nothing read")
+
+    var started = upper()
+    started.noInput()
+    started.pipeOutput()
+    var process = try started.start()
+    var reader = process.takeOutput() ?? panic("asked for with pipeOutput")
+    var text = try reader.readText()
+    print($"start: [{text}] {try process.wait()}")
+
+    var turned = upper()
+    turned.input("given")
+    turned.noInput()
+    print($"after `input`: [{try turned.output()}]")
+    var back = upper()
+    back.noInput()
+    back.input("given")
+    print($"before `input`: [{try back.output()}]")
+
+    // What this program was given is still there, for the one that takes it.
+    print("the input of this program:")
+    try upper().run()
+    return Ok()
+}

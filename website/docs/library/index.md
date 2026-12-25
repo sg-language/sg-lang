@@ -21,7 +21,7 @@ it can say, for example, that `name.trim()` alone does nothing.
 
 | Module | What it holds |
 |---|---|
-| `std.files` | Folders and paths: `Directory`, `DirectoryWatcher`, `Path`, `FileInfo`, `MappedFile` |
+| `std.files` | Folders and paths: `Directory`, `DirectoryWalk`, `DirectoryWatcher`, `Path`, `FileInfo`, `MappedFile` |
 | `std.os` | Other programs (`Command`, `Process`, `Pipeline`), `Terminal`, `Environment`, `Signals` |
 | `std.net` | The network beyond a TCP connection: `SocketAddress`, `UdpSocket`, `UdpOptions`, `Multicast` |
 | `std.hash` | SHA-2, HMAC and HKDF (`Sha256`, `Sha384`, `Sha512`, `Hmac`, `Hkdf`), CRC-32 and Adler-32 (`Crc32`, `Adler32`) |
@@ -113,8 +113,8 @@ with neither is called on the type (`Duration.fromSeconds(1)`). A `Result<T, E>`
   and saturating arithmetic, bits, math, `parse` and bytes in either order.
 - [Collections](./collections.md): `T[N]`, slices, `List<T>`, `HashMap<K, V>`, `HashSet<T>` and `Items`.
 - [Files and folders](./files.md): `File`, `StreamReader` and `StreamWriter`, `Stdin`, `Stdout` and `Stderr`,
-  `Directory`, `DirectoryRoot` (a folder that paths from outside do not lead out of), `DirectoryWatcher` and
-  `FileChange`, `Path`, `FileInfo`, `MappedFile` and `IoError`, links, permissions, the lock of a file, a file read
+  `Directory`, `DirectoryWalk`, `DirectoryRoot` (a folder that paths from outside do not lead out of),
+  `DirectoryWatcher` and `FileChange`, `Path`, `FileInfo`, `MappedFile` and `IoError`, links, permissions, the lock of a file, a file read
   and written through one opening and a file with no name.
 - [Time](./time.md): `Duration`, `Instant`, `DateTime`, `DateTimeOffset`, `Date`, `TimeOfDay` and the clocks under them.
 - [Tasks](./tasks.md): `Task<R>`, `Channel<T>` and `Sender<T>`, `shared locked T`, atomics and cancellation.

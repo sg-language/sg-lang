@@ -71,23 +71,21 @@ Result<string, IoError> sumOf(read string path, ref byte[] buffer, ref long byte
     }
 }
 
-// Every file of `source` in the folder `below` of it, in the order of the names in each folder.
-Result<void, MirrorError> find(read string source, read string below, read Options options, ref Found found) {
-    for entry in try Directory.list(Path.join(source, below)) {
-        if options.excluded.contains(entry.name) {
+// Every file of `source`, in the order of the names in each folder.
+Result<void, MirrorError> find(read string source, read Options options, ref Found found) {
+    var walk = Directory.walk(source)
+    while try walk.next() {
+        if options.excluded.contains(walk.name()) {
             found.passed += 1
-            continue
-        }
-        var name = below == "" ? entry.name.clone() : $"{below}/{entry.name}".toString()
-        if entry.kind == FileKind.Directory {
-            try find(source, name, options, ref found)
-        } else if entry.kind == FileKind.File {
+            walk.skip()
+        } else if walk.kind() == FileKind.File {
+            var name = OperatingSystem.isWindows() ? walk.below().replaceAll("\\", "/") : walk.below().clone()
             if name.contains('\n') {
                 return Error(MirrorError.Wrong($"a name with a line break in it: {name}".toString()))
             }
-            var sha256 = try sumOf(Path.join(source, name), ref found.buffer[..], ref found.bytes)
+            var sha256 = try sumOf(walk.path(), ref found.buffer[..], ref found.bytes)
             found.entries.add(Entry { name = name, sha256 = sha256, state = State.New })
-        } else {
+        } else if walk.kind() != FileKind.Directory {
             found.passed += 1
         }
     }
@@ -156,7 +154,7 @@ Result<void, MirrorError> mirror(read string copy, read string source, read Opti
     var manifest = $"{copy}.sha256".toString()
     var fresh = $"{copy}.new".toString()
     var found = Found { entries = List<Entry>(), bytes = 0, passed = 0, buffer = List<byte>.repeat(0, Piece) }
-    try find(source, "", options, ref found)
+    try find(source, options, ref found)
     var known = try manifestAt(manifest)
     nint added = 0
     nint changed = 0

@@ -3279,7 +3279,7 @@ fn the_trial_of_process() {
         (&["output", "1", "missing.txt"], 1, "", "missing.txt"),
         (&["output", "1", "latin.txt"], 1, "", "invalid text at byte 3"),
         (&["many", "11", "4"], 0, "runs 11\nbytes 78\n", ""),
-        (&["many", "200", "64"], 0, "runs 200\nbytes 1690\n", ""),
+        (&["many", "200", "16"], 0, "runs 200\nbytes 1690\n", ""),
         (&["read", "1"], 0, "bytes 1048576\n", ""),
         (&["lines", "few.txt"], 0, "lines 4\nbytes 12\n", ""),
         (&["lines", "missing.txt"], 1, "", "missing.txt"),
@@ -3303,6 +3303,10 @@ fn the_trial_of_process() {
             assert!(error.contains(why) && error.is_empty() == why.is_empty(), "{args:?}, {way}: {error}");
         }
     }
+    // As many at once as the trial is measured with. Not interpreted: each task then has a stack of 1 GB of addresses, and a
+    // machine of CI, busy with other tests, refused to start one of the programs (`ENOMEM`).
+    let many = ran(&Command::new(&built).args(["many", "200", "64"]).current_dir(&dir).stdin(Stdio::null()).finished());
+    assert_eq!(many, (0, "runs 200\nbytes 1690\n".to_string(), String::new()));
 }
 
 /// The trial of `std`'s files and folders (choice 4321), run small on a folder of 120 files, some of them empty and one

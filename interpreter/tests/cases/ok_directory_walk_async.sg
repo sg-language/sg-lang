@@ -1,0 +1,47 @@
+// `nextAsync` of a walk: the same names, two walks at once, and a cancel that loses nothing: the folder is
+// read by the step that follows. The folder is the first word of the command line.
+async Result<string, IoError> names(string folder) {
+    var out = ""
+    var walk = Directory.walk(folder)
+    while try await walk.nextAsync() {
+        out.write($" {walk.name()}")
+        if walk.name() == "b" {
+            walk.skip()
+        }
+    }
+    return Ok(out)
+}
+
+async Result<void, IoError> main(List<string> args) {
+    var dir = args[0].clone()
+    for folder in "a/deep|b/passed|c".split('|') {
+        try await Directory.createAllAsync(Path.join(dir, folder))
+    }
+    try await File.writeTextAsync(Path.join(dir, "a/deep/file"), "x")
+    try await File.writeTextAsync(Path.join(dir, "c/file"), "y")
+
+    var first = names(dir.clone())
+    var second = names(Path.join(dir, "a"))
+    print($"first:{try await first}")
+    print($"second:{try await second}")
+
+    var source = CancellationSource()
+    var walk = Directory.walk(dir)
+    print(try await walk.nextAsync(source.token()))
+    print(walk.name())
+    source.cancel()
+    match await walk.nextAsync(source.token()) {
+        Ok(more) => print($"went on: {more}")
+        Error(cause) => print($"at {walk.name()}: {cause}")
+    }
+    print(try await walk.nextAsync())
+    print(walk.name())
+
+    var missing = Directory.walk(Path.join(dir, "missing"))
+    match await missing.nextAsync() {
+        Ok(more) => print(more)
+        Error(cause) => print(cause == IoError.NotFound)
+    }
+    print(try await missing.nextAsync())
+    return Ok()
+}
