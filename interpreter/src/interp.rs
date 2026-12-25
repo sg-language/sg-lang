@@ -20,7 +20,7 @@ use crate::ast::*;
 use crate::diag::{Diag, Span};
 use crate::check::float_fits;
 use crate::raw::{self, RawPtr};
-use crate::sys::{clock, command_of, processor_count, local_offset, copy_new, ended_as, entropy, executable, make_temp, remove_all, remove_file, rename_new, wait_unreaped};
+use crate::sys::{clock, command_of, processor_count, stack_apart, local_offset, copy_new, ended_as, entropy, executable, make_temp, remove_all, remove_file, rename_new, wait_unreaped};
 use crate::types::{FloatTy, IntTy, TextIter, Ty};
 
 type Cell = Rc<RefCell<Value>>;
@@ -4839,8 +4839,10 @@ pub(crate) static STACK_LOW_SEEN: std::sync::atomic::AtomicUsize = std::sync::at
 
 /// Marks the stack of this thread, `bytes` long, as beginning here: the first thing a thread of
 /// the interpreter does. A sixteenth of it is kept free at its end, which more than one step of
-/// the recursion below takes between two looks: 64 MB of the stack of 1 GB.
+/// the recursion below takes between two looks: 64 MB of the stack of 1 GB. Its last page
+/// is closed, so that programs can be started beside many tasks (`stack_apart`, choice 4332).
 pub(crate) fn mark_stack(bytes: usize) {
+    stack_apart();
     let here = 0u8;
     let base = std::hint::black_box(&here) as *const u8 as usize;
     STACK_MARKS.set((base.saturating_sub(bytes - bytes / 16), base.saturating_sub(bytes - bytes / 8)));
