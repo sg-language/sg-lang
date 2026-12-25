@@ -1475,3 +1475,7 @@ A connection inside a `shared` value is neither written nor read through it, as 
 A task does not hide in a value whose type the compiler finds, a tuple or a `Task<int>?`, as it does not in one whose type
 is written ([choice 4352](../../design/decisions/2026-12-25.md#a-task-in-a-value-whose-type-is-found)): it was let go without a
 word. `var (a, b) = (f(), g())` gives each a name, and goes.
+
+A task is not let go in silence ([choices 4353 and 4354](../../design/decisions/2026-12-25.md#a-task-let-go-in-silence)): a `return`,
+a `break`, a `continue` or an `exit` in the middle of a line that holds a task is an error, as it is for a task with a name, and
+an async function does not call one that is not async and waits for the task it lets go when it leaves with an error.

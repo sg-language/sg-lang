@@ -1,0 +1,22 @@
+// `add` waits for `task` where its `try` leaves, and that holds the thread (choice 4353).
+async void tell(int id) {
+    await Task.delay(1)
+    print(id)
+}
+
+Result<int, string> check(int id) {
+    return id > 0 ? Ok(id) : Error("no")
+}
+
+Result<int, string> add(read TaskGroup group, int id) {
+    var task = tell(id)
+    var n = try check(id)
+    group.add(task)
+    return Ok(n)
+}
+
+async void main() {
+    var group = TaskGroup()
+    _ = add(group, 0)
+    await group.whenAll()
+}

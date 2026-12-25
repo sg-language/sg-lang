@@ -1,0 +1,16 @@
+async int save(int id) {
+    await Task.delay(1)
+    return id
+}
+
+int? find(int id) {
+    return id > 0 ? id : null
+}
+
+int both(Task<int> task, int n) {
+    return task.wait() + n
+}
+
+void main() {
+    print(both(save(0), find(0) ?? exit(3)))
+}

@@ -1,0 +1,6 @@
+error: this lambda runs where the method it is given to is called, in an async function, and this `try` waits for `task`, which it lets go
+  the tasks of async functions share a few threads: one that holds its thread keeps the others from running
+  --> error_async_lets_task_go_lambda.sg:18:17
+ 18 |         var n = try find(id)
+    |                 ^^^^^^^^^^^^
+  hint: start the task after the last line that may leave with an error

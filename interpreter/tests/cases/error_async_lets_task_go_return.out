@@ -1,0 +1,10 @@
+error: `addAll` holds the thread until it is done, and an async function does not hold its thread
+  the tasks of async functions share a few threads: one that holds its thread keeps the others from running
+  --> error_async_lets_task_go_return.sg:28:11
+ 28 |     print(addAll(group))
+    |           ^^^^^^
+  `addAll` calls `add`, which waits here for `task`, which this `return` lets go:
+  --> error_async_lets_task_go_return.sg:10:9
+ 10 |         return Error("no")
+    |         ^^^^^^^^^^^^^^^^^^
+  hint: start the task after the last line that may leave with an error, or make `add` async: it then awaits the task there

@@ -1,0 +1,10 @@
+error: a task with no name is not waited for at this `exit`
+  `exit` ends the program at once, and would cut the task off
+  --> error_task_in_hand_exit.sg:15:36
+ 15 |     print(both(save(0), find(0) ?? exit(3)))
+    |                                    ^^^^^^^
+  the task comes from here:
+  --> error_task_in_hand_exit.sg:15:16
+ 15 |     print(both(save(0), find(0) ?? exit(3)))
+    |                ^^^^^^^
+  hint: compute what may leave on a line of its own first, and start the task after it

@@ -1,0 +1,24 @@
+// The lambda runs where `map` is called, in the async function.
+async void tell(int id) {
+    await Task.delay(1)
+    print(id)
+}
+
+int? find(int id) {
+    return id > 0 ? id : null
+}
+
+async void main() {
+    var group = TaskGroup()
+    var added = List<int> { 0, 1, 9 }.map(id => {
+        if id > 5 {
+            return find(id)
+        }
+        var task = tell(id)
+        var n = try find(id)
+        group.add(task)
+        return n
+    })
+    print(added.length())
+    await group.whenAll()
+}

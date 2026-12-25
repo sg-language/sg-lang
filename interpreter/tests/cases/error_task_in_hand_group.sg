@@ -1,0 +1,27 @@
+async void tell(int id) {
+    await Task.delay(1)
+    print(id)
+}
+
+TaskGroup begin(int id) {
+    var group = TaskGroup()
+    group.add(tell(id))
+    return group
+}
+
+int? find(int id) {
+    return id > 0 ? id : null
+}
+
+async int whole(TaskGroup group, int n) {
+    await group.whenAll()
+    return n
+}
+
+async int store(int id) {
+    return await whole(begin(id), find(id) ?? return 7)
+}
+
+async void main() {
+    print(await store(0))
+}

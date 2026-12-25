@@ -5,8 +5,10 @@
 //!
 //! An async function does not hold its thread: inside it there is no `wait`, no input or
 //! output that holds the thread until it is done, and no call of a function that does one of
-//! these. And an async function does not await itself, directly or around: the task of a call
-//! that is awaited lies inside the task of the caller, which would then have no end.
+//! these. A function that is not async and lets a task go, as it leaves with an error, waits for
+//! it there (choice 357): it is one of them (choice 4353). And an async function does not await
+//! itself, directly or around: the task of a call that is awaited lies inside the task of the
+//! caller, which would then have no end.
 //!
 //! Runs after the checker, on the whole program: whether a function waits depends on the
 //! functions it calls, wherever they are written. A call through a `Func` is taken to wait
@@ -35,6 +37,19 @@ enum How {
     Atomic,
 }
 
+/// A way out with an error, from code that is not async, that lets a task go and waits for it
+/// there (choices 357, 4353), as the checker found it.
+#[derive(Clone)]
+pub struct LetGo {
+    /// The expression it is found by in a body: the `try`, or the `Error(...)` of a `return`.
+    pub key: Span,
+    /// The `try` or the `return`.
+    pub at: Span,
+    pub word: &'static str,
+    /// The task, as a message names it.
+    pub what: String,
+}
+
 /// Why a function waits, or holds its thread.
 #[derive(Clone)]
 enum Why {
@@ -42,6 +57,8 @@ enum Why {
     /// does what the text says here.
     Itself(Span, How),
     Holds(Span, String),
+    /// It leaves with an error here, and waits for a task it lets go.
+    LetsGo(LetGo),
     /// It calls this function, which waits.
     Calls(String),
     /// It calls a function value that could be this function, which waits.
@@ -70,6 +87,8 @@ struct Body {
     /// The first thing written in it that holds the thread until it is done: a `wait`, input
     /// or output that is not async. What it is, for the message.
     holds: Option<(Span, String)>,
+    /// The first way out with an error in it that lets a task go, which holds the thread too.
+    let_go: Option<LetGo>,
     /// The async functions it awaits by name, with where.
     awaits: Vec<(String, Span)>,
     /// The functions it calls by name, with where: those the language calls without a call
@@ -87,7 +106,8 @@ struct Body {
     calls_c: bool,
 }
 
-pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
+pub fn check(prog: &Program, fields: &Fields, let_go: &[LetGo]) -> Res<()> {
+    let let_go: HashMap<(usize, usize), &LetGo> = let_go.iter().map(|found| ((found.key.start, found.key.end), found)).collect();
     // What a call of C may call back.
     let exports: Vec<String> = prog.funcs.iter().filter(|func| func.export).map(|func| func.name.clone()).collect();
     // Every body, under the name a call reaches it by.
@@ -150,13 +170,19 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
         let mut lock = None;
         let mut when = None;
         finder.begin();
-        walk_block(body, &mut |expr| look(expr, &mut scan, &mut taken, &mut finder), &mut |stmt| {
+        let mut left = None;
+        let mut each = |expr: &Expr| {
+            left = left.or_else(|| let_go.get(&(expr.span.start, expr.span.end)).copied());
+            look(expr, &mut scan, &mut taken, &mut finder);
+        };
+        walk_block(body, &mut each, &mut |stmt| {
             lock.get_or_insert(stmt.span);
             // `lock ... when` that is not awaited waits on its thread.
             if let StmtKind::Lock { when: Some(_), awaited: false, .. } = &stmt.kind {
                 when.get_or_insert(stmt.span);
             }
         });
+        scan.let_go = left.cloned();
         // The C that the language's own module calls (HACL*, fiat, its runtime) calls no function
         // of a program back: only a program's own call of C may reach one it exports.
         if crate::source::names_std(module_of(name)) {
@@ -281,6 +307,8 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
     for (name, scan) in &scans {
         if let Some((span, what)) = &scan.holds {
             holds.insert(name.to_string(), Why::Holds(*span, what.clone()));
+        } else if let Some(left) = &scan.let_go {
+            holds.insert(name.to_string(), Why::LetsGo(left.clone()));
         }
     }
     loop {
@@ -303,7 +331,7 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
         holds.extend(found);
     }
     for (_, body) in &async_bodies {
-        held_in(body, &holds, &taken, &exports, &mut finder)?;
+        held_in(body, &holds, &let_go, &taken, &exports, &mut finder)?;
     }
     for (name, _) in &async_bodies {
         awaits_itself(name, &scans, &asyncs, &taken)?;
@@ -312,7 +340,14 @@ pub fn check(prog: &Program, fields: &Fields) -> Res<()> {
 }
 
 /// Refuses what holds the thread in the body of an async function.
-fn held_in(body: &Block, holds: &HashMap<String, Why>, taken: &[(String, usize, Ty, Given)], exports: &[String], finder: &mut Finder) -> Res<()> {
+fn held_in(
+    body: &Block,
+    holds: &HashMap<String, Why>,
+    let_go: &HashMap<(usize, usize), &LetGo>,
+    taken: &[(String, usize, Ty, Given)],
+    exports: &[String],
+    finder: &mut Finder,
+) -> Res<()> {
     let mut error: Option<Diag> = None;
     finder.begin();
     // The calls a `.name`, `[i]` or `[a..b]` follows: `await` takes all of what follows it, so
@@ -329,7 +364,7 @@ fn held_in(body: &Block, holds: &HashMap<String, Why>, taken: &[(String, usize, 
             }
             if let Some(call) = unwritten.iter().find(|call| holds.contains_key(&call.name) && !ends_at_once(&call.name)) {
                 let diag = Diag::error(call.span, format!("{} `{}`, which holds the thread until it is done, and an async function does not hold its thread", call.site.calls(), shown_std(&call.name)));
-                error = Some(explained(diag, &call.name, holds).note(NO_HOLD).hint(RUN_APART));
+                error = Some(held(diag, &call.name, holds));
                 return;
             }
             if let ExprKind::Field { recv, .. } | ExprKind::Method { recv, .. } | ExprKind::Index { recv, .. } | ExprKind::Slice { recv, .. } = &expr.kind {
@@ -346,12 +381,22 @@ fn held_in(body: &Block, holds: &HashMap<String, Why>, taken: &[(String, usize, 
             let call = |name: &str, span: Span| {
                 holds.get(name)?;
                 let diag = Diag::error(span, format!("`{}` holds the thread until it is done, and an async function does not hold its thread", shown(name)));
-                Some(explained(diag, name, holds).note(NO_HOLD).hint(RUN_APART))
+                Some(held(diag, name, holds))
             };
+            let runs_here = lambdas.iter().any(|lambda| lambda.start <= expr.span.start && expr.span.end <= lambda.end);
             error = match &expr.kind {
+                // So does what such a lambda lets go as it leaves with an error (choice 4353).
+                _ if runs_here && let_go.contains_key(&(expr.span.start, expr.span.end)) => {
+                    let LetGo { at, word, what, .. } = let_go[&(expr.span.start, expr.span.end)];
+                    Some(
+                        Diag::error(*at, format!("this lambda runs where the method it is given to is called, in an async function, and this `{word}` waits for {what}, which it lets go"))
+                            .note(NO_HOLD)
+                            .hint(LEAVE_FIRST),
+                    )
+                }
                 // A lambda given to a method of the items runs here (choice 3023); the checker
                 // does not look for `wait` in a lambda, which may run elsewhere.
-                ExprKind::Method { callee: Callee::Wait, name_span, .. } if lambdas.iter().any(|lambda| lambda.start <= expr.span.start && expr.span.end <= lambda.end) => Some(
+                ExprKind::Method { callee: Callee::Wait, name_span, .. } if runs_here => Some(
                     Diag::error(*name_span, "this lambda runs where the method it is given to is called, in an async function, and an async function does not `wait`")
                         .note(NO_HOLD)
                         .hint("wait for the task before the call or after it"),
@@ -363,7 +408,7 @@ fn held_in(body: &Block, holds: &HashMap<String, Why>, taken: &[(String, usize, 
                     ItemFunc::Named(name, span) => call(name, span),
                     ItemFunc::Value(count, ret, span) => value_target(taken, holds, count, &ret, Given::Plain).map(|target| {
                         let diag = Diag::error(span, format!("this function value could be {}, which holds the thread until it is done, and an async function does not hold its thread", could_be(&target)));
-                        explained(diag, &target, holds).note(NO_HOLD).hint(RUN_APART)
+                        held(diag, &target, holds)
                     }),
                 },
                 _ if holding(expr).is_some() => {
@@ -414,15 +459,15 @@ fn held_in(body: &Block, holds: &HashMap<String, Why>, taken: &[(String, usize, 
                 ExprKind::Call { args, name_span, callee: Callee::Value { .. } | Callee::FieldValue(..), .. }
                 | ExprKind::Method { args, name_span, callee: Callee::FieldValue(..), .. } => value_target(taken, holds, args.len(), &expr.ty, lent_async(expr)).map(|target| {
                     let diag = Diag::error(*name_span, format!("this function value could be {}, which holds the thread until it is done, and an async function does not hold its thread", could_be(&target)));
-                    explained(diag, &target, holds).note(NO_HOLD).hint(RUN_APART)
+                    held(diag, &target, holds)
                 }),
                 _ if template_into(expr).is_some() => value_target(taken, holds, 1, &Ty::Void, Given::Template).map(|target| {
                     let diag = Diag::error(template_into(expr).expect("tested"), format!("`into` could run {}, which holds the thread until it is done, and an async function does not hold its thread", could_be(&target)));
-                    explained(diag, &target, holds).note(NO_HOLD).hint(RUN_APART)
+                    held(diag, &target, holds)
                 }),
                 _ if calls_c(expr).is_some() => exports.iter().find(|export| holds.contains_key(*export)).map(|target| {
                     let diag = Diag::error(calls_c(expr).expect("tested"), format!("this call of C may call `{}` back, which holds the thread until it is done, and an async function does not hold its thread", short_name(target)));
-                    explained(diag, target, holds).note(NO_HOLD).hint(RUN_APART)
+                    held(diag, target, holds)
                 }),
                 _ => None,
             };
@@ -511,7 +556,7 @@ fn inner_hold(name: &str, waits: &HashMap<String, Why>) -> Option<String> {
     for _ in 0..waits.len() {
         match waits.get(&at)? {
             Why::Holds(_, what) => return Some(what.clone()),
-            Why::Itself(..) => return None,
+            Why::Itself(..) | Why::LetsGo(_) => return None,
             Why::Calls(callee) | Why::CallsValue(callee) => at = callee.clone(),
         }
     }
@@ -687,6 +732,24 @@ fn file_alias(full: &str) -> Option<&'static str> {
 
 const NO_HOLD: &str = "the tasks of async functions share a few threads: one that holds its thread keeps the others from running";
 const RUN_APART: &str = "a function that does it runs on a thread of its own with `await Task.run(work, x)`";
+const LEAVE_FIRST: &str = "start the task after the last line that may leave with an error";
+
+/// `explained` for a call of `name`, which holds the thread of an async function, with what the
+/// program can do instead.
+fn held(diag: Diag, name: &str, holds: &HashMap<String, Why>) -> Diag {
+    let diag = explained(diag, name, holds).note(NO_HOLD);
+    let mut at = name;
+    for _ in 0..holds.len() {
+        match &holds[at] {
+            Why::Calls(callee) | Why::CallsValue(callee) => at = callee,
+            // An async function awaits what it lets go. A lambda is async only where it is asked to be.
+            Why::LetsGo(_) if at.starts_with(LAMBDA) => return diag.hint(LEAVE_FIRST),
+            Why::LetsGo(_) => return diag.hint(format!("{LEAVE_FIRST}, or make `{}` async: it then awaits the task there", shown(at))),
+            Why::Holds(..) | Why::Itself(..) => break,
+        }
+    }
+    diag.hint(RUN_APART)
+}
 
 /// What an expression does by itself that holds the thread until it is done, as the
 /// message names it: input or output that is not async, or a `wait`. Writing to the output
@@ -1476,7 +1539,7 @@ fn static_waits(decl: &StaticDecl, scan: &Body, waits: &HashMap<String, Why>, ta
             };
             explained(Diag::error(span, format!("the value of the static `{name}` is found where it is first used, and {what} {}, which waits", could_be(target))), target, waits)
         }
-        Why::Holds(..) => unreachable!("a function waits by itself or through a call"),
+        Why::Holds(..) | Why::LetsGo(_) => unreachable!("a function waits by itself or through a call"),
     };
     Err(diag.note("a task that finds the value of a static never waits, so every task that reads the static meanwhile goes on"))
 }
@@ -1524,6 +1587,13 @@ fn explained(diag: Diag, name: &str, waits: &HashMap<String, Why>) -> Diag {
                     _ => format!("{}, which does {what} here", chain.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(" calls ")),
                 };
                 return diag.related(*span, path);
+            }
+            Why::LetsGo(LetGo { at, word, what, .. }) => {
+                let path = match chain.len() {
+                    1 => format!("{} waits here for {what}, which this `{word}` lets go", quoted(&chain[0])),
+                    _ => format!("{}, which waits here for {what}, which this `{word}` lets go", chain.iter().map(|name| quoted(name)).collect::<Vec<_>>().join(" calls ")),
+                };
+                return diag.related(*at, path);
             }
             Why::Itself(span, how) => {
                 let what = match how {

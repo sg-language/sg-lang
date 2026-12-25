@@ -1,0 +1,30 @@
+// Through a call, and with `return Error(...)`.
+async void tell(int id) {
+    await Task.delay(1)
+    print(id)
+}
+
+Result<int, string> add(read TaskGroup group, int id) {
+    var task = tell(id)
+    if id == 0 {
+        return Error("no")
+    }
+    group.add(task)
+    return Ok(id)
+}
+
+int addAll(read TaskGroup group) {
+    int added = 0
+    for id in 0..3 {
+        if add(group, id) is Ok(_) {
+            added += 1
+        }
+    }
+    return added
+}
+
+async void main() {
+    var group = TaskGroup()
+    print(addAll(group))
+    await group.whenAll()
+}
