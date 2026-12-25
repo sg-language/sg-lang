@@ -41,6 +41,35 @@ func lockShared(count, rounds int64) int64 {
 	return shared.total
 }
 
+// lockWorkSteps take 50 to 75 nanoseconds.
+const lockWorkSteps = 25
+
+// worked takes so many steps from a number, each of which needs the one before.
+func worked(from uint64, steps int) uint64 {
+	for range steps {
+		from = mixed(from)
+	}
+	return from
+}
+
+// lockWork is `lock-work`: count goroutines work for a moment, then take one lock and work as long on the number under
+// it, rounds times each.
+func lockWork(count, rounds int64) int64 {
+	var lock sync.Mutex
+	var total uint64
+	sum := allOf(count, func(place int64) int64 {
+		own := uint64(place)
+		for range rounds {
+			own = worked(own, lockWorkSteps)
+			lock.Lock()
+			total = worked(total, lockWorkSteps)
+			lock.Unlock()
+		}
+		return int64(own & 1023)
+	})
+	return sum + int64(total>>2)
+}
+
 const manySessions = 100_000
 
 type session struct {

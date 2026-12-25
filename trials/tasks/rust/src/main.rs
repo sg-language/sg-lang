@@ -41,6 +41,7 @@ async fn run(operation: String, count: i64, rounds: i64) -> Option<i64> {
         "cancel" => clock::cancels(count, rounds).await,
         "lock-alone" => sharing::lock_alone(count, rounds),
         "lock-shared" => sharing::lock_shared(count, rounds).await,
+        "lock-work" => sharing::lock_work(count, rounds).await,
         "lock-map" => sharing::lock_map(count, rounds).await,
         "atomic-shared" => sharing::atomic_shared(count, rounds).await,
         "lock-when" => sharing::lock_when(count, rounds).await,

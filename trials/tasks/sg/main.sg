@@ -34,6 +34,7 @@ async long? run(string operation, long count, long rounds) {
         "cancel" => await cancels(count, rounds)
         "lock-alone" => lockAlone(count, rounds)
         "lock-shared" => await lockShared(count, rounds)
+        "lock-work" => await lockWork(count, rounds)
         "lock-map" => await lockMap(count, rounds)
         "atomic-shared" => await atomicShared(count, rounds)
         "lock-when" => await lockWhen(count, rounds)
