@@ -1,0 +1,122 @@
+// A pattern whose matches start in one of a few ways (choice 4348) is looked for a block of 256 places at
+// a time by the first bytes of each way: held to a search of one place at a time, with a word at each
+// place of a block and near the end of the text, in texts where nearly every place looks like a start,
+// and in one where most of the text would be read from each. What it prints was the same before.
+
+// Where the words stand in `text`, one after the other; the first of the list wins at a place.
+string plain(read string text, read List<string> words) {
+    var out = ""
+    var bytes = text.asBytes()
+    nint i = 0
+    while i < bytes.length() {
+        nint width = 0
+        for word in read words {
+            nint end = i + word.length()
+            if width == 0 && end <= bytes.length() && bytes[i..end] == word.asBytes() {
+                width = word.length()
+            }
+        }
+        if width > 0 {
+            out.write($"{i}..{i + width} ")
+        }
+        i += width.max(1)
+    }
+    return out
+}
+
+string found(read Regex re, read string text) {
+    var out = ""
+    for m in re.findAll(text) {
+        out.write($"{m} ")
+    }
+    return out
+}
+
+// The same of a pattern and of the words it stands for.
+void hold(read string name, read string pattern, read string text, List<string> words) {
+    var re = Regex.of(pattern)
+    var expected = plain(text, words)
+    var all = found(re, text)
+    bool any = re.isMatch(text)
+    print($"{name}: {all == expected} {any == (expected.length() > 0)} {all.length()}")
+}
+
+// `count` letters of `alphabet`, always the same.
+string letters(read string alphabet, int count, uint seed) {
+    var out = string.withCapacity(count)
+    var bytes = alphabet.asBytes()
+    uint x = seed
+    for _ in 0..count {
+        x = x.wrappingMultiply(1103515245).wrappingAdd(12345)
+        out.write((char)bytes[(nint)((x >> 16) % (uint)bytes.length())])
+    }
+    return out
+}
+
+void main() {
+    // Each word at each place of texts around the size of a block.
+    var words = List<string> { "timeout", "refused", "payment", "no" }
+    var re = Regex.of("timeout|refused|payment|no")
+    int right = 0
+    int looked = 0
+    for length in (List<nint> { 199, 264 }) {
+        for at in 0..length {
+            var word = words[at % 4]
+            if at + word.length() <= length {
+                var text = $"{".".repeat(at)}{word}{"-".repeat(length - at - word.length())}".toString()
+                var m = re.find(text) ?? panic($"{word} at {at} of {length}")
+                looked += 1
+                if m.start == at && m.length() == word.length() && re.isMatch(text) && re.findAll(text).length() == 1 {
+                    right += 1
+                }
+            }
+        }
+        if re.isMatch(".".repeat(length)) {
+            right -= 1
+        }
+    }
+    print($"{looked == right}")
+
+    // DNA, where two bytes of a word stand nearly everywhere.
+    var dna = letters("acgt", 4000, 7)
+    hold("two words", "agggtaaa|tttaccct|cat|gat", dna, List<string> { "agggtaaa", "tttaccct", "cat", "gat" })
+    hold("classes", "[cgt]gggt|accc[acg]", dna, List<string> { "cgggt", "ggggt", "tgggt", "accca", "acccc", "acccg" })
+    hold("small classes first", "a[NSt]|BY|[ag]c", $"{dna}BYaNaS{dna}".toString(), List<string> { "aN", "aS", "at", "BY", "ac", "gc" })
+    hold("one the start of another", "gat|gatta|ga", dna, List<string> { "gat", "gatta", "ga" })
+    hold("the longer first", "gatta|gat|ga", dna, List<string> { "gatta", "gat", "ga" })
+    hold("ten words", "aaaa|cccc|gggg|tttt|acgt|tgca|catg|gtac|agct|tcga", dna, List<string> { "aaaa", "cccc", "gggg", "tttt", "acgt", "tgca", "catg", "gtac", "agct", "tcga" })
+    hold("nothing", "xy|zz", dna, List<string> { "xy", "zz" })
+    hold("marks", "\n|>", letters("ab\n>é", 3000, 3), List<string> { "\n", ">" })
+
+    // Past ASCII, and a class of one byte after a character of three.
+    var many = "日本 cat ışık dog 日cat é".repeat(9)
+    hold("past ASCII", "ışık|日本", many, List<string> { "ışık", "日本" })
+    hold("a byte before", "[ c]at|[ d]og", many, List<string> { "cat", " at", "dog", " og" })
+
+    // In any case, with assertions, with groups, in bytes that are not UTF-8.
+    var log = "Timeout. xREFUSED refused timeouts; TIMEOUT payMent 12 of kilo and \u{212A}ilo or SENT at \u{17F}ent. ".repeat(4)
+    print(found(Regex.of("(?i)timeout|refused|payment"), log))
+    print(found(Regex.of("(?i)kilo|sent"), log))
+    print(found(Regex.of("""\b(?:timeout|refused|SENT)\b"""), log))
+    print(found(Regex.of("""(?m)^(?:ab|cd)|(?:ef|gh)$"""), "ab ab\ncd ef\ngh gh\nab cd ef gh\n".repeat(5)))
+    var order = Regex.of("""(cat|dog)([0-9]+)(!?)""")
+    var pets = "cat dog cat7 dog12! dogs9 cat003, ".repeat(5)
+    print(order.replaceAll(pets, "$2$1$3"))
+    var caps = order.captures(pets[60..]) ?? panic("no match")
+    print($"{caps.get(0) ?? panic("0")} {caps.get(1) ?? panic("1")} {caps.get(2) ?? panic("2")}")
+    var bytes = List<byte>()
+    for i in 0..300 {
+        bytes.add((byte)(i * 7 % 256))
+        if i % 50 == 49 {
+            bytes.addAll("cat".asBytes())
+        }
+    }
+    print(Regex.of("cat|dog").findAllBytes(bytes))
+
+    // From each place the whole text would be read: the usual way takes over.
+    var far = "cat dog ".repeat(1500)
+    var long = Regex.of("(?s)(?:cat|dog).*!")
+    print($"{long.isMatch(far)} {long.find(far) is null} {long.captures(far) is null}")
+    far.write("!")
+    print($"{long.isMatch(far)} {long.find(far) ?? panic("no match")}")
+}
