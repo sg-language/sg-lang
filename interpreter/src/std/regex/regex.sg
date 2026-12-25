@@ -317,6 +317,10 @@ public struct Regex : IFormattable {
     // first character of `inner`; `innerBack` is the reverse program of what comes before it.
     bool fromInner
     List<RegexInst> innerBack
+    // What a search compares to find where a match may start (4348), when there is no text to look for
+    // instead: four for each way a match can start, as `regexHeads` writes them; empty when it is not
+    // worth it.
+    List<int> heads
     // The states the DFAs have made, and the lists their searches use (1536, 1538): kept from one
     // search to the next, behind a lock, so that a `Regex` in a `static` or used by several tasks
     // is searched as it is anywhere else.
@@ -372,6 +376,11 @@ public struct Regex : IFormattable {
         nint innerRareToo = 0
         bool innerStarts = prefix.length() == 0 && inner.best.length() > 0 && inner.bestKid == 0
         regexRarePair(inner.best.asBytes(), ref innerRare, ref innerRareToo)
+        var heads = List<int>()
+        if prefix.length() == 0 && !anchored && !fromInner && !innerStarts {
+            heads = regexHeads(parser, root)
+        }
+        bool fromStart = fromInner || innerStarts || prefix.length() > 0 || heads.length() > 0
         nint size = code.length()
         nint backSize = back.length()
         nint innerBackSize = innerBack.length()
@@ -393,7 +402,8 @@ public struct Regex : IFormattable {
             back = back,
             fromInner = fromInner,
             innerBack = innerBack,
-            cache = new shared locked regexCacheFor(size, backSize, innerBackSize, fromInner)
+            heads = heads,
+            cache = new shared locked regexCacheFor(size, backSize, innerBackSize, fromStart)
         })
     }
 
@@ -467,6 +477,7 @@ public struct Regex : IFormattable {
         var out = string.withCapacity(text.length())
         var slots = List<nint>()
         lock this.cache as c {
+            regexNearBegin(ref c.near)
             regexReplaceAll(this, ref c, text, replacement, ref slots, ref out)
         }
         return out
@@ -510,32 +521,40 @@ bool regexIsMatch(read Regex re, read byte[] text) {
     if re.foldedLiteral {
         return regexInnerAt(re, text, 0) >= 0
     }
-    int fromInner = 3
-    if re.fromInner {
-        nint start = 0
-        nint stop = 0
-        var none = List<nint>()
-        lock re.cache as c {
-            fromInner = regexFromInner(re, ref c, text, 0, true, false, ref start, ref stop, ref none)
-        }
-        if fromInner < 2 {
-            return fromInner == 1
-        }
-    }
-    if fromInner == 3 && re.inner.length() > 0 && regexInnerAt(re, text, 0) < 0 {
+    if !re.fromInner && !re.innerStarts && re.inner.length() > 0 && regexInnerAt(re, text, 0) < 0 {
         return false
     }
     nint end = -2
-    if fromInner == 3 {
-        lock re.cache as c {
-            end = regexDfaForward(re, ref c.any, text, 0)
-        }
+    lock re.cache as c {
+        end = regexAnyEnd(re, ref c, text)
     }
     if end != -2 {
         return end >= 0
     }
     var found = List<nint>()
     return regexRun(re, text, 0, true, 0, ref found)
+}
+
+// Where some match in `text` ends, or 0 when it is known that there is one alone; -1 when there is none,
+// -2 when the DFAs gave up.
+nint regexAnyEnd(read Regex re, ref RegexCache c, read byte[] text) {
+    nint from = 0
+    int found = 3
+    if re.fromInner || regexStarts(re, text.length()) {
+        nint start = 0
+        nint end = 0
+        var none = List<nint>()
+        if re.fromInner {
+            found = regexFromInner(re, ref c, text, 0, true, false, ref start, ref end, ref none)
+        } else {
+            regexNearBegin(ref c.near)
+            found = regexFromStarts(re, ref c, text, ref from, true, false, ref start, ref end, ref none)
+        }
+    }
+    if found == 3 {
+        return regexDfaForward(re, ref c.any, text, from)
+    }
+    return found == 2 ? -2 : found - 1
 }
 
 // `find` and `findBytes`.
@@ -546,6 +565,7 @@ RegexMatch? regexFirst(read Regex re, read byte[] text) {
     RegexMatch? found = null
     lock re.cache as c {
         var slots = List<nint>()
+        regexNearBegin(ref c.near)
         found = regexNext(re, ref c, text, 0, ref slots)
     }
     return found
@@ -555,6 +575,7 @@ RegexMatch? regexFirst(read Regex re, read byte[] text) {
 List<RegexMatch> regexEvery(read Regex re, read byte[] text) {
     var all = List<RegexMatch>()
     lock re.cache as c {
+        regexNearBegin(ref c.near)
         regexAll(re, ref c, text, ref all)
     }
     return all
@@ -565,6 +586,7 @@ RegexCaptures? regexCaptures(read Regex re, read byte[] text) {
     var slots = List<nint>()
     bool matched = false
     lock re.cache as c {
+        regexNearBegin(ref c.near)
         matched = regexGroups(re, ref c, text, 0, ref slots)
     }
     if !matched {
@@ -2265,6 +2287,436 @@ bool regexAnchored(read RegexParser p, nint node) {
     return false
 }
 
+// ---- Where a match may start, by its first bytes (4348) ----
+// No one text is in every match of `timeout|refused|payment`, but every match starts in one of three
+// ways. The pattern keeps such heads, each a few bytes at places counted from the start of a match, and
+// a search looks at a block of the text at a time for one of them, with no branch, which the C compiler
+// makes vector code of: at two bytes of each head, or at four where two let too many places through, as
+// in DNA. From a place where one stands the DFA that starts there says whether it is a match. Rust's
+// `regex` looks for more heads so, with an instruction of the processor for them (Teddy).
+
+const nint RegexHeadsMost = 8
+// How many bytes from the start of a match a head may reach.
+const nint RegexHeadReach = 8
+// How many places are looked at at once.
+const nint RegexHeadBlock = 256
+// A text shorter than this is read by the DFAs alone, which takes no longer than a block.
+const nint RegexHeadLeast = 200
+// A byte of a head as it is found in the pattern: a byte to compare and above it the mask joined to
+// the text's byte first, 0x20 for a letter in either case; any one byte; or a set of two or three
+// ASCII bytes, seven bits each, the last twice when they are two.
+const int RegexHeadAny = -1
+const int RegexHeadSet = 1 << 24
+
+// The start of a match, as far as it is known; `closed` when what follows is not.
+struct RegexHead {
+    List<int> bytes
+    bool closed
+}
+
+RegexHead regexHeadCopy(read RegexHead head) {
+    return RegexHead { bytes = head.bytes.clone(), closed = head.closed }
+}
+
+// Adds `next` after every head that goes on.
+void regexHeadNext(ref List<RegexHead> heads, int next) {
+    for i in 0..heads.length() {
+        if !heads[i].closed {
+            heads[i].bytes.add(next)
+            if heads[i].bytes.length() >= RegexHeadReach {
+                heads[i].closed = true
+            }
+        }
+    }
+}
+
+void regexHeadsClose(ref List<RegexHead> heads) {
+    for i in 0..heads.length() {
+        heads[i].closed = true
+    }
+}
+
+// Goes on with `node` after every head of `heads` that is not closed; false when there are more than
+// `RegexHeadsMost`.
+bool regexHeadsAdd(read RegexParser p, nint node, ref List<RegexHead> heads) {
+    var n = p.nodes[node]
+    int kind = n.kind
+    if kind == RegexEmpty || kind == RegexAssertNode {
+        return true
+    }
+    if kind == RegexLiteral {
+        int way = regexLiteralWay(n)
+        if way < 0 {
+            regexHeadsClose(ref heads)
+        } else if way == 1 {
+            regexHeadNext(ref heads, 0x2000 | (int)((char)n.a).toAsciiLower())
+        } else {
+            var one = string.withCapacity(4)
+            one.write((char)n.a)
+            for b in one.asBytes() {
+                regexHeadNext(ref heads, b)
+            }
+        }
+        return true
+    }
+    if kind == RegexClassNode {
+        regexHeadNext(ref heads, regexHeadClass(p.classes[n.a]))
+        if !regexAscii(p.classes[n.a]) {
+            regexHeadsClose(ref heads)
+        }
+        return true
+    }
+    if kind == RegexConcat {
+        for i in 0..n.count {
+            if !regexHeadsAdd(p, p.kids[n.first + i], ref heads) {
+                return false
+            }
+        }
+        return true
+    }
+    if kind == RegexCapture {
+        return regexHeadsAdd(p, n.first, ref heads)
+    }
+    if kind == RegexAlternate {
+        var all = List<RegexHead>()
+        for i in 0..n.count {
+            var branch = List<RegexHead>()
+            for head in read heads {
+                if !head.closed {
+                    branch.add(regexHeadCopy(head))
+                }
+            }
+            if !regexHeadsAdd(p, p.kids[n.first + i], ref branch) {
+                return false
+            }
+            for head in branch {
+                all.add(head)
+            }
+            if all.length() > RegexHeadsMost {
+                return false
+            }
+        }
+        for head in read heads {
+            if head.closed {
+                all.add(regexHeadCopy(head))
+            }
+        }
+        heads = all
+        return heads.length() <= RegexHeadsMost
+    }
+    if kind == RegexRepeat && n.a > 0 {
+        for _ in 0..n.a.min((int)RegexHeadReach) {
+            if !regexHeadsAdd(p, n.first, ref heads) {
+                return false
+            }
+        }
+        if n.a == n.b {
+            return true
+        }
+    }
+    regexHeadsClose(ref heads)
+    return true
+}
+
+// Whether a class holds ASCII alone, so that what it takes is one byte.
+bool regexAscii(read RegexClass set) {
+    if set.negated || set.fold || set.categories != 0 {
+        return false
+    }
+    return set.ranges.length() == 0 || set.ranges[^1] < 0x80
+}
+
+// A class as a byte of a head.
+int regexHeadClass(read RegexClass set) {
+    if !regexAscii(set) {
+        return RegexHeadAny
+    }
+    int found = 0
+    int count = 0
+    int last = 0
+    for i in 0..set.ranges.length() / 2 {
+        for c in set.ranges[2 * i]..set.ranges[2 * i + 1] + 1 {
+            if count == 3 {
+                return RegexHeadAny
+            }
+            found |= c << (7 * count)
+            last = c
+            count += 1
+        }
+    }
+    if count == 0 {
+        return RegexHeadAny
+    }
+    if count == 1 {
+        return last
+    }
+    if count == 2 {
+        found |= last << 14
+    }
+    return RegexHeadSet | found
+}
+
+// What a search compares: for each head four times a place from the start of a match, a mask and a
+// byte (sixteen, eight and eight bits), the rarest bytes first; empty when some head has none to
+// compare, or one alone that is everywhere.
+List<int> regexHeads(read RegexParser p, nint root) {
+    var none = List<int>()
+    var heads = List<RegexHead>()
+    heads.add(RegexHead { bytes = List<int>(), closed = false })
+    if !regexHeadsAdd(p, root, ref heads) {
+        return none
+    }
+    // A head with fewer than two bytes to compare is made one for each byte of its first set.
+    nint i = 0
+    while i < heads.length() {
+        nint known = 0
+        nint set = -1
+        for k in 0..heads[i].bytes.length() {
+            int b = heads[i].bytes[k]
+            if b >= RegexHeadSet {
+                if set < 0 {
+                    set = k
+                }
+            } else if b >= 0 {
+                known += 1
+            }
+        }
+        if known >= 2 || set < 0 || heads.length() + 2 > RegexHeadsMost {
+            i += 1
+            continue
+        }
+        int members = heads[i].bytes[set]
+        for k in 1..3 {
+            int member = members >> (7 * k) & 0x7F
+            if member != members >> (7 * (k - 1)) & 0x7F {
+                var more = regexHeadCopy(heads[i])
+                more.bytes[set] = member
+                heads.add(more)
+            }
+        }
+        heads[i].bytes[set] = members & 0x7F
+    }
+    var tests = List<int>()
+    for head in read heads {
+        var own = List<int>()
+        for k in 0..head.bytes.length() {
+            int b = head.bytes[k]
+            if b >= 0 && b < RegexHeadSet {
+                own.add((int)k << 16 | b)
+            }
+        }
+        own.sortByKey(test => -regexByteRank((byte)(test & 0xFF)))
+        if own.length() == 0 || own.length() == 1 && regexByteRank((byte)(own[0] & 0xFF)) < 15 {
+            return none
+        }
+        for k in 0..4 {
+            tests.add(own[k % own.length()])
+        }
+    }
+    return tests
+}
+
+// The places a search has looked at.
+struct RegexNear {
+    // How many bytes of each head are compared, 2 or 4; kept from one search to the next.
+    int depth
+    // Too many places of this text look like the start of a match.
+    bool off
+    // The first place of the block looked at last, -1 for none, and of each place of the block a 1 where a head
+    // stands, else a 0.
+    nint block
+    List<byte> hits
+    // The end of the text and zeros after it, where the text ends before the block does.
+    List<byte> tail
+}
+
+// Before a search of another text.
+void regexNearBegin(ref RegexNear near) {
+    near.block = -1
+    near.off = false
+}
+
+// Marks the places of a block where two bytes of a head stand; `a0` and `b0` are the text from those bytes on.
+// The parts taken first tell the C compiler how long each is, without which it makes no vector code.
+void regexNearTwo(ref byte[] hits, read byte[] a0, int first, read byte[] b0, int second) {
+    if hits.length() != RegexHeadBlock {
+        return
+    }
+    var a = a0[0..RegexHeadBlock]
+    var b = b0[0..RegexHeadBlock]
+    byte value0 = (byte)(first & 0xFF)
+    byte mask0 = (byte)(first >> 8 & 0xFF)
+    byte value1 = (byte)(second & 0xFF)
+    byte mask1 = (byte)(second >> 8 & 0xFF)
+    for k in 0..RegexHeadBlock {
+        byte apart = ((a[k] | mask0) ^ value0) | ((b[k] | mask1) ^ value1)
+        hits[k] |= apart == 0 ? (byte)1 : (byte)0
+    }
+}
+
+// The same with four.
+void regexNearFour(ref byte[] hits, read byte[] a0, int first, read byte[] b0, int second, read byte[] c0, int third, read byte[] d0, int fourth) {
+    if hits.length() != RegexHeadBlock {
+        return
+    }
+    var a = a0[0..RegexHeadBlock]
+    var b = b0[0..RegexHeadBlock]
+    var c = c0[0..RegexHeadBlock]
+    var d = d0[0..RegexHeadBlock]
+    byte value0 = (byte)(first & 0xFF)
+    byte mask0 = (byte)(first >> 8 & 0xFF)
+    byte value1 = (byte)(second & 0xFF)
+    byte mask1 = (byte)(second >> 8 & 0xFF)
+    byte value2 = (byte)(third & 0xFF)
+    byte mask2 = (byte)(third >> 8 & 0xFF)
+    byte value3 = (byte)(fourth & 0xFF)
+    byte mask3 = (byte)(fourth >> 8 & 0xFF)
+    for k in 0..RegexHeadBlock {
+        byte apart = ((a[k] | mask0) ^ value0) | ((b[k] | mask1) ^ value1) | ((c[k] | mask2) ^ value2) | ((d[k] | mask3) ^ value3)
+        hits[k] |= apart == 0 ? (byte)1 : (byte)0
+    }
+}
+
+// Marks in `hits` each place of a block where a head stands; `text` goes on for `RegexHeadReach` bytes after it.
+void regexNearMark(read Regex re, int depth, ref byte[] hits, read byte[] text) {
+    for h in 0..re.heads.length() / 4 {
+        int t0 = re.heads[4 * h]
+        int t1 = re.heads[4 * h + 1]
+        nint a = t0 >> 16
+        nint b = t1 >> 16
+        if depth == 2 {
+            regexNearTwo(ref hits, text[a..], t0, text[b..], t1)
+        } else {
+            int t2 = re.heads[4 * h + 2]
+            int t3 = re.heads[4 * h + 3]
+            nint c = t2 >> 16
+            nint d = t3 >> 16
+            regexNearFour(ref hits, text[a..], t0, text[b..], t1, text[c..], t2, text[d..], t3)
+        }
+    }
+}
+
+void regexZeros(ref byte[] bytes) {
+    for i in 0..bytes.length() {
+        bytes[i] = 0
+    }
+}
+
+// Looks at the block from `near.block`.
+void regexNearLook(read Regex re, ref RegexNear near, read byte[] text) {
+    nint whole = RegexHeadBlock + RegexHeadReach
+    while near.hits.length() < RegexHeadBlock {
+        near.hits.add(0)
+    }
+    regexZeros(ref near.hits[0..RegexHeadBlock])
+    nint left = text.length() - near.block
+    if left >= whole {
+        regexNearMark(re, near.depth, ref near.hits[0..RegexHeadBlock], text[near.block..near.block + whole])
+        return
+    }
+    while near.tail.length() < whole {
+        near.tail.add(0)
+    }
+    regexZeros(ref near.tail[0..whole])
+    near.tail[0..left].copyFrom(text[near.block..])
+    regexNearMark(re, near.depth, ref near.hits[0..RegexHeadBlock], near.tail[0..whole])
+}
+
+// Whether a search of `length` bytes can go from one place where a match may start to the next: every
+// match starts with the same text, or the pattern has heads and the text is long enough for them.
+bool regexStarts(read Regex re, nint length) {
+    return re.prefix.length() > 0 || re.innerStarts || re.heads.length() > 0 && length >= RegexHeadLeast
+}
+
+// The first place from `from` where a match may start: where the text every match starts with stands,
+// or a head; -1 when there is none.
+nint regexNearNext(read Regex re, ref RegexNear near, read byte[] text, nint from) {
+    if re.innerStarts {
+        return regexInnerAt(re, text, from)
+    }
+    if re.prefix.length() > 0 {
+        nint? at = text[from..].indexOf(re.prefix.asBytes())
+        return at is null ? -1 : from + at
+    }
+    nint i = from
+    while i < text.length() {
+        if near.block < 0 || i < near.block || i >= near.block + RegexHeadBlock {
+            near.block = i
+            regexNearLook(re, ref near, text)
+        }
+        nint? at = near.hits[i - near.block..].indexOf((byte)1)
+        if at is not null {
+            return i + at < text.length() ? i + at : -1
+        }
+        i = near.block + RegexHeadBlock
+    }
+    return -1
+}
+
+// The leftmost match from `from`, looked for from each place where one may start; the rest is as
+// `regexFromInner` has it. No text before the start is read backwards. 3 when no match starts at so many
+// of the places that the usual way is faster; none starts before `from` then.
+int regexFromStarts(read Regex re, ref RegexCache c, read byte[] text, ref nint from, bool any, bool grouped, ref nint start, ref nint end, ref List<nint> slots) {
+    nint at = from
+    // What was read from places where no match starts, and where the count began.
+    nint spent = 0
+    nint since = from
+    bool onePass = grouped
+    while true {
+        nint found = regexNearNext(re, ref c.near, text, at)
+        if found < 0 {
+            return 0
+        }
+        nint reached = 0
+        nint e = regexFrom(re, ref c, text, found, any, ref onePass, ref reached, ref slots)
+        if e == -2 {
+            return 2
+        }
+        if e >= 0 {
+            start = found
+            end = e
+            return 1
+        }
+        at = found + 1
+        // A place costs its reading and about as much as reading sixteen bytes.
+        spent += reached - found + 16
+        if spent > (at - since) / 2 + 1024 {
+            if re.heads.length() == 0 || c.near.depth == 4 {
+                c.near.off = true
+                from = at
+                return 3
+            }
+            c.near.depth = 4
+            c.near.block = -1
+            spent = 0
+            since = at
+        }
+    }
+}
+
+// The match that starts at `from`, where nothing says yet that one does: where it ends, by the DFA that
+// starts there alone (with `any`, where the first ends), -1 for none, -2 when it gave up; with
+// `onePass`, by the pass that finds the groups too, as long as it can. `reached` is where it stopped reading.
+nint regexFrom(read Regex re, ref RegexCache c, read byte[] text, nint from, bool any, ref bool onePass, ref nint reached, ref List<nint> slots) {
+    if onePass {
+        nint e = regexOneRun(re, ref c.one, text, from, text.length(), ref slots)
+        reached = c.one.reached
+        if e != -2 {
+            return e
+        }
+        onePass = false
+    }
+    nint e = -1
+    if any {
+        e = regexDfaForward(re, ref c.anyFrom, text, from)
+        reached = c.anyFrom.reached
+    } else {
+        e = regexDfaForward(re, ref c.firstFrom, text, from)
+        reached = c.firstFrom.reached
+    }
+    return e
+}
+
 // ---- The lazy DFA (1536, 1539) ----
 // RE2's way: a state is the list of steps a match goes on from (those after the characters read,
 // and the start when a match may still start there), and what came before (the start of the text,
@@ -2341,10 +2793,11 @@ struct RegexCache {
     RegexDfa first
     RegexDfa back
     // The DFAs of a search from the inner text (1804): what comes before it, read backwards, and
-    // the two forwards from where the match starts.
+    // the two forwards from where the match starts, which `regexFromStarts` uses too (4348).
     RegexDfa innerBack
     RegexDfa anyFrom
     RegexDfa firstFrom
+    RegexNear near
     // What finds the groups of a match in one pass (4347), used before Pike's machine.
     RegexOne one
     // Pike's machine of a search with two slots and of one with every group's, made by the first
@@ -2385,9 +2838,9 @@ RegexDfa regexDfaFor(int kind, nint size, bool anchored) {
     return d
 }
 
-RegexCache regexCacheFor(nint size, nint backSize, nint innerBackSize, bool fromInner) {
+RegexCache regexCacheFor(nint size, nint backSize, nint innerBackSize, bool fromStart) {
     nint fromSize = 0
-    if fromInner {
+    if fromStart {
         fromSize = size
     }
     return RegexCache {
@@ -2397,6 +2850,7 @@ RegexCache regexCacheFor(nint size, nint backSize, nint innerBackSize, bool from
         innerBack = regexDfaFor(RegexLongestStart, innerBackSize, false),
         anyFrom = regexDfaFor(RegexAnyMatch, fromSize, true),
         firstFrom = regexDfaFor(RegexFirstEnd, fromSize, true),
+        near = RegexNear { depth = 2, off = false, block = -1, hits = List<byte>(), tail = List<byte>() },
         one = regexOneEmpty(false),
         two = null,
         groups = null
@@ -2685,8 +3139,15 @@ nint regexDfaRun(read int[] table, read byte[] bytes, nint at, ref int s, int de
         if t < 0 {
             break
         }
-        row = t >> 1
         i += 1
+        if t == row * 2 {
+            // The state stays as it is, as in `a+`: no move waits for the one before it.
+            while i < bytes.length() && bytes[i] < 0x80 && table[row + bytes[i]] == t {
+                i += 1
+            }
+            continue
+        }
+        row = t >> 1
         if t & 1 != 0 {
             hit = i - 1
             break
@@ -2885,21 +3346,7 @@ int regexFromInner(read Regex re, ref RegexCache c, read byte[] text, nint from,
             return 2
         }
         if s >= 0 {
-            nint e = -2
-            if onePass {
-                e = regexOneRun(re, ref c.one, text, s, text.length(), ref slots)
-                reached = c.one.reached
-                onePass = e != -2
-            }
-            if onePass {
-                // `e` is said.
-            } else if any {
-                e = regexDfaForward(re, ref c.anyFrom, text, s)
-                reached = c.anyFrom.reached
-            } else {
-                e = regexDfaForward(re, ref c.firstFrom, text, s)
-                reached = c.firstFrom.reached
-            }
+            nint e = regexFrom(re, ref c, text, s, any, ref onePass, ref reached, ref slots)
             if e == -2 {
                 return 2
             }
@@ -2923,17 +3370,24 @@ int regexDfaFind(read Regex re, ref RegexCache c, read byte[] text, nint from, b
             return r
         }
     }
-    if re.inner.length() > 0 && regexInnerAt(re, text, from) < 0 {
+    if re.inner.length() > 0 && !re.innerStarts && regexInnerAt(re, text, from) < 0 {
         return 0
     }
-    nint e = regexDfaForward(re, ref c.first, text, from)
+    nint begin = from
+    if !c.near.off && regexStarts(re, text.length() - from) {
+        int r = regexFromStarts(re, ref c, text, ref begin, false, grouped, ref start, ref end, ref slots)
+        if r != 3 {
+            return r
+        }
+    }
+    nint e = regexDfaForward(re, ref c.first, text, begin)
     if e == -2 {
         return 2
     }
     if e < 0 {
         return 0
     }
-    nint b = regexDfaBackward(re, re.back, ref c.back, text, from, e)
+    nint b = regexDfaBackward(re, re.back, ref c.back, text, begin, e)
     if b == -2 {
         return 2
     }

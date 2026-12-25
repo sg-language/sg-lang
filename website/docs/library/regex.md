@@ -233,7 +233,9 @@ It prints:
 A pattern is compiled to a program, and the program is run by lazy DFAs, as RE2 and Rust's `regex` run it:
 a state of the automaton is made the first time a search needs it and kept in the `Regex` for the next search,
 up to about 2 MB for each DFA; past that its states are let go and made again. Plain text that every match
-holds is looked for first, so a text without it is passed over at the speed of a search for text.
+holds is looked for first, so a text without it is passed over at the speed of a search for text. Where there is no such
+text but every match starts in one of a few ways, at most eight, as in `timeout|refused|payment` or `[cgt]ggta|tta[ag]`,
+a few hundred places at a time are looked at for the first bytes of those ways.
 
 The groups of `captures` and `replaceAll` are found in one pass over the match where the next character always tells
 which part of the pattern comes next, as in `^([0-9.]+) ([^ ]+) "([^"]*)"$`: a line is then taken apart at about the
