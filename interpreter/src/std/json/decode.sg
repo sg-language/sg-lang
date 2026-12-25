@@ -1268,6 +1268,9 @@ struct JsonDecoder<from source> : IDecoder {
     // Whether anything but spaces, and comments when they are read, follows where the reading is.
     bool followed(read this) {
         nint position = this.reader.at
+        if position >= this.ends {
+            return false
+        }
         var s = jsonNoScan()
         if !jsonPastSpaces(this.bytes, ref position, this.reader.comments, ref s) {
             return true

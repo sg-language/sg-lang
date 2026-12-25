@@ -1,0 +1,55 @@
+// Lists, windows and arrays of whole numbers, `bool` and `char` held to each other: of each length, the same, and with
+// one item of them another.
+List<T> held<T>(read T[] items) where T : ICopyable {
+    var found = List<T>()
+    found.addAll(items)
+    return found
+}
+
+int differ<T>(read List<T> one, T other) where T : ICopyable, IEquatable {
+    int found = 0
+    for length in 0..one.length() + 1 {
+        var same = held(one[0..length])
+        if same == held(one[0..length]) && one[0..length] == same[..] {
+            found += 1
+        }
+        for at in 0..length {
+            var changed = held(one[0..length])
+            changed[at] = other
+            if changed != same && changed[..] != one[0..length] {
+                found += 1
+            }
+        }
+        if length > 0 && same[..length - 1] != same[..] {
+            found += 1
+        }
+    }
+    return found
+}
+
+void main() {
+    var bytes = List<byte>()
+    var shorts = List<short>()
+    var ints = List<int>()
+    var longs = List<long>()
+    var flags = List<bool>()
+    var letters = List<char>()
+    for i in 0..40 {
+        bytes.add((byte)(i * 6))
+        shorts.add((short)(i * 800 - 9))
+        ints.add(i * -70000)
+        longs.add((long)i << 40)
+        flags.add(false)
+        letters.add('ş')
+    }
+    print($"{differ(bytes, 255)} {differ(shorts, -1)} {differ(ints, 1)} {differ(longs, 1)} {differ(flags, true)} {differ(letters, 's')}")
+    byte[3] small = byte[3] { 1, 2, 3 }
+    byte[3] smaller = byte[3] { 1, 2, 4 }
+    byte[32] key = byte[32]
+    var second = key
+    print($"{small == smaller} {small != smaller} {key == second}")
+    second[31] = 1
+    print($"{key == second}")
+    // `0.0` and `-0.0` are equal and `NaN` is not equal to itself: such items are held one by one.
+    print($"{List<double> { 0.0, 1.0 } == List<double> { -0.0, 1.0 }} {List<double> { double.NaN } == List<double> { double.NaN }}")
+}

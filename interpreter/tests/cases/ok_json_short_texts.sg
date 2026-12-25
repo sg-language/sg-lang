@@ -1,0 +1,87 @@
+// Texts of 0 to 40 bytes written as JSON, with nothing to escape and with one character that is, or that is not ASCII,
+// at each place; each is read back. Then bytes that are not UTF-8 at each place of a short and of a long document.
+struct Held : IEncodable, IDecodable {
+    string text
+    int count
+}
+
+struct Lent<from bytes> : IDecodable {
+    read string text
+    int count
+}
+
+bool holds(Result<Held, JsonError> found, read string text, int count) {
+    return match found {
+        Ok(value) => value.text == text && value.count == count
+        Error(_) => false
+    }
+}
+
+void main() {
+    var marks = List<string> { "", "\"", "\\", "\n", "<", ">", "&", "\u{2028}", "\u{2029}", "â", "日", "😀", "/", "\u{7f}", "\u{1f}", " " }
+    var plain = JsonOptions { escapeHtml = false }
+    string all = ""
+    int wrong = 0
+    for mark in marks {
+        for length in 0..41 {
+            for at in 0..(mark.isEmpty() ? 1 : length + 1) {
+                string text = ""
+                for i in 0..length {
+                    if i == at {
+                        text.write(mark)
+                    }
+                    text.write((char)('a' + i % 26))
+                }
+                if at == length {
+                    text.write(mark)
+                }
+                var held = Held { text = text.clone(), count = length }
+                string html = Json.encode(held) ?? ""
+                string bare = Json.encode(held, plain) ?? ""
+                all.write(html)
+                all.write(bare)
+                var bytes = List<byte>()
+                bytes.addAll(html.asBytes())
+                var reader = Json.inPlace(ref bytes)
+                bool lent = match Lent.decode(ref reader) {
+                    Ok(value) => value.text == text && value.count == length
+                    Error(_) => false
+                }
+                bool owned = holds(Json.decode<Held>(html), text, length)
+                bool unread = holds(Json.decodeBytes<Held>(bare.asBytes()), text, length)
+                if !lent || !owned || !unread {
+                    wrong += 1
+                }
+            }
+        }
+    }
+    print($"{all.length()} {Crc32.of(all.asBytes())} {wrong}")
+    // What is wrong, and where, is the same however long the document is.
+    for spaces in (List<int> { 0, 70000 }) {
+        var bytes = List<byte>()
+        bytes.addAll("{\"text\":\"abçd\",\"other\":[\"é\",1],\"count\":3}".asBytes())
+        var told = List<string>()
+        for at in 0..bytes.length() {
+            byte was = bytes[at]
+            bytes[at] = 0xFF
+            var document = bytes.clone()
+            for _ in 0..spaces {
+                document.add((byte)' ')
+            }
+            string said = match Json.decodeBytes<Held>(document) {
+                Ok(_) => "read"
+                Error(e) => $"{e}".toString()
+            }
+            var reader = Json.inPlace(ref document)
+            string again = match Lent.decode(ref reader) {
+                Ok(_) => "read"
+                Error(code) => $"{reader.error(code)}".toString()
+            }
+            told.add(said == again ? said : $"{said} / {again}".toString())
+            bytes[at] = was
+        }
+        for line in told {
+            print(line)
+        }
+    }
+}

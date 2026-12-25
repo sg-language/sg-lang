@@ -116,7 +116,8 @@ sixty-sixth (lines over a connection): `conn.reader()` is a `StreamReader` that 
 and keeps what has come in its block until a read can take all it needs, `send` goes through a `read`
 borrow, and `readSome` gives what is there (480-490). The sixty-seventh made no new feature: it checks the
 text a reader reads a block at a time, not a line at a time, and every program that reads lines got
-faster (491-495), and the sixty-eighth prints a fractional number with Dragonbox (496-500). The sixty-ninth
+faster (491-495), and the sixty-eighth prints a fractional number with Dragonbox (496-500), which on x86-64
+and Arm is asked only for the few that one long multiplication does not settle (4380). The sixty-ninth
 (raw memory: `raw T`, `unsafe`, `Memory`) was written in the checker, the interpreter and compiled code
 together: a `raw T` is a `T*`, `p[i]` is `p[i]`, and nothing is checked, while the interpreter checks every
 item against its block (501-516). The seventieth (calling C: `extern` blocks, `CString`, `buffer.pointer()`)

@@ -7090,11 +7090,16 @@ impl<'a> Emitter<'a> {
                 }
                 body.push_str(" default: break; } return true;");
             }
+            Ty::Array(item, _) if matches!(**item, Ty::Int(_) | Ty::Bool | Ty::Char) => body.push_str("return sg_same_run(a->items, b->items, (int64_t)sizeof a->items);"),
             Ty::Array(item, length) => {
                 let _ = write!(body, "for (int64_t i = 0; i < {length}; i++) if (!{}(&a->items[i], &b->items[i])) return false; return true;", self.equaler(item, span)?);
             }
             // Two lists are equal when they hold the same items, and two windows when they show
-            // them, wherever those are kept.
+            // them, wherever those are kept. Items whose bytes are their value are held to each
+            // other as bytes (choice 4381).
+            Ty::List(item) | Ty::Slice(item) if matches!(**item, Ty::Int(_) | Ty::Bool | Ty::Char) => {
+                body.push_str("return a->len == b->len && sg_same_run(a->ptr, b->ptr, a->len * (int64_t)sizeof *a->ptr);");
+            }
             Ty::List(item) | Ty::Slice(item) => {
                 let _ = write!(
                     body,

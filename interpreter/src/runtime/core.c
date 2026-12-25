@@ -2788,14 +2788,75 @@ SG_COLD static _Noreturn void sg_assert_fail_b(const char* text, bool l, bool r,
    (`SG_FLOATS`); in the others this is never called. */
 #if SG_FLOATS
 static void sg_dragon(double v, bool single, uint64_t* digits, int* exp);
+/* Whether the processor is one whose words begin with their lowest byte, counts the bits of a word and has the long
+   multiplication `sg_near_digits` asks for. `-DSG_FLOATS_BY_DRAGON` leaves it out, for a test of the other way. */
+#if defined(__SIZEOF_INT128__) && (defined(__x86_64__) || (defined(__aarch64__) && !defined(__AARCH64EB__))) && !defined(SG_FLOATS_BY_DRAGON)
+#define SG_NEAR_DIGITS 1
+static bool sg_near_digits(uint64_t bits, uint64_t* digits, int* exp);
+/* Seventeen `digits` as a number with its point after `point` of them, -5 to 17: the first, and two words of eight. */
+static inline int sg_write_seventeen(char* out, uint64_t digits, int point, bool negative) {
+    uint64_t upper = digits / 100000000;
+    uint32_t low = (uint32_t)(digits - upper * 100000000);
+    uint32_t top = (uint32_t)(upper / 100000000);
+    uint32_t middle = (uint32_t)(upper - (uint64_t)top * 100000000);
+    const uint64_t zeros = 0x3030303030303030ULL;
+    uint64_t second = sg_eight_digits(middle), third = zeros;
+    int count;
+    if (low) { third = sg_eight_digits(low); count = 17 - (__builtin_clzll(third ^ zeros) >> 3); }
+    else count = middle ? 9 - (__builtin_clzll(second ^ zeros) >> 3) : 1;
+    char first = (char)('0' + top);
+    char* to = out;
+    *to = '-';
+    to += negative;
+    if (point <= 0) {
+        memcpy(to, "0.000000", 8);
+        to += 2 - point;
+        *to = first; memcpy(to + 1, &second, 8); memcpy(to + 9, &third, 8);
+        return (int)(to - out) + count;
+    }
+    if (count <= point) {
+        *to = first; memcpy(to + 1, &second, 8); memcpy(to + 9, &third, 8);
+        return (int)(to - out) + point;
+    }
+    /* The digits one place on, and over them the word, or the two, that the point lies in. */
+    memcpy(to + 2, &second, 8); memcpy(to + 10, &third, 8);
+    uint64_t begins = (uint64_t)(uint8_t)first | second << 8;
+    if (point >= 8) {
+        memcpy(to, &begins, 8);
+        to += 8; point -= 8; count -= 8;
+        begins = second >> 56 | third << 8;
+        if (point == 8) { memcpy(to, &begins, 8); to[8] = '.'; return (int)(to - out) + count + 1; }
+    }
+    uint64_t kept = (1ULL << 8 * point) - 1;
+    begins = (begins & kept) | (uint64_t)'.' << 8 * point | (begins & ~kept) << 8;
+    memcpy(to, &begins, 8);
+    return (int)(to - out) + count + 1;
+}
+#endif
 #endif
 static int sg_shortest(char* out, double v, bool single) {
+#if SG_FLOATS && defined(SG_NEAR_DIGITS)
+    uint64_t seventeen = 0;
+    int power_of_ten = 0;
+    if (!single) {
+        uint64_t bits;
+        __builtin_memcpy(&bits, &v, 8);
+        if (sg_near_digits(bits, &seventeen, &power_of_ten)) {
+            int point = power_of_ten + 17;
+            if (point >= -5 && point <= 17) return sg_write_seventeen(out, seventeen, point, bits >> 63);
+        }
+    }
+#endif
     if (v != v) { memcpy(out, "NaN", 3); return 3; }
     if (isinf(v)) { if (v > 0) { memcpy(out, "Infinity", 8); return 8; } memcpy(out, "-Infinity", 9); return 9; }
     if (v == 0) { if (signbit(v)) { memcpy(out, "-0", 2); return 2; } out[0] = '0'; return 1; }
 #if SG_FLOATS
     uint64_t whole;
     int exp;
+#if defined(SG_NEAR_DIGITS)
+    if (seventeen) { whole = seventeen; exp = power_of_ten; }
+    else
+#endif
     sg_dragon(v, single, &whole, &exp);
     /* A short number, a price or a share, comes with zeros after it up to its sixteenth digit. */
     uint64_t rest = whole / 100000000;
@@ -3265,6 +3326,25 @@ static inline uint64_t sg_eight_turned(uint64_t v) {
 #else
     return __builtin_bswap64(v);
 #endif
+}
+/* Whether two runs of `count` bytes hold the same: a short one by the words at its two ends, which may lie over
+   each other, with no call (choice 4381). */
+static inline bool sg_same_run(const void* a, const void* b, int64_t count) {
+    const uint8_t *p = a, *q = b;
+    if (count > 16) return memcmp(p, q, (size_t)count) == 0;
+    if (count >= 8) {
+        uint64_t p0, p1, q0, q1;
+        __builtin_memcpy(&p0, p, 8); __builtin_memcpy(&p1, p + count - 8, 8);
+        __builtin_memcpy(&q0, q, 8); __builtin_memcpy(&q1, q + count - 8, 8);
+        return ((p0 ^ q0) | (p1 ^ q1)) == 0;
+    }
+    if (count >= 4) {
+        uint32_t p0, p1, q0, q1;
+        __builtin_memcpy(&p0, p, 4); __builtin_memcpy(&p1, p + count - 4, 4);
+        __builtin_memcpy(&q0, q, 4); __builtin_memcpy(&q1, q + count - 4, 4);
+        return ((p0 ^ q0) | (p1 ^ q1)) == 0;
+    }
+    return count <= 0 || (p[0] == q[0] && p[count >> 1] == q[count >> 1] && p[count - 1] == q[count - 1]);
 }
 static inline bool sg_eq(sg_str a, sg_str b) { return a.len == b.len && (a.len == 0 || memcmp(a.ptr, b.ptr, (size_t)a.len) == 0); }
 /* The order of two texts is found in their first bytes more often than not, so those are looked at
@@ -4684,6 +4764,26 @@ static sg_string sg_place_float(const sg_place* place, double v, bool single) {
    written back from where they end, the zeros before them after (no `memset` of a few bytes;
    choice 1673). */
 static void sg_put_digits(sg_string* out, unsigned long long left, bool negative, int least) {
+#if defined(__x86_64__) || (defined(__aarch64__) && !defined(__AARCH64EB__))
+    /* Below ten to the 16, with room for a word past it: the digits by eight, those before the first left out by a
+       shift, so that how many there are is asked of no branch (choice 4380). */
+    if (left < 10000000000000000ULL && least <= 1 && out->cap - out->len >= 24) {
+        const uint64_t zeros = 0x3030303030303030ULL;
+        uint8_t* to = out->ptr + out->len;
+        *to = '-';
+        to += negative;
+        unsigned long long upper = left / 100000000;
+        uint32_t low = (uint32_t)(left - upper * 100000000);
+        uint64_t eight = sg_eight_digits(upper ? (uint32_t)upper : low);
+        int before = __builtin_ctzll((eight ^ zeros) | 1ULL << 56) >> 3;
+        eight >>= before * 8;
+        __builtin_memcpy(to, &eight, 8);
+        to += 8 - before;
+        if (upper) { eight = sg_eight_digits(low); __builtin_memcpy(to, &eight, 8); to += 8; }
+        out->len = to - out->ptr;
+        return;
+    }
+#endif
     int count = sg_digit_count(left);
     if (count < least) count = least;
     sg_room(out, count + negative);
